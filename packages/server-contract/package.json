@@ -18,6 +18,7 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@bb/agent-providers": "workspace:*",
     "@bb/domain": "workspace:*",
     "@bb/hono-typed-routes": "workspace:*",
     "hono": "^4.7.0",
