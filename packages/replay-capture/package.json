@@ -15,6 +15,10 @@
       "types": "./dist/playback.d.ts",
       "import": "./dist/playback.js"
     },
+    "./schema": {
+      "types": "./dist/schema.d.ts",
+      "import": "./dist/schema.js"
+    },
     "./writer": {
       "types": "./dist/writer.d.ts",
       "import": "./dist/writer.js"
