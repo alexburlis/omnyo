@@ -86,11 +86,7 @@ Read the installed SDK declarations for the exact current signatures.
 - `experimental_useThreadWork(threadId)` — one chat's server work summary
   from the shared thread-detail cache, including Shelf and Archive; `null`
   disables the read and is returned until the detail loads
-- `useComposerView` — deprecated, runtime-only for older plugins; use `useComposer`
 - `experimental_useSidebarThreads`
-- `experimental_useSidebarThreadActions` — deprecated, runtime-only for older
-  plugins; use the thread action registry, `useSdk().threads`, and
-  `experimental_useAppNavigate()`
 - `experimental_useArchiveEnvironmentThreads` — archive an environment's
   threads with Omnyo's pane cleanup, route repair, and Undo toast
 - `experimental_useThreadActions` — every thread action for one thread, in

@@ -1,10 +1,10 @@
 import type { MouseEvent } from "react";
 
-import { plainSurfaceCopy } from "../../../../plugins/plugin-api-docs/src/surface-copy";
+import { plainSurfaceCopy } from "omnyo-plugin-plugin-api-docs/surface-copy";
 import {
   SURFACE_GROUPS,
   type PluginSurface,
-} from "../../../../plugins/plugin-api-docs/src/surfaces";
+} from "omnyo-plugin-plugin-api-docs/surfaces";
 
 function surfaceDescription(surface: PluginSurface): string {
   return plainSurfaceCopy(

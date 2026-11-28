@@ -153,15 +153,42 @@ export interface ExperimentalQuestionShortcut {
  * what choosing an option means.
  */
 export interface ExperimentalQuestionFormHost {
+  /**
+   * Shortcut per zero-based option index, as a string (`"0"` is the first
+   * option). Missing entries have no binding.
+   */
   shortcuts: ReadonlyMap<string, ExperimentalQuestionShortcut>;
+  /**
+   * Receive the index of the option the person chose with a shortcut while
+   * the thread's pane is focused. Return true when the index names an option
+   * the form handled. The last registered handler wins; call the returned
+   * function to unregister.
+   */
+  registerChoiceHandler(handler: (index: number) => boolean): () => void;
 }
 
+/**
+ * Props of the host-owned `experimental_VoiceInputTextarea`: a controlled
+ * textarea with Omnyo's voice input. Other textarea attributes, including `ref`
+ * and `className`, reach the underlying `<textarea>`; the caller styles it and
+ * the host adds room for its microphone controls when voice input is
+ * available.
+ */
 export interface ExperimentalVoiceInputTextareaProps extends Omit<
   ComponentPropsWithRef<"textarea">,
   "value" | "defaultValue" | "onChange" | "children"
 > {
   value: string;
+  /**
+   * Receives typed edits and finished transcripts, which the host appends to
+   * `value`. Transcripts stay editable and are never submitted.
+   */
   onValueChange(value: string): void;
+  /**
+   * True from the start of recording until transcription finishes or is
+   * cancelled, and false on unmount. Hold submission while it is true.
+   */
+  onVoiceInputActiveChange?(active: boolean): void;
 }
 
 /**

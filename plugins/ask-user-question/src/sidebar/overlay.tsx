@@ -137,23 +137,9 @@ function visualMarks(
       { mark: "needs-input", enabled: settings.needsInput },
     ],
     ["callback-waiting", { mark: "callback", enabled: settings.callbacks }],
-    [
-      "unread-success",
-      { mark: "unread-success", enabled: settings.unreadSuccess },
-    ],
-    ["queued-failed", { mark: "queued-failed", enabled: settings.queued }],
-    ["queued-waiting", { mark: "queued-waiting", enabled: settings.queued }],
   ]);
 
-  for (const kind of [
-    "runtime",
-    "workflow",
-    "background-agent",
-    "background-command",
-    "plan-mode",
-    "goal",
-    "working-draft",
-  ] as const)
+  for (const kind of ["runtime", "working-draft"] as const)
     visuals.set(kind, { mark: "working", enabled: settings.working });
 
   for (const thread of threads) {

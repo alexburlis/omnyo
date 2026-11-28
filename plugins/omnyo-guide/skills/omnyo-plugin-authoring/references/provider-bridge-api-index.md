@@ -124,7 +124,6 @@ Context breakdowns are optional snapshots on `contextWindow` deltas:
 - `getRawSdkMessage`
 - `getRecordProperty`
 - `getStringProperty`
-- `hostDaemonAcpLaunchSpecSchema`
 - `initializeParamsSchema`
 - `instructionModeValues`
 - `interactionRequestPayloadSchema`
@@ -407,27 +406,6 @@ Context breakdowns are optional snapshots on `contextWindow` deltas:
 - `ThreadEventWebFetchItem`
 - `ThreadEventWebSearchItem`
 
-## `@omnyo/plugin-sdk/provider-bridge/acp`
-
-- `experimental_acpAgentProbeSchema`
-- `experimental_acpLaunchSpecSchema`
-- `experimental_acpProviderBridge`
-- `experimental_probeAcpAgent`
-- `AcpAgentModelCatalog`
-- `AcpAgentProbe`
-- `AcpAgentProbeRequest`
-- `AcpAgentProfile`
-- `AcpClassifiedToolCall`
-- `AcpClientRequestOutcome`
-- `AcpDelegationReport`
-- `AcpDialect`
-- `AcpLaunchSpec`
-- `AcpToolCallContent`
-- `AcpToolCallStatus`
-- `AcpToolCallUpdateEvent`
-- `AcpToolIdentity`
-- `AcpToolKind`
-
 ## `@omnyo/plugin-sdk/provider-bridge/acp-next`
 
 - `experimental_acpAgentProbeSchema`
@@ -438,7 +416,6 @@ Context breakdowns are optional snapshots on `contextWindow` deltas:
 - `AcpAgentModelCatalog`
 - `AcpAgentProbe`
 - `AcpAgentProbeRequest`
-- `AcpAgentProfile`
 - `AcpClassifiedToolCall`
 - `AcpClientRequestOutcome`
 - `AcpDelegationReport`

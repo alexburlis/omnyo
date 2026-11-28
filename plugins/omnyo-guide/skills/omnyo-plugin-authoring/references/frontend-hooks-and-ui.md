@@ -155,8 +155,7 @@ reasoningLevel?, serviceTier?, permissionMode? })` sets the pickers as if
     still land there. Once a queued-message or sent-message editor closes,
     `insert`, `replace`, `submit` and `setSelection` throw and the older
     text methods warn and do nothing.
-  - Deprecated, still working for plugins built against older SDKs but gone
-    from the types: `useComposerView()` (use `useComposer()`), the
+  - Deprecated, gone from the types: the
     `experimental_submit`, `experimental_setSelection`,
     `experimental_onSubmitted` and `experimental_removeMention` names, and
     `richText.onDraftChange` (read `draft` instead).

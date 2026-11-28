@@ -1294,6 +1294,7 @@ function TestPermissionModePicker({
  */
 function TestVoiceInputTextarea({
   onValueChange,
+  onVoiceInputActiveChange: _onVoiceInputActiveChange,
   ...props
 }: ExperimentalVoiceInputTextareaProps) {
   return (
@@ -3051,6 +3052,7 @@ export function renderSlot<
     pluginId: options.pluginId ?? "test-plugin",
     questionFormHost: {
       shortcuts: new Map(),
+      registerChoiceHandler: () => () => {},
     },
     navigate,
     navigateCalls,

@@ -8,6 +8,7 @@ COPY packages/shared-ui/package.json ./packages/shared-ui/
 COPY packages/config/package.json ./packages/config/
 COPY packages/domain/package.json ./packages/domain/
 COPY packages/process-utils/package.json ./packages/process-utils/
+COPY plugins/plugin-api-docs/package.json ./plugins/plugin-api-docs/
 COPY apps/web/package.json ./apps/web/
 RUN corepack enable && pnpm install --frozen-lockfile --ignore-scripts --filter '@omnyo/web...'
 COPY packages/tsconfig ./packages/tsconfig

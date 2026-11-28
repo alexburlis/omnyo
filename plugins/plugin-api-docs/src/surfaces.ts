@@ -735,8 +735,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Bring any CLI agent into Omnyo, with its own models and icon",
           "Run every thread started with it through a bridge the plugin ships",
           "Report context usage, service tiers, and install status",
-          "Explain a provider's model list in one line, such as which account it uses",
-          "Manage native Claude profiles through api.sdk.providers.claudeProfiles in the private owner pilot and forward the selected profile in NewThreadRequest",
+          "Explain model lists in one line and manage native Claude profiles through the SDK",
         ],
         apiSymbols: [
           "contextSnapshotSchema",
@@ -1577,8 +1576,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Create attributed threads, send messages, and manage projects and machines like the [Omnyo CLI](cli)",
           "Import Codex or Claude Code chats as idle threads and retain attachments without a prompt",
           "Read shared chat work, publish source-bound observations, and revalidate a ready-only archive action",
-          "Start plugin updates in the background and follow their progress or rollback",
-          "Inspect usage choices and preview allowed fields; change consent or erase a client only on the user’s explicit action",
+          "Run background plugin updates and inspect usage consent or erasure on explicit user action",
         ],
         apiSymbols: [
           "PluginApi",

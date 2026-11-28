@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./product-map": "./src/product-map.tsx",
+    "./surface-copy": "./src/surface-copy.ts",
+    "./surfaces": "./src/surfaces.ts"
+  },
   "description": "Browse the Omnyo plugin API as an annotated map of the product.",
   "author": {
     "name": "bb",

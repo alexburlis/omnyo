@@ -12,17 +12,26 @@ import type { IconSvgElement } from "@hugeicons/react";
 import type { IconName } from "@/components/ui/icon";
 import FIRST_PARTY_PLUGINS from "./first-party-plugins.json";
 
+function matchesPluginName(pluginName: string, displayName: string): boolean {
+  return (
+    pluginName === displayName ||
+    pluginName.replace(/\s*\[EXPERIMENTAL\]$/u, "") === displayName
+  );
+}
+
 export function pluginIcon(displayName: string): IconName | null {
   return (
-    FIRST_PARTY_PLUGINS.find((plugin) => plugin.name === displayName)?.icon ??
-    null
+    FIRST_PARTY_PLUGINS.find((plugin) =>
+      matchesPluginName(plugin.name, displayName),
+    )?.icon ?? null
   );
 }
 
 export function firstPartyPluginId(displayName: string): string | null {
   return (
-    FIRST_PARTY_PLUGINS.find((plugin) => plugin.name === displayName)?.id ??
-    null
+    FIRST_PARTY_PLUGINS.find((plugin) =>
+      matchesPluginName(plugin.name, displayName),
+    )?.id ?? null
   );
 }
 

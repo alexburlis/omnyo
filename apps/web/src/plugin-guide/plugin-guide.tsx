@@ -1,10 +1,10 @@
 import { OmnyoMark } from "../landing/site-chrome";
-import { ProductMap } from "../../../../plugins/plugin-api-docs/src/product-map";
-import { plainSurfaceCopy } from "../../../../plugins/plugin-api-docs/src/surface-copy";
+import { ProductMap } from "omnyo-plugin-plugin-api-docs/product-map";
+import { plainSurfaceCopy } from "omnyo-plugin-plugin-api-docs/surface-copy";
 import {
   GROUP_BY_SURFACE_ID,
   type PluginSurface,
-} from "../../../../plugins/plugin-api-docs/src/surfaces";
+} from "omnyo-plugin-plugin-api-docs/surfaces";
 import { BRAND_ICON_URL_BY_NAME } from "./plugin-directory";
 
 function renderBrandIcon(displayName: string) {

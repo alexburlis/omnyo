@@ -231,15 +231,6 @@
     type dependencies. Declare packages imported by the plugin; unused shims
     are optional. `--check` writes nothing and fails for stale pins, missing
     artifacts or changed bytes. Run `pnpm install` after an update.
-  - `omnyo plugin migrate [path] [--yes]` — import the finite recorded
-    `@get-bb/plugin-sdk` and `@bb/plugin-sdk` layouts into the private SDK
-    contract. It converts metadata and source-bound imports, removes their
-    tsconfig maps, and preserves original declarations under
-    `vendor/legacy-plugin-sdk-v1/`. User bindings, prose, unknown files and
-    plugin IDs remain intact. Differing dual identities, malformed source
-    and archive collisions refuse before mutation. The command prints a
-    content-bound plan and asks before applying it; `--yes` selects that
-    same checked plan. Run `pnpm install` afterward.
   - `omnyo plugin dev [path]` — watch loop for an installed plugin (default:
     cwd): on every change it rebuilds the frontend bundle (when `omnyo.app` is
     declared; unminified, unlike `omnyo plugin build`) and reloads the plugin;

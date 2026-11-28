@@ -91,8 +91,12 @@ it("decorates native attention, respects settings, remounts with the sidebar and
       sidebarThreads: {
         threads: [
           thread("input", "waiting-for-input"),
-          thread("done", "unread-success"),
-          thread("queued", "queued-waiting"),
+          { ...thread("done", "open"), isUnread: true },
+          {
+            ...thread("queued", "open"),
+            queuedWork: "waiting",
+            isUnread: false,
+          },
         ],
       },
       sdk: {
