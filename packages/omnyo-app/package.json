@@ -46,7 +46,6 @@
     "host-daemon/dist/omnyo.cmd",
     "host-daemon/dist/omnyo-chunks",
     "host-daemon/dist/omnyo-file-search-worker.mjs",
-    "host-daemon/dist/omnyo-parcel-watcher-child.mjs",
     "host-daemon/dist/omnyo-plugin-host-worker.mjs",
     "host-daemon/dist/omnyo-process-launcher-worker.mjs",
     "host-daemon/dist/omnyo-provider-bridge-worker.mjs",

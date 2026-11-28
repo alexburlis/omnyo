@@ -421,8 +421,8 @@ export async function createPluginProcessTempAllocation(
 
   const admission = await assertStorageAdmission({
     directory: realpathSync(tmpdir()),
-    expectedBytes: 256 * 1024 ** 2,
-    minimumFreeBytes: 1024 ** 3,
+    expectedBytes: 16 * 1024 ** 2,
+    minimumFreeBytes: 48 * 1024 ** 2,
   });
 
   let registry = registryPath(args);

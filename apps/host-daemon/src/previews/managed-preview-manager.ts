@@ -72,9 +72,6 @@ function previewBaseEnvironment(
     }
   }
 
-  if (shellEnv.OMNYO_SERVER_URL !== undefined)
-    env.OMNYO_SERVER_URL = shellEnv.OMNYO_SERVER_URL;
-
   return env;
 }
 
@@ -601,7 +598,6 @@ export class ManagedPreviewManager {
         previewBaseEnvironment(this.options.shellEnv()),
       );
 
-      delete env.OMNYO_SERVER_URL;
       child = spawnPortableOutputProcess({
         command,
         args,

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -48,10 +49,23 @@ export async function writeHostAuthState(
     2,
   );
 
-  await fs.writeFile(authStatePath, `${payload}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
+  const tempPath = `${authStatePath}.${randomUUID()}.tmp`;
+
+  try {
+    await fs.writeFile(tempPath, `${payload}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+
+    if (process.platform !== "win32") {
+      await fs.chmod(tempPath, 0o600);
+    }
+
+    await fs.rename(tempPath, authStatePath);
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 interface ResolveServerUrlArgs {

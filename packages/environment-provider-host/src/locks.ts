@@ -54,7 +54,7 @@ function getCheckoutMutationAdmissionLockSpec(
   };
 }
 
-async function withCheckoutMutationAdmission<T>(
+export async function withCheckoutMutationAdmission<T>(
   checkoutPath: string,
   work: ProcessLocalQueuedLockWork<T>,
   signal?: AbortSignal,
@@ -64,6 +64,43 @@ async function withCheckoutMutationAdmission<T>(
     signal,
     work,
   });
+}
+
+async function resolveCheckoutMutationLockSpec(
+  checkoutPath: string,
+  options: GitProcessOptions,
+): Promise<ProcessLocalQueuedLockSpec> {
+  const result = await runGit(["rev-parse", "--absolute-git-dir"], {
+    cwd: checkoutPath,
+    ...options,
+  });
+
+  const gitDir = result.stdout.trim();
+
+  if (!gitDir) {
+    throw new Error(
+      `git rev-parse --absolute-git-dir returned no path for ${checkoutPath}`,
+    );
+  }
+
+  return { key: path.resolve(gitDir) };
+}
+
+export async function withCheckoutMutationLock<T>(
+  checkoutPath: string,
+  work: ProcessLocalQueuedLockWork<T>,
+  signal?: AbortSignal,
+  options: GitProcessOptions = {},
+): Promise<T> {
+  return withCheckoutMutationAdmission(
+    checkoutPath,
+    async () => {
+      const lock = await resolveCheckoutMutationLockSpec(checkoutPath, options);
+
+      return withProcessLocalQueuedLocks({ locks: [lock], signal, work });
+    },
+    signal,
+  );
 }
 
 async function tryResolveCheckoutMutationLockSpec(

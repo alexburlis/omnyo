@@ -10,11 +10,7 @@ export type {
   CatalogCacheScope,
 } from "./catalog-cache.js";
 
-export {
-  createSubprocessParcelWatcherBackend,
-  disposeParcelWatcherBackend,
-  setParcelWatcherBackend,
-} from "./parcel-watcher-backend.js";
+export { setParcelWatcherBackend } from "./parcel-watcher-backend.js";
 
 export type {
   HostWatcher,

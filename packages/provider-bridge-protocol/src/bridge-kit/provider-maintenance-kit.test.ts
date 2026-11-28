@@ -257,20 +257,54 @@ describe("provider maintenance kit", () => {
         "-ExecutionPolicy",
         "Bypass",
         "-Command",
-        "irm https://example.test/install.ps1 | iex",
+        "irm 'https://example.test/install.ps1' | iex",
       ],
-      displayCommand: "irm https://example.test/install.ps1 | iex",
+      displayCommand: "irm 'https://example.test/install.ps1' | iex",
     });
-    expect(
-      downloadedInstallerCommand("https://example.test/install.sh", {
+
+    const linuxCommand = downloadedInstallerCommand(
+      "https://example.test/install.sh",
+      {
         platform: "linux",
         powershellUrl: "https://example.test/install.ps1",
-      }).command,
-    ).toBe("sh");
+      },
+    );
+
+    expect(linuxCommand.command).toBe("sh");
+    expect(linuxCommand.args[0]).toBe("-c");
+    expect(linuxCommand.args[2]).toBe("_");
+    expect(linuxCommand.args[3]).toBe("https://example.test/install.sh");
+    expect(linuxCommand.args[1]).toContain('"$1"');
     expect(
       downloadedInstallerCommand("https://example.test/install.sh", {
         platform: "win32",
       }).command,
     ).toBe("sh");
+  });
+
+  it("rejects unsafe or non-HTTPS installer URLs", () => {
+    expect(() =>
+      downloadedInstallerCommand("http://example.test/install.sh"),
+    ).toThrow(/https/u);
+    expect(() =>
+      downloadedInstallerCommand("https://example.test/install.sh;id"),
+    ).toThrow(/Invalid installer URL/u);
+    expect(() =>
+      downloadedInstallerCommand("https://example.test/install.sh", {
+        platform: "win32",
+        powershellUrl: "https://example.test/install.ps1;whoami",
+      }),
+    ).toThrow(/Invalid installer URL/u);
+  });
+
+  it("handles sibling names starting with double dots in npmGlobalInstallSource", () => {
+    const npmBin = path.join(path.sep, "usr", "local", "bin");
+    expect(
+      npmGlobalInstallSource({
+        installed: true,
+        executablePath: path.join(npmBin, "..codex"),
+        npmBin,
+      }),
+    ).toBe("npmGlobal");
   });
 });

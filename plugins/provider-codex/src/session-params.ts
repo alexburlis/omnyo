@@ -7,6 +7,7 @@ import {
   type RuntimePermissionPolicy,
   type ServiceTier,
   experimental_compareVersions as compareVersions,
+  experimental_isPathWithinDirectory as isPathWithinDirectory,
   experimental_versionFrom as versionFrom,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import fs from "node:fs";
@@ -441,14 +442,7 @@ function isPathInsideOrEqual(
   parentPath: string,
   candidatePath: string,
 ): boolean {
-  const relative = path.relative(parentPath, candidatePath);
-
-  return (
-    relative === "" ||
-    (relative.length > 0 &&
-      !relative.startsWith("..") &&
-      !path.isAbsolute(relative))
-  );
+  return isPathWithinDirectory(parentPath, candidatePath);
 }
 
 function realpathContainedDirectory(

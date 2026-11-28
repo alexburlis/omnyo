@@ -31,6 +31,11 @@ export const serverHealthResponseSchema = z.object({
   serverMove: serverMoveHealthSchema.optional(),
 });
 
+export const serverMoveDownloadPathSchema = z
+  .string()
+  .min(1)
+  .regex(/^\/(?!\/)[^\r\n]*$/u, "Download path must be a relative root path");
+
 export const serverMoveCommandSchemas = {
   "server_access.prove_current_primary": z
     .object({
@@ -79,14 +84,14 @@ export const serverMoveCommandSchemas = {
       activationToken: activationTokenSchema,
       archive: z
         .object({
-          downloadPath: z.string().min(1),
+          downloadPath: serverMoveDownloadPathSchema,
           sha256: sha256HexSchema,
           sizeBytes: z.number().int().nonnegative(),
         })
         .strict(),
       appRuntime: z
         .object({
-          downloadPath: z.string().min(1),
+          downloadPath: serverMoveDownloadPathSchema,
           sha256: sha256HexSchema,
           sizeBytes: z.number().int().nonnegative(),
           version: z.string().min(1),

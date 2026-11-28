@@ -38,9 +38,12 @@ import {
   withoutBridgeRuntimeEnv,
   type BridgeToolCallRequest,
   experimental_defineProviderBridge,
+  experimental_filterBridgeChildEnvOverrides,
+  experimental_isPathWithinDirectory,
   isStandaloneBuiltinCompactCommand,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -833,22 +836,24 @@ async function closeThreadSessionsGracefully(message: string): Promise<void> {
   );
 }
 
+function canonicalPermissionPath(targetPath: string): string {
+  const resolved = resolvePath(targetPath);
+
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 function permissionPathCovers(
   grantPath: string,
   requestedPath: string,
 ): boolean {
-  const normalizedGrantPath = resolvePath(grantPath);
-  const normalizedRequestedPath = resolvePath(requestedPath);
-
-  if (normalizedGrantPath === normalizedRequestedPath) {
-    return true;
-  }
-
-  const grantPrefix = normalizedGrantPath.endsWith("/")
-    ? normalizedGrantPath
-    : `${normalizedGrantPath}/`;
-
-  return normalizedRequestedPath.startsWith(grantPrefix);
+  return experimental_isPathWithinDirectory(
+    canonicalPermissionPath(grantPath),
+    canonicalPermissionPath(requestedPath),
+  );
 }
 
 function permissionPathListCovers(
@@ -2136,7 +2141,7 @@ function buildSessionEnv(
   return {
     ...hostEnv,
     ...compactionTelemetry?.sessionEnv(hostEnv),
-    ...envOverrides,
+    ...experimental_filterBridgeChildEnvOverrides(envOverrides),
   };
 }
 

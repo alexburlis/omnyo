@@ -109,8 +109,15 @@ export async function cloneProject(args: {
           }
         };
 
+  if (args.remoteUrl.trimStart().startsWith("-")) {
+    throw new ExpectedCommandDispatchError(
+      "invalid_remote_url",
+      "Git remote URL cannot start with '-'",
+    );
+  }
+
   try {
-    await runGit(["clone", "--progress", args.remoteUrl, targetPath], {
+    await runGit(["clone", "--progress", "--", args.remoteUrl, targetPath], {
       cwd: path.dirname(targetPath),
       env: args.env,
       ...(args.shellPath !== undefined ? { shellPath: args.shellPath } : {}),

@@ -4,19 +4,43 @@ import {
   experimental_spawnPortableOutputProcess as spawnPortableOutputProcess,
 } from "@omnyo/plugin-sdk/host";
 import {
+  assertSafeGitRefArgument,
+  CONFLICT_PORCELAIN_STATUSES,
   createGitQueries,
-  resolvePreferredLocalDefaultBranch,
+  findWorktreeEntry,
+  hasPorcelainConflicts,
+  isPathInsideRoot,
+  parseWorktreeListPorcelain,
+  parseWorktreeListPorcelainWithHead,
+  selectAdoptableWorktrees,
+  WORKSPACE_GIT_OPERATION_MARKERS,
   type DefaultBranchRelation,
   type GitCommandResult,
   type GitProcessOptions,
   type GitTimeoutOptions,
 } from "./git-queries.js";
 
+export {
+  assertSafeGitRefArgument,
+  CONFLICT_PORCELAIN_STATUSES,
+  findWorktreeEntry,
+  hasPorcelainConflicts,
+  isPathInsideRoot,
+  parseWorktreeListPorcelain,
+  parseWorktreeListPorcelainWithHead,
+  selectAdoptableWorktrees,
+  WORKSPACE_GIT_OPERATION_MARKERS,
+};
+
 export type {
   DefaultBranchRefs,
   DefaultBranchRelation,
+  GitCheckoutRef,
   GitCommandResult,
   GitProcessOptions,
+  GitWorktreeEntry,
+  GitWorktreeEntryWithHead,
+  WorkspaceGitOperation,
 } from "./git-queries.js";
 
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -293,14 +317,15 @@ export const {
   hasRef,
   readBranchRelation,
   readDefaultBranchRefs,
+  readRepoDefaultBranch,
+  listGitWorktrees,
+  listGitWorktreesWithHead,
+  getCheckoutRef,
+  hasUncommittedChanges,
+  getWorkspaceGitOperation,
 } = gitQueries;
 
-const {
-  detectGitSource,
-  ensureGitRepo,
-  readLocalBranches,
-  readOriginHeadBranchName,
-} = gitQueries;
+const { detectGitSource, ensureGitRepo } = gitQueries;
 
 export async function readGitRepositoryState(
   cwd: string,
@@ -323,16 +348,8 @@ export async function readDefaultBranch(
   options: GitTimeoutOptions = {},
 ): Promise<string | undefined> {
   await ensureGitRepo(cwd, options);
-  const originHeadBranch = await readOriginHeadBranchName(cwd, options);
 
-  if (originHeadBranch !== undefined) {
-    return originHeadBranch;
-  }
-
-  return resolvePreferredLocalDefaultBranch(
-    await readLocalBranches(cwd, options),
-    undefined,
-  );
+  return readRepoDefaultBranch(cwd, options);
 }
 
 export async function findWorktreeForBranch(
@@ -340,27 +357,10 @@ export async function findWorktreeForBranch(
   branchName: string,
   options: GitTimeoutOptions = {},
 ): Promise<string | null> {
-  await ensureGitRepo(cwd, options);
+  const entries = await listGitWorktrees(cwd, options);
+  const match = entries.find((entry) => entry.branch === branchName);
 
-  const result = await runGit(["worktree", "list", "--porcelain"], {
-    cwd,
-    ...options,
-  });
-
-  let worktreePath: string | null = null;
-
-  for (const line of result.stdout.split("\n")) {
-    if (line.startsWith("worktree ")) {
-      worktreePath = line.slice("worktree ".length);
-    } else if (
-      line === `branch refs/heads/${branchName}` &&
-      worktreePath !== null
-    ) {
-      return worktreePath;
-    }
-  }
-
-  return null;
+  return match?.path ?? null;
 }
 
 export interface ResolveDefaultBaseBranchArgs {

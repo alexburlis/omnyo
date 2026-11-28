@@ -15,7 +15,7 @@ import {
   skillsConfigureParamsSchema,
   threadSpeedSetParamsSchema,
   modelListParamsSchema,
-  bridgeRequestEnvelopeSchema,
+  experimental_createBridgeCommandDecoder as createBridgeCommandDecoder,
   providerMaintenanceParamsSchema,
   providerInstallationRunParamsSchema,
   providerInstallationStatusParamsSchema,
@@ -194,8 +194,8 @@ export type TurnSteerParams = z.infer<typeof claudeTurnSteerParamsSchema>;
 
 export type ThreadStopParams = z.infer<typeof canonicalThreadStopParamsSchema>;
 
-const claudeCodeCommandMethods = new Set<string>(
-  claudeCodeCommandSchema.options.map((option) => option.shape.method.value),
+const decodeClaudeCodeBridgeCommand = createBridgeCommandDecoder(
+  claudeCodeCommandSchema,
 );
 
 type ClaudeCodeJsonRpcRequestDecodeResult =
@@ -209,45 +209,31 @@ type ClaudeCodeJsonRpcRequestDecodeResult =
       issues: string;
     };
 
-function formatZodIssues(error: z.ZodError): string {
-  return error.issues
-    .map((issue) => {
-      const path = issue.path.join(".");
-
-      return path ? `${path}: ${issue.message}` : issue.message;
-    })
-    .join("; ");
-}
-
 export function decodeClaudeCodeJsonRpcRequest(
   raw: unknown,
 ): ClaudeCodeJsonRpcRequestDecodeResult {
-  const envelope = bridgeRequestEnvelopeSchema.safeParse(raw);
+  const decoded = decodeClaudeCodeBridgeCommand(raw);
 
-  if (!envelope.success) return { kind: "not_a_request" };
-
-  const { id, method } = envelope.data;
-
-  if (!claudeCodeCommandMethods.has(method)) {
-    return { kind: "unknown_method", id, method };
+  switch (decoded.kind) {
+    case "ignored":
+      return { kind: "not_a_request" };
+    case "unknown-method":
+      return {
+        kind: "unknown_method",
+        id: decoded.id,
+        method: decoded.method,
+      };
+    case "invalid-params":
+      return {
+        kind: "invalid_params",
+        id: decoded.id,
+        method: decoded.method,
+        issues: decoded.issues,
+      };
+    case "request":
+      return {
+        kind: "request",
+        request: { ...decoded.request, jsonrpc: "2.0" },
+      };
   }
-
-  const command = claudeCodeCommandSchema.safeParse({
-    method,
-    params: envelope.data.params ?? {},
-  });
-
-  if (!command.success) {
-    return {
-      kind: "invalid_params",
-      id,
-      method,
-      issues: formatZodIssues(command.error),
-    };
-  }
-
-  return {
-    kind: "request",
-    request: { ...command.data, jsonrpc: "2.0", id },
-  };
 }

@@ -430,12 +430,25 @@ async function readSubscriptionUsage(
   });
 
   try {
+    const readExperimentalUsage: unknown = Reflect.get(
+      session,
+      "usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET",
+    );
+
+    if (typeof readExperimentalUsage !== "function") {
+      return null;
+    }
+
     const [account, report] = await Promise.all([
       session.accountInfo(),
-      session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
-        skipBehaviors: true,
-      }),
+      session
+        .usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+          skipBehaviors: true,
+        })
+        .catch(() => null),
     ]);
+
+    if (report === null) return null;
 
     const limits = report.rate_limits;
 

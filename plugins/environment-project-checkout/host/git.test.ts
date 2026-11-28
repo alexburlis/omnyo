@@ -1,13 +1,22 @@
 import fs from "node:fs/promises";
+import { createGitQueries } from "omnyo-environment-provider-host/git-queries";
 import { afterEach, expect, it, vi } from "vitest";
-import { getWorkspaceGitOperation } from "./git.js";
 
-vi.mock("omnyo-environment-provider-host/git", () => ({
-  runGit: async (args: string[]) => ({
+const { getWorkspaceGitOperation } = createGitQueries(
+  async (args) => ({
     stdout: args[0] === "rev-parse" ? "/repo/.git\n" : "UU conflict.txt\n",
+    stderr: "",
     exitCode: 0,
   }),
-}));
+  class TestWorkspaceError extends Error {
+    constructor(
+      readonly code: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  },
+);
 
 afterEach(() => vi.restoreAllMocks());
 

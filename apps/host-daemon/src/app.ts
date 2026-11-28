@@ -6,7 +6,7 @@ import {
   readProviderProcessMemory,
 } from "./memory-pressure.js";
 import { realpath } from "node:fs/promises";
-import { CommandMetadataCatalog } from "./command-metadata.js";
+import { WatchedCommandMetadataCatalog } from "./command-metadata.js";
 import {
   drainIsolatedFilesystemReaders,
   startFileChunkReader,
@@ -758,8 +758,8 @@ export async function createHostDaemonApp(
       ? new IsolatedCommandMetadataCatalog((scopes) => {
           sendServerMessage({ type: "command-catalog-change", scopes });
         }, hostWatcher)
-      : new CommandMetadataCatalog(hostWatcher, () => {
-          sendServerMessage({ type: "command-catalog-change" });
+      : new WatchedCommandMetadataCatalog(hostWatcher, (scopes) => {
+          sendServerMessage({ type: "command-catalog-change", scopes });
         });
 
   const connectTunnel = new ConnectTunnelClient({

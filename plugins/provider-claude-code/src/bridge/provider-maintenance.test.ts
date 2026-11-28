@@ -47,8 +47,11 @@ describe("Claude Code provider maintenance", () => {
       command: { command: "sh" },
       verification: { kind: "installed" },
     });
-    expect(run.available && run.command.args).toHaveLength(2);
-    expect(run.available && run.command.args[1]).toContain(
+    expect(run.available && run.command.args).toHaveLength(4);
+    expect(run.available && run.command.args[0]).toBe("-c");
+    expect(run.available && run.command.args[1]).toContain('"$1"');
+    expect(run.available && run.command.args[2]).toBe("_");
+    expect(run.available && run.command.args[3]).toBe(
       "https://claude.ai/install.sh",
     );
   });

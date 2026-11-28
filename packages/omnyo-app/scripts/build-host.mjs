@@ -14,6 +14,7 @@ import {
   copyDirectory,
   pruneUnreferencedChunks,
 } from "../../../scripts/build-utils.mjs";
+import { HOST_DAEMON_RUNTIME_FILES } from "../src/host-artifact-manifest.mjs";
 import { hostDependencyNames } from "./build-host-artifact.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
@@ -28,16 +29,7 @@ const hostDaemonSource = resolve(workspaceRoot, "apps", "host-daemon", "dist");
 
 const hostDaemonTarget = resolve(hostPackageRoot, "host-daemon", "dist");
 
-const hostDaemonFiles = [
-  "omnyo-file-search-worker.mjs",
-  "omnyo-parcel-watcher-child.mjs",
-  "omnyo-plugin-host-worker.mjs",
-  "omnyo-process-launcher-worker.mjs",
-  "omnyo-workspace-observer-child.mjs",
-  "omnyo-workspace-read-child.mjs",
-  "omnyo-provider-bridge-worker.mjs",
-  "daemon-bundle.mjs",
-];
+const hostDaemonFiles = HOST_DAEMON_RUNTIME_FILES;
 
 const sourcePackageJson = JSON.parse(
   await readFile(resolve(packageRoot, "package.json"), "utf8"),
