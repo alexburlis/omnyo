@@ -19,7 +19,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "node ../../scripts/build-package.mjs && node ../../scripts/build-node-entry.mjs src/commands/report-harness-efficiency.ts dist/commands/report-harness-efficiency.js",
+    "build": "node ../../scripts/build-package.mjs",
     "clean": "rimraf dist tsconfig.tsbuildinfo",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --config vitest.config.ts"

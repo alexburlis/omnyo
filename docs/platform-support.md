@@ -63,8 +63,8 @@ Agents, host daemons and plugin backends run on the server or enrolled hosts.
   `omnyo connect machine-code`, without an experiment), keeps the credential in the device keychain, and mints
   seven-day rolling sessions that end when the device is revoked; see
   [multiple-devices.md](multiple-devices.md).
-- Distribution: iOS beta through TestFlight and Android alpha APKs from the
-  [Android testing release](https://github.com/get-bb/bb/releases/tag/android-testing).
+- Distribution: iOS beta through TestFlight and Android alpha APKs from
+  [GitHub Releases](https://github.com/alexburlis/omnyo/releases).
   EAS builds and developer builds from source are available; see the
   [mobile README](../apps/mobile/README.md#release-eas). No public store release yet.
 - The built-in Push notifications plugin works on iOS and Android when the Omnyo
@@ -94,8 +94,9 @@ Device boundaries:
 - `omnyo ...`
 - source checkout package startup with `pnpm start`, `pnpm start:worktree`, or
   `pnpm start:worktree-remote`
-- source checkout validation with `pnpm install`, `pnpm build`,
-  `pnpm exec turbo run typecheck`, and `pnpm exec turbo run test`
+- source checkout validation with `pnpm install`, `pnpm format:check`,
+  `pnpm lint`, `pnpm typecheck`, `pnpm test:scripts`, `pnpm test:full`, and
+  `pnpm check:plugin-forks`
 - app + server + host-daemon startup on supported persistent-host OSes
 - local-path project creation and update in the app
 - unmanaged environments
@@ -219,27 +220,13 @@ rebuild the native dependency, for example `npm rebuild better-sqlite3`.
 
 ## CI And Validation
 
-- GitHub Actions uses Ubuntu as the required support gate for build,
-  typecheck, lint, test, and Linux smoke coverage.
-- Full build, typecheck, lint, and test checks run on Ubuntu with Node.js 22
-  only.
-- Pull requests run the `omnyo-app` tarball smoke on Ubuntu and macOS with Node.js
-  22, validating the packed npm artifact through `npx --package`.
-- Pushes to `main` and manually dispatched CI runs also run the `omnyo-app` tarball
-  smoke on Ubuntu and macOS with Node.js 24 and 26.
-- Branch protection should require `Checks (ubuntu-latest, Node 22.x)`,
-  `Package Smoke (ubuntu-latest, Node 22.x)`, and
-  `Package Smoke (macos-latest, Node 22.x)`. The Node.js 24 and 26 compatibility
-  smoke jobs do not run on pull requests and should not be configured as
-  required PR checks.
-- Native Windows CI runs on every pull request, described in
-  [windows-ci.md](windows-ci.md): the host package tests with lint and
-  typecheck, the remaining test suites in seven shards, and an app smoke that
-  boots `omnyo-app`, runs the `omnyo-app` tarball smoke, packages the desktop app, and
-  smoke tests the packaged app.
-- `apps/mobile` typecheck, lint, and unit tests run inside the Ubuntu
-  `Checks` and the `Tests (packages-*)` jobs like every other workspace package. The
-  iOS simulator Maestro flows run in `Mobile E2E`
-  (`.github/workflows/mobile-e2e.yml`) on the macOS runner only when a pull
-  request carries the `mobile-e2e` label, nightly on `main`, or on manual
-  dispatch; they are not a required check.
+- Public GitHub Actions CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
+  runs on Ubuntu with Node.js 22 as the required support gate for formatting,
+  linting, typechecking, root script tests, forkable plugin checks, and the
+  sharded workspace test suites (including isolated local server-move
+  integration tests).
+- Change selection uses `scripts/plan-ci.mjs` and `scripts/ci-test-shards.json`
+  on pull requests and runs full coverage on `main` pushes and manual
+  dispatches.
+- `apps/mobile` typecheck, lint, and unit tests run inside the Ubuntu `Checks`
+  and `Tests` jobs like every other workspace package.

@@ -188,7 +188,7 @@ it("falls back to full coverage for unknown paths", () => {
 });
 
 it("skips the matrix for CI documentation", () => {
-  const plan = fixture().plan("docs/ci-performance.md");
+  const plan = fixture().plan("docs/platform-support.md");
   expect(plan.tests.include).toEqual([]);
   expect(plan["windows-tests"].include).toEqual([]);
   expect(plan.buildNeeded).toBe(false);
@@ -243,7 +243,7 @@ it.each([
   [".pnpmfile.cjs", true],
   ["patches/sonner.patch", true],
   ["apps/app/src/index.ts", false],
-  ["docs/ci-performance.md", false],
+  ["docs/platform-support.md", false],
 ])("requires dependency validation for %s: %s", (path, required) => {
   const f = fixture();
   f.put(path, "changed\n");

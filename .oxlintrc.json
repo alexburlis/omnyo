@@ -9,12 +9,23 @@
     }
   ],
   "categories": {
-    "correctness": "off"
+    "correctness": "error"
   },
   "env": {
     "builtin": true
   },
   "rules": {
+    "no-control-regex": "off",
+    "no-constant-condition": "warn",
+    "no-self-assign": "warn",
+    "no-unsafe-finally": "warn",
+    "no-unsafe-optional-chaining": "warn",
+    "no-unused-expressions": "warn",
+    "no-unused-vars": "warn",
+    "no-useless-catch": "warn",
+    "no-useless-escape": "warn",
+    "no-useless-rename": "warn",
+    "require-yield": "warn",
     "omnyo/no-comments": "error",
     "oxc/no-accumulating-spread": "error",
     "anti-slop/no-array-filter-map": "off",
@@ -121,7 +132,6 @@
     {
       "files": [
         "packages/agent-runtime/src/**/*.ts",
-        "packages/provider-bridge-acp/src/bridge/agent-connection.ts",
         "packages/config/src/verified-process-stop.ts",
         "packages/host-workspace/src/git-host.ts"
       ],
@@ -341,6 +351,16 @@
         "anti-slop/no-module-mocking": "off",
         "anti-slop/no-chained-type-assertions": "off",
         "anti-slop/no-widen-then-assert": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/provider-bridge-acp-next/src/bridge/fake-acp-agent.mjs",
+        "apps/web/src/workflow-http.test.ts",
+        "apps/server/test/internal/internal-session-protocol-version.test.ts"
+      ],
+      "rules": {
+        "anti-slop/require-readable-spacing": "warn"
       }
     }
   ]

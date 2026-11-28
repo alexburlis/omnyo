@@ -269,6 +269,8 @@ async function privatePackFixture(work) {
     return rows;
   };
 
+  let workError = null;
+
   try {
     await runPack();
 
@@ -285,25 +287,41 @@ async function privatePackFixture(work) {
       fingerprint,
       selected,
     });
-  } finally {
-    for (const pid of actors) {
-      let absent = false;
+  } catch (error) {
+    workError = error;
+  }
 
-      try {
-        process.kill(-pid, 0);
-      } catch (error) {
-        if (error.code !== "ESRCH") throw error;
-        absent = true;
+  let cleanupError = null;
+
+  for (const pid of actors) {
+    let absent = false;
+
+    try {
+      process.kill(-pid, 0);
+    } catch (error) {
+      if (error.code !== "ESRCH") {
+        cleanupError = error;
+        break;
       }
 
-      if (!absent)
-        throw new Error(
-          "Owned SDK producer remains active; fixture retained: " + root,
-        );
+      absent = true;
     }
 
+    if (!absent) {
+      cleanupError = new Error(
+        "Owned SDK producer remains active; fixture retained: " + root,
+      );
+      break;
+    }
+  }
+
+  if (cleanupError === null) {
     await rm(root, { recursive: true });
   }
+
+  if (workError !== null) throw workError;
+
+  if (cleanupError !== null) throw cleanupError;
 }
 
 async function inspectPrivatePackFixtureArchive(archive) {

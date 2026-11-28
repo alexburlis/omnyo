@@ -2,12 +2,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUNDLED_PLUGINS } from "../../../apps/server/src/services/plugins/builtin-registry.ts";
+import {
+  expectedPluginTurboTasks,
+  isManagedPluginTaskKey,
+  parseTurboJson,
+} from "../../../scripts/sync-turbo-plugin-tasks.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 
-const turboSource = readFileSync(resolve(root, "turbo.json"), "utf8");
-
-const turbo = JSON.parse(turboSource.replace(/^\s*\/\/.*$/gm, ""));
+const turbo = parseTurboJson(root);
 
 describe("bundled plugin task graph", () => {
   it("prepares every registered plugin before assembly with separate output ownership", () => {
@@ -63,5 +66,35 @@ describe("bundled plugin task graph", () => {
     expect(
       readFileSync(resolve(root, "packages/plugin-build/src/cli.ts"), "utf8"),
     ).not.toContain("omnyo-app/package.json");
+  });
+
+  it("keeps every workspace plugin typecheck and test task in sync with turbo.json", () => {
+    const actual = Object.fromEntries(
+      Object.entries(turbo.tasks)
+        .filter(([key]) => isManagedPluginTaskKey(key))
+        .sort(([a], [b]) => a.localeCompare(b)),
+    );
+
+    const expected = Object.fromEntries(
+      Object.entries(expectedPluginTurboTasks(root)).sort(([a], [b]) =>
+        a.localeCompare(b),
+      ),
+    );
+
+    expect(actual).toEqual(expected);
+  });
+
+  it("hashes lint plugin rules and caches Vitest reports in turbo.json", () => {
+    expect(turbo.tasks.lint.inputs).toContain("$TURBO_ROOT$/tools/oxlint/**");
+    expect(turbo.tasks.lint.inputs).toContain(
+      "$TURBO_ROOT$/scripts/lib/semantic-comment.mjs",
+    );
+    expect(turbo.tasks.test.outputs).toContain(".vitest-report/**");
+
+    for (const [taskKey, task] of Object.entries(turbo.tasks)) {
+      if (taskKey.endsWith("#test")) {
+        expect(task.outputs, taskKey).toContain(".vitest-report/**");
+      }
+    }
   });
 });
