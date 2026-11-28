@@ -187,16 +187,6 @@ export const rpcContract = defineRpcContract({
     input: z.object({ accountId: accountIdSchema }).strict(),
     output: signInStartSchema,
   },
-  signInFinish: {
-    input: z
-      .object({
-        accountId: accountIdSchema,
-        sessionId: z.string().uuid(),
-        code: z.string().trim().min(1),
-      })
-      .strict(),
-    output: signInResultSchema,
-  },
   signInPoll: {
     input: z
       .object({ accountId: accountIdSchema, sessionId: z.string().uuid() })

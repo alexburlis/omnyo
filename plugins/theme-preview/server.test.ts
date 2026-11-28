@@ -79,6 +79,29 @@ describe("parseThemeSwatches", () => {
     expect(parsed.dark?.accent).toBe("#abcdef");
     expect(parsed.dark?.canvas).toBe("oklch(0.178 0.011 268)");
   });
+
+  it("parses swatches wrapped inside @layer and @media blocks and ignores nested child rules", () => {
+    const parsed = parseThemeSwatches(`
+      @layer base {
+        :root {
+          --canvas: #f0f0f0;
+          & .sidebar-override {
+            --canvas: #000000;
+          }
+        }
+        @media screen {
+          .dark {
+            --canvas: #101010;
+            --primary: #88c0d0;
+          }
+        }
+      }
+    `);
+
+    expect(parsed.light?.canvas).toBe("#f0f0f0");
+    expect(parsed.dark?.canvas).toBe("#101010");
+    expect(parsed.dark?.primary).toBe("#88c0d0");
+  });
 });
 
 describe("createCatalogLoader", () => {
@@ -572,6 +595,63 @@ describe("installed plugin manifest continuity", () => {
       }
     },
   );
+
+  it("rejects plugin theme css paths that escape rootDir", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "omnyo-plugin-theme-escape-"));
+    const pluginDir = join(parent, "plugin");
+    await mkdir(pluginDir, { recursive: true });
+    await writeFile(join(parent, "secret.css"), ":root { --canvas: #ff0000; }");
+    await writeFile(
+      join(pluginDir, "package.json"),
+      JSON.stringify({
+        name: "omnyo-plugin-theme-escape",
+        version: "1.0.0",
+        omnyo: {
+          ...metadata,
+          themes: [{ id: "theme-a", name: "Theme A", css: "../secret.css" }],
+        },
+      }),
+    );
+
+    const warnings: string[] = [];
+
+    const api = {
+      sdk: {
+        theme: {
+          catalog: async () => ({
+            active: { themeId },
+            custom: [],
+            plugins: [{ id: themeId, name: "Theme A" }],
+            dir: null,
+          }),
+          set: async () => undefined,
+        },
+        plugins: {
+          list: async () => ({
+            plugins: [{ id: "fixture", rootDir: pluginDir }],
+          }),
+        },
+      },
+      log: {
+        info() {},
+        warn(message: string) {
+          warnings.push(message);
+        },
+      },
+    } as unknown as PluginApi;
+
+    try {
+      const catalog = await createCatalogLoader(api).catalog();
+      expect(
+        catalog.themes.find((theme) => theme.id === themeId)?.light,
+      ).toBeNull();
+      expect(warnings.some((message) => message.includes("escapes"))).toBe(
+        true,
+      );
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("theme watcher", () => {

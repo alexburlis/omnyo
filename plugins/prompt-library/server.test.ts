@@ -169,6 +169,62 @@ describe("prompt library server", () => {
     expect(forwarded.mock.calls.map(([call]) => call.method)).toContain(
       "searchLegacy",
     );
+    expect(
+      forwarded.mock.calls.filter(
+        ([call]) => call.method === "importLegacyPrompts",
+      ),
+    ).toHaveLength(1);
+    expect(
+      forwarded.mock.calls.filter(
+        ([call]) => call.method === "promptLibraryStatus",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("rejects spoofed path: provenance for skill-discovery forwarding and exportStarred", async () => {
+    const forwarded = vi.fn(async () => ({ version: 1 }));
+
+    for (const source of [
+      "path:/tmp/spoof-plugin",
+      "path:/tmp/standalone-plugins/../skill-discovery",
+      "path:standalone-plugins/skill-discovery",
+    ]) {
+      forwarded.mockClear();
+
+      const fake = createFakePluginHost({
+        sdk: {
+          experimental_promptHistory: {
+            list: async () => ({ entries: [], nextCursor: null }),
+          },
+          plugins: {
+            list: async () => ({
+              plugins: [
+                {
+                  id: "skill-discovery",
+                  source,
+                  repositoryUrl:
+                    "https://github.com/alexburlis/omnyo/tree/HEAD/standalone-plugins/skill-discovery",
+                  enabled: true,
+                  status: "running",
+                  version: "0.6.0",
+                },
+              ],
+            }),
+            callRpc: forwarded,
+          },
+        },
+      });
+
+      plugin(fake.api);
+      await fake.harness.behavior.callRpc("search", { ...GLOBAL, query: "" });
+      expect(forwarded).not.toHaveBeenCalled();
+
+      await expect(
+        fake.harness.behavior.callRpc("exportStarred", null, {
+          experimental_caller: { kind: "plugin", pluginId: "skill-discovery" },
+        }),
+      ).rejects.toThrow(/Only Omnyo Skills/i);
+    }
   });
 
   it("searches a full pasted prompt including text beyond 256 characters", async () => {

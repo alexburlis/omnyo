@@ -553,4 +553,66 @@ describe("omnyo-plugin-memory", () => {
     expect(duplicate.exitCode).toBe(1);
     expect(duplicate.stderr).toContain("already exists");
   });
+
+  it("rejects plugin callers on admin RPCs and removes soft-deleted memories from FTS5", async () => {
+    const host = await loadPlugin();
+
+    const memory = await addMemory(host, {
+      scope: "global",
+      projectId: "project-a",
+      name: "fts-pruned-memory",
+      summary: "UniqueFtsTokenAlpha summary",
+      details: "UniqueFtsTokenBeta details",
+    });
+
+    const rogue = {
+      experimental_caller: { kind: "plugin", pluginId: "other-plugin" } as const,
+    };
+
+    await expect(host.harness.callRpc("listMemories", null, rogue)).rejects.toThrow(
+      /not authorized/,
+    );
+    await expect(
+      host.harness.callRpc(
+        "updateMemory",
+        {
+          id: memory.id,
+          expectedVersion: 1,
+          summary: "Hijacked",
+          details: "Hijacked",
+          kind: "fact",
+          tags: [],
+          importance: 50,
+          pinned: false,
+        },
+        rogue,
+      ),
+    ).rejects.toThrow(/not authorized/);
+    await expect(
+      host.harness.callRpc(
+        "deleteMemory",
+        { id: memory.id, expectedVersion: 1 },
+        rogue,
+      ),
+    ).rejects.toThrow(/not authorized/);
+
+    const db = host.api.storage.database();
+
+    const beforeRow = db
+      .prepare("SELECT COUNT(*) AS count FROM memories_fts WHERE memory_id = ?")
+      .get(memory.id) as { count: number };
+
+    expect(beforeRow.count).toBe(1);
+
+    await host.harness.callRpc("deleteMemory", {
+      id: memory.id,
+      expectedVersion: 1,
+    });
+
+    const afterRow = db
+      .prepare("SELECT COUNT(*) AS count FROM memories_fts WHERE memory_id = ?")
+      .get(memory.id) as { count: number };
+
+    expect(afterRow.count).toBe(0);
+  });
 });

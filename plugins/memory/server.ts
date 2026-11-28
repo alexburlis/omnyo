@@ -4,6 +4,7 @@ import {
   PluginCliError,
   cliCommand,
   defineCli,
+  type ExperimentalPluginRpcHandlerContext,
   type PluginApi,
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -846,14 +847,39 @@ export default async function plugin(api: PluginApi) {
      CREATE TRIGGER IF NOT EXISTS memories_fts_delete AFTER DELETE ON memories BEGIN
        DELETE FROM memories_fts WHERE memory_id = old.id;
      END;`,
+    `DROP TRIGGER IF EXISTS memories_fts_insert;
+     DROP TRIGGER IF EXISTS memories_fts_update;
+     CREATE TRIGGER memories_fts_insert AFTER INSERT ON memories
+       WHEN new.deleted_at IS NULL BEGIN
+       INSERT INTO memories_fts(memory_id, name, summary, details, tags)
+       VALUES (new.id, new.name, new.summary, new.details, new.tags_json);
+     END;
+     CREATE TRIGGER memories_fts_update
+       AFTER UPDATE OF name, summary, details, tags_json, deleted_at ON memories BEGIN
+       DELETE FROM memories_fts WHERE memory_id = old.id;
+       INSERT INTO memories_fts(memory_id, name, summary, details, tags)
+       SELECT new.id, new.name, new.summary, new.details, new.tags_json
+       WHERE new.deleted_at IS NULL;
+     END;
+     DELETE FROM memories_fts
+     WHERE memory_id IN (SELECT id FROM memories WHERE deleted_at IS NOT NULL);`,
   ]);
   const store = new MemoryStore(db);
 
+  const requireClient = (context: ExperimentalPluginRpcHandlerContext): void => {
+    if (context.experimental_caller.kind !== "client") {
+      throw new Error("Memory RPC caller is not authorized");
+    }
+  };
+
   api.rpc.register(memoryRpcContract, {
-    listMemories() {
+    listMemories(_input, context) {
+      requireClient(context);
+
       return { memories: store.listAll() };
     },
-    updateMemory(input) {
+    updateMemory(input, context) {
+      requireClient(context);
       const { id } = input;
       const current = store.getAdmin(id);
 
@@ -877,7 +903,8 @@ export default async function plugin(api: PluginApi) {
 
       return { memory };
     },
-    deleteMemory(input) {
+    deleteMemory(input, context) {
+      requireClient(context);
       const { id } = input;
       const current = store.getAdmin(id);
 

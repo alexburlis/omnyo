@@ -2806,9 +2806,7 @@ export class AccountPoolHub {
         .fetch(url, {
           method: request.method,
           headers,
-          ...(account.provider === "codex" && account.kind === "api-key"
-            ? { redirect: "error" }
-            : {}),
+          redirect: "error",
           ...(request.method === "GET" || request.method === "HEAD"
             ? {}
             : { body: upstreamBody }),

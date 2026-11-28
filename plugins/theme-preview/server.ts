@@ -1,6 +1,6 @@
 import { watch, type FSWatcher } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
   defineRpcContract,
   experimental_pluginPackageJsonSchemaV1,
@@ -97,6 +97,180 @@ export function classifySelector(
   return null;
 }
 
+function isContainedPath(rootDir: string, candidatePath: string): boolean {
+  const resolvedRoot = resolve(rootDir);
+  const resolvedCandidate = resolve(candidatePath);
+  const rel = relative(resolvedRoot, resolvedCandidate);
+
+  return (
+    rel.length > 0 &&
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel)
+  );
+}
+
+function collectCssRules(
+  source: string,
+  onRule: (selector: string, body: string) => void,
+): void {
+  let index = 0;
+
+  const skipString = (quote: string) => {
+    index += 1;
+
+    while (index < source.length) {
+      const ch = source[index];
+
+      if (ch === "\\") {
+        index += 2;
+        continue;
+      }
+
+      index += 1;
+
+      if (ch === quote) break;
+    }
+  };
+
+  const scan = (end: number) => {
+    let headerStart = index;
+
+    while (index < end) {
+      const ch = source[index];
+
+      if (ch === "'" || ch === '"') {
+        skipString(ch);
+        continue;
+      }
+
+      if (ch === ";") {
+        index += 1;
+        headerStart = index;
+        continue;
+      }
+
+      if (ch === "{") {
+        const header = source.slice(headerStart, index).trim();
+        const bodyStart = index + 1;
+        let depth = 1;
+        index += 1;
+
+        while (index < end && depth > 0) {
+          const inner = source[index];
+
+          if (inner === "'" || inner === '"') {
+            skipString(inner);
+            continue;
+          }
+
+          if (inner === "{") depth += 1;
+          else if (inner === "}") depth -= 1;
+          index += 1;
+        }
+
+        const bodyEnd = depth === 0 ? index - 1 : index;
+
+        if (header.startsWith("@")) {
+          if (/^@(?:layer|media|supports|scope|container)\b/i.test(header)) {
+            const saved = index;
+            index = bodyStart;
+            scan(bodyEnd);
+            index = saved;
+          }
+        } else if (header.length > 0) {
+          const directBody = stripNestedBlocks(source.slice(bodyStart, bodyEnd));
+          onRule(header, directBody);
+        }
+
+        headerStart = index;
+        continue;
+      }
+
+      index += 1;
+    }
+  };
+
+  scan(source.length);
+}
+
+function stripNestedBlocks(body: string): string {
+  let result = "";
+  let index = 0;
+  let statementStart = 0;
+
+  while (index < body.length) {
+    const ch = body[index];
+
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      index += 1;
+
+      while (index < body.length) {
+        if (body[index] === "\\") {
+          index += 2;
+          continue;
+        }
+
+        const curr = body[index];
+        index += 1;
+
+        if (curr === quote) break;
+      }
+
+      continue;
+    }
+
+    if (ch === ";") {
+      index += 1;
+      result += body.slice(statementStart, index);
+      statementStart = index;
+      continue;
+    }
+
+    if (ch === "{") {
+      let depth = 1;
+      index += 1;
+
+      while (index < body.length && depth > 0) {
+        const inner = body[index];
+
+        if (inner === "'" || inner === '"') {
+          const quote = inner;
+          index += 1;
+
+          while (index < body.length) {
+            if (body[index] === "\\") {
+              index += 2;
+              continue;
+            }
+
+            const curr = body[index];
+            index += 1;
+
+            if (curr === quote) break;
+          }
+
+          continue;
+        }
+
+        if (inner === "{") depth += 1;
+        else if (inner === "}") depth -= 1;
+        index += 1;
+      }
+
+      statementStart = index;
+      continue;
+    }
+
+    index += 1;
+  }
+
+  result += body.slice(statementStart);
+
+  return result;
+}
+
 export function parseThemeSwatches(css: string): {
   light: ThemeSwatch | null;
   dark: ThemeSwatch | null;
@@ -110,14 +284,13 @@ export function parseThemeSwatches(css: string): {
   };
 
   const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const blocks = source.matchAll(/([^{}]+)\{([^{}]*)\}/g);
 
-  for (const block of blocks) {
-    const mode = classifySelector(block[1]);
+  collectCssRules(source, (selector, body) => {
+    const mode = classifySelector(selector);
 
-    if (!mode) continue;
+    if (!mode) return;
 
-    for (const declaration of block[2].matchAll(
+    for (const declaration of body.matchAll(
       /--([a-zA-Z0-9-]+)\s*:\s*([^;]+);/g,
     )) {
       if (mode === "shared") {
@@ -127,7 +300,7 @@ export function parseThemeSwatches(css: string): {
         declarations[mode].set(declaration[1], declaration[2].trim());
       }
     }
-  }
+  });
 
   const resolveToken = (
     name: string,
@@ -189,7 +362,9 @@ export function parseThemeSwatches(css: string): {
 }
 
 function customThemeCssCandidates(dir: string, id: string): string[] {
-  return [resolve(dir, id, "theme.css"), resolve(dir, `${id}.css`)];
+  return [resolve(dir, id, "theme.css"), resolve(dir, `${id}.css`)].filter(
+    (candidate) => isContainedPath(dir, candidate),
+  );
 }
 
 async function readCustomThemeCss(
@@ -437,7 +612,27 @@ async function pluginThemeCssPath(
 
   const entry = manifest.omnyo.themes?.find((theme) => theme.id === localId);
 
-  return entry?.css ? resolve(rootDir, entry.css) : null;
+  if (!entry?.css) return null;
+  const candidate = resolve(rootDir, entry.css);
+
+  if (!isContainedPath(rootDir, candidate)) {
+    throw new Error(
+      `theme css path "${entry.css}" escapes plugin root directory`,
+    );
+  }
+
+  const [realRoot, realCandidate] = await Promise.all([
+    realpath(rootDir),
+    realpath(candidate),
+  ]);
+
+  if (!isContainedPath(realRoot, realCandidate)) {
+    throw new Error(
+      `theme css path "${entry.css}" escapes plugin root directory via symlink`,
+    );
+  }
+
+  return realCandidate;
 }
 
 async function readPluginThemeCss(

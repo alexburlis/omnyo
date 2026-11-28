@@ -31,6 +31,7 @@ import {
 } from "./preferences.js";
 import {
   createPushSender,
+  expoPushUrlSchema,
   type CreatePushSenderArgs,
   type LastSendOutcome,
 } from "./sender.js";
@@ -198,7 +199,7 @@ export function createPushNotificationsPlugin(
         label: "Expo push relay URL",
         description: "The Expo push relay endpoint used for mobile delivery.",
         default: DEFAULT_EXPO_PUSH_URL,
-        experimental_schema: z.string().url(),
+        experimental_schema: expoPushUrlSchema,
       },
     });
 

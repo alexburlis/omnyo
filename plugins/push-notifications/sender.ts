@@ -185,6 +185,29 @@ export interface ExpoPushMessage {
   priority: "high";
 }
 
+export function isAllowedExpoPushUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+
+    if (parsed.protocol !== "https:") return false;
+
+    if (parsed.username !== "" || parsed.password !== "") return false;
+    const host = parsed.hostname.toLowerCase();
+
+    return host === "exp.host" || host.endsWith(".exp.host");
+  } catch {
+    return false;
+  }
+}
+
+export const expoPushUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    isAllowedExpoPushUrl,
+    "Expo push relay URL must use https:// on exp.host",
+  );
+
 export type PushSenderFetch = (
   url: string,
   init: {
@@ -192,6 +215,7 @@ export type PushSenderFetch = (
     headers: Record<string, string>;
     body: string;
     dispatcher: Dispatcher;
+    redirect: "error";
   },
 ) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
@@ -1062,7 +1086,17 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     let status: number;
 
     try {
-      const url = new URL("getReceipts", await args.getExpoPushUrl());
+      const baseUrl = await args.getExpoPushUrl();
+
+      if (!isAllowedExpoPushUrl(baseUrl)) {
+        throw new Error("Disallowed Expo push relay URL");
+      }
+
+      const url = new URL("getReceipts", baseUrl);
+
+      if (!isAllowedExpoPushUrl(url.toString())) {
+        throw new Error("Disallowed Expo push receipts URL");
+      }
 
       const response = await fetchImpl(url.toString(), {
         method: "POST",
@@ -1072,6 +1106,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         },
         body: JSON.stringify({ ids: batch.map((receipt) => receipt.ticketId) }),
         dispatcher: activeDispatcher,
+        redirect: "error",
       });
 
       status = response.status;
@@ -1238,7 +1273,13 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     let status: number;
 
     try {
-      const response = await fetchImpl(await args.getExpoPushUrl(), {
+      const targetUrl = await args.getExpoPushUrl();
+
+      if (!isAllowedExpoPushUrl(targetUrl)) {
+        throw new Error("Disallowed Expo push relay URL");
+      }
+
+      const response = await fetchImpl(targetUrl, {
         method: "POST",
         headers: {
           accept: "application/json",
@@ -1246,6 +1287,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         },
         body: JSON.stringify(batch.map((delivery) => delivery.message)),
         dispatcher: activeDispatcher,
+        redirect: "error",
       });
 
       status = response.status;

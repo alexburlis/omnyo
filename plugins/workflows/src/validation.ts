@@ -1,6 +1,10 @@
-import Ajv from "ajv";
+import Ajv, { type ValidateFunction } from "ajv";
 import { z } from "zod";
-import { canonicalizeJson } from "./cache.js";
+import {
+  assertBoundedJson,
+  canonicalizeJson,
+  SCHEMA_LIMITS,
+} from "./json-value.js";
 import type {
   JsonObject,
   JsonSchema,
@@ -22,15 +26,39 @@ export const AGENT_OPTION_KEYS = new Set([
   "phase",
 ]);
 
-const MAX_SCHEMA_BYTES = 64 * 1024;
-
-const MAX_SCHEMA_DEPTH = 32;
-
-const MAX_SCHEMA_NODES = 4_096;
-
 const MAX_SCHEMA_PROPERTIES = 256;
 
 const MAX_SCHEMA_ENUM_VALUES = 256;
+
+const MAX_COMPILED_SCHEMA_CACHE = 256;
+
+const validationAjv = new Ajv({ strict: false, allErrors: true });
+
+const compiledValidationCache = new Map<string, ValidateFunction>();
+
+function compileValidatedSchema(schema: JsonSchema): ValidateFunction {
+  const key = canonicalizeJson(schema);
+  const existing = compiledValidationCache.get(key);
+
+  if (existing !== undefined) {
+    compiledValidationCache.delete(key);
+    compiledValidationCache.set(key, existing);
+
+    return existing;
+  }
+
+  const validator = validationAjv.compile(schema);
+
+  if (compiledValidationCache.size >= MAX_COMPILED_SCHEMA_CACHE) {
+    const oldest = compiledValidationCache.keys().next();
+
+    if (!oldest.done) compiledValidationCache.delete(oldest.value);
+  }
+
+  compiledValidationCache.set(key, validator);
+
+  return validator;
+}
 
 const SUPPORTED_SCHEMA_KEYWORDS = new Set([
   "$comment",
@@ -176,144 +204,11 @@ export function assertValidJsonSchema(
     throw new Error(`${path} must be a JSON Schema object or boolean`);
   }
 
-  const stack: Array<{
-    value: unknown;
-    depth: number;
-    path: string;
-    exiting?: boolean;
-  }> = [{ value: schema, depth: 0, path }];
-
-  const ancestors = new Set<object>();
-  let nodes = 0;
-
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-
-    if (current.exiting) {
-      ancestors.delete(current.value as object);
-      continue;
-    }
-
-    nodes += 1;
-
-    if (nodes > MAX_SCHEMA_NODES) {
-      throw new Error(`${path} exceeds the ${MAX_SCHEMA_NODES}-node limit`);
-    }
-
-    if (current.depth > MAX_SCHEMA_DEPTH) {
-      throw new Error(
-        `${path} exceeds the maximum depth of ${MAX_SCHEMA_DEPTH}`,
-      );
-    }
-
-    const value = current.value;
-
-    if (
-      value === null ||
-      typeof value === "string" ||
-      typeof value === "boolean"
-    ) {
-      continue;
-    }
-
-    if (typeof value === "number") {
-      if (!Number.isFinite(value)) {
-        throw new Error(`${current.path} contains a non-finite number`);
-      }
-
-      continue;
-    }
-
-    if (typeof value !== "object") {
-      throw new Error(`${current.path} contains a non-JSON value`);
-    }
-
-    if (ancestors.has(value)) {
-      throw new Error(`${current.path} contains a cyclic value`);
-    }
-
-    ancestors.add(value);
-    stack.push({ ...current, exiting: true });
-
-    if (Array.isArray(value)) {
-      const keys = Object.keys(value);
-
-      if (
-        keys.length !== value.length ||
-        keys.some((key, index) => key !== String(index))
-      ) {
-        throw new Error(`${current.path} contains a sparse or decorated array`);
-      }
-
-      for (let index = value.length - 1; index >= 0; index -= 1) {
-        stack.push({
-          value: value[index],
-          depth: current.depth + 1,
-          path: `${current.path}[${index}]`,
-        });
-      }
-    } else {
-      const prototype = Object.getPrototypeOf(value);
-
-      if (prototype !== Object.prototype && prototype !== null) {
-        throw new Error(
-          `${current.path} contains an object with an unsafe prototype`,
-        );
-      }
-
-      const keys = Reflect.ownKeys(value);
-
-      for (let index = keys.length - 1; index >= 0; index -= 1) {
-        const key = keys[index]!;
-
-        if (typeof key !== "string") {
-          throw new Error(`${current.path} contains a symbol-keyed property`);
-        }
-
-        if (
-          key === "__proto__" ||
-          key === "constructor" ||
-          key === "prototype"
-        ) {
-          throw new Error(
-            `${current.path} contains forbidden key ${JSON.stringify(key)}`,
-          );
-        }
-
-        const descriptor = Object.getOwnPropertyDescriptor(value, key);
-
-        if (
-          descriptor === undefined ||
-          !descriptor.enumerable ||
-          !("value" in descriptor)
-        ) {
-          throw new Error(`${current.path}.${key} contains an unsafe property`);
-        }
-
-        stack.push({
-          value: descriptor.value,
-          depth: current.depth + 1,
-          path: `${current.path}.${key}`,
-        });
-      }
-    }
-  }
-
-  const serialized = JSON.stringify(schema);
-
-  if (serialized === undefined) throw new Error(`${path} is not JSON`);
-  const sizeBytes = new TextEncoder().encode(serialized).byteLength;
-
-  if (sizeBytes > MAX_SCHEMA_BYTES) {
-    throw new Error(
-      `${path} exceeds the ${MAX_SCHEMA_BYTES} byte limit (${sizeBytes} bytes)`,
-    );
-  }
-
+  assertBoundedJson(schema, path, SCHEMA_LIMITS);
   assertSupportedSchema(schema, path);
 
   try {
-    new Ajv({ strict: false, allErrors: true }).compile(schema);
+    compileValidatedSchema(schema);
   } catch (error) {
     throw new Error(
       `${path} is not a valid JSON Schema: ${error instanceof Error ? error.message : String(error)}`,

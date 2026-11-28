@@ -13,16 +13,25 @@ export type ThreadListIndicatorState = Parameters<
 
 export type ThreadListIndicatorKind = PluginSidebarThreadIndicator;
 
+const OPTIONAL_INPUT_BLOCKING_INDICATORS = new Set<ThreadListIndicatorKind>([
+  "waiting-for-input",
+  "unread-error",
+  "dependency-failed",
+  "callback-waiting",
+]);
+
 export function resolveThreadListIndicator(
   state: ThreadListIndicatorState,
 ): ThreadListIndicatorKind {
+  const resolved = experimental_threadIndicators.resolve(state);
+
   if (
-    state.work?.primary.label !== "needs-you" &&
+    !OPTIONAL_INPUT_BLOCKING_INDICATORS.has(resolved) &&
     (state.work?.optionalInput.length ?? 0) > 0
   )
     return "input-welcome";
 
-  return experimental_threadIndicators.resolve(state);
+  return resolved;
 }
 
 export function getThreadListIndicatorLabel(

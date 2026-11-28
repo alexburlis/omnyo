@@ -134,6 +134,7 @@ describe("getSidebarThreadComparator", () => {
         thread({
           id: "active_old",
           status: "active",
+          runtimeStatus: "active",
           createdAt: 10,
           latestAttentionAt: 2000,
         }),
@@ -146,6 +147,7 @@ describe("getSidebarThreadComparator", () => {
         thread({
           id: "active_new",
           status: "active",
+          runtimeStatus: "active",
           createdAt: 20,
           latestAttentionAt: 1500,
         }),

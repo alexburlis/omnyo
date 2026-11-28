@@ -410,14 +410,6 @@ export default function accountUsagePlugin(api: PluginApi): void {
 
       return { provider: "codex", ...started };
     },
-    signInFinish: (_input, context): SignInResult => {
-      requireClient(context);
-
-      return {
-        status: "error",
-        message: "For a Claude subscription, sign in directly in Claude Code.",
-      };
-    },
     signInPoll: async (
       { accountId, sessionId },
       context,

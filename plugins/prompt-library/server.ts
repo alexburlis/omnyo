@@ -41,10 +41,61 @@ const JSON_OPTION = {
   description: "Emit machine-readable JSON",
 } as const;
 
+const TRUSTED_SKILLS_PATH_PROVENANCE = [
+  {
+    suffix: ["omnyo-plugins", "skill-discovery"],
+    repositoryUrl:
+      "https://github.com/alexburlis/omnyo-plugins/tree/HEAD/skill-discovery",
+  },
+  {
+    suffix: ["standalone-plugins", "skill-discovery"],
+    repositoryUrl:
+      "https://github.com/alexburlis/omnyo/tree/HEAD/standalone-plugins/skill-discovery",
+  },
+] as const;
+
+function isTrustedSkillsPathSource(
+  source: string,
+  repositoryUrl: string | null,
+): boolean {
+  if (!source.startsWith("path:") || repositoryUrl === null) return false;
+  const rawPath = source.slice("path:".length);
+
+  if (
+    rawPath.length === 0 ||
+    rawPath.includes("\0") ||
+    (!rawPath.startsWith("/") && !/^[A-Za-z]:[\\/]/u.test(rawPath))
+  ) {
+    return false;
+  }
+
+  const segments = rawPath.split(/[/\\]+/u).filter((segment) => segment.length > 0);
+
+  if (segments.some((segment) => segment === "." || segment === "..")) {
+    return false;
+  }
+
+  return TRUSTED_SKILLS_PATH_PROVENANCE.some(
+    ({ suffix, repositoryUrl: expectedUrl }) =>
+      repositoryUrl === expectedUrl &&
+      segments.length >= suffix.length &&
+      suffix.every(
+        (expectedSegment, index) =>
+          segments[segments.length - suffix.length + index] === expectedSegment,
+      ),
+  );
+}
+
 export default function promptLibraryPlugin(api: PluginApi): void {
   const db = api.storage.database();
   api.storage.migrate(db, STARRED_PROMPT_MIGRATIONS);
   const store = createStarredPromptStore(db);
+  let migratedSkillsInstanceKey: string | null = null;
+
+  let migrationInFlight: {
+    key: string;
+    promise: Promise<void>;
+  } | null = null;
 
   function isOmnyoSkills(plugin: {
     id: string;
@@ -54,12 +105,62 @@ export default function promptLibraryPlugin(api: PluginApi): void {
     return (
       plugin.id === "skill-discovery" &&
       (plugin.source === "builtin:skill-discovery" ||
-        (plugin.source.startsWith("path:") &&
-          (plugin.repositoryUrl ===
-            "https://github.com/alexburlis/omnyo-plugins/tree/HEAD/skill-discovery" ||
-            plugin.repositoryUrl ===
-              "https://github.com/alexburlis/omnyo/tree/HEAD/standalone-plugins/skill-discovery")))
+        isTrustedSkillsPathSource(plugin.source, plugin.repositoryUrl))
     );
+  }
+
+  async function ensureLegacyImported(
+    pluginId: string,
+    instanceKey: string,
+  ): Promise<void> {
+    if (migratedSkillsInstanceKey === instanceKey) return;
+
+    if (migrationInFlight?.key === instanceKey) {
+      await migrationInFlight.promise;
+
+      return;
+    }
+
+    const run = (async () => {
+      const status = await api.sdk.plugins.callRpc({
+        pluginId,
+        method: "promptLibraryStatus",
+        input: null,
+        outputSchema: skillsPromptStatusSchema,
+      });
+
+      skillsPromptStatusSchema.parse(status);
+      await api.sdk.plugins.callRpc({
+        pluginId,
+        method: "importLegacyPrompts",
+        input: {
+          sourceId: "omnyo--prompt-library",
+          prompts: store.list().map(({ id, prompt, createdAt, lastUsedAt }) => ({
+            id,
+            prompt: {
+              text: prompt.text,
+              mentions: prompt.mentions.map((mention) => ({ ...mention })),
+            },
+            createdAt,
+            lastUsedAt,
+          })),
+        },
+        outputSchema: skillsPromptImportResultSchema,
+      });
+
+      migratedSkillsInstanceKey = instanceKey;
+    })();
+
+    const tracked = { key: instanceKey, promise: run };
+    migrationInFlight = tracked;
+
+    try {
+      await run;
+    } finally {
+      if (migrationInFlight === tracked) {
+        migrationInFlight = null;
+      }
+    }
   }
 
   async function skillsOwner(): Promise<string | null> {
@@ -77,33 +178,15 @@ export default function promptLibraryPlugin(api: PluginApi): void {
       return match !== null && (Number(match[1]) > 0 || Number(match[2]) >= 6);
     });
 
-    if (!skills) return null;
+    if (!skills) {
+      migratedSkillsInstanceKey = null;
+      migrationInFlight = null;
 
-    const status = await api.sdk.plugins.callRpc({
-      pluginId: skills.id,
-      method: "promptLibraryStatus",
-      input: null,
-      outputSchema: skillsPromptStatusSchema,
-    });
+      return null;
+    }
 
-    skillsPromptStatusSchema.parse(status);
-    await api.sdk.plugins.callRpc({
-      pluginId: skills.id,
-      method: "importLegacyPrompts",
-      input: {
-        sourceId: "omnyo--prompt-library",
-        prompts: store.list().map(({ id, prompt, createdAt, lastUsedAt }) => ({
-          id,
-          prompt: {
-            text: prompt.text,
-            mentions: prompt.mentions.map((mention) => ({ ...mention })),
-          },
-          createdAt,
-          lastUsedAt,
-        })),
-      },
-      outputSchema: skillsPromptImportResultSchema,
-    });
+    const instanceKey = `${skills.id}@${skills.version}:${skills.source}:${skills.repositoryUrl ?? ""}`;
+    await ensureLegacyImported(skills.id, instanceKey);
 
     return skills.id;
   }
