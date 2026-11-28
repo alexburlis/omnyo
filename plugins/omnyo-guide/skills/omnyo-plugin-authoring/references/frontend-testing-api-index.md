@@ -17,10 +17,12 @@ Read `testing.md` for examples and fidelity limits.
   replay the newest entry the way Cmd+Z and Cmd+Shift+Z do
 - `ThreadGroupActionCall` — a recorded group, rename, ungroup, or move call in
   `slot.inspection.experimental_threadGroupActionCalls`
+- `SidebarActionCall` — legacy recorded sidebar action call shape on test harness inspection
 - `TestThreadActionsResolver` — what `renderSlot` `options.threadActions` returns for
   `experimental_useThreadActions(thread)` and the fake thread menus; receives
   the caller's `requestRename`
 - `installTestPluginRuntime`
+- `installTestPluginResourceRuntime`
 - `CapturedPluginApp`
 - `PluginAppSource`
 - `loadPluginApp`

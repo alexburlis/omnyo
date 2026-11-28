@@ -1220,9 +1220,6 @@ importers:
       hono:
         specifier: ^4.13.18
         version: 4.13.18
-      jose:
-        specifier: 6.2.3
-        version: 6.2.3
       mime-types:
         specifier: ^3.0.2
         version: 3.0.2

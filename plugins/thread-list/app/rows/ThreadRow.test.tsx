@@ -1042,7 +1042,7 @@ describe("ThreadRow", () => {
       }),
     });
 
-    expect(renderedIndicators()).toEqual(["none"]);
+    expect(renderedIndicators()).toEqual(["open"]);
     expect(statusGlyph().getAttribute("data-row-status")).toBe("Stopping");
   });
 

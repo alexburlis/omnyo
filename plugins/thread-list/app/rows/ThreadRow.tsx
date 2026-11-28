@@ -350,10 +350,6 @@ function ThreadTrailingIndicator({
     accessibleLabel,
   } = resolveThreadStatus(state, rowStatus, stopping);
 
-  if (indicatorKind === "none" && !rowStatusIsVisible) {
-    return null;
-  }
-
   const tooltip = threadStatusTooltip(accessibleLabel, subagents);
 
   const glyph = (

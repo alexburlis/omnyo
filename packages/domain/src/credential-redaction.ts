@@ -71,8 +71,12 @@ function normalizeFieldName(name: string): string {
 }
 
 function isTokenCounterField(normalized: string): boolean {
-  return /^(?:TOKEN_USAGE|TOKENS_USAGE|TOKEN_COUNTS?|TOKENS_USED|TOKEN_LIMITS?|TOKEN_BUDGETS?|TOKEN_WINDOW|(?:TOTAL|INPUT|OUTPUT|CACHED_INPUT|REASONING_OUTPUT|PROMPT|COMPLETION|CONTEXT|CACHE_CREATION_INPUT|CACHE_READ_INPUT|MAX|MIN|USED|REMAINING)_TOKENS)$/.test(
-    normalized,
+  return (
+    normalized === "TOKENS" ||
+    normalized.endsWith("_TOKENS") ||
+    /^(?:TOKEN_USAGE|TOKENS_USAGE|TOKEN_COUNTS?|TOKENS_USED|TOKEN_LIMITS?|TOKEN_BUDGETS?|TOKEN_WINDOW)$/.test(
+      normalized,
+    )
   );
 }
 

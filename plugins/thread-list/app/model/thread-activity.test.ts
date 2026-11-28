@@ -142,11 +142,11 @@ describe("shared work summary rendering", () => {
 
     expect(resolveThreadStatus(state, null, true)).toEqual({
       accessibleLabel: "Stopping",
-      indicatorKind: "none",
+      indicatorKind: "open",
       rowStatusIsVisible: true,
       rowStatus: { icon: "Square", label: "Stopping", tone: "default" },
     });
-    expect(resolveThreadStatus(state, null).indicatorKind).not.toBe("none");
+    expect(resolveThreadStatus(state, null).indicatorKind).toBe("runtime");
     expect(
       resolveThreadStatus(
         { work: makeSidebarWork("open"), hasUnsubmittedDraft: false },
