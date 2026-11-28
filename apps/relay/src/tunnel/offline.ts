@@ -1,5 +1,5 @@
 import type { HeaderPair } from "@omnyo/tunnel-contract";
-import { TUNNEL_OFFLINE_HEADER } from "./protocol-headers.js";
+import { TUNNEL_OFFLINE_HEADER } from "../gate/protocol-headers.js";
 
 export const OFFLINE_REFRESH_SECONDS = 10;
 

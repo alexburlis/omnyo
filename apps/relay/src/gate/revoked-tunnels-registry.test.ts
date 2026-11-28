@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
-import { profile, server, user } from "@omnyo/connect-db";
+import { profile, server, sha256HexSync, user } from "@omnyo/connect-db";
 import {
   PROTOCOL_VERSION,
   TUNNEL_PROTOCOL_QUERY_PARAM,
@@ -32,7 +32,7 @@ import {
 } from "./gate-test-harness.js";
 import { createGateNodeHandlers } from "./node.js";
 import { createRevocationJournal } from "./revocation.js";
-import { randomToken, sha256HexOf } from "./signed-token.js";
+import { randomToken } from "./signed-token.js";
 
 const LABEL = "victim";
 
@@ -149,7 +149,7 @@ async function buildStack(): Promise<Stack> {
       userId,
       name: LABEL,
       subdomain: LABEL,
-      credentialHash: sha256HexOf(credential),
+      credentialHash: sha256HexSync(credential),
       version: null,
       lastSeenAt: null,
       createdAt: at,

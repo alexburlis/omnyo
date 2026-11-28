@@ -352,7 +352,30 @@ export function registerSystemRoutes(
     return context.json(await machineEnvironmentView(deps.db));
   });
 
+  app.use(routes.generalSettings.path, async (context, next) => {
+    if (
+      context.req.method === "PUT" &&
+      getGateAuthKind(context) === "machine"
+    ) {
+      throw new ApiError(
+        403,
+        "machine_host_management_forbidden",
+        "Machine credentials cannot change general settings",
+      );
+    }
+
+    await next();
+  });
+
   put(routes.generalSettings, (context, payload) => {
+    if (getGateAuthKind(context) === "machine") {
+      throw new ApiError(
+        403,
+        "machine_host_management_forbidden",
+        "Machine credentials cannot change general settings",
+      );
+    }
+
     const { showUnhandledProviderEvents, ...settings } = payload;
     const current = getAppSettings(deps.db);
 

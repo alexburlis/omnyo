@@ -179,9 +179,9 @@ describe("machine revocation", () => {
     const boundClosed = closeOf(bound.socket);
 
     const startedAt = performance.now();
-    expect(h.gate.revokeMachine({ userId: alice.id, machineId: mac.id })).toBe(
-      true,
-    );
+    expect(
+      await h.gate.revokeMachine({ userId: alice.id, machineId: mac.id }),
+    ).toBe(true);
 
     const next = await send(h.port, {
       host: ALICE_HOST,
@@ -222,9 +222,9 @@ describe("machine revocation", () => {
     });
 
     expect(redial.status).toBe(403);
-    expect(h.gate.revokeMachine({ userId: alice.id, machineId: mac.id })).toBe(
-      false,
-    );
+    expect(
+      await h.gate.revokeMachine({ userId: alice.id, machineId: mac.id }),
+    ).toBe(false);
     expect(h.journal.entries()).toHaveLength(1);
   });
 

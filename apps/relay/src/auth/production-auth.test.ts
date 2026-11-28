@@ -18,7 +18,7 @@ import {
   type GitHubOAuthStub,
   isExpiredSetCookie,
   parseSetCookie,
-} from "./github-oauth-stub.js";
+} from "../../test/github-oauth-stub.js";
 import { createRelayAuth, type RelayAuth } from "./index.js";
 
 const APP_URL = "https://relay.example";

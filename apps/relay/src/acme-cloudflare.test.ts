@@ -8,7 +8,7 @@ import {
   type FakeCloudflare,
   recordingLogger,
   startFakeCloudflare,
-} from "./acme.fixture.js";
+} from "../test/acme.fixture.js";
 
 const ZONE_ID = "c0ffee00c0ffee00c0ffee00c0ffee00";
 

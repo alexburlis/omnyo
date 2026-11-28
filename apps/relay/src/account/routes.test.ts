@@ -12,10 +12,10 @@ import {
   GITHUB_ALLOWED_HOSTS,
   type GitHubOAuthStub,
   parseSetCookie,
-} from "../auth/github-oauth-stub.js";
+} from "../../test/github-oauth-stub.js";
 import { createRelayAuth } from "../auth/index.js";
 import { OWNER_REVOKED_CLOSE_REASON } from "./deps.js";
-import { createAccountApp } from "./routes.js";
+import { ACCOUNT_RATE_LIMITS, createAccountApp } from "./routes.js";
 import { weeklyCatalogShareId } from "./catalog-workflow.js";
 
 const APP_URL = "https://relay.example";
@@ -681,6 +681,60 @@ describe("account app: rate limits use the derived client IP", () => {
         })
       ).status,
     ).toBe(302);
+  });
+
+  it("rate-limits credentialed apex routes per derived IP", async () => {
+    const routes: Array<{
+      path: string;
+      method: "GET" | "POST";
+      json?: unknown;
+    }> = [
+      { path: "/api/account/me", method: "GET" },
+      {
+        path: "/api/account/link/poll",
+        method: "POST",
+        json: { deviceCode: "missing" },
+      },
+      { path: "/api/connect/devices", method: "GET" },
+      { path: "/api/connect/machine-code", method: "GET" },
+      {
+        path: "/api/connect/machine-code-lookup",
+        method: "POST",
+        json: { code: "AAAA-AAAA" },
+      },
+      {
+        path: "/api/connect/revoke-machine",
+        method: "POST",
+        json: { machineId: "m1" },
+      },
+    ];
+
+    for (let routeIndex = 0; routeIndex < routes.length; routeIndex += 1) {
+      const route = routes[routeIndex]!;
+      const client = browser(`203.0.113.${80 + routeIndex}`);
+
+      for (
+        let attempt = 0;
+        attempt < ACCOUNT_RATE_LIMITS.credentialedApiPerIp.limit;
+        attempt += 1
+      ) {
+        const response = await send(client, route.path, {
+          method: route.method,
+          ...(route.json === undefined ? {} : { json: route.json }),
+        });
+
+        expect(response.status, `${route.path} #${attempt}`).not.toBe(429);
+      }
+
+      const limited = await send(client, route.path, {
+        method: route.method,
+        ...(route.json === undefined ? {} : { json: route.json }),
+      });
+
+      expect(limited.status, route.path).toBe(429);
+      expect(limited.headers.get("retry-after")).toBeTruthy();
+      expect(limited.headers.get("cache-control")).toBe("no-store");
+    }
   });
 });
 

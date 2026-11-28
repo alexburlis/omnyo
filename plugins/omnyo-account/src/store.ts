@@ -1,7 +1,7 @@
 import type { PluginKvStorage, PluginSecrets } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { profileResponseSchema, type AccountProfile } from "./hosted.js";
-import { moveKvValueToSecret, readJsonSecret } from "./kv-secret.js";
+import { moveKvValueToSecret, readJsonSecret } from "@omnyo/connect-client";
 
 export const CREDENTIAL_KV_KEY = "credential";
 

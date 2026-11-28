@@ -227,7 +227,7 @@ describe("hourly prune job", () => {
     });
   });
 
-  it("removes devices revoked over 30 days ago while journal replay and the retired label still hold", () => {
+  it("removes devices revoked over 30 days ago while journal replay and the retired label still hold", async () => {
     insertMachine(
       "m-old",
       "old-device",
@@ -246,7 +246,7 @@ describe("hourly prune job", () => {
         join(directory, "revocations.jsonl"),
       );
 
-      journal.append({
+      await journal.append({
         kind: "machine",
         id: "m-old",
         userId: "u1",

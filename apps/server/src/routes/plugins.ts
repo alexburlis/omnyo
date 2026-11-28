@@ -15,6 +15,7 @@ import type {
 } from "@omnyo/plugin-sdk";
 import type { ServerRuntimeConfig } from "../types.js";
 import { ApiError } from "../errors.js";
+import { getGateAuthKind } from "../request-context.js";
 import {
   browserRequestProblem,
   type BrowserRequestProblem,
@@ -218,6 +219,73 @@ function parsePluginMentionTrigger(
       return value;
     default:
       return null;
+  }
+}
+
+const MACHINE_FORBIDDEN_PLUGIN_RPCS: ReadonlyMap<
+  string,
+  ReadonlySet<string>
+> = new Map([
+  [
+    "connect",
+    new Set([
+      "setRemoteAccess",
+      "expose",
+      "unexpose",
+      "unexposeAll",
+      "createDesktopSession",
+      "createMachineCode",
+      "revokeMachine",
+    ]),
+  ],
+  [
+    "account-pool",
+    new Set([
+      "account.add",
+      "account.remove",
+      "account.enable",
+      "account.disable",
+      "account.setPriority",
+      "account.reorder",
+      "account.refreshUsage",
+      "routing.set",
+      "config.get",
+      "config.set",
+      "login.start",
+      "login.complete",
+      "codexLogin.start",
+      "codexLogin.poll",
+      "codexLogin.cancel",
+      "token.rotate",
+      "bypass.set",
+      "experimental_codex-resets.v1.redeem",
+    ]),
+  ],
+  [
+    "omnyo-account",
+    new Set([
+      "login.start",
+      "login.poll",
+      "login.cancel",
+      "redeemCode",
+      "signOut",
+      "omnyo-account.v1.fetch",
+      "omnyo-account.v1.adoptConnectCredential",
+      "omnyo-account.v1.connectCredential",
+      "omnyo-account.v1.confirmRefusedCredential",
+    ]),
+  ],
+  ["memory", new Set(["updateMemory", "deleteMemory"])],
+  ["monaco-editor", new Set(["write"])],
+]);
+
+function assertNotMachineGate(context: Context, action: string): void {
+  if (getGateAuthKind(context) === "machine") {
+    throw new ApiError(
+      403,
+      "machine_host_management_forbidden",
+      `Machine credentials cannot ${action}`,
+    );
   }
 }
 
@@ -570,6 +638,7 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/:id/cli", async (context) => {
+    assertNotMachineGate(context, "run plugin CLI commands");
     const authProblem = localAuthProblem(context, deps);
 
     if (authProblem) {
@@ -792,6 +861,7 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/cache/prune", async (context) => {
+    assertNotMachineGate(context, "prune the plugin cache");
     const json: unknown = await context.req.json().catch(() => null);
     const body = pluginCachePruneRequestSchema.safeParse(json);
 
@@ -806,6 +876,7 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/relocate", async (context) => {
+    assertNotMachineGate(context, "relocate plugin paths");
     const problem = localAuthProblem(context, deps);
 
     if (problem) {
@@ -836,6 +907,7 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/:id/update", async (context) => {
+    assertNotMachineGate(context, "update plugins");
     const problem = localAuthProblem(context, deps);
 
     if (problem) return context.json({ error: problem.error }, problem.status);
@@ -910,6 +982,7 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/install", async (context) => {
+    assertNotMachineGate(context, "install plugins");
     const problem = localAuthProblem(context, deps);
 
     if (problem) {
@@ -955,6 +1028,7 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/reload", async (context) => {
+    assertNotMachineGate(context, "reload plugins");
     const id = context.req.query("id") ?? undefined;
     const outcome = await plugins.reload(id);
 
@@ -968,6 +1042,7 @@ export function registerPluginRoutes(
   );
 
   app.put("/plugins/safe-mode", async (context) => {
+    assertNotMachineGate(context, "change plugin safe mode");
     const json: unknown = await context.req.json().catch(() => null);
     const body = pluginSafeModeRequestSchema.safeParse(json);
 
@@ -982,6 +1057,7 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/:id/enable", async (context) => {
+    assertNotMachineGate(context, "enable plugins");
     const plugin = await plugins.setEnabled(context.req.param("id"), true);
 
     if (!plugin)
@@ -991,6 +1067,7 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/:id/disable", async (context) => {
+    assertNotMachineGate(context, "disable plugins");
     const plugin = await plugins.setEnabled(context.req.param("id"), false);
 
     if (!plugin)
@@ -1016,6 +1093,7 @@ export function registerPluginRoutes(
   });
 
   app.put("/plugins/:id/settings", async (context) => {
+    assertNotMachineGate(context, "update plugin settings");
     const json: unknown = await context.req.json().catch(() => null);
     const body = pluginSettingsUpdateRequestSchema.safeParse(json);
 
@@ -1045,6 +1123,7 @@ export function registerPluginRoutes(
   });
 
   app.delete("/plugins/:id", async (context) => {
+    assertNotMachineGate(context, "remove plugins");
     const id = context.req.param("id");
 
     const refusal = plugins.removalRefusal(id);
@@ -1064,6 +1143,7 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/:id/token", async (context) => {
+    assertNotMachineGate(context, "manage plugin tokens");
     const rawBody = await context.req.text();
     let json: unknown = {};
 
@@ -1161,6 +1241,18 @@ export function registerPluginRoutes(
     const id = context.req.param("id");
     const method = context.req.param("method");
     context.header("Cache-Control", "no-store");
+
+    if (
+      getGateAuthKind(context) === "machine" &&
+      MACHINE_FORBIDDEN_PLUGIN_RPCS.get(id)?.has(method) === true
+    ) {
+      throw new ApiError(
+        403,
+        "machine_host_management_forbidden",
+        `Machine credentials cannot invoke ${id}/${method}`,
+      );
+    }
+
     const problem = localAuthProblem(context, deps);
 
     if (problem) {

@@ -3,7 +3,14 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { account, machine, server, session, user } from "@omnyo/connect-db";
+import {
+  account,
+  machine,
+  server,
+  session,
+  sha256HexSync,
+  user,
+} from "@omnyo/connect-db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type Deps,
@@ -30,7 +37,7 @@ import {
   revokeMachine,
   revokeServerByCredential,
 } from "./revocation.js";
-import { randomToken, sha256HexOf } from "./signed-token.js";
+import { randomToken } from "./signed-token.js";
 
 const NOW = Date.UTC(2026, 10, 9, 12, 0);
 
@@ -78,7 +85,7 @@ function seedServer(userId: string, serverId: string, credential: string) {
       userId,
       name: "home",
       subdomain: "home",
-      credentialHash: sha256HexOf(credential),
+      credentialHash: sha256HexSync(credential),
       version: null,
       lastSeenAt: null,
       createdAt: new Date(NOW),
@@ -120,7 +127,7 @@ afterEach(() => {
 });
 
 describe("revocation journal replay", () => {
-  it("re-applies revocations lost to a restore and clears sessions once", () => {
+  it("re-applies revocations lost to a restore and clears sessions once", async () => {
     const userId = randomUUID();
     const serverId = randomUUID();
     const machineId = randomUUID();
@@ -136,7 +143,7 @@ describe("revocation journal replay", () => {
         userId,
         name: "phone",
         subdomain: null,
-        credentialHash: sha256HexOf(randomToken()),
+        credentialHash: sha256HexSync(randomToken()),
         lastSeenAt: null,
         createdAt: at,
         revokedAt: null,
@@ -154,8 +161,10 @@ describe("revocation journal replay", () => {
       now: () => NOW,
     };
 
-    expect(revokeMachine(deps, { userId, machineId })).toBe(true);
-    expect(revokeServerByCredential(deps, credential)?.serverId).toBe(serverId);
+    expect(await revokeMachine(deps, { userId, machineId })).toBe(true);
+    expect((await revokeServerByCredential(deps, credential))?.serverId).toBe(
+      serverId,
+    );
 
     database.close();
     copyFileSync(backupPath, databasePath);
@@ -239,9 +248,9 @@ describe("revocation journal replay", () => {
       return redeemed.credential;
     }
 
-    expect(revokeServerByCredential(gateDeps, credential)?.serverId).toBe(
-      serverId,
-    );
+    expect(
+      (await revokeServerByCredential(gateDeps, credential))?.serverId,
+    ).toBe(serverId);
 
     const repaired = await repair();
 
@@ -254,11 +263,11 @@ describe("revocation journal replay", () => {
     expect(journal.entries()).toEqual([
       expect.objectContaining({
         kind: "server",
-        credentialHash: sha256HexOf(credential),
+        credentialHash: sha256HexSync(credential),
       }),
       expect.objectContaining({
         kind: "server",
-        credentialHash: sha256HexOf(repaired),
+        credentialHash: sha256HexSync(repaired),
       }),
     ]);
     expect(replayRevocationJournal(database.db, journal)).toEqual({
@@ -273,7 +282,7 @@ describe("revocation journal replay", () => {
       .where(eq(server.id, serverId))
       .get();
 
-    expect(row?.credentialHash).toBe(sha256HexOf(current));
+    expect(row?.credentialHash).toBe(sha256HexSync(current));
     expect(row?.revokedAt).toBeNull();
     expect(database.db.select().from(session).all()).toHaveLength(1);
   });
@@ -294,25 +303,25 @@ describe("account entries in the revocation journal", () => {
       .run();
   }
 
-  it("re-applies blocks, unblocks and deletions in order, and changes nothing on a normal restart", () => {
+  it("re-applies blocks, unblocks and deletions in order, and changes nothing on a normal restart", async () => {
     seedOwner("u1");
     linkGitHub("u1", "4242");
     addSession("u1");
-    journal.append({
+    await journal.append({
       kind: "user-block",
       githubId: "4242",
       userId: "u1",
       reason: "spam",
       at: NOW,
     });
-    journal.append({
+    await journal.append({
       kind: "user-block",
       githubId: "5151",
       userId: null,
       reason: null,
       at: NOW,
     });
-    journal.append({
+    await journal.append({
       kind: "user-unblock",
       githubId: "5151",
       userId: null,
@@ -332,7 +341,7 @@ describe("account entries in the revocation journal", () => {
       sessionsCleared: 0,
     });
 
-    journal.append({
+    await journal.append({
       kind: "user-delete",
       githubId: "4242",
       userId: "u1",
@@ -346,18 +355,18 @@ describe("account entries in the revocation journal", () => {
     expect(isGitHubAccountBlocked(database.db, "4242")).toBe(true);
   });
 
-  it("lifts a block that a restored backup still holds once the journal says it was lifted", () => {
+  it("lifts a block that a restored backup still holds once the journal says it was lifted", async () => {
     seedOwner("u1");
     linkGitHub("u1", "4242");
     suspendUser(database.db, { userId: "u1", reason: null, now: NOW });
-    journal.append({
+    await journal.append({
       kind: "user-block",
       githubId: "4242",
       userId: "u1",
       reason: null,
       at: NOW,
     });
-    journal.append({
+    await journal.append({
       kind: "user-unblock",
       githubId: "4242",
       userId: "u1",
@@ -403,7 +412,7 @@ describe("address retirements in the revocation journal", () => {
       .run();
   }
 
-  it("keeps an address retired when a restored backup predates both its claim and its release", () => {
+  it("keeps an address retired when a restored backup predates both its claim and its release", async () => {
     seedOwner("u1");
     seedOwner("u2");
     const backup = snapshot();
@@ -412,24 +421,24 @@ describe("address retirements in the revocation journal", () => {
     addServer("u1", "s-work", "owner-work");
     database.db.delete(server).where(eq(server.id, "s-work")).run();
 
-    expect(record()).toBe(1);
-    expect(record()).toBe(0);
+    expect(await record()).toBe(1);
+    expect(await record()).toBe(0);
 
     restore(backup);
     expect(replayRevocationJournal(database.db, journal).applied).toBe(1);
     expect(() => addServer("u2", "s-taken", "owner-work")).toThrow(
       /relay label retired/u,
     );
-    expect(createRetirementRecorder(database.db, journal)()).toBe(0);
+    expect(await createRetirementRecorder(database.db, journal)()).toBe(0);
   });
 
-  it("journals a later release of an address that was journaled before", () => {
+  it("journals a later release of an address that was journaled before", async () => {
     seedOwner("u1");
     const record = createRetirementRecorder(database.db, journal);
 
     addServer("u1", "s-first", "owner-again");
     database.db.delete(server).where(eq(server.id, "s-first")).run();
-    expect(record()).toBe(1);
+    expect(await record()).toBe(1);
 
     database.sqlite
       .prepare(
@@ -439,7 +448,7 @@ describe("address retirements in the revocation journal", () => {
     addServer("u1", "s-second", "owner-again");
     database.db.delete(server).where(eq(server.id, "s-second")).run();
 
-    expect(createRetirementRecorder(database.db, journal)()).toBe(1);
+    expect(await createRetirementRecorder(database.db, journal)()).toBe(1);
     expect(
       journal.entries().filter((entry) => entry.kind === "label-retire"),
     ).toHaveLength(2);
@@ -447,40 +456,50 @@ describe("address retirements in the revocation journal", () => {
 });
 
 describe("revocation journal compaction", () => {
-  it("drops entries older than the retention window and keeps newer ones in order", () => {
+  it("drops entries older than the retention window and keeps newer ones in order", async () => {
     const at = (age: number) => NOW - age;
 
-    journal.append({
+    await journal.append({
       kind: "machine",
       id: "old",
       userId: "u1",
       at: at(JOURNAL_RETENTION_MS + 1),
     });
-    journal.append({ kind: "machine", id: "new", userId: "u1", at: at(1_000) });
-    journal.append({
+    await journal.append({
+      kind: "machine",
+      id: "new",
+      userId: "u1",
+      at: at(1_000),
+    });
+    await journal.append({
       kind: "user-delete",
       githubId: "4242",
       userId: "u2",
       at: at(JOURNAL_RETENTION_MS * 2),
     });
-    journal.append({ kind: "machine", id: "newest", userId: "u1", at: at(0) });
+    await journal.append({
+      kind: "machine",
+      id: "newest",
+      userId: "u1",
+      at: at(0),
+    });
 
-    expect(journal.compact(NOW - JOURNAL_RETENTION_MS)).toMatchObject({
+    expect(await journal.compact(NOW - JOURNAL_RETENTION_MS)).toMatchObject({
       kept: 2,
       dropped: 2,
     });
     expect(
       journal.entries().map((entry) => entry.kind === "machine" && entry.id),
     ).toEqual(["new", "newest"]);
-    expect(journal.compact(NOW - JOURNAL_RETENTION_MS)).toMatchObject({
+    expect(await journal.compact(NOW - JOURNAL_RETENTION_MS)).toMatchObject({
       kept: 2,
       dropped: 0,
     });
   });
 
-  it("treats a missing journal as empty", () => {
+  it("treats a missing journal as empty", async () => {
     expect(
-      createRevocationJournal(join(root, "absent.jsonl")).compact(NOW),
+      await createRevocationJournal(join(root, "absent.jsonl")).compact(NOW),
     ).toMatchObject({ kept: 0, dropped: 0 });
   });
 });

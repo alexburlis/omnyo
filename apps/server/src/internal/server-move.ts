@@ -5,7 +5,10 @@ import { isLoopbackAddress } from "@omnyo/config/loopback";
 import type { Context, Hono } from "hono";
 import type { AppDeps } from "../types.js";
 import { ApiError } from "../errors.js";
-import { getTrustedRemoteAddress } from "../request-context.js";
+import {
+  getGateAuthKind,
+  getTrustedRemoteAddress,
+} from "../request-context.js";
 import type {
   ServerMoveCoordinator,
   ServerMoveDownloadKind,
@@ -84,6 +87,14 @@ export function registerInternalServerMoveRoutes(
   args: RegisterInternalServerMoveRoutesArgs,
 ): void {
   app.get("/server-move/pending", (context) => {
+    if (getGateAuthKind(context) !== null) {
+      throw new ApiError(
+        403,
+        "loopback_only",
+        "This route is available only on the machine that runs the server",
+      );
+    }
+
     const remoteAddress = getTrustedRemoteAddress(context);
 
     if (remoteAddress === undefined || !isLoopbackAddress(remoteAddress)) {

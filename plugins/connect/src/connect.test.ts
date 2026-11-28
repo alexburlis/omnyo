@@ -26,7 +26,7 @@ import { ConnectTunnel } from "./tunnel.js";
 import {
   DEFAULT_CONNECT_BASE_URL,
   resolveDefaultConnectBaseUrl,
-} from "./base-url.js";
+} from "@omnyo/connect-client";
 import type { ConnectStatus } from "./types.js";
 import { ShareHostResolver } from "./hosts.js";
 import {
@@ -3032,5 +3032,38 @@ describe("connect CLI", () => {
     expect(current.harness.sharedPortDeclarations).toEqual([
       { hostId: REMOTE_HOST_ID, ports: [] },
     ]);
+  });
+
+  it("refuses plugin callers on connect RPC methods", async () => {
+    const account = new FakeAccount();
+    const fakeHost = createConnectFakeHost({ account });
+    await createConnectPlugin()(fakeHost.api);
+
+    try {
+      const asOtherPlugin = {
+        experimental_caller: { kind: "plugin", pluginId: "other-plugin" },
+      } as const;
+
+      for (const [method, input] of [
+        ["status", null],
+        ["setRemoteAccess", { enabled: true }],
+        ["expose", { port: 8000 }],
+        ["unexpose", { port: 8000 }],
+        ["unexposeAll", { hostId: "h1" }],
+        ["listShares", null],
+        ["listAccountServers", null],
+        ["listPairedDevices", null],
+        ["createDesktopSession", null],
+        ["createMachineCode", null],
+        ["revokeMachine", { machineId: "m1" }],
+      ] as const) {
+        await expect(
+          fakeHost.harness.callRpc(method, input, asOtherPlugin),
+          method,
+        ).rejects.toThrow(/can only be called by a client/u);
+      }
+    } finally {
+      await fakeHost.harness.dispose();
+    }
   });
 });

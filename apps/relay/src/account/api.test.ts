@@ -54,7 +54,9 @@ beforeEach(() => {
     appUrl: "https://relay.example",
     serverUrlTemplate: "https://{label}.relay.example",
     closeTunnel,
-    recordRevocation: (revocation) => revocations.push(revocation),
+    recordRevocation: (revocation) => {
+      revocations.push(revocation);
+    },
     tunnelConnected: null,
   };
 });

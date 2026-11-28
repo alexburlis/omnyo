@@ -58,7 +58,26 @@ export function validateReturn(raw: string, origin: string): string | null {
     return null;
   }
 
-  if (resolved.origin !== origin) return null;
+  if (resolved.origin !== origin || resolved.pathname.startsWith("//")) {
+    return null;
+  }
+
+  if (form !== raw) {
+    let decodedResolved: URL;
+
+    try {
+      decodedResolved = new URL(form, origin);
+    } catch {
+      return null;
+    }
+
+    if (
+      decodedResolved.origin !== origin ||
+      decodedResolved.pathname.startsWith("//")
+    ) {
+      return null;
+    }
+  }
 
   return `${resolved.pathname}${resolved.search}`;
 }

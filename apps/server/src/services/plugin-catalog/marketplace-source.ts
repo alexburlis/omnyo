@@ -9,7 +9,11 @@ import {
   realPathInside,
   runInstallCommand,
 } from "../plugins/install-sources.js";
-import type { MarketplaceFetch } from "./marketplace-http.js";
+import {
+  MARKETPLACE_PACKUMENT_MAX_BYTES,
+  boundedResponseBytes,
+  type MarketplaceFetch,
+} from "./marketplace-http.js";
 import {
   entryScreenshotUrls,
   parseMarketplaceManifest,
@@ -269,7 +273,14 @@ async function materializeHttps(
         warn,
       );
   } else {
-    const raw = await response.text();
+    const raw = new TextDecoder().decode(
+      await boundedResponseBytes(
+        response,
+        MARKETPLACE_PACKUMENT_MAX_BYTES,
+        "marketplace manifest",
+      ),
+    );
+
     catalog = parseMarketplaceManifestJson(raw, "marketplace manifest", warn);
     manifestJson = JSON.stringify(catalog);
   }
@@ -380,6 +391,7 @@ async function materializeGit(
       "clone",
       "--quiet",
       "--no-checkout",
+      "--",
       source.url,
       checkout,
     ]);

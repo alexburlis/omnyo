@@ -1,7 +1,11 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { HANDLE_MAX_LENGTH, machine, validateLabel } from "@omnyo/connect-db";
+import {
+  HANDLE_MAX_LENGTH,
+  machine,
+  sha256HexSync,
+  validateLabel,
+} from "@omnyo/connect-db";
 import type { RelayDb } from "../db.js";
-import { sha256HexOf } from "./signed-token.js";
 import {
   RelayLabelLimitError,
   isClaimableRelayLabel,
@@ -49,7 +53,7 @@ export function routableLabel(label: string): boolean {
 }
 
 export function fallbackSeedFor(userId: string): string {
-  return sha256HexOf(JSON.stringify([userId]));
+  return sha256HexSync(JSON.stringify([userId]));
 }
 
 export function sanitizeMachineLabelBase(

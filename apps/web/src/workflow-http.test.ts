@@ -11,7 +11,7 @@ import { createRelayAuth } from "../../relay/src/auth/index.js";
 import {
   createGitHubOAuthStub,
   parseSetCookie,
-} from "../../relay/src/auth/github-oauth-stub.js";
+} from "../../relay/test/github-oauth-stub.js";
 import { CLIENT_IP_HEADER } from "../../relay/src/contracts.js";
 import { openRelayDatabase } from "../../relay/src/db.js";
 import { sourceMigrationDirectories } from "../../relay/src/migrations.js";

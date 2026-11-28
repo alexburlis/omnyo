@@ -24,7 +24,7 @@ import {
   createGitHubOAuthStub,
   parseSetCookie,
   isExpiredSetCookie,
-} from "./auth/github-oauth-stub.js";
+} from "../test/github-oauth-stub.js";
 import {
   RELAY_RESTART_CLOSE_CODE,
   type LogFieldValue,

@@ -57,11 +57,21 @@ export function registerInternalHostRoutes(app: Hono, deps: AppDeps): void {
     "/hosts/enroll-key",
     hostDaemonEnrollKeyRequestSchema,
     async (context, payload) => {
-      if (getGateAuthKind(context) === "machine") {
+      const gateAuthKind = getGateAuthKind(context);
+
+      if (gateAuthKind === "machine") {
         throw new ApiError(
           403,
           "machine_host_management_forbidden",
           "Machine credentials cannot mint host enrollment keys",
+        );
+      }
+
+      if (gateAuthKind !== null) {
+        throw new ApiError(
+          403,
+          "loopback_only",
+          "This enrollment route is available only from the server machine",
         );
       }
 

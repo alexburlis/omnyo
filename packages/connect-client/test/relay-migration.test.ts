@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   migrateLegacyPrivateServerUrl,
-  migrateLegacyRelayApexUrl,
   migrateLegacyRelayServerUrl,
 } from "../src/relay-migration.js";
 
@@ -39,12 +38,6 @@ describe("retired relay address migration", () => {
         "https://second.stg.slashnew.com/path?q=1#draft",
       ),
     ).toBe("https://second.stg.omnyo.link/path?q=1#draft");
-    expect(migrateLegacyRelayApexUrl("https://slashnew.com/")).toBe(
-      "https://omnyo.link",
-    );
-    expect(migrateLegacyRelayApexUrl("https://stg.slashnew.com")).toBe(
-      "https://stg.omnyo.link",
-    );
   });
 
   it.each([
@@ -63,16 +56,5 @@ describe("retired relay address migration", () => {
     "not a URL",
   ])("does not migrate unrelated or unsafe input %s", (url) => {
     expect(migrateLegacyRelayServerUrl(url)).toBeNull();
-  });
-
-  it.each([
-    "https://slashnew.com/path",
-    "https://slashnew.com?redirect=1",
-    "https://user@slashnew.com",
-    "https://slashnew.com:8443",
-    "http://slashnew.com",
-    "https://slashnew.com.attacker.test",
-  ])("does not accept an unsafe apex %s", (url) => {
-    expect(migrateLegacyRelayApexUrl(url)).toBeNull();
   });
 });

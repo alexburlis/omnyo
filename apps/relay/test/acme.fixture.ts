@@ -6,8 +6,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { CertificateMaterial } from "./acme.js";
-import type { LogFieldValue, RelayLogger } from "./contracts.js";
+import type { CertificateMaterial } from "../src/acme.js";
+import type { LogFieldValue, RelayLogger } from "../src/contracts.js";
 
 const run = promisify(execFile);
 

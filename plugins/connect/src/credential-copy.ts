@@ -15,7 +15,7 @@ import type {
   AccountStatus,
   SharedCredential,
 } from "./account-client.js";
-import { moveKvValueToSecret, readJsonSecret } from "./kv-secret.js";
+import { moveKvValueToSecret, readJsonSecret } from "@omnyo/connect-client";
 
 export const CREDENTIAL_COPY_KV_KEY = "credential";
 

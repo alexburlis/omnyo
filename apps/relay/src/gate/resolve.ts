@@ -6,10 +6,10 @@ import {
   machineRoutingKey,
   profile,
   server,
+  sha256HexSync,
 } from "@omnyo/connect-db";
 import type { TunnelOwner } from "../contracts.js";
 import type { RelayDb } from "../db.js";
-import { sha256HexOf } from "./signed-token.js";
 import { isUserBlocked } from "../user-blocks.js";
 
 export interface ResolvedServerLabel {
@@ -219,7 +219,7 @@ export function credentialMatches(
   presented: string,
   storedHash: string,
 ): boolean {
-  const presentedDigest = Buffer.from(sha256HexOf(presented), "hex");
+  const presentedDigest = Buffer.from(sha256HexSync(presented), "hex");
   const storedDigest = Buffer.from(storedHash, "hex");
 
   if (storedDigest.length !== presentedDigest.length) return false;
@@ -301,7 +301,7 @@ export function verifyMachineCredential(
 ): VerifiedMachine | null {
   return credential === ""
     ? null
-    : liveMachineByHash(db, sha256HexOf(credential));
+    : liveMachineByHash(db, sha256HexSync(credential));
 }
 
 export function verifyServerCredential(
@@ -310,7 +310,7 @@ export function verifyServerCredential(
 ): VerifiedServer | null {
   return credential === ""
     ? null
-    : liveServerByHash(db, sha256HexOf(credential));
+    : liveServerByHash(db, sha256HexSync(credential));
 }
 
 export const MACHINE_LAST_SEEN_WRITE_INTERVAL_MS = 60_000;
