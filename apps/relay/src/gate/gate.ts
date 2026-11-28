@@ -196,6 +196,8 @@ const PREVIEW_CAPABILITY_PATH = /^\/preview-content\/[^/]+\/[^/]+(?:\/.*)?$/u;
 
 const MACHINE_API_PATH = /^\/(?:internal(?:\/.*)?|api\/v1(?:\/.*)?)$/u;
 
+export const SENTRY_WEBHOOK_MAX_BYTES = 1024 * 1024;
+
 const FAILED_BEARER_BLOCK_MS = 60_000;
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
@@ -228,7 +230,7 @@ export interface Gate {
   ): Promise<void>;
   sweep(): void;
   startRevocationSweep(): () => void;
-  revokeMachine(input: { userId: string; machineId: string }): boolean;
+  revokeMachine(input: { userId: string; machineId: string }): Promise<boolean>;
   openStreams(): number;
   failureBlocks(): number;
 }
@@ -347,23 +349,233 @@ function forwardHeaders(
   return pairs;
 }
 
+const MALFORMED_PERCENT_ENCODING = /%(?![0-9A-Fa-f]{2})/u;
+
+const FORBIDDEN_ENCODED_PATH_CHARS = /%(?:00|5c)/iu;
+
+const ENCODED_SLASH_OR_DOT = /%(?:2f|2e)/iu;
+
+interface CanonicalGatePath {
+  raw: string;
+  hono: string;
+  full: string;
+}
+
+function stripTrailingSlash(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/u, "") : pathname;
+}
+
+function rawTargetPathname(rawTarget: string, fallback: string): string {
+  const queryIndex = rawTarget.indexOf("?");
+  const hashIndex = rawTarget.indexOf("#");
+  let end = rawTarget.length;
+
+  if (queryIndex !== -1 && queryIndex < end) end = queryIndex;
+
+  if (hashIndex !== -1 && hashIndex < end) end = hashIndex;
+
+  const candidate = rawTarget.slice(0, end);
+
+  return candidate.startsWith("/") ? candidate : fallback;
+}
+
+function normalizeDecodedPath(value: string): string {
+  const collapsed = value.replace(/\/{2,}/gu, "/");
+
+  return new URL(collapsed, "http://relay.invalid").pathname.replace(
+    /\/{2,}/gu,
+    "/",
+  );
+}
+
+function canonicalizeGatePath(raw: string): CanonicalGatePath | null {
+  if (
+    !raw.startsWith("/") ||
+    MALFORMED_PERCENT_ENCODING.test(raw) ||
+    FORBIDDEN_ENCODED_PATH_CHARS.test(raw) ||
+    raw.includes("\\")
+  ) {
+    return null;
+  }
+
+  let honoDecoded: string;
+  let fullDecoded: string;
+
+  try {
+    honoDecoded = decodeURI(raw);
+    fullDecoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+
+  if (
+    honoDecoded.includes("\0") ||
+    fullDecoded.includes("\0") ||
+    fullDecoded.includes("\\")
+  ) {
+    return null;
+  }
+
+  return {
+    raw,
+    hono: normalizeDecodedPath(honoDecoded),
+    full: normalizeDecodedPath(fullDecoded),
+  };
+}
+
+function isReservedControlPath(pathname: string): boolean {
+  return pathname.startsWith("/__");
+}
+
+function isInternalPath(pathname: string): boolean {
+  const trimmed = stripTrailingSlash(pathname);
+
+  return trimmed === "/internal" || trimmed.startsWith("/internal/");
+}
+
+function isHostsApiPath(pathname: string): boolean {
+  const trimmed = stripTrailingSlash(pathname);
+
+  return trimmed === "/api/v1/hosts" || trimmed.startsWith("/api/v1/hosts/");
+}
+
+function isAnyReservedControlPath(path: CanonicalGatePath): boolean {
+  return isReservedControlPath(path.hono) || isReservedControlPath(path.full);
+}
+
+function isAnyInternalPath(path: CanonicalGatePath): boolean {
+  return isInternalPath(path.hono) || isInternalPath(path.full);
+}
+
+function isAnyHostsApiPath(path: CanonicalGatePath): boolean {
+  return isHostsApiPath(path.hono) || isHostsApiPath(path.full);
+}
+
+function hasEncodedReservedPrefix(path: CanonicalGatePath): boolean {
+  if (isAnyReservedControlPath(path)) {
+    return (
+      !path.raw.startsWith("/__") ||
+      ENCODED_SLASH_OR_DOT.test(path.raw) ||
+      path.raw !== path.hono
+    );
+  }
+
+  if (isAnyInternalPath(path)) {
+    return (
+      !(path.raw === "/internal" || path.raw.startsWith("/internal/")) ||
+      ENCODED_SLASH_OR_DOT.test(path.raw) ||
+      path.raw !== path.hono ||
+      path.raw !== path.full
+    );
+  }
+
+  if (isAnyHostsApiPath(path)) {
+    return (
+      !(path.raw === "/api/v1/hosts" || path.raw.startsWith("/api/v1/hosts/")) ||
+      ENCODED_SLASH_OR_DOT.test(path.raw) ||
+      path.raw !== path.hono
+    );
+  }
+
+  return false;
+}
+
 function isHostManagementMutation(method: string, pathname: string): boolean {
-  if (method === "POST" && pathname === "/internal/hosts/enroll-key")
+  const trimmed = stripTrailingSlash(pathname);
+
+  if (method === "POST" && trimmed === "/internal/hosts/enroll-key")
     return true;
 
-  if (method === "POST" && pathname === "/api/v1/hosts/join-codes") return true;
+  if (method === "POST" && trimmed === "/api/v1/hosts/join-codes") return true;
 
   if (
     method === "PATCH" &&
-    /^\/api\/v1\/hosts\/[^/]+\/permission-ceiling$/u.test(pathname)
+    /^\/api\/v1\/hosts\/[^/]+\/permission-ceiling$/u.test(trimmed)
   ) {
     return true;
   }
 
   return (
     (method === "PATCH" || method === "DELETE") &&
-    /^\/api\/v1\/hosts\/[^/]+$/u.test(pathname)
+    /^\/api\/v1\/hosts\/[^/]+$/u.test(trimmed)
   );
+}
+
+function isAnyHostManagementMutation(
+  method: string,
+  path: CanonicalGatePath,
+): boolean {
+  return (
+    isHostManagementMutation(method, path.hono) ||
+    isHostManagementMutation(method, path.full)
+  );
+}
+
+async function readBoundedRequestBody(
+  request: Request,
+  maxBytes: number,
+): Promise<
+  { ok: true; bytes: Uint8Array } | { ok: false; bytesRead: number }
+> {
+  const declared = request.headers.get("content-length");
+
+  if (declared !== null) {
+    const length = Number(declared);
+
+    if (Number.isFinite(length) && length > maxBytes) {
+      await request.body?.cancel().catch(() => undefined);
+
+      return { ok: false, bytesRead: 0 };
+    }
+  }
+
+  if (request.body === null) {
+    return { ok: true, bytes: new Uint8Array(0) };
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytesRead = 0;
+
+  try {
+    for (;;) {
+      const next = await reader.read();
+
+      if (next.done) break;
+      bytesRead += next.value.byteLength;
+
+      if (bytesRead > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+
+        return { ok: false, bytesRead };
+      }
+
+      chunks.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(bytesRead);
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return { ok: true, bytes };
+}
+
+function streamFromBytes(bytes: Uint8Array): ReadableStream<Uint8Array> | null {
+  if (bytes.byteLength === 0) return null;
+
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
 }
 
 function isConditionalRequest(headers: Headers): boolean {
@@ -1016,7 +1228,7 @@ export function createGate(options: GateOptions): Gate {
 
   function authenticate(
     method: string,
-    pathname: string,
+    path: CanonicalGatePath,
     headers: Headers,
     host: string,
     resolved: ResolvedLabel,
@@ -1026,7 +1238,10 @@ export function createGate(options: GateOptions): Gate {
   ): Authentication | Promise<Authentication> {
     const presented = headers.get(MACHINE_CREDENTIAL_HEADER);
 
-    if (MACHINE_API_PATH.test(pathname) && presented !== null) {
+    if (
+      (MACHINE_API_PATH.test(path.hono) || MACHINE_API_PATH.test(path.full)) &&
+      presented !== null
+    ) {
       if (target !== null)
         return { kind: "denied", response: text("Not found\n", 404) };
       const verified = verifyMachineCredential(db, presented.trim());
@@ -1038,7 +1253,7 @@ export function createGate(options: GateOptions): Gate {
         ).then((response) => ({ kind: "denied", response }) as const);
       }
 
-      if (isHostManagementMutation(method, pathname)) {
+      if (isAnyHostManagementMutation(method, path)) {
         return {
           kind: "denied",
           response: text("This machine cannot manage hosts\n", 403),
@@ -1068,7 +1283,7 @@ export function createGate(options: GateOptions): Gate {
       };
     }
 
-    if (pathname === "/internal" || pathname.startsWith("/internal/")) {
+    if (isAnyInternalPath(path)) {
       return {
         kind: "denied",
         response: text("Machine not authorized\n", 403),
@@ -1465,6 +1680,7 @@ export function createGate(options: GateOptions): Gate {
       ownerDocument: boolean;
       meter: TrafficMeter;
       splitAssetAttempt?: GateRequestMeta["splitAssetAttempt"];
+      requestBodyOverride?: ReadableStream<Uint8Array> | null;
     },
   ): Promise<Response> {
     const abort = new AbortController();
@@ -1490,6 +1706,11 @@ export function createGate(options: GateOptions): Gate {
       splitAssetAttempt.observe();
     }
 
+    const requestBody =
+      opts.requestBodyOverride !== undefined
+        ? opts.requestBodyOverride
+        : meteredRequestBody(request, charged);
+
     const response = tunnelMayAnswer(resolved)
       ? await tunnels.openHttpStream({
           routingKey: resolved.routingKey,
@@ -1501,7 +1722,7 @@ export function createGate(options: GateOptions): Gate {
           method: request.method,
           path: `${url.pathname}${url.search}`,
           headers,
-          body: meteredRequestBody(request, charged),
+          body: requestBody,
         })
       : tunnelOfflineResponse(headers);
 
@@ -1655,14 +1876,36 @@ export function createGate(options: GateOptions): Gate {
     startedAt: number,
   ): Promise<Response> {
     const { label, target } = tenant;
-    const pathname = url.pathname;
 
-    if (target === null && TENANT_ACCOUNT_ROUTES.has(pathname)) {
+    const path = canonicalizeGatePath(
+      rawTargetPathname(meta.rawTarget, url.pathname),
+    );
+
+    if (path === null || hasEncodedReservedPrefix(path)) {
+      logRoute("not-found", request.method, 400, startedAt);
+
+      return text("Bad request\n", 400);
+    }
+
+    const pathname = path.raw;
+
+    if (
+      target === null &&
+      (TENANT_ACCOUNT_ROUTES.has(path.hono) ||
+        TENANT_ACCOUNT_ROUTES.has(path.full))
+    ) {
+      if (!TENANT_ACCOUNT_ROUTES.has(pathname)) {
+        logRoute("account", request.method, 400, startedAt);
+
+        return text("Bad request\n", 400);
+      }
+
       const response = await handleTenantAccountRoute(request, pathname, {
         db,
         tunnels,
         journal,
         now: deps.now,
+        label,
         desktopKey,
         baseDomain: config.baseDomain,
         desktopCookieName: desktopCookie,
@@ -1684,7 +1927,7 @@ export function createGate(options: GateOptions): Gate {
       return response;
     }
 
-    if (pathname.startsWith("/__")) return text("Not found\n", 404);
+    if (isAnyReservedControlPath(path)) return text("Not found\n", 404);
     const resolved = resolveLabel(db, label);
 
     if (resolved === null) return text("No server has this address\n", 404);
@@ -1714,6 +1957,25 @@ export function createGate(options: GateOptions): Gate {
 
       if (budget.spent()) return budgetSpentResponse("preview_budget_reached");
 
+      const upload = await readBoundedRequestBody(
+        request,
+        SENTRY_WEBHOOK_MAX_BYTES,
+      );
+
+      if (!upload.ok) {
+        if (upload.bytesRead > 0) budget.add(upload.bytesRead);
+        logRoute("proxy", method, 413, startedAt);
+
+        return jsonResponse({ error: "payload_too_large" }, 413);
+      }
+
+      if (upload.bytes.byteLength > 0) {
+        budget.add(upload.bytes.byteLength);
+
+        if (budget.spent())
+          return budgetSpentResponse("preview_budget_reached");
+      }
+
       return forwardHttp(request, url, resolved, null, null, {
         route: "proxy",
         startedAt,
@@ -1721,6 +1983,7 @@ export function createGate(options: GateOptions): Gate {
         binding: { kind: "anonymous", label, userId: resolved.userId },
         ownerDocument: false,
         meter: { kind: "budget", budget, ceiling: true },
+        requestBodyOverride: streamFromBytes(upload.bytes),
       });
     }
 
@@ -1780,7 +2043,10 @@ export function createGate(options: GateOptions): Gate {
     if (
       target === null &&
       (method === "GET" || method === "HEAD") &&
-      PREVIEW_CAPABILITY_PATH.test(pathname)
+      PREVIEW_CAPABILITY_PATH.test(pathname) &&
+      !isAnyInternalPath(path) &&
+      !isAnyReservedControlPath(path) &&
+      !isAnyHostsApiPath(path)
     ) {
       if (
         !(await rateLimits.previewPerIp.limit({ key: meta.clientIp })).success
@@ -1839,7 +2105,7 @@ export function createGate(options: GateOptions): Gate {
 
     const authentication = await authenticate(
       method,
-      pathname,
+      path,
       request.headers,
       host,
       resolved,
@@ -1869,6 +2135,16 @@ export function createGate(options: GateOptions): Gate {
     }
 
     const authResult = authentication.auth;
+
+    if (
+      authResult.authKind === "machine" &&
+      isAnyHostManagementMutation(method, path)
+    ) {
+      logRoute("machine-api", method, 403, startedAt);
+
+      return text("This machine cannot manage hosts\n", 403);
+    }
+
     const origin = originForHost(host, config.appUrl);
 
     if (
@@ -2040,6 +2316,7 @@ export function createGate(options: GateOptions): Gate {
     head: Buffer,
     meta: GateRequestMeta,
     url: URL,
+    path: CanonicalGatePath,
     host: string,
     tenant: { label: string; target: string | null },
   ): Promise<void> {
@@ -2051,7 +2328,7 @@ export function createGate(options: GateOptions): Gate {
       await writeResponseToSocket(socket, response);
     };
 
-    if (url.pathname.startsWith("/__")) return refuse(text("Not found\n", 404));
+    if (isAnyReservedControlPath(path)) return refuse(text("Not found\n", 404));
     const resolved = resolveLabel(db, tenant.label);
 
     if (resolved === null)
@@ -2063,7 +2340,7 @@ export function createGate(options: GateOptions): Gate {
 
     const authentication = await authenticate(
       "GET",
-      url.pathname,
+      path,
       headers,
       host,
       resolved,
@@ -2235,10 +2512,31 @@ export function createGate(options: GateOptions): Gate {
       return;
     }
 
-    if (url.pathname === "/__tunnel")
+    const path = canonicalizeGatePath(
+      rawTargetPathname(meta.rawTarget, url.pathname),
+    );
+
+    if (path === null || hasEncodedReservedPrefix(path)) {
+      writeRawResponse(socket, 400, "Bad request\n", {
+        "content-type": "text/plain; charset=utf-8",
+      });
+
+      return;
+    }
+
+    if (path.raw === "/__tunnel")
       return dial(incoming, socket, head, meta, url, cls);
 
-    return visitorUpgrade(incoming, socket, head, meta, url, hostHeader, cls);
+    return visitorUpgrade(
+      incoming,
+      socket,
+      head,
+      meta,
+      url,
+      path,
+      hostHeader,
+      cls,
+    );
   }
 
   function sweep(): void {
@@ -2276,8 +2574,8 @@ export function createGate(options: GateOptions): Gate {
 
       return () => clearInterval(timer);
     },
-    revokeMachine(input) {
-      const revoked = revokeMachine(
+    async revokeMachine(input) {
+      const revoked = await revokeMachine(
         { db, tunnels, journal, now: deps.now },
         input,
       );

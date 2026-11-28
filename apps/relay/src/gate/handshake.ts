@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt } from "drizzle-orm";
-import { verification } from "@omnyo/connect-db";
+import { sha256HexSync, verification } from "@omnyo/connect-db";
 import { z } from "zod";
 import type { RelayDb } from "../db.js";
 import { NONCE_COOKIE, hostCookieWithMaxAge } from "./cookies.js";
@@ -8,7 +8,6 @@ import {
   constantTimeTextEqual,
   randomToken,
   sha256Base64Url,
-  sha256HexOf,
 } from "./signed-token.js";
 
 export const GATE_CODE_TTL_MS = 60_000;
@@ -92,7 +91,7 @@ export function mintGateCode(
   db.insert(verification)
     .values({
       id: randomUUID(),
-      identifier: `${IDENTIFIER_PREFIX}${sha256HexOf(code)}`,
+      identifier: `${IDENTIFIER_PREFIX}${sha256HexSync(code)}`,
       value: JSON.stringify(value),
       expiresAt: new Date(now + GATE_CODE_TTL_MS),
       createdAt: new Date(now),
@@ -114,7 +113,7 @@ export function consumeGateCode(
     .delete(verification)
     .where(
       and(
-        eq(verification.identifier, `${IDENTIFIER_PREFIX}${sha256HexOf(code)}`),
+        eq(verification.identifier, `${IDENTIFIER_PREFIX}${sha256HexSync(code)}`),
         gt(verification.expiresAt, new Date(now)),
       ),
     )

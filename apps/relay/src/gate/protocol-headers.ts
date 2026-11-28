@@ -1,3 +1,5 @@
+import type { HeaderPair } from "@omnyo/tunnel-contract";
+
 export const TUNNEL_TARGET_HEADER = "x-omnyo-tunnel-target";
 
 export const MACHINE_CREDENTIAL_HEADER = "x-omnyo-connect-machine";
@@ -50,6 +52,20 @@ export const HOP_HEADERS: ReadonlySet<string> = new Set([
   "sec-websocket-extensions",
   "sec-websocket-accept",
 ]);
+
+const TUNNEL_STRIPPED_HEADERS: ReadonlySet<string> = new Set([
+  ...HOP_HEADERS,
+  TUNNEL_TARGET_HEADER,
+  GATE_OWNER_HEADER,
+]);
+
+export function withoutHopHeaders(
+  headers: readonly HeaderPair[],
+): HeaderPair[] {
+  return headers.filter(
+    ([name]) => !TUNNEL_STRIPPED_HEADERS.has(name.toLowerCase()),
+  );
+}
 
 export type GateAuthKind = "session" | "machine" | "anonymous";
 

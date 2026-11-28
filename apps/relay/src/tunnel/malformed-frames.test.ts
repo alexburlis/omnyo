@@ -24,7 +24,7 @@ import {
   HARNESS_ROUTING_KEY_HEADER,
   startTunnelHarness,
   type TunnelHarness,
-} from "./harness.js";
+} from "../../test/tunnel-harness.js";
 import {
   INVALID_FRAME_MESSAGE,
   MAX_INVALID_FRAMES_PER_TUNNEL,

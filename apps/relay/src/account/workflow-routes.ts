@@ -22,7 +22,7 @@ export function createWorkflowShareApp(input: {
   auth: RelayAuthService;
   origin: string;
   now: () => number;
-  record: (entry: RevocationJournalInput) => void;
+  record: (entry: RevocationJournalInput) => void | Promise<void>;
 }): Hono {
   const app = new Hono();
 
@@ -118,11 +118,11 @@ export function createWorkflowShareApp(input: {
 
     if (!session) return c.json({ error: "unauthorized" }, 401);
 
-    return revokeWorkflowShare(input.db, input.record, {
+    return (await revokeWorkflowShare(input.db, input.record, {
       userId: session.user.id,
       id: c.req.param("id"),
       now: input.now(),
-    })
+    }))
       ? c.json({ revoked: true })
       : c.json({ error: "not-found" }, 404);
   });
@@ -152,11 +152,11 @@ export function createWorkflowShareApp(input: {
     if (!session) return c.json({ error: "unauthorized" }, 401);
 
     if (
-      !revokeWorkflowShare(input.db, input.record, {
+      !(await revokeWorkflowShare(input.db, input.record, {
         userId: session.user.id,
         id: c.req.param("id"),
         now: input.now(),
-      })
+      }))
     )
       return c.json({ error: "not-found" }, 404);
 

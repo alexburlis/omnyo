@@ -19,7 +19,7 @@ import {
   type LoggedEvent,
   recordingLogger,
   selfSignedCertificate,
-} from "./acme.fixture.js";
+} from "../test/acme.fixture.js";
 import { type RunningRelay, startRelay } from "./main.js";
 import { sourceMigrationDirectories } from "./migrations.js";
 import { PROXY_V2_SIGNATURE } from "./net/proxy-protocol.js";

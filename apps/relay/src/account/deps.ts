@@ -12,7 +12,7 @@ export const OWNER_REVOKED_CLOSE_REASON = "revoked by owner";
 export type AccountTunnels = Pick<TunnelRegistry, "has" | "close">;
 
 export interface AccountRevocations {
-  record(revocation: AccountRevocation): void;
+  record(revocation: AccountRevocation): void | Promise<void>;
 }
 
 export function serverUrlTemplateFor(

@@ -4,7 +4,7 @@ import type {
 } from "@omnyo/plugin-sdk";
 import { serverUrlForHandle } from "@omnyo/connect-client";
 import { relayRebindTarget, type RelayRebindInput } from "./relay-rebind.js";
-import { normalizeOrigin } from "./base-url.js";
+import { normalizeOrigin } from "@omnyo/connect-client";
 import {
   FETCH_REQUEST_BODY_MAX_BYTES,
   LONG_POLL_TIMEOUT_MS,

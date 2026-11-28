@@ -1,6 +1,5 @@
-import { eq } from "drizzle-orm";
-import { SERVER_OFFLINE_AFTER_MS, isLive, server } from "@omnyo/connect-db";
 import { z } from "zod";
+import { listAccountServers } from "../account/servers.js";
 import type { RelayDb } from "../db.js";
 import { RelayLabelLimitError } from "../reserved-labels.js";
 import { isUserBlocked } from "../user-blocks.js";
@@ -14,8 +13,7 @@ import {
 } from "./machine-label.js";
 import { MACHINE_CREDENTIAL_HEADER } from "./protocol-headers.js";
 import {
-  type DeviceIdentity,
-  deviceBelongsToServer,
+  labelOwnerUserId,
   verifyMachineCredential,
   verifyServerCredential,
 } from "./resolve.js";
@@ -85,64 +83,76 @@ export function resolveBearerAccount(
       };
 }
 
-export interface AccountServerListing {
-  handle: string;
-  name: string;
-  live: boolean;
-}
-
-export function listAccountServers(
-  db: RelayDb,
-  userId: string,
-  now: number,
-  tunnelConnected: (routingKey: string) => boolean,
-  device: DeviceIdentity | null,
-): AccountServerListing[] {
-  const rows = db
-    .select({
-      id: server.id,
-      createdAt: server.createdAt,
-      subdomain: server.subdomain,
-      name: server.name,
-      lastSeenAt: server.lastSeenAt,
-      credentialHash: server.credentialHash,
-      revokedAt: server.revokedAt,
-    })
-    .from(server)
-    .where(eq(server.userId, userId))
-    .all()
-    .filter(
-      (row) =>
-        device === null ||
-        deviceBelongsToServer(device, {
-          serverId: row.id,
-          userId,
-          createdAt: row.createdAt.getTime(),
-        }),
-    );
-
-  return rows.map((row) => {
-    const trimmed = row.name.trim();
-    const connected = row.credentialHash !== null && row.revokedAt === null;
-
-    return {
-      handle: row.subdomain,
-      name: trimmed.length > 0 ? trimmed : row.subdomain,
-      live:
-        connected &&
-        isLive({
-          lastSeenMs: row.lastSeenAt?.getTime() ?? null,
-          now,
-          offlineAfterMs: SERVER_OFFLINE_AFTER_MS,
-          tunnelConnected: tunnelConnected(row.subdomain),
-        }),
-    };
-  });
-}
-
 const machineLabelBodySchema = z.object({ desiredName: z.string() });
 
+export const TENANT_ACCOUNT_MAX_BODY_BYTES = 64 * 1024;
+
+async function readBoundedJson(
+  request: Request,
+  maxBytes: number,
+): Promise<
+  | { ok: true; value: unknown }
+  | { ok: false; reason: "too-large" | "invalid-json" }
+> {
+  const declared = request.headers.get("content-length");
+
+  if (declared !== null) {
+    const length = Number(declared);
+
+    if (Number.isFinite(length) && length > maxBytes) {
+      await request.body?.cancel().catch(() => undefined);
+
+      return { ok: false, reason: "too-large" };
+    }
+  }
+
+  if (request.body === null) {
+    return { ok: false, reason: "invalid-json" };
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytesRead = 0;
+
+  try {
+    for (;;) {
+      const next = await reader.read();
+
+      if (next.done) break;
+      bytesRead += next.value.byteLength;
+
+      if (bytesRead > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+
+        return { ok: false, reason: "too-large" };
+      }
+
+      chunks.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(bytesRead);
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  try {
+    return {
+      ok: true,
+      value: JSON.parse(new TextDecoder().decode(bytes)) as unknown,
+    };
+  } catch {
+    return { ok: false, reason: "invalid-json" };
+  }
+}
+
 export interface TenantAccountRouteDeps extends RevocationDeps {
+  label: string;
   desktopKey: PurposeKey;
   baseDomain: string;
   desktopCookieName: string;
@@ -179,19 +189,22 @@ export async function handleTenantAccountRoute(
   const refuse = (): Promise<Response> =>
     refuseCredential(deps.bearerGuard, unauthorized());
 
+  const ownsTenant = (userId: string): boolean =>
+    labelOwnerUserId(deps.db, deps.label) === userId;
+
   if (pathname === "/api/connect/servers") {
     if (request.method !== "GET") return methodNotAllowed("GET");
     const account = resolveBearerAccount(deps.db, credential);
 
-    if (account === null) return refuse();
+    if (account === null || !ownsTenant(account.userId)) return refuse();
 
     return jsonResponse(
       {
-        servers: listAccountServers(
+        servers: await listAccountServers(
           deps.db,
           account.userId,
           deps.now(),
-          (key) => deps.tunnels.has(key),
+          async (key) => deps.tunnels.has(key),
           account.grant.kind === "machine"
             ? verifyMachineCredential(deps.db, credential)
             : null,
@@ -203,8 +216,17 @@ export async function handleTenantAccountRoute(
 
   if (pathname === "/api/connect/disconnect") {
     if (request.method !== "POST") return methodNotAllowed("POST");
+    const verifiedServer = verifyServerCredential(deps.db, credential);
 
-    return revokeServerByCredential(deps, credential) === null
+    if (
+      verifiedServer === null ||
+      isUserBlocked(deps.db, verifiedServer.userId) ||
+      !ownsTenant(verifiedServer.userId)
+    ) {
+      return refuse();
+    }
+
+    return (await revokeServerByCredential(deps, credential)) === null
       ? refuse()
       : jsonResponse({ ok: true }, 200);
   }
@@ -213,7 +235,7 @@ export async function handleTenantAccountRoute(
     if (request.method !== "POST") return methodNotAllowed("POST");
     const account = resolveBearerAccount(deps.db, credential);
 
-    if (account === null) return refuse();
+    if (account === null || !ownsTenant(account.userId)) return refuse();
 
     return jsonResponse(
       {
@@ -234,13 +256,26 @@ export async function handleTenantAccountRoute(
   if (request.method !== "POST") return methodNotAllowed("POST");
   const verified = verifyMachineCredential(deps.db, credential);
 
-  if (verified === null || isUserBlocked(deps.db, verified.userId)) {
+  if (
+    verified === null ||
+    isUserBlocked(deps.db, verified.userId) ||
+    !ownsTenant(verified.userId)
+  ) {
     return refuse();
   }
 
-  const body = machineLabelBodySchema.safeParse(
-    await request.json().catch(() => null),
+  const parsedBody = await readBoundedJson(
+    request,
+    TENANT_ACCOUNT_MAX_BODY_BYTES,
   );
+
+  if (!parsedBody.ok) {
+    return parsedBody.reason === "too-large"
+      ? jsonResponse({ error: "payload_too_large" }, 413)
+      : jsonResponse({ error: "invalid_request" }, 400);
+  }
+
+  const body = machineLabelBodySchema.safeParse(parsedBody.value);
 
   if (!body.success) return jsonResponse({ error: "invalid_request" }, 400);
 

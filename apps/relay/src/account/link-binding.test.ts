@@ -12,7 +12,7 @@ import {
   type GitHubOAuthStub,
   isExpiredSetCookie,
   parseSetCookie,
-} from "../auth/github-oauth-stub.js";
+} from "../../test/github-oauth-stub.js";
 import { createRelayAuth } from "../auth/index.js";
 import { parseRelayConfig, type RelayConfig } from "../config.js";
 import { CLIENT_IP_HEADER, type RelayLogger } from "../contracts.js";

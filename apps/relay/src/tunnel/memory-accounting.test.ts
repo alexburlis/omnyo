@@ -19,7 +19,7 @@ import {
   HARNESS_ROUTING_KEY_HEADER,
   startTunnelHarness,
   type TunnelHarness,
-} from "./harness.js";
+} from "../../test/tunnel-harness.js";
 import { createTunnelRegistry } from "./registry.js";
 
 const MIB = 1024 * 1024;

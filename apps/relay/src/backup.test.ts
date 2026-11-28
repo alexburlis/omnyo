@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { recordingLogger } from "./acme.fixture.js";
+import { recordingLogger } from "../test/acme.fixture.js";
 import {
   BACKUP_FILE_PATTERN,
   BACKUP_KEEP,

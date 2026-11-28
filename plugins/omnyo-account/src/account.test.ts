@@ -3,7 +3,7 @@ import {
   createFakePluginHost,
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
-import { isAllowedBaseUrl, resolveDefaultBaseUrl } from "./base-url.js";
+import { isAllowedBaseUrl, resolveDefaultBaseUrl } from "@omnyo/connect-client";
 import {
   ADOPT_CONNECT_CREDENTIAL_METHOD,
   CONFIRM_REFUSED_CREDENTIAL_METHOD,
@@ -1596,5 +1596,30 @@ describe("credential storage", () => {
     hosts.push(reloaded);
     expect(await status(reloaded)).toMatchObject({ state: "signed-in" });
     expect(await storedCredential(reloaded)).toEqual(stored);
+  });
+});
+
+describe("RPC caller authorization", () => {
+  it("refuses plugin callers on client-only account auth RPCs", async () => {
+    const host = await loadAccount();
+
+    const asOtherPlugin = {
+      experimental_caller: { kind: "plugin", pluginId: "other-plugin" },
+    } as const;
+
+    for (const [method, input] of [
+      ["login.start", { baseUrl: stub.apexUrl }],
+      ["login.poll", { loginId: "login-1" }],
+      ["login.cancel", { loginId: "login-1" }],
+      ["redeemCode", { code: "ABCD-EFGH", baseUrl: stub.apexUrl }],
+      ["signOut", null],
+    ] as const) {
+      await expect(
+        host.harness.callRpc(method, input, asOtherPlugin),
+        method,
+      ).rejects.toThrow(/can only be called by a client/u);
+    }
+
+    expect(stub.requests).toEqual([]);
   });
 });

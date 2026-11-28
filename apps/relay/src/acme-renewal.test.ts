@@ -6,7 +6,7 @@ import {
   isRenewalDue,
   startCertificateRenewal,
 } from "./acme-renewal.js";
-import { recordingLogger } from "./acme.fixture.js";
+import { recordingLogger } from "../test/acme.fixture.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

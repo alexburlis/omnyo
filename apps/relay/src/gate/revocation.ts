@@ -9,6 +9,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
+import { open, stat, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { and, eq, isNull, sql } from "drizzle-orm";
@@ -18,6 +19,7 @@ import {
   machineRoutingKey,
   server,
   session,
+  sha256HexSync,
 } from "@omnyo/connect-db";
 import { z } from "zod";
 import type { RelayLogger, TunnelRegistry } from "../contracts.js";
@@ -27,7 +29,6 @@ import {
   liftSuspension,
   restoreSuspension,
 } from "../user-blocks.js";
-import { sha256HexOf } from "./signed-token.js";
 
 export const REVOKED_BY_OWNER_REASON = "revoked by owner";
 
@@ -115,10 +116,10 @@ export interface JournalCompaction {
 }
 
 export interface RevocationJournal {
-  append(entry: RevocationJournalInput): void;
+  append(entry: RevocationJournalInput): Promise<void>;
   read(): Generator<RevocationJournalEntry>;
   entries(): RevocationJournalEntry[];
-  compact(keepFrom: number): JournalCompaction;
+  compact(keepFrom: number): Promise<JournalCompaction>;
   size(): number | null;
 }
 
@@ -180,13 +181,15 @@ function openForRead(path: string): number | null {
   }
 }
 
-function pause(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
-function lockAgeMs(lockPath: string): number | null {
+async function lockAgeMs(lockPath: string): Promise<number | null> {
   try {
-    return Date.now() - statSync(lockPath).mtimeMs;
+    return Date.now() - (await stat(lockPath)).mtimeMs;
   } catch (error) {
     if (hasCode(error, "ENOENT")) return null;
 
@@ -194,9 +197,9 @@ function lockAgeMs(lockPath: string): number | null {
   }
 }
 
-function removeLock(lockPath: string): void {
+async function removeLock(lockPath: string): Promise<void> {
   try {
-    unlinkSync(lockPath);
+    await unlink(lockPath);
   } catch (error) {
     if (!hasCode(error, "ENOENT")) throw error;
   }
@@ -206,35 +209,60 @@ export function journalLockPath(path: string): string {
   return `${path}.lock`;
 }
 
-function withJournalLock<T>(path: string, act: () => T): T {
+const inProcessLockQueues = new Map<string, Promise<void>>();
+
+async function withJournalLock<T>(
+  path: string,
+  act: () => T | Promise<T>,
+): Promise<T> {
   const lockPath = journalLockPath(path);
-  const deadline = Date.now() + JOURNAL_LOCK_WAIT_MS;
-  let descriptor: number | null = null;
+  const previous = inProcessLockQueues.get(lockPath) ?? Promise.resolve();
+  let releaseQueue: () => void = () => undefined;
 
-  while (descriptor === null) {
-    try {
-      descriptor = openSync(lockPath, "wx", 0o600);
-    } catch (error) {
-      if (!hasCode(error, "EEXIST")) throw error;
-      const age = lockAgeMs(lockPath);
+  const current = new Promise<void>((resolve) => {
+    releaseQueue = resolve;
+  });
 
-      if (age !== null && age > JOURNAL_LOCK_STALE_MS) {
-        removeLock(lockPath);
-      } else if (Date.now() > deadline) {
-        throw new RevocationJournalError(
-          `${lockPath} is held by another writer`,
-        );
-      } else {
-        pause(JOURNAL_LOCK_RETRY_MS);
-      }
-    }
-  }
+  const chained = previous.then(() => current);
+  inProcessLockQueues.set(lockPath, chained);
+
+  await previous;
 
   try {
-    return act();
+    const deadline = Date.now() + JOURNAL_LOCK_WAIT_MS;
+    let handle: FileHandle | null = null;
+
+    while (handle === null) {
+      try {
+        handle = await open(lockPath, "wx", 0o600);
+      } catch (error) {
+        if (!hasCode(error, "EEXIST")) throw error;
+        const age = await lockAgeMs(lockPath);
+
+        if (age !== null && age > JOURNAL_LOCK_STALE_MS) {
+          await removeLock(lockPath);
+        } else if (Date.now() > deadline) {
+          throw new RevocationJournalError(
+            `${lockPath} is held by another writer`,
+          );
+        } else {
+          await delay(JOURNAL_LOCK_RETRY_MS);
+        }
+      }
+    }
+
+    try {
+      return await act();
+    } finally {
+      await handle.close();
+      await removeLock(lockPath);
+    }
   } finally {
-    closeSync(descriptor);
-    removeLock(lockPath);
+    releaseQueue();
+
+    if (inProcessLockQueues.get(lockPath) === chained) {
+      inProcessLockQueues.delete(lockPath);
+    }
   }
 }
 
@@ -346,7 +374,7 @@ export function createRevocationJournal(path: string): RevocationJournal {
     for (const { entry } of parsedLines()) yield entry;
   }
 
-  function compact(keepFrom: number): JournalCompaction {
+  function compact(keepFrom: number): Promise<JournalCompaction> {
     return withJournalLock(path, () => compactLocked(keepFrom));
   }
 
@@ -404,10 +432,10 @@ export function createRevocationJournal(path: string): RevocationJournal {
   }
 
   return {
-    append(entry) {
+    async append(entry) {
       const line = `${JSON.stringify({ v: 1, ...entry })}\n`;
 
-      withJournalLock(path, () => {
+      await withJournalLock(path, () => {
         const descriptor = openSync(path, "a+", 0o600);
 
         try {
@@ -555,7 +583,7 @@ interface RetiredLabelRow {
 export function createRetirementRecorder(
   db: RelayDb,
   journal: RevocationJournal,
-): () => number {
+): () => Promise<number> {
   const journaledAt = new Map<string, number>();
 
   for (const entry of journal.read()) {
@@ -565,7 +593,7 @@ export function createRetirementRecorder(
   let since = Number.NEGATIVE_INFINITY;
   let lastRowid = 0;
 
-  return () => {
+  return async () => {
     const rows = db.all<RetiredLabelRow & { row_id: number }>(
       Number.isFinite(since)
         ? sql`SELECT rowid AS row_id, label, kind, github_id, user_id, retired_at FROM relay_retired_label WHERE rowid > ${lastRowid} OR retired_at >= ${since} ORDER BY rowid`
@@ -580,7 +608,7 @@ export function createRetirementRecorder(
       lastRowid = Math.max(lastRowid, row.row_id);
 
       if (journaledAt.get(row.label) === row.retired_at) continue;
-      journal.append({
+      await journal.append({
         kind: "label-retire",
         label: row.label,
         labelKind: row.kind,
@@ -612,22 +640,32 @@ export function startJournalMaintenance(input: {
 }): () => void {
   const { journal, log, now } = input;
   const record = createRetirementRecorder(input.db, journal);
+  let recording = false;
 
-  const recordRetirements = () => {
+  const recordRetirements = async () => {
+    if (recording) return;
+    recording = true;
+
     try {
-      const recorded = record();
+      const recorded = await record();
 
       if (recorded > 0) {
         log.info("relay.retirements_journaled", { count: recorded });
       }
     } catch (error) {
       log.error("relay.journal_record_failed", { error: failureName(error) });
+    } finally {
+      recording = false;
     }
   };
 
   let compacted: JournalCompaction | null = null;
+  let compacting = false;
 
-  const compact = () => {
+  const compact = async () => {
+    if (compacting) return;
+    compacting = true;
+
     try {
       const keepFrom = now() - JOURNAL_RETENTION_MS;
 
@@ -640,7 +678,7 @@ export function startJournalMaintenance(input: {
         return;
       }
 
-      const result = journal.compact(keepFrom);
+      const result = await journal.compact(keepFrom);
       compacted = result;
 
       if (result.dropped > 0)
@@ -650,25 +688,29 @@ export function startJournalMaintenance(input: {
         });
     } catch (error) {
       log.error("relay.journal_compact_failed", { error: failureName(error) });
+    } finally {
+      compacting = false;
     }
   };
 
-  recordRetirements();
-  compact();
+  void recordRetirements();
+  void compact();
 
-  const recordTimer = setInterval(
-    recordRetirements,
-    JOURNAL_RECORD_INTERVAL_MS,
-  );
+  const recordTimer = setInterval(() => {
+    void recordRetirements();
+  }, JOURNAL_RECORD_INTERVAL_MS);
 
-  const compactTimer = setInterval(compact, JOURNAL_COMPACT_INTERVAL_MS);
+  const compactTimer = setInterval(() => {
+    void compact();
+  }, JOURNAL_COMPACT_INTERVAL_MS);
+
   recordTimer.unref();
   compactTimer.unref();
 
   return () => {
     clearInterval(recordTimer);
     clearInterval(compactTimer);
-    recordRetirements();
+    void recordRetirements();
   };
 }
 
@@ -679,10 +721,10 @@ export interface RevocationDeps {
   now: () => number;
 }
 
-export function revokeMachine(
+export async function revokeMachine(
   deps: RevocationDeps,
   input: { userId: string; machineId: string },
-): boolean {
+): Promise<boolean> {
   const at = deps.now();
 
   const revoked = deps.db
@@ -699,7 +741,7 @@ export function revokeMachine(
     .get();
 
   if (revoked === undefined) return false;
-  deps.journal.append({
+  await deps.journal.append({
     kind: "machine",
     id: revoked.id,
     userId: input.userId,
@@ -730,16 +772,16 @@ export function revokeMachine(
   return true;
 }
 
-export function revokeServerByCredential(
+export async function revokeServerByCredential(
   deps: RevocationDeps,
   credential: string,
-): { serverId: string; subdomain: string } | null {
+): Promise<{ serverId: string; subdomain: string } | null> {
   const presented = credential.trim();
 
   if (presented === "") return null;
   const at = deps.now();
 
-  const credentialHash = sha256HexOf(presented);
+  const credentialHash = sha256HexSync(presented);
 
   const revoked = deps.db
     .update(server)
@@ -755,7 +797,7 @@ export function revokeServerByCredential(
     .get();
 
   if (revoked === undefined) return null;
-  deps.journal.append({
+  await deps.journal.append({
     kind: "server",
     id: revoked.id,
     userId: revoked.userId,

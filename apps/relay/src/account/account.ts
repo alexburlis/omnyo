@@ -63,7 +63,10 @@ export function accountApiResponse(result: {
   status: number;
   body: unknown;
 }): Response {
-  return Response.json(result.body, { status: result.status });
+  return Response.json(result.body, {
+    status: result.status,
+    headers: { "cache-control": "no-store" },
+  });
 }
 
 export async function readJsonObject(

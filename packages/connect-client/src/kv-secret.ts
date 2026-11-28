@@ -1,8 +1,16 @@
-import type { PluginKvStorage, PluginSecrets } from "@omnyo/plugin-sdk";
+export interface KvSecretStorage {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  delete(key: string): Promise<void>;
+}
+
+export interface SecretValueStore {
+  get(name: string): Promise<string | undefined>;
+  set(name: string, value: string): Promise<void>;
+}
 
 export async function moveKvValueToSecret(
-  kv: Pick<PluginKvStorage, "get" | "delete">,
-  secrets: PluginSecrets,
+  kv: KvSecretStorage,
+  secrets: SecretValueStore,
   key: string,
   name: string,
 ): Promise<void> {
@@ -22,7 +30,7 @@ export async function moveKvValueToSecret(
 }
 
 export async function readJsonSecret(
-  secrets: PluginSecrets,
+  secrets: Pick<SecretValueStore, "get">,
   name: string,
 ): Promise<unknown> {
   const value = await secrets.get(name);

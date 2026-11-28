@@ -9,7 +9,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, eq, gt } from "drizzle-orm";
-import { machine, profile, server, session, user } from "@omnyo/connect-db";
+import {
+  machine,
+  profile,
+  server,
+  session,
+  sha256HexSync,
+  user,
+} from "@omnyo/connect-db";
 import { WebSocket } from "ws";
 import { createRelayAuth } from "../auth/index.js";
 import { type RelayConfig, parseRelayConfig } from "../config.js";
@@ -38,7 +45,7 @@ import {
   type RevocationJournal,
   createRevocationJournal,
 } from "./revocation.js";
-import { randomToken, sha256HexOf } from "./signed-token.js";
+import { randomToken } from "./signed-token.js";
 
 export const BASE_DOMAIN = "relay.test";
 
@@ -466,7 +473,7 @@ export async function startHarness(
           userId,
           name: label,
           subdomain: label,
-          credentialHash: sha256HexOf(credential),
+          credentialHash: sha256HexSync(credential),
           version: null,
           lastSeenAt: null,
           createdAt: new Date(clock.now()),
@@ -486,7 +493,7 @@ export async function startHarness(
           userId,
           name: label ?? "phone",
           subdomain: label,
-          credentialHash: sha256HexOf(credential),
+          credentialHash: sha256HexSync(credential),
           lastSeenAt: null,
           createdAt: new Date(clock.now()),
           revokedAt: null,

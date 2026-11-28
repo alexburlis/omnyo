@@ -12,7 +12,11 @@ import {
   NONCE_COOKIE,
   SECURE_DESKTOP_SESSION_COOKIE,
 } from "./cookies.js";
-import { INSTALLER_PATHS, isInstallerPath } from "./gate.js";
+import {
+  INSTALLER_PATHS,
+  SENTRY_WEBHOOK_MAX_BYTES,
+  isInstallerPath,
+} from "./gate.js";
 import { issueGateCookie } from "./gate-cookie.js";
 import {
   type Harness,
@@ -235,6 +239,57 @@ describe("anonymous path classification", () => {
     ).toBe(401);
     expect((await openWs(h.port, { host: OWNER_HOST, path })).status).toBe(401);
     expect(anonymousForwards()).toHaveLength(1);
+  });
+
+  it("caps oversized anonymous Sentry webhook uploads and meters accepted uploads against the preview budget", async () => {
+    const path = "/api/v1/plugins/sentry/http/webhook";
+
+    const oversized = await send(h.port, {
+      host: OWNER_HOST,
+      path,
+      method: "POST",
+      body: "a".repeat(SENTRY_WEBHOOK_MAX_BYTES + 1),
+      headers: { "content-type": "application/json" },
+    });
+
+    expect(oversized.status).toBe(413);
+    expect(JSON.parse(oversized.body)).toEqual({ error: "payload_too_large" });
+    expect(anonymousForwards()).toHaveLength(0);
+
+    const tight = await startHarness({
+      env: { RELAY_PREVIEW_MB_PER_LABEL_PER_DAY: "0.001" },
+    });
+
+    try {
+      const tightOwner = tight.addUser("sawyer");
+      tight.addServer(tightOwner.id, "sawyer");
+      tight.tunnels.connect("sawyer");
+
+      const first = await send(tight.port, {
+        host: OWNER_HOST,
+        path,
+        method: "POST",
+        body: "b".repeat(600),
+        headers: { "content-type": "application/json" },
+      });
+
+      expect(first.status).toBe(200);
+
+      const exhausted = await send(tight.port, {
+        host: OWNER_HOST,
+        path,
+        method: "POST",
+        body: "b".repeat(600),
+        headers: { "content-type": "application/json" },
+      });
+
+      expect(exhausted.status).toBe(429);
+      expect(JSON.parse(exhausted.body)).toEqual({
+        error: "preview_budget_reached",
+      });
+    } finally {
+      await tight.close();
+    }
   });
 
   it("forwards anonymously only the installer paths and the preview capability path it classified", async () => {
