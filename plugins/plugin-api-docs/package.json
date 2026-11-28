@@ -41,7 +41,6 @@
     "scaffold:surface-entry": "node scripts/scaffold-surface-entry.mjs"
   },
   "dependencies": {
-    "@omnyo/shared-ui": "workspace:*",
     "@hugeicons/core-free-icons": "^4.3.4",
     "@hugeicons/react": "^1.1.6"
   },

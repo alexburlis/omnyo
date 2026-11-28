@@ -603,6 +603,13 @@ function readRadii(
   };
 }
 
+const WEB_ONLY_TYPOGRAPHY_ROLES = new Set([
+  "prose",
+  "lead",
+  "display",
+  "numeral",
+]);
+
 function readTypography(
   themeCss: string,
   mobileCss: string,
@@ -640,15 +647,25 @@ function readTypography(
   for (const [name, value] of declared) {
     if (name.includes("--")) continue;
     const size = name.slice("text-".length);
+
+    if (WEB_ONLY_TYPOGRAPHY_ROLES.has(size)) continue;
     const lineHeight = declared.get(`${name}--line-height`);
 
     if (lineHeight === undefined) {
       throw new Error(`--${name} has no --${name}--line-height`);
     }
 
+    const fontSize = lengthToPx(value);
+    const numericMultiplier = lineHeight.trim().match(/^(\d+(?:\.\d+)?)$/);
+
     styles.push([
       size,
-      { fontSize: lengthToPx(value), lineHeight: lengthToPx(lineHeight) },
+      {
+        fontSize,
+        lineHeight: numericMultiplier
+          ? Math.round(fontSize * Number(numericMultiplier[1]))
+          : lengthToPx(lineHeight),
+      },
     ]);
   }
 

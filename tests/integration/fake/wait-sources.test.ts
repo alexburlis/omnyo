@@ -125,18 +125,12 @@ describe.sequential("wait sources on the real server and host daemon", () => {
         const httpKey = `http:${status.url}#ready`;
 
         expect(await check(harness, httpKey)).toMatchObject({
-          valid: true,
-          kind: "poll",
-          approval: "owner",
+          valid: false,
           fired: false,
-          error: null,
+          error:
+            "private, loopback, link-local, and metadata URLs are not allowed",
         });
-        status.setBody("build is ready");
-        expect(await check(harness, httpKey)).toMatchObject({
-          fired: true,
-          result: `${status.url} answered 200 and contains "ready".`,
-        });
-        expect(status.requests()).toBe(2);
+        expect(status.requests()).toBe(0);
       } finally {
         status.server.close();
       }
@@ -146,7 +140,7 @@ describe.sequential("wait sources on the real server and host daemon", () => {
 
       expect(await check(harness, fileKey)).toMatchObject({
         valid: true,
-        approval: "none",
+        approval: "owner",
         fired: false,
         error: null,
       });
