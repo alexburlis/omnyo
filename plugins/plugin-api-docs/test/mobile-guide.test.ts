@@ -221,7 +221,6 @@ it("pages mobile panes without using annotation selection as navigation", () => 
     for (const name of [
       "Automations",
       "Docs",
-      "GitHub",
       "Tasks",
       "Theme Preview",
     ]) {

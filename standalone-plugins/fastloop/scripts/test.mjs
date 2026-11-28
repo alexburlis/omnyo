@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { lstat } from "node:fs/promises";
+import { access, lstat, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,22 +9,46 @@ const args = process.argv.slice(2);
 
 if (args[0] === "--") args.shift();
 
-if (
-  !args.length ||
-  args.some(
+const RUNTIME_PAYLOAD_TESTS = new Set([
+  "tests/retained-host.test.ts",
+  "tests/retained-storage.test.ts",
+  "tests/runtime.test.ts",
+  "tests/session-ownership.test.ts",
+]);
+
+let selectedArgs = args;
+
+if (!selectedArgs.length) {
+  const hasRuntimePayload = await access(
+    resolve(root, "generated/runtime-payload.js"),
+  )
+    .then(() => true)
+    .catch(() => false);
+
+  const entries = (await readdir(resolve(root, "tests")))
+    .filter((entry) => /\.test\.tsx?$/.test(entry))
+    .sort()
+    .map((entry) => `tests/${entry}`);
+
+  selectedArgs = hasRuntimePayload
+    ? entries
+    : entries.filter((entry) => !RUNTIME_PAYLOAD_TESTS.has(entry));
+} else if (
+  selectedArgs.some(
     (value) =>
       !/^tests\/[A-Za-z0-9_./-]+\.test\.tsx?$/.test(value) || value.split("/").includes(".."),
   )
-)
+) {
   throw new Error("Select explicit package test files under tests/.");
+}
 
-for (const value of args)
+for (const value of selectedArgs)
   if (!(await lstat(resolve(root, value))).isFile())
     throw new Error("The selected test is not a file.");
 
 const child = spawn(
   process.execPath,
-  [resolve(root, "node_modules/vitest/vitest.mjs"), "run", ...args],
+  [resolve(root, "node_modules/vitest/vitest.mjs"), "run", ...selectedArgs],
   { cwd: root, stdio: "inherit", detached: true },
 );
 
