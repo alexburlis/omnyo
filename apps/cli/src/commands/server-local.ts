@@ -1,7 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { identityAdoptionControlRequestSchemaV1 } from "@omnyo/domain";
+import { randomBytes } from "node:crypto";
 import {
   lstat,
   mkdir,
@@ -20,6 +17,7 @@ import {
   formatAppConfigPath,
   parseAppManagedConfig,
 } from "@omnyo/config/managed-app-config";
+import { isNewerSemver } from "@omnyo/config/release-version";
 import {
   parseDataDirEnvValue,
   resolveProdDataDir,
@@ -40,62 +38,11 @@ import {
   type ServerMovedFile,
   writeServerConnectHoldFile,
   writeServerImportFile,
-  readRuntimeIdentity,
-  verifyRuntimeIdentity,
   assertStoppedIdentityRuntimeOwnersV1,
 } from "@omnyo/server-archive";
 import { z } from "zod";
 
 const SERVER_DATABASE_FILE_NAME = "app.db";
-
-export async function runIdentityAdoptionLocal(args: {
-  requestFile: string;
-  phase: "preflight" | "stage" | "rollback";
-}): Promise<unknown> {
-  const path = resolve(args.requestFile);
-  const raw = await readFile(path, "utf8");
-  const sha256 = createHash("sha256").update(raw).digest("hex");
-  const request = identityAdoptionControlRequestSchemaV1.parse(JSON.parse(raw));
-
-  const identity = await verifyRuntimeIdentity(
-    request.binding.runtimeRoot,
-    await readRuntimeIdentity(request.binding.runtimeRoot),
-  );
-
-  if (identity.runtimeSha256 !== request.binding.runtimeSha256)
-    throw new Error(
-      "Selected identity control runtime differs from the approved artifact",
-    );
-
-  const entry = join(
-    request.binding.runtimeRoot,
-    "server/dist/omnyo-identity-adoption.js",
-  );
-
-  const execute = promisify(execFile);
-
-  const invoke = async (phase: string) => {
-    const result = await execute(
-      process.execPath,
-      [
-        entry,
-        "--phase",
-        phase,
-        "--request-file",
-        path,
-        "--request-sha256",
-        sha256,
-      ],
-      { timeout: 60000, maxBuffer: 1024 * 1024 },
-    );
-
-    return JSON.parse(result.stdout);
-  };
-
-  if (args.phase !== "preflight") await invoke("preflight");
-
-  return invoke(args.phase);
-}
 
 const MOVED_DAEMON_CONFIG_KEYS: readonly string[] = [
   "serverUrl",
@@ -107,11 +54,6 @@ const MOVED_DAEMON_CONFIG_KEYS: readonly string[] = [
 const managedConfigObjectSchema = z.record(z.string(), z.unknown());
 
 const MOVED_SERVER_PROBE_TIMEOUT_MS = 5_000;
-
-const VERSION_PATTERN =
-  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u;
-
-const NUMERIC_IDENTIFIER_PATTERN = /^\d+$/u;
 
 const healthResponseSchema = z.object({
   ok: z.literal(true),
@@ -126,65 +68,8 @@ export interface ServerImportArgs {
   cliVersion: string;
 }
 
-interface ParsedVersion {
-  core: number[];
-  prerelease: string[];
-}
-
-function parseVersion(value: string): ParsedVersion | null {
-  const match = VERSION_PATTERN.exec(value.trim());
-
-  if (match === null) return null;
-
-  return {
-    core: [Number(match[1]), Number(match[2]), Number(match[3])],
-    prerelease: match[4] === undefined ? [] : match[4].split("."),
-  };
-}
-
-function comparePrerelease(left: string[], right: string[]): number {
-  if (left.length === 0 || right.length === 0) {
-    return right.length - left.length;
-  }
-
-  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-    const a = left[index];
-    const b = right[index];
-
-    if (a === undefined) return -1;
-
-    if (b === undefined) return 1;
-    const aNumeric = NUMERIC_IDENTIFIER_PATTERN.test(a);
-    const bNumeric = NUMERIC_IDENTIFIER_PATTERN.test(b);
-
-    if (aNumeric && bNumeric) {
-      const delta = Number(a) - Number(b);
-
-      if (delta !== 0) return delta;
-      continue;
-    }
-
-    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
-
-    if (a !== b) return a < b ? -1 : 1;
-  }
-
-  return 0;
-}
-
 export function isNewerAppVersion(candidate: string, current: string): boolean {
-  const a = parseVersion(candidate);
-  const b = parseVersion(current);
-
-  if (a === null || b === null) return false;
-
-  for (let index = 0; index < 3; index += 1) {
-    const delta = (a.core[index] ?? 0) - (b.core[index] ?? 0);
-
-    if (delta !== 0) return delta > 0;
-  }
-
-  return comparePrerelease(a.prerelease, b.prerelease) > 0;
+  return isNewerSemver(candidate, current);
 }
 
 export type MovedServerProbeResult =

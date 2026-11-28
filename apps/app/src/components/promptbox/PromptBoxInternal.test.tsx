@@ -53,11 +53,7 @@ import {
   type PromptDraftState,
 } from "@omnyo/client-core";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
-import {
-  getComposerInputLock,
-  useComposer,
-  useComposerView,
-} from "@/lib/plugin-sdk-hooks";
+import { getComposerInputLock, useComposer } from "@/lib/plugin-sdk-hooks";
 import {
   getComposerTextEffects,
   useComposerTextEffects,
@@ -3060,7 +3056,6 @@ describe("PromptBoxInternal plugin composer actions", () => {
   it("makes the editor read-only while locked and restores it on unlock", async () => {
     function LockAction() {
       const composer = useComposer();
-      const view = useComposerView();
       const [locked, setLocked] = useState(false);
 
       return (
@@ -3071,7 +3066,7 @@ describe("PromptBoxInternal plugin composer actions", () => {
             setLocked(!locked);
           }}
         >
-          Toggle lock ({view.scope.kind})
+          Toggle lock ({composer.scope.kind})
         </button>
       );
     }
@@ -3165,9 +3160,8 @@ describe("PromptBoxInternal plugin composer actions", () => {
 
     function ScopedAction() {
       const composer = useComposer();
-      const view = useComposerView();
       useLayoutEffect(() => {
-        mounted(view.scope);
+        mounted(composer.scope);
         composer.setInputLock(true);
         composer.setTextEffect({ className: "scoped-effect" });
         let active = true;
@@ -3177,11 +3171,11 @@ describe("PromptBoxInternal plugin composer actions", () => {
 
         return () => {
           active = false;
-          cleaned(view.scope);
+          cleaned(composer.scope);
         };
-      }, [composer, view.scope]);
+      }, [composer, composer.scope]);
 
-      return <button>{view.scope.kind}</button>;
+      return <button>{composer.scope.kind}</button>;
     }
 
     setPluginSlotRegistrations(

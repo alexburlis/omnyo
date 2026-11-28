@@ -3,8 +3,12 @@ import {
   RELEASE_VERSION_PATTERN,
   compareReleaseNumbers,
   compareReleaseVersions,
+  compareSemver,
+  compareSemverCore,
+  isNewerSemver,
   macBundleVersion,
   parseReleaseVersion,
+  parseSemver,
 } from "@omnyo/config/release-version";
 
 describe("parseReleaseVersion", () => {
@@ -82,5 +86,26 @@ describe("macBundleVersion", () => {
     expect(macBundleVersion("0.46.378+private.1")).toBe("1");
     expect(macBundleVersion("1.0.0+private.1")).toBe("1");
     expect(macBundleVersion("1.0.1")).toBe("1.0.1");
+  });
+});
+
+describe("shared semver comparison", () => {
+  it("parses and compares core and prerelease versions", () => {
+    expect(parseSemver("1.2.3-beta.2+build.9")).toEqual({
+      major: 1,
+      minor: 2,
+      patch: 3,
+      prerelease: ["beta", "2"],
+    });
+    expect(parseSemver("not-semver")).toBeNull();
+    expect(compareSemver("1.0.0", "1.0.0-beta.1")).toBe(1);
+    expect(compareSemver("1.0.0-beta.2", "1.0.0-beta.10")).toBe(-1);
+    expect(compareSemver("1.0.0-1", "1.0.0-alpha")).toBe(-1);
+    expect(isNewerSemver("1.0.1", "1.0.0")).toBe(true);
+    expect(isNewerSemver("1.0.0-alpha.1", "1.0.0")).toBe(false);
+    expect(isNewerSemver("bad", "1.0.0")).toBe(false);
+    expect(compareSemverCore("1.2.3-rc.1", "1.2.4")).toBe(-1);
+    expect(compareSemverCore("1.2.3+private.1", "1.2.3")).toBe(0);
+    expect(compareSemverCore("bad", "1.2.3")).toBeNull();
   });
 });

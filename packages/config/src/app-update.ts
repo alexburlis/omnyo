@@ -1,10 +1,4 @@
 import { readFile } from "node:fs/promises";
-
-export {
-  LEGACY_APP_UPDATE_STATE_FILE_V1,
-  LEGACY_APP_UPDATE_SHIM_FILE_V1,
-} from "./legacy-app-update-v1.js";
-
 import { join } from "node:path";
 import { z } from "zod";
 import { mutateManagedJsonFile } from "./managed-json-file.js";
@@ -22,6 +16,10 @@ export const APP_UPDATE_RESTART_EXIT_CODE = 75;
 export const APP_UPDATE_STATE_FILE_NAME = "omnyo-app-update.json";
 
 export const APP_UPDATE_SHIM_LOCK_FILE_NAME = "omnyo-app-update-shim.json";
+
+export const LEGACY_APP_UPDATE_STATE_FILE_V1 = "bb-app-update.json";
+
+export const LEGACY_APP_UPDATE_SHIM_FILE_V1 = "bb-app-update-shim.json";
 
 export const APP_UPDATE_VERSIONS_DIR_NAME = "app-versions";
 

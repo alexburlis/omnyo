@@ -10,8 +10,8 @@ import {
   type PluginRegistrationSet,
 } from "@/lib/plugin-slots";
 import { ComposerBannersSlot } from "./PluginComposerBanners";
+import { useOptionalPluginComposerView } from "./plugin-composer-host";
 import { resetAllCrashedPluginSlotsForTest } from "./PluginSlotMount";
-import { useComposerView } from "@/lib/plugin-sdk-hooks";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 
 function composerView(threadId: string, text = "") {
@@ -324,7 +324,7 @@ describe("ComposerBannersSlot", () => {
 
   it("provides the live composer view to banner components", () => {
     function ViewProbe() {
-      const view = useComposerView();
+      const view = useOptionalPluginComposerView()!;
 
       return (
         <div>{`${view.scope.kind}:${view.draft.text}:${view.layout}:${view.run.isRunning}:${view.run.isSubmitting}`}</div>

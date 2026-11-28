@@ -405,42 +405,6 @@ export type {
   WorkflowProgressSnapshot,
 } from "@omnyo/domain";
 
-// ---------------------------------------------------------------------------
-// 5. Scheduled removals (next major)
-// ---------------------------------------------------------------------------
-//
-// Names 0.4.x published on this subpath that no longer have a consumer in
-// this repository. Each stays an alias of its current definition until the
-// next major version: a bridge compiled against an earlier SDK may import it,
-// and dropping a published name is a breaking change (docs/api_to_audit.md,
-// "Scheduled removals"). The unprefixed domain re-exports listed there sit in
-// section 4 with their neighbours; these are the ones whose definition moved.
-
-/**
- * The ACP launch spec and its normalizer, once a host-daemon wire shape. The
- * schema now lives with the ACP bridge kit — a plugin that declares an ACP
- * agent reads `experimental_acpLaunchSpecSchema` / `AcpLaunchSpec` from
- * `@omnyo/plugin-sdk/provider-bridge/acp` instead.
- */
-export {
-  acpLaunchSpecSchema as hostDaemonAcpLaunchSpecSchema,
-  normalizeAcpLaunchSpec as normalizeHostDaemonAcpLaunchSpec,
-} from "@omnyo/provider-bridge-protocol/acp/launch-spec";
-
-export type { AcpLaunchSpec as HostDaemonAcpLaunchSpec } from "@omnyo/provider-bridge-protocol/acp/launch-spec";
-
-/**
- * The Claude Code task-tool names and outputs core once shared with the
- * claude-code runtime. The claude-code plugin owns its own vocabulary now;
- * there is no replacement.
- */
-export {
-  claudeTaskToolNameSchema,
-  claudeTaskToolOutputSchema,
-} from "./claude-task-tools.js";
-
-export type { ClaudeTaskToolOutput } from "./claude-task-tools.js";
-
 export {
   contextSnapshotSchema,
   type ContextSnapshot,

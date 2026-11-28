@@ -45,7 +45,7 @@ export function RelatedThreadsSection({
             <InfoListRow
               leading={
                 <span className="flex items-center text-subtle-foreground [&_[data-icon-root]]:size-3">
-                  {idleIcon !== undefined && indicator === "none" ? (
+                  {idleIcon !== undefined && indicator === "open" ? (
                     <Icon name={idleIcon} aria-hidden="true" />
                   ) : (
                     <ThreadStatusGlyph indicator={indicator} size="compact" />

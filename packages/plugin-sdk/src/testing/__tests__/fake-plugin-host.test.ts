@@ -14,6 +14,7 @@ import {
   makePluginAgentConfigurationContext,
   makeQueueEntry,
   makeThreadResponse,
+  PluginContextStaleError,
 } from "../index.js";
 
 describe("fixtures", () => {
@@ -236,6 +237,45 @@ describe("host control plane", () => {
         sequence: 2.5,
       }),
     ).rejects.toThrow(/validation failed/u);
+  });
+
+  it("rejects creating a host client after disposal and gates host rpc calls during reload registration", async () => {
+    const contract = defineRpcContract({
+      ping: {
+        input: z.object({ value: z.string() }).strict(),
+        output: z.object({ pong: z.string() }).strict(),
+      },
+    });
+
+    const { api, harness } = createFakePluginHost({
+      experimental_callHostRpc: ({ input }) => ({
+        pong: String(Reflect.get(Object(input), "value")),
+      }),
+    });
+
+    let reloadedClient: ReturnType<
+      typeof api.hosts.experimental_client<typeof contract>
+    > | null = null;
+
+    const reloaded = await harness.reload(async (nextApi) => {
+      reloadedClient = nextApi.hosts.experimental_client({ contract });
+      await expect(
+        reloadedClient.call("ping", { value: "too-early" }, { hostId: "h1" }),
+      ).rejects.toThrow(/unavailable during factory registration/u);
+    });
+
+    expect(() => api.hosts.experimental_client({ contract })).toThrow(
+      PluginContextStaleError,
+    );
+
+    await expect(
+      reloadedClient!.call("ping", { value: "ready" }, { hostId: "h1" }),
+    ).resolves.toEqual({ pong: "ready" });
+
+    await reloaded.harness.dispose();
+    expect(() => reloaded.api.hosts.experimental_client({ contract })).toThrow(
+      PluginContextStaleError,
+    );
   });
 
   it("uses validated current-state replacements and read-only tunnel identity", async () => {

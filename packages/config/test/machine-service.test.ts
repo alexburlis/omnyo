@@ -2,7 +2,15 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { findMachineServiceFile } from "../src/machine-service.js";
+import {
+  findMachineServiceDefinition,
+  findMachineServiceFile,
+  formatLaunchdPlist,
+  formatSystemdUnit,
+  parseLaunchdPlist,
+  parseSystemdUnit,
+  unescapeXml,
+} from "../src/machine-service.js";
 
 interface InstallerGeneration {
   dataDirEnvName: string;
@@ -210,3 +218,103 @@ describe.each([currentInstaller])(
     });
   },
 );
+
+describe("promoted machine service parsers and discovery", () => {
+  it("decodes numeric and named XML entities in launchd plists", async () => {
+    const { dataDir, homeDir } = await createRoot();
+    const directory = join(homeDir, "Library", "LaunchAgents");
+    await mkdir(directory, { recursive: true });
+    const plistPath = join(directory, "app.omnyo.host-daemon.numeric.plist");
+    const encoded = dataDir.replaceAll("&", "&#x26;");
+
+    await writeFile(
+      plistPath,
+      `<plist version="1.0">
+<dict>
+  <key>Label</key><string>app.omnyo.host-daemon.numeric</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/node</string>
+    <string>host-daemon</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OMNYO_DATA_DIR</key><string>${encoded}</string>
+  </dict>
+</dict>
+</plist>
+`,
+    );
+
+    expect(unescapeXml("a&#x26;b&#38;c&amp;#65;")).toBe("a&b&c&#65;");
+    await expect(
+      findMachineServiceFile({ dataDir, homeDir, platform: "darwin" }),
+    ).resolves.toBe(plistPath);
+
+    const def = await findMachineServiceDefinition({
+      dataDir,
+      homeDir,
+      platform: "darwin",
+    });
+
+    expect(def?.unitName).toBe("app.omnyo.host-daemon.numeric");
+    expect(def?.programArguments).toEqual(["/usr/bin/node", "host-daemon"]);
+    expect(def?.environment.OMNYO_DATA_DIR).toBe(dataDir);
+
+    const updated = formatLaunchdPlist(def!.content, [
+      "/usr/bin/node",
+      "start",
+      "--data-dir",
+      dataDir,
+    ]);
+
+    expect(parseLaunchdPlist(updated)?.programArguments).toEqual([
+      "/usr/bin/node",
+      "start",
+      "--data-dir",
+      dataDir,
+    ]);
+  });
+
+  it("parses multi-assignment systemd Environment lines and custom unit filenames in dataDir/systemd", async () => {
+    const { dataDir, homeDir } = await createRoot();
+    const systemDir = join(dataDir, "systemd");
+    await mkdir(systemDir, { recursive: true });
+    const unitPath = join(systemDir, "custom-host.service");
+
+    await writeFile(
+      unitPath,
+      `[Service]
+ExecStart="/usr/bin/node" "/opt/omnyo-app" host-daemon
+Environment="NODE_ENV=production" "OMNYO_DATA_DIR=${systemdEscape(dataDir)}"
+`,
+    );
+
+    await expect(
+      findMachineServiceFile({ dataDir, homeDir, platform: "linux" }),
+    ).resolves.toBe(unitPath);
+
+    const def = await findMachineServiceDefinition({
+      dataDir,
+      homeDir,
+      platform: "wsl",
+    });
+
+    expect(def?.manager).toBe("systemd-system");
+    expect(def?.environment).toEqual({
+      NODE_ENV: "production",
+      OMNYO_DATA_DIR: dataDir,
+    });
+
+    const formatted = formatSystemdUnit(def!.content, [
+      "/usr/bin/node",
+      "start",
+      "--data-dir",
+      `${dataDir}/100%$ok`,
+    ]);
+
+    expect(
+      parseSystemdUnit(formatted, "custom-host.service")?.programArguments,
+    ).toEqual(["/usr/bin/node", "start", "--data-dir", `${dataDir}/100%$ok`]);
+  });
+});

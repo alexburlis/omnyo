@@ -20,7 +20,6 @@ import type {
   ExperimentalThreadBootstrapData,
   experimental_AppContext,
   experimental_AppNavigate,
-  ComposerView,
   PluginComposerApi,
   PluginComposerScope,
   PluginComposerTextEffect,
@@ -47,7 +46,6 @@ import {
 import { usePluginThreadPanelOpenHandler } from "@/components/plugin/plugin-thread-panel-navigation";
 import {
   composerScopeIdentity,
-  useOptionalPluginComposerView,
   usePluginComposerHost,
   type PluginComposerHost,
 } from "@/components/plugin/plugin-composer-host";
@@ -78,11 +76,9 @@ import { useActionHistory } from "@/components/layout/ActionHistoryProvider";
 import { replayStep } from "@/lib/action-history-replay";
 import {
   usePromptDraftController,
-  usePromptDraftSnapshot,
   type PromptDraftController,
   type PromptDraftScope,
 } from "@/hooks/usePromptDraftStorage";
-import { emptyPromptDraftState, isPromptDraftEmpty } from "@omnyo/client-core";
 import {
   AUTOMATIONS_PLUGIN_ID,
   getPluginPanelRoutePath,
@@ -872,13 +868,6 @@ type ComposerDraftSource = Pick<
   "getCurrent" | "subscribe"
 >;
 
-const EMPTY_COMPOSER_DRAFT = emptyPromptDraftState();
-
-const NO_COMPOSER_DRAFT_SOURCE: ComposerDraftSource = {
-  getCurrent: () => EMPTY_COMPOSER_DRAFT,
-  subscribe: () => () => {},
-};
-
 function useComposerDraftSource(
   composerHost: PluginComposerHost | null,
   routeDraft: PromptDraftController,
@@ -893,47 +882,6 @@ function useComposerDraftSource(
         : routeDraft,
     [hostGetCurrent, hostSubscribe, routeDraft],
   );
-}
-
-export function useComposerView(): ComposerView {
-  const providedView = useOptionalPluginComposerView();
-  const composerHost = usePluginComposerHost();
-  const { projectId, threadId } = useRouteState();
-
-  const routeScope: PromptDraftScope = useMemo(
-    () =>
-      threadId !== undefined && projectId !== undefined
-        ? { kind: "thread", projectId, threadId }
-        : { kind: "new-thread" },
-    [projectId, threadId],
-  );
-
-  const routeDraft = usePromptDraftController(routeScope);
-  const draftSource = useComposerDraftSource(composerHost, routeDraft);
-
-  const draft = usePromptDraftSnapshot(
-    providedView === undefined ? draftSource : NO_COMPOSER_DRAFT_SOURCE,
-  );
-
-  const fallback = useMemo<ComposerView>(
-    () => ({
-      scope:
-        composerHost?.scope ??
-        (threadId !== undefined
-          ? { kind: "thread", threadId }
-          : { kind: "new-thread", projectId: projectId ?? null }),
-      layout: "expanded",
-      draft: {
-        text: draft.text,
-        isEmpty: isPromptDraftEmpty(draft),
-        attachmentCount: draft.attachments.length,
-      },
-      run: { isRunning: false, isSubmitting: false },
-    }),
-    [composerHost?.scope, draft, projectId, threadId],
-  );
-
-  return providedView ?? fallback;
 }
 
 function useComposerHandle(): {

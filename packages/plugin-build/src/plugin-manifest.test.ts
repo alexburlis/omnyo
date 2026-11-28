@@ -216,12 +216,29 @@ describe("validatePluginBuildManifest: omnyo.branding assets", () => {
         externalIcon.dir,
         join(externalIcon.dir, "package.json"),
       ),
-    ).resolves.toMatchObject({ omnyo: { branding: { icon: "./icon.svg" } } });
+    ).rejects.toThrow(/omnyo\.branding\.icon must not reference/);
+
+    const doctypeLogo = await fixture(
+      {},
+      { "logo.svg": ILLUSTRATOR_SVG },
+      { icon: "Zap", logo: { light: "./logo.svg" } },
+    );
+
+    await expect(
+      validatePluginBuildManifest(
+        doctypeLogo.manifest,
+        doctypeLogo.dir,
+        join(doctypeLogo.dir, "package.json"),
+      ),
+    ).rejects.toThrow(
+      /omnyo\.branding\.logo\.light \("\.\/logo\.svg"\) must not contain a doctype declaration/,
+    );
 
     const artwork = await fixture(
       {},
       {
-        "logo.svg": ILLUSTRATOR_SVG,
+        "logo.svg":
+          '<?xml version="1.0" encoding="utf-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><metadata/><path fill="#231F20" d="M0 0h64v64H0z"/></svg>',
         "logo-dark.png": "\u0089PNG<not svg>",
       },
       { icon: "Zap", logo: { light: "./logo.svg", dark: "./logo-dark.png" } },

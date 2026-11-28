@@ -667,6 +667,34 @@ describe("consumer-specific config", () => {
     );
   });
 
+  it("expands leading tilde when an explicit data dir is passed to host-daemon start config", () => {
+    const expandedSubdir = loadHostDaemonStartConfig({
+      dataDir: "~/.omnyo-custom",
+      homeDir: "/fixture/home",
+      env: {
+        OMNYO_HOST_DAEMON_PORT: "3999",
+        OMNYO_SERVER_URL: "http://localhost:9999",
+        NODE_ENV: "development",
+      },
+    });
+
+    expect(expandedSubdir.dataDir).toBe(
+      path.resolve("/fixture/home", ".omnyo-custom"),
+    );
+
+    const expandedHome = loadHostDaemonStartConfig({
+      dataDir: "~",
+      homeDir: "/fixture/home",
+      env: {
+        OMNYO_HOST_DAEMON_PORT: "3999",
+        OMNYO_SERVER_URL: "http://localhost:9999",
+        NODE_ENV: "development",
+      },
+    });
+
+    expect(expandedHome.dataDir).toBe("/fixture/home");
+  });
+
   it("builds logger config from an explicit data dir without resolving OMNYO_DATA_DIR", () => {
     const loggerConfig = loadLoggerConfig({
       dataDir: "/tmp/logger-data",

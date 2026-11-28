@@ -166,18 +166,8 @@ export function indicatorIcon(thread: PluginSidebarThread): string | null {
     case "waiting-for-input":
       return "MessageQuestion";
     case "unread-error":
-    case "queued-failed":
       return "AlertCircle";
-    case "unread-success":
-      return "Circle";
-    case "queued-waiting":
-      return "Clock";
     case "runtime":
-    case "background-agent":
-    case "background-command":
-    case "goal":
-    case "plan-mode":
-    case "workflow":
     case "working-draft":
       return "Spinner";
     case "draft":
