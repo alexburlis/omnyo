@@ -302,8 +302,9 @@ writes `<dataDir>/private-server-update/approved.json` (`schema`, `version`,
 Updates and `omnyo updates app` offer that runtime when its numeric version is
 newer; an unreadable manifest is shown as blocked rather than ignored.
 
-Schema 2 manifests declare `activation: "idle-only"`. These updates wait for all
-work indefinitely, expose no force action, and reject `omnyo updates app apply --yes`.
+Schema 2 manifests declare `activation: "idle-only"` for automatic installation.
+A scheduled update waits indefinitely for idle. To install immediately, confirm
+**Update now** in Settings or the sidebar, or run `omnyo updates app apply --yes`.
 The publisher refuses this manifest on controllers without schema 2 support.
 The installed 0.46.238 controller receives no automatic identity-migration offer.
 Its existing maintenance owner acquires an idle hold before an independent control
@@ -319,13 +320,13 @@ Rollback is available only before first-write admission. This command does not s
 the service, change its owner or publish an automatic update offer.
 
 Updating waits until every chat is idle; new messages keep starting turns while
-it waits. If chats are still running 10 minutes after the update was applied,
-Omnyo stops them, restarts and resumes them, as **Update now** does. The waiting
+it waits. For schema 1 offers, if chats are still running 10 minutes after the
+update was applied, Omnyo pauses them, restarts and resumes them. The waiting
 status reports that time as `activity.stopsRunningChatsAt`. New turns pause only
-for the short restart handoff and send after it. The bottom-bar update button,
-**Restart now** and `omnyo updates app apply --yes` stop every running chat on
-every machine immediately, save their continuations, and restart without waiting
-for worker activity. The launcher stops the coordinator and its local worker,
+for the short restart handoff and send after it. **Update now** in Settings or
+the sidebar and `omnyo updates app apply --yes` pause running chats immediately
+on every machine, save their continuations, and restart without waiting for
+worker activity. The launcher stops the coordinator and its local worker,
 including open browser sessions, terminals, and plugin work. It sends SIGKILL
 if either process does not stop within five seconds. Each paused chat resumes
 after the restart once its machine is ready. A connected automatic-update worker

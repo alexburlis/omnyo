@@ -175,17 +175,15 @@ export function SidebarUpdatesBadge({
   const omnyoLabel = "Omnyo update available";
 
   const updateNowLabel =
-    appUpdate?.available?.activation === "idle-only"
-      ? "The update waits for all chats and background work to finish"
-      : failure !== null
-        ? "Retry Omnyo update"
-        : appUpdate?.installsWhenIdle
-          ? `Omnyo update installs when chats are idle${
-              appUpdate.activity.phase === "draining"
-                ? ` or at ${formatStopsRunningChatsAt(appUpdate.activity)}`
-                : ""
-            }. Update now`
-          : "Update Omnyo now";
+    failure !== null
+      ? "Retry Omnyo update"
+      : appUpdate?.installsWhenIdle
+        ? `Omnyo update installs when chats are idle${
+            appUpdate.activity.phase === "draining"
+              ? ` or at ${formatStopsRunningChatsAt(appUpdate.activity)}`
+              : ""
+          }. Update now`
+        : "Update Omnyo now";
 
   const relaunchLabel = "Relaunch to update Omnyo";
 

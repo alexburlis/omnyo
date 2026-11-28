@@ -99,9 +99,6 @@ export function hasActionableAppUpdate(
 export type OmnyoUpdateNowState = "offer" | "updating" | "none";
 
 export function appUpdateProgressLabel(status: SystemAppUpdateStatus): string {
-  if (status.available?.activation === "idle-only" && status.installsWhenIdle)
-    return "Waiting for idle";
-
   if (
     status.activity.phase !== "restarting" &&
     status.blocked?.reason === "update-unreadable"
@@ -117,6 +114,8 @@ export function appUpdateProgressLabel(status: SystemAppUpdateStatus): string {
       return "Restarting Omnyo";
     case "preparing":
       switch (status.activity.step) {
+        case "Waiting for idle":
+          return "Waiting for idle";
         case "Restarting Omnyo":
           return "Restarting Omnyo";
         case "Pausing chats":
@@ -154,9 +153,6 @@ export function currentAppUpdateFailure(
 export function omnyoUpdateNowState(
   status: SystemAppUpdateStatus | undefined,
 ): OmnyoUpdateNowState {
-  if (status?.available?.activation === "idle-only")
-    return status.activity.phase === "idle" ? "none" : "updating";
-
   if (status === undefined || status.support.kind !== "supported")
     return "none";
 
@@ -167,8 +163,6 @@ export function omnyoUpdateNowState(
 }
 
 export function updateNowDescription(status: SystemAppUpdateStatus): string {
-  if (status.available?.activation === "idle-only")
-    return "The update installs after all chats and background work finish.";
   const count = status.runningThreadCount;
 
   if (status.support.kind === "supported" && status.support.mode === "private")
@@ -179,17 +173,6 @@ export function updateNowDescription(status: SystemAppUpdateStatus): string {
   if (count === 0) return "Omnyo restarts and reconnects on its own.";
 
   return runningThreadsWarning(count);
-}
-
-export function waitsForRunningThreads(
-  status: SystemAppUpdateStatus | undefined,
-): boolean {
-  return (
-    status !== undefined &&
-    status.support.kind === "supported" &&
-    status.support.mode === "private" &&
-    status.activity.phase === "idle"
-  );
 }
 
 export function restartingActivity(

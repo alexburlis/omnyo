@@ -618,7 +618,7 @@ describe("private coordinator updates", () => {
     for (let index = 0; index < 5; index++) await Promise.resolve();
   }
 
-  it("never escalates an idle-only identity offer to forced chat interruption", async () => {
+  it("waits indefinitely for idle unless the owner explicitly confirms interruption", async () => {
     vi.useFakeTimers();
     let runningThreads = 2;
 
@@ -649,23 +649,25 @@ describe("private coordinator updates", () => {
     expect(
       launcher.requests.some((request) => request.type === "restart"),
     ).toBe(false);
-    await expect(
-      service.apply({ confirmInterruptingThreads: true }),
-    ).rejects.toMatchObject({ body: { code: "app_update_idle_only" } });
     expect(
       (await service.getStatus({ forceRefresh: false })).activity,
     ).toMatchObject({ phase: "preparing", step: "Waiting for idle" });
-    runningThreads = 0;
-    await vi.advanceTimersByTimeAsync(5000);
+    await service.apply({ confirmInterruptingThreads: true });
     await vi.waitFor(() =>
       expect(launcher.requests.at(-1)).toEqual({ type: "restart" }),
     );
-    expect(acquire).toHaveBeenCalledWith(expect.any(String), []);
-    expect(stopRunningThreads).not.toHaveBeenCalled();
+    expect(acquire).not.toHaveBeenCalled();
+    expect(stopRunningThreads).toHaveBeenCalledOnce();
     service.dispose();
   });
 
-  it("rejects initial forced activation of an idle-only identity offer before any launcher effect", async () => {
+  it("can pause chats for an idle-only offer on the initial request", async () => {
+    let runningThreads = 2;
+
+    const stopRunningThreads = vi.fn(async () => {
+      runningThreads = 0;
+    });
+
     const { launcher, service } = createPrivateService({
       dataDir: await stageManifest(
         JSON.stringify({
@@ -674,13 +676,16 @@ describe("private coordinator updates", () => {
           activation: "idle-only",
         }),
       ),
-      runningThreads: () => 2,
+      runningThreads: () => runningThreads,
+      stopRunningThreads,
     });
 
-    await expect(
-      service.apply({ confirmInterruptingThreads: true }),
-    ).rejects.toMatchObject({ body: { code: "app_update_idle_only" } });
-    expect(launcher.requests).toEqual([]);
+    await service.apply({ confirmInterruptingThreads: true });
+    await pushReady(launcher);
+    await vi.waitFor(() =>
+      expect(launcher.requests.at(-1)).toEqual({ type: "restart" }),
+    );
+    expect(stopRunningThreads).toHaveBeenCalledOnce();
     service.dispose();
   });
 

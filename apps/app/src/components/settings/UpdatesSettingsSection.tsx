@@ -73,7 +73,6 @@ import {
   runningThreadCountFromError,
   runningThreadsWarning,
   updateNowDescription,
-  waitsForRunningThreads,
 } from "@/components/app-update/app-update-presentation";
 import {
   ConfirmDeleteDialog,
@@ -459,6 +458,8 @@ function RowActions({ children }: { children: ReactNode }) {
   );
 }
 
+type AppUpdateIntent = "default" | "now";
+
 interface OmnyoAppUpdateRowsProps {
   name?: string;
   systemVersion: SystemVersionResponse | undefined;
@@ -466,7 +467,7 @@ interface OmnyoAppUpdateRowsProps {
   applyPending?: boolean;
   desktopInfo: OmnyoDesktopInfo | null;
   isDesktop: boolean;
-  onApplyAppUpdate?: (() => void) | null;
+  onApplyAppUpdate?: ((intent: AppUpdateIntent) => void) | null;
   onCancelAppUpdate?: (() => void) | null;
   cancelPending?: boolean;
   onRetryAppCheck?: (() => void) | null;
@@ -758,7 +759,7 @@ function InAppUpdateRow({
   settledStatus: ReactNode;
   unavailableCheckControl: ReactNode;
   row: OmnyoAppRowRenderer;
-  onApply: (() => void) | null;
+  onApply: ((intent: AppUpdateIntent) => void) | null;
   onCancel: (() => void) | null;
   cancelPending: boolean;
   onShowResult: ((result: SystemAppUpdateResult) => void) | null;
@@ -782,7 +783,27 @@ function InAppUpdateRow({
 
   const activity = status.activity;
 
-  if (activity.phase === "preparing") {
+  const waitingForIdle =
+    activity.phase === "draining" ||
+    (activity.phase === "preparing" &&
+      status.installsWhenIdle &&
+      activity.step === "Waiting for idle");
+
+  const updateNowButton =
+    available === null || status.blocked !== null || onApply === null ? null : (
+      <RowStateControl
+        state="restart-required"
+        buttonLabel="Update now"
+        actionLabel="Pause chats, update Omnyo now and resume them"
+        loading={applyPending}
+        onClick={() => onApply("now")}
+      />
+    );
+
+  if (
+    activity.phase === "preparing" &&
+    (!waitingForIdle || status.blocked !== null)
+  ) {
     if (status.blocked?.reason === "update-unreadable")
       return row(
         name,
@@ -824,21 +845,13 @@ function InAppUpdateRow({
     );
   }
 
-  if (activity.phase === "draining") {
+  if (waitingForIdle && status.blocked === null) {
     const count = status.runningThreadCount;
 
     return row(
       name,
       <>
-        {onApply === null ? null : (
-          <RowStateControl
-            state="restart-required"
-            buttonLabel="Update now"
-            actionLabel="Stop running chats, update Omnyo now and resume them"
-            loading={applyPending}
-            onClick={onApply}
-          />
-        )}
+        {updateNowButton}
         {onCancel === null ? null : (
           <RowStateControl
             state="in-progress"
@@ -851,32 +864,50 @@ function InAppUpdateRow({
         )}
       </>,
       <RowStateCaption state="in-progress">
-        {`Installs once ${String(count)} running chat${count === 1 ? " finishes" : "s finish"}, or at ${formatStopsRunningChatsAt(activity)}`}
+        {activity.phase === "draining"
+          ? `Installs once ${String(count)} running chat${count === 1 ? " finishes" : "s finish"}, or at ${formatStopsRunningChatsAt(activity)}`
+          : "Waiting for idle"}
       </RowStateCaption>,
     );
   }
 
   const failure = currentAppUpdateFailure(status);
 
+  const isPrivate =
+    status.support.kind === "supported" && status.support.mode === "private";
+
   const updateButton =
     available === null || status.blocked !== null || onApply === null ? null : (
       <RowStateControl
         state={failure === null ? "update-available" : "failed"}
-        buttonLabel={failure === null ? "Update" : undefined}
+        buttonLabel={
+          failure === null ? (isPrivate ? "Schedule" : "Update") : undefined
+        }
         actionIcon={
           failure === null ? undefined : (RETRY_ACTION_ICON as IconName)
         }
         actionTooltip={failure === null ? undefined : "Retry"}
-        actionLabel="Download the update and restart Omnyo"
+        actionLabel={
+          isPrivate
+            ? "Schedule the update for idle chats"
+            : "Download the update and restart Omnyo"
+        }
         loading={applyPending}
-        onClick={onApply}
+        onClick={() => onApply("default")}
       />
     );
+
+  const availableActions = (
+    <>
+      {updateButton}
+      {isPrivate ? updateNowButton : null}
+    </>
+  );
 
   if (failure !== null) {
     return row(
       name,
-      updateButton,
+      availableActions,
       <FailureIndicator
         reason="Last update failed"
         openLabel="View the failed Omnyo update"
@@ -908,7 +939,7 @@ function InAppUpdateRow({
   }
 
   if (updateButton !== null) {
-    return row(name, updateButton);
+    return row(name, availableActions);
   }
 
   return row(
@@ -1949,13 +1980,16 @@ export function UpdatesSettingsSection() {
     number | null
   >(null);
 
-  function startAppUpdate(): void {
+  function startAppUpdate(intent: AppUpdateIntent): void {
     const runningThreadCount = appUpdate?.runningThreadCount ?? 0;
 
     if (
-      runningThreadCount > 0 &&
-      appUpdate?.available?.activation !== "idle-only" &&
-      !waitsForRunningThreads(appUpdate)
+      intent === "now" ||
+      (runningThreadCount > 0 &&
+        !(
+          appUpdate?.support.kind === "supported" &&
+          appUpdate.support.mode === "private"
+        ))
     ) {
       setConfirmingAppUpdateThreads(runningThreadCount);
 
@@ -2216,10 +2250,7 @@ export function UpdatesSettingsSection() {
           onCancel={() => setConfirmingAppUpdateThreads(null)}
           onConfirm={() => {
             applyAppUpdate.mutate(
-              {
-                confirmInterruptingThreads:
-                  appUpdate?.available?.activation !== "idle-only",
-              },
+              { confirmInterruptingThreads: true },
               { onSettled: () => setConfirmingAppUpdateThreads(null) },
             );
           }}

@@ -197,11 +197,12 @@ fails to start. Source checkouts update only from a clean `main` that
 fast-forwards to `origin/main`.
 A private coordinator updates to the runtime staged for it. Without `--yes` it
 installs once every chat is idle and never holds new messages while it waits;
-JSON status reports this as `installsWhenIdle`. If chats are still running 10
-minutes after the apply, it takes the update-now path itself; the waiting status
-reports that time as `activity.stopsRunningChatsAt`. `--yes` (the bottom-bar
-update button in the app) does this immediately: it stops every running chat on
-every machine, saves continuations, and restarts without waiting for worker
+JSON status reports this as `installsWhenIdle`. Schema 2 offers marked
+`activation: "idle-only"` wait indefinitely. Other private offers pause chats
+after 10 minutes and report that time as `activity.stopsRunningChatsAt`.
+**Update now** in Settings or the sidebar and `--yes` do this immediately.
+Omnyo pauses running chats on every machine, saves continuations, and restarts
+without waiting for worker
 activity. The launcher stops the coordinator and its local worker, including
 browser sessions, terminals, and plugin work. It sends SIGKILL if either process
 does not stop within five seconds. Each paused chat resumes after the restart.
@@ -313,7 +314,6 @@ job, runtime and complete installed-plugin artifact cohort. Preflight verifies a
 installed IDs and artifact bytes; stage refuses live writers and preserves existing
 state. Rollback requires that no writer was admitted. The command does not stop or
 start the service, change its owner, or offer an automatic update.
-Identity updates with `activation: "idle-only"` wait indefinitely and refuse force.
 
 SDK: `server.maintenance.status/acquire/prepare/release` and `hosts.convertToDirect(id)`.
 
