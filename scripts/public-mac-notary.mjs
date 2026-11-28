@@ -130,6 +130,7 @@ async function main() {
   const scratch = await mkdtemp(join(tmpdir(), "omnyo-public-notary-"));
   const key = join(scratch, "key.p8");
   const replacement = join(scratch, "stapled.zip");
+  let staged = null;
 
   try {
     await writeFile(
@@ -218,7 +219,7 @@ async function main() {
       ["-c", "-k", "--sequesterRsrc", "--keepParent", app, replacement],
       { env, timeout: 15 * 60 * 1000 },
     );
-    const staged = archive + ".stapled";
+    staged = archive + ".stapled";
     stage = "stage-archive";
     await execute("/bin/cp", ["-pc", replacement, staged], {
       env,
@@ -226,6 +227,7 @@ async function main() {
     });
     stage = "promote-archive";
     await rename(staged, archive);
+    staged = null;
     stage = "write-result";
     await writeFile(
       resultPath,
@@ -250,6 +252,7 @@ async function main() {
       { flag: "wx", mode: 0o600 },
     );
   } finally {
+    if (staged !== null) await rm(staged, { force: true });
     await rm(scratch, { recursive: true, force: true });
   }
 }

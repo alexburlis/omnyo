@@ -71,7 +71,7 @@ function select() {
   if (
     paths.length > 0 &&
     paths.every((path) =>
-      /^docs\/(?:ci-performance|windows-ci|debugging-and-qa|filing-issues|cli-guide-and-skill)\.md$/u.test(
+      /^(?:CONTRIBUTING\.md|docs\/(?:cli-guide-and-skill|lint-policy|platform-support|repository-overview|upstream-credits)\.md)$/u.test(
         path,
       ),
     )

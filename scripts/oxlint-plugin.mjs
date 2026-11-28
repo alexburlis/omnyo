@@ -239,7 +239,8 @@ const noComments = {
 
           context.report({
             node: comment,
-            message: "Code comments are forbidden.",
+            message:
+              "Casual code comments are forbidden. Use // SAFETY:, // INVARIANT:, or JSDoc /** ... */ for invariants and API documentation.",
             fix(fixer) {
               if (/\r|\n/.test(commentText)) {
                 return fixer.replaceText(
