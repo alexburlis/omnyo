@@ -10,7 +10,7 @@ import {
 } from "./app-update-presentation";
 
 describe("app update presentation", () => {
-  it("shows an idle-only identity offer without a force action or deadline", () => {
+  it("offers an explicit update during an indefinite wait for idle", () => {
     const status: SystemAppUpdateStatus = {
       activity: { phase: "idle" },
       available: {
@@ -30,9 +30,9 @@ describe("app update presentation", () => {
       support: { kind: "supported", mode: "private" },
     };
 
-    expect(omnyoUpdateNowState(status)).toBe("none");
+    expect(omnyoUpdateNowState(status)).toBe("offer");
     expect(updateNowDescription(status)).toBe(
-      "The update installs after all chats and background work finish.",
+      "2 running chats pause now and resume automatically after Omnyo updates.",
     );
 
     const pending: SystemAppUpdateStatus = {
@@ -49,7 +49,10 @@ describe("app update presentation", () => {
     };
 
     expect(appUpdateProgressLabel(pending)).toBe("Waiting for idle");
-    expect(omnyoUpdateNowState(pending)).toBe("updating");
+    expect(omnyoUpdateNowState(pending)).toBe("offer");
+    expect(omnyoUpdateNowState({ ...pending, installsWhenIdle: false })).toBe(
+      "updating",
+    );
   });
   it("labels source revisions with a short commit", () => {
     expect(

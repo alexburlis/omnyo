@@ -86,7 +86,7 @@ interface UpdateIssue {
 }
 
 interface PendingPrivateUpdate {
-  idleOnly: boolean;
+  waitsIndefinitely: boolean;
   deliveryApproval: PrivateDeliveryApproval;
   readyRestartRequested: boolean;
   startedAt: string;
@@ -278,7 +278,7 @@ export function createAppUpdateService(
 
     if (
       !confirmedInterruptingThreads &&
-      !current.idleOnly &&
+      !current.waitsIndefinitely &&
       runningThreadCount !== 0 &&
       now() >= current.stopsRunningChatsAt
     ) {
@@ -791,24 +791,22 @@ export function createAppUpdateService(
   const pendingActivity = (
     current: PendingPrivateUpdate,
   ): SystemAppUpdateActivity =>
-    current.idleOnly
+    confirmedInterruptingThreads
       ? {
           code: null,
           output: [],
           phase: "preparing",
           startedAt: current.startedAt,
-          step: "Waiting for idle",
+          step: current.stoppingThreads ? "Pausing chats" : "Restarting Omnyo",
           targetVersion: current.targetVersion,
         }
-      : confirmedInterruptingThreads
+      : current.waitsIndefinitely
         ? {
             code: null,
             output: [],
             phase: "preparing",
             startedAt: current.startedAt,
-            step: current.stoppingThreads
-              ? "Pausing chats"
-              : "Restarting Omnyo",
+            step: "Waiting for idle",
             targetVersion: current.targetVersion,
           }
         : {
@@ -825,13 +823,6 @@ export function createAppUpdateService(
     confirmInterruptingThreads: boolean,
   ): Promise<SystemAppUpdateStatus> => {
     if (pending !== null) {
-      if (pending.idleOnly && confirmInterruptingThreads)
-        throw new ApiError(
-          409,
-          "app_update_idle_only",
-          "This identity update waits for all work to finish. Running chats cannot be interrupted.",
-        );
-
       if (pending.cancelled)
         throw new ApiError(
           409,
@@ -879,14 +870,7 @@ export function createAppUpdateService(
     if (pending !== null)
       return applyPrivate(launcher, confirmInterruptingThreads);
 
-    const idleOnly = read.manifest.schema === 2;
-
-    if (idleOnly && confirmInterruptingThreads)
-      throw new ApiError(
-        409,
-        "app_update_idle_only",
-        "This identity update waits for all work to finish. Running chats cannot be interrupted.",
-      );
+    const waitsIndefinitely = read.manifest.schema === 2;
 
     let deliveryApproval: PrivateDeliveryApproval;
 
@@ -916,7 +900,7 @@ export function createAppUpdateService(
     const appliedAt = now();
     confirmedInterruptingThreads = confirmInterruptingThreads;
     pending = {
-      idleOnly,
+      waitsIndefinitely,
       deliveryApproval,
       readyRestartRequested: false,
       startedAt: new Date(appliedAt).toISOString(),
@@ -949,10 +933,10 @@ export function createAppUpdateService(
         targetCommit: read.manifest.sourceCommit,
         stopsRunningThreads: confirmInterruptingThreads,
       },
-      idleOnly
-        ? "Private identity update requested; waiting for all work to finish without interrupting chats"
-        : confirmInterruptingThreads
-          ? "Private Omnyo update requested; running chats stop and resume after the restart"
+      confirmInterruptingThreads
+        ? "Private Omnyo update requested; running chats stop and resume after the restart"
+        : waitsIndefinitely
+          ? "Private Omnyo update requested; waiting for idle without a deadline"
           : "Private Omnyo update requested; it installs once every chat is idle, or pauses and resumes running chats after 10 minutes",
     );
 

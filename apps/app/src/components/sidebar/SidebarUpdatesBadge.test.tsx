@@ -285,8 +285,28 @@ describe("SidebarUpdatesBadge", () => {
     expect(await screen.findByText(/^Update Omnyo to /)).toBeTruthy();
   });
 
-  it("updates Omnyo from the bottom bar after one confirmation that names the chats it will pause", async () => {
-    const appUpdate = privateAppUpdate({ runningThreadCount: 2 });
+  it("forces a waiting idle-only update from the bottom bar after one confirmation", async () => {
+    const appUpdate = privateAppUpdate({
+      activity: {
+        code: null,
+        output: [],
+        phase: "preparing",
+        startedAt: "2026-10-27T18:00:00.000Z",
+        step: "Waiting for idle",
+        targetVersion: "0.46.170+private.1",
+      },
+      available: {
+        activation: "idle-only",
+        channel: "private",
+        commit: "b".repeat(40),
+        commitCount: null,
+        subjects: [],
+        version: "0.46.170+private.1",
+      },
+      installsWhenIdle: true,
+      runningThreadCount: 2,
+    });
+
     applyAppUpdateMock.mockResolvedValue(
       privateAppUpdate({
         activity: {
@@ -301,7 +321,11 @@ describe("SidebarUpdatesBadge", () => {
     );
     renderBadge({ appUpdateAvailable: true, appUpdate });
 
-    fireEvent.click(screen.getByRole("button", { name: "Update Omnyo now" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /installs when chats are idle\. Update now/,
+      }),
+    );
 
     expect(
       await screen.findByText("Update Omnyo to 0.46.170+private.1?"),
@@ -312,6 +336,7 @@ describe("SidebarUpdatesBadge", () => {
       ),
     ).toBeTruthy();
 
+    expect(applyAppUpdateMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Update now" }));
 
     await waitFor(() =>

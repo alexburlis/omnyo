@@ -2085,7 +2085,7 @@ describe("UpdatesSettingsSection", () => {
     expect(await screen.findByText("0.46.20+private.1")).toBeDefined();
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Update available · Download the update and restart Omnyo",
+        name: "Update available · Schedule the update for idle chats",
       }),
     );
 
@@ -2128,7 +2128,7 @@ describe("UpdatesSettingsSection", () => {
     ).toBeDefined();
     fireEvent.click(
       screen.getByRole("button", {
-        name: /Stop running chats, update Omnyo now and resume them/,
+        name: /Pause chats, update Omnyo now and resume them/,
       }),
     );
     const dialog = await screen.findByRole("dialog");
@@ -2153,6 +2153,59 @@ describe("UpdatesSettingsSection", () => {
       expect(sdk.system.cancelAppUpdate).toHaveBeenCalled();
     });
   });
+
+  it.each(["idle", "preparing"] as const)(
+    "can force an idle-only private offer in Settings when %s",
+    async (phase) => {
+      useWebApp();
+
+      const status = makePrivateUpdateStatus({
+        available: {
+          activation: "idle-only",
+          channel: "private",
+          commit: "b".repeat(40),
+          commitCount: null,
+          subjects: [],
+          version: waitingForThreads.targetVersion,
+        },
+        activity:
+          phase === "idle"
+            ? { phase }
+            : {
+                phase,
+                code: null,
+                output: [],
+                step: "Waiting for idle",
+                startedAt: waitingForThreads.startedAt,
+                targetVersion: waitingForThreads.targetVersion,
+              },
+        installsWhenIdle: phase === "preparing",
+        runningThreadCount: 1,
+      });
+
+      vi.mocked(sdk.system.appUpdate).mockResolvedValue(status);
+      vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(status);
+
+      renderSection();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: /Pause chats, update Omnyo now and resume them/,
+        }),
+      );
+
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/resumes automatically/)).toBeDefined();
+      expect(sdk.system.applyAppUpdate).not.toHaveBeenCalled();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Update and restart" }),
+      );
+      await waitFor(() => {
+        expect(sdk.system.applyAppUpdate).toHaveBeenCalledExactlyOnceWith({
+          confirmInterruptingThreads: true,
+        });
+      });
+    },
+  );
 
   it("retries an unavailable release check from the app row", async () => {
     useWebApp();
