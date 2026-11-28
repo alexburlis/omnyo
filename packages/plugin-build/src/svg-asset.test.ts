@@ -44,30 +44,7 @@ const LATIN1_SVG: Uint8Array = Buffer.from(
   "latin1",
 );
 
-const TOOL_EXPORTS: Array<[string, Uint8Array]> = [
-  [
-    "an Illustrator export: XML declaration, generator comment, legacy public doctype, SaveForWeb metadata, a switch/foreignObject fallback, an Illustrator-namespace attribute",
-    encode(
-      '<?xml version="1.0" encoding="utf-8"?>\n' +
-        "<!-- Generator: Adobe Illustrator 16.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->\n" +
-        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n' +
-        '<svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:i="http://ns.adobe.com/AdobeIllustrator/10.0/" x="0px" y="0px" width="64px" height="64px" viewBox="0 0 64 64" enable-background="new 0 0 64 64" xml:space="preserve">\n' +
-        '<metadata><sfw xmlns="http://ns.adobe.com/SaveForWeb/1.0/"><slices></slices><sliceSourceBounds bottomLeftOrigin="true" height="64" width="64" x="0" y="0"></sliceSourceBounds></sfw></metadata>\n' +
-        '<switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/" x="0" y="0" width="1" height="1"/>' +
-        '<g i:extraneous="self"><path fill="#231F20" d="M0 0h64v64H0z"/></g></switch>\n' +
-        "</svg>\n",
-    ),
-  ],
-  [
-    "an Illustrator 10 export whose doctype declares the namespace entities",
-    encode(
-      '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.0//EN" "http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd" [\n' +
-        '\t<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n' +
-        '\t<!ENTITY ns_xlink "http://www.w3.org/1999/xlink">\n' +
-        "]>\n" +
-        '<svg xmlns="&ns_svg;" xmlns:xlink="&ns_xlink;" width="64" height="64" viewBox="0 0 64 64"><path d="M0 0h64v64H0z"/></svg>',
-    ),
-  ],
+const SAFE_LOGO_EXPORTS: Array<[string, Uint8Array]> = [
   [
     "an Inkscape export: a sodipodi namedview, RDF metadata, inkscape attributes",
     encode(
@@ -81,7 +58,7 @@ const TOOL_EXPORTS: Array<[string, Uint8Array]> = [
     ),
   ],
   [
-    "a Figma/Sketch export embedding a raster as a data: image behind a pattern",
+    "a Figma/Sketch export embedding a raster as a data:image/png behind a pattern",
     encode(
       '<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
         '<rect width="64" height="64" fill="url(#pattern0)"/>' +
@@ -91,20 +68,13 @@ const TOOL_EXPORTS: Array<[string, Uint8Array]> = [
     ),
   ],
   [
-    "an <a>-wrapped logo linking out",
-    encode(
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 64 64"><a xlink:href="https://example.com" target="_blank"><path d="M0 0h64v64H0z"/></a></svg>',
-    ),
-  ],
-  [
-    "full artwork: a style element, a same-document image, url() paint, a CSS escape, an external use and an external image",
+    "artwork using style, same-document gradients, and safe animations",
     encode(
       '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 64 64">' +
         "<style>.a{fill:#f00}</style>" +
         '<defs><linearGradient id="g"/><symbol id="s"><path d="M0 0h4v4z"/></symbol></defs>' +
         '<image href="#s" width="4" height="4"/><use xlink:href="#s"/>' +
-        '<circle class="a" fill="url(#g)" style="stroke:u\\72l( \'#g\' )" r="4"/>' +
-        '<use href="https://example.com/sprite.svg#mark"/><image href="https://example.com/x.png"/>' +
+        '<circle class="a" fill="url(#g)" r="4"/>' +
         '<animate attributeName="opacity" from="0" to="1" dur="1s"/>' +
         "</svg>",
     ),
@@ -112,25 +82,143 @@ const TOOL_EXPORTS: Array<[string, Uint8Array]> = [
   ["Latin-1 bytes", LATIN1_SVG],
 ];
 
+const SHARED_XSS_AND_EXTERNAL_VECTORS: Array<[string, string, RegExp]> = [
+  [
+    "script",
+    '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>',
+    /must not contain a <script> element/i,
+  ],
+  [
+    "an upper-cased SCRIPT under an un-namespaced root",
+    "<svg><SCRIPT>1</SCRIPT></svg>",
+    /must not contain a <SCRIPT> element/,
+  ],
+  [
+    "a script in another namespace",
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><h:script>1</h:script></svg>',
+    /must not contain a <h:script> element|outside the SVG namespace/,
+  ],
+  [
+    "an SVG-Tiny handler",
+    '<svg xmlns="http://www.w3.org/2000/svg"><handler type="text/ecmascript">1</handler></svg>',
+    /must not contain a <handler> element/,
+  ],
+  [
+    "an SVG-Tiny listener",
+    '<svg xmlns="http://www.w3.org/2000/svg"><listener event="click" handler="#h"/></svg>',
+    /must not contain a <listener> element/,
+  ],
+  [
+    "foreignObject",
+    '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml">xss</div></foreignObject></svg>',
+    /must not contain a <foreignObject> element/i,
+  ],
+  [
+    "an on* attribute",
+    '<svg xmlns="http://www.w3.org/2000/svg"><path onclick="x()" d="M0 0"/></svg>',
+    /must not contain a <path onclick> event handler attribute/,
+  ],
+  [
+    "a mixed-case on* attribute on the root",
+    '<svg OnLoad="x()"/>',
+    /must not contain a <svg OnLoad> event handler attribute/,
+  ],
+  [
+    "a SMIL event attribute",
+    '<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="opacity" onbegin="x()"/></svg>',
+    /must not contain a <animate onbegin> event handler attribute/,
+  ],
+  [
+    "a javascript: href",
+    '<svg xmlns="http://www.w3.org/2000/svg"><use href="javascript:alert(1)"/></svg>',
+    /must not contain a javascript: URL/,
+  ],
+  [
+    "a javascript: xlink:href in mixed case behind leading whitespace",
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="  JavaScript:alert(1)"/></svg>',
+    /must not contain a javascript: URL/,
+  ],
+  [
+    "a javascript: href split by an encoded newline and tab",
+    '<svg xmlns="http://www.w3.org/2000/svg"><use href="java&#10;scr&#9;ipt:alert(1)"/></svg>',
+    /must not contain a javascript: URL/,
+  ],
+  [
+    "a vbscript: href",
+    '<svg xmlns="http://www.w3.org/2000/svg"><use href="vbscript:msgbox(1)"/></svg>',
+    /must not contain a vbscript: URL/,
+  ],
+  [
+    "a data:text/html href",
+    '<svg xmlns="http://www.w3.org/2000/svg"><use href="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;"/></svg>',
+    /must not contain a data:text\/html URL/,
+  ],
+  [
+    "a data: text/html href with whitespace",
+    '<svg xmlns="http://www.w3.org/2000/svg"><use href="DATA: text/html;base64,PHNjcmlwdD4="/></svg>',
+    /must not contain a data:text\/html URL/,
+  ],
+  [
+    "an external http:// href",
+    '<svg xmlns="http://www.w3.org/2000/svg"><use href="http://evil.example/x.svg#p"/></svg>',
+    /only same-document "#" references/,
+  ],
+  [
+    "an external https:// href",
+    '<svg xmlns="http://www.w3.org/2000/svg"><use href="https://evil.example/x.svg#p"/></svg>',
+    /only same-document "#" references/,
+  ],
+  [
+    "an external url(https://...) in a fill attribute",
+    '<svg xmlns="http://www.w3.org/2000/svg"><path fill="url(https://evil.example/p.svg#g)" d="M0 0"/></svg>',
+    /only same-document "url\(#…\)" references/,
+  ],
+  [
+    "an external url(http://...) in a style attribute",
+    '<svg xmlns="http://www.w3.org/2000/svg"><path style="fill:url(http://evil.example/p.svg#g)" d="M0 0"/></svg>',
+    /only same-document "url\(#…\)" references/,
+  ],
+  [
+    "a CSS-escaped url() bypass attempt",
+    '<svg xmlns="http://www.w3.org/2000/svg"><path style="fill:u\\72l(https://evil.example/x.svg#g)" d="M0 0"/></svg>',
+    /CSS escape/,
+  ],
+  [
+    "a DOCTYPE declaration",
+    '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg xmlns="http://www.w3.org/2000/svg"/>',
+    /must not contain a doctype declaration/,
+  ],
+  [
+    "an ENTITY declaration",
+    '<!DOCTYPE svg [<!ENTITY m "x">]><svg xmlns="http://www.w3.org/2000/svg">&m;</svg>',
+    /must not contain a doctype declaration/,
+  ],
+];
+
 describe("assertValidPluginCompactIconSvg (omnyo.branding.icon, marketplace icons)", () => {
-  it("checks the document shape only: markup the response headers keep inert is accepted", () => {
-    for (const svg of [
-      '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>',
-      '<svg><path onload="x()" d="M0 0"/></svg>',
-      '<svg xmlns="http://www.w3.org/2000/svg"><use href="https://example.com/x.svg#p"/></svg>',
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><h:div/></svg>',
-      '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:1"><path d="M0 0"/></a></svg>',
-    ]) {
-      expect(() => assertValidPluginCompactIconSvg(encode(svg))).not.toThrow();
-    }
+  it("accepts clean monochrome SVG icons with same-document references", () => {
+    expect(() =>
+      assertValidPluginCompactIconSvg(
+        encode(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><path id="p" d="M0 0h4v4z"/></defs><use href="#p"/></svg>',
+        ),
+      ),
+    ).not.toThrow();
   });
 
+  it.each(SHARED_XSS_AND_EXTERNAL_VECTORS)(
+    "rejects %s and names the field",
+    (_case, svg, expected) => {
+      expect(() =>
+        assertValidPluginCompactIconSvg(encode(svg), "icon"),
+      ).toThrow(expected);
+      expect(() =>
+        assertValidPluginCompactIconSvg(encode(svg), "icon"),
+      ).toThrow("manifest icon");
+    },
+  );
+
   it.each([
-    [
-      "a doctype",
-      '<!DOCTYPE svg [<!ENTITY m "x">]><svg>&m;</svg>',
-      /must not contain a doctype declaration/,
-    ],
     [
       "a processing instruction",
       '<?xml-stylesheet href="x.css"?><svg/>',
@@ -142,6 +230,11 @@ describe("assertValidPluginCompactIconSvg (omnyo.branding.icon, marketplace icon
       "a root outside the SVG namespace",
       '<svg xmlns="http://www.w3.org/1999/xhtml"/>',
       /must have an <svg> root element/,
+    ],
+    [
+      "an element outside the SVG namespace",
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><h:div/></svg>',
+      /outside the SVG namespace/,
     ],
   ])("rejects %s and names the field", (_case, svg, expected) => {
     expect(() => assertValidPluginCompactIconSvg(encode(svg), "icon")).toThrow(
@@ -160,90 +253,43 @@ describe("assertValidPluginCompactIconSvg (omnyo.branding.icon, marketplace icon
 });
 
 describe("assertValidPluginLogoSvg (SVG logos and provider icons, at build)", () => {
-  it.each(TOOL_EXPORTS)("accepts %s", (_case, bytes) => {
+  it.each(SAFE_LOGO_EXPORTS)("accepts %s", (_case, bytes) => {
     expect(() => assertValidPluginLogoSvg(bytes, LOGO)).not.toThrow();
   });
 
   it.each([
-    [
-      "script",
-      '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>',
-      /must not contain a <script> element/,
-    ],
-    [
-      "an upper-cased SCRIPT under an un-namespaced root",
-      "<svg><SCRIPT>1</SCRIPT></svg>",
-      /must not contain a <SCRIPT> element/,
-    ],
-    [
-      "a script in another namespace",
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><h:script>1</h:script></svg>',
-      /must not contain a <h:script> element/,
-    ],
+    ...SHARED_XSS_AND_EXTERNAL_VECTORS,
     [
       "a script under an unbound prefix",
       "<svg><x:script>1</x:script></svg>",
       /must not contain a <x:script> element/,
     ],
     [
-      "an SVG-Tiny handler",
-      '<svg xmlns="http://www.w3.org/2000/svg"><handler type="text/ecmascript">1</handler></svg>',
-      /must not contain a <handler> element/,
-    ],
-    [
-      "an SVG-Tiny listener",
-      '<svg xmlns="http://www.w3.org/2000/svg"><listener event="click" handler="#h"/></svg>',
-      /must not contain a <listener> element/,
-    ],
-    [
-      "an on* attribute",
-      '<svg xmlns="http://www.w3.org/2000/svg"><path onclick="x()" d="M0 0"/></svg>',
-      /must not contain a <path onclick> event handler attribute/,
-    ],
-    [
-      "a mixed-case on* attribute on the root",
-      '<svg OnLoad="x()"/>',
-      /must not contain a <svg OnLoad> event handler attribute/,
-    ],
-    [
-      "a SMIL event attribute",
-      '<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="opacity" onbegin="x()"/></svg>',
-      /must not contain a <animate onbegin> event handler attribute/,
-    ],
-    [
-      "a javascript: href",
-      '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><path d="M0 0"/></a></svg>',
-      /must not contain a javascript: URL in <a href>/,
-    ],
-    [
-      "a javascript: xlink:href in mixed case behind leading whitespace",
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="  JavaScript:alert(1)"/></svg>',
-      /must not contain a javascript: URL in <use xlink:href>/,
-    ],
-    [
-      "a javascript: href split by an encoded newline and tab",
-      '<svg xmlns="http://www.w3.org/2000/svg"><a href="java&#10;scr&#9;ipt:alert(1)"><path d="M0 0"/></a></svg>',
-      /must not contain a javascript: URL in <a href>/,
-    ],
-    [
       "a javascript: href on an image",
       '<svg xmlns="http://www.w3.org/2000/svg"><image href="javascript:alert(1)"/></svg>',
       /must not contain a javascript: URL in <image href>/,
+    ],
+    [
+      "an external link on an anchor element",
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 64 64"><a xlink:href="https://example.com" target="_blank"><path d="M0 0h64v64H0z"/></a></svg>',
+      /only same-document "#" references/,
+    ],
+    [
+      "an external image href",
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.com/x.png"/></svg>',
+      /only same-document "#" references/,
+    ],
+    [
+      "a raw standalone ENTITY string in malformed markup",
+      '<svg><!ENTITY xxe SYSTEM "file:///etc/passwd"></svg>',
+      /must not contain a doctype declaration/,
     ],
   ])("refuses %s and opens with the subject", (_case, svg, expected) => {
     expect(() => assertValidPluginLogoSvg(encode(svg), LOGO)).toThrow(expected);
     expect(() => assertValidPluginLogoSvg(encode(svg), LOGO)).toThrow(LOGO);
   });
 
-  it("finds a script vector behind a legacy doctype and behind malformed markup", () => {
-    expect(() =>
-      assertValidPluginLogoSvg(
-        encode(
-          '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>',
-        ),
-        LOGO,
-      ),
-    ).toThrow(/must not contain a <script> element/);
+  it("finds a script vector behind malformed markup", () => {
     expect(() =>
       assertValidPluginLogoSvg(
         encode("<svg><g><script>1</script></svg>"),
@@ -252,11 +298,11 @@ describe("assertValidPluginLogoSvg (SVG logos and provider icons, at build)", ()
     ).toThrow(/must not contain a <script> element/);
   });
 
-  it("does not mistake a non-script scheme or a non-event attribute for a vector", () => {
+  it("does not mistake a non-event attribute for a vector", () => {
     expect(() =>
       assertValidPluginLogoSvg(
         encode(
-          '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript-docs.html"><path d="M0 0"/></a><stop offset="1" opacity="1"/><marker orient="auto"/><feComposite operator="over"/></svg>',
+          '<svg xmlns="http://www.w3.org/2000/svg"><stop offset="1" opacity="1"/><marker orient="auto"/><feComposite operator="over"/></svg>',
         ),
         LOGO,
       ),

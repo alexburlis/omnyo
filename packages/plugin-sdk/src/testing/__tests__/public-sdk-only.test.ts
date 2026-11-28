@@ -27,7 +27,7 @@ describe("experimental_scanPublicSdkOnly", () => {
   it("walks the package, skipping node_modules and dist, and accepts the published SDK surface", () => {
     plant({
       "server.ts": `import { z } from "zod";\nimport type { PluginApi } from "@omnyo/plugin-sdk";\nimport { join } from "node:path";\nimport { helper } from "./src/helper.js";\n`,
-      "src/helper.ts": `import "@omnyo/plugin-sdk/provider-bridge";\nimport "@omnyo/plugin-sdk/provider-bridge/acp";\nimport "@omnyo/plugin-sdk/host";\nexport const helper = 1;\n`,
+      "src/helper.ts": `import "@omnyo/plugin-sdk/provider-bridge";\nimport "@omnyo/plugin-sdk/provider-bridge/acp-next";\nimport "@omnyo/plugin-sdk/host";\nexport const helper = 1;\n`,
       "app.tsx": `import "@omnyo/plugin-sdk/app";\n`,
       "server.test.ts": `import { it } from "vitest";\nimport "@omnyo/plugin-sdk/testing";\nimport "@omnyo/plugin-sdk/provider-bridge/testing";\n`,
       "node_modules/dep/index.js": `require("@omnyo/domain");\n`,

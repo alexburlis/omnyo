@@ -1,20 +1,13 @@
-import { createHash, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
+import { randomBytes } from "node:crypto";
 import {
-  copyFile,
   lstat,
   mkdir,
-  readdir,
   readFile,
-  realpath,
   rename,
   rm,
-  rmdir,
   writeFile,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
-import semverCompare from "semver/functions/compare.js";
-import minVersion from "semver/ranges/min-version.js";
+import { dirname, join } from "node:path";
 import {
   derivePluginId,
   INBOX_CORE_EVENT_FAMILIES,
@@ -27,12 +20,6 @@ import {
   privateSdkArtifactCopyNeeded,
   type PrivateSdkArtifact,
 } from "./private-sdk-artifact.js";
-import {
-  importLegacySdkManifestV1,
-  LEGACY_SDK_PACKAGE_NAMES_V1,
-  LEGACY_VENDORED_DECLARATIONS_V1,
-  rewriteLegacySdkSourceV1,
-} from "./legacy-plugin-sdk-layout-v1.js";
 
 export { resolvePrivateSdkArtifact } from "./private-sdk-artifact.js";
 
@@ -48,310 +35,6 @@ interface ScaffoldPluginArgs {
   packageName: string;
   appVersion: string;
   sdkArtifact: PrivateSdkArtifact;
-}
-
-interface PluginSdkLayout {
-  kind: "vendored" | "package";
-  pin: string | null;
-}
-
-export async function resolvePluginSdkLayout(
-  rootDir: string,
-): Promise<PluginSdkLayout> {
-  const manifest = await readJsonFile(join(rootDir, "package.json"));
-  const pin = manifest === null ? null : readSdkPinFrom(manifest).version;
-
-  const legacyPackage =
-    manifest !== null &&
-    ["dependencies", "devDependencies"].some((field) =>
-      LEGACY_SDK_PACKAGE_NAMES_V1.some(
-        (name) => asRecord(manifest[field])[name] !== undefined,
-      ),
-    );
-
-  const [hasBackend, hasApp, hasPathMap] = await Promise.all([
-    pathExists(join(rootDir, "types", LEGACY_VENDORED_DECLARATIONS_V1[0])),
-    pathExists(join(rootDir, "types", LEGACY_VENDORED_DECLARATIONS_V1[1])),
-    tsconfigMapsSdk(rootDir),
-  ]);
-
-  return {
-    kind:
-      legacyPackage || hasBackend || hasApp || hasPathMap
-        ? "vendored"
-        : "package",
-    pin,
-  };
-}
-
-const SDK_PATH_MAP_PREFIXES = LEGACY_SDK_PACKAGE_NAMES_V1;
-
-const VENDORED_DECLARATIONS = LEGACY_VENDORED_DECLARATIONS_V1;
-
-const PLUGIN_SOURCE_EXTENSIONS = [".ts", ".tsx"] as const;
-
-const UNSCANNED_DIRECTORIES = new Set([
-  "dist",
-  "node_modules",
-  ".git",
-  "types",
-  "vendor",
-]);
-
-const MAX_SOURCE_SCAN_DEPTH = 12;
-
-interface MigratePluginArgs {
-  rootDir: string;
-  sdkArtifact: PrivateSdkArtifact;
-  dryRun?: boolean;
-}
-
-export interface PluginPackageLayoutMigration {
-  changed: boolean;
-  pin: { from: string | null; to: string } | null;
-  movedFromDependencies: boolean;
-  enginesFloor: { from: string | null; to: string } | null;
-  removedPathMaps: string[];
-  removedIncludes: string[];
-  archivedFiles: string[];
-  removedTypesDir: boolean;
-  rewrittenImports: RewrittenSdkImportFile[];
-  inputDigest: string;
-  artifactCopyRequired: boolean;
-}
-
-interface RewrittenSdkImportFile {
-  path: string;
-  imports: number;
-  sha256: string;
-}
-
-export async function migratePluginToPackageLayout(
-  args: MigratePluginArgs,
-): Promise<PluginPackageLayoutMigration> {
-  const { rootDir, sdkArtifact, dryRun = false } = args;
-  const sdkPin = await privateSdkDependencyPin(sdkArtifact);
-
-  const manifestPlan = await planManifest(
-    rootDir,
-    sdkPin,
-    sdkArtifact.version,
-    {
-      raiseFloor: true,
-      shimmedTypePins: "none",
-    },
-  );
-
-  const typesPlan = await planLegacyDeclarationArchiveV1(rootDir);
-
-  const tsconfigPlan = await planTsconfig(rootDir, {
-    removeTypesIncludes: typesPlan.removedTypesDir,
-  });
-
-  const importPlan = await planSdkImportRewrites(rootDir);
-
-  const artifactCopyRequired = await privateSdkArtifactCopyNeeded(
-    rootDir,
-    sdkArtifact,
-  );
-
-  const result: PluginPackageLayoutMigration = {
-    changed:
-      artifactCopyRequired ||
-      manifestPlan.text !== null ||
-      tsconfigPlan.text !== null ||
-      typesPlan.archivedFiles.length > 0 ||
-      typesPlan.removedTypesDir ||
-      importPlan.length > 0,
-    pin: manifestPlan.pin,
-    movedFromDependencies: manifestPlan.movedFromDependencies,
-    enginesFloor: manifestPlan.enginesFloor,
-    removedPathMaps: tsconfigPlan.removedPathMaps,
-    removedIncludes: tsconfigPlan.removedIncludes,
-    archivedFiles: typesPlan.archivedFiles,
-    removedTypesDir: typesPlan.removedTypesDir,
-    rewrittenImports: importPlan,
-    artifactCopyRequired,
-    inputDigest: createHash("sha256")
-      .update(
-        JSON.stringify({
-          manifest: await readFile(join(rootDir, "package.json"), "utf8"),
-          tsconfig:
-            (await statNoFollow(
-              join(rootDir, "tsconfig.json"),
-              "tsconfig.json",
-            )) === null
-              ? null
-              : await readFile(join(rootDir, "tsconfig.json"), "utf8"),
-          declarations: typesPlan.files,
-          imports: importPlan,
-        }),
-      )
-      .digest("hex"),
-  };
-
-  if (dryRun) return result;
-
-  await installPrivateSdkArtifact(rootDir, sdkArtifact);
-
-  if (manifestPlan.text !== null) {
-    await writeJsonFileAtomically(rootDir, "package.json", manifestPlan.text);
-  }
-
-  const typesDir = join(rootDir, "types");
-
-  for (const file of typesPlan.files) {
-    await assertWritableTypesDir(rootDir, typesDir);
-    const source = join(rootDir, file.path);
-    const target = join(rootDir, "vendor", "legacy-plugin-sdk-v1", file.name);
-    const current = await readFile(source);
-
-    if (createHash("sha256").update(current).digest("hex") !== file.sha256)
-      throw new Error(`Vendored declaration changed: ${file.path}`);
-    await mkdir(dirname(target), { recursive: true });
-    const directory = await lstat(dirname(target));
-
-    if (!directory.isDirectory() || directory.isSymbolicLink())
-      throw new Error("Legacy SDK archive directory is not regular");
-
-    try {
-      await copyFile(source, target, constants.COPYFILE_EXCL);
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !("code" in error) ||
-        error.code !== "EEXIST"
-      )
-        throw error;
-    }
-
-    const targetInfo = await lstat(target);
-
-    if (
-      !targetInfo.isFile() ||
-      targetInfo.isSymbolicLink() ||
-      !(await readFile(target)).equals(current)
-    )
-      throw new Error(`Legacy SDK archive collision: ${file.path}`);
-    await rm(source);
-  }
-
-  if (typesPlan.removedTypesDir) {
-    await assertWritableTypesDir(rootDir, typesDir);
-    await rmdir(typesDir).catch(() => undefined);
-    result.removedTypesDir = (await statNoFollow(typesDir, "types")) === null;
-  }
-
-  const appliedTsconfigPlan =
-    typesPlan.removedTypesDir && !result.removedTypesDir
-      ? await planTsconfig(rootDir, { removeTypesIncludes: false })
-      : tsconfigPlan;
-
-  result.removedIncludes = appliedTsconfigPlan.removedIncludes;
-
-  if (appliedTsconfigPlan.text !== null) {
-    await writeJsonFileAtomically(
-      rootDir,
-      "tsconfig.json",
-      appliedTsconfigPlan.text,
-    );
-  }
-
-  for (const file of importPlan) {
-    const current = await readFile(join(rootDir, file.path));
-
-    if (createHash("sha256").update(current).digest("hex") !== file.sha256)
-      throw new Error(`Plugin source changed: ${file.path}`);
-    await rewriteSdkImportsInFile(rootDir, file.path);
-  }
-
-  return result;
-}
-
-async function rewriteSdkImportsInFile(
-  rootDir: string,
-  relativePath: string,
-): Promise<void> {
-  const filePath = join(rootDir, ...relativePath.split("/"));
-  await assertInsidePlugin(rootDir, dirname(filePath), relativePath);
-  const stats = await statNoFollow(filePath, relativePath);
-
-  if (stats === null || !stats.isFile()) return;
-  const current = await readFile(filePath, "utf8");
-  const rewritten = rewriteLegacySdkSourceV1(relativePath, current);
-
-  if (rewritten.imports === 0) return;
-  await writeFileAtomically(filePath, relativePath, rewritten.text);
-}
-
-async function planSdkImportRewrites(
-  rootDir: string,
-): Promise<RewrittenSdkImportFile[]> {
-  const found: RewrittenSdkImportFile[] = [];
-
-  const walk = async (
-    dir: string,
-    prefix: string,
-    depth: number,
-  ): Promise<void> => {
-    if (depth > MAX_SOURCE_SCAN_DEPTH)
-      throw new Error(`Plugin source exceeds scan depth: ${prefix}`);
-
-    const entries = await readdir(dir, { withFileTypes: true });
-
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-
-      const relativePath =
-        prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-
-      if (entry.isDirectory()) {
-        if (UNSCANNED_DIRECTORIES.has(entry.name)) continue;
-
-        if (entry.name.startsWith(".")) continue;
-        await walk(join(dir, entry.name), relativePath, depth + 1);
-        continue;
-      }
-
-      if (!entry.isFile()) continue;
-
-      if (!PLUGIN_SOURCE_EXTENSIONS.some((ext) => entry.name.endsWith(ext))) {
-        continue;
-      }
-
-      const content = await readFile(join(dir, entry.name), "utf8");
-      const { imports } = rewriteLegacySdkSourceV1(relativePath, content);
-
-      if (imports > 0)
-        found.push({
-          path: relativePath,
-          imports,
-          sha256: createHash("sha256").update(content).digest("hex"),
-        });
-    }
-  };
-
-  await walk(rootDir, "", 0);
-  found.sort((left, right) => (left.path < right.path ? -1 : 1));
-
-  return found;
-}
-
-async function assertInsidePlugin(
-  rootDir: string,
-  path: string,
-  label: string,
-): Promise<void> {
-  const [realRoot, realPath] = await Promise.all([
-    realpath(rootDir),
-    realpath(path),
-  ]);
-
-  const rel = relative(realRoot, realPath);
-
-  if (rel.startsWith("..") || isAbsolute(rel)) {
-    throw new Error(`${label} resolves outside the plugin (${realPath})`);
-  }
 }
 
 interface SetPluginSdkPinArgs {
@@ -380,10 +63,7 @@ export async function setPluginSdkPin(
   const { rootDir, sdkArtifact, dryRun = false } = args;
   const sdkPin = await privateSdkDependencyPin(sdkArtifact);
 
-  const plan = await planManifest(rootDir, sdkPin, sdkArtifact.version, {
-    raiseFloor: false,
-    shimmedTypePins: "declared",
-  });
+  const plan = await planManifest(rootDir, sdkPin);
 
   const artifactCopyRequired = await privateSdkArtifactCopyNeeded(
     rootDir,
@@ -411,17 +91,12 @@ interface ManifestPlan {
   pin: { from: string | null; to: string } | null;
   movedFromDependencies: boolean;
   shimmedTypePins: ShimmedTypePinChange[];
-  enginesFloor: { from: string | null; to: string } | null;
   text: string | null;
 }
-
-type ShimmedTypePinPolicy = "none" | "declared";
 
 async function planManifest(
   rootDir: string,
   sdkPin: string,
-  sdkVersion: string,
-  options: { raiseFloor: boolean; shimmedTypePins: ShimmedTypePinPolicy },
 ): Promise<ManifestPlan> {
   const path = join(rootDir, "package.json");
   await statNoFollow(path, "package.json");
@@ -453,7 +128,6 @@ async function planManifest(
 
   const original = JSON.stringify(manifest);
   const declaredPin = readSdkPinFrom(manifest);
-  manifest = importLegacySdkManifestV1(manifest);
 
   const pin =
     declaredPin.version === sdkPin
@@ -464,9 +138,7 @@ async function planManifest(
 
   for (const field of ["dependencies", "devDependencies"] as const) {
     const dependencies = { ...asRecord(manifest[field]) };
-
-    for (const name of [...LEGACY_SDK_PACKAGE_NAMES_V1, "@omnyo/plugin-sdk"])
-      delete dependencies[name];
+    delete dependencies["@omnyo/plugin-sdk"];
 
     if (Object.keys(dependencies).length === 0) delete manifest[field];
     else manifest[field] = dependencies;
@@ -478,30 +150,13 @@ async function planManifest(
     sdkPin,
   );
 
-  const shimmedTypePins = applyShimmedTypePins(
-    manifest,
-    options.shimmedTypePins,
-  );
-
-  let enginesFloor: ManifestPlan["enginesFloor"] = null;
-
-  if (options.raiseFloor) {
-    const engines = asRecord(manifest.engines);
-    const current = engines.omnyoPluginSdk;
-    const from = typeof current === "string" ? current : null;
-
-    if (isFloorBelow(from, sdkVersion)) {
-      enginesFloor = { from, to: `>=${sdkVersion}` };
-      manifest.engines = { ...engines, omnyoPluginSdk: `>=${sdkVersion}` };
-    }
-  }
+  const shimmedTypePins = applyShimmedTypePins(manifest);
 
   if (original === JSON.stringify(manifest)) {
     return {
       pin: null,
       movedFromDependencies: false,
       shimmedTypePins: [],
-      enginesFloor: null,
       text: null,
     };
   }
@@ -510,16 +165,13 @@ async function planManifest(
     pin,
     movedFromDependencies,
     shimmedTypePins,
-    enginesFloor,
     text: reserialize(raw, manifest),
   };
 }
 
 function applyShimmedTypePins(
   manifest: Record<string, unknown>,
-  policy: ShimmedTypePinPolicy,
 ): ShimmedTypePinChange[] {
-  if (policy === "none") return [];
   const changes: ShimmedTypePinChange[] = [];
   const deps = asRecord(manifest.dependencies);
   let devDeps = asRecord(manifest.devDependencies);
@@ -579,21 +231,18 @@ function readSdkPinFrom(manifest: Record<string, unknown>): {
   const declarations: { field: string; version: string }[] = [];
 
   for (const field of ["devDependencies", "dependencies"] as const) {
-    for (const name of ["@omnyo/plugin-sdk", ...LEGACY_SDK_PACKAGE_NAMES_V1]) {
-      const value = asRecord(manifest[field])[name];
+    const value = asRecord(manifest[field])["@omnyo/plugin-sdk"];
 
-      if (value !== undefined && typeof value !== "string")
-        throw new Error("SDK dependency pin must be a string");
+    if (value !== undefined && typeof value !== "string")
+      throw new Error("SDK dependency pin must be a string");
 
-      if (typeof value === "string")
-        declarations.push({ field, version: value });
-    }
+    if (typeof value === "string") declarations.push({ field, version: value });
   }
 
   const selected = declarations[0];
 
   if (declarations.some((entry) => entry.version !== selected?.version))
-    throw new Error("Conflicting legacy and canonical SDK dependency pins");
+    throw new Error("Conflicting SDK dependency pins");
 
   return {
     inDependencies: declarations.some(
@@ -639,158 +288,6 @@ function insertDependency(
   return next;
 }
 
-function isFloorBelow(range: string | null, version: string): boolean {
-  if (range === null || range.trim().length === 0) return true;
-
-  try {
-    const floor = minVersion(range);
-
-    return floor !== null && semverCompare(floor, version) < 0;
-  } catch {
-    return false;
-  }
-}
-
-interface TsconfigPlan {
-  removedPathMaps: string[];
-  removedIncludes: string[];
-  text: string | null;
-}
-
-function isSdkPathMapKey(key: string): boolean {
-  return SDK_PATH_MAP_PREFIXES.some(
-    (name) => key === name || key.startsWith(`${name}/`),
-  );
-}
-
-async function planTsconfig(
-  rootDir: string,
-  options: { removeTypesIncludes: boolean },
-): Promise<TsconfigPlan> {
-  const empty: TsconfigPlan = {
-    removedPathMaps: [],
-    removedIncludes: [],
-    text: null,
-  };
-
-  const path = join(rootDir, "tsconfig.json");
-
-  if ((await statNoFollow(path, "tsconfig.json")) === null) return empty;
-  const raw = await readFile(path, "utf8");
-  let tsconfig: Record<string, unknown>;
-
-  try {
-    const parsed: unknown = JSON.parse(raw);
-
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
-      throw new Error("not an object");
-    }
-
-    tsconfig = parsed as Record<string, unknown>;
-  } catch {
-    throw new Error(
-      "tsconfig.json is not valid JSON — remove the @get-bb/plugin-sdk paths entry by hand",
-    );
-  }
-
-  const compilerOptions = asRecord(tsconfig.compilerOptions);
-  const paths = asRecord(compilerOptions.paths);
-  const removedPathMaps = Object.keys(paths).filter(isSdkPathMapKey);
-  const include = Array.isArray(tsconfig.include) ? tsconfig.include : null;
-
-  const removedIncludes =
-    include === null || !options.removeTypesIncludes
-      ? []
-      : include.filter(
-          (entry): entry is string =>
-            typeof entry === "string" &&
-            (entry === "types" || entry.startsWith("types/")),
-        );
-
-  if (removedPathMaps.length === 0 && removedIncludes.length === 0) {
-    return empty;
-  }
-
-  if (removedPathMaps.length > 0) {
-    const nextPaths = Object.fromEntries(
-      Object.entries(paths).filter(([key]) => !removedPathMaps.includes(key)),
-    );
-
-    if (Object.keys(nextPaths).length === 0) {
-      delete compilerOptions.paths;
-    } else {
-      compilerOptions.paths = nextPaths;
-    }
-
-    tsconfig.compilerOptions = compilerOptions;
-  }
-
-  if (removedIncludes.length > 0 && include !== null) {
-    tsconfig.include = include.filter(
-      (entry) => typeof entry !== "string" || !removedIncludes.includes(entry),
-    );
-  }
-
-  return {
-    removedPathMaps,
-    removedIncludes,
-    text: reserialize(raw, tsconfig),
-  };
-}
-
-async function planLegacyDeclarationArchiveV1(rootDir: string): Promise<{
-  archivedFiles: string[];
-  removedTypesDir: boolean;
-  files: { path: string; name: string; sha256: string }[];
-}> {
-  const typesDir = join(rootDir, "types");
-  await assertWritableTypesDir(rootDir, typesDir);
-
-  if ((await statNoFollow(typesDir, "types")) === null)
-    return { archivedFiles: [], removedTypesDir: false, files: [] };
-  const files: { path: string; name: string; sha256: string }[] = [];
-
-  for (const name of VENDORED_DECLARATIONS) {
-    const path = `types/${name}`;
-    const stats = await statNoFollow(join(rootDir, path), path);
-
-    if (stats === null) continue;
-
-    if (!stats.isFile()) throw new Error(`${path} is not a regular file`);
-    const bytes = await readFile(join(rootDir, path));
-    const archiveDir = join(rootDir, "vendor", "legacy-plugin-sdk-v1");
-    const parent = await statNoFollow(archiveDir, "legacy SDK archive");
-
-    if (parent !== null && !parent.isDirectory())
-      throw new Error("Legacy SDK archive is not a directory");
-    const target = join(archiveDir, name);
-    const previous = await statNoFollow(target, "legacy SDK archive");
-
-    if (
-      previous !== null &&
-      (!previous.isFile() || !(await readFile(target)).equals(bytes))
-    )
-      throw new Error(`Legacy SDK archive collision: ${path}`);
-    files.push({
-      path,
-      name,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    });
-  }
-
-  const archivedFiles = files.map((file) => file.path);
-
-  const remaining = (await readdir(typesDir)).filter(
-    (name) => !archivedFiles.includes(`types/${name}`),
-  );
-
-  return { archivedFiles, removedTypesDir: remaining.length === 0, files };
-}
-
 function reserialize(raw: string, value: Record<string, unknown>): string {
   const indentMatch = /\n([ \t]+)"/.exec(raw);
   const indent = indentMatch === null ? 2 : indentMatch[1]!;
@@ -817,51 +314,6 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-async function tsconfigMapsSdk(rootDir: string): Promise<boolean> {
-  const tsconfigPath = join(rootDir, "tsconfig.json");
-  const tsconfig = await readJsonFile(tsconfigPath);
-
-  if (tsconfig === null) {
-    let raw: string;
-
-    try {
-      raw = await readFile(tsconfigPath, "utf8");
-    } catch {
-      return false;
-    }
-
-    return (
-      raw.includes('"@get-bb/plugin-sdk') || raw.includes('"@bb/plugin-sdk')
-    );
-  }
-
-  const compilerOptions = tsconfig.compilerOptions;
-
-  if (typeof compilerOptions !== "object" || compilerOptions === null) {
-    return false;
-  }
-
-  const paths = (compilerOptions as Record<string, unknown>).paths;
-
-  if (typeof paths !== "object" || paths === null) return false;
-
-  return Object.keys(paths).some(isSdkPathMapKey);
-}
-
-async function readJsonFile(
-  path: string,
-): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-
-    if (typeof parsed !== "object" || parsed === null) return null;
-
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
 async function statNoFollow(
   path: string,
   label: string,
@@ -880,29 +332,6 @@ async function statNoFollow(
   }
 
   return stats;
-}
-
-async function assertWritableTypesDir(
-  rootDir: string,
-  typesDir: string,
-): Promise<void> {
-  const stats = await statNoFollow(typesDir, "types");
-
-  if (stats === null) return;
-
-  if (!stats.isDirectory())
-    throw new Error("types exists but is not a directory");
-
-  const [realRoot, realTypes] = await Promise.all([
-    realpath(rootDir),
-    realpath(typesDir),
-  ]);
-
-  const rel = relative(realRoot, realTypes);
-
-  if (rel.length === 0 || rel.startsWith("..") || isAbsolute(rel)) {
-    throw new Error(`types resolves outside the plugin (${realTypes})`);
-  }
 }
 
 async function writeFileAtomically(

@@ -25,6 +25,13 @@ const appPackageJson = JSON.parse(
   ),
 );
 
+const sharedUiPackageJson = JSON.parse(
+  await readFile(
+    path.join(packageRoot, "..", "shared-ui", "package.json"),
+    "utf8",
+  ),
+);
+
 const starterFiles = [];
 
 const starterBundledDeps = new Set();
@@ -82,11 +89,15 @@ starterFiles.sort((a, b) => {
 function versionedDeps(names) {
   return Object.fromEntries(
     [...names].sort().map((name) => {
-      const version = appPackageJson.dependencies?.[name];
+      const version =
+        appPackageJson.dependencies?.[name] ??
+        sharedUiPackageJson.dependencies?.[name] ??
+        sharedUiPackageJson.peerDependencies?.[name] ??
+        sharedUiPackageJson.devDependencies?.[name];
 
       if (!version) {
         throw new Error(
-          `starter dep "${name}" missing from apps/app dependencies`,
+          `starter dep "${name}" missing from apps/app and packages/shared-ui dependencies`,
         );
       }
 

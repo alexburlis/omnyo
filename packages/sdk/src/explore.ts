@@ -386,235 +386,140 @@ export class ExploreFormatError extends Error {
   }
 }
 
-type JsonObject = Record<string, unknown>;
-
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function invalid(location: string, reason: string): never {
-  throw new ExploreFormatError(
-    `Invalid Explore catalog at ${location}: ${reason}`,
-  );
-}
-
-function readObject(value: unknown, location: string): JsonObject {
-  if (!isObject(value)) return invalid(location, "expected an object");
-
-  return value;
-}
-
-function readString(
-  source: JsonObject,
-  key: string,
-  location: string,
-  min: number,
-  max: number,
-): string {
-  const value = source[key];
-  const where = `${location}.${key}`;
-
-  if (typeof value !== "string") return invalid(where, "expected a string");
-
-  if (value.length < min || value.length > max) {
-    return invalid(where, `expected ${min} to ${max} characters`);
-  }
-
-  return value;
-}
-
 function isSlug(value: string): boolean {
   return value.length <= SLUG_MAX_LENGTH && SLUG_PATTERN.test(value);
 }
 
-function readSlug(source: JsonObject, key: string, location: string): string {
-  const value = readString(source, key, location, 1, SLUG_MAX_LENGTH);
+const exploreSlugSchema = z
+  .string()
+  .min(1)
+  .max(SLUG_MAX_LENGTH)
+  .regex(SLUG_PATTERN);
 
-  if (!isSlug(value))
-    return invalid(`${location}.${key}`, "expected a lowercase slug");
+const siteRelativePathSchema = z
+  .string()
+  .min(1)
+  .max(PATH_MAX_LENGTH)
+  .refine(
+    (value) =>
+      value.startsWith("/") &&
+      !value.startsWith("//") &&
+      !PATH_FORBIDDEN_PATTERN.test(value),
+    { message: "expected a site-relative path" },
+  );
 
-  return value;
-}
+const explorePreviewSchema = z
+  .object({
+    path: siteRelativePathSchema,
+    alt: z.string().min(1).max(300),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+  })
+  .nullable();
 
-function readPath(source: JsonObject, key: string, location: string): string {
-  const value = readString(source, key, location, 1, PATH_MAX_LENGTH);
+const ctaLabelSchema = z.string().min(1).max(40);
 
-  if (
-    !value.startsWith("/") ||
-    value.startsWith("//") ||
-    PATH_FORBIDDEN_PATTERN.test(value)
-  ) {
-    return invalid(`${location}.${key}`, "expected a site-relative path");
-  }
+const exploreItemBaseFields = {
+  slug: exploreSlugSchema,
+  title: z.string().min(1).max(120),
+  summary: z.string().min(1).max(400),
+  publisher: z.string().min(1).max(80),
+  tags: z.array(z.string().min(1).max(32)).max(12),
+  path: siteRelativePathSchema,
+  preview: explorePreviewSchema,
+};
 
-  return value;
-}
+const exploreItemSchema: z.ZodType<ExploreItem> = z.discriminatedUnion("kind", [
+  z.object({
+    ...exploreItemBaseFields,
+    kind: z.literal("prompt"),
+    cta: z.object({
+      kind: z.literal("copy-prompt"),
+      label: ctaLabelSchema,
+      textPath: siteRelativePathSchema,
+    }),
+  }),
+  z.object({
+    ...exploreItemBaseFields,
+    kind: z.literal("workflow"),
+    cta: z.object({
+      kind: z.literal("get-workflow"),
+      label: ctaLabelSchema,
+      path: siteRelativePathSchema,
+    }),
+  }),
+  z.object({
+    ...exploreItemBaseFields,
+    kind: z.literal("skill"),
+    cta: z.object({
+      kind: z.literal("get-skill-pack"),
+      label: ctaLabelSchema,
+      path: siteRelativePathSchema,
+    }),
+  }),
+  z.object({
+    ...exploreItemBaseFields,
+    kind: z.literal("plugin"),
+    cta: z.object({
+      kind: z.literal("find-in-omnyo"),
+      label: ctaLabelSchema,
+      pluginId: exploreSlugSchema,
+      marketplace: exploreSlugSchema,
+      install: z.string().min(1).max(200),
+    }),
+  }),
+  z.object({
+    ...exploreItemBaseFields,
+    kind: z.literal("guide"),
+    cta: z.object({
+      kind: z.literal("read-guide"),
+      label: ctaLabelSchema,
+      path: siteRelativePathSchema,
+    }),
+  }),
+]);
 
-function readKind(source: JsonObject, location: string): ExploreKind {
-  const value = source.kind;
-  const kind = EXPLORE_KINDS.find((candidate) => candidate === value);
+const exploreCatalogSchema: z.ZodType<ExploreCatalog> = z
+  .object({
+    schemaVersion: z.union([z.literal(1), z.literal(EXPLORE_SCHEMA_VERSION)]),
+    items: z.array(exploreItemSchema).max(CATALOG_MAX_ITEMS),
+  })
+  .superRefine((catalog, context) => {
+    const seen = new Set<string>();
 
-  if (kind === undefined) return invalid(`${location}.kind`, "unknown kind");
+    for (const [index, item] of catalog.items.entries()) {
+      if (catalog.schemaVersion === 1 && item.kind === "skill") {
+        context.addIssue({
+          code: "custom",
+          path: ["items", index, "kind"],
+          message: "skill packs require version 2",
+        });
+      }
 
-  return kind;
-}
+      const key = `${item.kind}/${item.slug}`;
 
-function readDimension(
-  source: JsonObject,
-  key: string,
-  location: string,
-): number {
-  const value = source[key];
+      if (seen.has(key)) {
+        context.addIssue({
+          code: "custom",
+          path: ["items", index],
+          message: `duplicate item ${key}`,
+        });
+      }
 
-  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
-    return invalid(`${location}.${key}`, "expected a positive integer");
-  }
-
-  return value;
-}
-
-function readPreview(value: unknown, location: string): ExplorePreview | null {
-  if (value === null) return null;
-  const source = readObject(value, location);
-
-  return {
-    path: readPath(source, "path", location),
-    alt: readString(source, "alt", location, 1, 300),
-    width: readDimension(source, "width", location),
-    height: readDimension(source, "height", location),
-  };
-}
-
-function readTags(value: unknown, location: string): string[] {
-  if (!Array.isArray(value)) return invalid(location, "expected an array");
-
-  if (value.length > 12) return invalid(location, "expected at most 12 tags");
-
-  return value.map((tag: unknown, index) => {
-    if (typeof tag !== "string" || tag.length < 1 || tag.length > 32) {
-      return invalid(`${location}[${index}]`, "expected 1 to 32 characters");
+      seen.add(key);
     }
-
-    return tag;
   });
-}
-
-function readCta(
-  value: unknown,
-  kind: ExploreKind,
-  location: string,
-): ExploreCta {
-  const source = readObject(value, location);
-  const label = readString(source, "label", location, 1, 40);
-
-  switch (kind) {
-    case "prompt":
-      if (source.kind !== "copy-prompt") break;
-
-      return {
-        kind: "copy-prompt",
-        label,
-        textPath: readPath(source, "textPath", location),
-      };
-    case "workflow":
-      if (source.kind !== "get-workflow") break;
-
-      return {
-        kind: "get-workflow",
-        label,
-        path: readPath(source, "path", location),
-      };
-    case "skill":
-      if (source.kind !== "get-skill-pack") break;
-
-      return {
-        kind: "get-skill-pack",
-        label,
-        path: readPath(source, "path", location),
-      };
-    case "plugin":
-      if (source.kind !== "find-in-omnyo") break;
-
-      return {
-        kind: "find-in-omnyo",
-        label,
-        pluginId: readSlug(source, "pluginId", location),
-        marketplace: readSlug(source, "marketplace", location),
-        install: readString(source, "install", location, 1, 200),
-      };
-    case "guide":
-      if (source.kind !== "read-guide") break;
-
-      return {
-        kind: "read-guide",
-        label,
-        path: readPath(source, "path", location),
-      };
-  }
-
-  return invalid(`${location}.kind`, `does not match item kind ${kind}`);
-}
-
-function readItem(value: unknown, location: string): ExploreItem {
-  const source = readObject(value, location);
-  const kind = readKind(source, location);
-
-  return {
-    kind,
-    slug: readSlug(source, "slug", location),
-    title: readString(source, "title", location, 1, 120),
-    summary: readString(source, "summary", location, 1, 400),
-    publisher: readString(source, "publisher", location, 1, 80),
-    tags: readTags(source.tags, `${location}.tags`),
-    path: readPath(source, "path", location),
-    preview: readPreview(source.preview, `${location}.preview`),
-    cta: readCta(source.cta, kind, `${location}.cta`),
-  };
-}
 
 export function parseExploreCatalog(value: unknown): ExploreCatalog {
-  const source = readObject(value, "catalog");
-  const { schemaVersion } = source;
+  const result = exploreCatalogSchema.safeParse(value);
 
-  if (schemaVersion !== 1 && schemaVersion !== EXPLORE_SCHEMA_VERSION) {
-    return invalid(
-      "catalog.schemaVersion",
-      `expected 1 or ${EXPLORE_SCHEMA_VERSION}`,
+  if (!result.success) {
+    throw new ExploreFormatError(
+      `Invalid Explore catalog: ${result.error.message}`,
     );
   }
 
-  const rawItems = source.items;
-
-  if (!Array.isArray(rawItems))
-    return invalid("catalog.items", "expected an array");
-
-  if (rawItems.length > CATALOG_MAX_ITEMS) {
-    return invalid(
-      "catalog.items",
-      `expected at most ${CATALOG_MAX_ITEMS} items`,
-    );
-  }
-
-  const seen = new Set<string>();
-
-  const items = rawItems.map((raw: unknown, index) => {
-    const item = readItem(raw, `catalog.items[${index}]`);
-    const key = `${item.kind}/${item.slug}`;
-
-    if (schemaVersion === 1 && item.kind === "skill")
-      return invalid(
-        `catalog.items[${index}].kind`,
-        "skill packs require version 2",
-      );
-
-    if (seen.has(key))
-      return invalid(`catalog.items[${index}]`, `duplicate item ${key}`);
-    seen.add(key);
-
-    return item;
-  });
-
-  return { schemaVersion, items };
+  return result.data;
 }
 
 export function filterExploreItems(

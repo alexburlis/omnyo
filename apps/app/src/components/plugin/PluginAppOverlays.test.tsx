@@ -86,8 +86,8 @@ function LocationProbe() {
   return <div data-testid="location">{useLocation().pathname}</div>;
 }
 
-function useSidebarThreadActions() {
-  return pluginSdkAppImplementation.experimental_useSidebarThreadActions();
+function useArchiveEnvironmentThreads() {
+  return pluginSdkAppImplementation.experimental_useArchiveEnvironmentThreads();
 }
 
 function PortaledProbe() {
@@ -95,7 +95,7 @@ function PortaledProbe() {
   const navigate = useAppNavigate();
   const rpc = useRpc();
   const settings = useSettings();
-  const sidebarThreadActions = useSidebarThreadActions();
+  const archiveEnvironmentThreads = useArchiveEnvironmentThreads();
   const [rpcResult, setRpcResult] = useState("idle");
 
   return (
@@ -108,7 +108,7 @@ function PortaledProbe() {
       </div>
       <div data-testid="overlay-rpc">{rpcResult}</div>
       <div data-testid="overlay-sidebar-actions">
-        {typeof sidebarThreadActions.openNewThread}
+        {typeof archiveEnvironmentThreads}
       </div>
       <button
         type="button"

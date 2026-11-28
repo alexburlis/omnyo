@@ -99,6 +99,11 @@
       "source": "./src/legacy-tool-identity-v1.ts",
       "types": "./src/legacy-tool-identity-v1.ts",
       "default": "./src/legacy-tool-identity-v1.ts"
+    },
+    "./workflow-catalog-release": {
+      "source": "./src/workflow-catalog-release.ts",
+      "types": "./src/workflow-catalog-release.ts",
+      "default": "./src/workflow-catalog-release.ts"
     }
   },
   "types": "./src/index.ts",

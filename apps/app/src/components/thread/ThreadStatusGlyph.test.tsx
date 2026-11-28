@@ -13,16 +13,9 @@ afterEach(() => {
 describe("ThreadStatusGlyph", () => {
   it.each([
     ["unread-error", "Failed", "CircleX"],
-    ["queued-failed", "Queued message failed to send", "CircleX"],
     ["waiting-for-input", "Needs you", "CircleQuestion"],
-    ["queued-waiting", "Thread has a message waiting to send", "CircleDashed"],
     ["callback-waiting", "Waiting", "CircleDashed"],
     ["working-draft", "Thread working with unsubmitted draft", null],
-    ["workflow", "Workflow running", null],
-    ["background-agent", "Background agent running", null],
-    ["background-command", "Background command running", null],
-    ["plan-mode", "Plan mode active", null],
-    ["goal", "Goal active", null],
     ["runtime", "Working", null],
     ["open", "Done", "CircleCheck"],
     ["external", "External", "Sent"],
@@ -42,19 +35,6 @@ describe("ThreadStatusGlyph", () => {
       }
     },
   );
-
-  it("draws unread success as a dot and nothing for none", () => {
-    const { container, rerender } = render(
-      <ThreadStatusGlyph indicator="unread-success" />,
-    );
-
-    expect(screen.getByLabelText("Unread thread succeeded").tagName).toBe(
-      "SPAN",
-    );
-
-    rerender(<ThreadStatusGlyph indicator="none" />);
-    expect(container.firstChild).toBeNull();
-  });
 
   it("hides the idle draft glyph from assistive technology on request", () => {
     const { container } = render(

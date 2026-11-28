@@ -24,25 +24,17 @@ import {
   type ExperimentalVisibleAppContext,
   type experimental_AppNavigate,
   type BranchesState,
-  type ComposerCustomization,
   type ComposerAttachment,
   type ComposerDraftSnapshot,
   type ComposerMention,
   type ComposerSelection,
   type ComposerSubmitOptions,
-  type ComposerView,
-  type ExperimentalAppOverlayRegistration,
-  type ExperimentalSidebarFooterCardRegistration,
-  type ExperimentalTitleBarCenterRegistration,
-  type ExperimentalSidebarEntryRegistration,
-  type ExperimentalThreadCompanionRegistration,
   type ExperimentalQuestionFormHost,
   type PluginAppDefinition,
   type PluginAppSetup,
   type ExperimentalClipboardContent,
   type PluginCodeThemeState,
   type PluginContentScriptDisposer,
-  type PluginContentScriptRegistration,
   type PluginComposerApi,
   type PluginComposerMention,
   type PluginComposerScope,
@@ -50,23 +42,10 @@ import {
   type ExperimentalComposerSuggestion,
   type PluginComposerThreadRowStatus,
   type ExperimentalThreadRowSubtitle,
-  type PluginFileOpenerRegistration,
-  type PluginHomepageSectionRegistration,
-  type PluginMessageActionRegistration,
-  type PluginMessageDirectiveRegistration,
-  type ExperimentalCodeFenceRendererRegistration,
-  type PluginDiffRendererRegistration,
-  type PluginNavPanelRegistration,
-  type PluginNewThreadPanelActionRegistration,
-  type PluginPendingInteractionRegistration,
-  type ExperimentalIconRegistration,
-  type PluginTimelineRendererRegistration,
   type PluginRealtimeConnectionState,
   type PluginRpcClient,
   type PluginSdkApp,
-  type PluginSettingsSectionRegistration,
   type PluginSettingsState,
-  type PluginSidebarFooterActionRegistration,
   type PluginSidebarPullRequest,
   type PluginSidebarThreadActions,
   type experimental_PluginBrowserSdk,
@@ -80,20 +59,13 @@ import {
   type PluginProvidersState,
   type PluginSidebarThreadsState,
   type PluginThreadGroupActions,
-  type PluginSourceCodeRendererRegistration,
-  type PluginThreadHeaderActionRegistration,
   type PluginThreadActionEntry,
-  type PluginThreadActionRegistration,
   type PluginThreadActionRegistrationInfo,
   type PluginThreadActionsContextMenuProps,
   type PluginThreadActionsMenuProps,
   type PluginThreadStatusGlyphProps,
   type PluginThreadActionsOptions,
   type PluginThreadActionTarget,
-  type ExperimentalPluginBrowserToolbarActionRegistration,
-  type PluginThreadListRegistration,
-  type PluginThreadPanelActionRegistration,
-  type PluginThreadViewRegistration,
   type PluginRpcContract,
   type PluginRpcResult,
   type StandardSchemaV1InferInput,
@@ -115,14 +87,11 @@ import {
   type ExperimentalPermissionModePickerProps,
   type ExperimentalProviderModelPickerProps,
   type ExperimentalVoiceInputTextareaProps,
-  type PluginEnvironmentProviderInputsRegistration,
-  type PluginMachineProviderInputsRegistration,
   type ThreadChatProps,
   type DiffProps,
   type SourceCodeProps,
   type JsonValue,
 } from "@omnyo/plugin-sdk";
-import { isComposerDraftEmpty } from "../internal/composer-view.js";
 import {
   appendComposerDraft,
   createComposerHandleBinding,
@@ -135,11 +104,7 @@ import {
 } from "../internal/composer-customization-validation.js";
 import { normalizeExperimentalFileOpenOptions } from "../internal/file-navigation-validation.js";
 import { experimental_THREAD_ACTION_GROUPS } from "../thread-action-groups.js";
-import {
-  collectPluginAppRegistrations,
-  type CollectedPluginProviderIconRegistration,
-  type CollectedExperimentalSidebarFooterItem,
-} from "../internal/plugin-app-collector.js";
+import { collectPluginAppRegistrations } from "../internal/plugin-app-collector.js";
 
 /**
  * `@omnyo/plugin-sdk/testing/app` — the frontend plugin test harness. Tests a
@@ -258,7 +223,6 @@ export interface ComposerLog {
   readonly scope: PluginComposerScope;
   /** Current picker snapshot, or null for a composer without pickers. */
   readonly selection: ComposerSelection | null;
-  /** Latest host-provided attachment count exposed through `useComposerView()`. */
   readonly attachmentCount: number;
   /** Latest host-rendered text effect requested by the plugin. */
   textEffect: PluginComposerTextEffect | null;
@@ -330,7 +294,6 @@ interface SlotEnv {
   sidebarThreads: PluginSidebarThreadsState;
   chatSelection: TestChatSelectionStore;
   threadGroupActionCalls: ThreadGroupActionCall[];
-  sidebarActions: PluginSidebarThreadActions;
   sidebarActionCalls: SidebarActionCall[];
   environmentArchiveCalls: string[];
   threadActions: TestThreadActionsResolver;
@@ -604,8 +567,6 @@ function TestThreadStatusGlyph({
   size = "default",
   experimental_subagents,
 }: PluginThreadStatusGlyphProps) {
-  if (!archived && indicator === "none" && rowStatus === null) return null;
-
   return (
     <span
       data-thread-status-glyph={archived ? "archived" : indicator}
@@ -1333,7 +1294,6 @@ function TestPermissionModePicker({
  */
 function TestVoiceInputTextarea({
   onValueChange,
-  onVoiceInputActiveChange: _onVoiceInputActiveChange,
   ...props
 }: ExperimentalVoiceInputTextareaProps) {
   return (
@@ -1742,10 +1702,6 @@ const testPluginSdkApp = {
   experimental_getNativeFileResolver() {
     return null;
   },
-  experimental_useSidebarThreadActions:
-    function useSidebarThreadActions(): PluginSidebarThreadActions {
-      return useSlotEnv("experimental_useSidebarThreadActions").sidebarActions;
-    },
   experimental_useThreadActions: function useThreadActions(
     thread: PluginThreadActionTarget,
     options?: PluginThreadActionsOptions,
@@ -1860,32 +1816,6 @@ const testPluginSdkApp = {
         [env, threadId],
       );
     },
-  useComposerView(): ComposerView {
-    const composer = useSlotEnv("useComposerView").composer;
-
-    const version = useSyncExternalStore(
-      composer.subscribe,
-      composer.getVersionSnapshot,
-      composer.getVersionSnapshot,
-    );
-
-    return useMemo(() => {
-      const text = composer.getText();
-      const attachmentCount = composer.getAttachmentCount();
-
-      return {
-        scope: composer.getScope(),
-        layout: composer.getLayout(),
-        draft: {
-          text,
-          isEmpty: isComposerDraftEmpty(text, attachmentCount),
-          attachmentCount,
-        },
-        run: composer.getRun(),
-      };
-      // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [composer, version]);
-  },
 } satisfies PluginSdkApp;
 
 interface PluginRuntimeHost {
@@ -1946,39 +1876,9 @@ export function installTestPluginResourceRuntime(): { dispose(): void } {
 // loadPluginApp — run setup, capture typed slot registrations.
 // ---------------------------------------------------------------------------
 
-export interface CapturedPluginApp {
-  homepageSections: PluginHomepageSectionRegistration[];
-  settingsSections: PluginSettingsSectionRegistration[];
-  appOverlays: ExperimentalAppOverlayRegistration[];
-  sidebarFooterCards: ExperimentalSidebarFooterCardRegistration[];
-  titleBarCenters: ExperimentalTitleBarCenterRegistration[];
-  sidebarEntries: ExperimentalSidebarEntryRegistration[];
-  navPanels: PluginNavPanelRegistration[];
-  threadPanelActions: PluginThreadPanelActionRegistration[];
-  newThreadPanelActions: PluginNewThreadPanelActionRegistration[];
-  composerCustomizations: ComposerCustomization[];
-  pendingInteractions: PluginPendingInteractionRegistration[];
-  sidebarFooterActions: PluginSidebarFooterActionRegistration[];
-  experimentalSidebarFooterItems: CollectedExperimentalSidebarFooterItem[];
-  threadLists: PluginThreadListRegistration[];
-  threadHeaderActions: PluginThreadHeaderActionRegistration[];
-  threadCompanions: ExperimentalThreadCompanionRegistration[];
-  threadViews: PluginThreadViewRegistration[];
-  threadActions: PluginThreadActionRegistration<unknown>[];
-  browserToolbarActions: ExperimentalPluginBrowserToolbarActionRegistration[];
-  fileOpeners: PluginFileOpenerRegistration[];
-  sourceCodeRenderers: PluginSourceCodeRendererRegistration[];
-  diffRenderers: PluginDiffRendererRegistration[];
-  messageDirectives: PluginMessageDirectiveRegistration[];
-  codeFenceRenderers: ExperimentalCodeFenceRendererRegistration[];
-  messageActions: PluginMessageActionRegistration[];
-  providerIcons: CollectedPluginProviderIconRegistration[];
-  icons: ExperimentalIconRegistration[];
-  timelineRenderers: PluginTimelineRendererRegistration[];
-  environmentProviderInputs: PluginEnvironmentProviderInputsRegistration[];
-  machineProviderInputs: PluginMachineProviderInputsRegistration[];
-  contentScripts: PluginContentScriptRegistration[];
-}
+export type CapturedPluginApp = ReturnType<
+  typeof collectPluginAppRegistrations
+>;
 
 type PluginAppModule = { default: unknown };
 
@@ -2754,43 +2654,6 @@ export function renderSlot<
     options.experimental_copyToClipboard,
   );
 
-  const sidebarActions: PluginSidebarThreadActions = {
-    open(threadId, openOptions) {
-      sidebarActionCalls.push({
-        method: "open",
-        threadId,
-        ...(openOptions ? { options: { ...openOptions } } : {}),
-      });
-    },
-    openNewThread(newThreadOptions) {
-      sidebarActionCalls.push({
-        method: "openNewThread",
-        ...(newThreadOptions ? { options: { ...newThreadOptions } } : {}),
-      });
-    },
-    async setPinned(threadId, pinned) {
-      sidebarActionCalls.push({ method: "setPinned", threadId, pinned });
-    },
-    async setRead(threadId, read) {
-      sidebarActionCalls.push({ method: "setRead", threadId, read });
-    },
-    async rename(threadId, title) {
-      sidebarActionCalls.push({ method: "rename", threadId, title });
-    },
-    archive(threadId) {
-      sidebarActionCalls.push({ method: "archive", threadId });
-    },
-    async experimental_archiveEnvironmentThreads(environmentId) {
-      sidebarActionCalls.push({
-        method: "experimental_archiveEnvironmentThreads",
-        environmentId,
-      });
-    },
-    requestDelete(threadId) {
-      sidebarActionCalls.push({ method: "requestDelete", threadId });
-    },
-  };
-
   const navigate: experimental_AppNavigate = {
     toThread(threadId, threadOptions) {
       navigateCalls.push({
@@ -3188,7 +3051,6 @@ export function renderSlot<
     pluginId: options.pluginId ?? "test-plugin",
     questionFormHost: {
       shortcuts: new Map(),
-      registerChoiceHandler: () => () => {},
     },
     navigate,
     navigateCalls,
@@ -3211,7 +3073,6 @@ export function renderSlot<
     sidebarThreads,
     chatSelection,
     threadGroupActionCalls,
-    sidebarActions,
     sidebarActionCalls,
     environmentArchiveCalls,
     threadActions: options.threadActions ?? NO_THREAD_ACTIONS,

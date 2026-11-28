@@ -8,11 +8,6 @@
       "source": "./src/index.ts",
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    },
-    "./internal/origin-adoption-v1": {
-      "source": "./src/internal/origin-adoption-v1.ts",
-      "types": "./src/internal/origin-adoption-v1.ts",
-      "default": "./src/internal/origin-adoption-v1.ts"
     }
   },
   "types": "./src/index.ts",

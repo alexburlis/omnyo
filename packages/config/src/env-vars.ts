@@ -1,6 +1,5 @@
 import { parseUsageCollectorOrigin } from "./usage-collector-url.js";
 import { z } from "zod";
-import { importLegacyWireHeadersV1 } from "./legacy-wire-headers-v1.js";
 import { delimiter, isAbsolute, resolve } from "node:path";
 import { defaultFeatureFlags } from "@omnyo/domain";
 import { DEFAULTS } from "./defaults.js";
@@ -418,9 +417,7 @@ export const OMNYO_SERVER_HEADERS_ENV = defineEnvVar<Record<string, string>>({
   name: "OMNYO_SERVER_HEADERS",
   parse: ({ value }) => {
     try {
-      return importLegacyWireHeadersV1(
-        z.record(z.string(), z.string()).parse(JSON.parse(value)),
-      );
+      return z.record(z.string(), z.string()).parse(JSON.parse(value));
     } catch {
       throw new Error(
         "OMNYO_SERVER_HEADERS must be a JSON object with string values",

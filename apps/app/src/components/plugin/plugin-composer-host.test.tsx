@@ -7,12 +7,12 @@ import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
-import { useComposerView } from "@/lib/plugin-sdk-hooks";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { ComposerBannersSlot } from "./PluginComposerBanners";
 import { resetAllCrashedPluginSlotsForTest } from "./PluginSlotMount";
 import {
   PluginComposerViewProvider,
+  useOptionalPluginComposerView,
   usePluginComposerViewModel,
 } from "./plugin-composer-host";
 
@@ -60,7 +60,11 @@ describe("composer host view context", () => {
     function ViewBanner() {
       viewRenders();
 
-      return <div data-testid="view-text">{useComposerView().draft.text}</div>;
+      return (
+        <div data-testid="view-text">
+          {useOptionalPluginComposerView()?.draft.text}
+        </div>
+      );
     }
 
     setPluginSlotRegistrations(

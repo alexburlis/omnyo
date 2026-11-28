@@ -1,5 +1,4 @@
 import {
-  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -118,114 +117,8 @@ describe("plugin build toolchain", () => {
     expect((await stat(join(dir, marker))).ino).toBe(before.ino);
   });
 
-  it("adopts a legacy marker in place without fetching", async () => {
-    const { dir, payload, local } = await cachedToolchain(".bb-toolchain.json");
-    const before = await stat(join(dir, ".bb-toolchain.json"));
-
-    const resolve = () =>
-      resolvePluginBuildToolchain(baseDir, {
-        ignoreLocal: true,
-        onFetchStart: () => {
-          throw new Error("unexpected tool fetch");
-        },
-      });
-
-    expect(await resolve()).toEqual(local);
-    expect(await readFile(join(dir, ".omnyo-toolchain.json"), "utf8")).toBe(
-      payload,
-    );
-    expect((await stat(join(dir, ".omnyo-toolchain.json"))).ino).toBe(
-      before.ino,
-    );
-    await expect(
-      readFile(join(dir, ".bb-toolchain.json"), "utf8"),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await resolve()).toEqual(local);
-  });
-
-  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-    "keeps a valid legacy cache usable when the marker cannot be renamed",
-    async () => {
-      const { dir, payload, local } =
-        await cachedToolchain(".bb-toolchain.json");
-
-      await chmod(dir, 0o555);
-
-      try {
-        await expect(
-          resolvePluginBuildToolchain(baseDir, {
-            ignoreLocal: true,
-            onFetchStart: () => {
-              throw new Error("unexpected tool fetch");
-            },
-          }),
-        ).resolves.toEqual(local);
-      } finally {
-        await chmod(dir, 0o755);
-      }
-
-      expect(await readFile(join(dir, ".bb-toolchain.json"), "utf8")).toBe(
-        payload,
-      );
-    },
-  );
-
-  it("keeps concurrent resolvers on the cache while a legacy marker is adopted", async () => {
-    const { dir, payload, local } = await cachedToolchain(".bb-toolchain.json");
-
-    const pending: ReturnType<typeof resolvePluginBuildToolchain>[] = [];
-
-    for (let started = 0; started < 400; started += 1) {
-      pending.push(
-        resolvePluginBuildToolchain(baseDir, {
-          ignoreLocal: true,
-          onFetchStart: () => {
-            throw new Error("unexpected tool fetch");
-          },
-        }),
-      );
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-
-    const results = await Promise.all(pending);
-
-    expect(results).toEqual(results.map(() => local));
-    expect(await readFile(join(dir, ".omnyo-toolchain.json"), "utf8")).toBe(
-      payload,
-    );
-  });
-
-  it.each(["equal", "different"])(
-    "refuses %s dual cache markers before fetching",
-    async (kind) => {
-      const { dir, payload } = await cachedToolchain(".bb-toolchain.json");
-
-      const canonical =
-        kind === "equal" ? payload : JSON.stringify({ pins: "foreign" });
-
-      await writeFile(join(dir, ".omnyo-toolchain.json"), canonical);
-      let fetches = 0;
-      await expect(
-        resolvePluginBuildToolchain(baseDir, {
-          ignoreLocal: true,
-          onFetchStart: () => {
-            fetches += 1;
-            throw new Error("unexpected tool fetch");
-          },
-        }),
-      ).rejects.toThrow(/both.*toolchain.*markers/);
-      expect(fetches).toBe(0);
-      expect(await readFile(join(dir, ".bb-toolchain.json"), "utf8")).toBe(
-        payload,
-      );
-      expect(await readFile(join(dir, ".omnyo-toolchain.json"), "utf8")).toBe(
-        canonical,
-      );
-    },
-  );
-
-  it("refuses a malformed legacy marker before fetching", async () => {
-    const { dir } = await cachedToolchain(".bb-toolchain.json", "{invalid");
+  it("refuses a malformed canonical marker before fetching", async () => {
+    const { dir } = await cachedToolchain(".omnyo-toolchain.json", "{invalid");
     let fetches = 0;
     await expect(
       resolvePluginBuildToolchain(baseDir, {
@@ -237,7 +130,7 @@ describe("plugin build toolchain", () => {
       }),
     ).rejects.toThrow(/invalid.*toolchain.*marker/);
     expect(fetches).toBe(0);
-    expect(await readFile(join(dir, ".bb-toolchain.json"), "utf8")).toBe(
+    expect(await readFile(join(dir, ".omnyo-toolchain.json"), "utf8")).toBe(
       "{invalid",
     );
   });
