@@ -510,7 +510,7 @@ describe("the ACP registry", () => {
 
     const readded = await host.harness.runCli(["add", "claude-acp"]);
     expect(readded.stdout).toBe(
-      "Added Claude Agent 0.88.0 as provider acp-claude-acp\nRuns: npx -y @agentclientprotocol/claude-agent-acp@0.88.0",
+      "Added Claude Agent 0.88.0 as provider acp-claude-acp\nRuns: npx -y --ignore-scripts @agentclientprotocol/claude-agent-acp@0.88.0",
     );
     const listing = await host.harness.runCli(["registry"]);
     expect(listing.stdout.split("\n")).toEqual([
@@ -572,5 +572,46 @@ describe("the ACP registry", () => {
     expect(empty.stdout).toBe(
       "Could not load the ACP registry: The ACP registry answered 503.",
     );
+  });
+
+  it("marks antigravity and antigravity-acp as built-in so the registry does not duplicate acp-antigravity", async () => {
+    stubRegistry(() =>
+      Response.json({
+        version: "1.0.0",
+        agents: [
+          {
+            id: "antigravity-acp",
+            name: "Antigravity ACP",
+            version: "1.5.19",
+            distribution: { npx: { package: "antigravity-acp@1.5.19" } },
+          },
+          {
+            id: "antigravity",
+            name: "Antigravity",
+            version: "1.5.19",
+            distribution: { npx: { package: "antigravity@1.5.19" } },
+          },
+        ],
+      }),
+    );
+
+    const host = await loadPlugin({});
+    expect(registeredIds(host)).toContain("acp-antigravity");
+
+    const listed = await host.harness.callRpc("listRegistry", {
+      refresh: false,
+    });
+
+    expect(statuses(listed)).toEqual({
+      "antigravity-acp": "built-in",
+      antigravity: "built-in",
+    });
+
+    await expect(
+      host.harness.callRpc("addRegistryAgent", { id: "antigravity-acp" }),
+    ).rejects.toThrow("already built into Omnyo");
+    await expect(
+      host.harness.callRpc("addRegistryAgent", { id: "antigravity" }),
+    ).rejects.toThrow("already built into Omnyo");
   });
 });

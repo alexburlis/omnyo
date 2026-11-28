@@ -22,7 +22,10 @@ const PROBEABLE_ACP_AGENTS = KNOWN_ACP_AGENTS.filter(
 
 const HOST_POLL_INTERVAL_MS = 5_000;
 
-const REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS = ["acp-grok-build"];
+const REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS = [
+  "acp-grok-build",
+  "acp-antigravity-acp",
+];
 
 async function sleepUntilAbort(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {

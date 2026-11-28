@@ -3580,6 +3580,85 @@ describe("acp bridge", () => {
     }
   });
 
+  it("denies symlink escape writes and allows ..foo filenames in accept-edits mode", async () => {
+    const outsideDir = mkdtempSync(join(tmpdir(), "omnyo-acp-symlink-escape-"));
+    const linkedDir = join(workspaceDir, "escape-dir");
+    const danglingLink = join(workspaceDir, "dangling-link");
+    const escapedThroughDir = join(linkedDir, "nested", "evil.txt");
+    const escapedDanglingTarget = join(outsideDir, "dangling-target.txt");
+    const dotDotPrefixedFile = join(workspaceDir, "..foo");
+
+    symlinkSync(outsideDir, linkedDir, "dir");
+    symlinkSync(escapedDanglingTarget, danglingLink);
+
+    try {
+      {
+        const { providerThreadId } = await startThread({
+          permissionMode: "accept-edits",
+          permissionEscalation: "ask",
+          envVars: { FAKE_ACP_WRITE_PATH: escapedThroughDir },
+        });
+
+        const turnId = sendTurnRequest("turn/start", providerThreadId, {
+          input: [{ type: "text", text: "write-file", mentions: [] }],
+          options: executionOptions({ permissionMode: "accept-edits" }),
+        });
+
+        await waitForResponse(turnId);
+        await waitForTurnCompleted();
+
+        expect(agentMessageTexts()).toContain("write:denied");
+        expect(existsSync(join(outsideDir, "nested", "evil.txt"))).toBe(false);
+        await stopThread(providerThreadId);
+        startedProviderThreadIds.pop();
+      }
+
+      {
+        const { providerThreadId } = await startThread({
+          permissionMode: "accept-edits",
+          permissionEscalation: "ask",
+          envVars: { FAKE_ACP_WRITE_PATH: danglingLink },
+        });
+
+        const turnId = sendTurnRequest("turn/start", providerThreadId, {
+          input: [{ type: "text", text: "write-file", mentions: [] }],
+          options: executionOptions({ permissionMode: "accept-edits" }),
+        });
+
+        await waitForResponse(turnId);
+        await waitForTurnCompleted();
+
+        expect(agentMessageTexts().at(-1)).toBe("write:denied");
+        expect(existsSync(escapedDanglingTarget)).toBe(false);
+        await stopThread(providerThreadId);
+        startedProviderThreadIds.pop();
+      }
+
+      {
+        const { providerThreadId } = await startThread({
+          permissionMode: "accept-edits",
+          permissionEscalation: "ask",
+          envVars: { FAKE_ACP_WRITE_PATH: dotDotPrefixedFile },
+        });
+
+        const turnId = sendTurnRequest("turn/start", providerThreadId, {
+          input: [{ type: "text", text: "write-file", mentions: [] }],
+          options: executionOptions({ permissionMode: "accept-edits" }),
+        });
+
+        await waitForResponse(turnId);
+        await waitForTurnCompleted();
+
+        expect(agentMessageTexts().at(-1)).toBe("write:ok");
+        expect(readFileSync(dotDotPrefixedFile, "utf8")).toBe(
+          "hello from agent\n",
+        );
+      }
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
   it("allows canonical accept-edits writes into a configured extra write root", async () => {
     const outsideDir = mkdtempSync(join(tmpdir(), "omnyo-acp-extra-root-"));
     const targetPath = join(outsideDir, "outside.txt");
@@ -6123,5 +6202,94 @@ describe("acp bridge: live session state", () => {
     const { providerThreadId } = await startThread();
     await completeTurnWith(providerThreadId, "hello", executionOptions({}));
     expect(threadEventsOfType("thread/extensionState/updated")).toEqual([]);
+  });
+
+  it("rejects wrong tokens and oversized TCP requests on the dynamic tool bridge", async () => {
+    const { providerThreadId } = await startThread({
+      dynamicTools: [
+        {
+          name: "ping_tool",
+          description: "Ping",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+    });
+
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "echo-mcp-server-config", mentions: [] }],
+    });
+
+    await waitForResponse(turnId);
+    await waitForTurnCompleted();
+
+    const configPrefix = "mcp-server-config:";
+
+    const configText = agentMessageTexts().find((text) =>
+      text.startsWith(configPrefix),
+    );
+
+    if (!configText) {
+      throw new Error("Fake ACP agent did not report MCP server config");
+    }
+
+    const [mcpServerConfig] = JSON.parse(
+      configText.slice(configPrefix.length),
+    ) as { env: { name: string; value: string }[]; name: string }[];
+
+    const env = new Map(
+      (mcpServerConfig?.env ?? []).map(({ name, value }) => [name, value]),
+    );
+
+    const host = env.get("OMNYO_ACP_DYNAMIC_TOOL_HOST");
+    const port = Number(env.get("OMNYO_ACP_DYNAMIC_TOOL_PORT"));
+    const threadId = env.get("OMNYO_ACP_DYNAMIC_TOOL_THREAD_ID");
+    const token = env.get("OMNYO_ACP_DYNAMIC_TOOL_TOKEN");
+
+    if (!host || !Number.isInteger(port) || !threadId || !token) {
+      throw new Error("MCP server config is missing dynamic tool bridge env");
+    }
+
+    const sameLengthWrongToken =
+      (token[0] === "0" ? "1" : "0") + token.slice(1);
+
+    for (const candidateToken of ["short", sameLengthWrongToken]) {
+      await expect(
+        callDynamicToolBridge({
+          callId: "bad-token",
+          host,
+          port,
+          threadId,
+          token: candidateToken,
+          tool: "ping_tool",
+          toolArguments: {},
+        }),
+      ).resolves.toEqual({
+        ok: false,
+        error: "Invalid dynamic tool request",
+      });
+    }
+
+    const oversizedResponse = await new Promise<unknown>(
+      (resolveCall, rejectCall) => {
+        const socket = createConnection({ host, port });
+        let responseText = "";
+        socket.setEncoding("utf8");
+        socket.on("error", rejectCall);
+        socket.on("data", (chunk: string) => {
+          responseText += chunk;
+        });
+        socket.on("end", () => {
+          resolveCall(JSON.parse(responseText.trim()));
+        });
+        socket.on("connect", () => {
+          socket.write("x".repeat(4 * 1024 * 1024 + 64));
+        });
+      },
+    );
+
+    expect(oversizedResponse).toEqual({
+      ok: false,
+      error: "Dynamic tool request too large",
+    });
   });
 });
