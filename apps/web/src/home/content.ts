@@ -1,4 +1,4 @@
-import type { MockView } from "../app-mock/app-mock";
+import type { MockView } from "../components/app-mock/app-mock";
 
 export const STORY_LINES = [
   "Claude Code in one terminal.",

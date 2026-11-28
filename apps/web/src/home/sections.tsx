@@ -2,10 +2,10 @@ import "./sections.css";
 
 import { useEffect, useRef, type CSSProperties } from "react";
 
-import { featureMetas } from "../../features/features";
-import { meta as terminal } from "../../features/pages/terminal.meta";
-import { FeatureVisual } from "../../features/visuals";
-import { Demo as TerminalDemo } from "../../features/visuals/terminal.visual";
+import { featureMetas } from "../features/features";
+import { meta as terminal } from "../features/pages/terminal.meta";
+import { FeatureVisual } from "../features/visuals";
+import { Demo as TerminalDemo } from "../features/visuals/terminal.visual";
 import { BENTO_ORDER, QUESTIONS, SPEED, SPEED_NOTE } from "./content";
 
 const TILE_STAGGER_MS = 40;

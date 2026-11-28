@@ -1,4 +1,4 @@
-import "../combined-a/styles.css";
+import "./kinetic.css";
 import "./styles.css";
 
 import {
@@ -10,13 +10,13 @@ import {
   useState,
 } from "react";
 
-import { DownloadButton, DownloadPanel } from "../../landing/download";
-import { GitHubButton } from "../../landing/github";
-import { REPO_URL, type PublicMacDownload } from "../../landing/site";
-import { SiteNav } from "../../landing/site-chrome";
-import { AppMock, PhoneMock } from "../app-mock/app-mock";
-import { PLATFORM_LINE } from "../open-5/content";
-import { KineticShell, Mark, Terminal, at } from "../open-5/page";
+import { DownloadButton, DownloadPanel } from "../landing/download";
+import { GitHubButton } from "../landing/github";
+import { PLATFORM_LINE } from "../landing/platforms";
+import { REPO_URL, type PublicMacDownload } from "../landing/site";
+import { SiteNav } from "../landing/site-chrome";
+import { AppMock, PhoneMock } from "../components/app-mock/app-mock";
+import { KineticShell, Mark, Terminal, at } from "./kinetic-shell";
 import { type BeatStepper, startBeatStepper } from "./beat-stepper";
 import { BEATS, STORY_LINES, WINDOWS } from "./content";
 import { Devices } from "./devices";
