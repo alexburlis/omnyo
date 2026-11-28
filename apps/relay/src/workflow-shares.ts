@@ -66,11 +66,11 @@ export function listWorkflowShares(
     .map((row) => metadataSchema.parse(JSON.parse(row.metadata)));
 }
 
-export function revokeWorkflowShare(
+export async function revokeWorkflowShare(
   db: RelayDb,
-  record: (entry: RevocationJournalInput) => void,
+  record: (entry: RevocationJournalInput) => void | Promise<void>,
   input: { id: string; userId: string; now: number },
-): boolean {
+): Promise<boolean> {
   if (
     !WORKFLOW_SHARE_ID.test(input.id) ||
     !db.get(
@@ -78,7 +78,7 @@ export function revokeWorkflowShare(
     )
   )
     return false;
-  record({
+  await record({
     kind: "workflow-share",
     id: input.id,
     userId: input.userId,

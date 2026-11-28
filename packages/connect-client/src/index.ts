@@ -34,6 +34,22 @@ export {
 export {
   PRIVATE_APP_HOSTNAME,
   migrateLegacyPrivateServerUrl,
-  migrateLegacyRelayApexUrl,
   migrateLegacyRelayServerUrl,
 } from "./relay-migration.js";
+
+export {
+  DEFAULT_BASE_URL,
+  DEFAULT_CONNECT_BASE_URL,
+  isAllowedBaseUrl,
+  normalizeOrigin,
+  resolveDefaultBaseUrl,
+  resolveDefaultConnectBaseUrl,
+  type BaseUrlAllowed,
+} from "./base-url.js";
+
+export {
+  moveKvValueToSecret,
+  readJsonSecret,
+  type KvSecretStorage,
+  type SecretValueStore,
+} from "./kv-secret.js";

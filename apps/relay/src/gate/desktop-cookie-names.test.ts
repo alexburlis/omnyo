@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { machine, server } from "@omnyo/connect-db";
+import { machine, server, sha256HexSync } from "@omnyo/connect-db";
 import {
   MACHINE_CREDENTIAL_PREFIX,
   SERVER_CREDENTIAL_PREFIX,
@@ -20,7 +20,6 @@ import {
   startHarness,
 } from "./gate-test-harness.js";
 import { verifyMachineCredential, verifyServerCredential } from "./resolve.js";
-import { sha256HexOf } from "./signed-token.js";
 
 const ALICE_HOST = "alice.relay.test";
 
@@ -189,7 +188,7 @@ describe("credential prefixes", () => {
           userId: alice.id,
           name: "second",
           subdomain: `second-${prefix.length}`,
-          credentialHash: sha256HexOf(credential),
+          credentialHash: sha256HexSync(credential),
           version: null,
           lastSeenAt: null,
           createdAt: new Date(h.clock.now()),
@@ -215,7 +214,7 @@ describe("credential prefixes", () => {
           userId: alice.id,
           name: "phone",
           subdomain: null,
-          credentialHash: sha256HexOf(credential),
+          credentialHash: sha256HexSync(credential),
           lastSeenAt: null,
           createdAt: new Date(h.clock.now()),
           revokedAt: null,

@@ -5,6 +5,7 @@ import {
   InvalidFrameError,
   MAX_CHUNK_BYTES,
   MAX_CONTROL_FRAME_PAYLOAD_BYTES,
+  MAX_WS_DATA_BYTES,
   chunkBody,
   decodeFrame,
   encodeFrame,
@@ -274,6 +275,32 @@ describe("validation", () => {
 
     expect(error.message).toMatch(/exceeds MAX_CHUNK_BYTES/);
     expect(error.streamId).toBe(7);
+  });
+
+  it("refuses a ws-data frame above MAX_WS_DATA_BYTES on encode and decode", () => {
+    expect(() =>
+      encodeFrame({
+        type: "ws-data",
+        streamId: 12,
+        isBinary: true,
+        data: new Uint8Array(MAX_WS_DATA_BYTES + 1),
+      }),
+    ).toThrow(/exceeds MAX_WS_DATA_BYTES/u);
+
+    const atLimit = new Uint8Array(6 + MAX_WS_DATA_BYTES);
+    atLimit[0] = 7;
+    atLimit[4] = 12;
+    atLimit[5] = 1;
+    expect(decodeFrame(atLimit).type).toBe("ws-data");
+
+    const over = new Uint8Array(7 + MAX_WS_DATA_BYTES);
+    over[0] = 7;
+    over[4] = 12;
+    over[5] = 1;
+    const error = refusal(over);
+
+    expect(error.message).toMatch(/exceeds MAX_WS_DATA_BYTES/u);
+    expect(error.streamId).toBe(12);
   });
 
   it("rejects malformed JSON metadata", () => {

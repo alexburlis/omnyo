@@ -31,7 +31,7 @@ import {
 } from "../contracts.js";
 import type { RelayDatabase } from "../db.js";
 import { relayTextResponse, tunnelOfflineResponse } from "./offline.js";
-import { withoutHopHeaders } from "./protocol-headers.js";
+import { withoutHopHeaders } from "../gate/protocol-headers.js";
 import {
   RESP_HEAD_TIMEOUT_MS,
   responseHeadTimeoutMs,
@@ -190,7 +190,9 @@ function closeReason(reason: string): string {
 }
 
 function safeCloseCode(code: number): number {
-  return code === CLEAN_CLOSE_CODE || (code >= 3000 && code <= 4999)
+  return code === CLEAN_CLOSE_CODE ||
+    code === STREAM_OVERFLOW_CLOSE_CODE ||
+    (code >= 3000 && code <= 4999)
     ? code
     : CLEAN_CLOSE_CODE;
 }

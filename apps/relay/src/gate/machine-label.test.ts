@@ -1,6 +1,11 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { HANDLE_MAX_LENGTH, machine, user } from "@omnyo/connect-db";
+import {
+  HANDLE_MAX_LENGTH,
+  machine,
+  sha256HexSync,
+  user,
+} from "@omnyo/connect-db";
 import {
   RELAY_LABEL_LIMIT_PER_ACCOUNT,
   RELAY_LABEL_MIN_LENGTH,
@@ -15,7 +20,6 @@ import {
   routableLabel,
   sanitizeMachineLabelBase,
 } from "./machine-label.js";
-import { sha256HexOf } from "./signed-token.js";
 
 const MACHINE_ID = "abcdef0123456789";
 
@@ -172,7 +176,7 @@ describe("device label assignment", () => {
     let unroutable = 0;
 
     for (let index = 0; index < 60_000; index += 1) {
-      const label = fallbackLabel(sha256HexOf(`seed-${index}`));
+      const label = fallbackLabel(sha256HexSync(`seed-${index}`));
 
       if (!routableLabel(label)) unroutable += 1;
     }

@@ -3,7 +3,7 @@ import {
   createFakePluginHost,
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
-import { isAllowedBaseUrl } from "omnyo-plugin-omnyo-account/src/base-url";
+import { isAllowedBaseUrl } from "@omnyo/connect-client";
 import { createOmnyoAccountPlugin } from "omnyo-plugin-omnyo-account/src/plugin";
 import { StubGetOmnyo } from "omnyo-plugin-omnyo-account/src/testing/stub-getomnyo";
 import {

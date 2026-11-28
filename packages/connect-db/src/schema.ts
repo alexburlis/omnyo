@@ -2,7 +2,6 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
-  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -182,62 +181,6 @@ export const auditLog = sqliteTable(
   (table) => [index("audit_log_user_id_idx").on(table.userId)],
 );
 
-export const aiUsageDay = sqliteTable(
-  "ai_usage_day",
-  {
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    day: text("day").notNull(),
-    spentMicros: integer("spent_micros").notNull().default(0),
-    reservedMicros: integer("reserved_micros").notNull().default(0),
-    requests: integer("requests").notNull().default(0),
-  },
-  (table) => [
-    primaryKey({ columns: [table.userId, table.day] }),
-    index("ai_usage_day_day_idx").on(table.day),
-  ],
-);
-
-export const aiRequestOutcomes = [
-  "ok",
-  "invalid_request",
-  "budget_exhausted",
-  "rate_limited",
-  "unavailable",
-  "upstream_error",
-  "timeout",
-] as const;
-
-export type AiRequestOutcome = (typeof aiRequestOutcomes)[number];
-
-export const aiRequestLog = sqliteTable(
-  "ai_request_log",
-  {
-    id: text("id").primaryKey(),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    serverId: text("server_id").references(() => server.id, {
-      onDelete: "set null",
-    }),
-    model: text("model"),
-    promptTokens: integer("prompt_tokens"),
-    completionTokens: integer("completion_tokens"),
-    costMicros: integer("cost_micros").notNull().default(0),
-    latencyMs: integer("latency_ms").notNull(),
-    outcome: text("outcome", { enum: aiRequestOutcomes }).notNull(),
-    createdAt: timestampMs("created_at").notNull(),
-  },
-  (table) => [
-    index("ai_request_log_created_at_idx").on(table.createdAt),
-    index("ai_request_log_user_created_at_idx").on(
-      table.userId,
-      table.createdAt,
-    ),
-  ],
-);
-
 export const schema = {
   user,
   session,
@@ -249,6 +192,4 @@ export const schema = {
   machine,
   connectCode,
   auditLog,
-  aiUsageDay,
-  aiRequestLog,
 };

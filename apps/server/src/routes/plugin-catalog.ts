@@ -4,7 +4,9 @@ import {
   pluginMarketplaceNameSchema,
   pluginMarketplaceRefreshRequestSchema,
 } from "@omnyo/server-contract";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
+import { ApiError } from "../errors.js";
+import { getGateAuthKind } from "../request-context.js";
 import type {
   PluginCatalogEntrySelector,
   PluginCatalogService,
@@ -24,6 +26,16 @@ function entrySelector(
   });
 
   return parsed.success ? parsed.data : null;
+}
+
+function assertNotMachineGate(context: Context, action: string): void {
+  if (getGateAuthKind(context) === "machine") {
+    throw new ApiError(
+      403,
+      "machine_host_management_forbidden",
+      `Machine credentials cannot ${action}`,
+    );
+  }
 }
 
 export function registerPluginCatalogRoutes(
@@ -86,6 +98,7 @@ export function registerPluginCatalogRoutes(
   });
 
   app.post("/plugin-catalog/install", async (context) => {
+    assertNotMachineGate(context, "install catalog plugins");
     const json: unknown = await context.req.json().catch(() => null);
     const body = pluginCatalogInstallRequestSchema.safeParse(json);
 
@@ -129,6 +142,7 @@ export function registerPluginCatalogRoutes(
   );
 
   app.post("/marketplaces", async (context) => {
+    assertNotMachineGate(context, "add plugin marketplaces");
     const json: unknown = await context.req.json().catch(() => null);
     const body = pluginMarketplaceAddRequestSchema.safeParse(json);
 
@@ -153,6 +167,7 @@ export function registerPluginCatalogRoutes(
   });
 
   app.post("/marketplaces/refresh", async (context) => {
+    assertNotMachineGate(context, "refresh plugin marketplaces");
     const json: unknown = await context.req.json().catch(() => null);
     const body = pluginMarketplaceRefreshRequestSchema.safeParse(json ?? {});
 
@@ -170,6 +185,8 @@ export function registerPluginCatalogRoutes(
   });
 
   app.delete("/marketplaces/:name", async (context) => {
+    assertNotMachineGate(context, "remove plugin marketplaces");
+
     const parsedName = pluginMarketplaceNameSchema.safeParse(
       context.req.param("name"),
     );

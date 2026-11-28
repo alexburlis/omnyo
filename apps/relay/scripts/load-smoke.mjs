@@ -108,7 +108,7 @@ const { HEARTBEAT_REQUEST, HEARTBEAT_RESPONSE, PROTOCOL_VERSION } =
   await tsImport("@omnyo/tunnel-contract", import.meta.url);
 
 const relayEntry = fileURLToPath(
-  new URL("../src/tunnel/load-smoke-relay.ts", import.meta.url),
+  new URL("../test/load-smoke-relay.ts", import.meta.url),
 );
 
 const relayDirectory = fileURLToPath(new URL("..", import.meta.url));

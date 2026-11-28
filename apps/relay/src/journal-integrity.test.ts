@@ -49,14 +49,14 @@ function line(entry: Record<string, unknown>): string {
 }
 
 describe("a journal whose last write was cut off", () => {
-  it("names the broken line, and the next entry starts on a line of its own", () => {
+  it("names the broken line, and the next entry starts on a line of its own", async () => {
     writeFileSync(
       journalPath,
       `${line({ kind: "machine", id: "m1", userId: "u1", at: 1 })}{"v":1,"kind":"user-bl`,
     );
     const journal = createRevocationJournal(journalPath);
 
-    journal.append({ kind: "machine", id: "m2", userId: "u1", at: 2 });
+    await journal.append({ kind: "machine", id: "m2", userId: "u1", at: 2 });
 
     expect(() => journal.entries()).toThrow(RevocationJournalError);
     expect(() => journal.entries()).toThrow(/line 2 /u);
@@ -71,7 +71,7 @@ describe("a journal whose last write was cut off", () => {
 });
 
 describe("journal writers in other processes", () => {
-  it("keep an entry another process appends while compaction runs", async () => {
+  it("keep an entry another process appends while compaction runs without blocking the event loop", async () => {
     writeFileSync(
       journalPath,
       line({ kind: "machine", id: "old", userId: "u1", at: 0 }) +
@@ -108,12 +108,24 @@ setTimeout(() => {
       { stdio: ["ignore", "pipe", "inherit"] },
     );
 
+    const writerExited = once(writer, "exit");
     await once(writer.stdout, "data");
     const journal = createRevocationJournal(journalPath);
+    let ticks = 0;
 
-    expect(journal.compact(1)).toMatchObject({ kept: 2, dropped: 1 });
-    await once(writer, "exit");
+    const ticker = setInterval(() => {
+      ticks += 1;
+    }, 20);
 
+    try {
+      expect(await journal.compact(1)).toMatchObject({ kept: 2, dropped: 1 });
+    } finally {
+      clearInterval(ticker);
+    }
+
+    await writerExited;
+
+    expect(ticks).toBeGreaterThanOrEqual(3);
     expect(journal.entries().map((entry) => entry.kind)).toEqual([
       "machine",
       "user-block",
@@ -121,13 +133,13 @@ setTimeout(() => {
     expect(existsSync(lockPath)).toBe(false);
   });
 
-  it("takes over a lock left behind by a writer that crashed", () => {
+  it("takes over a lock left behind by a writer that crashed", async () => {
     const lockPath = journalLockPath(journalPath);
     writeFileSync(lockPath, "");
     const stale = new Date(Date.now() - 60_000);
     utimesSync(lockPath, stale, stale);
 
-    createRevocationJournal(journalPath).append({
+    await createRevocationJournal(journalPath).append({
       kind: "machine",
       id: "m1",
       userId: "u1",

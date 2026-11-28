@@ -11,6 +11,7 @@ import {
 } from "@omnyo/server-contract";
 import type { AppDeps } from "../types.js";
 import { ApiError } from "../errors.js";
+import { getGateAuthKind } from "../request-context.js";
 import {
   acquireDesktopBrowserControl,
   captureDesktopBrowserTab,
@@ -37,6 +38,14 @@ export function registerDesktopBrowserRoutes(app: Hono, deps: AppDeps) {
 
   for (const route of Object.values(routes)) {
     app.use(route.path, async (context, next) => {
+      if (getGateAuthKind(context) === "machine") {
+        throw new ApiError(
+          403,
+          "machine_host_management_forbidden",
+          "Machine credentials cannot control desktop browsers",
+        );
+      }
+
       const problem = browserRequestProblem(context, deps, {
         requireJsonForMutation: true,
       });

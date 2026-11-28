@@ -104,7 +104,10 @@ function fail(io: RelayCommandIo, command: string, problem: string): number {
   return COMMAND_FAILED_EXIT_CODE;
 }
 
-function revokeShare(args: readonly string[], io: RelayCommandIo): number {
+async function revokeShare(
+  args: readonly string[],
+  io: RelayCommandIo,
+): Promise<number> {
   const [id] = args;
 
   if (args.length !== 1 || !id || !WORKFLOW_SHARE_ID.test(id))
@@ -128,11 +131,15 @@ function revokeShare(args: readonly string[], io: RelayCommandIo): number {
 
       if (!row) return fail(io, "revoke-workflow-share", "Share not found");
       const journal = createRevocationJournal(revocationJournalPath(path));
-      revokeWorkflowShare(database.db, (entry) => journal.append(entry), {
-        id,
-        userId: row.user_id,
-        now: Date.now(),
-      });
+      await revokeWorkflowShare(
+        database.db,
+        (entry) => journal.append(entry),
+        {
+          id,
+          userId: row.user_id,
+          now: Date.now(),
+        },
+      );
       io.stdout("Workflow share revoked. Downloaded copies are unaffected.\n");
 
       return 0;
@@ -414,12 +421,12 @@ class JournalWriteError extends Error {
   }
 }
 
-function withAccount(
+async function withAccount(
   io: RelayCommandIo,
   command: string,
   target: OperatorTarget,
   act: (database: RelayDatabase, account: ResolvedAccount) => AccountOutcome,
-): number {
+): Promise<number> {
   const path = databasePathFrom(io);
 
   if (path === null) {
@@ -447,21 +454,30 @@ function withAccount(
       }
 
       io.stdout(`target: ${describeAccount(account)}\n`);
-      outcome = database.sqlite.transaction(() => {
+      database.sqlite.exec("BEGIN IMMEDIATE");
+
+      try {
         const result = act(database, account);
 
         if (result.ok && result.journal.length > 0) {
           try {
             const journal = createRevocationJournal(journalPath);
 
-            for (const entry of result.journal) journal.append(entry);
+            for (const entry of result.journal) await journal.append(entry);
           } catch (error) {
             throw new JournalWriteError(journalPath, error);
           }
         }
 
-        return result;
-      })();
+        database.sqlite.exec("COMMIT");
+        outcome = result;
+      } catch (error) {
+        if (database.sqlite.inTransaction) {
+          database.sqlite.exec("ROLLBACK");
+        }
+
+        throw error;
+      }
 
       message =
         outcome.ok &&
@@ -514,7 +530,10 @@ function credentialEntries(
   ];
 }
 
-function suspend(args: readonly string[], io: RelayCommandIo): number {
+async function suspend(
+  args: readonly string[],
+  io: RelayCommandIo,
+): Promise<number> {
   const parsed = parseAccountCommandArgs(args, { reason: true, yes: false });
 
   if (parsed === null)
@@ -549,7 +568,10 @@ function suspend(args: readonly string[], io: RelayCommandIo): number {
   });
 }
 
-function unsuspend(args: readonly string[], io: RelayCommandIo): number {
+async function unsuspend(
+  args: readonly string[],
+  io: RelayCommandIo,
+): Promise<number> {
   const parsed = parseAccountCommandArgs(args, { reason: false, yes: false });
 
   if (parsed === null) return usage(io, targetUsage(UNSUSPEND_COMMAND, ""));
@@ -608,7 +630,10 @@ function walTruncated(sqlite: RelayDatabase["sqlite"]): boolean {
   );
 }
 
-function deleteUser(args: readonly string[], io: RelayCommandIo): number {
+async function deleteUser(
+  args: readonly string[],
+  io: RelayCommandIo,
+): Promise<number> {
   const parsed = parseAccountCommandArgs(args, { reason: false, yes: true });
 
   if (parsed === null) {

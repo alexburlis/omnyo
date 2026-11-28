@@ -20,15 +20,6 @@ function secureUrl(value: string): URL | null {
   }
 }
 
-export function migrateLegacyRelayApexUrl(value: string): string | null {
-  const url = secureUrl(value);
-
-  if (!url || url.pathname !== "/" || url.search || url.hash) return null;
-  const mapping = LEGACY_APEXES.find(([oldApex]) => url.hostname === oldApex);
-
-  return mapping ? `https://${mapping[1]}` : null;
-}
-
 function replaceHostname(value: string, url: URL, hostname: string): string {
   url.hostname = hostname;
   const migrated = url.toString();

@@ -105,4 +105,81 @@ describe("/api/connect/machine-label", () => {
         .get(device.id),
     ).toEqual({ subdomain: null });
   });
+
+  it("rejects JSON payloads larger than 64 KiB before parsing", async () => {
+    const oversized = JSON.stringify({ desiredName: "a".repeat(70 * 1024) });
+
+    const response = await send(h.port, {
+      host: HOST,
+      path: "/api/connect/machine-label",
+      method: "POST",
+      headers: {
+        [MACHINE_CREDENTIAL_HEADER]: device.credential,
+        "content-type": "application/json",
+      },
+      body: oversized,
+    });
+
+    expect(response.status).toBe(413);
+    expect(JSON.parse(response.body)).toEqual({ error: "payload_too_large" });
+    expect(
+      h.database.sqlite
+        .prepare("SELECT subdomain FROM machine WHERE id = ?")
+        .get(device.id),
+    ).toEqual({ subdomain: null });
+  });
+
+  it("rejects another account's credential on tenant account routes without mutating", async () => {
+    const stranger = h.addUser("mallory");
+    const strangerServer = h.addServer(stranger.id, "mallory");
+    const strangerDevice = h.addMachine(stranger.id, null);
+
+    for (const [method, path, credential, body] of [
+      ["GET", "/api/connect/servers", strangerDevice.credential, undefined],
+      [
+        "POST",
+        "/api/connect/desktop-session",
+        strangerDevice.credential,
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/connect/machine-label",
+        strangerDevice.credential,
+        JSON.stringify({ desiredName: "hijack" }),
+      ],
+      [
+        "POST",
+        "/api/connect/disconnect",
+        strangerServer.credential,
+        undefined,
+      ],
+    ] as const) {
+      const response = await send(h.port, {
+        host: HOST,
+        path,
+        method,
+        headers: {
+          [MACHINE_CREDENTIAL_HEADER]: credential,
+          ...(body === undefined
+            ? {}
+            : { "content-type": "application/json" }),
+        },
+        body,
+      });
+
+      expect(response.status, `${method} ${path}`).toBe(401);
+    }
+
+    expect(
+      h.database.sqlite
+        .prepare("SELECT subdomain FROM machine WHERE id = ?")
+        .get(strangerDevice.id),
+    ).toEqual({ subdomain: null });
+    expect(
+      h.database.sqlite
+        .prepare("SELECT credential_hash FROM server WHERE id = ?")
+        .get(strangerServer.id),
+    ).toMatchObject({ credential_hash: expect.any(String) });
+  });
 });

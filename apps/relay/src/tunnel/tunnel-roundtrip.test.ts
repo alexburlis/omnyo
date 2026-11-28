@@ -32,8 +32,8 @@ import {
   HARNESS_TARGET_HEADER,
   startTunnelHarness,
   type TunnelHarness,
-} from "./harness.js";
-import { TUNNEL_OFFLINE_HEADER } from "./protocol-headers.js";
+} from "../../test/tunnel-harness.js";
+import { TUNNEL_OFFLINE_HEADER } from "../gate/protocol-headers.js";
 import {
   PORT_SHARE_TOO_OLD,
   STREAM_OVERFLOW_CLOSE_CODE,

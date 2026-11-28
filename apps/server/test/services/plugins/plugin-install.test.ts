@@ -1872,6 +1872,122 @@ describe("plugin install flows", () => {
         }
       },
     );
+
+    it(
+      "refuses an npm install when the installed lockfile integrity does not match registry metadata",
+      { timeout: 120_000 },
+      async () => {
+        const name = "@acme/omnyo-plugin-badhash";
+        const version = "0.1.0";
+        const fixtureDir = join(workDir, "npm-badhash-fixture");
+        await writePluginFixture(fixtureDir, { name, version });
+        const packDir = join(workDir, "npm-badhash-pack");
+        await mkdir(packDir, { recursive: true });
+        await run("npm", ["pack", "--pack-destination", packDir], {
+          cwd: fixtureDir,
+        });
+        const [tarballName] = await readdir(packDir);
+
+        if (tarballName === undefined)
+          throw new Error("npm pack produced no tarball");
+        const tarball = await readFile(join(packDir, tarballName));
+        const realIntegrity = `sha512-${createHash("sha512").update(tarball).digest("base64")}`;
+        const tamperedIntegrity = `sha512-${Buffer.alloc(64, 1).toString("base64")}`;
+        let packumentRequests = 0;
+
+        const registry = await new Promise<Server>((resolvePromise) => {
+          const server = createServer((request, response) => {
+            const url = request.url ?? "";
+
+            if (url === "/package.tgz") {
+              response.writeHead(200, {
+                "content-type": "application/octet-stream",
+              });
+              response.end(tarball);
+
+              return;
+            }
+
+            if (decodeURIComponent(url) === `/${name}`) {
+              packumentRequests += 1;
+              const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+              response.writeHead(200, { "content-type": "application/json" });
+              response.end(
+                JSON.stringify({
+                  name,
+                  "dist-tags": { latest: version },
+                  versions: {
+                    [version]: {
+                      name,
+                      version,
+                      dist: {
+                        tarball: `${origin}/package.tgz`,
+                        shasum: createHash("sha1")
+                          .update(tarball)
+                          .digest("hex"),
+                        integrity:
+                          packumentRequests === 1
+                            ? tamperedIntegrity
+                            : realIntegrity,
+                      },
+                    },
+                  },
+                }),
+              );
+
+              return;
+            }
+
+            response.writeHead(404);
+            response.end();
+          });
+
+          server.listen(0, "127.0.0.1", () => resolvePromise(server));
+        });
+
+        const port = (registry.address() as AddressInfo).port;
+        const previousCache = process.env.npm_config_cache;
+        const previousPackageLock = process.env.npm_config_package_lock;
+        const previousUserConfig = process.env.NPM_CONFIG_USERCONFIG;
+        const userConfig = join(workDir, "npmrc-badhash");
+        await writeFile(
+          userConfig,
+          `@acme:registry=http://127.0.0.1:${port}\nregistry=https://registry.npmjs.org\nfetch-retries=0\n`,
+        );
+        process.env.NPM_CONFIG_USERCONFIG = userConfig;
+        process.env.npm_config_cache = join(workDir, "npm-badhash-cache");
+        process.env.npm_config_package_lock = "false";
+
+        try {
+          await expect(
+            service.install(`npm:${name}@${version}`, { kind: "root" }),
+          ).rejects.toThrow(/did not match registry metadata/u);
+          expect(getInstalledPluginRegistration(db, "badhash")).toBeUndefined();
+        } finally {
+          if (previousCache === undefined) {
+            delete process.env.npm_config_cache;
+          } else {
+            process.env.npm_config_cache = previousCache;
+          }
+
+          if (previousPackageLock === undefined) {
+            delete process.env.npm_config_package_lock;
+          } else {
+            process.env.npm_config_package_lock = previousPackageLock;
+          }
+
+          if (previousUserConfig === undefined) {
+            delete process.env.NPM_CONFIG_USERCONFIG;
+          } else {
+            process.env.NPM_CONFIG_USERCONFIG = previousUserConfig;
+          }
+
+          await new Promise<void>((resolvePromise) =>
+            registry.close(() => resolvePromise()),
+          );
+        }
+      },
+    );
   });
 
   it("refuses an npm package whose derived id shadows a builtin before install", async () => {

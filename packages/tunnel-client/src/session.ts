@@ -9,6 +9,7 @@ import {
   HEARTBEAT_REQUEST,
   HEARTBEAT_RESPONSE,
   InvalidFrameError,
+  MAX_WS_DATA_BYTES,
   chunkBody,
   decodeFrame,
   encodeFrame,
@@ -30,13 +31,79 @@ const SEND_BUFFER_HIGH_WATER_BYTES = 1024 * 1024;
 
 const SEND_BUFFER_POLL_MS = 10;
 
+export const MAX_HTTP_STREAM_BODY_BYTES = 16 * 1024 * 1024;
+
+export const MAX_WS_STREAM_BUFFERED_BYTES = 8 * 1024 * 1024;
+
+export const MAX_TOTAL_BUFFERED_BYTES = 64 * 1024 * 1024;
+
+export const MAX_CONCURRENT_STREAMS = 256;
+
+const MAX_WS_CLOSE_REASON_BYTES = 123;
+
 const UNREGISTERED_PORT_BODY = "this port is not shared";
 
 const INTERNAL_ERROR_CODE = 1011;
 
+const POLICY_VIOLATION_CODE = 1008;
+
+const MESSAGE_TOO_BIG_CODE = 1009;
+
 const INVALID_FRAME_REASON = "invalid frame";
 
 const textEncoder = new TextEncoder();
+
+export function sanitizeWsCloseCode(code: number): number {
+  return code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
+}
+
+function wireWsCloseCode(code: number): number {
+  return (code >= 1000 && code <= 1003) ||
+    (code >= 1007 && code <= 1014) ||
+    (code >= 3000 && code <= 4999)
+    ? code
+    : 1000;
+}
+
+export function truncateWsCloseReason(reason: string): string {
+  if (Buffer.byteLength(reason, "utf8") <= MAX_WS_CLOSE_REASON_BYTES) {
+    return reason;
+  }
+
+  let out = "";
+  let bytes = 0;
+
+  for (const char of reason) {
+    const size = Buffer.byteLength(char, "utf8");
+
+    if (bytes + size > MAX_WS_CLOSE_REASON_BYTES) break;
+    out += char;
+    bytes += size;
+  }
+
+  return out;
+}
+
+function safeCloseWs(socket: NodeWebSocket, code: number, reason: string): void {
+  if (
+    socket.readyState === NodeWebSocket.CLOSED ||
+    socket.readyState === NodeWebSocket.CLOSING
+  ) {
+    return;
+  }
+
+  try {
+    if (socket.readyState === NodeWebSocket.CONNECTING) {
+      socket.terminate();
+
+      return;
+    }
+
+    socket.close(sanitizeWsCloseCode(code), truncateWsCloseReason(reason));
+  } catch {
+    socket.terminate();
+  }
+}
 
 const INITIAL_THREAD_LOAD_PATH =
   /^\/api\/v1\/threads\/[^/]+\/(?:timeline|conversation-outline)(?:\?|$)/u;
@@ -123,6 +190,7 @@ export function isBareOmnyoRealtimeWs(
 interface HttpStream {
   meta: OpenHttpFrame;
   chunks: Buffer[];
+  bufferedBytes: number;
   abort: AbortController;
   started: boolean;
 }
@@ -130,7 +198,10 @@ interface HttpStream {
 interface WsStream {
   socket: NodeWebSocket;
   buffered: Frame[];
+  bufferedBytes: number;
   open: boolean;
+  paused: boolean;
+  backpressureTimer: ReturnType<typeof setTimeout> | undefined;
   countsAsRemoteClient: boolean;
 }
 
@@ -154,6 +225,14 @@ export type StreamOriginResult =
   | { kind: "ok"; resolved: ResolvedStreamOrigin }
   | { kind: "unregistered" };
 
+export interface TunnelSessionLimits {
+  maxHttpStreamBodyBytes?: number;
+  maxWsStreamBufferedBytes?: number;
+  maxTotalBufferedBytes?: number;
+  maxConcurrentStreams?: number;
+  sendBufferHighWaterBytes?: number;
+}
+
 interface TunnelSessionOptions {
   tunnel: NodeWebSocket;
   log: TunnelClientLogger;
@@ -161,11 +240,18 @@ interface TunnelSessionOptions {
   onRemoteClientsChange?: (remoteClients: number) => void;
   onActivity?: (at: number) => void;
   monotonicNow?: () => number;
+  limits?: TunnelSessionLimits;
 }
 
 export class TunnelSession {
   private readonly httpStreams = new Map<number, HttpStream>();
   private readonly wsStreams = new Map<number, WsStream>();
+  private readonly maxHttpStreamBodyBytes: number;
+  private readonly maxWsStreamBufferedBytes: number;
+  private readonly maxTotalBufferedBytes: number;
+  private readonly maxConcurrentStreams: number;
+  private readonly sendBufferHighWaterBytes: number;
+  private totalBufferedBytes = 0;
   private lastAck = Date.now();
   private lastReceivedAckAt: number | null = null;
   private lastHeartbeatTickAt = 0;
@@ -205,7 +291,18 @@ export class TunnelSession {
 
   private readonly onClose = (): void => this.dispose();
 
-  constructor(private readonly options: TunnelSessionOptions) {}
+  constructor(private readonly options: TunnelSessionOptions) {
+    this.maxHttpStreamBodyBytes =
+      options.limits?.maxHttpStreamBodyBytes ?? MAX_HTTP_STREAM_BODY_BYTES;
+    this.maxWsStreamBufferedBytes =
+      options.limits?.maxWsStreamBufferedBytes ?? MAX_WS_STREAM_BUFFERED_BYTES;
+    this.maxTotalBufferedBytes =
+      options.limits?.maxTotalBufferedBytes ?? MAX_TOTAL_BUFFERED_BYTES;
+    this.maxConcurrentStreams =
+      options.limits?.maxConcurrentStreams ?? MAX_CONCURRENT_STREAMS;
+    this.sendBufferHighWaterBytes =
+      options.limits?.sendBufferHighWaterBytes ?? SEND_BUFFER_HIGH_WATER_BYTES;
+  }
 
   get remoteClients(): number {
     return this.remoteClientCount;
@@ -253,7 +350,9 @@ export class TunnelSession {
         return;
       }
 
-      this.sendRaw(HEARTBEAT_REQUEST, Buffer.byteLength(HEARTBEAT_REQUEST));
+      if (tunnel.readyState === NodeWebSocket.OPEN) {
+        this.sendRaw(HEARTBEAT_REQUEST, Buffer.byteLength(HEARTBEAT_REQUEST));
+      }
     }, HEARTBEAT_INTERVAL_MS);
 
     tunnel.on("message", this.onMessage);
@@ -266,13 +365,91 @@ export class TunnelSession {
 
     if (this.heartbeat) clearInterval(this.heartbeat);
 
-    for (const s of this.httpStreams.values()) s.abort.abort();
+    for (const s of this.httpStreams.values()) {
+      this.releaseHttpBuffered(s);
+      s.abort.abort();
+    }
 
-    for (const s of this.wsStreams.values())
-      s.socket.close(1001, "tunnel closed");
+    for (const s of this.wsStreams.values()) {
+      this.clearWsBackpressure(s);
+      this.releaseWsBuffered(s);
+      safeCloseWs(s.socket, 1000, "tunnel closed");
+    }
+
     this.httpStreams.clear();
     this.wsStreams.clear();
+    this.totalBufferedBytes = 0;
     this.setRemoteClients(0);
+  }
+
+  private releaseHttpBuffered(stream: HttpStream): void {
+    if (stream.bufferedBytes > 0) {
+      this.totalBufferedBytes = Math.max(
+        0,
+        this.totalBufferedBytes - stream.bufferedBytes,
+      );
+      stream.bufferedBytes = 0;
+    }
+
+    stream.chunks = [];
+  }
+
+  private releaseWsBuffered(stream: WsStream): void {
+    if (stream.bufferedBytes > 0) {
+      this.totalBufferedBytes = Math.max(
+        0,
+        this.totalBufferedBytes - stream.bufferedBytes,
+      );
+      stream.bufferedBytes = 0;
+    }
+
+    stream.buffered = [];
+  }
+
+  private clearWsBackpressure(stream: WsStream): void {
+    if (stream.backpressureTimer !== undefined) {
+      clearTimeout(stream.backpressureTimer);
+      stream.backpressureTimer = undefined;
+    }
+  }
+
+  private scheduleWsResume(streamId: number, stream: WsStream): void {
+    if (stream.backpressureTimer !== undefined) return;
+
+    const check = (): void => {
+      stream.backpressureTimer = undefined;
+
+      if (!this.wsStreams.has(streamId)) return;
+
+      const { tunnel } = this.options;
+
+      if (
+        tunnel.readyState !== NodeWebSocket.OPEN ||
+        tunnel.bufferedAmount <= this.sendBufferHighWaterBytes
+      ) {
+        if (stream.paused) {
+          stream.paused = false;
+
+          if (stream.socket.readyState === NodeWebSocket.OPEN) {
+            stream.socket.resume();
+          }
+        }
+
+        return;
+      }
+
+      stream.backpressureTimer = setTimeout(check, SEND_BUFFER_POLL_MS);
+    };
+
+    stream.backpressureTimer = setTimeout(check, SEND_BUFFER_POLL_MS);
+  }
+
+  private hasActiveStream(streamId: number): boolean {
+    return this.httpStreams.has(streamId) || this.wsStreams.has(streamId);
+  }
+
+  private activeStreamCount(): number {
+    return this.httpStreams.size + this.wsStreams.size;
   }
 
   private noteActivity(): void {
@@ -294,12 +471,16 @@ export class TunnelSession {
     this.setRemoteClients(Math.max(0, this.remoteClientCount + delta));
   }
 
-  private closeStream(streamId: number, reason: string): void {
+  private closeStream(
+    streamId: number,
+    reason: string,
+    code: number = INTERNAL_ERROR_CODE,
+  ): void {
     const close = {
       type: "close-stream",
       streamId,
-      code: INTERNAL_ERROR_CODE,
-      reason,
+      code,
+      reason: truncateWsCloseReason(reason),
     } as const;
 
     this.onFrame(close);
@@ -319,7 +500,7 @@ export class TunnelSession {
     while (
       !signal.aborted &&
       tunnel.readyState === NodeWebSocket.OPEN &&
-      tunnel.bufferedAmount > SEND_BUFFER_HIGH_WATER_BYTES
+      tunnel.bufferedAmount > this.sendBufferHighWaterBytes
     ) {
       await new Promise((resolve) => setTimeout(resolve, SEND_BUFFER_POLL_MS));
     }
@@ -336,9 +517,31 @@ export class TunnelSession {
 
     switch (frame.type) {
       case "open-http": {
+        if (this.hasActiveStream(frame.streamId)) {
+          this.closeStream(
+            frame.streamId,
+            "duplicate stream id",
+            POLICY_VIOLATION_CODE,
+          );
+
+          return;
+        }
+
+        if (this.activeStreamCount() >= this.maxConcurrentStreams) {
+          this.send({
+            type: "close-stream",
+            streamId: frame.streamId,
+            code: POLICY_VIOLATION_CODE,
+            reason: "too many concurrent streams",
+          });
+
+          return;
+        }
+
         const stream: HttpStream = {
           meta: frame,
           chunks: [],
+          bufferedBytes: 0,
           abort: new AbortController(),
           started: false,
         };
@@ -350,21 +553,62 @@ export class TunnelSession {
         return;
       }
 
-      case "body-chunk":
-        this.httpStreams
-          .get(frame.streamId)
-          ?.chunks.push(Buffer.from(frame.data));
+      case "body-chunk": {
+        const s = this.httpStreams.get(frame.streamId);
+
+        if (!s || s.started) return;
+        const size = frame.data.byteLength;
+
+        if (
+          s.bufferedBytes + size > this.maxHttpStreamBodyBytes ||
+          this.totalBufferedBytes + size > this.maxTotalBufferedBytes
+        ) {
+          this.closeStream(
+            frame.streamId,
+            "request body buffer limit exceeded",
+            MESSAGE_TOO_BIG_CODE,
+          );
+
+          return;
+        }
+
+        s.chunks.push(Buffer.from(frame.data));
+        s.bufferedBytes += size;
+        this.totalBufferedBytes += size;
 
         return;
+      }
+
       case "body-end": {
         const s = this.httpStreams.get(frame.streamId);
 
-        if (s) this.startHttp(frame.streamId, s);
+        if (s && !s.abort.signal.aborted) this.startHttp(frame.streamId, s);
 
         return;
       }
 
       case "open-ws":
+        if (this.hasActiveStream(frame.streamId)) {
+          this.closeStream(
+            frame.streamId,
+            "duplicate stream id",
+            POLICY_VIOLATION_CODE,
+          );
+
+          return;
+        }
+
+        if (this.activeStreamCount() >= this.maxConcurrentStreams) {
+          this.send({
+            type: "close-stream",
+            streamId: frame.streamId,
+            code: POLICY_VIOLATION_CODE,
+            reason: "too many concurrent streams",
+          });
+
+          return;
+        }
+
         this.openOriginWs(frame);
 
         return;
@@ -374,14 +618,33 @@ export class TunnelSession {
         if (!s) return;
 
         if (!s.open) {
+          const size = frame.data.byteLength;
+
+          if (
+            s.bufferedBytes + size > this.maxWsStreamBufferedBytes ||
+            this.totalBufferedBytes + size > this.maxTotalBufferedBytes
+          ) {
+            this.closeStream(
+              frame.streamId,
+              "websocket buffer limit exceeded",
+              MESSAGE_TOO_BIG_CODE,
+            );
+
+            return;
+          }
+
           s.buffered.push(frame);
+          s.bufferedBytes += size;
+          this.totalBufferedBytes += size;
 
           return;
         }
 
-        s.socket.send(
-          frame.isBinary ? frame.data : Buffer.from(frame.data).toString(),
-        );
+        if (s.socket.readyState === NodeWebSocket.OPEN) {
+          s.socket.send(
+            frame.isBinary ? frame.data : Buffer.from(frame.data).toString(),
+          );
+        }
 
         return;
       }
@@ -390,6 +653,7 @@ export class TunnelSession {
         const h = this.httpStreams.get(frame.streamId);
 
         if (h) {
+          this.releaseHttpBuffered(h);
           h.abort.abort();
           this.httpStreams.delete(frame.streamId);
 
@@ -399,8 +663,8 @@ export class TunnelSession {
         const w = this.wsStreams.get(frame.streamId);
 
         if (w) {
-          w.socket.close(frame.code, frame.reason);
           this.forgetWsStream(frame.streamId, w);
+          safeCloseWs(w.socket, frame.code, frame.reason);
         }
 
         return;
@@ -414,6 +678,8 @@ export class TunnelSession {
 
   private forgetWsStream(streamId: number, stream: WsStream): void {
     if (!this.wsStreams.delete(streamId)) return;
+    this.clearWsBackpressure(stream);
+    this.releaseWsBuffered(stream);
 
     if (stream.countsAsRemoteClient) this.adjustRemoteClients(-1);
   }
@@ -467,6 +733,7 @@ export class TunnelSession {
 
       const startedAt = performance.now();
       const body = meta.hasBody ? Buffer.concat(stream.chunks) : undefined;
+      this.releaseHttpBuffered(stream);
 
       const res = await requestOriginHttp({
         url: new URL(`${resolved.origin.replace(/\/$/u, "")}${meta.path}`),
@@ -475,6 +742,12 @@ export class TunnelSession {
         body,
         signal: stream.abort.signal,
       });
+
+      if (stream.abort.signal.aborted) {
+        res.destroy();
+
+        return;
+      }
 
       const originTtfbMs = performance.now() - startedAt;
       const respHeaders = responseHeaderPairs(res);
@@ -496,6 +769,12 @@ export class TunnelSession {
       let responseBytes = 0;
 
       for await (const chunk of res) {
+        if (stream.abort.signal.aborted) {
+          res.destroy();
+
+          return;
+        }
+
         const value =
           chunk instanceof Uint8Array ? chunk : Buffer.from(String(chunk));
 
@@ -505,7 +784,9 @@ export class TunnelSession {
         await this.waitForSendBuffer(stream.abort.signal);
       }
 
-      this.send({ type: "body-end", streamId });
+      if (!stream.abort.signal.aborted) {
+        this.send({ type: "body-end", streamId });
+      }
 
       if (initialThreadLoad) {
         const totalMs = performance.now() - startedAt;
@@ -535,6 +816,7 @@ export class TunnelSession {
         });
       }
     } finally {
+      this.releaseHttpBuffered(stream);
       this.httpStreams.delete(streamId);
     }
   }
@@ -546,7 +828,7 @@ export class TunnelSession {
       this.send({
         type: "close-stream",
         streamId: frame.streamId,
-        code: 1008,
+        code: POLICY_VIOLATION_CODE,
         reason: UNREGISTERED_PORT_BODY,
       });
 
@@ -572,13 +854,14 @@ export class TunnelSession {
     try {
       socket = new NodeWebSocket(`${wsOrigin}${frame.path}`, frame.protocols, {
         headers,
+        maxPayload: MAX_WS_DATA_BYTES,
       });
     } catch (e) {
       this.send({
         type: "close-stream",
         streamId: frame.streamId,
-        code: 1011,
-        reason: String(e),
+        code: INTERNAL_ERROR_CODE,
+        reason: truncateWsCloseReason(String(e)),
       });
 
       return;
@@ -587,7 +870,10 @@ export class TunnelSession {
     const stream: WsStream = {
       socket,
       buffered: [],
+      bufferedBytes: 0,
       open: false,
+      paused: false,
+      backpressureTimer: undefined,
       countsAsRemoteClient,
     };
 
@@ -596,6 +882,12 @@ export class TunnelSession {
     if (countsAsRemoteClient) this.adjustRemoteClients(1);
 
     socket.on("open", () => {
+      if (this.wsStreams.get(frame.streamId) !== stream) {
+        safeCloseWs(socket, 1000, "stream closed");
+
+        return;
+      }
+
       stream.open = true;
       this.send({
         type: "ws-open-ack",
@@ -603,27 +895,56 @@ export class TunnelSession {
         protocol: socket.protocol || null,
       });
 
-      for (const b of stream.buffered) this.onFrame(b);
-      stream.buffered = [];
+      const queued = stream.buffered;
+      this.releaseWsBuffered(stream);
+
+      for (const b of queued) this.onFrame(b);
     });
     socket.on("message", (data: Buffer, isBinary: boolean) => {
+      if (this.wsStreams.get(frame.streamId) !== stream) return;
+
+      const payload = isBinary
+        ? new Uint8Array(data)
+        : new Uint8Array(Buffer.from(data.toString()));
+
+      if (payload.byteLength > MAX_WS_DATA_BYTES) {
+        this.forgetWsStream(frame.streamId, stream);
+        safeCloseWs(socket, MESSAGE_TOO_BIG_CODE, "message too big");
+        this.send({
+          type: "close-stream",
+          streamId: frame.streamId,
+          code: MESSAGE_TOO_BIG_CODE,
+          reason: "message too big",
+        });
+
+        return;
+      }
+
       this.send({
         type: "ws-data",
         streamId: frame.streamId,
         isBinary,
-        data: isBinary
-          ? new Uint8Array(data)
-          : new Uint8Array(Buffer.from(data.toString())),
+        data: payload,
       });
+
+      if (
+        this.options.tunnel.bufferedAmount > this.sendBufferHighWaterBytes &&
+        !stream.paused &&
+        socket.readyState === NodeWebSocket.OPEN
+      ) {
+        stream.paused = true;
+        socket.pause();
+        this.scheduleWsResume(frame.streamId, stream);
+      }
     });
     socket.on("close", (code: number, reason: Buffer) => {
-      if (this.wsStreams.has(frame.streamId)) {
+      if (this.wsStreams.get(frame.streamId) === stream) {
         this.forgetWsStream(frame.streamId, stream);
         this.send({
           type: "close-stream",
           streamId: frame.streamId,
-          code: code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000,
-          reason: reason.toString(),
+          code: wireWsCloseCode(code),
+          reason: truncateWsCloseReason(reason.toString()),
         });
       }
     });
@@ -631,6 +952,23 @@ export class TunnelSession {
       this.options.log.warn(
         `origin ws error on ${pathnameForLog(frame.path)}: ${e.message}`,
       );
+
+      const errorCode =
+        "code" in e && typeof e.code === "string" ? e.code : null;
+
+      if (
+        (errorCode === "WS_ERR_UNEXPECTED_DATA" ||
+          e.message.includes("Max payload size exceeded")) &&
+        this.wsStreams.get(frame.streamId) === stream
+      ) {
+        this.forgetWsStream(frame.streamId, stream);
+        this.send({
+          type: "close-stream",
+          streamId: frame.streamId,
+          code: MESSAGE_TOO_BIG_CODE,
+          reason: "message too big",
+        });
+      }
     });
   }
 }

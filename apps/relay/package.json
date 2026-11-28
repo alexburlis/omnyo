@@ -12,7 +12,7 @@
   "scripts": {
     "build": "node ../../scripts/build-node-entry.mjs src/main.ts dist/main.js --clean-dist --copy-dir ../../packages/connect-db/migrations dist/migrations/connect-db --copy-dir migrations dist/migrations/relay && node ../../scripts/build-node-entry.mjs src/usage/main.ts dist/usage-collector.js",
     "start": "node dist/main.js",
-    "lint": "oxlint --deny-warnings src scripts",
+    "lint": "oxlint --deny-warnings src scripts test",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --config vitest.config.ts"
   },

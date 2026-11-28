@@ -82,7 +82,7 @@ describe("workflow share lifecycle", () => {
       database.db.get(sql`SELECT 1 FROM relay_workflow_share`),
     ).toBeUndefined();
   });
-  it("journals before deletion and refuses a restored payload after replay", () => {
+  it("journals before deletion and refuses a restored payload after replay", async () => {
     const share = createLegacyShare();
 
     const row = database.sqlite
@@ -91,7 +91,7 @@ describe("workflow share lifecycle", () => {
 
     const entries: RevocationJournalInput[] = [];
     expect(
-      revokeWorkflowShare(
+      await revokeWorkflowShare(
         database.db,
         (entry) => {
           entries.push(entry);
@@ -113,21 +113,21 @@ describe("workflow share lifecycle", () => {
     }));
 
     const journal: RevocationJournal = {
-      append() {},
+      async append() {},
       *read() {
         yield* versioned;
       },
       entries: () => versioned,
-      compact: () => ({ kept: 1, dropped: 0, size: 1, nextExpiry: null }),
+      compact: async () => ({ kept: 1, dropped: 0, size: 1, nextExpiry: null }),
       size: () => 1,
     };
 
     replayRevocationJournal(database.db, journal);
     expect(readWorkflowShare(database.db, share.id, NOW)).toBeNull();
   });
-  it("preserves a payload if the durable journal refuses the write", () => {
+  it("preserves a payload if the durable journal refuses the write", async () => {
     const share = createLegacyShare();
-    expect(() =>
+    await expect(
       revokeWorkflowShare(
         database.db,
         () => {
@@ -135,7 +135,7 @@ describe("workflow share lifecycle", () => {
         },
         { id: share.id, userId: "owner", now: NOW },
       ),
-    ).toThrow();
+    ).rejects.toThrow();
     expect(readWorkflowShare(database.db, share.id, NOW)).not.toBeNull();
   });
 });

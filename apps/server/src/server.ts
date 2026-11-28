@@ -108,11 +108,14 @@ import {
   setAuthenticatedDaemon,
   verifyAuthenticatedDaemon,
 } from "./internal/auth.js";
+import { isLoopbackAddress } from "@omnyo/config/loopback";
 import {
   captureTrustedRemoteAddress,
-  guardAnonymousGateRequests,
   getGateAuthKind,
+  getTrustedRemoteAddress,
+  guardAnonymousGateRequests,
 } from "./request-context.js";
+import { runWithInboxActorVerification } from "./services/inbox/actor.js";
 import { runEventLoopWork } from "./services/system/event-loop-work.js";
 import { runWithUsageRequest } from "./services/system/telemetry.js";
 import {
@@ -1267,6 +1270,14 @@ export function createApp(
     }
   });
   app.use("/internal/*", async (context, next) => {
+    if (getGateAuthKind(context) === "session") {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Session credentials cannot access internal daemon routes",
+      );
+    }
+
     const normalizedPath = normalizeInternalAuthPath(context.req.path);
 
     if (normalizedPath === "/internal/hosts/enroll-key") {
@@ -1471,8 +1482,26 @@ export function createApp(
 
   const publicApi = new Hono();
   publicApi.use("*", async (context, next) => {
+    const runWithActorContext = () => {
+      const remoteAddress = getTrustedRemoteAddress(context);
+
+      const allowUnverifiedLocalPluginHeader =
+        getGateAuthKind(context) === null &&
+        context.req.header("origin") === undefined &&
+        context.req.header("sec-fetch-site") === undefined &&
+        (remoteAddress === undefined || isLoopbackAddress(remoteAddress));
+
+      return runWithInboxActorVerification(
+        {
+          resolvePluginCaller: (token) => pluginService.resolveRpcCaller(token),
+          allowUnverifiedLocalPluginHeader,
+        },
+        () => next(),
+      );
+    };
+
     if (PLUGIN_WIRE_HTTP_PATH.test(context.req.path)) {
-      return next();
+      return runWithActorContext();
     }
 
     const problem = browserRequestProblem(context, deps);
@@ -1499,7 +1528,7 @@ export function createApp(
         throw new ApiError(problem.status, "forbidden_origin", problem.error);
     }
 
-    return next();
+    return runWithActorContext();
   });
 
   const pluginCatalogService = createPluginCatalogService({

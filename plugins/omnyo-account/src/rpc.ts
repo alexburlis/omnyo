@@ -1,6 +1,6 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { AccountError, type AccountService } from "./account.js";
-import { normalizeOrigin, type BaseUrlAllowed } from "./base-url.js";
+import { normalizeOrigin, type BaseUrlAllowed } from "@omnyo/connect-client";
 import {
   ADOPT_CONNECT_CREDENTIAL_METHOD,
   CONFIRM_REFUSED_CREDENTIAL_METHOD,
@@ -54,6 +54,15 @@ async function rethrowCoded<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+function assertClientCaller(
+  caller: { kind: string },
+  method: string,
+): void {
+  if (caller.kind !== "client") {
+    throw new Error(`omnyo-account/${method} can only be called by a client`);
+  }
+}
+
 export function registerAccountRpc(args: {
   api: Pick<PluginApi, "rpc">;
   account: AccountService;
@@ -102,17 +111,42 @@ export function registerAccountRpc(args: {
 
       return account.confirmRefusedCredential(input.credential);
     },
-    "login.start": (input) =>
-      rethrowCoded(() => logins.start(resolveBaseUrl(input.baseUrl, baseUrls))),
-    "login.poll": (input) => ({
-      login: logins.view(input.loginId),
-      status: account.status(),
-    }),
-    "login.cancel": (input) => ({ login: logins.cancel(input.loginId) }),
-    redeemCode: (input) =>
-      rethrowCoded(() =>
+    "login.start": (input, context) => {
+      assertClientCaller(context.experimental_caller, "login.start");
+
+      return rethrowCoded(() =>
+        logins.start(resolveBaseUrl(input.baseUrl, baseUrls)),
+      );
+    },
+    "login.poll": (input, context) => {
+      assertClientCaller(context.experimental_caller, "login.poll");
+
+      return {
+        login: logins.view(input.loginId),
+        status: account.status(),
+      };
+    },
+    "login.cancel": (input, context) => {
+      assertClientCaller(context.experimental_caller, "login.cancel");
+
+      return { login: logins.cancel(input.loginId) };
+    },
+    redeemCode: (input, context) => {
+      if (
+        context.experimental_caller.kind !== "client" &&
+        !isConnectPlugin(context.experimental_caller)
+      ) {
+        assertClientCaller(context.experimental_caller, "redeemCode");
+      }
+
+      return rethrowCoded(() =>
         logins.redeemCode(input.code, resolveBaseUrl(input.baseUrl, baseUrls)),
-      ),
-    signOut: () => logins.signOut(),
+      );
+    },
+    signOut: (_input, context) => {
+      assertClientCaller(context.experimental_caller, "signOut");
+
+      return logins.signOut();
+    },
   });
 }

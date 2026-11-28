@@ -14,6 +14,7 @@ import {
 } from "@omnyo/db";
 import {
   createHostJoinCodeResponseSchema,
+  publicApiRoutes,
   type CreateHostJoinCodeResponse,
 } from "@omnyo/server-contract";
 import {
@@ -861,6 +862,182 @@ describe("public host management", () => {
         { kind: "client" },
         null,
       );
+    });
+  }, 30_000);
+
+  it("blocks tunneled session, machine, and anonymous access to loopback-only internal routes", async () => {
+    await withTestHarness(async (harness) => {
+      for (const path of [
+        "/internal/hosts/enroll-key",
+        "/%69nternal/hosts/enroll-key",
+        "/internal/hosts/enroll",
+        "/internal/server-move/pending",
+      ]) {
+        const method = path.includes("server-move") ? "GET" : "POST";
+
+        const response = await harness.app.request(path, {
+          method,
+          headers: {
+            "x-omnyo-gate-auth": "session",
+            ...(method === "POST"
+              ? { "content-type": "application/json" }
+              : {}),
+          },
+          ...(method === "POST" ? { body: JSON.stringify({}) } : {}),
+        });
+
+        expect(response.status, `session ${method} ${path}`).toBe(403);
+      }
+
+      const machineEnrollKey = await harness.app.request(
+        "/internal/hosts/enroll-key",
+        {
+          method: "POST",
+          headers: {
+            "x-omnyo-gate-auth": "machine",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({}),
+        },
+      );
+
+      expect(machineEnrollKey.status).toBe(403);
+      expect(await readJson(machineEnrollKey)).toMatchObject({
+        code: "machine_host_management_forbidden",
+      });
+
+      const machineServerMove = await harness.app.request(
+        "/internal/server-move/pending",
+        {
+          headers: { "x-omnyo-gate-auth": "machine" },
+        },
+      );
+
+      expect(machineServerMove.status).toBe(403);
+      expect(await readJson(machineServerMove)).toMatchObject({
+        code: "loopback_only",
+      });
+
+      for (const [method, path] of [
+        ["POST", "/internal/hosts/enroll-key"],
+        ["GET", "/internal/server-move/pending"],
+      ] as const) {
+        const anonymous = await harness.app.request(path, {
+          method,
+          headers: {
+            "x-omnyo-gate-auth": "anonymous",
+            ...(method === "POST"
+              ? { "content-type": "application/json" }
+              : {}),
+          },
+          ...(method === "POST" ? { body: JSON.stringify({}) } : {}),
+        });
+
+        expect([403, 404], `anonymous ${method} ${path}`).toContain(
+          anonymous.status,
+        );
+      }
+    });
+  });
+
+  it("blocks machine-gated plugin, catalog, browser, settings, and privileged RPC mutations while preserving mobile/desktop RPCs", async () => {
+    await withTestHarness(async (harness) => {
+      const machineHeaders = {
+        "x-omnyo-gate-auth": "machine",
+        "content-type": "application/json",
+      };
+
+      const blockedRequests: Array<readonly [string, string, unknown?]> = [
+        ["POST", `${API}/plugins/install`, { source: "npm:example" }],
+        ["POST", `${API}/plugins/test/update`, {}],
+        ["POST", `${API}/plugins/relocate`, { from: "/a", to: "/b" }],
+        ["POST", `${API}/plugins/reload`],
+        ["PUT", `${API}/plugins/safe-mode`, { enabled: true }],
+        ["POST", `${API}/plugins/test/enable`],
+        ["POST", `${API}/plugins/test/disable`],
+        ["PUT", `${API}/plugins/test/settings`, { values: {} }],
+        ["DELETE", `${API}/plugins/test`],
+        ["POST", `${API}/plugins/cache/prune`, { dryRun: true }],
+        ["POST", `${API}/plugins/test/cli`, { argv: ["status"] }],
+        ["POST", `${API}/plugins/test/token`, {}],
+        ["POST", `${API}/plugin-catalog/install`, { entryId: "notes" }],
+        ["POST", `${API}/marketplaces`, { source: "https://example.test/m.json" }],
+        ["POST", `${API}/marketplaces/refresh`, {}],
+        ["DELETE", `${API}/marketplaces/official`],
+        ["PUT", `${API}${publicApiRoutes.system.generalSettings.path}`, {}],
+        ...Object.values(publicApiRoutes.desktopBrowsers).map(
+          (route) => [route.method, `${API}${route.path}`, {}] as const,
+        ),
+        ["POST", `${API}/plugins/connect/rpc/createDesktopSession`, null],
+        ["POST", `${API}/plugins/connect/rpc/createMachineCode`, null],
+        ["POST", `${API}/plugins/connect/rpc/revokeMachine`, { machineId: "m1" }],
+        ["POST", `${API}/plugins/connect/rpc/expose`, { port: 8000 }],
+        ["POST", `${API}/plugins/connect/rpc/unexpose`, { port: 8000 }],
+        ["POST", `${API}/plugins/connect/rpc/unexposeAll`, null],
+        ["POST", `${API}/plugins/connect/rpc/setRemoteAccess`, { enabled: true }],
+        ["POST", `${API}/plugins/account-pool/rpc/config.set`, {}],
+        ["POST", `${API}/plugins/account-pool/rpc/account.add`, {}],
+        ["POST", `${API}/plugins/omnyo-account/rpc/login.start`, {}],
+        ["POST", `${API}/plugins/omnyo-account/rpc/redeemCode`, {}],
+        ["POST", `${API}/plugins/omnyo-account/rpc/signOut`, null],
+        ["POST", `${API}/plugins/omnyo-account/rpc/omnyo-account.v1.fetch`, {}],
+        ["POST", `${API}/plugins/memory/rpc/updateMemory`, {}],
+        ["POST", `${API}/plugins/memory/rpc/deleteMemory`, {}],
+        ["POST", `${API}/plugins/monaco-editor/rpc/write`, {}],
+      ];
+
+      for (const [method, path, body] of blockedRequests) {
+        const response = await harness.app.request(path, {
+          method,
+          headers: machineHeaders,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+
+        expect(response.status, `${method} ${path}`).toBe(403);
+        expect(await readJson(response), `${method} ${path}`).toMatchObject({
+          code: "machine_host_management_forbidden",
+        });
+      }
+
+      const connectPlugin = await harness.pluginService.install(
+        "builtin:connect",
+        { kind: "root" },
+      );
+
+      expect(connectPlugin.status).toBe("running");
+
+      const connectStatus = await harness.app.request(
+        `${API}/plugins/connect/rpc/status`,
+        {
+          method: "POST",
+          headers: machineHeaders,
+          body: JSON.stringify(null),
+        },
+      );
+
+      expect(connectStatus.status).toBe(200);
+
+      for (const [pluginId, method] of [
+        ["push-notifications", "status"],
+        ["side-chat", "list"],
+        ["provider-usage", "status"],
+        ["tasks", "list"],
+        ["thread-list", "list"],
+        ["ask-user-question", "list"],
+        ["account-usage", "status"],
+        ["memory", "listMemories"],
+      ] as const) {
+        const response = await harness.app.request(
+          `${API}/plugins/${pluginId}/rpc/${method}`,
+          {
+            method: "POST",
+            headers: machineHeaders,
+            body: JSON.stringify({}),
+          },
+        );
+
+        expect([404, 503], `${pluginId}/${method}`).toContain(response.status);
+      }
     });
   }, 30_000);
 });

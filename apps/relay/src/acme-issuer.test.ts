@@ -27,7 +27,7 @@ import {
   recordingLogger,
   selfSignedCertificate,
   startFakeCloudflare,
-} from "./acme.fixture.js";
+} from "../test/acme.fixture.js";
 
 interface AutoOptions {
   csr: Buffer;

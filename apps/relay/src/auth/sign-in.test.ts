@@ -12,7 +12,7 @@ import {
   type GitHubOAuthStub,
   type GitHubStubProfile,
   parseSetCookie,
-} from "./github-oauth-stub.js";
+} from "../../test/github-oauth-stub.js";
 import { createRelayAuth } from "./index.js";
 import type { RelayAuthService } from "./auth-service.js";
 import {

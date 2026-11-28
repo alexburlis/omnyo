@@ -82,35 +82,35 @@ afterEach(() => {
 });
 
 describe("retirement journaling after a clock step", () => {
-  it("journals a retirement stamped earlier than every journaled one", () => {
+  it("journals a retirement stamped earlier than every journaled one", async () => {
     const record = createRetirementRecorder(database.db, journal);
 
     insertRetired("later-label", NOW + 60_000);
-    expect(record()).toBe(1);
+    expect(await record()).toBe(1);
 
     insertRetired("earlier-label", NOW - 60_000);
-    expect(record()).toBe(1);
-    expect(record()).toBe(0);
+    expect(await record()).toBe(1);
+    expect(await record()).toBe(0);
     expect(
       journal
         .entries()
         .flatMap((entry) => (entry.kind === "label-retire" ? entry.label : [])),
     ).toEqual(["later-label", "earlier-label"]);
-    expect(createRetirementRecorder(database.db, journal)()).toBe(0);
+    expect(await createRetirementRecorder(database.db, journal)()).toBe(0);
   });
 
-  it("journals a retirement whose stamp equals the previous one but belongs to another label", () => {
+  it("journals a retirement whose stamp equals the previous one but belongs to another label", async () => {
     const record = createRetirementRecorder(database.db, journal);
 
     insertRetired("first-label", NOW);
     insertRetired("second-label", NOW);
 
-    expect(record()).toBe(2);
+    expect(await record()).toBe(2);
   });
 });
 
 describe("retirement journaling cost", () => {
-  it("reads only rows added or retired recently after its first pass, and still journals a new row stamped long ago", () => {
+  it("reads only rows added or retired recently after its first pass, and still journals a new row stamped long ago", async () => {
     for (let index = 0; index < 50; index += 1) {
       insertRetired(`old-label-${index}`, OLD);
     }
@@ -136,11 +136,11 @@ describe("retirement journaling cost", () => {
 
     const record = createRetirementRecorder(counted, journal);
 
-    expect(record()).toBe(51);
+    expect(await record()).toBe(51);
     read = 0;
     insertRetired("stepped-back-label", OLD - 60_000);
 
-    expect(record()).toBe(1);
+    expect(await record()).toBe(1);
     expect(read).toBeLessThanOrEqual(2);
   });
 });
@@ -152,21 +152,24 @@ describe("journal compaction on a schedule", () => {
     vi.useRealTimers();
   });
 
-  it("parses the journal again only when it grew or an entry has aged out", () => {
-    vi.useFakeTimers();
+  it("parses the journal again only when it grew or an entry has aged out", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     let at = NOW;
     let compactions = 0;
+    let pending: Promise<unknown> = Promise.resolve();
 
     const counting: RevocationJournal = {
       ...journal,
       compact(keepFrom) {
         compactions += 1;
+        const result = journal.compact(keepFrom);
+        pending = result;
 
-        return journal.compact(keepFrom);
+        return result;
       },
     };
 
-    journal.append({ kind: "machine", id: "m1", userId: "u1", at: NOW });
+    await journal.append({ kind: "machine", id: "m1", userId: "u1", at: NOW });
 
     const stop = startJournalMaintenance({
       db: database.db,
@@ -175,18 +178,23 @@ describe("journal compaction on a schedule", () => {
       now: () => at,
     });
 
+    await pending;
     expect(compactions).toBe(1);
-    vi.advanceTimersByTime(3 * JOURNAL_COMPACT_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(3 * JOURNAL_COMPACT_INTERVAL_MS);
+    await pending;
     expect(compactions).toBe(1);
 
-    journal.append({ kind: "machine", id: "m2", userId: "u1", at: NOW });
-    vi.advanceTimersByTime(JOURNAL_COMPACT_INTERVAL_MS);
+    await journal.append({ kind: "machine", id: "m2", userId: "u1", at: NOW });
+    await vi.advanceTimersByTimeAsync(JOURNAL_COMPACT_INTERVAL_MS);
+    await pending;
     expect(compactions).toBe(2);
-    vi.advanceTimersByTime(JOURNAL_COMPACT_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(JOURNAL_COMPACT_INTERVAL_MS);
+    await pending;
     expect(compactions).toBe(2);
 
     at = NOW + JOURNAL_RETENTION_MS + 1;
-    vi.advanceTimersByTime(JOURNAL_COMPACT_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(JOURNAL_COMPACT_INTERVAL_MS);
+    await pending;
     expect(compactions).toBe(3);
     expect(journal.entries()).toEqual([]);
     stop();
@@ -194,28 +202,28 @@ describe("journal compaction on a schedule", () => {
 });
 
 describe("compaction of permanent entries", () => {
-  it("keeps retirements, blocks and unblocks past the retention window and drops the rest", () => {
-    journal.append({ kind: "machine", id: "m1", userId: "u1", at: OLD });
-    journal.append({
+  it("keeps retirements, blocks and unblocks past the retention window and drops the rest", async () => {
+    await journal.append({ kind: "machine", id: "m1", userId: "u1", at: OLD });
+    await journal.append({
       kind: "server",
       id: "s1",
       userId: "u1",
       credentialHash: null,
       at: OLD,
     });
-    journal.append({
+    await journal.append({
       kind: "user-delete",
       githubId: "9",
       userId: "u9",
       at: OLD,
     });
-    journal.append({
+    await journal.append({
       kind: "workflow-share",
       id: "a".repeat(32),
       userId: "u1",
       at: OLD,
     });
-    journal.append({
+    await journal.append({
       kind: "label-retire",
       label: "kept-label",
       labelKind: "server",
@@ -223,21 +231,21 @@ describe("compaction of permanent entries", () => {
       userId: "u1",
       at: OLD,
     });
-    journal.append({
+    await journal.append({
       kind: "user-block",
       githubId: "4242",
       userId: "u1",
       reason: "spam",
       at: OLD,
     });
-    journal.append({
+    await journal.append({
       kind: "user-unblock",
       githubId: "5151",
       userId: "u5",
       at: OLD,
     });
 
-    expect(journal.compact(NOW - JOURNAL_RETENTION_MS)).toMatchObject({
+    expect(await journal.compact(NOW - JOURNAL_RETENTION_MS)).toMatchObject({
       kept: 3,
       dropped: 4,
     });
@@ -246,10 +254,10 @@ describe("compaction of permanent entries", () => {
       "user-block",
       "user-unblock",
     ]);
-    expect(journal.compact(NOW - JOURNAL_RETENTION_MS).dropped).toBe(0);
+    expect((await journal.compact(NOW - JOURNAL_RETENTION_MS)).dropped).toBe(0);
   });
 
-  it("keeps only the newest retirement of a label and the newest entry of an account once they age out", () => {
+  it("keeps only the newest retirement of a label and the newest entry of an account once they age out", async () => {
     const retire = (at: number, userId: string) =>
       journal.append({
         kind: "label-retire",
@@ -260,23 +268,23 @@ describe("compaction of permanent entries", () => {
         at,
       });
 
-    retire(OLD, "u-old");
-    retire(OLD + 2_000, "u-new");
-    retire(OLD + 1_000, "u-mid");
-    journal.append({
+    await retire(OLD, "u-old");
+    await retire(OLD + 2_000, "u-new");
+    await retire(OLD + 1_000, "u-mid");
+    await journal.append({
       kind: "user-block",
       githubId: "4242",
       userId: "u1",
       reason: "first",
       at: OLD,
     });
-    journal.append({
+    await journal.append({
       kind: "user-unblock",
       githubId: "4242",
       userId: "u1",
       at: OLD + 1,
     });
-    journal.append({
+    await journal.append({
       kind: "user-block",
       githubId: "4242",
       userId: "u1",
@@ -284,7 +292,7 @@ describe("compaction of permanent entries", () => {
       at: OLD + 2,
     });
 
-    expect(journal.compact(NOW - JOURNAL_RETENTION_MS)).toMatchObject({
+    expect(await journal.compact(NOW - JOURNAL_RETENTION_MS)).toMatchObject({
       kept: 2,
       dropped: 4,
     });
@@ -295,25 +303,25 @@ describe("compaction of permanent entries", () => {
     expect(blocked).toMatchObject({ kind: "user-block", reason: "second" });
   });
 
-  it("keeps a recent superseded entry until it ages out", () => {
-    journal.append({
+  it("keeps a recent superseded entry until it ages out", async () => {
+    await journal.append({
       kind: "user-block",
       githubId: "4242",
       userId: "u1",
       reason: null,
       at: NOW - 1_000,
     });
-    journal.append({
+    await journal.append({
       kind: "user-unblock",
       githubId: "4242",
       userId: "u1",
       at: NOW,
     });
 
-    expect(journal.compact(NOW - JOURNAL_RETENTION_MS).dropped).toBe(0);
+    expect((await journal.compact(NOW - JOURNAL_RETENTION_MS)).dropped).toBe(0);
   });
 
-  it("restores the same suspension from a compacted journal as from the full one", () => {
+  it("restores the same suspension from a compacted journal as from the full one", async () => {
     const entries = [
       {
         kind: "user-block",
@@ -336,11 +344,13 @@ describe("compaction of permanent entries", () => {
     const compacted = createRevocationJournal(join(root, "compacted.jsonl"));
 
     for (const entry of entries) {
-      full.append(entry);
-      compacted.append(entry);
+      await full.append(entry);
+      await compacted.append(entry);
     }
 
-    expect(compacted.compact(NOW - JOURNAL_RETENTION_MS).dropped).toBe(1);
+    expect((await compacted.compact(NOW - JOURNAL_RETENTION_MS)).dropped).toBe(
+      1,
+    );
 
     const restoredFull = openDatabase("restored-full.sqlite");
     const restoredCompacted = openDatabase("restored-compacted.sqlite");
@@ -366,14 +376,14 @@ describe("compaction of permanent entries", () => {
     }
   });
 
-  it("restores the newest retirement of a label after compaction and replays it idempotently", () => {
+  it("restores the newest retirement of a label after compaction and replays it idempotently", async () => {
     seedLinkedOwner(database, "4242");
 
     for (const [at, userId] of [
       [OLD, "u-old"],
       [OLD + 1_000, "u1"],
     ] as const) {
-      journal.append({
+      await journal.append({
         kind: "label-retire",
         label: "restored-label",
         labelKind: "server",
@@ -383,7 +393,7 @@ describe("compaction of permanent entries", () => {
       });
     }
 
-    expect(journal.compact(NOW - JOURNAL_RETENTION_MS).dropped).toBe(1);
+    expect((await journal.compact(NOW - JOURNAL_RETENTION_MS)).dropped).toBe(1);
     expect(replayRevocationJournal(database.db, journal).applied).toBe(1);
     expect(replayRevocationJournal(database.db, journal).applied).toBe(0);
     expect(
