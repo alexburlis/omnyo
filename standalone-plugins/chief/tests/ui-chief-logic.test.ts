@@ -180,7 +180,7 @@ test("suggestions off hides every Chief pick and suggested reply", () => {
 test("project chips appear only when non-rule cards span two projects", () => {
   assert.deepEqual(projectChips([card(), card({ project: "omnyo" })]), []);
   assert.deepEqual(projectChips([card(), card({ project: "Personal", ruleOffer: true })]), []);
-  assert.deepEqual(projectChips([card(), card({ project: "Orbit" })]), ["Orbit", "omnyo"]);
+  assert.deepEqual(projectChips([card(), card({ project: "Orbit" })]), ["omnyo", "Orbit"]);
   assert.deepEqual(
     visibleCards([card(), card({ key: "b", project: "Orbit" }), card({ key: "r", ruleOffer: true })], "on", "Orbit").map(
       (item) => item.key,

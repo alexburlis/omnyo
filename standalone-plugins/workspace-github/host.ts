@@ -273,9 +273,18 @@ export default experimental_defineHostEntry({
             const parsed = remote.match(/github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
 
             if (parsed !== null) {
-              const repo = `${parsed[1]}/${parsed[2]}`;
+              const owner = parsed[1] ?? "";
+              const name = parsed[2] ?? "";
+              const repo = `${owner}/${name}`;
 
-              if (!repos.has(repo.toLowerCase())) repos.set(repo.toLowerCase(), { repo, path });
+              const valid =
+                /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]+$/.test(repo) &&
+                name !== "." &&
+                name !== ".." &&
+                !name.startsWith("-");
+
+              if (valid && !repos.has(repo.toLowerCase()))
+                repos.set(repo.toLowerCase(), { repo, path });
             }
 
             return;

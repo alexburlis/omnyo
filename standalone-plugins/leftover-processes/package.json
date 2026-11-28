@@ -21,40 +21,40 @@
     "format:check": "oxfmt --check .",
     "build": "omnyo plugin build",
     "verify": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
-    "package:runtime": "node scripts/package-runtime.mjs",
-    "install:runtime": "node scripts/install-runtime.mjs"
+    "package:runtime": "node ../package-runtime.mjs --plugin leftover-processes",
+    "install:runtime": "node ../install-runtime.mjs --plugin leftover-processes"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.3.0",
-    "zod": "4.6.5"
+    "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@omnyo/plugin-sdk": "file:./vendor/omnyo-plugin-sdk-0.6.46-3b89f84383f5.tgz",
-    "@oxlint/plugins": "1.88.0",
-    "@testing-library/react": "^16.3.2",
+    "@omnyo/plugin-sdk": "workspace:*",
+    "@oxlint/plugins": "1.79.0",
+    "@testing-library/react": "16.3.2",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "better-sqlite3": "^12.0.0",
+    "better-sqlite3": "12.10.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cron-parser": "^5.5.0",
-    "hono": "^4.11.9",
+    "hono": "4.13.18",
     "jsdom": "^27.0.0",
-    "oxfmt": "0.72.0",
-    "oxlint": "1.88.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
+    "oxfmt": "^0.64.0",
+    "oxlint": "^1.79.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
     "tailwind-merge": "^3.4.0",
-    "typescript": "7.0.2",
-    "vitest": "^4.0.0"
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "4.1.11",
+    "typescript-7": "npm:typescript@^7.0.2"
   },
   "engines": {
     "omnyo": ">=0.46.208",
     "omnyoPluginSdk": ">=0.6.45"
   },
-  "packageManager": "pnpm@11.28.5",
   "omnyo": {
     "name": "Task Manager",
     "description": "See chat CPU and memory, and manage processes left running.",
@@ -67,5 +67,8 @@
     "skills": [
       "skills"
     ]
+  },
+  "runtimePackage": {
+    "reloadAfterInstall": true
   }
 }

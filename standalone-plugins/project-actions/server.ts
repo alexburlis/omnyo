@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { type PluginApi } from "@omnyo/plugin-sdk";
+import { isAbsolute, relative, resolve } from "node:path";
+import {
+  type ExperimentalPluginRpcHandlerContext,
+  type PluginApi,
+} from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
   actionsSchema,
@@ -54,6 +58,46 @@ export function checkState(id: string, output: CheckOutput | null): Omit<State, 
     tone: "unknown",
     text: clipText(written ? `Status check ${reason}: ${written}` : `Status check ${reason}`),
   };
+}
+
+function isPathInsideRoot(rootPath: string, targetPath: string): boolean {
+  const canonicalRoot = resolve(rootPath);
+  const canonicalTarget = resolve(targetPath);
+  const rel = relative(canonicalRoot, canonicalTarget);
+
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function sameArgv(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+function assertAgentCheckPolicy(previousActions: readonly Action[], nextActions: readonly Action[]) {
+  const previousById = new Map(previousActions.map((action) => [action.id, action]));
+
+  for (const next of nextActions) {
+    if (next.kind !== "command" || !next.check) continue;
+    const previous = previousById.get(next.id);
+
+    if (
+      !previous ||
+      previous.kind !== "command" ||
+      !previous.check ||
+      previous.hostId !== next.hostId ||
+      resolve(previous.cwd) !== resolve(next.cwd) ||
+      !sameArgv(previous.check.argv, next.check.argv)
+    ) {
+      throw new Error(
+        "Agents cannot create or modify executable status checks; configure check commands in the Omnyo UI or CLI.",
+      );
+    }
+  }
+}
+
+function assertClientCaller(context: ExperimentalPluginRpcHandlerContext): void {
+  if (context.experimental_caller.kind !== "client") {
+    throw new Error("Only the Omnyo client may modify or execute project actions.");
+  }
 }
 
 export function replaceConfig(current: Config, revision: number, actions: Action[]): Config {
@@ -188,15 +232,52 @@ export default function plugin(api: PluginApi) {
     return configSchema.parse(JSON.parse(z.object({ config: z.string() }).parse(row).config));
   }
 
-  function replace(input: z.infer<typeof replaceSchema>) {
-    const next = db.transaction(() => {
-      const config = replaceConfig(read(input.projectId), input.revision, input.actions);
+  async function validateTargets(projectId: string, actions: readonly Action[]) {
+    const commandActions = actions.filter(
+      (action): action is CommandAction => action.kind === "command",
+    );
 
-      if (
-        read(input.projectId).actions.some((action) =>
-          busy(runs.get(key(input.projectId, action.id))),
-        )
-      )
+    if (commandActions.length === 0) return;
+    const environments = await api.sdk.environments.list({ projectId });
+
+    for (const action of commandActions) {
+      const allowed = environments.some(
+        (env) =>
+          env.hostId === action.hostId &&
+          env.path !== null &&
+          isPathInsideRoot(env.path, action.cwd),
+      );
+
+      if (!allowed) {
+        throw new Error(
+          `Action "${action.id}" must target a registered environment host and workspace folder for this project.`,
+        );
+      }
+    }
+  }
+
+  async function replace(
+    input: z.infer<typeof replaceSchema>,
+    options: { fromAgent?: boolean } = {},
+  ) {
+    const parsedActions = actionsSchema.parse(input.actions);
+
+    if (options.fromAgent) {
+      assertAgentCheckPolicy(read(input.projectId).actions, parsedActions);
+    }
+
+    await validateTargets(input.projectId, parsedActions);
+
+    const next = db.transaction(() => {
+      const current = read(input.projectId);
+
+      if (options.fromAgent) {
+        assertAgentCheckPolicy(current.actions, parsedActions);
+      }
+
+      const config = replaceConfig(current, input.revision, parsedActions);
+
+      if (current.actions.some((action) => busy(runs.get(key(input.projectId, action.id)))))
         throw new Error("Wait for the running action before editing.");
       db.prepare(
         "INSERT INTO project_actions VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET config = excluded.config",
@@ -351,14 +432,26 @@ export default function plugin(api: PluginApi) {
 
   api.rpc.register(rpcContract, {
     list: ({ projectId }) => list(projectId),
-    replace,
-    run: ({ projectId, id }) => run(projectId, id),
-    stop: ({ projectId, id }) => stop(projectId, id),
+    replace: (input, context) => {
+      assertClientCaller(context);
+
+      return replace(input);
+    },
+    run: ({ projectId, id }, context) => {
+      assertClientCaller(context);
+
+      return run(projectId, id);
+    },
+    stop: ({ projectId, id }, context) => {
+      assertClientCaller(context);
+
+      return stop(projectId, id);
+    },
   });
   api.agents.registerTool({
     name: "project_actions",
     description:
-      "List or replace persistent shortcuts for the caller's project. List first, preserve existing actions, then replace using its revision. Array order sets button order; omission removes an action. Never include credentials; a command that needs a secret must read it at run time. Command clicks run exact argv on the explicit machine; the header shows a running state, elapsed time and a confirmed force quit, so launch apps in the foreground rather than detached. Output stays private; a command shows live status by writing lines to the file named in $OMNYO_ACTION_STATUS, and a leading n/m (for example `2/4 Building`) draws a step bar. An optional `check: {argv, intervalMs}` runs a quick status command in the same folder every intervalMs (default 5000) while the header is visible: exit 0 shows a green dot (running and current), 1 a hollow dot (not running), 2 an amber dot (running, but the action would change something, such as loading a newer build), and the last line it writes to $OMNYO_ACTION_STATUS is the dot's text. list waits for any due check and returns each as `states` (tone, text, checkedAt). A saved action grants no extra deployment, sending or spending authority.",
+      "List or replace persistent shortcuts for the caller's project. List first, preserve existing actions, then replace using its revision. Array order sets button order; omission removes an action. Never include credentials; a command that needs a secret must read it at run time. Command targets must match a registered environment host and workspace folder for this project. Command clicks run exact argv on the explicit machine; the header shows a running state, elapsed time and a confirmed force quit, so launch apps in the foreground rather than detached. Output stays private; a command shows live status by writing lines to the file named in $OMNYO_ACTION_STATUS, and a leading n/m (for example `2/4 Building`) draws a step bar. Agents may preserve existing human-configured `check` blocks unchanged, but cannot create or modify executable status checks. list waits for any due check and returns each as `states` (tone, text, checkedAt). A saved action grants no extra deployment, sending or spending authority.",
     parameters: z.object({
       operation: z.enum(["list", "replace"]),
       revision: z.number().int().nonnegative().optional(),
@@ -370,7 +463,9 @@ export default function plugin(api: PluginApi) {
       return JSON.stringify(
         input.operation === "list"
           ? await listChecked(context.projectId)
-          : replace(replaceSchema.parse({ ...input, projectId: context.projectId })),
+          : await replace(replaceSchema.parse({ ...input, projectId: context.projectId }), {
+              fromAgent: true,
+            }),
       );
     },
   });
@@ -415,7 +510,7 @@ export default function plugin(api: PluginApi) {
 
         if (argv[0] === "list") output = await listChecked(projectId);
         else if (argv[0] === "replace")
-          output = replace(
+          output = await replace(
             replaceSchema.parse({ ...JSON.parse(flag("--value") ?? "null"), projectId }),
           );
         else if (argv[0] === "run") output = await run(projectId, z.string().min(1).parse(argv[1]));

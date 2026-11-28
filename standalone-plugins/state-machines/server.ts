@@ -108,19 +108,31 @@ export default async function plugin(api: PluginApi) {
     description:
       "Inspect durable state machines, or pause/resume/stop an instance when authorized by the current task. This cannot grant release authority or resolve human effect approvals.",
     parameters: controlInput,
-    execute(input) {
-      if (input.operation === "list")
+    execute(input, context) {
+      if (!context.projectId)
+        throw new Error("SCOPE_MISMATCH: omnyo_state_machines requires a project context");
+
+      if (input.operation === "list") {
+        if (input.projectId !== context.projectId)
+          throw new Error("SCOPE_MISMATCH: cannot list state machines for another project");
+
         return JSON.stringify(
-          service.listMachines({ projectId: input.projectId, limit: 25 }).map((item) => ({
+          service.listMachines({ projectId: context.projectId, limit: 25 }).map((item) => ({
             machineId: item.machineId,
             name: item.name,
             publishedVersionId: item.publishedVersionId,
           })),
         );
+      }
+
+      const inspected = service.inspectInstance({ instanceId: input.instanceId });
+
+      if (inspected.projectId !== context.projectId)
+        throw new Error("SCOPE_MISMATCH: this instance belongs to another project");
 
       const instance =
         input.operation === "inspect"
-          ? service.inspectInstance(input)
+          ? inspected
           : service.controlInstance({ ...input, operation: input.operation });
 
       return JSON.stringify({
@@ -162,57 +174,34 @@ export default async function plugin(api: PluginApi) {
     return { tools: ["omnyo_state_machines"], skills: ["state-machines"] };
   });
 
-  api.events.on("thread.idle", () => service.wake());
-  api.events.on("thread.failed", () => service.wake());
-  api.events.on("thread.archived", () => service.wake());
-  api.events.on("experimental_thread.events", () => service.wake(), {
-    experimental_eventTypes: [
-      "thread/started",
-      "thread/identity",
-      "turn/started",
-      "turn/completed",
-      "turn/input/accepted",
-      "thread/name/updated",
-      "thread/compacted",
-      "thread/context/cleared",
-      "thread/goal/updated",
-      "thread/goal/cleared",
-      "item/started",
-      "item/completed",
-      "item/mcpToolCall/progress",
-      "item/toolCall/progress",
-      "item/backgroundTask/progress",
-      "item/backgroundTask/completed",
-      "item/delegation/progress",
-      "item/delegation/completed",
-      "thread/tokenUsage/updated",
-      "thread/contextWindowUsage/updated",
-      "turn/plan/updated",
-      "turn/diff/updated",
-      "turn/mainRun/updated",
-      "provider/error",
-      "provider/rateLimits/updated",
-      "provider.env-resolved",
-      "thread/extensionState/updated",
-      "provider/warning",
-      "provider/modelFallback",
-      "provider/unhandled",
-      "client/thread/start",
-      "client/turn/requested",
-      "client/turn/rejected",
-      "client/turn/start",
-      "system/error",
-      "system/manager/user_message",
-      "system/thread/interrupted",
-      "system/operation",
-      "system/interaction/lifecycle",
-      "system/permissionGrant/lifecycle",
-      "system/userQuestion/lifecycle",
-      "system/thread-provisioning",
-      "system/git-activity",
-      "system/provider-turn-watchdog",
-    ],
+  api.events.on("thread.idle", ({ thread }) => {
+    service.wakeForThread(thread.id);
   });
+  api.events.on("thread.failed", ({ thread }) => {
+    service.wakeForThread(thread.id);
+  });
+  api.events.on("thread.archived", ({ thread }) => {
+    service.wakeForThread(thread.id);
+  });
+  api.events.on(
+    "experimental_thread.events",
+    ({ thread }) => {
+      service.wakeForThread(thread.id);
+    },
+    {
+      experimental_eventTypes: [
+        "turn/completed",
+        "item/backgroundTask/completed",
+        "item/delegation/completed",
+        "provider/error",
+        "system/error",
+        "system/thread/interrupted",
+        "system/interaction/lifecycle",
+        "system/permissionGrant/lifecycle",
+        "system/userQuestion/lifecycle",
+      ],
+    },
+  );
   api.background.service("state-machine-dispatcher", {
     start(signal) {
       return service.run(signal);

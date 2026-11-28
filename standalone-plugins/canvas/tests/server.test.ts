@@ -39,6 +39,7 @@ const mp4 = Buffer.concat([
 
 function fixture() {
   const reads: string[] = [];
+  const readCalls: Array<{ path: string; rootPath: string }> = [];
 
   const host = createFakePluginHost({
     pluginId: "canvas",
@@ -50,8 +51,9 @@ function fixture() {
         get: async () => ({ id: "env-1", hostId: "host-1", path: "/work" }),
       },
       files: {
-        read: async ({ path }) => {
+        read: async ({ path, rootPath }) => {
           reads.push(path);
+          readCalls.push({ path, rootPath: rootPath ?? "" });
 
           const bytes = path.endsWith(".mp4")
             ? mp4
@@ -144,7 +146,7 @@ function fixture() {
     return provider(makePluginAgentConfigurationContext({ thread: { id: threadId } }));
   }
 
-  return { host, dispatch, tool, board, mode, configure, reads };
+  return { host, dispatch, tool, board, mode, configure, reads, readCalls };
 }
 
 afterEach(async () => {
@@ -501,6 +503,18 @@ describe("board", () => {
       String(await test.tool(toolNames.image, { path: "shots/flame.png", title: "Flame" })),
     );
 
+    expect(test.reads).toEqual(["/work/shots/flame.png"]);
+    expect(test.readCalls).toEqual([{ path: "/work/shots/flame.png", rootPath: "/work" }]);
+
+    await expect(test.tool(toolNames.image, { path: "/etc/secret.png" })).rejects.toThrow(
+      /must stay inside this chat's workspace/u,
+    );
+    await expect(test.tool(toolNames.image, { path: "/work-sibling/flame.png" })).rejects.toThrow(
+      /must stay inside this chat's workspace/u,
+    );
+    await expect(test.tool(toolNames.image, { path: "../outside.png" })).rejects.toThrow(
+      /must stay inside this chat's workspace/u,
+    );
     expect(test.reads).toEqual(["/work/shots/flame.png"]);
 
     const node = (await test.board())?.nodes.find((entry) => entry.id === result.id);

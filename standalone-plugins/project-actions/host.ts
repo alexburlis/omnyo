@@ -81,6 +81,45 @@ function terminate(child: ChildProcess) {
   setTimeout(() => signalTree(child, "SIGKILL"), STOP_GRACE_MS).unref();
 }
 
+const SAFE_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "TERM",
+  "TMPDIR",
+] as const;
+
+const WINDOWS_SAFE_ENV_KEYS = [
+  "SystemRoot",
+  "COMSPEC",
+  "USERPROFILE",
+  "PATHEXT",
+  "TEMP",
+  "TMP",
+] as const;
+
+/** Builds a minimal allowlisted environment for spawned actions so host secrets never leak. */
+export function buildSafeChildEnv(
+  statusPath: string,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { OMNYO_ACTION_STATUS: statusPath };
+
+  const keys =
+    process.platform === "win32"
+      ? [...SAFE_ENV_KEYS, ...WINDOWS_SAFE_ENV_KEYS]
+      : [...SAFE_ENV_KEYS];
+
+  for (const key of keys) {
+    const value = baseEnv[key];
+
+    if (value !== undefined) env[key] = value;
+  }
+
+  return env;
+}
+
 /** Starts argv in its own process group, with an empty file at OMNYO_ACTION_STATUS. */
 function start(argv: string[], cwd: string, tempDir: string) {
   const [file, ...args] = argv;
@@ -92,7 +131,7 @@ function start(argv: string[], cwd: string, tempDir: string) {
   // Only exit metadata and lines the command writes to OMNYO_ACTION_STATUS cross RPC.
   const child = spawn(file, args, {
     cwd,
-    env: { ...process.env, OMNYO_ACTION_STATUS: statusPath },
+    env: buildSafeChildEnv(statusPath),
     stdio: "ignore",
     detached: process.platform !== "win32",
     windowsHide: true,

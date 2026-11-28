@@ -468,6 +468,7 @@ it("measures a live module again after its card remounts unloaded, even if it lo
     class implements IntersectionObserver {
       readonly root = null;
       readonly rootMargin = "";
+      readonly scrollMargin = "";
       readonly thresholds = [];
 
       constructor(private readonly callback: IntersectionObserverCallback) {}
@@ -520,6 +521,7 @@ function stubOffscreenIntersections() {
     class implements IntersectionObserver {
       readonly root = null;
       readonly rootMargin = "";
+      readonly scrollMargin = "";
       readonly thresholds = [];
 
       constructor(private readonly callback: IntersectionObserverCallback) {}

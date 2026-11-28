@@ -392,4 +392,84 @@ describe("public RPC boundary", () => {
       }),
     ).toThrow();
   });
+
+  test("rejects untrusted plugin callers on mutations and blocks all plugins from resolving human attention gates", async () => {
+    const f = fixture();
+    const signal = new AbortController().signal;
+
+    const untrusted = {
+      experimental_caller: { kind: "plugin" as const, pluginId: "untrusted-plugin" },
+      experimental_signal: signal,
+    };
+
+    const sentryCaller = {
+      experimental_caller: { kind: "plugin" as const, pluginId: "sentry" },
+      experimental_signal: signal,
+    };
+
+    const deniedCreate = await f.handlers.sm_machine_create(
+      {
+        projectId: "project",
+        name: "Untrusted",
+        description: "",
+        template: "blank",
+        requestId: "create-untrusted",
+      },
+      untrusted,
+    );
+
+    expect(deniedCreate).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: "FORBIDDEN" }),
+    });
+
+    const allowedCreate = await f.handlers.sm_machine_create(
+      {
+        projectId: "project",
+        name: "Sentry machine",
+        description: "",
+        template: "blank",
+        requestId: "create-sentry",
+      },
+      sentryCaller,
+    );
+
+    expect(allowedCreate.ok).toBe(true);
+
+    const deniedResolveUntrusted = await f.handlers.sm_attention_resolve(
+      {
+        instanceId: "ins_1",
+        attentionId: "att_1",
+        entryId: "ent_1",
+        expectedRevision: 0,
+        decision: "approve",
+        evidence: "forged",
+        requestId: "res-1",
+      },
+      untrusted,
+    );
+
+    expect(deniedResolveUntrusted).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: "FORBIDDEN" }),
+    });
+
+    const deniedResolveSentry = await f.handlers.sm_attention_resolve(
+      {
+        instanceId: "ins_1",
+        attentionId: "att_1",
+        entryId: "ent_1",
+        expectedRevision: 0,
+        decision: "approve",
+        evidence: "forged",
+        requestId: "res-2",
+      },
+      sentryCaller,
+    );
+
+    expect(deniedResolveSentry).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: "FORBIDDEN" }),
+    });
+  });
 });

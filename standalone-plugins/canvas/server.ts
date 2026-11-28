@@ -7,7 +7,7 @@ import {
   historyPreview,
 } from "./lib/agent-presentation.ts";
 import { byteRange } from "./lib/byte-range.ts";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
   cliCommand,
   defineCli,
@@ -139,14 +139,19 @@ async function readMedia(
 
   const environment = await api.sdk.environments.get({ environmentId: thread.environmentId });
 
-  if (!isAbsolute(path) && environment.path === null)
-    throw new CanvasError("Use an absolute path; this chat's workspace has no path");
+  if (environment.path === null)
+    throw new CanvasError("This chat's workspace has no path to read media from");
 
-  const absolute = isAbsolute(path) ? path : join(environment.path ?? "", path);
+  const workspaceRoot = resolve(environment.path);
+  const absolute = isAbsolute(path) ? resolve(path) : resolve(workspaceRoot, path);
+  const rel = relative(workspaceRoot, absolute);
+
+  if (rel.startsWith("..") || isAbsolute(rel))
+    throw new CanvasError("Media path must stay inside this chat's workspace");
 
   const file = await api.sdk.files.read({
     hostId: environment.hostId,
-    rootPath: dirname(absolute),
+    rootPath: workspaceRoot,
     path: absolute,
     signal,
   });

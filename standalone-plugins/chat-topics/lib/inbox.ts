@@ -22,7 +22,9 @@ export type InboxWaitingKind = "check" | "scheduled" | "retry" | "chat" | "event
  * the host, so an older host's row has no `kind` and `waitingKind` reads it
  * from the fields every host sends.
  */
-export type InboxWaitingRow = NonNullable<InboxEntry["waiting"]> & { kind?: InboxWaitingKind };
+export type InboxWaitingRow = Omit<NonNullable<InboxEntry["waiting"]>, "kind"> & {
+  kind?: InboxWaitingKind;
+};
 
 export type InboxCounts = InboxSnapshot["counts"];
 

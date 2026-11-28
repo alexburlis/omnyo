@@ -8,7 +8,9 @@
     "types": ["node"],
     "noEmit": true,
     "skipLibCheck": true,
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "noUncheckedSideEffectImports": false,
+    "rootDirs": [".", "./types"]
   },
-  "include": ["*.ts", "tests/**/*.ts", "*.tsx", "tests/**/*.tsx"]
+  "include": ["*.ts", "tests/**/*.ts", "*.tsx", "tests/**/*.tsx", "types/**/*.d.ts"]
 }

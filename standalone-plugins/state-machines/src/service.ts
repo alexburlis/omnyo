@@ -1801,6 +1801,25 @@ export class StateMachineService {
       limit: Math.min(limits.logPageBytes, Math.max(1, input.limit ?? limits.logPageBytes)),
     });
   }
+  tracksThread(threadId: string): boolean {
+    const trackedInvocation = this.query(
+      "SELECT 1 FROM sm_invocations WHERE owned=1 AND json_extract(document,'$.threadId')=? LIMIT 1",
+    ).get(threadId);
+
+    if (trackedInvocation) return true;
+
+    const trackedHome = this.query(
+      "SELECT 1 FROM sm_instances WHERE lifecycle IN ('running','paused','stopping') AND json_extract(document,'$.homeThreadId')=? LIMIT 1",
+    ).get(threadId);
+
+    return Boolean(trackedHome);
+  }
+  wakeForThread(threadId: string): boolean {
+    if (!this.tracksThread(threadId)) return false;
+    this.wake();
+
+    return true;
+  }
   wake(): void {
     this.wakeResolver?.();
     this.wakeResolver = null;
