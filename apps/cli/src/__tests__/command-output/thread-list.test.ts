@@ -65,6 +65,7 @@ describe("omnyo thread list command output", () => {
       query: {
         projectId: "proj-1",
         parentThreadId: "thread-manager-1",
+        includePluginHome: "true",
       },
     });
   });
@@ -79,7 +80,7 @@ describe("omnyo thread list command output", () => {
     );
 
     expect(list).toHaveBeenCalledWith({
-      query: { threadIds: "thr_a,thr_b" },
+      query: { threadIds: "thr_a,thr_b", includePluginHome: "true" },
     });
   });
 
@@ -96,7 +97,9 @@ describe("omnyo thread list command output", () => {
       register,
     );
 
-    expect(list).toHaveBeenCalledWith({ query: { hostId: "host_removed123" } });
+    expect(list).toHaveBeenCalledWith({
+      query: { hostId: "host_removed123", includePluginHome: "true" },
+    });
     expect(hosts).not.toHaveBeenCalled();
   });
 
@@ -107,7 +110,7 @@ describe("omnyo thread list command output", () => {
     await runCommand(["thread", "list", "--include-hidden"], register);
 
     expect(list).toHaveBeenCalledWith({
-      query: { includeHidden: "true" },
+      query: { includeHidden: "true", includePluginHome: "true" },
     });
   });
 
@@ -118,7 +121,7 @@ describe("omnyo thread list command output", () => {
     await runCommand(["thread", "list", "--shelved", "--json"], register);
 
     expect(list).toHaveBeenCalledWith({
-      query: { shelved: "true" },
+      query: { shelved: "true", includePluginHome: "true" },
     });
   });
 
@@ -202,7 +205,7 @@ describe("omnyo thread list command output", () => {
       await runCommand(["thread", "list"], register);
 
       expect(list).toHaveBeenCalledWith({
-        query: {},
+        query: { includePluginHome: "true" },
       });
       expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
         "",
@@ -233,7 +236,7 @@ describe("omnyo thread list command output", () => {
     await runCommand(["thread", "list"], register);
 
     expect(list).toHaveBeenCalledWith({
-      query: {},
+      query: { includePluginHome: "true" },
     });
     expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
       "",
@@ -319,7 +322,7 @@ describe("omnyo thread list command output", () => {
     await runCommand(["thread", "list"], register);
 
     expect(list).toHaveBeenCalledWith({
-      query: {},
+      query: { includePluginHome: "true" },
     });
   });
 });

@@ -223,7 +223,9 @@ describe.skipIf(process.platform === "win32")("omnyo entrypoint errors", () => {
 
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("error: unknown command 'show'");
-    expect(result.stderr).toContain("Commands: list, enable, disable, models");
+    expect(result.stderr).toContain(
+      "Commands: claude-profile, list, enable, disable, models",
+    );
   }, 30_000);
 
   it("runs omnyo machine for omnyo host when no plugin owns that name", async () => {

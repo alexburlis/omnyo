@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +8,7 @@ import {
   getHelpOutput,
   runCommand,
   setupCommandOutputTestEnvironment,
+  stubServerApi,
   type CommandRegistrar,
 } from "../helpers/command-output-harness.js";
 import { registerPluginCommands } from "../../commands/plugin.js";
@@ -51,6 +53,44 @@ function jsonResponse(value: object, status = 200): Response {
   });
 }
 
+async function createBundledPluginCheckout(
+  prefix: string,
+  candidateVersion: string,
+  serverSource: string,
+): Promise<{ root: string; directory: string }> {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  const origin = join(root, "origin.git");
+  const repo = join(root, "repo");
+  const directory = join(repo, "plugins", "fixture");
+
+  await mkdir(join(directory, "dist"), { recursive: true });
+  await writeFile(join(directory, "dist/server.js"), serverSource);
+  await writeFile(
+    join(directory, "package.json"),
+    JSON.stringify({
+      name: "omnyo-plugin-omnyo--fixture",
+      version: candidateVersion,
+      omnyo: {
+        name: "Fixture",
+        description: "Fixture",
+        branding: { icon: "Zap" },
+        server: "./dist/server.js",
+      },
+    }),
+  );
+
+  execFileSync("git", ["init", "-q", "--bare", origin]);
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  execFileSync("git", ["-C", repo, "config", "user.email", "test@omnyo.test"]);
+  execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+  execFileSync("git", ["-C", repo, "add", "."]);
+  execFileSync("git", ["-C", repo, "commit", "-q", "-m", "fixture"]);
+  execFileSync("git", ["-C", repo, "remote", "add", "origin", origin]);
+  execFileSync("git", ["-C", repo, "push", "-q", "origin", "main"]);
+
+  return { root, directory };
+}
+
 describe("omnyo plugin update commands", () => {
   setupCommandOutputTestEnvironment();
 
@@ -58,29 +98,18 @@ describe("omnyo plugin update commands", () => {
     registerPluginCommands(program, () => "http://server");
 
   it("uploads a local bundled runtime using the installed version and active artifact guards", async () => {
-    const directory = await mkdtemp(
-      join(tmpdir(), "omnyo-cli-builtin-update-"),
+    const { root, directory } = await createBundledPluginCheckout(
+      "omnyo-cli-builtin-update-",
+      "2.0.0",
+      "export default () => {};\n",
     );
 
     try {
-      await mkdir(join(directory, "dist"));
-      await writeFile(
-        join(directory, "dist/server.js"),
-        "export default () => {};\n",
-      );
-      await writeFile(
-        join(directory, "package.json"),
-        JSON.stringify({
-          name: "omnyo-plugin-omnyo--fixture",
-          version: "2.0.0",
-          omnyo: {
-            name: "Fixture",
-            description: "Fixture",
-            branding: { icon: "Zap" },
-            server: "./dist/server.js",
-          },
+      stubServerApi({
+        "v1.system.web-update.$get": async () => ({
+          packagedSourceCommit: null,
         }),
-      );
+      });
       vi.mocked(fetch)
         .mockResolvedValueOnce(
           jsonResponse({
@@ -125,12 +154,12 @@ describe("omnyo plugin update commands", () => {
       });
       expect(
         body.bundledCandidate.files.map((file: { path: string }) => file.path),
-      ).toEqual(["package.json", "dist/server.js"]);
+      ).toEqual(["package.json", "dist/server.js", "dist/omnyo-source.json"]);
       expect(collectLogPayloads(vi.mocked(console.log)).join("\n")).toContain(
         "omnyo--fixture: updated.",
       );
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
     }
   });
 
@@ -140,29 +169,18 @@ describe("omnyo plugin update commands", () => {
   ])(
     "refuses a lower-version bundled runtime with flags %j",
     async (flags, reason) => {
-      const directory = await mkdtemp(
-        join(tmpdir(), "omnyo-cli-builtin-lower-"),
+      const { root, directory } = await createBundledPluginCheckout(
+        "omnyo-cli-builtin-lower-",
+        "0.9.0",
+        "export default 0;\n",
       );
 
       try {
-        await mkdir(join(directory, "dist"));
-        await writeFile(
-          join(directory, "dist/server.js"),
-          "export default 0;\n",
-        );
-        await writeFile(
-          join(directory, "package.json"),
-          JSON.stringify({
-            name: "omnyo-plugin-omnyo--fixture",
-            version: "0.9.0",
-            bb: {
-              name: "Fixture",
-              description: "Fixture",
-              branding: { icon: "Zap" },
-              server: "./dist/server.js",
-            },
+        stubServerApi({
+          "v1.system.web-update.$get": async () => ({
+            packagedSourceCommit: null,
           }),
-        );
+        });
         vi.mocked(fetch)
           .mockResolvedValueOnce(
             jsonResponse({
@@ -195,32 +213,24 @@ describe("omnyo plugin update commands", () => {
           collectLogPayloads(vi.mocked(console.error)).join("\n"),
         ).toContain(reason);
       } finally {
-        await rm(directory, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
       }
     },
   );
 
   it("uploads a refused runtime when the exact active artifact is named", async () => {
-    const directory = await mkdtemp(
-      join(tmpdir(), "omnyo-cli-builtin-replace-"),
+    const { root, directory } = await createBundledPluginCheckout(
+      "omnyo-cli-builtin-replace-",
+      "0.9.0",
+      "export default 0;\n",
     );
 
     try {
-      await mkdir(join(directory, "dist"));
-      await writeFile(join(directory, "dist/server.js"), "export default 0;\n");
-      await writeFile(
-        join(directory, "package.json"),
-        JSON.stringify({
-          name: "omnyo-plugin-omnyo--fixture",
-          version: "0.9.0",
-          bb: {
-            name: "Fixture",
-            description: "Fixture",
-            branding: { icon: "Zap" },
-            server: "./dist/server.js",
-          },
+      stubServerApi({
+        "v1.system.web-update.$get": async () => ({
+          packagedSourceCommit: null,
         }),
-      );
+      });
       vi.mocked(fetch)
         .mockResolvedValueOnce(
           jsonResponse({
@@ -257,7 +267,7 @@ describe("omnyo plugin update commands", () => {
       );
       expect(vi.mocked(fetch).mock.calls).toHaveLength(3);
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
     }
   });
 
