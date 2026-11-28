@@ -2,8 +2,6 @@ import { experimental_threadIndicatorCases } from "@omnyo/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
 import {
-  getCollapsedChildActivity,
-  isUnreadThread,
   resolveThreadListIndicator,
   threadListIndicatorStateForThread,
 } from "../src/thread/thread-activity.js";
@@ -44,19 +42,6 @@ describe("thread work adapters", () => {
       );
     }
   });
-  it("retains concurrent summaries when collapsed and decorates drafts independently", () => {
-    const activity = getCollapsedChildActivity(
-      [
-        makeThreadListEntry({ id: "working", work: working }),
-        makeThreadListEntry({ id: "question", work: needsYou }),
-      ],
-      new Set(["working"]),
-    );
-
-    expect(activity.work).toBe(needsYou);
-    expect(activity.summaries).toEqual([working, needsYou]);
-    expect(activity.hasUnsubmittedDraft).toBe(true);
-  });
   it("does not infer work from raw activity when a legacy summary is unavailable", () => {
     const thread = makeThreadListEntry({
       work: null,
@@ -76,17 +61,5 @@ describe("thread work adapters", () => {
         threadListIndicatorStateForThread(thread, false),
       ),
     ).toBe("open");
-  });
-  it("keeps unread decoration independent of work and child ownership", () => {
-    const thread = makeThreadListEntry({
-      lastReadAt: 10,
-      latestAttentionAt: 20,
-      work: needsYou,
-    });
-
-    expect(isUnreadThread(thread)).toBe(true);
-    expect(isUnreadThread({ ...thread, lastReadAt: 20 })).toBe(false);
-    expect(isUnreadThread({ ...thread, parentThreadId: "parent" })).toBe(true);
-    expect(isUnreadThread({ ...thread, status: "active" })).toBe(true);
   });
 });

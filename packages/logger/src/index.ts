@@ -32,21 +32,41 @@ function stdoutIsPlainFile(): boolean {
   }
 }
 
+function isEnoentError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
+}
+
 function pruneRotatedLogFiles(logDir: string, component: string): void {
   const prefix = `${component}.`;
+  const rotatedFiles: Array<{ mtimeMs: number; path: string }> = [];
 
-  const rotatedFiles = readdirSync(logDir)
-    .filter(
-      (entry) =>
-        entry.startsWith(prefix) &&
-        /^\d+\.log$/u.test(entry.slice(prefix.length)),
-    )
-    .map((entry) => {
-      const path = join(logDir, entry);
+  for (const entry of readdirSync(logDir)) {
+    if (
+      !entry.startsWith(prefix) ||
+      !/^\d+\.log$/u.test(entry.slice(prefix.length))
+    ) {
+      continue;
+    }
 
-      return { mtimeMs: statSync(path).mtimeMs, path };
-    })
-    .sort((left, right) => right.mtimeMs - left.mtimeMs);
+    const path = join(logDir, entry);
+
+    try {
+      rotatedFiles.push({ mtimeMs: statSync(path).mtimeMs, path });
+    } catch (error) {
+      if (isEnoentError(error)) {
+        continue;
+      }
+
+      throw error;
+    }
+  }
+
+  rotatedFiles.sort((left, right) => right.mtimeMs - left.mtimeMs);
 
   for (const { path } of rotatedFiles.slice(ROTATED_LOG_FILE_COUNT)) {
     rmSync(path, { force: true });

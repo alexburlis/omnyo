@@ -32,7 +32,6 @@ import {
   getSettingsRoutePath,
   getThreadRoutePath,
   isPluginsRoutePath,
-  isSkillsRoutePath,
 } from "@/lib/route-paths";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { SidebarThreadEntriesProvider } from "@/lib/sidebar-thread-entries";
@@ -242,7 +241,7 @@ function shellModeForPath(pathname: string): AppLayoutSidebarMode {
 
   if (isPluginsRoutePath(pathname)) return "plugins";
 
-  return isSkillsRoutePath(pathname) ? "skills" : "app";
+  return "app";
 }
 
 function useScopeLabel(): string {

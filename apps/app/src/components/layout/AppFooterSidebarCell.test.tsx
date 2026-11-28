@@ -36,10 +36,6 @@ vi.mock("@/hooks/useServerConnectionState", () => {
   };
 });
 
-vi.mock("@/components/sidebar/ResourcesRailWidget", () => ({
-  ResourcesRailWidget: () => null,
-}));
-
 function TagCard({
   experimental_placement,
 }: ExperimentalSidebarFooterCardProps) {

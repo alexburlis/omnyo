@@ -92,10 +92,8 @@ vi.mock("@/components/settings/SettingsSidebar", () => ({
 }));
 
 vi.mock("@/components/tools/ResourceSidebar", () => ({
-  ResourceSidebar: ({ workspace }: { workspace: "plugins" | "skills" }) => (
-    <div data-testid={`${workspace}-sidebar-body`}>
-      {workspace === "plugins" ? "Plugins sidebar" : "Skills sidebar"}
-    </div>
+  ResourceSidebar: ({ workspace }: { workspace: "plugins" }) => (
+    <div data-testid={`${workspace}-sidebar-body`}>Plugins sidebar</div>
   ),
 }));
 
@@ -147,9 +145,6 @@ function SidebarModeHarness() {
       </button>
       <button type="button" onClick={() => navigate("plugins")}>
         Navigate to plugins
-      </button>
-      <button type="button" onClick={() => navigate("skills")}>
-        Navigate to skills
       </button>
       <button type="button" onClick={() => navigate("app")}>
         Navigate back to app
@@ -328,15 +323,11 @@ describe("AppLayoutSidebar", () => {
     expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
     expect(screen.getByTestId("plugins-sidebar-body")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Navigate to skills" }));
-    expect(screen.queryByTestId("plugins-sidebar-body")).toBeNull();
-    expect(screen.getByTestId("skills-sidebar-body")).toBeTruthy();
-
     fireEvent.click(
       screen.getByRole("button", { name: "Navigate back to app" }),
     );
     expect(getRail()).toBe(rail);
-    expect(screen.queryByTestId("skills-sidebar-body")).toBeNull();
+    expect(screen.queryByTestId("plugins-sidebar-body")).toBeNull();
     expect(getAppSidebarBody().hidden).toBe(false);
     expect(mountCounts.appSidebar).toBe(1);
     expect(document.querySelectorAll('[data-sidebar="panel"]')).toHaveLength(1);

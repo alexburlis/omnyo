@@ -42,7 +42,6 @@ import {
   resolveThreadTimelinePlaceholder,
 } from "./query-placeholders";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { HttpError } from "@/lib/api";
 import { OmnyoHttpError } from "@/lib/sdk";
 import {
   isTransientReadError,
@@ -74,71 +73,50 @@ describe("requireEnabledQueryArg", () => {
 });
 
 describe("isTransientReadError", () => {
-  const httpErrors = [
-    {
-      name: "HttpError",
-      create: (status: number, body: unknown) =>
-        new HttpError({ status, body, message: "History changed" }),
-    },
-    {
-      name: "OmnyoHttpError",
-      create: (status: number, body: unknown) =>
-        new OmnyoHttpError({
-          status,
-          body,
-          message: "History changed",
-          code: "history_read_invalidated",
-        }),
-    },
-  ];
+  const createHttpError = (status: number, body: unknown) =>
+    new OmnyoHttpError({
+      status,
+      body,
+      message: "History changed",
+      code: "history_read_invalidated",
+    });
 
-  it.each(httpErrors)(
-    "respects explicit retryability for $name within the existing bound",
-    ({ create }) => {
-      const error = create(503, {
-        code: "history_read_invalidated",
-        retryable: true,
-      });
+  it("respects explicit retryability for OmnyoHttpError within the existing bound", () => {
+    const error = createHttpError(503, {
+      code: "history_read_invalidated",
+      retryable: true,
+    });
 
-      expect(isTransientReadError(error)).toBe(false);
-      expect(shouldRetryTransientReadQuery(0, error)).toBe(true);
-      expect(shouldRetryTransientReadQuery(1, error)).toBe(true);
-      expect(shouldRetryTransientReadQuery(2, error)).toBe(false);
-      expect(TRANSIENT_READ_RETRY_DELAY_MS).toBe(250);
-    },
-  );
+    expect(isTransientReadError(error)).toBe(false);
+    expect(shouldRetryTransientReadQuery(0, error)).toBe(true);
+    expect(shouldRetryTransientReadQuery(1, error)).toBe(true);
+    expect(shouldRetryTransientReadQuery(2, error)).toBe(false);
+    expect(TRANSIENT_READ_RETRY_DELAY_MS).toBe(250);
+  });
 
-  it.each(httpErrors)(
-    "does not infer retryability from status or malformed $name bodies",
-    ({ create }) => {
-      for (const status of [400, 401, 403, 404, 429, 503]) {
-        for (const body of [
-          undefined,
-          null,
-          [],
-          "retryable",
-          { retryable: "true" },
-          { retryable: 1 },
-          { retryable: false },
-          {},
-        ]) {
-          expect(shouldRetryTransientReadQuery(0, create(status, body))).toBe(
-            false,
-          );
-        }
+  it("does not infer retryability from status or malformed OmnyoHttpError bodies", () => {
+    for (const status of [400, 401, 403, 404, 429, 503]) {
+      for (const body of [
+        undefined,
+        null,
+        [],
+        "retryable",
+        { retryable: "true" },
+        { retryable: 1 },
+        { retryable: false },
+        {},
+      ]) {
+        expect(
+          shouldRetryTransientReadQuery(0, createHttpError(status, body)),
+        ).toBe(false);
       }
-    },
-  );
+    }
+  });
 
   it("matches browser transport failures but not HTTP responses", () => {
     expect(isTransientReadError(new TypeError("Failed to fetch"))).toBe(true);
     expect(isTransientReadError(new TypeError("Load failed"))).toBe(true);
     expect(isTransientReadError({ name: "AbortError" })).toBe(true);
-    expect(
-      isTransientReadError(
-        new HttpError({ status: 404, message: "Not found" }),
-      ),
-    ).toBe(false);
     expect(
       isTransientReadError(
         new OmnyoHttpError({

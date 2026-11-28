@@ -38,6 +38,78 @@ function useChart() {
   return context;
 }
 
+const SAFE_CSS_IDENTIFIER_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+const SAFE_CSS_COLOR_CHARS_PATTERN = /^[a-zA-Z0-9_#%.,/+\-\s()]+$/;
+
+const SAFE_CSS_COLOR_MAX_LENGTH = 256;
+
+const ALLOWED_CSS_COLOR_FUNCTIONS = new Set([
+  "rgb",
+  "rgba",
+  "hsl",
+  "hsla",
+  "hwb",
+  "lab",
+  "lch",
+  "oklab",
+  "oklch",
+  "color",
+  "color-mix",
+  "light-dark",
+  "var",
+]);
+
+function isSafeCssIdentifier(value: string): boolean {
+  return SAFE_CSS_IDENTIFIER_PATTERN.test(value);
+}
+
+function isSafeCssColorValue(value: string): boolean {
+  const trimmed = value.trim();
+
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > SAFE_CSS_COLOR_MAX_LENGTH ||
+    !SAFE_CSS_COLOR_CHARS_PATTERN.test(trimmed)
+  ) {
+    return false;
+  }
+
+  let parenDepth = 0;
+
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const ch = trimmed[index];
+
+    if (ch === "(") {
+      parenDepth += 1;
+    } else if (ch === ")") {
+      parenDepth -= 1;
+
+      if (parenDepth < 0) {
+        return false;
+      }
+    }
+  }
+
+  if (parenDepth !== 0) {
+    return false;
+  }
+
+  for (const match of trimmed.matchAll(/([a-zA-Z0-9_-]*)\s*\(/g)) {
+    const fnName = match[1]?.toLowerCase() ?? "";
+
+    if (!ALLOWED_CSS_COLOR_FUNCTIONS.has(fnName)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function sanitizeChartIdSegment(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
 const ChartContainer = React.forwardRef<
   HTMLDivElement,
   React.ComponentProps<"div"> & {
@@ -48,7 +120,9 @@ const ChartContainer = React.forwardRef<
   }
 >(({ id, className, children, config, ...props }, ref) => {
   const uniqueId = React.useId();
-  const chartId = `chart-${id || uniqueId.replace(/:/g, "")}`;
+
+  const chartId = `chart-${sanitizeChartIdSegment(id || uniqueId) || "default"}`;
+
   const reducedMotion = usePrefersReducedMotion();
 
   const contextValue = React.useMemo(
@@ -83,34 +157,49 @@ const ChartContainer = React.forwardRef<
 ChartContainer.displayName = "Chart";
 
 const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
+  if (!isSafeCssIdentifier(id)) {
+    return null;
+  }
+
   const colorConfig = Object.entries(config).filter(
-    ([, config]) => config.theme || config.color,
+    ([key, itemConfig]) =>
+      isSafeCssIdentifier(key) && (itemConfig.theme || itemConfig.color),
   );
 
   if (!colorConfig.length) {
     return null;
   }
 
+  const blocks = Object.entries(THEMES)
+    .map(([theme, prefix]) => {
+      const declarations = colorConfig
+        .map(([key, itemConfig]) => {
+          const color =
+            itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||
+            itemConfig.color;
+
+          return color && isSafeCssColorValue(color)
+            ? `  --color-${key}: ${color.trim()};`
+            : null;
+        })
+        .filter((line): line is string => line !== null);
+
+      if (declarations.length === 0) {
+        return null;
+      }
+
+      return `\n${prefix} [data-chart=${id}] {\n${declarations.join("\n")}\n}\n`;
+    })
+    .filter((block): block is string => block !== null);
+
+  if (blocks.length === 0) {
+    return null;
+  }
+
   return (
     <style
       dangerouslySetInnerHTML={{
-        __html: Object.entries(THEMES)
-          .map(
-            ([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
-${colorConfig
-  .map(([key, itemConfig]) => {
-    const color =
-      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||
-      itemConfig.color;
-
-    return color ? `  --color-${key}: ${color};` : null;
-  })
-  .join("\n")}
-}
-`,
-          )
-          .join("\n"),
+        __html: blocks.join("\n"),
       }}
     />
   );

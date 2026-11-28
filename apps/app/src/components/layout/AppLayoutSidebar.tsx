@@ -9,7 +9,7 @@ import { SettingsSidebar } from "@/components/settings/SettingsSidebar";
 import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
 import { useSidebar } from "@/components/ui/sidebar.js";
 
-export type AppLayoutSidebarMode = "app" | "settings" | "plugins" | "skills";
+export type AppLayoutSidebarMode = "app" | "settings" | "plugins";
 
 interface AppLayoutSidebarProps {
   mode: AppLayoutSidebarMode;
@@ -55,7 +55,7 @@ export function AppLayoutSidebar({
               onResizeMouseDown={onResizeMouseDown}
               isResizing={isResizing}
             />
-          ) : renderedMode === "plugins" || renderedMode === "skills" ? (
+          ) : renderedMode === "plugins" ? (
             <ResourceSidebar
               key={renderedMode}
               workspace={renderedMode}

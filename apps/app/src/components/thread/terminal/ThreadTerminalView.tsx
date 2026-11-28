@@ -617,11 +617,31 @@ function writeTerminalSessionStatusNotice({
   }
 }
 
-function openTerminalWebLink({
+const ALLOWED_TERMINAL_WEB_LINK_PROTOCOLS = new Set([
+  "http:",
+  "https:",
+  "mailto:",
+]);
+
+export function isAllowedTerminalWebLinkUri(uri: string): boolean {
+  try {
+    const parsed = new URL(uri);
+
+    return ALLOWED_TERMINAL_WEB_LINK_PROTOCOLS.has(parsed.protocol);
+  } catch {
+    return false;
+  }
+}
+
+export function openTerminalWebLink({
   onOpenLink,
   uri,
 }: OpenTerminalWebLinkArgs): void {
   if (onOpenLink({ href: uri })) {
+    return;
+  }
+
+  if (!isAllowedTerminalWebLinkUri(uri)) {
     return;
   }
 

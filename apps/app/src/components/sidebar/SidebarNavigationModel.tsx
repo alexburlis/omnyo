@@ -75,7 +75,6 @@ const HOST_ICON_NAMES: Record<
   "new-thread": "MessageSquarePlus",
   search: "Search",
   extensions: "Plug02",
-  skills: "Zap",
 };
 
 export function SidebarNavigationIcon({
@@ -288,8 +287,7 @@ export function SidebarNavigationModelProvider({
             current.commandRunner.dispatch("thread.search", null);
 
             return;
-          case "open-extensions":
-          case "open-skills": {
+          case "open-extensions": {
             const routePath = getResourceNavigationRoutePath(row.action);
 
             if (routePath === null) return;

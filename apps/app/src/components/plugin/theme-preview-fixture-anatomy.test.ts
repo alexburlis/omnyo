@@ -236,7 +236,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         "{favorites}",
         "<WhereLine",
         "aria-pressed:bg-state-active",
-        "<ProjectShelf",
+        'variant="shelf"',
         "<StageWhereControls",
         'variant="tile"',
         "group-aria-pressed/shelf-cell:opacity-100",

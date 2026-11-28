@@ -133,6 +133,8 @@ const MENU_ROW_CLASS_NAME = cn(
   "hover:bg-state-hover focus-visible:bg-state-hover disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent",
 );
 
+export type NewChatDockVariant = "dock" | "shelf";
+
 export interface NewChatDockProps {
   dock: NewChatDockConfig;
   project: NewThreadProjectConfig;
@@ -146,6 +148,8 @@ export interface NewChatDockProps {
   promptActions: readonly PromptBoxAction[] | undefined;
   canAttach: boolean;
   promptBoxRef: RefObject<PromptBoxHandle | null>;
+  variant?: NewChatDockVariant;
+  shelf?: HTMLElement | null;
 }
 
 type KeepEditorFocus = ((event: MouseEvent) => void) | undefined;
@@ -186,6 +190,8 @@ export function NewChatDock({
   promptActions,
   canAttach,
   promptBoxRef,
+  variant = "dock",
+  shelf = null,
 }: NewChatDockProps) {
   const isPointerCoarse = usePointerCoarse();
   const keepEditorFocus = isPointerCoarse ? undefined : preventEditorBlur;
@@ -205,9 +211,76 @@ export function NewChatDock({
   const pickProject = (projectId: string | null) =>
     runHostScoped(() => project.onChange(projectId));
 
+  const plusMenu = (
+    <ComposerPlusMenuSlot
+      actions={promptActions}
+      onAttach={
+        canAttach
+          ? () => promptBoxRef.current?.openAttachmentPicker()
+          : undefined
+      }
+      onAction={(action) => promptBoxRef.current?.applyPromptAction(action)}
+      approvals={approvals ?? undefined}
+    />
+  );
+
+  const machineSwitchNote = (
+    <MachineSwitchNote
+      where={dock.where}
+      project={project}
+      environment={environment}
+      defaultThreadMachineId={dock.defaultThreadMachineId}
+    />
+  );
+
+  if (variant === "shelf") {
+    return (
+      <div
+        data-new-chat-controls=""
+        className="flex min-w-0 select-none items-center gap-0.5"
+      >
+        {plusMenu}
+        {sessionOptionsControl}
+        <StageWhereControls
+          where={dock.where}
+          projectId={project.value}
+          projectless={projectless}
+          environment={environment}
+          worktreeOptions={worktree.options}
+          keepEditorFocus={keepEditorFocus}
+          onPick={pickWhere}
+          environmentProviderInputsSlot={environmentProviderInputsSlot}
+          machineProviderInputsSlot={machineProviderInputsSlot}
+        />
+        {shelf === null
+          ? null
+          : createPortal(
+              <div
+                data-new-chat-shelf=""
+                className="flex select-none flex-col gap-2"
+              >
+                <div data-new-chat-favorites="" className="flex justify-center">
+                  {favorites}
+                </div>
+                <ProjectDock
+                  variant="shelf"
+                  rankedProjectIds={dock.rankedProjectIds}
+                  project={project}
+                  keepEditorFocus={keepEditorFocus}
+                  onPick={pickProject}
+                />
+                {machineSwitchNote}
+              </div>,
+              shelf,
+            )}
+      </div>
+    );
+  }
+
   return (
     <div data-new-chat-dock="" className="flex select-none flex-col">
       <ProjectDock
+        variant="dock"
         rankedProjectIds={dock.rankedProjectIds}
         project={project}
         keepEditorFocus={keepEditorFocus}
@@ -230,221 +303,36 @@ export function NewChatDock({
         trailing={
           <>
             {sessionOptionsControl}
-            <ComposerPlusMenuSlot
-              actions={promptActions}
-              onAttach={
-                canAttach
-                  ? () => promptBoxRef.current?.openAttachmentPicker()
-                  : undefined
-              }
-              onAction={(action) =>
-                promptBoxRef.current?.applyPromptAction(action)
-              }
-              approvals={approvals ?? undefined}
-            />
+            {plusMenu}
           </>
         }
         environmentProviderInputsSlot={environmentProviderInputsSlot}
         machineProviderInputsSlot={machineProviderInputsSlot}
       />
-      <MachineSwitchNote
-        where={dock.where}
-        project={project}
-        environment={environment}
-        defaultThreadMachineId={dock.defaultThreadMachineId}
-      />
+      {machineSwitchNote}
     </div>
   );
 }
 
-export interface NewChatStageDockProps extends NewChatDockProps {
+export interface NewChatStageDockProps extends Omit<
+  NewChatDockProps,
+  "shelf" | "variant"
+> {
   shelf: HTMLElement | null;
 }
 
-export function NewChatStageDock({
-  dock,
-  project,
-  environment,
-  worktree,
-  favorites,
-  approvals,
-  sessionOptionsControl,
-  environmentProviderInputsSlot,
-  machineProviderInputsSlot,
-  promptActions,
-  canAttach,
-  promptBoxRef,
-  shelf,
-}: NewChatStageDockProps) {
-  const isPointerCoarse = usePointerCoarse();
-  const keepEditorFocus = isPointerCoarse ? undefined : preventEditorBlur;
-  const runHostScoped = useHostScopedPicks();
-  const projectless = project.value === null;
-
-  const pickWhere = (pick: WherePick) => {
-    const selection = wherePickSelection(
-      dock.where,
-      pick,
-      dock.defaultThreadMachineId,
-    );
-
-    if (selection !== null) runHostScoped(() => dock.select(selection));
-  };
-
-  const pickProject = (projectId: string | null) =>
-    runHostScoped(() => project.onChange(projectId));
-
-  return (
-    <div
-      data-new-chat-controls=""
-      className="flex min-w-0 select-none items-center gap-0.5"
-    >
-      <ComposerPlusMenuSlot
-        actions={promptActions}
-        onAttach={
-          canAttach
-            ? () => promptBoxRef.current?.openAttachmentPicker()
-            : undefined
-        }
-        onAction={(action) => promptBoxRef.current?.applyPromptAction(action)}
-        approvals={approvals ?? undefined}
-      />
-      {sessionOptionsControl}
-      <StageWhereControls
-        where={dock.where}
-        projectId={project.value}
-        projectless={projectless}
-        environment={environment}
-        worktreeOptions={worktree.options}
-        keepEditorFocus={keepEditorFocus}
-        onPick={pickWhere}
-        environmentProviderInputsSlot={environmentProviderInputsSlot}
-        machineProviderInputsSlot={machineProviderInputsSlot}
-      />
-      {shelf === null
-        ? null
-        : createPortal(
-            <div
-              data-new-chat-shelf=""
-              className="flex select-none flex-col gap-2"
-            >
-              <div data-new-chat-favorites="" className="flex justify-center">
-                {favorites}
-              </div>
-              <ProjectShelf
-                rankedProjectIds={dock.rankedProjectIds}
-                project={project}
-                keepEditorFocus={keepEditorFocus}
-                onPick={pickProject}
-              />
-              <MachineSwitchNote
-                where={dock.where}
-                project={project}
-                environment={environment}
-                defaultThreadMachineId={dock.defaultThreadMachineId}
-              />
-            </div>,
-            shelf,
-          )}
-    </div>
-  );
+export function NewChatStageDock(props: NewChatStageDockProps) {
+  return <NewChatDock {...props} variant="shelf" />;
 }
 
 function ProjectDock({
+  variant,
   rankedProjectIds,
   project,
   keepEditorFocus,
   onPick,
 }: {
-  rankedProjectIds: readonly string[];
-  project: NewThreadProjectConfig;
-  keepEditorFocus: KeepEditorFocus;
-  onPick: (projectId: string | null) => void;
-}) {
-  const names = useMemo(
-    () => new Map(project.projects.map((entry) => [entry.id, entry.name])),
-    [project.projects],
-  );
-
-  const { cells, moreShows } = dockCells(
-    rankedProjectIds.filter((id) => names.has(id)),
-    project.value,
-  );
-
-  const moreLabel =
-    moreShows === null
-      ? "More"
-      : moreShows.kind === "no-project"
-        ? "No project"
-        : (names.get(moreShows.projectId) ?? "Project");
-
-  return (
-    <div
-      role="group"
-      aria-label="Projects"
-      className="flex flex-wrap justify-center gap-1 px-3.5 pb-1.5 pt-3"
-    >
-      {cells.map((projectId) => (
-        <button
-          key={projectId}
-          type="button"
-          aria-pressed={project.value === projectId}
-          disabled={project.disabled}
-          onMouseDown={keepEditorFocus}
-          onClick={() => onPick(projectId)}
-          className={CELL_CLASS_NAME}
-        >
-          <ProjectIcon projectId={projectId} className="size-8 rounded-lg" />
-          <span className="max-w-full truncate">{names.get(projectId)}</span>
-        </button>
-      ))}
-      <ProjectSelector
-        projects={project.projects}
-        value={project.value}
-        onChange={onPick}
-        allowNoProject={project.allowNoProject ?? false}
-        createProject={project.createProject}
-        disabled={project.disabled}
-        isLoading={project.isLoading}
-        trigger={{
-          kind: "custom",
-          element: (
-            <button
-              type="button"
-              aria-label={`More projects: ${moreLabel}`}
-              aria-pressed={moreShows !== null}
-              disabled={project.disabled}
-              className={CELL_CLASS_NAME}
-            >
-              {moreShows === null ? (
-                <span className="grid size-8 place-items-center rounded-lg bg-surface-recessed">
-                  <Icon name="ChevronDown" className="size-4" aria-hidden />
-                </span>
-              ) : (
-                <ProjectIcon
-                  projectId={
-                    moreShows.kind === "project"
-                      ? moreShows.projectId
-                      : PERSONAL_PROJECT_ID
-                  }
-                  className="size-8 rounded-lg"
-                />
-              )}
-              <span className="max-w-full truncate">{moreLabel}</span>
-            </button>
-          ),
-        }}
-      />
-    </div>
-  );
-}
-
-function ProjectShelf({
-  rankedProjectIds,
-  project,
-  keepEditorFocus,
-  onPick,
-}: {
+  variant: NewChatDockVariant;
   rankedProjectIds: readonly string[];
   project: NewThreadProjectConfig;
   keepEditorFocus: KeepEditorFocus;
@@ -470,7 +358,18 @@ function ProjectShelf({
         ? "No project"
         : (names.get(moreShows.projectId) ?? "Project");
 
-  const plate = (projectId: string) => {
+  const isShelf = variant === "shelf";
+  const cellClassName = isShelf ? SHELF_CELL_CLASS_NAME : CELL_CLASS_NAME;
+
+  const containerClassName = isShelf
+    ? "flex flex-wrap justify-center gap-4"
+    : "flex flex-wrap justify-center gap-1 px-3.5 pb-1.5 pt-3";
+
+  const renderTile = (projectId: string) => {
+    if (!isShelf) {
+      return <ProjectIcon projectId={projectId} className="size-8 rounded-lg" />;
+    }
+
     const face =
       navigation === undefined
         ? undefined
@@ -496,11 +395,7 @@ function ProjectShelf({
   };
 
   return (
-    <div
-      role="group"
-      aria-label="Projects"
-      className="flex flex-wrap justify-center gap-4"
-    >
+    <div role="group" aria-label="Projects" className={containerClassName}>
       {cells.map((projectId) => (
         <button
           key={projectId}
@@ -509,9 +404,9 @@ function ProjectShelf({
           disabled={project.disabled}
           onMouseDown={keepEditorFocus}
           onClick={() => onPick(projectId)}
-          className={SHELF_CELL_CLASS_NAME}
+          className={cellClassName}
         >
-          {plate(projectId)}
+          {renderTile(projectId)}
           <span className="max-w-full truncate">{names.get(projectId)}</span>
         </button>
       ))}
@@ -531,14 +426,14 @@ function ProjectShelf({
               aria-label={`More projects: ${moreLabel}`}
               aria-pressed={moreShows !== null}
               disabled={project.disabled}
-              className={SHELF_CELL_CLASS_NAME}
+              className={cellClassName}
             >
               {moreShows === null ? (
                 <span className="grid size-8 place-items-center rounded-lg bg-surface-recessed">
                   <Icon name="ChevronDown" className="size-4" aria-hidden />
                 </span>
               ) : (
-                plate(
+                renderTile(
                   moreShows.kind === "project"
                     ? moreShows.projectId
                     : PERSONAL_PROJECT_ID,

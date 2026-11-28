@@ -2,7 +2,7 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { attachSonnerToast } from "@/components/ui/app-toast-runtime";
-import { HttpError } from "./api";
+import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import {
   getMutationErrorMessage,
   getMutationErrorMeta,
@@ -121,7 +121,7 @@ describe("getMutationErrorMeta", () => {
   });
 
   it("uses lifecycle error descriptions before raw server messages", () => {
-    const lifecycleError = new HttpError({
+    const lifecycleError = new OmnyoHttpError({
       body: {
         code: "thread_not_writable",
         message: "Thread is not active",
@@ -148,7 +148,7 @@ describe("getMutationErrorMeta", () => {
 
 describe("getMutationErrorMessage", () => {
   it("uses explicit server messages before falling back to normalized transport messages", () => {
-    const contractError = new HttpError({
+    const contractError = new OmnyoHttpError({
       body: {
         code: "invalid_request",
         message: "Environment unavailable",
@@ -173,7 +173,8 @@ describe("getMutationErrorMessage", () => {
       "Could not reach the server. Check that it is running and try again.",
     );
 
-    const fallbackHttpError = new HttpError({
+    const fallbackHttpError = new OmnyoHttpError({
+      body: undefined,
       code: "invalid_request",
       message: "Commit failed",
       status: 409,
@@ -229,7 +230,7 @@ describe("showMutationErrorToast", () => {
 
   it("keeps structured lifecycle titles separate from their explanation", () => {
     showMutationErrorToast({
-      error: new HttpError({
+      error: new OmnyoHttpError({
         body: {
           code: "thread_not_writable",
           message: "Thread is not active",

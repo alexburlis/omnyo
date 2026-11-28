@@ -55,6 +55,7 @@ const MARKDOWN_HTML_REHYPE_PLUGINS: MarkdownRehypePlugins = [
           "dataThreadId",
           "dataRawThreadId",
           "dataRawThreadInlineCode",
+          "dataMessageSeq",
         ],
         "omnyo-prompt-mention": ["dataMentionIndex"],
         "omnyo-message-directive": ["dataDirectiveIndex"],

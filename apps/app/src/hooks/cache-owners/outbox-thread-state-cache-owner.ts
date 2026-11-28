@@ -14,9 +14,9 @@ import { getThreadDisplayTitle } from "@/lib/thread-title";
 import { queueInboxSend } from "@/lib/inbox-predictions";
 import { predictInboxSnapshot } from "./inbox-snapshot-cache-owner";
 import {
-  applyOptimisticThreadListState,
-  restoreOptimisticThreadLists,
-} from "./thread-list-optimism";
+  projectCachedThreadListEntries,
+  restoreCachedThreadListEntries,
+} from "./thread-answer-cache-owner";
 import { withLocalThreadWork } from "./local-thread-work";
 import {
   retainPendingComposerThreadState,
@@ -100,7 +100,7 @@ export function beginOutboxThreadMessageTransaction({
     fact,
   );
 
-  const rollback = applyOptimisticThreadListState(
+  const rollback = projectCachedThreadListEntries(
     queryClient,
     threadId,
     (current) =>
@@ -199,7 +199,7 @@ export function beginOutboxThreadMessageTransaction({
       finished = true;
       settlePendingComposerThreadState(queryClient, threadId, token, "failed");
       inboxPrediction.discard();
-      restoreOptimisticThreadLists(queryClient, rollback);
+      restoreCachedThreadListEntries(queryClient, rollback);
       applyToCachedThreadListsAndSidebarNavigation(queryClient, (threads) =>
         threads.map((current) =>
           current.id === threadId ? withoutLocalWork(current) : current,

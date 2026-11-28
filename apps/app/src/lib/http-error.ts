@@ -1,18 +1,13 @@
 import { extractErrorMessage } from "@omnyo/core-ui";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
-import { HttpError } from "./api";
 
 const HTTP_STATUS_PREFIX_PATTERN = /^HTTP \d{3}:\s*/u;
 
-export function asHttpError(error: unknown): HttpError | OmnyoHttpError | null {
-  return error instanceof HttpError || error instanceof OmnyoHttpError
-    ? error
-    : null;
+export function asHttpError(error: unknown): OmnyoHttpError | null {
+  return error instanceof OmnyoHttpError ? error : null;
 }
 
-export function getHttpErrorMessage(
-  error: HttpError | OmnyoHttpError,
-): string | null {
+export function getHttpErrorMessage(error: OmnyoHttpError): string | null {
   const bodyMessage = extractErrorMessage(error.body);
 
   if (bodyMessage) {

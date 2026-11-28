@@ -1192,4 +1192,25 @@ describe("MarkdownPreview thread mentions", () => {
     transform(tree, { value: "See thr_dcwivn5n8w now." });
     expect(readChildren).toHaveBeenCalled();
   });
+
+  it("preserves #msg sequence targeting when thread mentions appear alongside raw HTML", async () => {
+    renderMarkdown(
+      <MarkdownPreview
+        allowHtml
+        content={"<div>Note</div>\n\nSee @thread:thr_child#msg=42 for details."}
+        threadMentions={{
+          mentions: [],
+          preserveSoftBreaks: true,
+        }}
+      />,
+    );
+
+    const pill = await screen.findByRole("link", {
+      name: /Rebuild comments.*message/,
+    });
+
+    expect(pill.getAttribute("href")).toBe(
+      "/projects/proj_demo/threads/thr_child#msg=42",
+    );
+  });
 });
