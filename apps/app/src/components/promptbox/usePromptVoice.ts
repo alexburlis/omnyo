@@ -72,6 +72,7 @@ function sendWithPendingTranscript(
   ).catch((error: unknown) => {
     if (transcriptionFailed) return;
     appToast.error("Voice message not sent", {
+      persistent: true,
       description:
         error instanceof Error && error.message.length > 0
           ? `${error.message} The transcript is back in the composer.`

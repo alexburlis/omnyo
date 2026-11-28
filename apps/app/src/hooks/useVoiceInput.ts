@@ -288,9 +288,13 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
     };
   }, [stream]);
 
-  const showError = useCallback((message: string) => {
+  const showError = useCallback((message: string, recordingId?: string) => {
     setState("error");
-    appToast.error("Voice input failed", { description: message });
+    appToast.error("Voice input failed", {
+      id: recordingId,
+      description: message,
+      persistent: true,
+    });
   }, []);
 
   const stopMediaStream = useCallback(() => {
@@ -631,10 +635,12 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         emitVoiceDiagnostic(trace, "recording", "recorder_failed");
 
         if (mediaRecorderRef.current === recorder)
-          showError("Voice recording failed");
+          showError("Voice recording failed", trace.report.recordingId);
         else
           appToast.error("Voice input failed", {
+            id: trace.report.recordingId,
             description: "Voice recording failed",
+            persistent: true,
           });
       };
 
@@ -666,7 +672,11 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
           recording.onTranscriptionError?.();
 
           if (!background) setState("error");
-          appToast.error("Voice input failed", { description: message });
+          appToast.error("Voice input failed", {
+            id: trace.report.recordingId,
+            description: message,
+            persistent: true,
+          });
         };
 
         if (!recording.shouldTranscribe) {
@@ -761,8 +771,10 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
             if (abortController.signal.aborted) return;
             await recording.onTranscript(normalized);
 
-            if (trace.failed)
+            if (trace.failed) {
+              appToast.dismiss(trace.report.recordingId);
               emitVoiceDiagnostic(trace, "delivery", "recovered");
+            }
 
             if (!background) setState("idle");
           } catch (error) {
@@ -807,7 +819,8 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
                 description: deliveryNeedsReview
                   ? "Check the conversation before resending the restored draft."
                   : resolveRecordingErrorMessage(error),
-                duration: Infinity,
+                id: trace.report.recordingId,
+                persistent: true,
                 action: deliveryNeedsReview
                   ? undefined
                   : {
@@ -859,6 +872,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
           error,
           preferredAudioInputDeviceId !== null,
         ),
+        trace.report.recordingId,
       );
     } finally {
       if (request === deviceRequestRef.current) startingRef.current = false;
@@ -928,7 +942,10 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         if (trace) emitVoiceDiagnostic(trace, "finalizing", "recorder_failed");
         recording.onTranscriptionError?.();
         recording.releaseDelivery?.();
-        showError(resolveRecordingErrorMessage(error));
+        showError(
+          resolveRecordingErrorMessage(error),
+          trace?.report.recordingId,
+        );
       }
     },
     [releaseRecordingWakeLock, showError, state, stopMediaStream],

@@ -98,6 +98,68 @@ it("drops the recorded undo once the toast's Undo runs", async () => {
   expect(getNotifications()).toEqual([]);
 });
 
+it("keeps voice recovery visible and its actions available until dismissed", async () => {
+  vi.useFakeTimers();
+  const retry = vi.fn();
+  const download = vi.fn();
+  render(
+    <>
+      <AppToasterView />
+      <NotificationCenter />
+    </>,
+  );
+  act(() => {
+    appToast.error("Voice input failed", {
+      id: "voice-recording",
+      persistent: true,
+      action: { label: "Retry", onClick: retry },
+      cancel: { label: "Download recording", onClick: download },
+    });
+    appToast.message("Plugin installed");
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+
+  const toast = screen
+    .getByText("Voice input failed")
+    .closest<HTMLElement>("[data-app-toast-surface]");
+
+  if (!toast) throw new Error("Missing voice recovery notice");
+  fireEvent.click(
+    within(toast).getByRole("button", { name: "Download recording" }),
+  );
+  expect(download).toHaveBeenCalledOnce();
+
+  act(() => openNotificationCenter());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Hide notifications" }));
+  expect(getNotifications().map((item) => item.title)).toEqual([
+    "Voice input failed",
+  ]);
+  expect(toast.isConnected).toBe(true);
+
+  act(() => openNotificationCenter());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  const center = within(screen.getByTestId("notification-center"));
+  fireEvent.click(center.getByRole("button", { name: "Retry" }));
+  expect(retry).toHaveBeenCalledOnce();
+  expect(getNotificationCenterState().open).toBe(true);
+  fireEvent.click(center.getByRole("button", { name: "Dismiss notification" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
+  expect(getNotifications()).toEqual([]);
+  expect(toast.isConnected).toBe(false);
+});
+
 it("keeps notification details open when dismissing the toast restores composer focus", async () => {
   vi.useFakeTimers();
   vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(600);

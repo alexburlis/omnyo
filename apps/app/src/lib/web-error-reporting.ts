@@ -471,7 +471,9 @@ export function installWebErrorReporting(queryClient: QueryClient): void {
   const sync = () => {
     const config = queryClient.getQueryData<SystemConfigResponse>(queryKey);
     const target = resolveWebErrorReportingTarget(config);
-    setVoiceDiagnosticsEnabled(target !== null);
+    setVoiceDiagnosticsEnabled(
+      config?.generalSettings.crashReportsEnabled === true,
+    );
     applyWebErrorReporting(target);
   };
 

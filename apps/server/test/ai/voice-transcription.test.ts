@@ -48,10 +48,10 @@ async function postVoice(
 }
 
 describe("voice transcription", () => {
-  it("logs allowlisted client failures and rejects content-bearing or invalid diagnostic fields", async () => {
+  it("logs allowlisted client failures without a Sentry DSN and honors opt-out", async () => {
     const reportingConfig = {
       isDevelopment: false,
-      errorReportingDsn: "https://test@example.invalid/1",
+      errorReportingDsn: undefined,
     };
 
     await withTestHarness(reportingConfig, async (harness) => {

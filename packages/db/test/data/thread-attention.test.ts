@@ -5,6 +5,14 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import {
+  LOCAL_AGENT_TASK_TYPE,
+  LOCAL_BASH_TASK_TYPE,
+  LOCAL_WORKFLOW_TASK_TYPE,
+  threadScope,
+  type ThreadCallback,
+  type ThreadStatus,
+} from "@omnyo/domain";
+import {
   createConnection,
   migrate,
   createProject,
@@ -16,9 +24,12 @@ import {
   pluginSettings,
   adoptLegacyThreadAttention,
   createQueuedThreadMessage,
+  insertEvents,
+  pendingInteractions,
   queuedThreadMessages,
   listNativeWorkerOwners,
   listThreadCallbacks,
+  listThreadCallbacksByThread,
   listThreadQuestions,
   readThreadAttentionFacts,
   threads,
@@ -28,6 +39,7 @@ import {
   threadWaitConditions,
   threadWaits,
   type DbConnection,
+  type SlowDbQueryLogFields,
 } from "../../src/index.js";
 
 function insertCallbackWait(
@@ -630,6 +642,406 @@ describe("native attention adoption", () => {
         .where(eq(threads.id, waiter.id))
         .run();
       expect(listThreadCallbacks(db, waiter.id)).toEqual([]);
+    } finally {
+      db.$client.close();
+    }
+  });
+});
+
+describe("callback source parity", () => {
+  it("shares overlap precedence, background kinds and source title fallbacks across readers", () => {
+    const db = createConnection(":memory:");
+    migrate(db);
+    const host = upsertHost(db, noopNotifier, { name: "test" });
+
+    const { project } = createProject(db, noopNotifier, {
+      name: "test",
+      source: { type: "local_path", hostId: host.id, path: "/tmp" },
+    });
+
+    const create = (status: ThreadStatus = "idle") =>
+      createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        status,
+      });
+
+    type Case = {
+      label: string;
+      expected: ThreadCallback["sourceState"];
+      status?: ThreadStatus;
+      taskType?: string;
+      question?: "required" | "optional";
+      interaction?: "pending" | "resolving";
+      queue?: "interaction" | "scheduled" | "failed";
+      worker?: "active" | "queued" | "archived";
+      missing?: boolean;
+      archived?: boolean;
+      deleted?: boolean;
+    };
+
+    const cases: Case[] = [
+      { label: "idle", expected: "idle" },
+      { label: "pending", status: "pending", expected: "idle" },
+      { label: "starting", status: "starting", expected: "working" },
+      { label: "stopping", status: "stopping", expected: "working" },
+      { label: "active", status: "active", expected: "working" },
+      { label: "missing", missing: true, expected: "unavailable" },
+      { label: "agent", taskType: LOCAL_AGENT_TASK_TYPE, expected: "working" },
+      { label: "command", taskType: LOCAL_BASH_TASK_TYPE, expected: "working" },
+      {
+        label: "workflow",
+        taskType: LOCAL_WORKFLOW_TASK_TYPE,
+        expected: "working",
+      },
+      { label: "optional", question: "optional", expected: "idle" },
+      {
+        label: "required over error",
+        status: "error",
+        question: "required",
+        expected: "needs-input",
+      },
+      {
+        label: "pending over active",
+        status: "active",
+        interaction: "pending",
+        expected: "needs-input",
+      },
+      {
+        label: "resolving over error",
+        status: "error",
+        interaction: "resolving",
+        expected: "needs-input",
+      },
+      {
+        label: "queued interaction over error",
+        status: "error",
+        queue: "interaction",
+        expected: "needs-input",
+      },
+      {
+        label: "queued interaction over work",
+        status: "active",
+        queue: "interaction",
+        expected: "needs-input",
+      },
+      {
+        label: "error over command",
+        status: "error",
+        taskType: LOCAL_BASH_TASK_TYPE,
+        expected: "error",
+      },
+      { label: "scheduled", queue: "scheduled", expected: "waiting" },
+      { label: "failed interaction", queue: "failed", expected: "idle" },
+      { label: "active native worker", worker: "active", expected: "working" },
+      { label: "queued native worker", worker: "queued", expected: "working" },
+      { label: "archived native worker", worker: "archived", expected: "idle" },
+      {
+        label: "archived over input",
+        archived: true,
+        question: "required",
+        expected: "archived",
+      },
+      {
+        label: "deleted over archived",
+        deleted: true,
+        archived: true,
+        expected: "unavailable",
+      },
+    ];
+
+    try {
+      for (const [index, entry] of cases.entries()) {
+        const waiter = create();
+        const source = create(entry.status);
+        const now = Date.now();
+        db.update(threads)
+          .set({
+            title: index % 2 === 0 ? entry.label : null,
+            titleFallback: entry.label,
+            archivedAt: entry.archived ? now : null,
+            deletedAt: entry.deleted ? now : null,
+          })
+          .where(eq(threads.id, source.id))
+          .run();
+        insertCallbackWait(db, {
+          id: `matrix-${index}`,
+          waiterId: waiter.id,
+          sourceId: entry.missing ? "missing-source" : source.id,
+        });
+
+        if (entry.taskType)
+          insertEvents(db, noopNotifier, [
+            {
+              threadId: source.id,
+              sequence: 1,
+              scope: threadScope(),
+              type: "item/started",
+              itemId: "task:fixture",
+              itemKind: "backgroundTask",
+              parentToolCallId: null,
+              data: JSON.stringify({
+                item: {
+                  id: "task:fixture",
+                  type: "backgroundTask",
+                  taskType: entry.taskType,
+                  description: "Fixture work",
+                  status: "pending",
+                  taskStatus: "running",
+                },
+              }),
+            },
+          ]);
+
+        if (entry.question)
+          db.insert(threadQuestions)
+            .values({
+              id: `question-${index}`,
+              threadId: source.id,
+              revision: 1,
+              question: JSON.stringify({
+                key: null,
+                prompt: "Fixture?",
+                context: null,
+                shortLabel: "Fixture",
+                mode: entry.question,
+                multiSelect: false,
+                allowFreeText: true,
+                additiveNotes: false,
+                options: [],
+              }),
+              mode: entry.question,
+              state: "open",
+              createdAt: now,
+              updatedAt: now,
+            })
+            .run();
+
+        if (entry.interaction)
+          db.insert(pendingInteractions)
+            .values({
+              id: `interaction-${index}`,
+              threadId: source.id,
+              status: entry.interaction,
+              payload: "{}",
+              createdAt: now,
+              updatedAt: now,
+            })
+            .run();
+
+        const queue = (threadId: string) =>
+          createQueuedThreadMessage(db, noopNotifier, {
+            threadId,
+            content: [{ type: "text", text: "Fixture", mentions: [] }],
+            model: "gpt-5",
+            reasoningLevel: "medium",
+            permissionMode: "full",
+            serviceTier: "default",
+            waitingOn: { kind: "interaction" },
+            sendAt: entry.queue === "scheduled" ? now + 60_000 : null,
+            payload: { kind: "inline" },
+            systemNotice: null,
+          });
+
+        if (entry.queue) {
+          const queued = queue(source.id);
+          db.update(queuedThreadMessages)
+            .set({
+              waitingOn:
+                entry.queue === "scheduled"
+                  ? null
+                  : JSON.stringify({ kind: "interaction" }),
+              failureReason:
+                entry.queue === "failed" ? "Fixture failure" : null,
+            })
+            .where(eq(queuedThreadMessages.id, queued.id))
+            .run();
+        }
+
+        if (entry.worker) {
+          const worker = createThread(db, noopNotifier, {
+            projectId: project.id,
+            providerId: "codex",
+            status: entry.worker === "queued" ? "idle" : "active",
+            visibility: "hidden",
+            originPluginId: "workflows",
+            lifecycleOwnerThreadId: source.id,
+          });
+
+          if (entry.worker === "queued") queue(worker.id);
+
+          if (entry.worker === "archived")
+            db.update(threads)
+              .set({ archivedAt: now })
+              .where(eq(threads.id, worker.id))
+              .run();
+        }
+
+        const listed = listThreadCallbacks(db, waiter.id);
+        expect(listed, entry.label).toMatchObject([
+          {
+            sourceState: entry.expected,
+            sourceTitle: entry.missing ? "Source label" : entry.label,
+          },
+        ]);
+        expect(
+          readThreadAttentionFacts(db, [waiter.id]).get(waiter.id)?.callbacks,
+          entry.label,
+        ).toEqual(listed);
+        expect(
+          listThreadCallbacksByThread(db, [waiter.id]).get(waiter.id),
+          entry.label,
+        ).toEqual(listed);
+      }
+    } finally {
+      db.$client.close();
+    }
+  });
+
+  it("deduplicates source reads, chunks 401 sources and preserves owner scopes and ordering", () => {
+    const queries: SlowDbQueryLogFields[] = [];
+
+    const db = createConnection(":memory:", {
+      slowQueryThresholdMs: 0,
+      slowQueryLogger: {
+        info: (fields) => {
+          queries.push(fields);
+        },
+      },
+    });
+
+    migrate(db);
+    const host = upsertHost(db, noopNotifier, { name: "test" });
+
+    const { project } = createProject(db, noopNotifier, {
+      name: "test",
+      source: { type: "local_path", hostId: host.id, path: "/tmp" },
+    });
+
+    const create = () =>
+      createThread(db, noopNotifier, {
+        projectId: project.id,
+        providerId: "codex",
+        status: "idle",
+      });
+
+    const capture = () => {
+      queries.length = 0;
+      const callbacks = listThreadCallbacks(db);
+
+      return {
+        callbacks,
+        count: queries.length,
+        bindings: queries.map((query) => query.bindingArgumentCount),
+        sourceBindings: queries
+          .filter((query) => query.sql.startsWith('select "id", "project_id"'))
+          .map((query) => query.bindingArgumentCount),
+      };
+    };
+
+    try {
+      const source = create();
+      const owners = [create()];
+      insertCallbackWait(db, {
+        id: "batch-000",
+        waiterId: owners[0]!.id,
+        sourceId: source.id,
+      });
+      expect(capture().sourceBindings).toEqual([1]);
+      const singleton = capture();
+      db.transaction(() => {
+        for (let index = 1; index <= 400; index++) {
+          const owner = create();
+          owners.push(owner);
+          insertCallbackWait(db, {
+            id: `batch-${String(index).padStart(3, "0")}`,
+            waiterId: owner.id,
+            sourceId: source.id,
+          });
+        }
+
+        db.update(threadWaits).set({ createdAt: 1 }).run();
+      });
+      const shared = capture();
+      expect(shared.callbacks).toHaveLength(401);
+      expect(shared.count).toBe(singleton.count);
+      db.transaction(() => {
+        for (const [index] of owners.entries()) {
+          const distinct = create();
+          db.update(threadWaitConditions)
+            .set({ target: distinct.id })
+            .where(
+              eq(
+                threadWaitConditions.waitId,
+                `batch-${String(index).padStart(3, "0")}`,
+              ),
+            )
+            .run();
+        }
+      });
+      expect(capture().sourceBindings).toEqual([400, 1]);
+      const distinct = capture();
+      expect(distinct.sourceBindings).toEqual([400, 1]);
+      expect(distinct.callbacks.map((callback) => callback.id)).toEqual(
+        owners.map((_, index) => `batch-${String(index).padStart(3, "0")}`),
+      );
+      expect(distinct.count).toBeLessThanOrEqual(singleton.count * 2);
+      expect(distinct.bindings).toContain(400);
+      expect(Math.max(...distinct.bindings)).toBeLessThanOrEqual(404);
+      const ownerIds = owners.map((owner) => owner.id);
+      expect(
+        [...listThreadCallbacksByThread(db, ownerIds).values()].flat(),
+      ).toEqual(distinct.callbacks);
+      expect(
+        [...readThreadAttentionFacts(db, ownerIds).values()].flatMap(
+          (facts) => facts.callbacks,
+        ),
+      ).toEqual(distinct.callbacks);
+      const archived = owners[0]!;
+      const deleted = owners[1]!;
+      db.update(threads)
+        .set({ archivedAt: 1 })
+        .where(eq(threads.id, archived.id))
+        .run();
+      db.update(threads)
+        .set({ deletedAt: 1 })
+        .where(eq(threads.id, deleted.id))
+        .run();
+
+      for (const owner of [archived, deleted]) {
+        db.insert(threadQuestions)
+          .values({
+            id: `scope-${owner.id}`,
+            threadId: owner.id,
+            revision: 1,
+            question: JSON.stringify({
+              key: null,
+              prompt: "Fixture?",
+              context: null,
+              shortLabel: "Fixture",
+              mode: "optional",
+              multiSelect: false,
+              allowFreeText: true,
+              additiveNotes: false,
+              options: [],
+            }),
+            mode: "optional",
+            state: "open",
+            createdAt: 1,
+            updatedAt: 1,
+          })
+          .run();
+        expect(listThreadCallbacks(db, owner.id)).toEqual([]);
+        expect(
+          readThreadAttentionFacts(db, [owner.id]).get(owner.id)?.callbacks,
+        ).toEqual([]);
+        expect(listThreadQuestions(db, owner.id)).toEqual([]);
+        expect(
+          readThreadAttentionFacts(db, [owner.id]).get(owner.id)?.questions,
+        ).toMatchObject([{ id: `scope-${owner.id}` }]);
+      }
+
+      expect(listThreadCallbacks(db)).toHaveLength(399);
     } finally {
       db.$client.close();
     }
