@@ -224,6 +224,24 @@ describe("createLogger", () => {
     expect(fs.existsSync(path.join(logDir, "host-daemon.1.log"))).toBe(true);
   });
 
+  it("ignores rotated log entries that disappear before statSync completes", async () => {
+    const dataDir = createTempDir();
+    const logDir = path.join(dataDir, "logs");
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.symlinkSync(
+      path.join(logDir, "missing-target.log"),
+      path.join(logDir, "server.999.log"),
+    );
+    fs.writeFileSync(path.join(logDir, "server.1.log"), "");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("OMNYO_DATA_DIR", dataDir);
+
+    const { createLogger } = await importFreshLogger();
+
+    expect(() => createLogger({ component: "server" })).not.toThrow();
+    expect(fs.existsSync(path.join(logDir, "server.1.log"))).toBe(true);
+  });
+
   it("delivers log lines to both the file and the process stdout in worker mode", async () => {
     const dataDir = createTempDir();
     const logDir = path.join(dataDir, "logs");

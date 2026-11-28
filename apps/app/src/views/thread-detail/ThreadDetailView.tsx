@@ -233,7 +233,6 @@ import {
   widenSecondaryPanelForPreviewAtom,
 } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
 import {
-  LazyBrowserTabDeck,
   LazyHostFilePreviewTabContent,
   LazyNewTabPage,
   LazyThreadStorageFilePreviewTabContent,
@@ -253,10 +252,7 @@ import {
 import { createFileOpenerOriginalTab } from "@/components/plugin/file-opener-tabs";
 import { PluginThreadPanelNavigationProvider } from "@/components/plugin/plugin-thread-panel-navigation";
 import { ThreadTimelineNavigationProvider } from "@/components/thread/timeline/ThreadTimelineNavigationContext";
-import {
-  AttachmentOpenerContext,
-  type OpenAttachmentRequest,
-} from "@/components/secondary-panel/AttachmentOpenerContext";
+import { AttachmentOpenerContext } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { getFileExtension } from "@/lib/plugin-slot-resolvers";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -276,11 +272,8 @@ import {
   useThreadStorageBrowser,
   type ThreadStoragePathSelectHandler,
 } from "@/components/secondary-panel/useThreadStorageBrowser";
-import {
-  useThreadFileTabs,
-  type FileSearchSelection,
-} from "@/components/secondary-panel/useThreadFileTabs";
-import { isSecondaryFileTab } from "@omnyo/client-core";
+import { useThreadFileTabs } from "@/components/secondary-panel/useThreadFileTabs";
+import { useSecondaryPanelCommands } from "@/components/secondary-panel/useSecondaryPanelCommands";
 import { useThreadOpenFileSignal } from "@/components/secondary-panel/useThreadOpenFileSignal";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import type { SecondaryPanelFixedTab } from "@/components/secondary-panel/ThreadSecondaryPanel";
@@ -288,10 +281,6 @@ import { useEnvironmentMergeBase } from "@/components/secondary-panel/git-diff/u
 import { useThreadGitActions } from "./useThreadGitActions";
 import { useThreadReadTracking } from "@/hooks/useThreadReadTracking";
 import { useThreadUnreadDividerState } from "./useThreadUnreadDividerState";
-import {
-  buildTerminalSyncedSecondaryFileTabs,
-  syncTerminalTabsInFixedPanelState,
-} from "@/components/secondary-panel/terminalPanelTabs";
 import {
   buildOpenInEditorHandler,
   resolveEnvironmentOpenContext,
@@ -313,7 +302,6 @@ import {
   useFixedPanelTabsStorageMaintenance,
   useReconciledFixedPanelTabsState,
   useTouchFixedPanelTabsState,
-  useUpdateFixedPanelTabsState,
 } from "@/lib/fixed-panel-tabs";
 import {
   createGitDiffFixedPanelTab,
@@ -846,11 +834,6 @@ function ThreadDetailViewInternal(
     threadId,
   );
 
-  const updateFixedPanelTabsState = useUpdateFixedPanelTabsState(
-    threadId,
-    threadId,
-  );
-
   const setThreadSecondaryPanel = useSetThreadSecondaryPanelSelection(
     threadId,
     threadId,
@@ -980,52 +963,6 @@ function ThreadDetailViewInternal(
     environmentId: thread?.environmentId,
     openTab,
   });
-  const browserDeckThreadId = thread?.id ?? null;
-  const browserDeckEnvironmentId = thread?.environmentId ?? null;
-
-  const renderBrowserDeck = useCallback(
-    ({
-      canHandleBrowserCommands,
-      canShowNativeBrowserView,
-      onNativeFocus,
-      activeBrowserTabId = activeBrowserTab?.id ?? null,
-    }: {
-      canHandleBrowserCommands?: boolean;
-      canShowNativeBrowserView: boolean;
-      onNativeFocus?: () => void;
-      activeBrowserTabId?: string | null;
-    }) => {
-      if (browserDeckThreadId === null) {
-        return null;
-      }
-
-      return (
-        <LazyBrowserTabDeck
-          browserTabs={browserTabs}
-          activeBrowserTabId={activeBrowserTabId}
-          addressFocusRequest={panelBrowser.addressFocusRequest}
-          onAddressFocusRequestConsumed={
-            panelBrowser.handleAddressFocusRequestConsumed
-          }
-          environmentId={browserDeckEnvironmentId}
-          canShowNativeBrowserView={canShowNativeBrowserView}
-          canHandleBrowserCommands={canHandleBrowserCommands}
-          onNativeFocus={onNativeFocus}
-          threadId={browserDeckThreadId}
-          onUpdate={updateBrowserTab}
-        />
-      );
-    },
-    [
-      activeBrowserTab?.id,
-      panelBrowser.addressFocusRequest,
-      browserTabs,
-      browserDeckEnvironmentId,
-      browserDeckThreadId,
-      panelBrowser.handleAddressFocusRequestConsumed,
-      updateBrowserTab,
-    ],
-  );
 
   const panelFiles = usePanelFiles({
     available: true,
@@ -1158,30 +1095,6 @@ function ThreadDetailViewInternal(
     () => new Map(terminalSessions.map((session) => [session.id, session])),
     [terminalSessions],
   );
-
-  const syncedOrderedSecondaryFileTabs = useMemo(
-    () =>
-      loadedTerminalSessions === undefined
-        ? orderedSecondaryFileTabs
-        : buildTerminalSyncedSecondaryFileTabs({
-            orderedTabs: orderedSecondaryFileTabs,
-            terminalSessions: loadedTerminalSessions,
-          }),
-    [loadedTerminalSessions, orderedSecondaryFileTabs],
-  );
-
-  useEffect(() => {
-    if (terminalsListQuery.data === undefined) {
-      return;
-    }
-
-    updateFixedPanelTabsState((state) =>
-      syncTerminalTabsInFixedPanelState({
-        state,
-        terminalSessions,
-      }),
-    );
-  }, [terminalSessions, terminalsListQuery.data, updateFixedPanelTabsState]);
 
   const hostsQuery = useHosts({
     enabled:
@@ -1662,21 +1575,63 @@ function ThreadDetailViewInternal(
     slot: "threadPanelAction",
   });
 
-  const handleSelectFileSearchResult = useCallback(
-    (selection: FileSearchSelection) => {
-      selectFileSearchResult(selection);
-      openCompactDrawer();
-    },
-    [openCompactDrawer, selectFileSearchResult],
+  const acceptsThreadTerminal = useCallback(
+    (session: TerminalSession) => session.threadId === threadId,
+    [threadId],
   );
 
-  const handleActivateFileTab = useCallback(
-    (tabId: string) => {
-      activateTab(tabId);
-      openCompactDrawer();
+  const terminals = usePanelTerminals({
+    panelStateId: threadId,
+    syncThreadId: threadId,
+    createTarget:
+      canCreateTerminal && threadId !== undefined
+        ? { kind: "thread", threadId }
+        : null,
+    isFocused,
+    acceptsSession: acceptsThreadTerminal,
+    tabsCarryTarget: false,
+    reveal: openCompactDrawer,
+    onCloseLastTab: secondaryPanelDrawerVisibility.closeDrawer,
+  });
+
+  const onAfterOpenNewTab = useCallback(() => {
+    setShouldAutoFocusNewTab(true);
+  }, []);
+
+  const {
+    appNavigationCapabilities,
+    handleActivateFileTab,
+    handleCloseWindowRequest,
+    handleOpenNewTab,
+    handleSelectFileSearchResult,
+    openAttachment,
+    renderBrowserDeck,
+  } = useSecondaryPanelCommands({
+    isFocused,
+    isPanelOpen: isSecondaryPanelOpen,
+    activeTab: activeFixedSecondaryTab,
+    pluginDetails,
+    terminals,
+    openTab,
+    openNewTab,
+    reopenClosedTab,
+    closeTab,
+    closePanel: closeSecondaryPanel,
+    activateTab,
+    selectFileSearchResult,
+    reveal: openCompactDrawer,
+    onAfterOpenNewTab,
+    openFilePreview: openLiveFilePreview,
+    openFixedTab,
+    browserDeck: {
+      activeBrowserTabId: activeBrowserTab?.id ?? null,
+      browserTabs,
+      environmentId: thread?.environmentId ?? null,
+      panelBrowser,
+      threadId: thread?.id ?? null,
+      updateBrowserTab,
     },
-    [activateTab, openCompactDrawer],
-  );
+  });
 
   const widenPanelForPreview = useSetAtom(widenSecondaryPanelForPreviewAtom);
 
@@ -1766,14 +1721,6 @@ function ThreadDetailViewInternal(
     [handleSecondaryPanelChange, threadFixedViewTabs],
   );
 
-  const openAttachment = useCallback(
-    (attachment: OpenAttachmentRequest) => {
-      openTab({ kind: "attachment-file-preview", ...attachment });
-      openCompactDrawer();
-    },
-    [openCompactDrawer, openTab],
-  );
-
   const navigateInPaneRef = useLatestRef(navigateInPane);
 
   const resolveMentionLink = useCallback<PromptMentionLinkResolver>(
@@ -1840,30 +1787,6 @@ function ThreadDetailViewInternal(
     ],
   );
 
-  const handleOpenNewTab = useCallback(() => {
-    openNewTab();
-    openCompactDrawer();
-    setShouldAutoFocusNewTab(true);
-  }, [openCompactDrawer, openNewTab]);
-
-  useAppCommandHandler("panel.newTab", () => {
-    if (!isFocused) return false;
-    handleOpenNewTab();
-
-    return true;
-  });
-  useAppCommandHandler("panel.reopenClosedTab", () => {
-    if (!isFocused || !reopenClosedTab(pluginDetails)) return false;
-    openCompactDrawer();
-
-    return true;
-  });
-  useAppCommandHandler("file.quickOpen", () => {
-    if (!isFocused) return false;
-    handleOpenNewTab();
-
-    return true;
-  });
   useEffect(() => {
     if (!isFocused) {
       return;
@@ -1881,70 +1804,6 @@ function ThreadDetailViewInternal(
 
     return desktopInfo.onOpenNewTab(handleOpenNewTab);
   }, [handleOpenNewTab, isFocused]);
-
-  const acceptsThreadTerminal = useCallback(
-    (session: TerminalSession) => session.threadId === threadId,
-    [threadId],
-  );
-
-  const terminals = usePanelTerminals({
-    panelStateId: threadId,
-    syncThreadId: threadId,
-    createTarget:
-      canCreateTerminal && threadId !== undefined
-        ? { kind: "thread", threadId }
-        : null,
-    isFocused,
-    acceptsSession: acceptsThreadTerminal,
-    tabsCarryTarget: false,
-    reveal: openCompactDrawer,
-    onCloseLastTab: secondaryPanelDrawerVisibility.closeDrawer,
-  });
-
-  const appNavigationCapabilities = useMemo(
-    () => ({
-      openFilePreview: openLiveFilePreview,
-      openFixedTab,
-      openTerminal: terminals.open,
-    }),
-    [openLiveFilePreview, openFixedTab, terminals.open],
-  );
-
-  const handleCloseWindowRequest = useCallback(() => {
-    if (pluginDetails.activePluginId !== null) {
-      pluginDetails.close(pluginDetails.activePluginId);
-
-      return true;
-    }
-
-    if (!isSecondaryPanelOpen) {
-      return false;
-    }
-
-    if (
-      activeFixedSecondaryTab !== null &&
-      isSecondaryFileTab(activeFixedSecondaryTab)
-    ) {
-      if (activeFixedSecondaryTab.kind === "terminal") {
-        terminals.close(activeFixedSecondaryTab.terminalId);
-      } else {
-        closeTab(activeFixedSecondaryTab.id);
-      }
-
-      return true;
-    }
-
-    closeSecondaryPanel();
-
-    return true;
-  }, [
-    activeFixedSecondaryTab,
-    closeSecondaryPanel,
-    closeTab,
-    isSecondaryPanelOpen,
-    pluginDetails,
-    terminals,
-  ]);
 
   useAppCommandHandler("panel.toggle", () => {
     if (!isFocused) return false;
@@ -3421,7 +3280,7 @@ function ThreadDetailViewInternal(
   };
 
   const panelTabs = buildSecondaryPanelRenderableTabs({
-    tabs: syncedOrderedSecondaryFileTabs,
+    tabs: orderedSecondaryFileTabs,
     pluginActions: pluginThreadPanelActions,
     terminalsById,
     terminals,

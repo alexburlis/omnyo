@@ -17,7 +17,6 @@ import {
 import { SOURCE_CODE_MAX_LINES } from "@/components/code/source-code-budget";
 import { SecondaryPanelFilePreview } from "./ThreadStorageFilePreview";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { HttpError } from "@/lib/api";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import {
   PierreWorkerPoolGateContext,
@@ -967,7 +966,7 @@ describe("FilePreview", () => {
       <SecondaryPanelFilePreview
         activePath="docs/huge.bin"
         error={
-          new HttpError({
+          new OmnyoHttpError({
             status: 413,
             message: "File is too large to preview",
             code: "file_too_large",
@@ -1018,7 +1017,14 @@ describe("FilePreview", () => {
       render(
         <SecondaryPanelFilePreview
           activePath="does-not-exist.md"
-          error={new HttpError({ status: 404, message: "Not found" })}
+          error={
+            new OmnyoHttpError({
+              status: 404,
+              code: null,
+              message: "Not found",
+              body: undefined,
+            })
+          }
           filePreview={
             cached
               ? {

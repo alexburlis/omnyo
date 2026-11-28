@@ -1,5 +1,4 @@
 import { toRecord } from "@omnyo/core-ui";
-import { HttpError } from "@/lib/api";
 import { OmnyoHttpError } from "@/lib/sdk";
 
 export const PROMPT_HISTORY_STALE_TIME_MS = 10_000;
@@ -56,7 +55,7 @@ export function isTransientReadError(error: unknown): boolean {
     return true;
   }
 
-  if (error instanceof HttpError || error instanceof OmnyoHttpError) {
+  if (error instanceof OmnyoHttpError) {
     return false;
   }
 
@@ -85,7 +84,7 @@ export function shouldRetryTransientReadQuery(
 
   return (
     isTransientReadError(error) ||
-    ((error instanceof HttpError || error instanceof OmnyoHttpError) &&
+    (error instanceof OmnyoHttpError &&
       toRecord(error.body)?.retryable === true)
   );
 }

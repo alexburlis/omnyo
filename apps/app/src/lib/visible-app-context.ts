@@ -122,7 +122,7 @@ export function useVisibleAppContext(): ExperimentalVisibleAppContext {
           ? "compose"
           : pathname.startsWith("/plugins/")
             ? "plugin"
-            : route.isToolsView || route.isSkillsView
+            : route.isToolsView
               ? "tools"
               : "other";
 

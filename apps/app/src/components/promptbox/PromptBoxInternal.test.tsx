@@ -2476,12 +2476,16 @@ describe("PromptBoxInternal submit shortcuts", () => {
         openMenu();
         fireEvent.click(screen.getByRole("menuitem", { name: "Save draft" }));
         expect(saveDraft).toHaveBeenCalledOnce();
-        expect(saveDraft.mock.calls[0]?.[0].view.draft.text).toBe("Follow up");
+        expect(saveDraft.mock.calls[0]?.[0].composer.draft.text).toBe(
+          "Follow up",
+        );
 
         openMenu();
         fireEvent.click(screen.getByRole("menuitem", { name: "Send later" }));
         expect(schedule).toHaveBeenCalledOnce();
-        expect(schedule.mock.calls[0]?.[0].view.draft.text).toBe("Follow up");
+        expect(schedule.mock.calls[0]?.[0].composer.draft.text).toBe(
+          "Follow up",
+        );
         expect(onSubmit).toHaveBeenCalledTimes(swapSubmitActions ? 1 : 0);
         expect(onModifierSubmit).toHaveBeenCalledTimes(
           swapSubmitActions ? 0 : 1,

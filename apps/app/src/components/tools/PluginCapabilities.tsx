@@ -37,8 +37,7 @@ import {
   getPluginPanelRoutePath,
   getRootComposeRoutePath,
   getSettingsRoutePath,
-  getSkillDetailRoutePath,
-  getSkillsRoutePath,
+  SKILLS_PANEL,
 } from "@/lib/route-paths";
 import { getPluginHomepageSectionAnchor } from "@/lib/plugin-homepage-section";
 import { projectSkillsQueryKey } from "@/hooks/queries/query-keys";
@@ -443,9 +442,11 @@ export function PluginIncludes({
       return segments.at(-2) === capabilityId || skill.name === capabilityId;
     });
 
+    const skillsRoot = getPluginPanelRoutePath(SKILLS_PANEL);
+
     return installedSkill === undefined
-      ? `${getSkillsRoutePath()}?view=library`
-      : getSkillDetailRoutePath({ skillId: installedSkill.id });
+      ? skillsRoot
+      : `${skillsRoot}/installed/${encodeURIComponent(installedSkill.id)}`;
   };
 
   const declared = (kind: PluginCapability["kind"]): PluginCapabilityItem[] =>

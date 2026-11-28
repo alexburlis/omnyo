@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
@@ -19,14 +13,12 @@ import {
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
 import { PluginDetail } from "./PluginDetail";
-import { SkillDetailView, splitMarkdownIntoChunks } from "./SkillDetailView";
 import { projectSkillsQueryKey } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
 import {
   makePluginListItem,
   makePluginRegistrationSet,
 } from "@/test/fixtures/plugins";
-import { buildMarkdownFileImageRouting } from "@/components/ui/markdown-file-image-routing";
 
 afterEach(() => {
   cleanup();
@@ -392,7 +384,10 @@ describe("Plugin detail recipe", () => {
       ["GitHub threads", "/settings/appearance"],
       ["Markdown viewer", "/settings/files"],
       ["GitHub Dark", "/settings/appearance"],
-      ["review", `/skills/library/skill_${"a".repeat(64)}`],
+      [
+        "review",
+        `/plugins/skill-discovery/browse/installed/skill_${"a".repeat(64)}`,
+      ],
     ] as const;
 
     for (const [name, href] of destinations) {
@@ -435,7 +430,7 @@ describe("Plugin detail recipe", () => {
 
     expect(
       screen.getByRole("link", { name: "review" }).getAttribute("href"),
-    ).toBe("/skills?view=library");
+    ).toBe("/plugins/skill-discovery/browse");
     expect(listSkills).not.toHaveBeenCalled();
   });
 
@@ -528,246 +523,5 @@ describe("Plugin detail recipe", () => {
     expect(renderedRecipe(container).map(([, label]) => label)).not.toContain(
       "Capabilities",
     );
-  });
-});
-
-describe("Detail page header slots", () => {
-  it("renders actions, provenance badge, and overflow menu together", () => {
-    const { container } = render(
-      <SkillDetailView
-        title="writing-voice"
-        path="/skills/writing-voice/SKILL.md"
-        files={["/skills/writing-voice/SKILL.md"]}
-        selectedPath="/skills/writing-voice/SKILL.md"
-        onSelectFile={() => {}}
-        contentState={{ kind: "ready", content: "# writing-voice" }}
-        headerActions={<button type="button">Fork</button>}
-        titleBadge={{
-          label: "Imported",
-          tooltip: "Discovered in Claude Code",
-        }}
-        overflowMenu={<button type="button">More</button>}
-      />,
-    );
-
-    const header = container.querySelector("h1")?.closest("div")?.parentElement;
-    expect(header).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Fork" })).toBeTruthy();
-    expect(screen.getByText("Imported")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
-  });
-});
-
-function renderSkill(files: readonly string[]) {
-  return render(
-    <SkillDetailView
-      title="writing-voice"
-      path="/skills/writing-voice/SKILL.md"
-      files={files}
-      selectedPath="/skills/writing-voice/SKILL.md"
-      onSelectFile={() => {}}
-      contentState={{ kind: "ready", content: "# writing-voice" }}
-    />,
-  );
-}
-
-describe("Skill detail recipe", () => {
-  it("links to the source and omits social proof", () => {
-    render(
-      <SkillDetailView
-        leading={<span>Skill</span>}
-        title="find-skills"
-        path="skills.sh/vercel-labs/skills/find-skills"
-        pathHref="https://www.skills.sh/vercel-labs/skills/find-skills"
-        files={["SKILL.md"]}
-        selectedPath="SKILL.md"
-        onSelectFile={() => {}}
-        contentState={{ kind: "ready", content: "# Find skills" }}
-      />,
-    );
-
-    const sourceLink = screen.getByRole("link", {
-      name: "Open skills.sh/vercel-labs/skills/find-skills in a new tab",
-    });
-
-    expect(sourceLink.getAttribute("href")).toBe(
-      "https://www.skills.sh/vercel-labs/skills/find-skills",
-    );
-    expect(sourceLink.getAttribute("target")).toBe("_blank");
-    expect(sourceLink.textContent).not.toContain("/SKILL.md");
-    expect(screen.queryByText("Registry social proof")).toBeNull();
-    expect(
-      screen
-        .getByRole("heading", { name: "Find skills" })
-        .closest(".overflow-auto"),
-    ).toBeNull();
-    expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
-  });
-
-  it("routes relative images from Markdown skill files", () => {
-    const markdownLinkRouting = buildMarkdownFileImageRouting({
-      path: "/skills/writing-voice/SKILL.md",
-      rootPath: "/skills/writing-voice",
-      threadId: null,
-      resolveRelativeSrc: (path) => `/skill-preview/${path}`,
-    });
-
-    render(
-      <SkillDetailView
-        title="writing-voice"
-        path="/skills/writing-voice/SKILL.md"
-        files={["SKILL.md"]}
-        selectedPath="SKILL.md"
-        onSelectFile={() => {}}
-        contentState={{
-          kind: "ready",
-          content: "![example](assets/example.png)",
-        }}
-        markdownLinkRouting={markdownLinkRouting}
-      />,
-    );
-
-    expect(
-      screen.getByRole("img", { name: "example" }).getAttribute("src"),
-    ).toBe("/skill-preview/assets/example.png");
-  });
-
-  it("shows only Definition for a single-file skill", () => {
-    const { container } = renderSkill(["/skills/writing-voice/SKILL.md"]);
-
-    expect(renderedRecipe(container)).toEqual([["definition", "SKILL.md"]]);
-  });
-
-  it("puts Files ahead of Definition for a multi-file skill", () => {
-    const { container } = renderSkill([
-      "/skills/writing-voice/SKILL.md",
-      "/skills/writing-voice/reference.md",
-    ]);
-
-    expect(renderedRecipe(container)).toEqual([
-      ["includes", "Files"],
-      ["definition", "SKILL.md"],
-    ]);
-  });
-
-  it("keeps short skill content in one chunk with no sentinel or pager", () => {
-    const { container } = renderSkill(["/skills/writing-voice/SKILL.md"]);
-
-    const viewport = container.querySelector<HTMLElement>(
-      "[data-skill-content-viewport]",
-    );
-
-    expect(viewport).not.toBeNull();
-    expect(
-      screen.queryByRole("navigation", { name: "Skill content pagination" }),
-    ).toBeNull();
-    expect(
-      container.querySelector("[data-resource-infinite-sentinel]"),
-    ).toBeNull();
-  });
-
-  it("loads more chunks as the sentinel is reached, with no page buttons", () => {
-    const intersectionCallbacks = new Set<IntersectionObserverCallback>();
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class IntersectionObserverMock {
-        constructor(private readonly callback: IntersectionObserverCallback) {
-          intersectionCallbacks.add(this.callback);
-        }
-        observe() {}
-        unobserve() {}
-        disconnect() {
-          intersectionCallbacks.delete(this.callback);
-        }
-      },
-    );
-
-    try {
-      const section = (marker: string) =>
-        `## ${marker}\n${Array.from({ length: 125 }, (_, i) => `${marker} line ${i}`).join("\n")}\n`;
-
-      const content = `${section("alpha")}\n${section("omega")}`;
-
-      const { container } = render(
-        <SkillDetailView
-          title="writing-voice"
-          path="/skills/writing-voice/SKILL.md"
-          files={["/skills/writing-voice/SKILL.md"]}
-          selectedPath="/skills/writing-voice/SKILL.md"
-          onSelectFile={() => {}}
-          contentState={{ kind: "ready", content }}
-        />,
-      );
-
-      expect(screen.getByText(/alpha line 0/)).toBeTruthy();
-      expect(screen.queryByText(/omega line 0/)).toBeNull();
-      expect(
-        container.querySelector("[data-resource-infinite-sentinel]"),
-      ).not.toBeNull();
-      expect(screen.queryByRole("button", { name: /Next/ })).toBeNull();
-
-      act(() => {
-        for (const callback of intersectionCallbacks) {
-          callback(
-            [{ isIntersecting: true } as IntersectionObserverEntry],
-            {} as IntersectionObserver,
-          );
-        }
-      });
-
-      expect(screen.getByText(/omega line 0/)).toBeTruthy();
-      expect(
-        container.querySelector("[data-resource-infinite-sentinel]"),
-      ).toBeNull();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("never splits a chunk inside a code fence", () => {
-    const fenced = [
-      "intro",
-      "",
-      "```bash",
-      ...Array.from({ length: 200 }, (_, i) => `command ${i}`),
-      "```",
-      "",
-      "outro",
-    ].join("\n");
-
-    const chunks = splitMarkdownIntoChunks(fenced);
-
-    for (const chunk of chunks) {
-      const fenceCount = chunk
-        .split("\n")
-        .filter((line) => line.startsWith("```")).length;
-
-      expect(fenceCount % 2).toBe(0);
-    }
-
-    expect(chunks.join("\n")).toBe(fenced);
-  });
-
-  it.each([
-    ["a tilde line inside a backtick fence", "```bash", "~~~", "```"],
-    ["a shorter run inside a longer fence", "````md", "```", "````"],
-  ])("keeps %s from closing the fence", (_, opener, inner, closer) => {
-    const fenced = [
-      opener,
-      ...Array.from({ length: 118 }, (_, i) => `command ${i}`),
-      inner,
-      "",
-      "still code",
-      closer,
-      "",
-      "outro",
-    ].join("\n");
-
-    const chunks = splitMarkdownIntoChunks(fenced);
-
-    expect(chunks).toHaveLength(2);
-    expect(chunks[0]).toContain("still code");
-    expect(chunks[1]).toBe("outro");
-    expect(chunks.join("\n")).toBe(fenced);
   });
 });

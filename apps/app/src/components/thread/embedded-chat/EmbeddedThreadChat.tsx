@@ -3,7 +3,7 @@ import { isRunningThreadRuntimeDisplayStatus } from "@omnyo/client-core";
 import { useQueuedMessagesExpanded } from "@/components/promptbox/banner/queued-messages-expanded";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import type { EmbeddedConversation } from "@/lib/embedded-conversation";
-import { prepareComposerAttachmentSubmission } from "@/lib/composer-attachment-submission";
+import { runComposerDraftSubmission } from "@/lib/run-composer-draft-submission";
 import type { CapturedAttachmentUploads } from "@/components/promptbox/usePendingAttachmentUploads";
 import type { ComposerSendSlot } from "@/lib/composer-send-queue";
 import {
@@ -20,12 +20,7 @@ import {
   type ThreadQueuedMessage,
 } from "@omnyo/domain";
 import type { SendMessageDelivery } from "@omnyo/server-contract";
-import type {
-  ComposerSelection,
-  ComposerSubmitOptions,
-  JsonValue,
-} from "@omnyo/plugin-sdk";
-import { readExecutionSelection } from "@/components/promptbox/composer-selection-settle";
+import type { ComposerSubmitOptions, JsonValue } from "@omnyo/plugin-sdk";
 import type { ModelPickerSelection } from "@/components/pickers/model-picker-selection";
 import type {
   AttachmentsConfig,
@@ -89,7 +84,7 @@ import type { PromptDraftState } from "@omnyo/client-core";
 import type { PromptDraftScope } from "@/hooks/usePromptDraftStorage";
 import { appToast } from "@/components/ui/app-toast";
 import {
-  buildSideChatSubmitMode,
+  buildFollowUpSubmitMode,
   canSubmitFollowUpShortcut,
   shouldQueueFollowUpMessage,
 } from "@omnyo/client-core";
@@ -103,9 +98,8 @@ import { useLatestRef } from "@/hooks/useLatestRef";
 import { useComposerTypeahead } from "./useComposerTypeahead";
 import { useInlineQueuedMessageEditing } from "./useInlineQueuedMessageEditing";
 import { useQueuedMessageActions } from "./useQueuedMessageActions";
+import { useQueuedMessageComposerHost } from "./useQueuedMessageComposerHost";
 import { inlineQueuedExecutionControls } from "./inline-queued-execution";
-
-const NO_QUEUED_EDITOR_SELECTION: ComposerSelection = {};
 
 function reportQueuedSendDelivery(delivery: SendMessageDelivery): void {
   if (delivery !== "queued") {
@@ -491,8 +485,7 @@ function EmbeddedThreadChatWithComposer({
 
   const submitMode = useMemo<FollowUpComposerProps["submitMode"]>(
     () =>
-      buildSideChatSubmitMode({
-        childThreadId: threadId,
+      buildFollowUpSubmitMode({
         hasPendingInteraction: hasComposerBlockingPendingInteraction,
         isDefaultExecutionOptionsLoading: false,
         isStopRequested,
@@ -504,7 +497,6 @@ function EmbeddedThreadChatWithComposer({
       hasComposerBlockingPendingInteraction,
       handleStopThread,
       isStopRequested,
-      threadId,
     ],
   );
 
@@ -559,54 +551,54 @@ function EmbeddedThreadChatWithComposer({
       clearCurrentDraft = false,
       pendingTranscript?: () => Promise<string>,
     ) => {
-      const submission = prepareComposerAttachmentSubmission({
+      await runComposerDraftSubmission({
         scope: composer.draftScope,
         conversation,
         draft: submittedDraft,
         uploads: capturedUploads,
         pendingTranscript,
+        sendReservation,
+        clearDraft: clearCurrentDraft
+          ? { kind: "always", clear: clearSubmittedDraft }
+          : { kind: "none" },
+        clearAttachmentError: () => setBottomAttachmentError(null),
+        restoreFailedDraft,
+        onPrepare: (submission) => {
+          if (submission.input.length === 0) {
+            throw new Error("Type a message before submitting it.");
+          }
+
+          return "continue";
+        },
+        onDispatch: async (submission) => {
+          const result = await sendThreadMessageAsync({
+            id: threadId,
+            ...(sendReservation === undefined ? {} : { sendReservation }),
+            input: submission.input,
+            prepareInput: submission.prepareInput,
+            mode: "queue-if-active",
+            ...executionRequestFields,
+            ...(options.sendAt === undefined ? {} : { sendAt: options.sendAt }),
+            ...(pluginSubmission === undefined ? {} : { pluginSubmission }),
+          });
+
+          reportQueuedSendDelivery(
+            result.delivery === "stored" || result.delivery === "waiting"
+              ? "sent"
+              : result.delivery,
+          );
+        },
+        onError: (error) => {
+          throw new Error(
+            getMutationErrorMessage({
+              error,
+              fallbackMessage: "Failed to submit message",
+              lifecycleOperation: "send_message",
+            }),
+          );
+        },
+        rethrowError: true,
       });
-
-      if (submission.input.length === 0) {
-        sendReservation?.cancel();
-        capturedUploads?.restore();
-        submission.complete();
-        throw new Error("Type a message before submitting it.");
-      }
-
-      if (clearCurrentDraft) clearSubmittedDraft(submittedDraft);
-      setBottomAttachmentError(null);
-
-      try {
-        const result = await sendThreadMessageAsync({
-          id: threadId,
-          ...(sendReservation === undefined ? {} : { sendReservation }),
-          input: submission.input,
-          prepareInput: submission.prepareInput,
-          mode: "queue-if-active",
-          ...executionRequestFields,
-          ...(options.sendAt === undefined ? {} : { sendAt: options.sendAt }),
-          ...(pluginSubmission === undefined ? {} : { pluginSubmission }),
-        });
-
-        reportQueuedSendDelivery(
-          result.delivery === "stored" || result.delivery === "waiting"
-            ? "sent"
-            : result.delivery,
-        );
-        submission.complete();
-      } catch (error) {
-        sendReservation?.cancel();
-        submission.restoreFailed(restoreFailedDraft);
-
-        throw new Error(
-          getMutationErrorMessage({
-            error,
-            fallbackMessage: "Failed to submit message",
-            lifecycleOperation: "send_message",
-          }),
-        );
-      }
     },
     [
       composer.draftScope,
@@ -640,38 +632,24 @@ function EmbeddedThreadChatWithComposer({
 
   const handleSubmit = useCallback(
     (options?: { sendNow?: true }) => {
-      const submittedDraft = promptDraft.getCurrent();
-      const capturedUploads = captureBottomUploads();
-
-      const submission = prepareComposerAttachmentSubmission({
+      void runComposerDraftSubmission({
         scope: composer.draftScope,
         conversation,
-        draft: submittedDraft,
-        uploads: capturedUploads,
-      });
-
-      if (submission.input.length === 0) {
-        submission.complete();
-
-        return;
-      }
-
-      if (!promptDraft.clearIfCurrentMatches(submittedDraft)) {
-        capturedUploads?.restore();
-        submission.complete();
-
-        return;
-      }
-
-      setBottomAttachmentError(null);
-      void defaultSendOrQueueInput(
-        submission.input,
-        submission.prepareInput,
-        options,
-      )
-        .then(() => submission.complete())
-        .catch((error) => {
-          submission.restoreFailed(promptDraft.restoreFailedDraft);
+        draft: promptDraft.getCurrent(),
+        uploads: captureBottomUploads(),
+        clearDraft: {
+          kind: "match",
+          clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
+        },
+        clearAttachmentError: () => setBottomAttachmentError(null),
+        restoreFailedDraft: promptDraft.restoreFailedDraft,
+        onDispatch: (submission) =>
+          defaultSendOrQueueInput(
+            submission.input,
+            submission.prepareInput,
+            options,
+          ),
+        onError: (error) => {
           showMutationErrorToast({
             error,
             fallbackMessage: "Failed to send message",
@@ -679,7 +657,8 @@ function EmbeddedThreadChatWithComposer({
               ? "queue_message"
               : "send_message",
           });
-        });
+        },
+      });
     },
     [
       composer.draftScope,
@@ -726,64 +705,58 @@ function EmbeddedThreadChatWithComposer({
         return;
       }
 
-      const submittedDraft = promptDraft.getCurrent();
-      const capturedUploads = captureBottomUploads();
-
-      const submission = prepareComposerAttachmentSubmission({
+      void runComposerDraftSubmission({
         scope: composer.draftScope,
         conversation,
-        draft: submittedDraft,
-        uploads: capturedUploads,
-      });
+        draft: promptDraft.getCurrent(),
+        uploads: captureBottomUploads(),
+        clearDraft: {
+          kind: "match",
+          clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
+        },
+        clearAttachmentError: () => setBottomAttachmentError(null),
+        restoreFailedDraft: promptDraft.restoreFailedDraft,
+        onPrepare: (submission) => {
+          if (submission.input.length === 0) {
+            const nextQueuedMessage = queuedMessages[0];
 
-      if (submission.input.length === 0) {
-        submission.complete();
-        const nextQueuedMessage = queuedMessages[0];
+            if (nextQueuedMessage) {
+              void sendQueuedMessageById({
+                guard: "current-head",
+                messageId: nextQueuedMessage.id,
+                mode: "steer",
+              });
+            }
 
-        if (nextQueuedMessage) {
-          void sendQueuedMessageById({
-            guard: "current-head",
-            messageId: nextQueuedMessage.id,
-            mode: "steer",
+            return "abort";
+          }
+
+          return "continue";
+        },
+        onDispatch: async (submission) => {
+          const result = await sendThreadMessage.mutateAsync({
+            id: threadId,
+            input: submission.input,
+            prepareInput: submission.prepareInput,
+            mode: "steer-if-active",
+            ...options,
+            ...executionRequestFields,
           });
-        }
 
-        return;
-      }
-
-      if (!promptDraft.clearIfCurrentMatches(submittedDraft)) {
-        capturedUploads?.restore();
-        submission.complete();
-
-        return;
-      }
-
-      setBottomAttachmentError(null);
-      void sendThreadMessage
-        .mutateAsync({
-          id: threadId,
-          input: submission.input,
-          prepareInput: submission.prepareInput,
-          mode: "steer-if-active",
-          ...options,
-          ...executionRequestFields,
-        })
-        .then((result) => {
           reportQueuedSendDelivery(
             result.delivery === "stored" || result.delivery === "waiting"
               ? "sent"
               : result.delivery,
           );
-          submission.complete();
-        })
-        .catch((error) => {
-          submission.restoreFailed(promptDraft.restoreFailedDraft);
+        },
+        onError: (error) => {
           showMutationErrorToast({
             error,
             fallbackMessage: "Failed to send message",
             lifecycleOperation: "send_message",
           });
-        });
+        },
+      });
     },
     [
       composer.draftScope,
@@ -824,28 +797,6 @@ function EmbeddedThreadChatWithComposer({
 
   const restoreHistoryDraft = composerActions.restoreDraft;
 
-  const queuedEditSessionId = inlineEditingQueuedMessage?.editSessionId ?? null;
-
-  const queuedEditOwnerThreadId =
-    inlineEditingQueuedMessage?.ownerThreadId ?? null;
-
-  const queuedEditMessageId =
-    inlineEditingQueuedMessage?.queuedMessageId ?? null;
-
-  const queuedComposerIdentity = useMemo(
-    () =>
-      queuedEditSessionId === null ||
-      queuedEditOwnerThreadId === null ||
-      queuedEditMessageId === null
-        ? null
-        : {
-            editSessionId: queuedEditSessionId,
-            ownerThreadId: queuedEditOwnerThreadId,
-            queuedMessageId: queuedEditMessageId,
-          },
-    [queuedEditMessageId, queuedEditOwnerThreadId, queuedEditSessionId],
-  );
-
   const bottomScope = composer.pluginComposerBottomScope ?? null;
 
   const bottomComposerHostIdentity = useMemo(
@@ -856,24 +807,11 @@ function EmbeddedThreadChatWithComposer({
     [composer.composerIdentity, surfaceKey],
   );
 
-  const queuedComposerHostIdentity = useMemo(
-    () =>
-      queuedComposerIdentity
-        ? createPluginComposerHostIdentity(
-            `queued-message:${queuedComposerIdentity.ownerThreadId}:${queuedComposerIdentity.queuedMessageId}:${queuedComposerIdentity.editSessionId}:active`,
-          )
-        : null,
-    [queuedComposerIdentity],
-  );
-
   const activeBottomComposerIdentityRef = useRef<string | null>(null);
-  const activeQueuedComposerIdentityRef = useRef<string | null>(null);
   const currentPromptDraftRef = useRef(currentPromptDraft);
-  const committedInlineEditRef = useRef(inlineEditingQueuedMessage);
   useLayoutEffect(() => {
     currentPromptDraftRef.current = currentPromptDraft;
-    committedInlineEditRef.current = inlineEditingQueuedMessage;
-  }, [currentPromptDraft, inlineEditingQueuedMessage]);
+  }, [currentPromptDraft]);
   useLayoutEffect(() => {
     activeBottomComposerIdentityRef.current = bottomComposerHostIdentity;
 
@@ -885,23 +823,7 @@ function EmbeddedThreadChatWithComposer({
       }
     };
   }, [bottomComposerHostIdentity]);
-  useLayoutEffect(() => {
-    activeQueuedComposerIdentityRef.current =
-      queuedComposerHostIdentity ?? null;
-
-    return () => {
-      if (
-        activeQueuedComposerIdentityRef.current === queuedComposerHostIdentity
-      ) {
-        activeQueuedComposerIdentityRef.current = null;
-      }
-    };
-  }, [queuedComposerHostIdentity]);
   const subscribeBottomDraft = useComposerHostDraftNotifier(currentPromptDraft);
-
-  const subscribeQueuedDraft = useComposerHostDraftNotifier(
-    inlineEditingQueuedMessage?.draft ?? null,
-  );
 
   const bottomSelection = useMemo(
     () => ({
@@ -927,26 +849,6 @@ function EmbeddedThreadChatWithComposer({
   const { getSelection, subscribeSelection } = useComposerHostSelection(
     bottomComposerHostIdentity,
     bottomSelection,
-  );
-
-  const queuedSelection = useMemo(
-    () =>
-      inlineEditingQueuedMessage
-        ? readExecutionSelection({
-            selectedProviderId,
-            selectedThreadModel: inlineEditingQueuedMessage.model,
-            reasoningLevel: inlineEditingQueuedMessage.reasoningLevel,
-            serviceTier: inlineEditingQueuedMessage.serviceTier,
-            supportsServiceTier,
-            permissionMode: inlineEditingQueuedMessage.permissionMode,
-          })
-        : NO_QUEUED_EDITOR_SELECTION,
-    [inlineEditingQueuedMessage, selectedProviderId, supportsServiceTier],
-  );
-
-  const queuedComposerSelection = useComposerHostSelection(
-    queuedComposerHostIdentity ?? "",
-    queuedSelection,
   );
 
   const setStoredPromptDraft = promptDraft.setDraft;
@@ -1007,86 +909,37 @@ function EmbeddedThreadChatWithComposer({
     subscribeSelection,
   ]);
 
-  const queuedPluginComposerHost = useMemo<PluginComposerHost | null>(() => {
-    if (
-      queuedComposerIdentity === null ||
-      queuedComposerHostIdentity === null
-    ) {
-      return null;
-    }
+  const handleSetInlineQueuedDraft = useCallback<
+    Parameters<typeof useQueuedMessageComposerHost>[0]["onSetDraft"]
+  >(
+    (draft, isCurrentSession) => {
+      updateInlineQueuedMessage((current) =>
+        isCurrentSession(current) ? { ...current, draft } : current,
+      );
+    },
+    [updateInlineQueuedMessage],
+  );
 
-    const identity = queuedComposerHostIdentity;
+  const handleFocusInlineQueuedComposer = useCallback(() => {
+    setInlineComposerFocusNonce((nonce) => nonce + 1);
+  }, []);
 
-    const initialDraft = inlineEditingQueuedMessageRef.current?.draft ?? {
-      attachments: [],
-      mentions: [],
-      text: "",
-    };
-
-    const queuedEdit = queuedComposerIdentity;
-
-    const isCurrentQueuedEdit = (
-      current: typeof inlineEditingQueuedMessageRef.current,
-    ): current is NonNullable<typeof current> =>
-      queuedEdit !== null &&
-      current?.editSessionId === queuedEdit.editSessionId &&
-      current.ownerThreadId === queuedEdit.ownerThreadId &&
-      current.queuedMessageId === queuedEdit.queuedMessageId;
-
-    return {
-      scope: {
-        kind: "queued-message",
-        threadId: queuedEdit.ownerThreadId,
-        queuedMessageId: queuedEdit.queuedMessageId,
-      },
-      textEffectKey: identity,
-      getCurrent: () => {
-        if (activeQueuedComposerIdentityRef.current !== identity) {
-          return initialDraft;
-        }
-
-        const currentQueuedEdit = committedInlineEditRef.current;
-
-        return isCurrentQueuedEdit(currentQueuedEdit)
-          ? currentQueuedEdit.draft
-          : initialDraft;
-      },
-      subscribeDraft: subscribeQueuedDraft,
-      getSelection: queuedComposerSelection.getSelection,
-      subscribeSelection: queuedComposerSelection.subscribeSelection,
-      setDraft: (draft) => {
-        if (activeQueuedComposerIdentityRef.current !== identity) {
-          return;
-        }
-
-        updateInlineQueuedMessage((current) =>
-          isCurrentQueuedEdit(current) ? { ...current, draft } : current,
-        );
-      },
-      isAvailable: () =>
-        activeQueuedComposerIdentityRef.current === identity &&
-        isCurrentQueuedEdit(committedInlineEditRef.current),
-      focus: () => {
-        if (activeQueuedComposerIdentityRef.current === identity) {
-          setInlineComposerFocusNonce((nonce) => nonce + 1);
-        }
-      },
-    };
-  }, [
-    inlineEditingQueuedMessageRef,
-    queuedComposerIdentity,
-    queuedComposerHostIdentity,
-    queuedComposerSelection,
-    subscribeQueuedDraft,
-    updateInlineQueuedMessage,
-  ]);
+  const {
+    host: queuedPluginComposerHost,
+    textEffects: queuedComposerTextEffects,
+    restoreHistoryDraft: restoreQueuedHistoryDraft,
+  } = useQueuedMessageComposerHost({
+    editState: inlineEditingQueuedMessage,
+    editStateRef: inlineEditingQueuedMessageRef,
+    selectedProviderId,
+    supportsServiceTier,
+    onSetDraft: handleSetInlineQueuedDraft,
+    onFocus: handleFocusInlineQueuedComposer,
+    uniqueOwnershipKey: true,
+  });
 
   const bottomComposerTextEffects = useComposerTextEffects(
     bottomPluginComposerHost?.textEffectKey ?? null,
-  );
-
-  const queuedComposerTextEffects = useComposerTextEffects(
-    queuedPluginComposerHost?.textEffectKey ?? null,
   );
 
   const isProvisioningSustained = useSustainedFlag(
@@ -1132,15 +985,6 @@ function EmbeddedThreadChatWithComposer({
       steerActiveThreadOnEnter,
       submitMode,
     ],
-  );
-
-  const restoreQueuedHistoryDraft = useCallback(
-    (draft: PromptDraftState) => {
-      if (queuedPluginComposerHost === null)
-        throw new Error("This composer is no longer available.");
-      createCoreComposerActions(queuedPluginComposerHost).restoreDraft(draft);
-    },
-    [queuedPluginComposerHost],
   );
 
   const inlineComposerConfig = useMemo<FollowUpComposerProps | null>(

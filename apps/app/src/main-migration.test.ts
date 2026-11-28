@@ -6,13 +6,11 @@ afterEach(() => {
   sessionStorage.clear();
   document.body.innerHTML = "";
   delete document.documentElement.dataset.omnyoStorageMigrationError;
-  Reflect.deleteProperty(window, "__omnyoBrowserStorageAdmission");
   vi.resetModules();
 });
 
 it("imports browser preferences and starts the app without recovery", async () => {
   document.body.innerHTML = '<div id="root"></div>';
-  Reflect.set(window, "__omnyoBrowserStorageAdmission", Promise.resolve());
   const appEntry = vi.fn();
   vi.doMock("./app-entry", () => {
     appEntry();
@@ -35,7 +33,6 @@ it("imports browser preferences and starts the app without recovery", async () =
 
 it("shows recovery before importing app startup when pending state conflicts", async () => {
   document.body.innerHTML = '<div id="root"></div>';
-  Reflect.set(window, "__omnyoBrowserStorageAdmission", Promise.resolve());
 
   const legacy = JSON.stringify([
     { id: "pending_one", projectId: "project-one", realThreadId: "thread-one" },

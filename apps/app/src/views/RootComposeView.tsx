@@ -40,10 +40,7 @@ import { useWindowTitleBarHostsRightPanelToggle } from "@/components/layout/Wind
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import type { SecondaryPanelPaneRenderContext } from "@/components/secondary-panel/secondaryPanelTab";
-import {
-  LazyBrowserTabDeck,
-  preloadThreadSecondaryPanel,
-} from "@/components/secondary-panel/lazySecondaryPanelComponents";
+import { preloadThreadSecondaryPanel } from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import { EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { PageShell } from "@/components/ui/page-shell.js";
@@ -79,10 +76,7 @@ import {
   requestComposerFocus,
   subscribeComposerFocusRequests,
 } from "@/lib/composer-focus-requests";
-import {
-  AttachmentOpenerContext,
-  type OpenAttachmentRequest,
-} from "@/components/secondary-panel/AttachmentOpenerContext";
+import { AttachmentOpenerContext } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { PluginComposerHostProvider } from "@/components/plugin/plugin-composer-host";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import { useQuickCreateProjectConfig } from "@/hooks/useQuickCreateProject";
@@ -101,15 +95,10 @@ import {
   useFixedPanelTabsState,
   useFixedPanelTabsStorageMaintenance,
   useTouchFixedPanelTabsState,
-  useUpdateFixedPanelTabsState,
 } from "@/lib/fixed-panel-tabs";
 import type { MarkdownPreviewLinkHandler } from "@/components/ui/markdown-link";
 import { UrlOpenRoutingProvider } from "@/lib/url-open-routing";
-import {
-  AppNavigationHostProvider,
-  type AppFixedTabOpenIntent,
-} from "@/lib/app-navigation-host";
-import { openAppFixedTabFromDestinations } from "@/lib/app-fixed-tab-navigation";
+import { AppNavigationHostProvider } from "@/lib/app-navigation-host";
 import { useRootComposeProjectId } from "@/lib/root-compose-selection";
 import {
   ROOT_COMPOSE_PINNED_PANEL_TOGGLE_POSITION_CLASS,
@@ -119,16 +108,9 @@ import {
   shouldLoadThreadStorageFileList,
   useThreadStorageViewer,
 } from "@/components/secondary-panel/useThreadStorageViewer";
-import {
-  useThreadFileTabs,
-  type FileSearchSelection,
-} from "@/components/secondary-panel/useThreadFileTabs";
-import { isSecondaryFileTab } from "@omnyo/client-core";
+import { useThreadFileTabs } from "@/components/secondary-panel/useThreadFileTabs";
 import { buildSecondaryPanelRenderableTabs } from "@/components/secondary-panel/buildSecondaryPanelRenderableTabs";
-import {
-  buildTerminalSyncedSecondaryFileTabs,
-  syncTerminalTabsInFixedPanelState,
-} from "@/components/secondary-panel/terminalPanelTabs";
+import { useSecondaryPanelCommands } from "@/components/secondary-panel/useSecondaryPanelCommands";
 import {
   getActiveFixedSecondaryTab,
   useSetThreadSecondaryPanelSelection,
@@ -137,10 +119,7 @@ import {
   useThreadSecondaryPanelDrawerVisibility,
   useThreadSecondaryPanelVisibility,
 } from "./thread-detail/useThreadSecondaryPanelVisibility";
-import {
-  useAppCommandHandler,
-  useAppCommandShortcut,
-} from "@/components/commands/AppCommandProvider";
+import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import {
   useOptionalPaneContext,
   usePaneContext,
@@ -706,11 +685,6 @@ function RootComposeSurface({
     null,
   );
 
-  const updateFixedPanelTabsState = useUpdateFixedPanelTabsState(
-    ROOT_COMPOSE_FIXED_PANEL_STATE_ID,
-    null,
-  );
-
   const setRootSecondaryPanel = useSetThreadSecondaryPanelSelection(
     ROOT_COMPOSE_FIXED_PANEL_STATE_ID,
     null,
@@ -814,7 +788,6 @@ function RootComposeSurface({
   );
 
   const terminalSessions = loadedTerminalSessions ?? EMPTY_TERMINAL_SESSIONS;
-  const terminalsListLoaded = loadedTerminalSessions !== undefined;
 
   const terminalsById = useMemo(
     () => new Map(terminalSessions.map((session) => [session.id, session])),
@@ -870,30 +843,6 @@ function RootComposeSurface({
     openPluginPanel,
     projectId: isProjectless ? null : projectId,
   });
-
-  const syncedOrderedSecondaryFileTabs = useMemo(
-    () =>
-      loadedTerminalSessions === undefined
-        ? orderedSecondaryFileTabs
-        : buildTerminalSyncedSecondaryFileTabs({
-            orderedTabs: orderedSecondaryFileTabs,
-            terminalSessions: loadedTerminalSessions,
-          }),
-    [loadedTerminalSessions, orderedSecondaryFileTabs],
-  );
-
-  useEffect(() => {
-    if (!terminalsListLoaded) {
-      return;
-    }
-
-    updateFixedPanelTabsState((state) =>
-      syncTerminalTabsInFixedPanelState({
-        state,
-        terminalSessions,
-      }),
-    );
-  }, [terminalSessions, terminalsListLoaded, updateFixedPanelTabsState]);
 
   const canCreateRootTerminal = canCreateRootComposeTerminal({
     connectedHostIds,
@@ -963,13 +912,59 @@ function RootComposeSurface({
     closeWorkspacePanel();
   }, [dismissPluginDetails, closeWorkspacePanel]);
 
-  const openAttachment = useCallback(
-    (attachment: OpenAttachmentRequest) => {
-      openTab({ kind: "attachment-file-preview", ...attachment });
-      openCompactDrawer();
-    },
-    [openCompactDrawer, openTab],
+  const acceptsRootTerminal = useCallback(
+    (session: TerminalSession) =>
+      rootPanelTerminalTarget !== null &&
+      isRootComposeTerminalSession(session, rootPanelTerminalTarget),
+    [rootPanelTerminalTarget],
   );
+
+  const terminals = usePanelTerminals({
+    panelStateId: ROOT_COMPOSE_FIXED_PANEL_STATE_ID,
+    syncThreadId: null,
+    createTarget: canCreateRootTerminal ? rootPanelTerminalTarget : null,
+    isFocused: isFocusedPane,
+    acceptsSession: acceptsRootTerminal,
+    tabsCarryTarget: false,
+    reveal: openCompactDrawer,
+    onCloseLastTab: secondaryPanelDrawerVisibility.closeDrawer,
+  });
+
+  const onAfterOpenNewTab = useCallback(() => {
+    setShouldAutoFocusNewTab(true);
+  }, []);
+
+  const {
+    appNavigationCapabilities,
+    handleActivateFileTab,
+    handleCloseWindowRequest,
+    handleOpenNewTab,
+    handleSelectFileSearchResult,
+    openAttachment,
+    renderBrowserDeck,
+  } = useSecondaryPanelCommands({
+    isFocused: isFocusedPane,
+    isPanelOpen: isSecondaryPanelOpen,
+    activeTab: activeFixedSecondaryTab,
+    pluginDetails,
+    terminals,
+    openTab,
+    reopenClosedTab,
+    closeTab,
+    closePanel: closeSecondaryPanel,
+    activateTab,
+    selectFileSearchResult,
+    reveal: openCompactDrawer,
+    onAfterOpenNewTab,
+    openFilePreview: openLiveFilePreview,
+    browserDeck: {
+      browserTabs,
+      environmentId: rootPanelEnvironmentId,
+      panelBrowser,
+      threadId: rootPanelThreadId,
+      updateBrowserTab,
+    },
+  });
 
   const resolveMentionLink = useCallback<PromptMentionLinkResolver>(
     (resource) => {
@@ -1035,90 +1030,6 @@ function RootComposeSurface({
     ],
   );
 
-  const renderBrowserDeck = useCallback(
-    ({
-      activeBrowserTabId,
-      canHandleBrowserCommands,
-      canShowNativeBrowserView,
-      onNativeFocus,
-    }: {
-      activeBrowserTabId: string | null;
-      canHandleBrowserCommands: boolean;
-      canShowNativeBrowserView: boolean;
-      onNativeFocus: () => void;
-    }) => {
-      if (rootPanelThreadId === null) {
-        return null;
-      }
-
-      return (
-        <LazyBrowserTabDeck
-          browserTabs={browserTabs}
-          activeBrowserTabId={activeBrowserTabId}
-          addressFocusRequest={panelBrowser.addressFocusRequest}
-          onAddressFocusRequestConsumed={
-            panelBrowser.handleAddressFocusRequestConsumed
-          }
-          environmentId={rootPanelEnvironmentId}
-          canShowNativeBrowserView={canShowNativeBrowserView}
-          canHandleBrowserCommands={canHandleBrowserCommands}
-          onNativeFocus={onNativeFocus}
-          threadId={rootPanelThreadId}
-          onUpdate={updateBrowserTab}
-        />
-      );
-    },
-    [
-      panelBrowser.addressFocusRequest,
-      browserTabs,
-      panelBrowser.handleAddressFocusRequestConsumed,
-      rootPanelEnvironmentId,
-      rootPanelThreadId,
-      updateBrowserTab,
-    ],
-  );
-
-  const handleSelectFileSearchResult = useCallback(
-    (selection: FileSearchSelection) => {
-      selectFileSearchResult(selection);
-      openCompactDrawer();
-    },
-    [openCompactDrawer, selectFileSearchResult],
-  );
-
-  const handleActivateFileTab = useCallback(
-    (tabId: string) => {
-      activateTab(tabId);
-      openCompactDrawer();
-    },
-    [activateTab, openCompactDrawer],
-  );
-
-  const handleOpenNewTab = useCallback(() => {
-    openTab({ kind: "new-tab" });
-    openCompactDrawer();
-    setShouldAutoFocusNewTab(true);
-  }, [openCompactDrawer, openTab]);
-
-  useAppCommandHandler("panel.newTab", () => {
-    if (!isFocusedPane) return false;
-    handleOpenNewTab();
-
-    return true;
-  });
-  useAppCommandHandler("panel.reopenClosedTab", () => {
-    if (!isFocusedPane || !reopenClosedTab(pluginDetails)) return false;
-    openCompactDrawer();
-
-    return true;
-  });
-  useAppCommandHandler("file.quickOpen", () => {
-    if (!isFocusedPane) return false;
-    handleOpenNewTab();
-
-    return true;
-  });
-
   const handleToggleSecondaryPanel = useCallback(() => {
     if (isSecondaryPanelOpen) {
       closeSecondaryPanel();
@@ -1129,70 +1040,6 @@ function RootComposeSurface({
     handleOpenNewTab();
   }, [closeSecondaryPanel, handleOpenNewTab, isSecondaryPanelOpen]);
 
-  const acceptsRootTerminal = useCallback(
-    (session: TerminalSession) =>
-      rootPanelTerminalTarget !== null &&
-      isRootComposeTerminalSession(session, rootPanelTerminalTarget),
-    [rootPanelTerminalTarget],
-  );
-
-  const terminals = usePanelTerminals({
-    panelStateId: ROOT_COMPOSE_FIXED_PANEL_STATE_ID,
-    syncThreadId: null,
-    createTarget: canCreateRootTerminal ? rootPanelTerminalTarget : null,
-    isFocused: isFocusedPane,
-    acceptsSession: acceptsRootTerminal,
-    tabsCarryTarget: false,
-    reveal: openCompactDrawer,
-    onCloseLastTab: secondaryPanelDrawerVisibility.closeDrawer,
-  });
-
-  const appNavigationCapabilities = useMemo(
-    () => ({
-      openFilePreview: openLiveFilePreview,
-      openFixedTab: (intent: AppFixedTabOpenIntent) =>
-        openAppFixedTabFromDestinations([], intent),
-      openTerminal: terminals.open,
-    }),
-    [openLiveFilePreview, terminals.open],
-  );
-
-  const handleCloseWindowRequest = useCallback(() => {
-    if (pluginDetails.activePluginId !== null) {
-      pluginDetails.close(pluginDetails.activePluginId);
-
-      return true;
-    }
-
-    if (!isSecondaryPanelOpen) {
-      return false;
-    }
-
-    if (
-      activeFixedSecondaryTab !== null &&
-      isSecondaryFileTab(activeFixedSecondaryTab)
-    ) {
-      if (activeFixedSecondaryTab.kind === "terminal") {
-        terminals.close(activeFixedSecondaryTab.terminalId);
-      } else {
-        closeTab(activeFixedSecondaryTab.id);
-      }
-
-      return true;
-    }
-
-    closeSecondaryPanel();
-
-    return true;
-  }, [
-    activeFixedSecondaryTab,
-    closeSecondaryPanel,
-    closeTab,
-    isSecondaryPanelOpen,
-    pluginDetails,
-    terminals,
-  ]);
-
   const handleOpenPanelLink = useCallback<MarkdownPreviewLinkHandler>(
     ({ href }) => openBrowserUrl(href),
     [openBrowserUrl],
@@ -1200,7 +1047,7 @@ function RootComposeSurface({
 
   const renderRootPanelTabContent = useCallback(
     (
-      tab: (typeof syncedOrderedSecondaryFileTabs)[number],
+      tab: (typeof orderedSecondaryFileTabs)[number],
       pane: SecondaryPanelPaneRenderContext,
     ) => (
       <RootComposePanelTabContent
@@ -1263,7 +1110,7 @@ function RootComposeSurface({
   const panelTabs = useMemo(
     () =>
       buildSecondaryPanelRenderableTabs({
-        tabs: syncedOrderedSecondaryFileTabs,
+        tabs: orderedSecondaryFileTabs,
         pluginActions: rootPanelNewThreadPanelActions,
         terminalsById,
         terminals,
@@ -1274,9 +1121,9 @@ function RootComposeSurface({
     [
       closeTab,
       handleActivateFileTab,
+      orderedSecondaryFileTabs,
       renderRootPanelTabContent,
       rootPanelNewThreadPanelActions,
-      syncedOrderedSecondaryFileTabs,
       terminals,
       terminalsById,
     ],
