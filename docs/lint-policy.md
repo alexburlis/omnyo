@@ -1,13 +1,13 @@
 # Omnyo lint policy
 
-`pnpm lint` runs the required package checks. Before landing repository-wide
-changes, also run `pnpm exec oxlint --deny-warnings --format=agent` and
-`pnpm format:check` from the root.
+`pnpm lint` runs repository-wide Oxlint (`oxlint --config .oxlintrc.json .`)
+followed by per-package `turbo run lint` checks. Before landing repository-wide
+changes, also run `pnpm format:check` from the root.
 
-Required lint checks enforce the comment policy, React hook ordering and
-dependencies, unsafe production assertion chains, production module mocking,
-accumulator copies, readable spacing, asynchronous subprocesses, workspace
-ownership, plugin imports, and accessible button labels.
+Required lint checks enforce Oxlint `correctness` rules, the comment policy,
+React hook ordering and dependencies, unsafe production assertion chains,
+production module mocking, accumulator copies, readable spacing, asynchronous
+subprocesses, workspace ownership, plugin imports, and accessible button labels.
 
 `pnpm lint:advisory` also reports type-style, collection-pipeline and React
 Compiler recommendations. These checks remain available for review, but they do
@@ -17,10 +17,22 @@ partial wire payload may deliberately omit a property, and native DOM integratio
 and virtualizers can require React Compiler to skip optimization. Typechecking
 and the compiler's own safety checks remain unchanged.
 
-The blanket SAFETY-comment rule conflicts with the comment ban in `AGENTS.md`.
-The symbol-name rule conflicts with public protocol and SDK names such as
-`DeltaItemShape`. Neither rule is enabled. Necessary casts and unknown values
-still belong at validated, genuinely unknown boundaries, as `AGENTS.md` requires.
+The `omnyo/no-comments` rule forbids casual narration comments while explicitly
+allowing `// SAFETY:`, `// INVARIANT:`, JSDoc `/** ... */` blocks, and tool or
+compiler directives (see `scripts/lib/semantic-comment.mjs`). The
+`anti-slop/require-safety-comment-for-type-assertion` rule remains disabled
+until existing type assertions are annotated with `// SAFETY:` justifications,
+and `anti-slop/no-shape-in-symbol-names` remains disabled because it conflicts
+with public protocol and SDK names such as `DeltaItemShape`. Necessary casts
+and unknown values still belong at validated, genuinely unknown boundaries.
+
+Pre-existing correctness findings in untouched modules (`no-unsafe-finally`,
+`no-unsafe-optional-chaining`, `no-unused-vars`, `no-useless-escape`,
+`no-useless-rename`, `require-yield`, `no-constant-condition`,
+`no-self-assign`, `no-unused-expressions`, `no-useless-catch`) are tracked as
+warnings in `.oxlintrc.json` while all other `correctness` rules fail as errors.
+`no-control-regex` is disabled because input validators intentionally match
+ASCII control characters.
 
 Test files and testing entry points can mock external dependencies and construct
 deliberately invalid inputs. The prohibition on mocking the database still

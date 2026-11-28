@@ -1,5 +1,3 @@
-import { access } from "node:fs/promises";
-import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import {
   resolveCurrentDevInstanceConfig,
@@ -8,11 +6,11 @@ import {
 } from "@omnyo/config/runtime";
 import { runScriptProcess } from "../lib/process-helpers.js";
 import { repoRoot, runMainIfEntrypoint } from "../lib/script-entry.js";
-
-interface PortAvailabilityCheck {
-  label: string;
-  port: number;
-}
+import {
+  checkPortAvailable,
+  LOOPBACK_HOST,
+  resolveExistingRepoRoot,
+} from "../lib/script-helpers.js";
 
 interface DesktopCommand {
   args: string[];
@@ -21,8 +19,6 @@ interface DesktopCommand {
 }
 
 export type DesktopLaunchMode = "prod" | "worktree";
-
-const LOOPBACK_HOST = "127.0.0.1";
 
 export function resolveDesktopPackageTask(platform: NodeJS.Platform): string {
   if (platform === "darwin") return "package";
@@ -148,34 +144,6 @@ function formatConfig(
   ].join("\n");
 }
 
-function checkPortAvailable(check: PortAvailabilityCheck): Promise<void> {
-  return new Promise<void>((resolvePromise, rejectPromise) => {
-    const server = createServer();
-
-    const rejectWithPortError = (error: Error) => {
-      rejectPromise(
-        new Error(
-          `[desktop:worktree] ${check.label} port ${check.port} is unavailable: ${error.message}`,
-        ),
-      );
-    };
-
-    server.once("error", rejectWithPortError);
-    server.listen(check.port, LOOPBACK_HOST, () => {
-      server.removeListener("error", rejectWithPortError);
-      server.close((error) => {
-        if (error) {
-          rejectPromise(error);
-
-          return;
-        }
-
-        resolvePromise();
-      });
-    });
-  });
-}
-
 async function assertWorktreePortsAvailable(
   config: DevInstanceConfig,
 ): Promise<void> {
@@ -183,19 +151,13 @@ async function assertWorktreePortsAvailable(
     [
       { label: "server", port: config.ports.serverPort },
       { label: "host-daemon", port: config.ports.hostDaemonPort },
-    ].map(checkPortAvailable),
+    ].map((check) => checkPortAvailable(check, "[desktop:worktree]")),
   );
-}
-
-async function resolveExistingRepoRoot(): Promise<string> {
-  await access(repoRoot);
-
-  return repoRoot;
 }
 
 async function main(): Promise<void> {
   const mode = resolveDesktopLaunchMode(process.argv.slice(2));
-  const resolvedRepoRoot = await resolveExistingRepoRoot();
+  const resolvedRepoRoot = await resolveExistingRepoRoot(repoRoot);
   const config = resolveCurrentDevInstanceConfig(resolvedRepoRoot);
 
   if (mode === "worktree") {

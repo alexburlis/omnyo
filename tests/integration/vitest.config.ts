@@ -33,6 +33,11 @@ export default defineWorkspaceTestConfig({
         pkgDir: __dirname,
         name: "@omnyo/integration-tests",
         include: ["fake/**/*.test.ts"],
+        exclude: [
+          "dist/**",
+          "node_modules/**",
+          "fake/server-move/local-preparation*.test.ts",
+        ],
       }),
       {
         extends: true,

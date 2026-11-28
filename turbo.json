@@ -31,7 +31,8 @@
     // app components against, so a manifest edit must re-run it.
     "@omnyo/client-core#test": {
       "env": ["OMNYO_CLIENT_PROJECTION_MEASUREMENT_OUTPUT"],
-      "dependsOn": ["topo"]
+      "dependsOn": ["topo"],
+      "outputs": [".vitest-report/**"]
     },
     "@omnyo/app#check:pwa-icons": {
       "inputs": [
@@ -54,12 +55,11 @@
       "dependsOn": ["//#ensure-native-modules", "check:pwa-icons", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/changelog-metadata.ts",
-        "$TURBO_ROOT$/changelog-parser.ts",
         "$TURBO_ROOT$/plugins/plugin-api-docs/src/anatomy-manifest.json",
         "$TURBO_ROOT$/plugins/theme-preview/taxonomy.ts",
         "$TURBO_ROOT$/vitest*.ts"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "@omnyo/app#build": {
       "env": [
@@ -74,8 +74,6 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.env*",
         ".env*",
-        "$TURBO_ROOT$/changelog-metadata.ts",
-        "$TURBO_ROOT$/changelog-parser.ts",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/packages/tsconfig/*.json",
         "$TURBO_ROOT$/pnpm-lock.yaml",
@@ -129,7 +127,8 @@
         "$TURBO_ROOT$/scripts/*.mjs",
         "$TURBO_ROOT$/turbo.json",
         "$TURBO_ROOT$/vitest*.ts"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "@omnyo/server#build": {
       "dependsOn": ["topo"],
@@ -350,7 +349,8 @@
         "$TURBO_ROOT$/vitest*.ts",
         "$TURBO_ROOT$/apps/app/src/components/ui/theme.css",
         "$TURBO_ROOT$/apps/app/src/lib/themes/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "@omnyo/mobile#dev": {
       "cache": false,
@@ -417,7 +417,9 @@
         "$TURBO_ROOT$/pnpm-workspace.yaml",
         "$TURBO_ROOT$/packages/plugin-registry/r/**",
         "$TURBO_ROOT$/scripts/forkable-plugins.json",
-        "$TURBO_ROOT$/scripts/oxlint-plugin.mjs"
+        "$TURBO_ROOT$/scripts/lib/semantic-comment.mjs",
+        "$TURBO_ROOT$/scripts/oxlint-plugin.mjs",
+        "$TURBO_ROOT$/tools/oxlint/**"
       ]
     },
     "//#ensure-native-modules": {
@@ -529,14 +531,6 @@
     "typecheck": {
       "dependsOn": ["topo"]
     },
-    "@omnyo/app#typecheck": {
-      "dependsOn": ["topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/changelog-metadata.ts",
-        "$TURBO_ROOT$/changelog-parser.ts"
-      ]
-    },
     "@omnyo/host-daemon#build": {
       "dependsOn": ["topo"],
       "inputs": [
@@ -565,7 +559,8 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/plugins/omnyo-guide/skills/omnyo-cli/**",
         "$TURBO_ROOT$/vitest*.ts"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     // Integration tests typecheck without the `source` condition, so
     // @omnyo/plugin-sdk (reached through apps/server sources) resolves to the
@@ -603,7 +598,8 @@
         "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/apps/server/src/services/plugins/builtin-registry.ts",
         "$TURBO_ROOT$/vitest*.ts"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "@omnyo/provider-bridge-protocol#test": {
       "dependsOn": ["//#ensure-native-modules", "topo"],
@@ -615,7 +611,8 @@
         "$TURBO_ROOT$/plugins/provider-claude-code/src/**",
         "$TURBO_ROOT$/plugins/provider-claude-code/package.json",
         "$TURBO_ROOT$/packages/plugin-sdk/src/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "@omnyo/provider-parity#test": {
       "dependsOn": ["//#ensure-native-modules", "topo"],
@@ -623,9 +620,6 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-sdk/package.json",
         "$TURBO_ROOT$/packages/plugin-sdk/src/**",
-        "$TURBO_ROOT$/plugins/provider-acp/package.json",
-        "$TURBO_ROOT$/plugins/provider-acp/src/**",
-        "$TURBO_ROOT$/plugins/provider-acp/tsconfig.json",
         "$TURBO_ROOT$/plugins/provider-claude-code/package.json",
         "$TURBO_ROOT$/plugins/provider-claude-code/src/**",
         "$TURBO_ROOT$/plugins/provider-claude-code/tsconfig.json",
@@ -637,11 +631,13 @@
         "$TURBO_ROOT$/plugins/provider-pi/tsconfig.json",
         "$TURBO_ROOT$/vitest*.ts"
       ],
+      "outputs": [".vitest-report/**"],
       "passThroughEnv": ["UPDATE_PARITY_ROW_COUNTS"]
     },
     "test": {
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"],
+      "outputs": [".vitest-report/**"],
       // Re-pin knobs a suite reads to rewrite its own committed baseline.
       // Turbo strips undeclared variables, so a documented re-pin command
       // (`UPDATE_PARITY_ROW_COUNTS=1 pnpm exec turbo run test …`) silently
@@ -654,7 +650,8 @@
     },
     "@omnyo/mobile-bridge#test": {
       "env": ["OMNYO_MOBILE_BRIDGE_MEASUREMENT_OUTPUT"],
-      "dependsOn": ["//#ensure-native-modules", "topo"]
+      "dependsOn": ["//#ensure-native-modules", "topo"],
+      "outputs": [".vitest-report/**"]
     },
     "@omnyo/desktop#test:prepare": {
       "cache": false,
@@ -668,6 +665,7 @@
         "$TURBO_ROOT$/vitest*.ts",
         "$TURBO_ROOT$/scripts/public-beta-collection.mjs"
       ],
+      "outputs": [".vitest-report/**"],
       "passThroughEnv": ["DISPLAY", "OMNYO_PROFILE_NATIVE_FIXTURE_MANIFEST"]
     },
     // plugin-scaffold-external packs @omnyo/plugin-sdk (prepack rebuilds its
@@ -680,7 +678,8 @@
         "@omnyo/plugin-sdk#pack:private",
         "topo"
       ],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"],
+      "outputs": [".vitest-report/**"]
     },
     // Installs first-party provider plugins, which makes the plugin runtime
     // build their host artifacts. esbuild resolves the plugin sources'
@@ -730,7 +729,8 @@
         "$TURBO_ROOT$/examples/plugins/echo-provider/package.json",
         "$TURBO_ROOT$/examples/plugins/echo-provider/src/**",
         "$TURBO_ROOT$/vitest*.ts"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     // The thread.stop race suite builds the scripted echo bridge artifact and
     // serves it through the daemon's artifact cache, so it needs the SDK dist
@@ -748,7 +748,8 @@
         "$TURBO_ROOT$/tests/scripted-echo-provider/host.ts",
         "$TURBO_ROOT$/tests/scripted-echo-provider/src/**",
         "$TURBO_ROOT$/vitest*.ts"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     // The provider-corpus gates read a private corpus through
     // OMNYO_PROVIDER_CORPUS_DIR and write snapshots next to it, so the task is
@@ -782,7 +783,8 @@
         "$TURBO_ROOT$/vitest*.ts",
         "$TURBO_ROOT$/plugins/*/icons/**",
         "$TURBO_ROOT$/examples/plugins/*/icons/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     // Runtime unit suites restart the scripted echo provider repeatedly. Build
     // the real bridge worker and bridge artifact once so each child launch
@@ -811,7 +813,8 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tests/scripted-echo-provider/src/**",
         "$TURBO_ROOT$/vitest*.ts"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     // The live-CLI suite's global setup rebuilds every first-party provider
     // bridge from source, so it needs the SDK dist too.
@@ -869,7 +872,8 @@
         "$TURBO_ROOT$/tests/scripted-echo-provider/host.ts",
         "$TURBO_ROOT$/tests/scripted-echo-provider/src/**",
         "$TURBO_ROOT$/vitest*.ts"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "@omnyo/integration-tests#e2e:mobile-backend": {
       "cache": false,
@@ -1020,7 +1024,8 @@
         "@omnyo/plugin-sdk#build:types",
         "topo"
       ],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"],
+      "outputs": [".vitest-report/**"]
     },
     "@omnyo/plugin-sdk#build:runtime": {
       "inputs": [
@@ -1035,70 +1040,11 @@
     // ---- In-repo plugins typecheck against the SDK's bundled .d.ts ----------
     // Either through a tsconfig `paths` map or through the workspace symlink's
     // package `types` field; both land on bundled-types/, a build output.
-    "omnyo-plugin-omnyo--storage-retention#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-composer-customization#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-plugin-api-docs#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-plugin-api-docs#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
+    // Managed by `node scripts/sync-turbo-plugin-tasks.mjs --write`.
     "omnyo-plugin-plugin-api-docs#scaffold:surface-entry": {
       "cache": false
     },
-    "omnyo-plugin-echo-provider#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-scripted-echo-provider#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-replacement-lab-alpha#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-replacement-lab-beta#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-thread-chat-demo#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-ask-user-question#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-ask-user-question#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
+    // ---- BEGIN GENERATED PLUGIN TASKS ----
     "omnyo-plugin-account-pool#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
@@ -1115,224 +1061,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-omnyo--wait-sources#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-omnyo--wait-sources#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ]
-    },
-    "omnyo-plugin-omnyo--git#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-omnyo--git#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
       ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-omnyo--composer-predictions#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-omnyo--composer-predictions#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-omnyo--account-usage#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-omnyo--account-usage#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-automations#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-automations#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-concurrency-limit#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-concurrency-limit#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-environment-project-checkout#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-environment-git-worktree#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-environment-personal-workspace#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-environment-temporary-copy#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-environment-personal-workspace#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ]
-    },
-    "omnyo-plugin-environment-modal-sandbox#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-environment-modal-sandbox#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-connect#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-omnyo-account#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-omnyo-guide#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-omnyo-guide#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ]
-    },
-    "omnyo-plugin-custom-instructions#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-custom-instructions#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ]
-    },
-    "omnyo-plugin-simple-notes#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-simple-notes#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-github#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-github#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-inline-vis#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-inline-vis#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-agent-annotations#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1350,26 +1080,17 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
-    "omnyo-plugin-push-notifications#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-push-notifications#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ]
-    },
-    "omnyo-plugin-omnyo--chat-importer#typecheck": {
+    "omnyo-plugin-ask-user-question#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
     },
-    "omnyo-plugin-omnyo--chat-importer#test": {
+    "omnyo-plugin-ask-user-question#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
@@ -1378,7 +1099,213 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-automations#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
+    },
+    "omnyo-plugin-automations#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-browser-automation#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-browser-automation#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-composer-customization#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-concurrency-limit#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-concurrency-limit#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-connect#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-connect#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-custom-instructions#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-custom-instructions#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-drafts#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-drafts#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-echo-provider#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-echo-provider#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-environment-git-worktree#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-environment-git-worktree#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-environment-modal-sandbox#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-environment-modal-sandbox#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-environment-personal-workspace#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-environment-personal-workspace#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-environment-project-checkout#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-environment-project-checkout#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-environment-temporary-copy#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-environment-temporary-copy#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-github#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-github#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-inline-vis#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-inline-vis#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-keep-awake#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1396,7 +1323,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-memory#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1414,7 +1342,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-monaco-editor#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1432,37 +1361,79 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
-    "omnyo-plugin-pdf-preview#typecheck": {
+    "omnyo-plugin-omnyo--account-usage#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
-    "omnyo-plugin-pdf-preview#test": {
+    "omnyo-plugin-omnyo--account-usage#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
         "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-omnyo--chat-importer#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
     },
-    "omnyo-plugin-plugin-api-tester#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-plugin-api-tester#test": {
+    "omnyo-plugin-omnyo--chat-importer#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
         "topo"
-      ]
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
     },
-    "omnyo-plugin-provider-acp#typecheck": {
+    "omnyo-plugin-omnyo--composer-predictions#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
-    "omnyo-plugin-provider-acp#test": {
+    "omnyo-plugin-omnyo--composer-predictions#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
         "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-omnyo--git#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
+    },
+    "omnyo-plugin-omnyo--git#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-omnyo--prompt-library#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-omnyo--prompt-library#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--provider-acp-next#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1480,55 +1451,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-provider-claude-code#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-provider-claude-code#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ]
-    },
-    "omnyo-plugin-provider-codex#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-provider-codex#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ]
-    },
-    "omnyo-plugin-provider-pi#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-provider-pi#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
       ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-omnyo--prompt-library#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-omnyo--prompt-library#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--provider-usage#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1546,7 +1470,150 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-omnyo--storage-retention#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
+    },
+    "omnyo-plugin-omnyo--storage-retention#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-omnyo--wait-sources#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-omnyo--wait-sources#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-omnyo-account#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-omnyo-account#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-omnyo-guide#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-omnyo-guide#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-pdf-preview#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-pdf-preview#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-plugin-api-docs#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-plugin-api-docs#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-plugin-api-tester#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-plugin-api-tester#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-provider-claude-code#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-provider-claude-code#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-provider-codex#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-provider-codex#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-provider-pi#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-provider-pi#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-provider-retry#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
@@ -1556,16 +1623,17 @@
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
         "topo"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
-    "omnyo-plugin-secrets#typecheck": {
+    "omnyo-plugin-push-notifications#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
     },
-    "omnyo-plugin-secrets#test": {
+    "omnyo-plugin-push-notifications#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
@@ -1574,7 +1642,14 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-replacement-lab-alpha#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-replacement-lab-beta#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-scheduled-send#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1592,17 +1667,38 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
-    "omnyo-plugin-drafts#typecheck": {
+    "omnyo-plugin-scripted-echo-provider#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
-    "omnyo-plugin-drafts#test": {
+    "omnyo-plugin-scripted-echo-provider#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
         "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-secrets#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
+    },
+    "omnyo-plugin-secrets#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-side-chat#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1620,16 +1716,17 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
-    "omnyo-plugin-theme-preview#typecheck": {
+    "omnyo-plugin-simple-notes#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
     },
-    "omnyo-plugin-theme-preview#test": {
+    "omnyo-plugin-simple-notes#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
@@ -1638,25 +1735,16 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
-    "omnyo-plugin-thread-list#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-thread-list#test": {
+    "omnyo-plugin-slack-bot#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-tasks#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1674,7 +1762,49 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-theme-preview#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
+    },
+    "omnyo-plugin-theme-preview#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-thread-chat-demo#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-thread-list#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-thread-list#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-workflows#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1692,15 +1822,18 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
+      ],
+      "outputs": [".vitest-report/**"]
     },
+    // ---- END GENERATED PLUGIN TASKS ----
     "@omnyo/plugin-registry#typecheck": {
       "dependsOn": ["topo"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/shared-ui/src/**"]
     },
     "@omnyo/plugin-registry#test": {
       "dependsOn": ["//#ensure-native-modules", "topo"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/shared-ui/src/**"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/shared-ui/src/**"],
+      "outputs": [".vitest-report/**"]
     }
   }
 }

@@ -9,6 +9,43 @@ const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const requestedPaths = process.argv.slice(2).filter((value) => value !== "--");
 
+const oxlintConfig = JSON.parse(
+  readFileSync(resolve(repositoryRoot, ".oxlintrc.json"), "utf8"),
+);
+
+const extraIgnoredPatterns = [
+  "tools/oxlint/**",
+  "apps/web/src/components/consent/**",
+  "packages/plugin-sdk/bundled-types/**",
+  "examples/**",
+];
+
+function globToRegExp(pattern) {
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/gu, "\\$&")
+    .replace(/\*\*\//gu, "(?:.*/)?")
+    .replace(/\*\*/gu, ".*")
+    .replace(/\*/gu, "[^/]*")
+    .replace(/\?/gu, "[^/]");
+
+  return new RegExp(`^${escaped}$`, "u");
+}
+
+const ignoredPatterns = [
+  ...(oxlintConfig.ignorePatterns ?? []),
+  ...extraIgnoredPatterns,
+].map(globToRegExp);
+
+function isIgnoredFile(file) {
+  return (
+    file === "packages/domain/src/native-roots.ts" ||
+    (file.startsWith("packages/plugin-sdk/src/") &&
+      !file.includes("/__tests__/") &&
+      !/\.test\.[cm]?tsx?$/.test(file)) ||
+    ignoredPatterns.some((pattern) => pattern.test(file))
+  );
+}
+
 const trackedFiles = execFileSync(
   "git",
   ["ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts"],
@@ -16,13 +53,7 @@ const trackedFiles = execFileSync(
 )
   .split("\0")
   .filter(Boolean)
-  .filter(
-    (file) =>
-      file !== "packages/domain/src/native-roots.ts" &&
-      (!file.startsWith("packages/plugin-sdk/src/") ||
-        file.includes("/__tests__/") ||
-        /\.test\.[cm]?tsx?$/.test(file)),
-  );
+  .filter((file) => !isIgnoredFile(file));
 
 const selectedRoots = requestedPaths.map((requestedPath) => {
   const absolutePath = resolve(repositoryRoot, requestedPath);
