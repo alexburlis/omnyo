@@ -3,8 +3,17 @@ import type { OmnyoDesktopServerChoice } from "./servers.js";
 import { z } from "zod";
 import type { OmnyoDesktopBrowserApi } from "./browser.js";
 import type { OmnyoDesktopWindowFindRequest } from "./find.js";
-import { omnyoDesktopVersionFeedPlatformSchema } from "./version-feed.js";
 import type { AppCommandId } from "@omnyo/domain";
+
+export const omnyoDesktopVersionFeedPlatformSchema = z.enum([
+  "macos",
+  "linux",
+  "windows",
+]);
+
+export type OmnyoDesktopVersionFeedPlatform = z.infer<
+  typeof omnyoDesktopVersionFeedPlatformSchema
+>;
 
 const isoUtcDateTimeSchema = z.iso.datetime();
 

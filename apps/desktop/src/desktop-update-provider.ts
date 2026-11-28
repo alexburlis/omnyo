@@ -47,7 +47,6 @@ export interface DesktopAutoUpdateFeedConfig {
 
 interface DesktopUpdateSupport {
   autoUpdate: boolean;
-  versionCheck: boolean;
 }
 
 export function resolveDesktopUpdateSupport(
@@ -60,6 +59,5 @@ export function resolveDesktopUpdateSupport(
     autoUpdate:
       args.feedConfig != null &&
       (args.platform === "macos" || args.platform === "windows"),
-    versionCheck: false,
   };
 }

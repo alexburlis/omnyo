@@ -352,6 +352,8 @@ describe("desktop window factory", () => {
       expect(contents.listenerCount("did-start-navigation")).toBe(0);
       expect(contents.listenerCount("did-navigate")).toBe(0);
       expect(contents.listenerCount("did-fail-load")).toBe(0);
+      expect(contents.listenerCount("will-frame-navigate")).toBe(0);
+      expect(contents.listenerCount("will-redirect")).toBe(0);
 
       if (!quitting) {
         await vi.waitFor(async () => {
@@ -556,6 +558,122 @@ describe("desktop window factory", () => {
     expect(new Set(results.map((result) => result.action))).toEqual(
       new Set(["deny"]),
     );
+  });
+
+  it("restricts main-frame navigations and redirects to the active Omnyo origin and opens external http(s) URLs outside", async () => {
+    const openedExternalUrls: string[] = [];
+
+    const { createdWindows, factory } = await createFactoryHarness({
+      openExternalUrl({ url }) {
+        openedExternalUrls.push(url);
+      },
+    });
+
+    await factory.createWindow({
+      initialUrl: "http://127.0.0.1:38886",
+      stateKey: null,
+    });
+    const browserWindow = createdWindows[0];
+
+    if (!browserWindow) {
+      throw new Error("Expected desktop window");
+    }
+
+    const emitFrameNavigate = (url: string, isMainFrame: boolean) => {
+      let prevented = false;
+      browserWindow.webContents.emit("will-frame-navigate", {
+        url,
+        isMainFrame,
+        preventDefault() {
+          prevented = true;
+        },
+      });
+
+      return prevented;
+    };
+
+    const emitRedirect = (url: string, isMainFrame: boolean) => {
+      let prevented = false;
+      browserWindow.webContents.emit(
+        "will-redirect",
+        {
+          preventDefault() {
+            prevented = true;
+          },
+        },
+        url,
+        false,
+        isMainFrame,
+      );
+
+      return prevented;
+    };
+
+    expect(
+      emitFrameNavigate("http://127.0.0.1:38886/threads/thr_1", true),
+    ).toBe(false);
+    expect(emitRedirect("http://127.0.0.1:38886/settings", true)).toBe(false);
+    expect(emitFrameNavigate("https://subframe.example/embed", false)).toBe(
+      false,
+    );
+    expect(emitRedirect("https://subframe.example/embed", false)).toBe(false);
+
+    expect(emitFrameNavigate("https://external.example/docs", true)).toBe(true);
+    expect(emitRedirect("https://redirect.example/target", true)).toBe(true);
+    expect(emitFrameNavigate("file:///etc/passwd", true)).toBe(true);
+    expect(emitFrameNavigate("javascript:alert(1)", true)).toBe(true);
+    expect(
+      emitFrameNavigate("data:text/html;charset=utf-8,%3Cscript%3E%3C%2Fscript%3E", true),
+    ).toBe(true);
+
+    expect(openedExternalUrls).toEqual([
+      "https://external.example/docs",
+      "https://redirect.example/target",
+    ]);
+  });
+
+  it("allows main-process local views while blocking arbitrary renderer data URLs", async () => {
+    const localLoadingUrl = "data:text/html;charset=utf-8,%3Cmain%3Eloading%3C%2Fmain%3E";
+    const { createdWindows, factory } = await createFactoryHarness();
+
+    await factory.createWindow({
+      initialUrl: localLoadingUrl,
+      stateKey: null,
+    });
+    const browserWindow = createdWindows[0];
+
+    if (!browserWindow) {
+      throw new Error("Expected desktop window");
+    }
+
+    let allowedPrevented = false;
+    browserWindow.webContents.emit("will-frame-navigate", {
+      url: localLoadingUrl,
+      isMainFrame: true,
+      preventDefault() {
+        allowedPrevented = true;
+      },
+    });
+    expect(allowedPrevented).toBe(false);
+    expect(
+      factory.isAllowedLocalViewUrl(browserWindow.webContents.id, localLoadingUrl),
+    ).toBe(true);
+
+    let untrustedPrevented = false;
+    browserWindow.webContents.emit("will-frame-navigate", {
+      url: "data:text/html;charset=utf-8,%3Cmain%3Eforged%3C%2Fmain%3E",
+      isMainFrame: true,
+      preventDefault() {
+        untrustedPrevented = true;
+      },
+    });
+    expect(untrustedPrevented).toBe(true);
+    expect(
+      factory.isAllowedLocalViewUrl(
+        browserWindow.webContents.id,
+        "data:text/html;charset=utf-8,%3Cmain%3Eforged%3C%2Fmain%3E",
+      ),
+    ).toBe(false);
   });
 
   it.each([

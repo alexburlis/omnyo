@@ -58,13 +58,15 @@ const TRANSIENT_NETWORK_ERRORS = new Set([
   -7, -21, -100, -101, -102, -103, -104, -105, -106, -109, -118, -130, -137,
 ]);
 
-const RECONNECT_URL = createLocalViewUrl({
+export const RECONNECT_LOCAL_VIEW_URL = createLocalViewUrl({
   viewModel: {
     kind: "loading",
     title: "Reconnecting to Omnyo",
     message: "The server is unavailable. Retrying automatically.",
   },
 });
+
+const RECONNECT_URL = RECONNECT_LOCAL_VIEW_URL;
 
 async function waitForRetry(signal: AbortSignal): Promise<void> {
   await new Promise<void>((resolve) => {
@@ -99,11 +101,25 @@ export function createDesktopWindowNavigation(args: {
   isQuitting(): boolean;
   logWarning(message: string): void;
 }): {
+  isExpectedUrl(url: string): boolean;
   load(url: string): Promise<NavigationResult>;
   stop(): void;
 } {
   const webContents = args.browserWindow.webContents;
   let current: NavigationCycle | null = null;
+  let activeLocalViewUrl: string | null = null;
+
+  function matchesUrl(expected: string | null, candidate: string): boolean {
+    if (expected === null) return false;
+
+    if (expected === candidate) return true;
+
+    try {
+      return new URL(expected).href === new URL(candidate).href;
+    } catch {
+      return false;
+    }
+  }
 
   function cancel(): void {
     current?.controller.abort();
@@ -161,6 +177,7 @@ export function createDesktopWindowNavigation(args: {
 
           args.logWarning(describeFailure(cycle.url, failure));
           cycle.expectedUrl = RECONNECT_URL;
+          activeLocalViewUrl = RECONNECT_URL;
           await args.browserWindow.loadURL(RECONNECT_URL);
 
           if (!isCurrent(cycle)) return "superseded";
@@ -171,6 +188,7 @@ export function createDesktopWindowNavigation(args: {
         }
 
         cycle.expectedUrl = cycle.url;
+        activeLocalViewUrl = cycle.url.startsWith("data:") ? cycle.url : null;
         cycle.status = -1;
 
         try {
@@ -211,6 +229,7 @@ export function createDesktopWindowNavigation(args: {
             logText: "",
           },
         });
+        activeLocalViewUrl = cycle.expectedUrl;
         await args.browserWindow.loadURL(cycle.expectedUrl);
       }
 
@@ -288,9 +307,16 @@ export function createDesktopWindowNavigation(args: {
   webContents.on("did-fail-load", onFailure);
 
   return {
+    isExpectedUrl(url) {
+      return (
+        matchesUrl(current?.expectedUrl ?? null, url) ||
+        matchesUrl(activeLocalViewUrl, url)
+      );
+    },
     load: (url) => run(createCycle(url), null),
     stop() {
       cancel();
+      activeLocalViewUrl = null;
       webContents.removeListener("did-start-navigation", onStart);
       webContents.removeListener("did-navigate", onNavigate);
       webContents.removeListener("did-fail-load", onFailure);

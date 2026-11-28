@@ -927,36 +927,3 @@ describe("electron-builder signing config", () => {
     expect(completeAppleCredentials.config.dmg.sign).toBe(false);
   });
 });
-
-for (const scenario of [
-  {
-    name: "missing-digest",
-    args: [
-      "--protected-store-build-job",
-      "/unselected/desktop-protected-store-build-v1.json",
-    ],
-    message: "Protected-store build job requires its exact digest",
-  },
-  {
-    name: "unselected-windows",
-    args: [
-      "--win",
-      "--protected-store-build-job",
-      "/unselected/desktop-protected-store-build-v1.json",
-      "--protected-store-build-job-sha256",
-      "a".repeat(64),
-    ],
-    message: "Protected-store build job requires the selected Mac surface",
-  },
-]) {
-  it(
-    "refuses protected-store build arguments before any signing: " +
-      scenario.name,
-    async () => {
-      const result = await runConfigScript({}, scenario.args);
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain(scenario.message);
-      expect(result.stdout).toBe("");
-    },
-  );
-}

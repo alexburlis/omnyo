@@ -145,18 +145,6 @@ export function desktopBuildSelection(channel) {
     privateContinuity: channel !== "public-beta",
     outputDirectory: channel === "public-beta" ? "dist-public-beta" : "dist",
     excludedArtifacts:
-      channel === "public-beta"
-        ? [
-            "desktop-profile-adoption-v1.cjs",
-            "desktop-profile-adoption-v1.cjs.map",
-            "desktop-profile-continuity-entry-v2.cjs",
-            "desktop-profile-continuity-entry-v2.cjs.map",
-            "desktop-protected-store-reader-v1",
-            "desktop-protected-store-writer-v1",
-            "desktop-keychain-ui-fence-v1.node",
-            "desktop-protected-store-compiled-v1.json",
-            "private-electron-trust-probe.cjs",
-          ]
-        : [],
+      channel === "public-beta" ? ["private-electron-trust-probe.cjs"] : [],
   };
 }

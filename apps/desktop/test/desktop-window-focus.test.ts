@@ -3,9 +3,15 @@ import { OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL } from "../src/desktop-window-comman
 import { registerDesktopWindowFocusIpc } from "../src/desktop-window-focus.js";
 
 const mock = vi.hoisted(() => {
+  interface FakeSender {
+    id: number;
+    mainFrame: { url: string };
+    isDestroyed(): boolean;
+  }
+
   const listeners = new Map<
     string,
-    (event: { sender: { id: number } }) => void
+    (event: { sender: FakeSender; senderFrame: { url: string } | null }) => void
   >();
 
   const window = {
@@ -19,11 +25,14 @@ const mock = vi.hoisted(() => {
   return {
     listeners,
     window,
-    fromWebContents: vi.fn((_sender: { id: number }) => window),
+    fromWebContents: vi.fn((_sender: FakeSender) => window),
     on: vi.fn(
       (
         channel: string,
-        listener: (event: { sender: { id: number } }) => void,
+        listener: (event: {
+          sender: FakeSender;
+          senderFrame: { url: string } | null;
+        }) => void,
       ) => {
         listeners.set(channel, listener);
       },
@@ -41,18 +50,31 @@ beforeEach(() => {
   mock.window.isDestroyed.mockReturnValue(false);
   mock.window.isMinimized.mockReturnValue(false);
   mock.fromWebContents.mockReturnValue(mock.window);
-  registerDesktopWindowFocusIpc(new Set([42, 43]));
+  registerDesktopWindowFocusIpc({
+    applicationWindowWebContentsIds: new Set([42, 43]),
+    getAllowedAppOrigin: () => "https://app.omnyo.test",
+  });
 });
 
-function request(id: number) {
-  mock.listeners.get(OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL)?.({ sender: { id } });
+function request(
+  id: number,
+  options?: { url?: string; subframe?: boolean },
+) {
+  const mainFrame = { url: options?.url ?? "https://app.omnyo.test/thread/1" };
+
+  mock.listeners.get(OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL)?.({
+    sender: { id, mainFrame, isDestroyed: () => false },
+    senderFrame: options?.subframe ? { url: mainFrame.url } : mainFrame,
+  });
 }
 
 describe("desktop notification window activation", () => {
   it("restores and focuses the sending application window", () => {
     mock.window.isMinimized.mockReturnValue(true);
     request(42);
-    expect(mock.fromWebContents).toHaveBeenCalledWith({ id: 42 });
+    expect(mock.fromWebContents).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 42 }),
+    );
     expect(mock.window.restore).toHaveBeenCalledOnce();
     expect(mock.window.show).toHaveBeenCalledOnce();
     expect(mock.window.focus).toHaveBeenCalledOnce();
@@ -74,7 +96,7 @@ describe("desktop notification window activation", () => {
     };
 
     mock.fromWebContents.mockImplementation((sender) => {
-      expect(sender).toEqual({ id: 43 });
+      expect(sender.id).toBe(43);
 
       return secondWindow;
     });
@@ -86,8 +108,10 @@ describe("desktop notification window activation", () => {
     expect(mock.window.focus).not.toHaveBeenCalled();
   });
 
-  it("rejects requests from unregistered web contents", () => {
+  it("rejects requests from unregistered web contents, subframes, and foreign origins", () => {
     request(99);
+    request(42, { subframe: true });
+    request(42, { url: "https://evil.example/" });
     expect(mock.fromWebContents).not.toHaveBeenCalled();
     expect(mock.window.focus).not.toHaveBeenCalled();
   });

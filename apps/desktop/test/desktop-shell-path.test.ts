@@ -74,13 +74,20 @@ function failIfSpawned(): SpawnLoginShellPath {
   };
 }
 
+const EXPECTED_SHELL_PATH_COMMAND =
+  'printf "__OMNYO_SHELL_PATH_START__%s__OMNYO_SHELL_PATH_END__" "$PATH"';
+
+function wrapShellPath(pathValue: string): string {
+  return `__OMNYO_SHELL_PATH_START__${pathValue}__OMNYO_SHELL_PATH_END__`;
+}
+
 describe("desktop shell PATH loading", () => {
   it("uses the macOS login shell PATH for packaged desktop launches", async () => {
     const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin" };
     const shellPath = "/Users/sawyerhood/.bun/bin:/usr/bin:/bin";
 
     const fakeSpawn = createFakeSpawn({
-      result: createSpawnResult({ stdout: shellPath }),
+      result: createSpawnResult({ stdout: wrapShellPath(shellPath) }),
     });
 
     const warningLogger = createWarningLogger();
@@ -98,12 +105,64 @@ describe("desktop shell PATH loading", () => {
     expect(warningLogger.warnings).toEqual([]);
     expect(fakeSpawn.calls).toEqual([
       {
-        args: ["-ilc", 'printf "%s" "$PATH"'],
+        args: ["-ilc", EXPECTED_SHELL_PATH_COMMAND],
         command: "/bin/zsh",
         timeoutMs: 2_000,
       },
     ]);
   });
+
+  it("extracts PATH strictly between sentinels when rc files print banners", async () => {
+    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin" };
+    const shellPath = "/opt/homebrew/bin:/usr/bin:/bin";
+
+    const fakeSpawn = createFakeSpawn({
+      result: createSpawnResult({
+        stdout: `Welcome to zsh!\nfortune banner\n${wrapShellPath(shellPath)}\ntrailing rc line\n`,
+      }),
+    });
+
+    const warningLogger = createWarningLogger();
+
+    const result = await ensurePackagedUserShellPath({
+      env,
+      isPackaged: true,
+      logger: warningLogger.logger,
+      platform: "darwin",
+      spawnLoginShellPath: fakeSpawn.spawn,
+    });
+
+    expect(result).toEqual({ kind: "updated", path: shellPath });
+    expect(env.PATH).toBe(shellPath);
+    expect(warningLogger.warnings).toEqual([]);
+  });
+
+  it.each([
+    "Welcome to zsh!\n/opt/homebrew/bin:/usr/bin",
+    wrapShellPath("/opt/bin\nmalicious:/usr/bin"),
+    wrapShellPath("/opt/bin\0/usr/bin"),
+    wrapShellPath("   "),
+  ])(
+    "keeps inherited PATH when shell output lacks valid bounded sentinels (%j)",
+    async (stdout) => {
+      const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin" };
+      const warningLogger = createWarningLogger();
+
+      const result = await ensurePackagedUserShellPath({
+        env,
+        isPackaged: true,
+        logger: warningLogger.logger,
+        platform: "darwin",
+        spawnLoginShellPath: createFakeSpawn({
+          result: createSpawnResult({ stdout }),
+        }).spawn,
+      });
+
+      expect(result).toEqual({ kind: "unchanged", reason: "empty-output" });
+      expect(env.PATH).toBe("/usr/bin:/bin");
+      expect(warningLogger.warnings).toHaveLength(1);
+    },
+  );
 
   it("leaves PATH alone in desktop dev mode", async () => {
     const env: NodeJS.ProcessEnv = { PATH: "/opt/homebrew/bin:/usr/bin:/bin" };
@@ -220,7 +279,7 @@ describe("desktop shell PATH loading", () => {
     const shellPath = "/home/user/.local/bin:/usr/bin:/bin";
 
     const fakeSpawn = createFakeSpawn({
-      result: createSpawnResult({ stdout: shellPath }),
+      result: createSpawnResult({ stdout: wrapShellPath(shellPath) }),
     });
 
     const result = await ensurePackagedUserShellPath({
@@ -235,7 +294,7 @@ describe("desktop shell PATH loading", () => {
     expect(env.PATH).toBe(shellPath);
     expect(fakeSpawn.calls).toEqual([
       {
-        args: ["-ilc", 'printf "%s" "$PATH"'],
+        args: ["-ilc", EXPECTED_SHELL_PATH_COMMAND],
         command: "/usr/bin/fish",
         timeoutMs: 2_000,
       },
@@ -246,7 +305,9 @@ describe("desktop shell PATH loading", () => {
     const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin" };
 
     const fakeSpawn = createFakeSpawn({
-      result: createSpawnResult({ stdout: "/home/user/bin:/usr/bin:/bin" }),
+      result: createSpawnResult({
+        stdout: wrapShellPath("/home/user/bin:/usr/bin:/bin"),
+      }),
     });
 
     await ensurePackagedUserShellPath({

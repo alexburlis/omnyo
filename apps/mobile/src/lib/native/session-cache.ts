@@ -1,5 +1,4 @@
+import { createSessionCache } from "../session/session-cache";
 import { expoSecureStorage } from "./expo-secure-storage";
-import { createMigratingSessionCacheV1 } from "./legacy-session-storage-v1";
 
-export const nativeSessionCache =
-  createMigratingSessionCacheV1(expoSecureStorage);
+export const nativeSessionCache = createSessionCache(expoSecureStorage);

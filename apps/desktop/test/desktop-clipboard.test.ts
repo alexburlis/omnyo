@@ -4,7 +4,14 @@ import { OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL } from "../src/desktop-window-com
 
 const mock = vi.hoisted(() => {
   type Handler = (
-    event: { sender: { id: number } },
+    event: {
+      sender: {
+        id: number;
+        mainFrame: { url: string };
+        isDestroyed(): boolean;
+      };
+      senderFrame: { url: string } | null;
+    },
     payload: unknown,
   ) => Promise<void>;
 
@@ -30,15 +37,29 @@ vi.mock("electron", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  registerDesktopClipboardIpc(new Set([42]));
+  registerDesktopClipboardIpc({
+    applicationWindowWebContentsIds: new Set([42]),
+    getAllowedAppOrigin: () => "https://app.omnyo.test",
+  });
 });
 
-function request(id: number, payload: unknown): Promise<void> {
+function request(
+  id: number,
+  payload: unknown,
+  options?: { url?: string; subframe?: boolean },
+): Promise<void> {
   const handler = mock.handlers.get(OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL);
 
   if (handler === undefined) throw new Error("clipboard handler missing");
+  const mainFrame = { url: options?.url ?? "https://app.omnyo.test/thread/1" };
 
-  return handler({ sender: { id } }, payload);
+  return handler(
+    {
+      sender: { id, mainFrame, isDestroyed: () => false },
+      senderFrame: options?.subframe ? { url: mainFrame.url } : mainFrame,
+    },
+    payload,
+  );
 }
 
 describe("desktop clipboard writes", () => {
@@ -55,10 +76,16 @@ describe("desktop clipboard writes", () => {
     ]);
   });
 
-  it("rejects writes from other web contents", async () => {
+  it("rejects writes from other web contents, subframes, and foreign origins", async () => {
     await expect(request(99, { text: "plain" })).rejects.toThrow(
       "Clipboard writes are limited to Omnyo windows",
     );
+    await expect(
+      request(42, { text: "plain" }, { subframe: true }),
+    ).rejects.toThrow("Clipboard writes are limited to Omnyo windows");
+    await expect(
+      request(42, { text: "plain" }, { url: "https://evil.example/" }),
+    ).rejects.toThrow("Clipboard writes are limited to Omnyo windows");
     expect(mock.writeText).not.toHaveBeenCalled();
   });
 
