@@ -28,7 +28,6 @@ import {
   probeMovedServer,
   resolveLocalDataDir,
   unlockServerCopy,
-  runIdentityAdoptionLocal,
 } from "./server-local.js";
 import {
   findLocalMachineServiceFile,
@@ -393,42 +392,6 @@ export function registerServerCommands(
   const maintenance = server
     .command("maintenance")
     .description("Inspect or control a server-owned maintenance hold");
-
-  maintenance
-    .command("adopt-identity")
-    .description(
-      "Run the exact verified stopped-state identity controller; never stops active work",
-    )
-    .requiredOption(
-      "--request-file <path>",
-      "Owned version-one source/destination/artifact request",
-    )
-    .requiredOption("--phase <phase>", "preflight, stage, or rollback")
-    .option("--json", "Print JSON")
-    .action(
-      action(async (input: { requestFile: string; phase: string }) => {
-        process.env.OMNYO_CLI_ERROR_LOG = "0";
-
-        if (
-          input.phase !== "preflight" &&
-          input.phase !== "stage" &&
-          input.phase !== "rollback"
-        )
-          throw new Error(
-            "Identity control phase must be preflight, stage, or rollback",
-          );
-        console.log(
-          JSON.stringify(
-            await runIdentityAdoptionLocal({
-              requestFile: input.requestFile,
-              phase: input.phase,
-            }),
-            null,
-            2,
-          ),
-        );
-      }),
-    );
 
   maintenance
     .command("repair-runtime")

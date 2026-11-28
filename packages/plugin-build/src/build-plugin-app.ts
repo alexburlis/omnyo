@@ -236,33 +236,17 @@ async function readPackageJson(
   return json;
 }
 
-function importLegacyTailwindContentPatternsV1(
+function readPluginTailwindContentPatterns(
   pkg: Record<string, unknown>,
   packageJsonPath: string,
 ): string[] {
-  const legacy = isRecord(pkg.bb) ? pkg.bb.pluginTailwindContent : undefined;
-
-  const canonical = isRecord(pkg.omnyo)
+  const patterns = isRecord(pkg.omnyo)
     ? pkg.omnyo.pluginTailwindContent
     : undefined;
 
-  if (
-    legacy !== undefined &&
-    canonical !== undefined &&
-    JSON.stringify(legacy) !== JSON.stringify(canonical)
-  ) {
-    throw new Error(
-      "Conflicting legacy and canonical Tailwind content patterns",
-    );
-  }
-
-  const selected = canonical ?? legacy;
-
-  if (selected === undefined) {
+  if (patterns === undefined) {
     return [];
   }
-
-  const patterns = selected;
 
   if (
     !Array.isArray(patterns) ||
@@ -313,7 +297,7 @@ async function readDependencyTailwindSources(
 
     const packageJson = await readPackageJson(packageJsonPath);
 
-    const patterns = importLegacyTailwindContentPatternsV1(
+    const patterns = readPluginTailwindContentPatterns(
       packageJson,
       packageJsonPath,
     );

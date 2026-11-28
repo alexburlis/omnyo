@@ -34,6 +34,8 @@ import {
 
 import { PLUGIN_CLI_OUTPUT_MAX_BYTES } from "../backend-contract.js";
 import type {
+  PluginAgentConfiguration,
+  PluginAgentConfigurationContext,
   PluginAgentToolContext,
   PluginRowPresentation,
   PluginAgentToolResult,
@@ -67,10 +69,13 @@ import type {
   PluginSettingDescriptor,
   PluginSettingDescriptors,
   PluginSettingValue,
+  PluginThreadEventHandler,
+  PluginThreadEventName,
 } from "../backend-contract.js";
 import type { JsonValue } from "../json-value.js";
 import type {
   ExperimentalPluginRpcHandlerContext,
+  PluginRpcContract,
   PluginRpcError,
   PluginRpcMethodContract,
   PluginRpcValidationIssue,
@@ -4471,5 +4476,223 @@ export function createThreadEventFilter(
       batch.coveredSequence.from !== previous + 1 ||
       batch.eventTypes.some((type) => accepted.has(type))
     );
+  };
+}
+
+export type PluginHostWorkerExitHandler = (event: {
+  readonly hostId: string;
+}) => void | Promise<void>;
+
+export interface PluginHostSignalRecord {
+  signal: string;
+  payloadSchema: StandardSchemaV1;
+  handler: (event: {
+    hostId: string;
+    payload: unknown;
+  }) => void | Promise<void>;
+}
+
+export type PluginThreadEventHandlerMap = {
+  [E in PluginThreadEventName]: Array<PluginThreadEventHandler<E>>;
+};
+
+export function registerPluginThreadEvent<E extends PluginThreadEventName>(
+  threadEventHandlers: PluginThreadEventHandlerMap,
+  threadEventFilters: WeakMap<object, PluginThreadEventFilter>,
+  assertLive: () => void,
+  event: E,
+  handler: PluginThreadEventHandler<E>,
+  options?: { experimental_eventTypes: readonly ThreadEventType[] },
+): void {
+  assertLive();
+  const handlers = threadEventHandlers[event];
+
+  if (handlers === undefined) {
+    throw new Error(
+      `unknown event "${String(event)}" — supported events: ${Object.keys(
+        threadEventHandlers,
+      ).join(", ")}`,
+    );
+  }
+
+  if (options === undefined) {
+    handlers.push(handler);
+
+    return;
+  }
+
+  if (event !== "experimental_thread.events") {
+    throw new Error("Event type filters require experimental_thread.events");
+  }
+
+  const subscription: typeof handler = (payload) => handler(payload);
+  threadEventFilters.set(
+    subscription,
+    createThreadEventFilter(options.experimental_eventTypes),
+  );
+  handlers.push(subscription);
+}
+
+export function registerProviderContribution<T>(
+  label: Parameters<typeof validateProviderEnvContribution>[0],
+  records: Map<string, T>,
+  assertLive: () => void,
+  providerId: string,
+  resolve: T,
+): void {
+  assertLive();
+  validateProviderEnvContribution(label, providerId, resolve, records);
+  records.set(providerId, resolve);
+}
+
+export function registerAgentConfigurationProvider(
+  current:
+    | ((context: PluginAgentConfigurationContext) => PluginAgentConfiguration)
+    | null,
+  assertLive: () => void,
+  provider: (
+    context: PluginAgentConfigurationContext,
+  ) => PluginAgentConfiguration,
+): (context: PluginAgentConfigurationContext) => PluginAgentConfiguration {
+  assertLive();
+
+  if (current !== null) {
+    throw new Error("agent configuration is already registered");
+  }
+
+  if (typeof provider !== "function") {
+    throw new Error(
+      "configure requires a provider function (context) => ({ tools, skills, instructions? })",
+    );
+  }
+
+  return provider;
+}
+
+export function registerAgentInstructionProvider(
+  current:
+    | ((ctx: { threadId: string; projectId: string }) => string | null)
+    | null,
+  assertLive: () => void,
+  provider: (ctx: { threadId: string; projectId: string }) => string | null,
+): (ctx: { threadId: string; projectId: string }) => string | null {
+  assertLive();
+
+  if (current !== null) {
+    throw new Error("agent instructions are already registered");
+  }
+
+  if (typeof provider !== "function") {
+    throw new Error(
+      "contributeInstructions requires a provider function (ctx) => string | null",
+    );
+  }
+
+  return provider;
+}
+
+export function assertHostRpcCallAllowed<
+  TContract extends PluginRpcContract,
+  TMethod extends keyof TContract & string,
+>(args: {
+  assertLive: () => void;
+  isActivated: () => boolean;
+  contract: TContract;
+  method: TMethod;
+  callOptions: { hostId?: unknown } | null | undefined;
+}): TContract[TMethod] {
+  args.assertLive();
+
+  if (!args.isActivated()) {
+    throw new Error(
+      "host plugin calls are unavailable during factory registration; call from a handler, service, or timer",
+    );
+  }
+
+  const methodContract =
+    typeof args.method === "string" ? args.contract[args.method] : undefined;
+
+  if (methodContract === undefined) {
+    throw new Error(`unknown host rpc method "${String(args.method)}"`);
+  }
+
+  if (
+    typeof args.callOptions !== "object" ||
+    args.callOptions === null ||
+    typeof args.callOptions.hostId !== "string" ||
+    args.callOptions.hostId.length === 0
+  ) {
+    throw new Error(
+      `host rpc method "${String(args.method)}" requires a host id`,
+    );
+  }
+
+  return methodContract;
+}
+
+export function subscribeHostWorkerExit(
+  handlers: PluginHostWorkerExitHandler[],
+  assertLive: () => void,
+  handler: PluginHostWorkerExitHandler,
+): () => void {
+  assertLive();
+
+  if (typeof handler !== "function") {
+    throw new Error("host worker exit subscription requires a handler");
+  }
+
+  handlers.push(handler);
+  let subscribed = true;
+
+  return () => {
+    if (!subscribed) return;
+    subscribed = false;
+    const index = handlers.indexOf(handler);
+
+    if (index >= 0) handlers.splice(index, 1);
+  };
+}
+
+export function subscribeHostSignal(
+  handlers: PluginHostSignalRecord[],
+  assertLive: () => void,
+  experimentalSignals:
+    | Record<string, { payload: StandardSchemaV1 }>
+    | undefined,
+  signal: string,
+  handler: PluginHostSignalRecord["handler"],
+): () => void {
+  assertLive();
+  const descriptor = experimentalSignals?.[signal];
+
+  if (
+    typeof signal !== "string" ||
+    signal.length === 0 ||
+    typeof descriptor !== "object" ||
+    descriptor === null ||
+    !isStandardSchema(descriptor.payload)
+  ) {
+    throw new Error(`unknown host signal "${String(signal)}"`);
+  }
+
+  if (typeof handler !== "function") {
+    throw new Error("host signal subscription requires a handler");
+  }
+
+  const record: PluginHostSignalRecord = {
+    signal,
+    payloadSchema: descriptor.payload,
+    handler,
+  };
+
+  handlers.push(record);
+  let subscribed = true;
+
+  return () => {
+    if (!subscribed) return;
+    subscribed = false;
+    const index = handlers.indexOf(record);
+
+    if (index >= 0) handlers.splice(index, 1);
   };
 }

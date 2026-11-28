@@ -259,11 +259,6 @@ export const experimental_useThreadWork = runtimeFunction(
   "experimental_useThreadWork",
 );
 
-/** @internal Superseded by `useComposer()`; kept for plugins built against older SDKs. */
-export const useComposerView = runtimeFunction("useComposerView");
-
-// Sidebar surfaces for plugins that replace the thread list (experimental —
-// see docs/api_to_audit.md).
 export const experimental_useSidebarThreads = runtimeFunction(
   "experimental_useSidebarThreads",
 );
@@ -278,11 +273,6 @@ export const experimental_setChatSelection = runtimeFunction(
 
 export const experimental_useThreadGroupActions = runtimeFunction(
   "experimental_useThreadGroupActions",
-);
-
-/** @internal Superseded by the thread action registry, `useSdk().threads`, and `experimental_useAppNavigate()`; kept for plugins built against older SDKs. */
-export const experimental_useSidebarThreadActions = runtimeFunction(
-  "experimental_useSidebarThreadActions",
 );
 
 export const experimental_useThreadActions = runtimeFunction(

@@ -1,18 +1,10 @@
 import { resolvePrivateSdkArtifact } from "../src/plugin-scaffold.js";
-import {
-  access,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PLUGIN_SDK_VERSION } from "@omnyo/domain";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  resolvePluginSdkLayout,
   scaffoldEventSourcePlugin,
   scaffoldPlugin,
 } from "../src/plugin-scaffold.js";
@@ -275,85 +267,5 @@ describe("scaffoldEventSourcePlugin", () => {
       ).rejects.toThrow("cannot name an event family");
       await expect(access(targetDir)).rejects.toThrow();
     }
-  });
-});
-
-describe("resolvePluginSdkLayout", () => {
-  let workDir: string;
-
-  beforeEach(async () => {
-    workDir = await mkdtemp(join(tmpdir(), "omnyo-layout-"));
-  });
-
-  afterEach(async () => {
-    await rm(workDir, { recursive: true, force: true });
-  });
-
-  it("reports the npm layout with its exact pin for a fresh scaffold", async () => {
-    const targetDir = join(workDir, "omnyo-plugin-new-style");
-
-    const sdkArtifact = await resolvePrivateSdkArtifact({
-      sourceUrl: import.meta.url,
-    });
-
-    await scaffoldPlugin({
-      targetDir,
-      packageName: "omnyo-plugin-new-style",
-      appVersion: "0.9.0",
-      sdkArtifact,
-    });
-
-    await expect(resolvePluginSdkLayout(targetDir)).resolves.toEqual({
-      kind: "package",
-      pin: `file:./vendor/${sdkArtifact.file}`,
-    });
-  });
-
-  it("reports the vendored layout for a legacy plugin", async () => {
-    const targetDir = join(workDir, "bb-plugin-legacy");
-    await scaffoldPlugin({
-      targetDir,
-      packageName: "bb-plugin-legacy",
-      appVersion: "0.9.0",
-      sdkArtifact: await resolvePrivateSdkArtifact({
-        sourceUrl: import.meta.url,
-      }),
-    });
-    const pkgPath = join(targetDir, "package.json");
-    const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
-    delete pkg.devDependencies["@omnyo/plugin-sdk"];
-    await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
-    const tsconfigPath = join(targetDir, "tsconfig.json");
-    const tsconfig = JSON.parse(await readFile(tsconfigPath, "utf8"));
-    tsconfig.compilerOptions.paths = {
-      "@get-bb/plugin-sdk": ["./types/bb-plugin-sdk.d.ts"],
-    };
-    await writeFile(tsconfigPath, `${JSON.stringify(tsconfig, null, 2)}\n`);
-
-    await expect(resolvePluginSdkLayout(targetDir)).resolves.toEqual({
-      kind: "vendored",
-      pin: null,
-    });
-  });
-
-  it("stays vendored while declarations exist but the path map is gone", async () => {
-    const targetDir = join(workDir, "omnyo-plugin-half-migrated");
-
-    const sdkArtifact = await resolvePrivateSdkArtifact({
-      sourceUrl: import.meta.url,
-    });
-
-    await scaffoldPlugin({
-      targetDir,
-      packageName: "omnyo-plugin-half-migrated",
-      appVersion: "0.9.0",
-      sdkArtifact,
-    });
-    await mkdir(join(targetDir, "types"));
-    await writeFile(join(targetDir, "types", "bb-plugin-sdk.d.ts"), "legacy\n");
-
-    const layout = await resolvePluginSdkLayout(targetDir);
-    expect(layout.kind).toBe("vendored");
-    expect(layout.pin).toBe(`file:./vendor/${sdkArtifact.file}`);
   });
 });

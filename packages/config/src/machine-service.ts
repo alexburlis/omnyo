@@ -1,5 +1,5 @@
 import { readdir, readFile, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 export const MACHINE_INSTALLER_ENV_NAME = "OMNYO_MACHINE_INSTALLER";
 
@@ -17,61 +17,331 @@ const LAUNCHD_SERVICE_PREFIX = "app.omnyo.host-daemon.";
 
 const LAUNCHD_SERVICE_SUFFIX = ".plist";
 
-const SYSTEMD_SERVICE_PREFIX = "omnyo-host-daemon-";
+const SYSTEMD_USER_UNIT_PREFIX = "omnyo-host-daemon-";
 
 const SYSTEMD_SERVICE_SUFFIX = ".service";
 
-const LAUNCHD_DATA_DIR_PATTERN =
-  /<key>OMNYO_DATA_DIR<\/key>\s*<string>([^<]*)<\/string>/u;
+const DATA_DIR_ENV_NAME = "OMNYO_DATA_DIR";
 
-const SYSTEMD_DATA_DIR_PATTERN =
-  /^Environment="OMNYO_DATA_DIR=((?:[^"\\]|\\.)*)"\s*$/mu;
+const LAUNCHD_LABEL_PATTERN =
+  /<key>Label<\/key>\s*<string>([\s\S]*?)<\/string>/u;
+
+const LAUNCHD_PROGRAM_ARGUMENTS_PATTERN =
+  /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/u;
+
+const LAUNCHD_ENVIRONMENT_PATTERN =
+  /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/u;
+
+const XML_STRING_PATTERN = /<string>([\s\S]*?)<\/string>/gu;
+
+const XML_KEY_STRING_PATTERN =
+  /<key>([\s\S]*?)<\/key>\s*<string>([\s\S]*?)<\/string>/gu;
 
 const XML_ENTITIES: Readonly<Record<string, string>> = {
-  "&amp;": "&",
-  "&apos;": "'",
-  "&gt;": ">",
-  "&lt;": "<",
-  "&quot;": '"',
+  amp: "&",
+  apos: "'",
+  gt: ">",
+  lt: "<",
+  quot: '"',
 };
+
+export type MachineServiceManager =
+  | "launchd"
+  | "systemd-user"
+  | "systemd-system";
+
+export interface ParsedMachineServiceDefinition {
+  unitName: string;
+  programArguments: string[];
+  environment: Record<string, string>;
+}
+
+export interface MachineServiceDefinition extends ParsedMachineServiceDefinition {
+  manager: MachineServiceManager;
+  path: string;
+  content: string;
+}
 
 export interface FindMachineServiceFileArgs {
   dataDir: string;
   homeDir: string;
-  platform: NodeJS.Platform;
+  platform: NodeJS.Platform | "wsl";
 }
 
 interface ServiceDirectory {
   directory: string;
-  parseDataDir(content: string): string | null;
-  prefixes: readonly string[];
-  suffix: string;
+  manager: MachineServiceManager;
+  matches(name: string): boolean;
 }
 
-function parseLaunchdDataDir(content: string): string | null {
-  const match = LAUNCHD_DATA_DIR_PATTERN.exec(content);
+export function unescapeXml(value: string): string {
+  return value.replace(
+    /&(?:#x([0-9a-f]+)|#([0-9]+)|(lt|gt|quot|apos|amp));/giu,
+    (match, hex?: string, decimal?: string, named?: string) => {
+      if (hex !== undefined) {
+        const codePoint = Number.parseInt(hex, 16);
 
-  if (match?.[1] === undefined) {
-    return null;
-  }
+        return codePoint >= 0 && codePoint <= 0x10_ffff
+          ? String.fromCodePoint(codePoint)
+          : match;
+      }
 
-  return match[1].replace(
-    /&(?:amp|apos|gt|lt|quot);/gu,
-    (entity) => XML_ENTITIES[entity] ?? entity,
+      if (decimal !== undefined) {
+        const codePoint = Number.parseInt(decimal, 10);
+
+        return codePoint >= 0 && codePoint <= 0x10_ffff
+          ? String.fromCodePoint(codePoint)
+          : match;
+      }
+
+      return XML_ENTITIES[named?.toLowerCase() ?? ""] ?? match;
+    },
   );
 }
 
-function parseSystemdDataDir(content: string): string | null {
-  const match = SYSTEMD_DATA_DIR_PATTERN.exec(content);
+export function escapeXml(value: string): string {
+  return value
+    .replace(/&/gu, "&amp;")
+    .replace(/</gu, "&lt;")
+    .replace(/>/gu, "&gt;")
+    .replace(/"/gu, "&quot;")
+    .replace(/'/gu, "&apos;");
+}
 
-  if (match?.[1] === undefined) {
+function parseLaunchdEnvironment(content: string): Record<string, string> {
+  const environmentBody =
+    LAUNCHD_ENVIRONMENT_PATTERN.exec(content)?.[1] ?? content;
+
+  const environment: Record<string, string> = {};
+
+  for (const match of environmentBody.matchAll(XML_KEY_STRING_PATTERN)) {
+    environment[unescapeXml(match[1] ?? "")] = unescapeXml(match[2] ?? "");
+  }
+
+  return environment;
+}
+
+export function parseLaunchdPlist(
+  content: string,
+): ParsedMachineServiceDefinition | null {
+  const label = LAUNCHD_LABEL_PATTERN.exec(content)?.[1];
+  const programArguments = LAUNCHD_PROGRAM_ARGUMENTS_PATTERN.exec(content)?.[1];
+
+  if (label === undefined || programArguments === undefined) {
     return null;
   }
 
-  return match[1].replace(
-    /\\(.)|%%/gu,
-    (_sequence, escaped?: string) => escaped ?? "%",
+  const environmentBody = LAUNCHD_ENVIRONMENT_PATTERN.exec(content)?.[1] ?? "";
+  const environment: Record<string, string> = {};
+
+  for (const match of environmentBody.matchAll(XML_KEY_STRING_PATTERN)) {
+    environment[unescapeXml(match[1] ?? "")] = unescapeXml(match[2] ?? "");
+  }
+
+  return {
+    unitName: unescapeXml(label),
+    programArguments: Array.from(
+      programArguments.matchAll(XML_STRING_PATTERN),
+      (match) => unescapeXml(match[1] ?? ""),
+    ),
+    environment,
+  };
+}
+
+export function formatLaunchdPlist(
+  content: string,
+  programArguments: readonly string[],
+): string {
+  const formattedArguments = programArguments
+    .map((argument) => `    <string>${escapeXml(argument)}</string>\n`)
+    .join("");
+
+  return content.replace(
+    LAUNCHD_PROGRAM_ARGUMENTS_PATTERN,
+    () =>
+      `<key>ProgramArguments</key>\n  <array>\n${formattedArguments}  </array>`,
   );
+}
+
+export function splitSystemdWords(
+  value: string,
+  unescapeDollar: boolean,
+): string[] {
+  const words: string[] = [];
+  let current = "";
+  let inWord = false;
+  let quote: '"' | "'" | null = null;
+
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index] ?? "";
+
+    if (quote !== null) {
+      if (character === "\\" && index + 1 < value.length) {
+        index += 1;
+        current += value[index] ?? "";
+        continue;
+      }
+
+      if (character === quote) {
+        quote = null;
+        continue;
+      }
+
+      current += character;
+      continue;
+    }
+
+    if (character === '"' || character === "'") {
+      quote = character;
+      inWord = true;
+      continue;
+    }
+
+    if (/\s/u.test(character)) {
+      if (inWord) {
+        words.push(current);
+        current = "";
+        inWord = false;
+      }
+
+      continue;
+    }
+
+    if (character === "\\" && index + 1 < value.length) {
+      index += 1;
+      current += value[index] ?? "";
+      inWord = true;
+      continue;
+    }
+
+    current += character;
+    inWord = true;
+  }
+
+  if (inWord) {
+    words.push(current);
+  }
+
+  return words.map((word) => {
+    const specifiersUnescaped = word.replace(/%%/gu, "%");
+
+    return unescapeDollar
+      ? specifiersUnescaped.replace(/\$\$/gu, "$")
+      : specifiersUnescaped;
+  });
+}
+
+export function formatSystemdWord(word: string): string {
+  if (/[\u0000\r\n]/u.test(word)) {
+    throw new Error(
+      "A service argument contains a line break and cannot be written to a systemd unit",
+    );
+  }
+
+  return `"${word
+    .replace(/\\/gu, "\\\\")
+    .replace(/"/gu, '\\"')
+    .replace(/%/gu, "%%")
+    .replace(/\$/gu, "$$$$")}"`;
+}
+
+function systemdDirective(line: string, name: string): string | null {
+  const trimmed = line.trim();
+
+  return trimmed.startsWith(`${name}=`) ? trimmed.slice(name.length + 1) : null;
+}
+
+function parseSystemdEnvironment(content: string): Record<string, string> {
+  const environment: Record<string, string> = {};
+
+  for (const line of content.split(/\r?\n/u)) {
+    const environmentValue = systemdDirective(line, "Environment");
+
+    if (environmentValue === null) {
+      continue;
+    }
+
+    for (const assignment of splitSystemdWords(environmentValue, false)) {
+      const separator = assignment.indexOf("=");
+
+      if (separator <= 0) {
+        continue;
+      }
+
+      environment[assignment.slice(0, separator)] = assignment.slice(
+        separator + 1,
+      );
+    }
+  }
+
+  return environment;
+}
+
+export function parseSystemdUnit(
+  content: string,
+  unitName: string,
+): ParsedMachineServiceDefinition | null {
+  let programArguments: string[] | null = null;
+  const environment: Record<string, string> = {};
+
+  for (const line of content.split(/\r?\n/u)) {
+    const execStart = systemdDirective(line, "ExecStart");
+
+    if (execStart !== null) {
+      programArguments = splitSystemdWords(execStart, true);
+      continue;
+    }
+
+    const environmentValue = systemdDirective(line, "Environment");
+
+    if (environmentValue === null) {
+      continue;
+    }
+
+    for (const assignment of splitSystemdWords(environmentValue, false)) {
+      const separator = assignment.indexOf("=");
+
+      if (separator <= 0) {
+        continue;
+      }
+
+      environment[assignment.slice(0, separator)] = assignment.slice(
+        separator + 1,
+      );
+    }
+  }
+
+  if (programArguments === null) {
+    return null;
+  }
+
+  return { unitName, programArguments, environment };
+}
+
+export function formatSystemdUnit(
+  content: string,
+  programArguments: readonly string[],
+): string {
+  return content
+    .split("\n")
+    .map((line) =>
+      systemdDirective(line, "ExecStart") === null
+        ? line
+        : `ExecStart=${programArguments.map(formatSystemdWord).join(" ")}`,
+    )
+    .join("\n");
+}
+
+function parseServiceDataDir(
+  manager: MachineServiceManager,
+  content: string,
+): string | null {
+  const environment =
+    manager === "launchd"
+      ? parseLaunchdEnvironment(content)
+      : parseSystemdEnvironment(content);
+
+  return environment[DATA_DIR_ENV_NAME] ?? null;
 }
 
 function serviceDirectories(
@@ -81,23 +351,29 @@ function serviceDirectories(
     return [
       {
         directory: join(args.homeDir, "Library", "LaunchAgents"),
-        parseDataDir: parseLaunchdDataDir,
-        prefixes: [LAUNCHD_SERVICE_PREFIX],
-        suffix: LAUNCHD_SERVICE_SUFFIX,
+        manager: "launchd",
+        matches: (name) =>
+          name.startsWith(LAUNCHD_SERVICE_PREFIX) &&
+          name.endsWith(LAUNCHD_SERVICE_SUFFIX),
       },
     ];
   }
 
-  if (args.platform === "linux") {
+  if (args.platform === "linux" || args.platform === "wsl") {
     return [
-      join(args.homeDir, ".config", "systemd", "user"),
-      join(args.dataDir, "systemd"),
-    ].map((directory) => ({
-      directory,
-      parseDataDir: parseSystemdDataDir,
-      prefixes: [SYSTEMD_SERVICE_PREFIX],
-      suffix: SYSTEMD_SERVICE_SUFFIX,
-    }));
+      {
+        directory: join(args.homeDir, ".config", "systemd", "user"),
+        manager: "systemd-user",
+        matches: (name) =>
+          name.startsWith(SYSTEMD_USER_UNIT_PREFIX) &&
+          name.endsWith(SYSTEMD_SERVICE_SUFFIX),
+      },
+      {
+        directory: join(args.dataDir, "systemd"),
+        manager: "systemd-system",
+        matches: (name) => name.endsWith(SYSTEMD_SERVICE_SUFFIX),
+      },
+    ];
   }
 
   return [];
@@ -139,11 +415,7 @@ async function listServiceFiles(
   }
 
   return names
-    .filter(
-      (name) =>
-        directory.prefixes.some((prefix) => name.startsWith(prefix)) &&
-        name.endsWith(directory.suffix),
-    )
+    .filter((name) => directory.matches(name))
     .sort()
     .map((name) => join(directory.directory, name));
 }
@@ -167,7 +439,7 @@ export async function findMachineServiceFile(
         throw error;
       }
 
-      const serviceDataDir = directory.parseDataDir(content);
+      const serviceDataDir = parseServiceDataDir(directory.manager, content);
 
       if (
         serviceDataDir !== null &&
@@ -175,6 +447,54 @@ export async function findMachineServiceFile(
       ) {
         return path;
       }
+    }
+  }
+
+  return null;
+}
+
+export async function findMachineServiceDefinition(
+  args: FindMachineServiceFileArgs,
+): Promise<MachineServiceDefinition | null> {
+  const expectedDataDir = await canonicalPath(args.dataDir);
+
+  for (const directory of serviceDirectories(args)) {
+    for (const path of await listServiceFiles(directory)) {
+      let content: string;
+
+      try {
+        content = await readFile(path, "utf8");
+      } catch (error) {
+        if (isMissingPathError(error)) {
+          continue;
+        }
+
+        throw error;
+      }
+
+      const parsed =
+        directory.manager === "launchd"
+          ? parseLaunchdPlist(content)
+          : parseSystemdUnit(content, basename(path));
+
+      const serviceDataDir = parsed?.environment[DATA_DIR_ENV_NAME];
+
+      if (
+        parsed === null ||
+        serviceDataDir === undefined ||
+        (await canonicalPath(serviceDataDir)) !== expectedDataDir
+      ) {
+        continue;
+      }
+
+      return {
+        manager: directory.manager,
+        path,
+        unitName: parsed.unitName,
+        programArguments: parsed.programArguments,
+        environment: parsed.environment,
+        content,
+      };
     }
   }
 

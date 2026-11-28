@@ -41,8 +41,17 @@ function exportedNames(
   return names;
 }
 
+const RETIRED_MOVED_EXPORTS = new Set([
+  "hostDaemonAcpLaunchSpecSchema",
+  "normalizeHostDaemonAcpLaunchSpec",
+  "claudeTaskToolNameSchema",
+  "claudeTaskToolOutputSchema",
+  "HostDaemonAcpLaunchSpec",
+  "ClaudeTaskToolOutput",
+]);
+
 describe("scheduled removals on @omnyo/plugin-sdk/provider-bridge", () => {
-  it("keeps every name the audit doc schedules for removal exported until the next major", async () => {
+  it("removes retired moved aliases while keeping remaining domain re-exports aligned", async () => {
     const [doc, declarations] = await Promise.all([
       readFile(DOC_URL, "utf8"),
       readFile(DECLARATIONS_URL, "utf8"),
@@ -56,6 +65,17 @@ describe("scheduled removals on @omnyo/plugin-sdk/provider-bridge", () => {
     const facade: Record<string, unknown> = providerBridgeSdk;
 
     for (const name of scheduled) {
+      if (RETIRED_MOVED_EXPORTS.has(name)) {
+        expect(typeExports.has(name), `${name} is not a declared type`).toBe(
+          false,
+        );
+        expect(valueExports.has(name), `${name} is not a declared value`).toBe(
+          false,
+        );
+        expect(facade[name], `${name} is removed from runtime`).toBeUndefined();
+        continue;
+      }
+
       const isType = typeExports.has(name);
       expect(
         isType || valueExports.has(name),
@@ -66,35 +86,5 @@ describe("scheduled removals on @omnyo/plugin-sdk/provider-bridge", () => {
         expect(facade[name], `${name} is a runtime export`).toBeDefined();
       }
     }
-  });
-
-  it("still resolves the 0.4.15 names whose definitions moved", () => {
-    expect(
-      providerBridgeSdk.hostDaemonAcpLaunchSpecSchema.safeParse({
-        displayName: "Amp",
-        command: "amp",
-        args: ["acp"],
-        env: {},
-      }).success,
-    ).toBe(true);
-    expect(
-      providerBridgeSdk.normalizeHostDaemonAcpLaunchSpec({
-        displayName: "Amp",
-        command: "amp",
-        args: ["acp"],
-        env: {},
-        modelCli: { listArgs: [], primaryModels: [] },
-      }),
-    ).toEqual({ displayName: "Amp", command: "amp", args: ["acp"], env: {} });
-    expect(
-      providerBridgeSdk.claudeTaskToolNameSchema.safeParse("TaskCreate")
-        .success,
-    ).toBe(true);
-    expect(
-      providerBridgeSdk.claudeTaskToolOutputSchema.safeParse({
-        success: true,
-        taskId: "t1",
-      }).success,
-    ).toBe(true);
   });
 });

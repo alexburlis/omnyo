@@ -1,12 +1,7 @@
-import { importLegacyWireHeadersV1 } from "./legacy-wire-headers-v1.js";
 import { join } from "node:path";
 import { providerNativeSkillRootsSchema } from "@omnyo/domain";
 import { z } from "zod";
 import { omnyoStateAdmissionSchema } from "./omnyo-state-admission.js";
-import {
-  importLegacyManagedConfigEnvironmentV1,
-  importLegacyManagedEnvFileV1,
-} from "./legacy-managed-environment-v1.js";
 
 const BUNDLED_PROVIDER_IDS = [
   "codex",
@@ -86,10 +81,7 @@ const appManagedConfigBoundarySchema = z
     config: appManagedConfigValuesSchema.optional(),
     customModels: z.array(z.unknown()).optional(),
     sharedSkillRoots: providerNativeSkillRootsSchema.optional(),
-    serverHeaders: z
-      .record(z.string(), z.string())
-      .transform(importLegacyWireHeadersV1)
-      .optional(),
+    serverHeaders: z.record(z.string(), z.string()).optional(),
     machineCredential: z.string().min(1).optional(),
     connectMachineId: z.string().min(1).optional(),
     serverUrl: z.string().min(1).optional(),
@@ -97,16 +89,11 @@ const appManagedConfigBoundarySchema = z
   })
   .strict();
 
-const currentManagedEnvFileSchema = z
+export const appManagedEnvFileSchema = z
   .object({
     env: appManagedEnvConfigSchema.optional(),
   })
   .strict();
-
-export const appManagedEnvFileSchema = z.preprocess(
-  importLegacyManagedEnvFileV1,
-  currentManagedEnvFileSchema,
-);
 
 export type AppManagedConfigValues = z.infer<
   typeof appManagedConfigValuesSchema
@@ -205,11 +192,9 @@ export function parseAppManagedConfig(
   options: ParseAppManagedConfigOptions = {},
 ): AppManagedConfig {
   const parsed = appManagedConfigBoundarySchema.parse(
-    importLegacyManagedConfigEnvironmentV1(
-      withoutRemovedCustomAcpAgents(
-        withoutRemovedAiServiceConfig(rawConfig, options),
-        options,
-      ),
+    withoutRemovedCustomAcpAgents(
+      withoutRemovedAiServiceConfig(rawConfig, options),
+      options,
     ),
   );
 

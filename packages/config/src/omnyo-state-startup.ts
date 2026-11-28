@@ -1,9 +1,11 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { assertNoOrphanedDatabaseSidecars } from "./database-sidecars.js";
-import { isLegacyStateRootPopulatedV1 } from "./legacy-state-roots-v1.js";
+import {
+  assertNoOrphanedDatabaseSidecars,
+  pathExistsRefusingLinks,
+} from "./database-sidecars.js";
 import {
   formatAppConfigPath,
   parseAppManagedConfig,
@@ -64,6 +66,15 @@ export function assertConfiguredOmnyoStateWriteAdmission(
   if (admission) assertOmnyoStateWriteAdmission(admission);
 }
 
+function isStateRootPopulated(path: string): boolean {
+  if (!pathExistsRefusingLinks(path)) return false;
+
+  if (!lstatSync(path).isDirectory())
+    throw new Error("State migration requires a profile directory");
+
+  return readdirSync(path).length > 0;
+}
+
 export async function retireCompletedOmnyoStateAdmissionV1(
   dataDir: string,
 ): Promise<boolean> {
@@ -72,7 +83,7 @@ export async function retireCompletedOmnyoStateAdmissionV1(
   if (
     admission === undefined ||
     readOmnyoStateAdmission(admission).admission !== 1 ||
-    isLegacyStateRootPopulatedV1(admission.binding.sourceDataDir)
+    isStateRootPopulated(admission.binding.sourceDataDir)
   )
     return false;
 

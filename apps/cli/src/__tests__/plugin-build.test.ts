@@ -394,7 +394,10 @@ describe("buildPluginApp", () => {
       jsxRuntime: { jsx: () => ({}), jsxs: () => ({}), Fragment: {} },
       classVarianceAuthority: { cva: () => () => "" },
       clsx: { clsx: () => "" },
-      tailwindMerge: { twMerge: (value: string) => value },
+      tailwindMerge: {
+        twMerge: (value: string) => value,
+        extendTailwindMerge: () => (value: string) => value,
+      },
       pluginSdkApp: {
         definePluginApp: (setup: unknown) => ({
           __omnyoPluginApp: true,
@@ -428,8 +431,28 @@ async function linkScaffoldDeps(
     join(testDir, "..", "..", "..", "app", "package.json"),
   );
 
+  const sharedUiRequire = createRequire(
+    join(
+      testDir,
+      "..",
+      "..",
+      "..",
+      "..",
+      "packages",
+      "shared-ui",
+      "package.json",
+    ),
+  );
+
   for (const name of packageNames) {
-    const entry = appRequire.resolve(name);
+    let entry: string;
+
+    try {
+      entry = appRequire.resolve(name);
+    } catch {
+      entry = sharedUiRequire.resolve(name);
+    }
+
     let packageRoot = dirname(entry);
 
     while (true) {

@@ -10,12 +10,10 @@ import { pluginIconName } from "@/components/plugin/PluginIcon";
 import {
   SIDEBAR_STATUS_ICON_CLASS,
   SIDEBAR_SUCCESS_STATUS_COLOR_CLASS,
-  SIDEBAR_SUCCESS_STATUS_DOT_CLASS,
 } from "@omnyo/shared-ui/sidebar-row-classes";
 
 const WAITING_ICONS = {
   "waiting-for-input": "CircleQuestion",
-  "queued-waiting": "CircleDashed",
   "input-welcome": "MessageQuestion",
   "callback-waiting": "CircleDashed",
   "dependency-failed": "CircleAlert",
@@ -192,7 +190,6 @@ export function ThreadStatusGlyph({
         />
       );
     case "unread-error":
-    case "queued-failed":
       return (
         <Icon
           name="CircleX"
@@ -204,7 +201,6 @@ export function ThreadStatusGlyph({
     case "input-welcome":
     case "callback-waiting":
     case "dependency-failed":
-    case "queued-waiting":
     case "external":
       return (
         <Icon
@@ -214,11 +210,6 @@ export function ThreadStatusGlyph({
         />
       );
     case "working-draft":
-    case "workflow":
-    case "background-agent":
-    case "background-command":
-    case "plan-mode":
-    case "goal":
     case "runtime":
       return (
         <WorkingThreadIndicator
@@ -256,14 +247,5 @@ export function ThreadStatusGlyph({
           aria-label={threadIndicatorLabel(kind) ?? undefined}
         />
       );
-    case "unread-success":
-      return (
-        <span
-          className={SIDEBAR_SUCCESS_STATUS_DOT_CLASS}
-          aria-label={threadIndicatorLabel(kind) ?? undefined}
-        />
-      );
-    case "none":
-      return null;
   }
 }

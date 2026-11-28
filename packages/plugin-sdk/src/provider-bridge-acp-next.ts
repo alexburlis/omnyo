@@ -61,8 +61,6 @@
  * consumes are not published: the surface grows with a consumer, not ahead
  * of one.
  */
-import type { AcpLaunchSpec } from "@omnyo/provider-bridge-acp-next";
-
 export { acpProviderBridge as experimental_acpProviderBridge } from "@omnyo/provider-bridge-acp-next";
 
 /**
@@ -94,15 +92,6 @@ export type {
 export { acpLaunchSpecSchema as experimental_acpLaunchSpecSchema } from "@omnyo/provider-bridge-acp-next";
 
 export type { AcpLaunchSpec } from "@omnyo/provider-bridge-acp-next";
-
-/**
- * @deprecated The bridge reads the parsed `AcpLaunchSpec` directly; the
- * profile it used to derive from the spec carried the same fields under
- * other names, and nothing outside the bridge produced or consumed it. Kept
- * as an alias because 0.4.x published the name; scheduled for removal at the
- * next major (docs/api_to_audit.md).
- */
-export type AcpAgentProfile = AcpLaunchSpec;
 
 export type {
   AcpToolCallContent,

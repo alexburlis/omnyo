@@ -1,8 +1,10 @@
+import {
+  weeklyContentFeedRelease,
+  weeklyContentFeedWorkflow,
+} from "@omnyo/domain/workflow-catalog-release";
 import { createWorkflowCatalog, type CatalogEntry } from "./catalog.server";
 import { weeklyContentFeedPreview } from "./weekly-content-feed-preview";
 import previewImage from "./weekly-content-feed-preview.png?inline";
-import weeklyContentFeed from "./weekly-content-feed.omnyoworkflow?raw";
-import weeklyRelease from "./weekly-content-feed.release.json";
 
 export const workflowEntries: readonly CatalogEntry[] = [
   {
@@ -32,8 +34,8 @@ export const workflowEntries: readonly CatalogEntry[] = [
     releases: [
       {
         state: "current",
-        summary: weeklyRelease,
-        canonical: weeklyContentFeed,
+        summary: weeklyContentFeedRelease,
+        canonical: weeklyContentFeedWorkflow,
       },
     ],
     previewPng: previewImage.slice("data:image/png;base64,".length),

@@ -28,7 +28,11 @@ import {
   type PluginCatalogSearchResult,
   type PluginUpdateCheckEntry as PluginUpdateResult,
 } from "@omnyo/server-contract";
-import { OmnyoHttpError, pluginMutationResponseSchema } from "@omnyo/sdk";
+import {
+  OmnyoHttpError,
+  pluginMutationResponseSchema,
+  type PluginMutationResponse,
+} from "@omnyo/sdk";
 import {
   requestCompatiblePluginSettings,
   type CompatiblePluginSettingsResult,
@@ -39,13 +43,10 @@ import {
 } from "@omnyo/config/runtime";
 import {
   eventSourceFamilyOf,
-  migratePluginToPackageLayout,
-  resolvePluginSdkLayout,
   scaffoldEventSourcePlugin,
   scaffoldPlugin,
   resolvePrivateSdkArtifact,
   setPluginSdkPin,
-  type PluginPackageLayoutMigration,
 } from "@omnyo/templates/plugin-scaffold";
 import { action } from "../action.js";
 import { cliFetch, createCliOmnyoSdk } from "../client.js";
@@ -163,18 +164,6 @@ async function searchCatalog(
 const negativeNumberValuePattern =
   /^-(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
-const pluginTokenResultSchema = z.object({
-  ok: z.boolean(),
-  error: z.string().optional(),
-  token: z.string().optional(),
-});
-
-const pluginLogsResultSchema = z.object({
-  ok: z.boolean(),
-  error: z.string().optional(),
-  lines: z.array(z.string()).optional(),
-});
-
 const pluginPackageSummarySchema = z.object({
   name: z.string().optional(),
   version: z.string().optional(),
@@ -194,67 +183,6 @@ async function readPluginManifest(
   } catch {
     return null;
   }
-}
-
-const LEGACY_PLUGIN_SDK_LAYOUT_MESSAGE =
-  "This plugin uses the legacy vendored SDK layout. Its SDK types will not be updated.\n" +
-  "Please run `omnyo plugin migrate` to update to the latest SDK types.";
-
-async function checkPluginSdkLayout(rootDir: string): Promise<void> {
-  const layout = await resolvePluginSdkLayout(rootDir);
-
-  if (layout.kind === "package") return;
-
-  console.warn(LEGACY_PLUGIN_SDK_LAYOUT_MESSAGE);
-}
-
-function printMigrationPlan(plan: PluginPackageLayoutMigration): void {
-  if (plan.pin !== null) {
-    console.log(
-      `  package.json   devDependencies "@omnyo/plugin-sdk": ${plan.pin.from ?? "(none)"} → ${plan.pin.to}`,
-    );
-  }
-
-  if (plan.movedFromDependencies) {
-    console.log(
-      '  package.json   move "@omnyo/plugin-sdk" from dependencies to devDependencies',
-    );
-  }
-
-  if (plan.enginesFloor !== null) {
-    console.log(
-      `  package.json   engines.omnyoPluginSdk: ${plan.enginesFloor.from ?? "(none)"} → ${plan.enginesFloor.to}`,
-    );
-  }
-
-  for (const key of plan.removedPathMaps) {
-    console.log(`  tsconfig.json  remove compilerOptions.paths "${key}"`);
-  }
-
-  for (const entry of plan.removedIncludes) {
-    console.log(`  tsconfig.json  remove include entry "${entry}"`);
-  }
-
-  for (const file of plan.archivedFiles) {
-    console.log(`  preserve       ${file} → vendor/legacy-plugin-sdk-v1/`);
-  }
-
-  if (plan.removedTypesDir) {
-    console.log("  delete         types/ (empty after the deletions above)");
-  }
-
-  for (const file of plan.rewrittenImports) {
-    console.log(
-      `  rewrite        ${file.path} (${file.imports} SDK import/member updates to "@omnyo/plugin-sdk")`,
-    );
-  }
-}
-
-function samePlan(
-  approved: PluginPackageLayoutMigration,
-  current: PluginPackageLayoutMigration,
-): boolean {
-  return JSON.stringify(approved) === JSON.stringify(current);
 }
 
 async function requirePluginManifest(
@@ -415,38 +343,27 @@ type PluginSettingDescriptor = NonNullable<
   CompatiblePluginSettingsResult["schema"]
 >[string];
 
-async function callPlugins(
-  baseUrl: string,
-  path: string,
-  method: "GET" | "POST" | "PUT" | "DELETE",
-  body?: unknown,
-): Promise<unknown> {
-  const response = await cliFetch(`${baseUrl}/api/v1/plugins${path}`, {
-    method,
-    ...(body === undefined
-      ? {}
-      : {
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-  });
+const HANDLED_PLUGIN_HTTP_STATUSES = new Set([400, 404, 409, 422]);
 
-  const text = await response.text();
-  let parsed: unknown;
-
+async function callPluginSdk<T extends { ok: true }>(
+  run: () => Promise<T>,
+): Promise<T | (PluginMutationResponse & { ok: false })> {
   try {
-    parsed = text ? JSON.parse(text) : {};
-  } catch {
-    throw new Error(
-      `Unexpected response from /api/v1/plugins${path} (${response.status}): ${text.slice(0, 200)}`,
-    );
-  }
+    return await run();
+  } catch (error) {
+    if (
+      error instanceof OmnyoHttpError &&
+      HANDLED_PLUGIN_HTTP_STATUSES.has(error.status)
+    ) {
+      const parsed = pluginMutationResponseSchema.safeParse(error.body);
 
-  if (!response.ok && ![400, 404, 409, 422].includes(response.status)) {
-    throw new Error(`/api/v1/plugins${path} failed: HTTP ${response.status}`);
-  }
+      if (parsed.success) return { ...parsed.data, ok: false };
 
-  return parsed;
+      return { ok: false, error: sdkErrorMessage(error) };
+    }
+
+    throw error;
+  }
 }
 
 const UPDATE_STATUS_LABELS: Record<PluginUpdateResult["outcome"], string> = {
@@ -1792,10 +1709,6 @@ export function registerPluginCommands(
       action(async (path: string | undefined, opts: { check?: boolean }) => {
         const rootDir = resolve(process.cwd(), path ?? ".");
         await requirePluginManifest(rootDir);
-        const layout = await resolvePluginSdkLayout(rootDir);
-
-        if (layout.kind === "vendored")
-          throw new Error(LEGACY_PLUGIN_SDK_LAYOUT_MESSAGE);
         const sdkArtifact = await currentPrivateSdkArtifact();
 
         const pending = await setPluginSdkPin({
@@ -1827,70 +1740,6 @@ export function registerPluginCommands(
     );
 
   plugin
-    .command("migrate [path]")
-    .description(
-      "Import legacy plugin metadata and SDK sources into the private Omnyo layout; preserve vendored declarations and ask before applying",
-    )
-    .option("--yes", "Skip the confirmation prompt")
-    .action(
-      action(async (path: string | undefined, opts: { yes?: boolean }) => {
-        const rootDir = resolve(process.cwd(), path ?? ".");
-        await requirePluginManifest(rootDir);
-        const sdkArtifact = await currentPrivateSdkArtifact();
-
-        const plan = await migratePluginToPackageLayout({
-          rootDir,
-          sdkArtifact,
-          dryRun: true,
-        });
-
-        if (!plan.changed) {
-          console.log(
-            "This plugin already uses the selected private Omnyo SDK.",
-          );
-
-          return;
-        }
-
-        console.log(`Migrate ${rootDir} to the selected private Omnyo SDK:`);
-        printMigrationPlan(plan);
-        await confirmPluginAction(
-          "Apply these changes?",
-          "Re-run with --yes to apply the displayed migration.",
-          opts.yes ?? false,
-        );
-
-        const confirmedPlan = await migratePluginToPackageLayout({
-          rootDir,
-          sdkArtifact,
-          dryRun: true,
-        });
-
-        if (!samePlan(plan, confirmedPlan))
-          throw new Error(
-            "The plugin changed while awaiting confirmation. Re-run `omnyo plugin migrate`.",
-          );
-
-        const applied = await migratePluginToPackageLayout({
-          rootDir,
-          sdkArtifact,
-        });
-
-        console.log(
-          "Migrated to the private Omnyo SDK. Original declaration bytes are retained in vendor/legacy-plugin-sdk-v1/.",
-        );
-
-        if (plan.removedTypesDir && !applied.removedTypesDir)
-          console.warn(
-            "The types directory gained another file; its contents and include were preserved.",
-          );
-        console.log(
-          "Run `pnpm install` in the plugin directory to install the pinned declarations.",
-        );
-      }),
-    );
-
-  plugin
     .command("build [path]")
     .description(
       "Compile the plugin into dist/: the omnyo.server backend bundle (server.js, server.meta.json), plus, when declared, the omnyo.app frontend bundle (app.js, app.css, app.meta.json) and the self-contained omnyo.host daemon bundle (host.js, host.js.map, host.meta.json) — which carries the plugin's host RPC entry, its provider bridge, or both; each *.meta.json stamps SDK/identity metadata; no server required",
@@ -1902,7 +1751,6 @@ export function registerPluginCommands(
         const manifest = await readPluginManifest(rootDir);
         const hasApp = typeof manifest?.omnyo.app === "string";
         const hasHost = typeof manifest?.omnyo.host === "string";
-        await checkPluginSdkLayout(rootDir);
         const toolchain = await cliBuildToolchain();
         const server = await buildPluginServer(rootDir, appVersion, toolchain);
         const files = [server.jsPath, server.mapPath, server.metaPath];
@@ -1934,7 +1782,6 @@ export function registerPluginCommands(
         const manifest = await requirePluginManifest(rootDir);
         const hasApp = typeof manifest.omnyo.app === "string";
         const hasHost = typeof manifest.omnyo.host === "string";
-        await checkPluginSdkLayout(rootDir);
         const realDir = await realpath(rootDir).catch(() => rootDir);
         const list = await createCliOmnyoSdk(getUrl()).plugins.list();
 
@@ -1977,15 +1824,9 @@ export function registerPluginCommands(
             );
           },
           reloadPlugin: async () => {
-            const result = pluginMutationResponseSchema.parse(
-              await callPlugins(
-                getUrl(),
-                `/reload?id=${encodeURIComponent(entry.id)}`,
-                "POST",
-              ),
-            );
-
-            if (!result.ok) throw new Error(result.error ?? "reload failed");
+            await createCliOmnyoSdk(getUrl()).plugins.reload({
+              pluginId: entry.id,
+            });
           },
           log: (line) => console.log(line),
         });
@@ -2024,10 +1865,10 @@ export function registerPluginCommands(
     .option("--json", "Output JSON")
     .action(
       action(async (id: string | undefined, opts: JsonOutputOptions) => {
-        const query = id ? `?id=${encodeURIComponent(id)}` : "";
-
-        const response = pluginMutationResponseSchema.parse(
-          await callPlugins(getUrl(), `/reload${query}`, "POST"),
+        const response = await callPluginSdk(() =>
+          createCliOmnyoSdk(getUrl()).plugins.reload(
+            id === undefined ? {} : { pluginId: id },
+          ),
         );
 
         const result =
@@ -2077,13 +1918,15 @@ export function registerPluginCommands(
       .option("--json", "Output JSON")
       .action(
         action(async (id: string, opts: JsonOutputOptions) => {
-          const response = pluginMutationResponseSchema.parse(
-            await callPlugins(
-              getUrl(),
-              `/${encodeURIComponent(id)}/${name}`,
-              "POST",
-            ),
-          );
+          const plugins = createCliOmnyoSdk(getUrl()).plugins;
+
+          const response = await callPluginSdk(async () => ({
+            ok: true as const,
+            plugin:
+              name === "enable"
+                ? await plugins.enable({ pluginId: id })
+                : await plugins.disable({ pluginId: id }),
+          }));
 
           const failedPlugin =
             name === "enable" &&
@@ -2105,7 +1948,9 @@ export function registerPluginCommands(
 
           if (result.plugin) printPlugin(result.plugin);
 
-          if (!result.ok || !result.plugin) exitWithError(result);
+          if (!result.ok) exitWithError(result);
+
+          if (!result.plugin) exitWithError({ error: `plugin "${id}" failed` });
         }),
       );
   }
@@ -2381,18 +2226,21 @@ export function registerPluginCommands(
     .action(
       action(
         async (id: string, opts: JsonOutputOptions & { rotate?: boolean }) => {
-          const result = pluginTokenResultSchema.parse(
-            await callPlugins(
-              getUrl(),
-              `/${encodeURIComponent(id)}/token`,
-              "POST",
-              opts.rotate ? { rotate: true } : {},
-            ),
+          const result = await callPluginSdk(() =>
+            createCliOmnyoSdk(getUrl()).plugins.token({
+              pluginId: id,
+              rotate: opts.rotate === true,
+            }),
           );
 
           if (outputMutationJson(opts, result)) return;
 
-          if (!result.ok || !result.token) exitWithError(result);
+          if (!result.ok) exitWithError(result);
+
+          if (!result.token) {
+            exitWithError({ error: `plugin "${id}" returned no token` });
+          }
+
           console.log(result.token);
         },
       ),
@@ -2425,15 +2273,14 @@ export function registerPluginCommands(
           Number.isFinite(requested) && requested > 0 ? requested : 100;
 
         const fetchTail = async (count: number): Promise<string[]> => {
-          const result = pluginLogsResultSchema.parse(
-            await callPlugins(
-              getUrl(),
-              `/${encodeURIComponent(id)}/logs?tail=${count}`,
-              "GET",
-            ),
+          const result = await callPluginSdk(() =>
+            createCliOmnyoSdk(getUrl()).plugins.logs({
+              pluginId: id,
+              tail: count,
+            }),
           );
 
-          if (!result.ok || !result.lines) exitWithError(result);
+          if (!result.ok || !("lines" in result)) exitWithError(result);
 
           return result.lines;
         };
@@ -2468,8 +2315,8 @@ export function registerPluginCommands(
     .addOption(new Option("--yes").hideHelp())
     .action(
       action(async (id: string, opts: JsonOutputOptions) => {
-        const result = pluginMutationResponseSchema.parse(
-          await callPlugins(getUrl(), `/${encodeURIComponent(id)}`, "DELETE"),
+        const result = await callPluginSdk(() =>
+          createCliOmnyoSdk(getUrl()).plugins.remove({ pluginId: id }),
         );
 
         if (outputMutationJson(opts, result)) return;

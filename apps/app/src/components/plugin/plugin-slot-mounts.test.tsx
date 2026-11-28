@@ -60,6 +60,8 @@ import {
   PluginComposerHostScopeProvider,
   type PluginComposerHost,
   useComposerHostDraftNotifier,
+  usePluginComposerHost,
+  usePluginComposerViewModel,
   usePublishPluginComposerHost,
 } from "./plugin-composer-host";
 import { PluginHomepageSections } from "./PluginHomepageSections";
@@ -69,7 +71,6 @@ import {
   getComposerInputLock,
   useComposer,
   useComposers,
-  useComposerView,
 } from "@/lib/plugin-sdk-hooks";
 import { subscribeComposerFocusRequests } from "@/lib/composer-focus-requests";
 import { getComposerTextEffects } from "@/lib/composer-text-effects";
@@ -376,7 +377,27 @@ describe("useComposer", () => {
   }
 
   function ComposerCustomizationMount() {
-    const view = useComposerView();
+    const composerHost = usePluginComposerHost();
+
+    const { projectId, threadId } = useParams<{
+      projectId?: string;
+      threadId?: string;
+    }>();
+
+    const scope =
+      composerHost?.scope ??
+      (threadId !== undefined
+        ? ({ kind: "thread", threadId } as const)
+        : ({ kind: "new-thread", projectId: projectId ?? null } as const));
+
+    const view = usePluginComposerViewModel({
+      scope,
+      layout: "expanded",
+      text: "",
+      attachmentCount: 0,
+      isRunning: false,
+      isSubmitting: false,
+    });
 
     return <ComposerActionsSlot view={view} />;
   }
@@ -1432,7 +1453,27 @@ describe("useComposer", () => {
 
 describe("useComposer().experimental_setSelection", () => {
   function ComposerCustomizationMount() {
-    const view = useComposerView();
+    const composerHost = usePluginComposerHost();
+
+    const { projectId, threadId } = useParams<{
+      projectId?: string;
+      threadId?: string;
+    }>();
+
+    const scope =
+      composerHost?.scope ??
+      (threadId !== undefined
+        ? ({ kind: "thread", threadId } as const)
+        : ({ kind: "new-thread", projectId: projectId ?? null } as const));
+
+    const view = usePluginComposerViewModel({
+      scope,
+      layout: "expanded",
+      text: "",
+      attachmentCount: 0,
+      isRunning: false,
+      isSubmitting: false,
+    });
 
     return <ComposerActionsSlot view={view} />;
   }

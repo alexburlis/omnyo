@@ -37,7 +37,6 @@ import {
   experimental_useAppNavigate,
   useComposer,
   useComposers,
-  useComposerView,
   useEnvironmentProviders,
   useProviders,
   useRealtime,
@@ -52,7 +51,6 @@ import {
   experimental_useFixedTabTarget,
 } from "./plugin-sdk-hooks";
 import {
-  useSidebarThreadActions,
   useSidebarThreadDraft,
   useSidebarThreadDraftIds,
   useSidebarThreadPullRequest,
@@ -107,7 +105,6 @@ export const pluginSdkAppImplementation = {
   experimental_useFixedTabTarget,
   useComposer,
   useComposers,
-  useComposerView,
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
@@ -136,7 +133,6 @@ export const pluginSdkAppImplementation = {
   experimental_useChatSelection: useChatSelection,
   experimental_setChatSelection: setChatSelection,
   experimental_useThreadGroupActions: useThreadGroupActions,
-  experimental_useSidebarThreadActions: useSidebarThreadActions,
   experimental_useThreadActions: useThreadActionEntries,
   experimental_useArchiveEnvironmentThreads: useArchiveEnvironmentThreads,
   experimental_useThreadActionRegistrations: useThreadActionRegistrationInfos,

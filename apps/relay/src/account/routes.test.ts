@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connectCode, labelClaim, machine, server } from "@omnyo/connect-db";
+import { weeklyContentFeedWorkflow } from "@omnyo/domain/workflow-catalog-release";
 import { CLIENT_IP_HEADER, type LogFieldValue } from "../contracts.js";
 import { openRelayDatabase, type RelayDatabase } from "../db.js";
 import { sourceMigrationDirectories } from "../migrations.js";
@@ -854,12 +854,7 @@ describe("workflow distribution", () => {
   });
 
   it("keeps the official catalog package downloadable by its existing installer URL", async () => {
-    const bytes = await readFile(
-      new URL(
-        "../../../web/src/workflow-catalog/weekly-content-feed.omnyoworkflow",
-        import.meta.url,
-      ),
-    );
+    const bytes = Buffer.from(weeklyContentFeedWorkflow, "utf8");
 
     const fetchPublished = vi.fn(
       async () => new Response(Uint8Array.from(bytes)),

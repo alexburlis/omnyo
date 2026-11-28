@@ -22,8 +22,6 @@ export const NODE_ESM_REQUIRE_BANNER = [
 
 const TOOLCHAIN_MARKER = ".omnyo-toolchain.json";
 
-const LEGACY_TOOLCHAIN_MARKER_V1 = ".bb-toolchain.json";
-
 export const PLUGIN_TOOLCHAIN_PINS = {
   esbuild: "0.28.1",
   "@tailwindcss/node": "4.3.0",
@@ -144,24 +142,8 @@ async function readToolchainMarker(path: string): Promise<string | null> {
   }
 }
 
-async function readInstalledToolchainMarker(
-  dir: string,
-): Promise<string | null> {
-  const canonicalPath = join(dir, TOOLCHAIN_MARKER);
-  const canonical = await readToolchainMarker(canonicalPath);
-
-  const legacyV1 = await readToolchainMarker(
-    join(dir, LEGACY_TOOLCHAIN_MARKER_V1),
-  );
-
-  if (canonical !== null && legacyV1 !== null)
-    throw new Error("plugin build cache has both toolchain identity markers");
-
-  return canonical ?? legacyV1 ?? (await readToolchainMarker(canonicalPath));
-}
-
 async function isInstalled(dir: string): Promise<boolean> {
-  const raw = await readInstalledToolchainMarker(dir);
+  const raw = await readToolchainMarker(join(dir, TOOLCHAIN_MARKER));
 
   if (raw === null) return false;
   let parsed: unknown;
@@ -183,13 +165,6 @@ async function isInstalled(dir: string): Promise<boolean> {
   return toolchainFrom(createRequire(join(dir, "noop.js"))) !== null;
 }
 
-async function adoptLegacyToolchainMarkerV1(dir: string): Promise<void> {
-  await rename(
-    join(dir, LEGACY_TOOLCHAIN_MARKER_V1),
-    join(dir, TOOLCHAIN_MARKER),
-  ).catch(() => undefined);
-}
-
 export async function resolvePluginBuildToolchain(
   baseDir: string,
   options?: {
@@ -207,7 +182,6 @@ export async function resolvePluginBuildToolchain(
   const dir = toolchainCacheDir(baseDir);
 
   if (await isInstalled(dir)) {
-    await adoptLegacyToolchainMarkerV1(dir);
     const cached = toolchainFrom(createRequire(join(dir, "noop.js")));
 
     if (cached !== null) return cached;

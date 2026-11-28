@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
-import weeklyRelease from "../../../web/src/workflow-catalog/weekly-content-feed.release.json" with { type: "json" };
+import { weeklyContentFeedRelease } from "@omnyo/domain/workflow-catalog-release";
 import { WORKFLOW_SHARE_MAX_BYTES } from "../workflow-shares.js";
 
-export const weeklyCatalogShareId = weeklyRelease.sha256.slice(0, 32);
+export const weeklyCatalogShareId = weeklyContentFeedRelease.sha256.slice(
+  0,
+  32,
+);
 
 export async function readPublishedWeeklyFeed() {
   const response = await fetch(
-    `https://omnyohq.com/workflows/weekly-content-feed/file/${weeklyRelease.sha256}`,
+    `https://omnyohq.com/workflows/weekly-content-feed/file/${weeklyContentFeedRelease.sha256}`,
     { redirect: "error", signal: AbortSignal.timeout(8000) },
   );
 
@@ -42,7 +45,10 @@ export async function readPublishedWeeklyFeed() {
 
   const bytes = Buffer.concat(chunks, size);
 
-  if (createHash("sha256").update(bytes).digest("hex") !== weeklyRelease.sha256)
+  if (
+    createHash("sha256").update(bytes).digest("hex") !==
+    weeklyContentFeedRelease.sha256
+  )
     throw new Error(
       "The catalog workflow does not match its published digest.",
     );
