@@ -42,7 +42,6 @@ interface CreateServerTargetStoreArgs {
 }
 
 export interface ServerTargetStore {
-  adoptOriginV1(value: unknown): Promise<boolean>;
   getConnectServer(): ConnectServerRef | null;
   getCustomServerUrl(): string | null;
   getCustomServerUrls(): string[];
@@ -70,23 +69,6 @@ const persistedServerTargetSchema = z
     target: z.enum(["builtin", "connect", "custom"]),
   })
   .passthrough();
-
-const admittedOriginSchema = z
-  .object({
-    version: z.literal(1),
-    adoptionId: z.string().min(1).max(200),
-    fromOrigin: z.literal("https://legacy.example.com"),
-    toOrigin: z.literal("https://app.omnyohq.com"),
-    serverHostId: z.string().min(1).max(200),
-    runtimeId: z.string().min(1).max(200),
-    selectedIds: z
-      .array(z.string().regex(/^[a-f0-9]{64}$/u))
-      .min(1)
-      .max(32),
-    mappingSha256: z.string().regex(/^[a-f0-9]{64}$/u),
-    adoptionAccepted: z.literal(true),
-  })
-  .strict();
 
 type PersistedServerTarget = z.infer<typeof persistedServerTargetSchema>;
 
@@ -140,15 +122,7 @@ export function createServerTargetStore(
   let customServerUrls: string[] = [];
   let target: "builtin" | "connect" | "custom" = "builtin";
   let pendingPersist: Promise<void> = Promise.resolve();
-  let originAdoptionHeld = false;
   let persistedMetadata: Record<string, unknown> = {};
-
-  function assertMutable() {
-    if (originAdoptionHeld)
-      throw new Error(
-        "Desktop server choices are held for verified origin adoption",
-      );
-  }
 
   function persist(): Promise<void> {
     const payload: PersistedServerTarget = {
@@ -172,82 +146,6 @@ export function createServerTargetStore(
   }
 
   return {
-    async adoptOriginV1(value) {
-      const mapping = admittedOriginSchema.parse(value);
-      assertMutable();
-      originAdoptionHeld = true;
-
-      try {
-        await pendingPersist;
-        const raw = await fsImpl.readFile(args.storagePath, "utf8");
-        const document = persistedServerTargetSchema.parse(JSON.parse(raw));
-        const previous = document.omnyoOriginAdoptionV1;
-
-        if (previous !== undefined) {
-          const receipt = admittedOriginSchema.parse(previous);
-
-          if (JSON.stringify(receipt) !== JSON.stringify(mapping))
-            throw new Error(
-              "Desktop server origin belongs to another admitted mapping",
-            );
-
-          return false;
-        }
-
-        const old = (url: string | null) =>
-          url === mapping.fromOrigin || url === mapping.fromOrigin + "/";
-
-        const urls = [document.customServerUrl, ...document.customServerUrls];
-
-        if (!urls.some(old)) return false;
-
-        const currentDestination =
-          migrateLegacyPrivateServerUrl(mapping.toOrigin) ?? mapping.toOrigin;
-
-        if (
-          urls.some(
-            (url) =>
-              url === mapping.toOrigin ||
-              url === mapping.toOrigin + "/" ||
-              url === currentDestination ||
-              url === currentDestination + "/",
-          )
-        )
-          throw new Error(
-            "Desktop server origin conflicts with an existing destination",
-          );
-        const rewrite = (url: string) => (old(url) ? mapping.toOrigin : url);
-
-        const migrated = {
-          ...document,
-          customServerUrl:
-            document.customServerUrl === null
-              ? null
-              : rewrite(document.customServerUrl),
-          customServerUrls: document.customServerUrls.map(rewrite),
-          omnyoOriginAdoptionV1: mapping,
-        };
-
-        if (args.fs === undefined)
-          await writeJsonFileAtomically(args.storagePath, migrated);
-        else
-          await fsImpl.writeFile(
-            args.storagePath,
-            JSON.stringify(migrated, null, 2) + "\n",
-            "utf8",
-          );
-        persistedMetadata = migrated;
-        customServerUrl =
-          customServerUrl !== null && old(customServerUrl)
-            ? mapping.toOrigin
-            : customServerUrl;
-        customServerUrls = customServerUrls.map(rewrite);
-
-        return true;
-      } finally {
-        originAdoptionHeld = false;
-      }
-    },
     getConnectServer() {
       return connectServer === null ? null : { ...connectServer };
     },
@@ -269,7 +167,6 @@ export function createServerTargetStore(
       return { kind: "builtin" };
     },
     async load() {
-      assertMutable();
       let persisted: PersistedServerTarget | null = null;
 
       try {
@@ -298,8 +195,6 @@ export function createServerTargetStore(
         if (args.defaultCustomServerUrl !== undefined) throw error;
         persisted = null;
       }
-
-      assertMutable();
 
       if (persisted === null) {
         if (args.defaultCustomServerUrl !== undefined)
@@ -370,8 +265,6 @@ export function createServerTargetStore(
       }
     },
     async refreshConnectServer(server) {
-      assertMutable();
-
       if (
         connectServer === null ||
         connectServer.handle !== server.handle ||
@@ -386,13 +279,11 @@ export function createServerTargetStore(
       return true;
     },
     async setConnectServer(server) {
-      assertMutable();
       connectServer = { ...server };
       target = "connect";
       await persist();
     },
     async setCustomServerUrl(url, replacedUrl) {
-      assertMutable();
       const normalized = url === null ? null : normalizeCustomServerUrl(url);
 
       if (url !== null && normalized === null) {
@@ -423,8 +314,6 @@ export function createServerTargetStore(
       await persist();
     },
     async setTarget(kind) {
-      assertMutable();
-
       if (kind === "custom" && customServerUrl === null) {
         return false;
       }

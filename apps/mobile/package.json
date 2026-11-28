@@ -19,7 +19,6 @@
   },
   "dependencies": {
     "@omnyo/client-core": "workspace:*",
-    "@omnyo/desktop-contract": "workspace:*",
     "@omnyo/connect-client": "workspace:*",
     "@omnyo/core-ui": "workspace:*",
     "@omnyo/domain": "workspace:*",

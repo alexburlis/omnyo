@@ -1,12 +1,17 @@
 import { ipcMain, type WebContents } from "electron";
 import { OMNYO_DESKTOP_SET_ATTENTION_CHANNEL } from "./desktop-attention-ipc.js";
+import { isTrustedApplicationIpcSender } from "./desktop-ipc-sender.js";
 
 interface RegisterDesktopAttentionIpcArgs {
   applicationWindowWebContentsIds: ReadonlySet<number>;
+  getAllowedAppOrigin(webContentsId: number): string | null;
   onChange(active: boolean): void;
 }
 
-type AttentionSender = Pick<WebContents, "id" | "mainFrame" | "on" | "once">;
+type AttentionSender = Pick<
+  WebContents,
+  "id" | "isDestroyed" | "mainFrame" | "on" | "once"
+>;
 
 export function registerDesktopAttentionIpc(
   args: RegisterDesktopAttentionIpcArgs,
@@ -46,8 +51,10 @@ export function registerDesktopAttentionIpc(
 
     if (
       typeof payload !== "boolean" ||
-      !args.applicationWindowWebContentsIds.has(sender.id) ||
-      event.senderFrame !== sender.mainFrame
+      !isTrustedApplicationIpcSender(event, {
+        applicationWindowWebContentsIds: args.applicationWindowWebContentsIds,
+        getAllowedAppOrigin: args.getAllowedAppOrigin,
+      })
     ) {
       return;
     }

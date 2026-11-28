@@ -11,7 +11,7 @@ import {
   readPrivateUpdateConfig,
 } from "../src/private-update-config.js";
 
-const baseUrl = "https://private.fixture.invalid/releases/";
+const baseUrl = "https://app.omnyo.link/private-updates/latest/macos/";
 
 const configured = {
   schema: 1,
@@ -105,6 +105,18 @@ describe("private desktop feed configuration", () => {
       ...configured,
       url: "https://github.com/example/omnyo/releases/",
     },
+    {
+      ...configured,
+      url: "https://attacker.example/private-updates/latest/macos/",
+    },
+    {
+      ...configured,
+      url: "https://app.omnyo.link.attacker.example/private-updates/latest/macos/",
+    },
+    {
+      ...configured,
+      url: "https://app.omnyo.link:8443/private-updates/latest/macos/",
+    },
     { ...configured, schema: 2 },
     { ...configured, channel: "other" },
   ])("rejects an unsafe configuration without echoing its payload", (input) => {
@@ -125,7 +137,7 @@ describe("private desktop feed configuration", () => {
     expect(parsePrivateUpdateConfig({ schema: 1, enabled: false })).toBeNull();
   });
 
-  it("moves only the exact legacy private feed origin and preserves its channel and path", () => {
+  it("moves only the exact legacy private feed origin and rejects non-allowlisted hosts", () => {
     expect(
       parsePrivateUpdateConfig({
         ...configured,
@@ -143,7 +155,9 @@ describe("private desktop feed configuration", () => {
       "https://app.omnyohq.com:8443/private-updates/latest/macos/",
       "https://private.fixture.invalid/releases/",
     ])
-      expect(parsePrivateUpdateConfig({ ...configured, url })?.url).toBe(url);
+      expect(() => parsePrivateUpdateConfig({ ...configured, url })).toThrow(
+        "Private update configuration is invalid",
+      );
   });
 });
 

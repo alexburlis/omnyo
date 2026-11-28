@@ -337,6 +337,33 @@ describe("thread-scoped browser CDP", () => {
 
     expect(nativeCommands).toEqual([]);
     expect(
+      await client.call(
+        "Page.setDownloadBehavior",
+        { behavior: "allow", downloadPath: "/tmp" },
+        sessionId,
+      ),
+    ).toMatchObject({
+      error: { message: expect.stringMatching(/download behavior/u) },
+    });
+    expect(
+      await client.call("Browser.setDownloadBehavior", {
+        behavior: "allow",
+        downloadPath: "/tmp",
+      }),
+    ).toMatchObject({
+      error: { message: expect.stringMatching(/download behavior/u) },
+    });
+    expect(
+      await client.call(
+        "Browser.setDownloadBehavior",
+        { behavior: "allow", downloadPath: "/tmp" },
+        sessionId,
+      ),
+    ).toMatchObject({
+      error: { message: expect.stringMatching(/download behavior/u) },
+    });
+    expect(nativeCommands).toEqual([]);
+    expect(
       await client.call("Runtime.evaluate", { expression: "1" }, sessionId),
     ).toMatchObject({ result: { value: "a" } });
 

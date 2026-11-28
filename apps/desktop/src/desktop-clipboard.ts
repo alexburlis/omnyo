@@ -1,16 +1,22 @@
 import { omnyoDesktopClipboardContentSchema } from "@omnyo/desktop-contract";
 import { clipboard, ClipboardItem, ipcMain } from "electron";
+import {
+  assertTrustedApplicationIpcSender,
+  type TrustedApplicationIpcSenderOptions,
+} from "./desktop-ipc-sender.js";
 import { OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL } from "./desktop-window-command-ipc.js";
 
 export function registerDesktopClipboardIpc(
-  applicationWindowWebContentsIds: ReadonlySet<number>,
+  options: TrustedApplicationIpcSenderOptions,
 ): void {
   ipcMain.handle(
     OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL,
     async (event, payload: unknown) => {
-      if (!applicationWindowWebContentsIds.has(event.sender.id)) {
-        throw new Error("Clipboard writes are limited to Omnyo windows");
-      }
+      assertTrustedApplicationIpcSender(event, {
+        ...options,
+        frameErrorMessage: "Clipboard writes are limited to Omnyo windows",
+        originErrorMessage: "Clipboard writes are limited to Omnyo windows",
+      });
 
       const { text, html } = omnyoDesktopClipboardContentSchema.parse(payload);
 

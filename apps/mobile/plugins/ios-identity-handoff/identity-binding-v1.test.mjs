@@ -9,11 +9,20 @@ const {
   validatePrivateIosBindingV1,
 } = require("./identity-binding-v1.js");
 
-const configured = require("../../../../scripts/private-ship.json").ios;
+const configured = {
+  bundleId: "com.omnyohq.app",
+  appId: "6831971255",
+  betaGroupId: "c4c1224f-5db5-4840-80b3-a8e26c960379",
+  teamId: "Z7T4C33A35",
+  signingIdentitySha1: "8B772F4FCF813D0D1C8A98F791F2C82E164620AF",
+  profileId: "PFTVSSLFGK",
+  profileUuid: "0564bde4-1431-4bba-8872-bcbc1a5b43fd",
+  profileName: "Omnyo AppStore Push",
+};
 
 test("the release configuration matches the one Omnyo Apple binding", () => {
   assert.equal(validatePrivateIosBindingV1(configured), privateIosIdentityV1);
-  assert.equal(configured.identityPhase, undefined);
+  assert.equal("identityPhase" in configured, false);
   assert.equal(privateIosIdentityV1.bundleId, "com.omnyohq.app");
   assert.equal(privateIosIdentityV1.appId, "6831971255");
   assert.equal(

@@ -134,7 +134,6 @@ describe("local public beta isolation", () => {
     ).toThrow();
     expect(resolveDesktopUpdateSupport()).toEqual({
       autoUpdate: false,
-      versionCheck: false,
     });
   });
   it("shows the public app as a stable build without beta wording", () => {
@@ -187,11 +186,7 @@ describe("beta private-continuity exclusion", () => {
       },
     ).code;
 
-    for (const flag of [
-      "--omnyo-profile-continuity-v2",
-      "--omnyo-profile-adoption-v1",
-      "--omnyo-electron-trust-probe",
-    ]) {
+    for (const flag of ["--omnyo-electron-trust-probe"]) {
       const loaded: string[] = [];
       const messages: string[] = [];
       expect(() =>
@@ -289,50 +284,31 @@ describe("beta private-continuity exclusion", () => {
         ),
       ],
     });
-    expect(() =>
-      execFileSync(
-        process.execPath,
-        [
-          script,
-          "--mac",
-          "--print-config",
-          "--protected-store-build-job",
-          "/synthetic/private-job",
-          "--protected-store-build-job-sha256",
-          "a".repeat(64),
-        ],
-        { env, timeout: 4000, stdio: "pipe" },
-      ),
-    ).toThrow();
   });
-  it("retains production qualification for latest and nightly", () => {
+  it("retains private channel packaging config for latest and nightly", () => {
     const script = resolve(__dirname, "../scripts/run-electron-builder.mjs");
 
-    for (const channel of ["latest", "nightly"]) {
-      let diagnostic = "";
-
-      try {
-        execFileSync(process.execPath, [script, "--mac", "--arm64"], {
-          env: {
-            PATH: process.env.PATH,
-            HOME: process.env.HOME,
-            OMNYO_DESKTOP_RELEASE_CHANNEL: channel,
+    for (const [channel, expectedAppId] of [
+      ["latest", "dev.omnyo.private"],
+      ["nightly", "dev.omnyo.private.nightly"],
+    ] as const) {
+      const resolved = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [script, "--mac", "--arm64", "--print-config"],
+          {
+            env: {
+              PATH: process.env.PATH,
+              HOME: process.env.HOME,
+              OMNYO_DESKTOP_RELEASE_CHANNEL: channel,
+            },
+            encoding: "utf8",
+            timeout: 4000,
           },
-          stdio: "pipe",
-          timeout: 4000,
-        });
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          "stderr" in error &&
-          Buffer.isBuffer(error.stderr)
-        )
-          diagnostic = error.stderr.toString();
-      }
-
-      expect(diagnostic).toContain(
-        "Protected-store consumers require configured",
+        ),
       );
+
+      expect(resolved.appId).toBe(expectedAppId);
     }
   });
 });

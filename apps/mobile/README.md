@@ -34,8 +34,6 @@ app/                     Expo Router routes (thin: each file re-exports a screen
   settings/              device (the Servers hub), appearance, notifications,
                          servers/index (redirects to the hub), servers/add
                          (Omnyo connect entry + Direct URL form)
-  dev/webview-spike.tsx  Phase 0 WebView diagnostics (dev / EXPO_PUBLIC_OMNYO_E2E=1
-                         only: release bundles redirect home)
   e2e/reset.tsx          omnyo://e2e/reset — wipes local state (dev / EXPO_PUBLIC_OMNYO_E2E=1)
   +native-intent.tsx     redirectSystemPath: every incoming URL (omnyo:// scheme,
                          universal links, dev-client URLs) → src/lib/shell link
@@ -83,8 +81,7 @@ src/
                          with Open, app-icon badge, first-run prompt),
                          and usePushRegistration (Settings)
   screens/               connect/ (ConnectEnrollScreen, ConnectScanner —
-                         expo-camera QR, AccountServersList), dev/
-                         (WebViewSpikeScreen + probes), settings/ (the Servers
+                         expo-camera QR, AccountServersList), settings/ (the Servers
                          hub in DeviceSettingsScreen with useServerActions,
                          Appearance, Notifications, Add server, the
                          grouped-list rows), shell/ (RootNavigator, connection

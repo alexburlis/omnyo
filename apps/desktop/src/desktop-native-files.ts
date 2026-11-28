@@ -5,6 +5,7 @@ import {
   omnyoDesktopNativeFileRequestSchema,
   type OmnyoDesktopNativeFileClassification,
 } from "@omnyo/desktop-contract";
+import { assertTrustedApplicationIpcSender } from "./desktop-ipc-sender.js";
 import { OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL } from "./desktop-window-command-ipc.js";
 
 interface ApplicationNavigation {
@@ -18,33 +19,28 @@ export function registerDesktopNativeFilesIpc(args: {
   getApplicationNavigation(webContentsId: number): ApplicationNavigation | null;
 }): void {
   function requireSender(event: IpcMainInvokeEvent) {
-    const frame = event.senderFrame;
     const navigation = args.getApplicationNavigation(event.sender.id);
 
-    if (
-      !args.applicationWindowWebContentsIds.has(event.sender.id) ||
-      event.sender.isDestroyed() ||
-      frame === null ||
-      frame !== event.sender.mainFrame ||
-      navigation === null
-    ) {
+    if (navigation === null) {
       throw new Error(
         "Native files are limited to the current Omnyo app frame",
       );
     }
 
-    const selected = new URL(navigation.url);
-
-    if (
-      !["http:", "https:"].includes(selected.protocol) ||
-      new URL(frame.url).origin !== selected.origin
-    ) {
-      throw new Error(
+    const verified = assertTrustedApplicationIpcSender(event, {
+      applicationWindowWebContentsIds: args.applicationWindowWebContentsIds,
+      getAllowedAppOrigin: () => navigation.url,
+      frameErrorMessage:
+        "Native files are limited to the current Omnyo app frame",
+      originErrorMessage:
         "Native files are limited to the selected Omnyo app origin",
-      );
-    }
+    });
 
-    return { ...navigation, frame, frameUrl: frame.url };
+    return {
+      ...navigation,
+      frame: verified.frame,
+      frameUrl: verified.frameUrl,
+    };
   }
 
   ipcMain.handle(
