@@ -346,6 +346,28 @@ test("explicit major mode retains the full workspace and 180-second deadline", a
   assert.ok(command.includes("--outputFile.json=.vitest-report/vitest.json"));
 });
 
+test("full mode executes root test:scripts when defined", async (t) => {
+  const f = await fixture(t);
+  await writeFile(
+    join(f.root, "package.json"),
+    JSON.stringify({
+      name: "fixture",
+      scripts: { "test:scripts": "node --test scripts/*.test.mjs" },
+    }),
+  );
+
+  const run = await f.run(["--report-file", f.report], [], "full");
+  assert.equal(run.code, 0, run.output);
+
+  const commands = (await readFile(join(f.root, "commands.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[1], ["run", "test:scripts"]);
+});
+
 test("different receipts retain stable checked prerequisites and execute both selections", async (t) => {
   const f = await fixture(t);
   const second = join(f.root, "second.json");

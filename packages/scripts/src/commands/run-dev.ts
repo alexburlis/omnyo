@@ -1,5 +1,4 @@
-import { access, mkdir, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   resolveCurrentDevInstanceConfig,
@@ -8,11 +7,11 @@ import {
 } from "@omnyo/config/runtime";
 import { runScriptProcess } from "../lib/process-helpers.js";
 import { repoRoot, runMainIfEntrypoint } from "../lib/script-entry.js";
-
-interface PortAvailabilityCheck {
-  label: string;
-  port: number;
-}
+import {
+  checkPortAvailable,
+  resolveExistingRepoRoot,
+  type PortAvailabilityCheck,
+} from "../lib/script-helpers.js";
 
 interface DevCommand {
   args: string[];
@@ -24,8 +23,6 @@ export type DevLaunchMode = "vite" | "worktree";
 export type DevCloud = "local" | "staging";
 
 export const STAGING_CLOUD_URL = "https://stg.omnyo.link";
-
-const LOOPBACK_HOST = "127.0.0.1";
 
 function createDevTurboCommand(): DevCommand {
   return {
@@ -145,34 +142,6 @@ function formatConfig(
   ].join("\n");
 }
 
-function checkPortAvailable(check: PortAvailabilityCheck): Promise<void> {
-  return new Promise<void>((resolvePromise, rejectPromise) => {
-    const server = createServer();
-
-    const rejectWithPortError = (error: Error) => {
-      rejectPromise(
-        new Error(
-          `[dev] ${check.label} port ${check.port} is unavailable: ${error.message}`,
-        ),
-      );
-    };
-
-    server.once("error", rejectWithPortError);
-    server.listen(check.port, LOOPBACK_HOST, () => {
-      server.removeListener("error", rejectWithPortError);
-      server.close((error) => {
-        if (error) {
-          rejectPromise(error);
-
-          return;
-        }
-
-        resolvePromise();
-      });
-    });
-  });
-}
-
 async function assertPortsAvailable(
   config: DevInstanceConfig,
   mode: DevLaunchMode,
@@ -186,13 +155,7 @@ async function assertPortsAvailable(
     checks.unshift({ label: "app", port: config.ports.appPort });
   }
 
-  await Promise.all(checks.map(checkPortAvailable));
-}
-
-async function resolveExistingRepoRoot(): Promise<string> {
-  await access(repoRoot);
-
-  return repoRoot;
+  await Promise.all(checks.map((check) => checkPortAvailable(check, "[dev]")));
 }
 
 async function main(): Promise<void> {
@@ -222,7 +185,7 @@ async function main(): Promise<void> {
     );
   }
 
-  const resolvedRepoRoot = await resolveExistingRepoRoot();
+  const resolvedRepoRoot = await resolveExistingRepoRoot(repoRoot);
   const config = resolveCurrentDevInstanceConfig(resolvedRepoRoot);
 
   if (!dryRun) {

@@ -3,7 +3,19 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { promisify } from "node:util";
 
-const binaryExtensions = new Set([".png", ".jpg", ".webp", ".icns", ".mp4"]);
+const binaryExtensions = new Set([
+  ".bin",
+  ".glb",
+  ".gz",
+  ".icns",
+  ".jpg",
+  ".mp4",
+  ".png",
+  ".tgz",
+  ".wav",
+  ".webp",
+  ".zip",
+]);
 
 const { stdout } = await promisify(execFile)("git", ["ls-files", "-z"], {
   maxBuffer: 16 * 1024 * 1024,
@@ -15,7 +27,16 @@ let failed = false;
 
 for (const path of stdout.split("\0")) {
   if (!path || binaryExtensions.has(extname(path).toLowerCase())) continue;
-  const bytes = await readFile(path);
+
+  let bytes;
+
+  try {
+    bytes = await readFile(path);
+  } catch (error) {
+    if (error?.code === "ENOENT") continue;
+    throw error;
+  }
+
   checked++;
   const index = bytes.indexOf(0);
 

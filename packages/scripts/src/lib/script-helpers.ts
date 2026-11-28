@@ -1,3 +1,5 @@
+import { access } from "node:fs/promises";
+import { createServer } from "node:net";
 import readline from "node:readline/promises";
 import pc from "picocolors";
 
@@ -6,6 +8,50 @@ type Formatter = (value: string) => string;
 interface ConfirmTypedWordArgs {
   renderIntro: () => void;
   word: string;
+}
+
+export interface PortAvailabilityCheck {
+  label: string;
+  port: number;
+}
+
+export const LOOPBACK_HOST = "127.0.0.1";
+
+export function checkPortAvailable(
+  check: PortAvailabilityCheck,
+  prefix: string,
+): Promise<void> {
+  return new Promise<void>((resolvePromise, rejectPromise) => {
+    const server = createServer();
+
+    const rejectWithPortError = (error: Error) => {
+      rejectPromise(
+        new Error(
+          `${prefix} ${check.label} port ${check.port} is unavailable: ${error.message}`,
+        ),
+      );
+    };
+
+    server.once("error", rejectWithPortError);
+    server.listen(check.port, LOOPBACK_HOST, () => {
+      server.removeListener("error", rejectWithPortError);
+      server.close((error) => {
+        if (error) {
+          rejectPromise(error);
+
+          return;
+        }
+
+        resolvePromise();
+      });
+    });
+  });
+}
+
+export async function resolveExistingRepoRoot(root: string): Promise<string> {
+  await access(root);
+
+  return root;
 }
 
 export const dim: Formatter = pc.dim;

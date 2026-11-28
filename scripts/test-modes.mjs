@@ -259,6 +259,13 @@ async function main() {
       ? [{ name: values.package, path: selectedRoot }]
       : JSON.parse(await run(["-r", "list", "--depth=-1", "--json"], true));
 
+  const rootManifest =
+    mode === "full"
+      ? JSON.parse(await readFile(resolve(root, "package.json"), "utf8"))
+      : null;
+
+  const hasRootScriptTests = Boolean(rootManifest?.scripts?.["test:scripts"]);
+
   const testPackages = [];
 
   for (const pkg of packages) {
@@ -455,6 +462,10 @@ async function main() {
         mode === "dev",
         mode === "dev" ? budget : undefined,
       );
+
+      if (mode === "full" && hasRootScriptTests) {
+        await run(["run", "test:scripts"], false, false);
+      }
     } catch (error) {
       output = error.stdout ?? "";
       failure = error;

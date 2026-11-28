@@ -11,8 +11,15 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import {
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ALIAS_ASSET_NAME,
@@ -50,7 +57,7 @@ const USAGE = `Usage: pnpm public:mac-release [--plan | --prepare | --promote] [
                notary credential references outside the checkout
   --output-dir PATH
                directory for logs, results and the feed
-               (default: ~/scratch/omnyo/public-mac-release/<version>)`;
+               (default: $OMNYO_RELEASE_OUTPUT_DIR/<version> or <tmpdir>/omnyo-public-mac-release/<version>)`;
 
 const MINUTE = 60 * 1000;
 
@@ -207,7 +214,50 @@ async function requirePublicMain(effects, sourceCommit) {
     );
 }
 
-export async function preflight({ root, effects, home, options }) {
+async function resolveOnPath(binary, env, exists) {
+  const pathValue = env?.PATH ?? "";
+
+  for (const directory of pathValue.split(delimiter)) {
+    if (!directory) continue;
+    const candidate = join(directory, binary);
+
+    if (await exists(candidate)) return candidate;
+  }
+
+  return null;
+}
+
+export async function resolveReleaseTools({ env = process.env, exists }) {
+  const configuredOp = env?.OMNYO_OP_BIN?.trim() || null;
+
+  const op = configuredOp ?? (await resolveOnPath("op", env, exists));
+
+  const configuredRedact = env?.OMNYO_REDACT_STREAM_BIN?.trim() || null;
+
+  const redact =
+    configuredRedact ?? (await resolveOnPath("redact-stream", env, exists));
+
+  return { op, redact };
+}
+
+export function redactSensitiveText(text, env = process.env) {
+  let redacted = text.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gu,
+    "[REDACTED PRIVATE KEY]",
+  );
+
+  for (const name of REDACTED_NAMES) {
+    const value = env?.[name];
+
+    if (typeof value === "string" && value.length > 0) {
+      redacted = redacted.replaceAll(value, `[REDACTED:${name}]`);
+    }
+  }
+
+  return redacted;
+}
+
+export async function preflight({ root, effects, options, env = process.env }) {
   const dirty = (await effects.git(["status", "--porcelain"])).trim();
 
   if (dirty !== "")
@@ -233,10 +283,7 @@ export async function preflight({ root, effects, home, options }) {
   if (options.mode === "publish" || options.mode === "promote")
     await requirePublicMain(effects, sourceCommit);
 
-  const tools = {
-    op: join(home, "bin/op"),
-    redact: join(home, ".codex/bin/redact-stream"),
-  };
+  const tools = await resolveReleaseTools({ env, exists: effects.exists });
 
   if (options.mode === "promote")
     return { ...identity, sourceCommit, overlay: "", tools };
@@ -260,7 +307,16 @@ export async function preflight({ root, effects, home, options }) {
       "The notary credential overlay must be outside the checkout",
     );
 
-  for (const path of [tools.op, tools.redact, overlay])
+  if (tools.op === null)
+    throw new Error(
+      "Required release tool is missing: op (install 1Password CLI on PATH or set OMNYO_OP_BIN)",
+    );
+
+  const requiredPaths = [tools.op, overlay];
+
+  if (tools.redact !== null) requiredPaths.push(tools.redact);
+
+  for (const path of requiredPaths)
     if (!(await effects.exists(path)))
       throw new Error(`Required release input is missing: ${path}`);
 
@@ -761,11 +817,24 @@ export function renderPlan({ steps, outputDirectory, identity, mode }) {
   return lines.join("\n");
 }
 
-export function defaultOutputDirectory(home, version) {
-  return join(home, "scratch/omnyo/public-mac-release", version);
+export function defaultOutputDirectory(
+  version,
+  { env = process.env, tempDir = tmpdir() } = {},
+) {
+  const baseDirectory = env?.OMNYO_RELEASE_OUTPUT_DIR?.trim();
+
+  if (baseDirectory) return join(baseDirectory, version);
+
+  return join(tempDir, "omnyo-public-mac-release", version);
 }
 
-export async function runRelease({ root, argv, effects, home, repository }) {
+export async function runRelease({
+  root,
+  argv,
+  effects,
+  repository,
+  env = process.env,
+}) {
   const options = parseArguments(argv);
 
   if (options.mode === "help") {
@@ -774,7 +843,7 @@ export async function runRelease({ root, argv, effects, home, repository }) {
     return { steps: [] };
   }
 
-  const identity = await preflight({ root, effects, home, options });
+  const identity = await preflight({ root, effects, options, env });
   const destination = repository ?? RELEASES_REPOSITORY;
 
   if (options.mode === "publish" || options.mode === "promote")
@@ -785,7 +854,8 @@ export async function runRelease({ root, argv, effects, home, repository }) {
     });
 
   const outputDirectory = resolve(
-    options.outputDirectory ?? defaultOutputDirectory(home, identity.version),
+    options.outputDirectory ??
+      defaultOutputDirectory(identity.version, { env }),
   );
 
   const steps = selectSteps(
@@ -897,8 +967,12 @@ async function hashFile(path) {
   return hash.digest("hex");
 }
 
-export function createRealEffects({ root, home }) {
-  const redactor = join(home, ".codex/bin/redact-stream");
+export function createRealEffects({ root, env = process.env }) {
+  const exists = (path) =>
+    stat(path).then(
+      () => true,
+      () => false,
+    );
 
   return {
     log: (line) => process.stdout.write(`${line}\n`),
@@ -907,11 +981,7 @@ export function createRealEffects({ root, home }) {
     readText: (path) => readFile(path, "utf8"),
     writeText: (path, text) =>
       writeFile(path, text, { flag: "wx", mode: 0o600 }),
-    exists: (path) =>
-      stat(path).then(
-        () => true,
-        () => false,
-      ),
+    exists,
     modifiedAt: (path) =>
       stat(path).then(
         (info) => info.mtimeMs,
@@ -969,6 +1039,40 @@ export function createRealEffects({ root, home }) {
             failure,
           });
 
+        const { redact: redactor } = await resolveReleaseTools({ env, exists });
+
+        if (redactor === null) {
+          const chunks = [];
+
+          const child = spawn(action.argv[0], action.argv.slice(1), {
+            cwd: action.cwd,
+            env: { ...process.env, ...action.env },
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: action.timeoutMs,
+          });
+
+          child.stdout.on("data", (chunk) => chunks.push(chunk));
+          child.stderr.on("data", (chunk) => chunks.push(chunk));
+
+          const outcome = await new Promise((resolvePromise, reject) => {
+            child.once("error", () => reject(new Error(failure)));
+            child.once("close", (code) => {
+              resolvePromise({ code });
+            });
+          });
+
+          const redacted = redactSensitiveText(
+            Buffer.concat(chunks).toString("utf8"),
+            { ...process.env, ...env, ...action.env },
+          );
+
+          if (sink !== "ignore") await sink.writeFile(redacted, "utf8");
+
+          if (outcome.code !== 0 && !allowFailure) throw new Error(failure);
+
+          return outcome;
+        }
+
         const filter = spawn(redactor, REDACTED_NAMES, {
           stdio: ["pipe", sink.fd, sink.fd],
         });
@@ -979,6 +1083,7 @@ export function createRealEffects({ root, home }) {
         });
 
         let outcome;
+        let runError = null;
 
         try {
           outcome = await runProcess(action.argv, {
@@ -989,14 +1094,21 @@ export function createRealEffects({ root, home }) {
             allowFailure,
             failure,
           });
+        } catch (error) {
+          runError = error;
         } finally {
           filter.stdin.end();
-
-          if ((await filtered) !== 0)
-            throw new Error(
-              `Credential-output redactor failed; see ${logFile}`,
-            );
         }
+
+        const filterCode = await filtered;
+
+        if (filterCode !== 0)
+          throw new Error(
+            `Credential-output redactor failed; see ${logFile}`,
+            runError ? { cause: runError } : undefined,
+          );
+
+        if (runError !== null) throw runError;
 
         return outcome;
       } finally {
@@ -1008,14 +1120,12 @@ export function createRealEffects({ root, home }) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const home = homedir();
 
   try {
     await runRelease({
       root,
       argv: process.argv.slice(2),
-      effects: createRealEffects({ root, home }),
-      home,
+      effects: createRealEffects({ root }),
     });
   } catch (error) {
     process.stderr.write(`${error.message}\n`);

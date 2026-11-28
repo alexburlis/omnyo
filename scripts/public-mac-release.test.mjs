@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import test from "node:test";
 import {
   createRealEffects,
+  defaultOutputDirectory,
   feedRuntimeVersion,
   parseArguments,
   requireBridgePublicFeed,
@@ -18,7 +19,7 @@ import {
 
 const root = "/repo";
 
-const home = "/home/tester";
+const testEnv = { PATH: "/usr/local/bin" };
 
 const version = "0.46.365+private.1";
 
@@ -54,8 +55,7 @@ function createEffects({
       "/repo/packages/host-daemon-contract/src/protocol.ts",
       "export const HOST_DAEMON_PROTOCOL_VERSION = 254 as const;\n",
     ],
-    [`${home}/bin/op`, ""],
-    [`${home}/.codex/bin/redact-stream`, ""],
+    ["/usr/local/bin/op", ""],
     ["/overlay.env", ""],
     [`/repo/apps/desktop/release/${zip}`, archive],
   ]);
@@ -162,7 +162,7 @@ function createEffects({
   return effects;
 }
 
-const run = (argv, effects) =>
+const run = (argv, effects, env = testEnv) =>
   runRelease({
     root,
     argv: [
@@ -173,7 +173,7 @@ const run = (argv, effects) =>
       "/out",
     ],
     effects,
-    home,
+    env,
     repository: "owner/releases",
   });
 
@@ -220,12 +220,23 @@ test("defaults to the public source repository for macOS releases", async () => 
     root,
     argv: ["--plan", "--credential-overlay", "/overlay.env"],
     effects,
-    home,
+    env: testEnv,
   });
 
   assert.match(
     effects.logs.join("\n"),
     /Publish to alexburlis\/omnyo release macos/u,
+  );
+  assert.equal(
+    defaultOutputDirectory("1.0.2", { env: {}, tempDir: "/tmp/test-tmp" }),
+    "/tmp/test-tmp/omnyo-public-mac-release/1.0.2",
+  );
+  assert.equal(
+    defaultOutputDirectory("1.0.2", {
+      env: { OMNYO_RELEASE_OUTPUT_DIR: "/custom/out" },
+      tempDir: "/tmp/test-tmp",
+    }),
+    "/custom/out/1.0.2",
   );
 });
 
@@ -381,7 +392,7 @@ test("promotes a prepared build without loading signing credentials or rebuildin
     root,
     argv: ["--promote", "--output-dir", "/out"],
     effects,
-    home,
+    env: testEnv,
     repository: "owner/releases",
   });
 
@@ -404,7 +415,7 @@ test("refuses a tampered prepared archive before making any publication call", a
 
     await writeFile(join(scratch, zip), "changed zip bytes");
 
-    const real = createRealEffects({ root: scratch, home });
+    const real = createRealEffects({ root: scratch, env: testEnv });
     const readFixture = effects.readText;
     effects.realpath = real.realpath;
     effects.sha256 = real.sha256;
@@ -417,7 +428,7 @@ test("refuses a tampered prepared archive before making any publication call", a
         root,
         argv: ["--promote", "--output-dir", scratch],
         effects,
-        home,
+        env: testEnv,
         repository: "owner/releases",
       }),
       /differs from its recorded bytes/u,
@@ -667,7 +678,7 @@ test("passes a notarization child's output through the credential filter", async
   try {
     const effects = createRealEffects({
       root: scratch,
-      home: process.env.HOME,
+      env: { PATH: "" },
     });
 
     const logFile = join(scratch, "child.log");
@@ -700,13 +711,17 @@ test("a failing credential redactor rejects a successful child", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "public-mac-release-redactor-"));
 
   try {
-    const bin = join(scratch, ".codex/bin");
+    const bin = join(scratch, "bin");
+    const redactorPath = join(bin, "redact-stream");
     await mkdir(bin, { recursive: true });
-    await writeFile(join(bin, "redact-stream"), "#!/bin/sh\nexit 7\n", {
+    await writeFile(redactorPath, "#!/bin/sh\nexit 7\n", {
       mode: 0o700,
     });
     await assert.rejects(
-      createRealEffects({ root: scratch, home: scratch }).exec(
+      createRealEffects({
+        root: scratch,
+        env: { OMNYO_REDACT_STREAM_BIN: redactorPath },
+      }).exec(
         {
           argv: [process.execPath, "-e", "process.exit(0)"],
           cwd: scratch,
@@ -729,7 +744,7 @@ test("a failing child reports its log path without its output", async () => {
   try {
     const effects = createRealEffects({
       root: scratch,
-      home: process.env.HOME,
+      env: { PATH: "" },
     });
 
     const logFile = join(scratch, "child.log");

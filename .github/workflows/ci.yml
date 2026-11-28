@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    name: Plan CI
+    runs-on: ubuntu-latest
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile
+
+      - name: Select affected checks
+        id: plan
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            PLAN=$(node scripts/plan-ci.mjs --full)
+          else
+            BASE=$(node scripts/ci-comparison-base.mjs "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")
+            if pnpm exec turbo query affected --base "$BASE" --head HEAD > affected.json; then
+              PLAN=$(node scripts/plan-ci.mjs --base "$BASE" --affected affected.json)
+            else
+              PLAN=$(node scripts/plan-ci.mjs --full)
+            fi
+          fi
+          echo "plan=$PLAN" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Checks (ubuntu-latest, Node 22.x)
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check source NUL bytes
+        run: node scripts/check-source-nul.mjs
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Root script tests
+        run: pnpm test:scripts
+
+  plugin-forks:
+    name: Plugin Forks (ubuntu-latest, Node 22.x)
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).forks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check forkable plugins
+        run: pnpm check:plugin-forks
+
+  tests:
+    name: Tests (${{ matrix.shard }})
+    needs: plan
+    if: length(fromJSON(needs.plan.outputs.plan).tests.include) > 0
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.plan).tests }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run sharded test suite
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.args }}" ]; then
+            pnpm exec turbo run test ${{ matrix.filter }} --summarize -- ${{ matrix.args }}
+          else
+            pnpm exec turbo run test ${{ matrix.filter }} --summarize
+          fi
+
+      - name: Run isolated local server-move integration suite
+        if: matrix.shard == 'integration'
+        run: pnpm --filter @omnyo/integration-tests run test:local-server-move
+
+      - name: Prune Turbo cache
+        if: always()
+        run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --keep-run-summaries .turbo/runs

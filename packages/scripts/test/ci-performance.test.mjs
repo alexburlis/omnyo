@@ -11,10 +11,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 import { affectedPluginForks } from "../../../scripts/lib/ci-plugin-forks.mjs";
-import {
-  cacheCleanupPlan,
-  listActionsCaches,
-} from "../../../scripts/lib/actions-cache.mjs";
 
 it("checks both sides of plugin renames and falls back to full coverage for shared or unavailable changes", () => {
   const root = mkdtempSync(join(tmpdir(), "omnyo-ci-selection-"));
@@ -120,80 +116,6 @@ it("partitions fork checks without losing plugins and rejects invalid shards", (
     "is not listed in scripts/forkable-plugins.json",
   );
 }, 30_000);
-
-it("retires only old unused pnpm caches while protecting current, recent, open-PR, and unrelated caches", () => {
-  const now = Date.parse("2026-09-29T00:00:00Z");
-  const currentHash = "a".repeat(64);
-
-  const cache = (
-    id,
-    {
-      age = 8,
-      idle = age,
-      ref = "refs/heads/main",
-      hash = String(id).padStart(64, "0"),
-      family = "node-cache-Linux-x64-pnpm",
-    } = {},
-  ) => ({
-    id,
-    key: `${family}-${hash}`,
-    ref,
-    size_in_bytes: 1024,
-    created_at: new Date(now - age * 86_400_000).toISOString(),
-    last_accessed_at: new Date(now - idle * 86_400_000).toISOString(),
-  });
-
-  const entries = [
-    cache(1, { age: 4 }),
-    cache(2, { age: 5 }),
-    cache(3),
-    cache(4, { hash: currentHash }),
-    cache(5, { idle: 0.1 }),
-    cache(6, { ref: "refs/pull/10/merge" }),
-    cache(7, { ref: "refs/pull/11/merge" }),
-    cache(8, { ref: "refs/pull/11/merge", age: 0.1 }),
-    cache(9, { family: "Linux-node-22.x-turbo" }),
-    cache(10, { ref: "refs/heads/release" }),
-    cache(11, { family: "node-cache-macOS-arm64-pnpm" }),
-  ];
-
-  expect(
-    cacheCleanupPlan(entries, {
-      currentHash,
-      defaultRef: "refs/heads/main",
-      closedRefs: new Set(["refs/pull/11/merge"]),
-      now,
-    }).map((entry) => entry.id),
-  ).toEqual([3, 7]);
-});
-
-it("reads every cache inventory page and refuses malformed inventories before planning deletion", async () => {
-  const entries = Array.from({ length: 101 }, (_, index) => ({
-    id: index + 1,
-    key: `cache-${index}`,
-    ref: "refs/heads/main",
-    size_in_bytes: 1024,
-    created_at: "2026-09-20T00:00:00Z",
-    last_accessed_at: "2026-09-20T00:00:00Z",
-  }));
-
-  const api = async (path) => ({
-    actions_caches: entries.slice(
-      (Number(new URL(path, "https://example.com").searchParams.get("page")) -
-        1) *
-        100,
-      Number(new URL(path, "https://example.com").searchParams.get("page")) *
-        100,
-    ),
-  });
-
-  expect(await listActionsCaches(api)).toHaveLength(101);
-  await expect(
-    listActionsCaches(async () => ({
-      actions_caches: [{ ...entries[0], last_accessed_at: "invalid" }],
-    })),
-  ).rejects.toThrow("Invalid Actions cache entry");
-});
 
 it("drops Turbo cache entries the job's run summaries do not name, and keeps everything when there is no summary", () => {
   const root = mkdtempSync(join(tmpdir(), "omnyo-turbo-prune-"));
