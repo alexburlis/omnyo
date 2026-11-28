@@ -1,13 +1,13 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { scratchDirectory } from "./managed-test-fixture.js";
 import type { ThreadWorkSummary } from "@omnyo/domain";
 import {
   createFakePluginHost,
   makeHostResponse,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createManagedHost } from "./managed-host.js";
 import { createManagedService } from "./managed-service.js";
 import {
@@ -16,6 +16,8 @@ import {
   type ManagedAllocation,
   type ManagedPolicyDraft,
 } from "./managed-contract.js";
+
+const scratch = path.join(os.homedir(), "scratch", "omnyo");
 
 const directories: string[] = [];
 
@@ -32,6 +34,7 @@ const PROJECT = "proj_test";
 const HOST = "host_test";
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(hosts.splice(0).map((host) => host.harness.dispose()));
 
   for (const directory of directories.splice(0)) {
@@ -99,7 +102,11 @@ function adminExact(item: ManagedAllocation) {
 async function fixture(
   options: Pick<Parameters<typeof createManagedHost>[0], "fault"> = {},
 ) {
-  const directory = await scratchDirectory("managed-service-fixture-");
+  await fs.mkdir(scratch, { recursive: true });
+
+  const directory = await fs.mkdtemp(
+    path.join(scratch, "managed-service-fixture-"),
+  );
 
   directories.push(directory);
   const homeDirectory = path.join(directory, "home");
@@ -109,6 +116,9 @@ async function fixture(
   let failedOwnerEnd: "before" | "after" | null = null;
   let failedNativeRelease = false;
   let connected = true;
+  let peerConnected = true;
+  let peerAllocations: ManagedAllocation[] = [];
+  let inventoryFailure = false;
   const unavailable = new Set<string>();
   const factReads: string[] = [];
   let listed: ManagedAllocation[] | null = null;
@@ -162,6 +172,13 @@ async function fixture(
             call.signal,
           );
         case "managedList":
+          if (call.hostId === "host_peer") {
+            if (inventoryFailure)
+              throw new Error("Private transport details must stay private.");
+
+            return peerAllocations;
+          }
+
           return listed ?? native.managedList();
         case "managedOwnerDecision": {
           const input = managedHostContract.managedOwnerDecision.input.parse(
@@ -248,6 +265,10 @@ async function fixture(
           makeHostResponse({
             id: HOST,
             status: connected ? "connected" : "disconnected",
+          }),
+          makeHostResponse({
+            id: "host_peer",
+            status: peerConnected ? "connected" : "disconnected",
           }),
         ],
       },
@@ -395,6 +416,17 @@ async function fixture(
     online() {
       connected = true;
     },
+    async peer(online: boolean, items: ManagedAllocation[] = []) {
+      peerConnected = online;
+      peerAllocations = items;
+      await host.api.storage.kv.set("managed-cleanup.hosts.v1", [
+        HOST,
+        "host_peer",
+      ]);
+    },
+    failInventory() {
+      inventoryFailure = true;
+    },
     factReads,
     overrideList(items: ManagedAllocation[]) {
       listed = items;
@@ -411,6 +443,9 @@ async function fixture(
       return new Promise<void>((resolve) => {
         transitionStarted = resolve;
       });
+    },
+    resumeTransitions() {
+      transitionStarted = null;
     },
     emitChange(threadId: string) {
       for (const subscription of subscriptions)
@@ -601,7 +636,7 @@ it("holds queued, running, waiting, pending input, recovery and unknown work wit
     .allocations[0]!;
   expect(item.phase).toBe("quarantined");
   expect(item.hold).toBeNull();
-}, 15_000);
+});
 
 it("persists authoritative deleted owner settlement but treats an ordinary 404 as unknown", async () => {
   const f = await fixture();
@@ -838,6 +873,179 @@ it("rejects stale snapshots and cancellation before mutation, and exposes offlin
   expect(state.allocations).toEqual([]);
 });
 
+it.each(["offline", "inventory-unavailable"])(
+  "binds %s inventory diagnostics to an approved allocation without remote details",
+  async (reason) => {
+    const f = await fixture();
+    const item = await f.release(await f.allocate());
+    await f.peer(reason !== "offline");
+
+    if (reason === "inventory-unavailable") f.failInventory();
+
+    const state = await f.service.request({
+      action: "review",
+      ...adminExact(item),
+    });
+
+    const held = state.allocations.find((entry) => entry.id === item.id)!;
+    expect(held.phase).toBe("approved");
+    expect(held.grant).toEqual(item.grant);
+    expect(held.hold?.message).toContain(`host_peer (${reason})`);
+    expect(JSON.stringify(state)).not.toContain("Private transport details");
+    expect(f.calls).not.toContain("managedTransition");
+    await expect(fs.stat(item.path)).resolves.toBeDefined();
+  },
+);
+
+it("resumes the same approval after reconnect with fresh owner and global capacity checks", async () => {
+  const f = await fixture();
+  const allocated = await f.allocate();
+  await fs.writeFile(path.join(allocated.path, "output.txt"), "fixture");
+  const item = await f.release(allocated);
+  await f.peer(false);
+  await f.service.request({ action: "review", ...adminExact(item) });
+  f.factReads.length = 0;
+  await f.peer(true);
+  const state = await f.service.reconcile();
+  const resumed = state.allocations.find((entry) => entry.id === item.id)!;
+  expect(resumed.phase).toBe("quarantined");
+  expect(resumed.originalPath).toBe(item.originalPath);
+  expect(resumed.snapshot?.logicalBytes).toBe(item.snapshot?.logicalBytes);
+  expect(await fs.readFile(path.join(resumed.path, "output.txt"), "utf8")).toBe(
+    "fixture",
+  );
+  expect(resumed.grant).toEqual(item.grant);
+  expect(resumed.hold).toBeNull();
+  expect(f.factReads).toContain(OWNER);
+  expect(state.failures).toEqual([]);
+  expect((await f.service.state()).failures).toEqual([]);
+});
+
+it("keeps the same approval held when reconnect reveals a full shared budget", async () => {
+  const f = await fixture();
+  const allocated = await f.allocate();
+  await fs.writeFile(path.join(allocated.path, "output.txt"), "fixture");
+  const item = await f.release(allocated);
+  await f.peer(false);
+  await f.service.request({ action: "review", ...adminExact(item) });
+  await f.peer(true, [
+    {
+      ...item,
+      id: "00000000-0000-4000-8000-000000000001",
+      hostId: "host_peer",
+      phase: "quarantined",
+      snapshot: { ...item.snapshot!, logicalBytes: 10 * 1024 ** 3 },
+    },
+  ]);
+
+  const resumed = (await f.service.reconcile()).allocations.find(
+    (entry) => entry.id === item.id,
+  )!;
+
+  expect(resumed.phase).toBe("approved");
+  expect(resumed.hold?.message).toContain("budget is full");
+  expect(f.calls).not.toContain("managedTransition");
+  await expect(fs.stat(item.path)).resolves.toBeDefined();
+});
+
+it.each([OWNER, CONSUMER])(
+  "rechecks changed participant %s before resuming a held approval",
+  async (participant) => {
+    const f = await fixture();
+    let item = await f.inspect(await f.allocate());
+
+    if (participant === CONSUMER) {
+      item = (
+        await f.service.owner(
+          {
+            request: {
+              action: "consumer-register",
+              ...exact(item),
+              consumerThreadId: CONSUMER,
+            },
+          },
+          f.context(),
+        )
+      ).allocations[0]!;
+      f.threads.set(CONSUMER, {
+        ...f.threads.get(CONSUMER)!,
+        archivedAt: 1000,
+      });
+    }
+
+    item = await f.release(item);
+    await f.peer(false);
+    await f.service.request({ action: "review", ...adminExact(item) });
+    f.threads.set(participant, {
+      ...f.threads.get(participant)!,
+      queuedMessageCount: 1,
+    });
+    await f.peer(true);
+
+    const resumed = (await f.service.reconcile()).allocations.find(
+      (entry) => entry.id === item.id,
+    )!;
+
+    expect(resumed.phase).toBe("approved");
+    expect(resumed.hold?.message).toContain(
+      `${participant}: The chat has queued messages.`,
+    );
+    expect(f.calls).not.toContain("managedTransition");
+    await expect(fs.stat(item.path)).resolves.toBeDefined();
+  },
+);
+
+it("persists the interrupted allocation cursor at the deadline and resumes safely", async () => {
+  const f = await fixture();
+  const item = await f.release(await f.allocate());
+  await f.peer(false);
+  await f.service.request({ action: "review", ...adminExact(item) });
+  await f.peer(true);
+  const deadline = new AbortController();
+
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValueOnce(deadline.signal);
+
+  const started = f.pauseTransition();
+  const pending = f.service.reconcile();
+  await started;
+  expect(timeout).toHaveBeenCalledWith(20_000);
+  deadline.abort();
+  const held = (await pending).allocations[0]!;
+  expect(held.phase).toBe("approved");
+  expect(held.hold?.message).toContain("reconciliation-deadline");
+  expect(
+    await f.host.api.storage.kv.get("managed-cleanup.reconcile-cursor.v1"),
+  ).toBe(`${HOST}/${item.id}`);
+  await expect(fs.stat(item.path)).resolves.toBeDefined();
+  f.resumeTransitions();
+  const resumed = (await f.service.reconcile()).allocations[0]!;
+  expect(resumed.id).toBe(item.id);
+  expect(resumed.phase).toBe("quarantined");
+});
+
+it("binds a safe host operation failure to the allocation while retaining its approval", async () => {
+  const f = await fixture();
+  const item = await f.release(await f.allocate());
+  await f.peer(false);
+  await f.service.request({ action: "review", ...adminExact(item) });
+  await f.peer(true);
+  f.fail(item.id);
+  const state = await f.service.reconcile();
+  const held = state.allocations.find((entry) => entry.id === item.id)!;
+  expect(held.phase).toBe("approved");
+  expect(held.hold?.message).toContain(
+    `${HOST} failed (host-operation-failed)`,
+  );
+  expect(state.failures).toContainEqual({
+    hostId: HOST,
+    message: `${item.id}: host-operation-failed`,
+  });
+  expect(JSON.stringify(state)).not.toContain("Fixture transport failed");
+  await expect(fs.stat(item.path)).resolves.toBeDefined();
+});
+
 it("skips terminal tickets and rotates fairly past a full batch of held owners", async () => {
   const f = await fixture();
   const template = await f.allocate();
@@ -985,7 +1193,7 @@ it("retains coordinator holds and background failures across state reads and res
   await f.service.reconcile();
   f.restart();
   const failed = await f.service.state();
-  expect(failed.failures[0]?.message).toContain("transport failed");
+  expect(failed.failures[0]?.message).toContain("host-operation-failed");
   expect(failed.allocations[0]?.hold?.message).toContain("failed");
   await f.release(failed.allocations[0]!);
   f.fail(null);
@@ -1252,7 +1460,7 @@ it("consumes uncertain owner-end attempts before the host call and never silentl
     const first = await f.service.lifecycle("thread.archived", archived);
     expect(
       first.failures.some((failure) =>
-        failure.message.includes("outcome is unknown"),
+        failure.message.includes("host-operation-failed"),
       ),
     ).toBe(true);
     f.failOwnerEnd(null);

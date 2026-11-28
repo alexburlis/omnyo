@@ -2775,11 +2775,14 @@ before connecting. The previous `crash-reports.json` file is no longer read or
 written and cannot enable reporting. An empty `OMNYO_SENTRY_DSN` still disables
 remote reporting regardless of the setting.
 
-The web app keeps reporting off until it receives the server's effective choice. Turning
-reporting off also retires queued voice diagnostics and aborts their pending
-uploads. Enabling it again never replays retired records. Local voice recording,
+The web app keeps reporting off until it receives the server's saved choice.
+Voice diagnostics go to the same-origin coordinator's logs and work without
+a Sentry recipient. They include the recording reference, attempt, failure
+stage, and capture metadata. They exclude audio, transcript, and prompt content.
+Turning crash reports off retires queued voice diagnostics, aborts pending
+uploads, and makes the coordinator discard incoming voice diagnostics.
+Re-enabling reporting never replays retired records. Local voice recording,
 transcription, Retry and Download remain available when diagnostics are off.
-The server discards voice diagnostics received while reporting is off.
 
 Sentry keeps unexpected terminal failures and genuine process failures. Explicit
 validated recovered, cancelled and deferred outcomes are discarded before

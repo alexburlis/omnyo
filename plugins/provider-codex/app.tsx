@@ -15,6 +15,11 @@ import {
 } from "./src/async-question-form.js";
 import { computerUseIcon } from "./src/computer-use-icon.js";
 import {
+  ArtifactTemplateDirective,
+  BrowserCompleteDirective,
+  CodeCommentDirective,
+} from "./src/message-directives.js";
+import {
   codexMcpElicitationSchema,
   validateCodexMcpFormContent,
   type CodexMcpElicitationResponse,
@@ -543,6 +548,18 @@ function CodexMcpElicitation({
 }
 
 export default definePluginApp((app) => {
+  app.slots.messageDirective({
+    id: "browser-complete",
+    component: BrowserCompleteDirective,
+  });
+  app.slots.messageDirective({
+    id: "code-comment",
+    component: CodeCommentDirective,
+  });
+  app.slots.messageDirective({
+    id: "artifact-template",
+    component: ArtifactTemplateDirective,
+  });
   app.slots.pendingInteraction({
     id: CODEX_ASYNC_QUESTION_RENDERER_ID,
     component: AsyncQuestionInteraction,

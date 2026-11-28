@@ -488,23 +488,21 @@ export function createManagedService(
     for (let offset = 0; offset < hostIds.length; offset += 4) {
       const batch = await Promise.all(
         hostIds.slice(offset, offset + 4).map(async (hostId) => {
-          try {
-            if (!online.has(hostId))
-              throw new Error(
-                "The managed allocation host is offline. Its files remain held.",
-              );
+          if (!online.has(hostId))
+            return { hostId, items: [], error: "offline" };
 
+          try {
             const items = await worker.call("managedList", null, {
               hostId,
               signal,
             });
 
             return { hostId, items, error: null };
-          } catch (error) {
+          } catch {
             return {
               hostId,
               items: [],
-              error: error instanceof Error ? error.message : String(error),
+              error: "inventory-unavailable",
             };
           }
         }),
@@ -784,7 +782,7 @@ export function createManagedService(
         if (state.failures.length > 0)
           return held(
             item,
-            "The quarantine budget cannot be confirmed while a host is unavailable.",
+            `The quarantine budget cannot be confirmed. Host inventory: ${state.failures.map((failure) => `${failure.hostId} (${failure.message})`).join(", ")}. Reconnect or restore inventory access; the same approval will be checked again.`,
           );
 
         const used = state.allocations
@@ -1280,7 +1278,7 @@ export function createManagedService(
         state.failures.push({
           hostId: initial.hostId,
           message:
-            "Managed reconciliation reached its 20-second bound. Remaining allocations stay held for a later pass.",
+            "Managed reconciliation reached its 20-second bound (reconciliation-deadline). Remaining allocations stay held for a later pass.",
         });
         break;
       }
@@ -1345,19 +1343,19 @@ export function createManagedService(
         )
           item = await perform(item, "purge", state.policy, boundedSignal);
         results.set(item.id, item);
-      } catch (error) {
+      } catch {
         active(callerSignal);
         state.failures.push({
           hostId: initial.hostId,
-          message: `${initial.id}: ${error instanceof Error ? error.message : String(error)}`,
+          message: `${initial.id}: ${deadline.aborted ? "reconciliation-deadline" : "host-operation-failed"}`,
         });
         results.set(
           initial.id,
           held(
             item,
             deadline.aborted
-              ? "Managed reconciliation reached its 20-second bound. The allocation remains held."
-              : "Reconciliation failed. The allocation remains held.",
+              ? `Managed reconciliation on ${initial.hostId} reached its 20-second bound (reconciliation-deadline). The allocation remains held.`
+              : `Managed reconciliation on ${initial.hostId} failed (host-operation-failed). The allocation remains held.`,
           ),
         );
 

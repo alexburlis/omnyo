@@ -158,7 +158,7 @@ function NotificationRow({ focused, notification, now }: NotificationRowProps) {
                     return;
                   }
 
-                  closeNotificationCenter();
+                  if (action.kind === "open") closeNotificationCenter();
                 }}
               >
                 {action.label}
@@ -178,6 +178,8 @@ function NotificationRow({ focused, notification, now }: NotificationRowProps) {
           aria-label="Dismiss notification"
           className={ROW_ACTION_CLASS}
           onClick={() => {
+            if (notification.persistent && notification.toastId !== null)
+              appToast.dismiss(notification.toastId);
             dismissNotification(notification.id);
           }}
         >
@@ -232,7 +234,7 @@ export function NotificationCenter() {
       return;
     }
 
-    appToast.dismiss();
+    appToast.dismissTransient();
   }, [open]);
 
   return (
@@ -277,7 +279,17 @@ export function NotificationCenter() {
                 icon="Trash2"
                 label="Clear all"
                 disabled={notifications.length === 0}
-                onClick={clearNotifications}
+                onClick={() => {
+                  for (const notification of notifications) {
+                    if (
+                      notification.persistent &&
+                      notification.toastId !== null
+                    )
+                      appToast.dismiss(notification.toastId);
+                  }
+
+                  clearNotifications();
+                }}
               />
               <HeaderAction
                 icon="X"
@@ -292,7 +304,7 @@ export function NotificationCenter() {
           <EmptyStateBlock
             icon="Bell"
             title="You’re all caught up"
-            description="Messages from Omnyo collect here. Closing this list clears the ones you’ve seen."
+            description="Messages from Omnyo collect here."
             className="py-8"
           />
         ) : (

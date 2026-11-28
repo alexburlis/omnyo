@@ -130,6 +130,29 @@ function quarantine(overrides: Partial<ManagedAllocation> = {}) {
   });
 }
 
+it("shows approval and the blocking remote host together in the selected machine view", async () => {
+  const message =
+    "The quarantine budget cannot be confirmed. Host inventory: host_peer (offline). Reconnect or restore inventory access; the same approval will be checked again.";
+
+  const { page, open } = fixture(
+    [
+      allocation({
+        phase: "approved",
+        reviewedAt: 4,
+        hold: { code: "coordinator-hold", message, at: 5 },
+      }),
+    ],
+    [{ hostId: "host_peer", message: "offline" }],
+  );
+
+  await open();
+  expect(page.getByText(/^Approved for quarantine/)).toBeTruthy();
+  expect(page.getByText(`Held: ${message}`)).toBeTruthy();
+  expect(
+    page.queryByRole("button", { name: "Permanently remove files" }),
+  ).toBeNull();
+});
+
 it("loads only when opened, shows held allocations and incomplete hosts, and refreshes on managed changes", async () => {
   const item = allocation({
     grant: null,

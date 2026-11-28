@@ -879,7 +879,7 @@ export function registerSystemRoutes(
   });
 
   post(routes.voiceDiagnostic, (context, diagnostic) => {
-    if (!effectiveCrashReportsEnabled(deps)) {
+    if (!getAppSettings(deps.db).crashReportsEnabled) {
       return context.json({ ok: true as const });
     }
 

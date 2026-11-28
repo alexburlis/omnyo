@@ -13,6 +13,7 @@ import {
   type Mock,
 } from "vitest";
 import type { PluginMessageDirectiveProps } from "@omnyo/plugin-sdk";
+import { loadPluginApp } from "@omnyo/plugin-sdk/testing/app";
 import { experimental_useAppNavigate } from "@/lib/plugin-sdk-hooks";
 import { MarkdownPreview } from "./markdown-preview";
 import {
@@ -125,6 +126,50 @@ beforeEach(() => {
 });
 
 describe("MarkdownPreview message directives", () => {
+  it("renders Codex completion, review, and template markers as chat content", async () => {
+    const app = await loadPluginApp(
+      () => import("../../../../../plugins/provider-codex/app.js"),
+    );
+
+    const registry = buildMessageDirectiveRegistry(
+      app.messageDirectives.map((entry) =>
+        slot({ ...entry, pluginId: "provider-codex" }),
+      ),
+    );
+
+    render(
+      <MarkdownPreview
+        content={[
+          '::browser-complete{title="Checked the sample page"}',
+          '::code-comment{title="[P1] Preserve the draft" body="Retrying currently clears the draft." file="/workspace/src/retry.ts" start=10 end=12 priority=1 confidence=0.9}',
+          '::artifact-template{skill_name="artifact-template-standup" skill_directory="/templates/standup" display_name="Standup" artifact_kind="document"}',
+          '::browser-complete{title=""}',
+          '::unrecognized{title="Keep the source"}',
+        ].join("\n\n")}
+        messageDirectives={{
+          registry,
+          message: MESSAGE,
+          openWorkspaceFile: null,
+          openThreadPanel: null,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Checked the sample page")).toBeTruthy();
+    expect(screen.getByText("[P1] Preserve the draft")).toBeTruthy();
+    expect(
+      screen.getByText("Retrying currently clears the draft."),
+    ).toBeTruthy();
+    expect(screen.getByText("/workspace/src/retry.ts:10–12")).toBeTruthy();
+    expect(screen.getByText("90% confidence")).toBeTruthy();
+    expect(screen.getByText("Standup")).toBeTruthy();
+    expect(screen.getByText("$artifact-template-standup")).toBeTruthy();
+    expect(screen.getByText('::browser-complete{title=""}')).toBeTruthy();
+    expect(
+      screen.getByText('::unrecognized{title="Keep the source"}'),
+    ).toBeTruthy();
+  });
+
   it("mounts a recognized leaf directive with attributes, source, and message", () => {
     const registry = buildMessageDirectiveRegistry([
       slot({ id: "inline-vis", pluginId: "demo", component: InlineVis }),

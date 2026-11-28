@@ -266,6 +266,8 @@ it("measures minimum recording duration from the recorder start event", async ()
   expect(onTranscribe).not.toHaveBeenCalled();
   expect(appToast.error).toHaveBeenCalledWith("Voice input failed", {
     description: "Recording too short (minimum 1 second)",
+    id: expect.any(String),
+    persistent: true,
   });
 });
 
@@ -477,7 +479,7 @@ it.each([
   expect(result.current.microphoneWarning).toBeNull();
   expect(transcript).not.toHaveBeenCalled();
   const options = vi.mocked(appToast.error).mock.calls[0]?.[1];
-  expect(options?.duration).toBe(Infinity);
+  expect(options?.persistent).toBe(true);
   expect(options?.cancel?.label).toBe("Download recording");
   unmount();
   const createObjectURL = vi.fn(() => "blob:recording");
@@ -562,6 +564,7 @@ it.each([false, true])(
       attempt: 2,
       outcome: "recovered",
     });
+    expect(appToast.dismiss).toHaveBeenCalledWith(failed?.recordingId);
     expect(transcribe.mock.calls[1]?.[0]).toMatchObject({
       recordingId: failed?.recordingId,
       attempt: 2,

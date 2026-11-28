@@ -4,6 +4,9 @@ import { BrowserClient, captureException, getClient } from "@sentry/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
+import { QueryClient } from "@tanstack/react-query";
+import { systemConfigQueryKey } from "@/hooks/queries/query-keys";
+import * as voiceDiagnostics from "./voice-diagnostics";
 import { PluginAppOverlays } from "@/components/plugin/PluginAppOverlays";
 import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
@@ -23,6 +26,7 @@ import {
 import {
   applyWebErrorReporting,
   createRootErrorHandler,
+  installWebErrorReporting,
   isWebErrorReportingActive,
   readLastDeliveredWebErrorEventId,
   resolveWebErrorReportingTarget,
@@ -153,6 +157,26 @@ describe("resolveWebErrorReportingTarget", () => {
     source.content = "private-untrusted-source";
     expect(resolve("1.0.68")?.release).toBe("web-development");
   });
+});
+
+it("enables first-party voice diagnostics without a Sentry recipient and disables them on opt-out", () => {
+  const queryClient = new QueryClient();
+  const setEnabled = vi.spyOn(voiceDiagnostics, "setVoiceDiagnosticsEnabled");
+  const queryKey = systemConfigQueryKey();
+  installWebErrorReporting(queryClient);
+  expect(setEnabled).toHaveBeenLastCalledWith(false);
+
+  queryClient.setQueryData(queryKey, {
+    generalSettings: { ...defaultAppSettings, crashReportsEnabled: true },
+  });
+  expect(setEnabled).toHaveBeenLastCalledWith(true);
+  expect(isWebErrorReportingActive()).toBe(false);
+
+  queryClient.setQueryData(queryKey, {
+    generalSettings: { ...defaultAppSettings, crashReportsEnabled: false },
+  });
+  expect(setEnabled).toHaveBeenLastCalledWith(false);
+  queryClient.clear();
 });
 
 describe("web error scrubbing", () => {

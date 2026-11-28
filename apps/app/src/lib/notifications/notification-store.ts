@@ -3,7 +3,7 @@ import type { MouseEvent, ReactNode } from "react";
 import type { AppToastTone } from "@/components/ui/app-toast";
 
 export interface AppNotificationAction {
-  kind: "undo" | "open";
+  kind: "undo" | "open" | "primary" | "secondary";
   label: ReactNode;
   run: (event: MouseEvent<HTMLButtonElement>) => void;
 }
@@ -16,6 +16,7 @@ export interface AppNotification {
   description: ReactNode | null;
   actions: readonly AppNotificationAction[];
   badge: boolean;
+  persistent?: boolean;
   createdAt: number;
 }
 
@@ -109,6 +110,14 @@ export function clearNotifications(): void {
   emit();
 }
 
+export function dismissPersistentNotification(toastId: string | number): void {
+  const notification = notifications.find(
+    (item) => item.persistent && item.toastId === toastId,
+  );
+
+  if (notification) dismissNotification(notification.id);
+}
+
 export function openNotificationCenter(focusedId: string | null = null): void {
   centerState = { open: true, focusedId };
   seenAt = Date.now();
@@ -121,7 +130,9 @@ export function closeNotificationCenter(): void {
   }
 
   if (centerState.open) {
-    notifications = [];
+    notifications = notifications.filter(
+      (notification) => notification.persistent,
+    );
   }
 
   centerState = CLOSED_STATE;

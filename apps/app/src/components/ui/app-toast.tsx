@@ -11,8 +11,11 @@ import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   dismissNotification,
+  dismissPersistentNotification,
+  getNotifications,
   openNotificationCenter,
   recordNotification,
+  type AppNotificationAction,
 } from "@/lib/notifications/notification-store";
 import { withSonnerToast } from "./app-toast-runtime";
 
@@ -45,6 +48,7 @@ export interface AppToastOptions extends Pick<
   badge?: boolean;
   cancel?: Action;
   description?: ReactNode;
+  persistent?: boolean;
   undo?: () => void;
 }
 
@@ -56,6 +60,7 @@ interface AppToastContentProps {
   id?: number | string;
   notificationId?: string | null;
   onDismiss?: () => void;
+  persistent?: boolean;
   title: ReactNode;
   tone: AppToastTone;
   undo?: () => void;
@@ -218,6 +223,7 @@ export function AppToastContent({
   id,
   notificationId = null,
   onDismiss,
+  persistent,
   title,
   tone,
   undo,
@@ -226,7 +232,7 @@ export function AppToastContent({
     action !== undefined || undo !== undefined || cancel !== undefined;
 
   const showNotification = () => {
-    dismissToast(id);
+    if (!persistent) dismissToast(id);
     openNotificationCenter(notificationId);
   };
 
@@ -236,7 +242,7 @@ export function AppToastContent({
         <AppToastActionButton
           action={action}
           emphasis="soft"
-          id={id}
+          id={persistent ? undefined : id}
           priority="primary"
         />
       ) : null}
@@ -261,7 +267,7 @@ export function AppToastContent({
         <AppToastActionButton
           action={cancel}
           emphasis="ghost"
-          id={id}
+          id={persistent ? undefined : id}
           priority="secondary"
         />
       ) : null}
@@ -350,30 +356,45 @@ function showAppToast({
     description,
     dismissible = true,
     duration,
+    persistent = false,
     undo,
     ...sonnerOptions
   } = options ?? {};
 
-  const nextDuration =
-    duration ?? (tone === "loading" ? Infinity : DEFAULT_TOAST_DURATION);
+  const nextDuration = persistent
+    ? Infinity
+    : (duration ?? (tone === "loading" ? Infinity : DEFAULT_TOAST_DURATION));
+
+  const toastId = sonnerOptions.id ?? `app-toast-${(nextToastId += 1)}`;
+  const actions: AppNotificationAction[] = [];
+
+  if (undo !== undefined)
+    actions.push({ kind: "undo", label: "Undo", run: () => undo() });
+
+  if (persistent && action)
+    actions.push({ kind: "primary", label: action.label, run: action.onClick });
+
+  if (persistent && cancel)
+    actions.push({
+      kind: "secondary",
+      label: cancel.label,
+      run: cancel.onClick,
+    });
 
   const notificationId =
     tone === "loading"
       ? null
       : recordNotification({
-          toastId: sonnerOptions.id ?? null,
+          toastId: persistent ? toastId : (sonnerOptions.id ?? null),
           tone,
           title,
           description: description ?? null,
-          actions:
-            undo === undefined
-              ? []
-              : [{ kind: "undo", label: "Undo", run: () => undo() }],
+          actions,
           badge,
+          persistent,
           createdAt: Date.now(),
         });
 
-  const toastId = sonnerOptions.id ?? `app-toast-${(nextToastId += 1)}`;
   withSonnerToast((sonnerToast) =>
     sonnerToast.custom(
       (id) => (
@@ -384,6 +405,8 @@ function showAppToast({
           dismissible={dismissible}
           id={id}
           notificationId={notificationId}
+          onDismiss={persistent ? () => dismissAppToast(id) : undefined}
+          persistent={persistent}
           title={title}
           tone={tone}
           undo={undo}
@@ -395,6 +418,12 @@ function showAppToast({
         className: cn("omnyo-app-toast", className),
         dismissible,
         duration: nextDuration,
+        onDismiss: persistent
+          ? (entry) => {
+              dismissPersistentNotification(toastId);
+              sonnerOptions.onDismiss?.(entry);
+            }
+          : sonnerOptions.onDismiss,
       },
     ),
   );
@@ -418,11 +447,27 @@ const showLoadingToast: AppToastMethod = (title, options) =>
   showAppToast({ options, title, tone: "loading" });
 
 function dismissAppToast(id?: number | string): void {
+  if (id !== undefined) dismissPersistentNotification(id);
   withSonnerToast((sonnerToast) => sonnerToast.dismiss(id));
+}
+
+function dismissTransientToasts(): void {
+  withSonnerToast((sonnerToast) => {
+    const persistentIds = new Set(
+      getNotifications()
+        .filter((item) => item.persistent)
+        .map((item) => item.toastId),
+    );
+
+    for (const entry of sonnerToast.getToasts()) {
+      if (!persistentIds.has(entry.id)) sonnerToast.dismiss(entry.id);
+    }
+  });
 }
 
 export const appToast = {
   dismiss: dismissAppToast,
+  dismissTransient: dismissTransientToasts,
   error: showErrorToast,
   loading: showLoadingToast,
   message: showMessageToast,
