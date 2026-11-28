@@ -25,8 +25,6 @@ import { Route as ExploreMarketplaceDotjsonRouteImport } from "./routes/explore.
 import { Route as FeaturesIndexRouteImport } from "./routes/features.index";
 import { Route as FeaturesSlugRouteImport } from "./routes/features.$slug";
 import { Route as GuidesSlugRouteImport } from "./routes/guides.$slug";
-import { Route as LabIndexRouteImport } from "./routes/lab.index";
-import { Route as LabDesignRouteImport } from "./routes/lab.$design";
 import { Route as WShareIdRouteImport } from "./routes/w.$shareId";
 import { Route as WorkflowsIndexRouteImport } from "./routes/workflows.index";
 import { Route as WorkflowsSlugRouteImport } from "./routes/workflows.$slug";
@@ -123,16 +121,6 @@ const GuidesSlugRoute = GuidesSlugRouteImport.update({
   path: "/guides/$slug",
   getParentRoute: () => rootRouteImport,
 } as any);
-const LabIndexRoute = LabIndexRouteImport.update({
-  id: "/lab/",
-  path: "/lab/",
-  getParentRoute: () => rootRouteImport,
-} as any);
-const LabDesignRoute = LabDesignRouteImport.update({
-  id: "/lab/$design",
-  path: "/lab/$design",
-  getParentRoute: () => rootRouteImport,
-} as any);
 const WShareIdRoute = WShareIdRouteImport.update({
   id: "/w/$shareId",
   path: "/w/$shareId",
@@ -222,12 +210,10 @@ export interface FileRoutesByFullPath {
   "/explore/marketplace.json": typeof ExploreMarketplaceDotjsonRoute;
   "/features/$slug": typeof FeaturesSlugRoute;
   "/guides/$slug": typeof GuidesSlugRoute;
-  "/lab/$design": typeof LabDesignRoute;
   "/w/$shareId": typeof WShareIdRoute;
   "/workflows/$slug": typeof WorkflowsSlugRoute;
   "/explore/": typeof ExploreIndexRoute;
   "/features/": typeof FeaturesIndexRoute;
-  "/lab/": typeof LabIndexRoute;
   "/workflows/": typeof WorkflowsIndexRoute;
   "/api/v0/health": typeof ApiV0HealthRoute;
   "/explore/plugins/$slug": typeof ExplorePluginsSlugRoute;
@@ -256,12 +242,10 @@ export interface FileRoutesByTo {
   "/explore/marketplace.json": typeof ExploreMarketplaceDotjsonRoute;
   "/features/$slug": typeof FeaturesSlugRoute;
   "/guides/$slug": typeof GuidesSlugRoute;
-  "/lab/$design": typeof LabDesignRoute;
   "/w/$shareId": typeof WShareIdRoute;
   "/workflows/$slug": typeof WorkflowsSlugRoute;
   "/explore": typeof ExploreIndexRoute;
   "/features": typeof FeaturesIndexRoute;
-  "/lab": typeof LabIndexRoute;
   "/workflows": typeof WorkflowsIndexRoute;
   "/api/v0/health": typeof ApiV0HealthRoute;
   "/explore/plugins/$slug": typeof ExplorePluginsSlugRoute;
@@ -291,12 +275,10 @@ export interface FileRoutesById {
   "/explore/marketplace.json": typeof ExploreMarketplaceDotjsonRoute;
   "/features/$slug": typeof FeaturesSlugRoute;
   "/guides/$slug": typeof GuidesSlugRoute;
-  "/lab/$design": typeof LabDesignRoute;
   "/w/$shareId": typeof WShareIdRoute;
   "/workflows/$slug": typeof WorkflowsSlugRoute;
   "/explore/": typeof ExploreIndexRoute;
   "/features/": typeof FeaturesIndexRoute;
-  "/lab/": typeof LabIndexRoute;
   "/workflows/": typeof WorkflowsIndexRoute;
   "/api/v0/health": typeof ApiV0HealthRoute;
   "/explore/plugins/$slug": typeof ExplorePluginsSlugRoute;
@@ -327,12 +309,10 @@ export interface FileRouteTypes {
     | "/explore/marketplace.json"
     | "/features/$slug"
     | "/guides/$slug"
-    | "/lab/$design"
     | "/w/$shareId"
     | "/workflows/$slug"
     | "/explore/"
     | "/features/"
-    | "/lab/"
     | "/workflows/"
     | "/api/v0/health"
     | "/explore/plugins/$slug"
@@ -361,12 +341,10 @@ export interface FileRouteTypes {
     | "/explore/marketplace.json"
     | "/features/$slug"
     | "/guides/$slug"
-    | "/lab/$design"
     | "/w/$shareId"
     | "/workflows/$slug"
     | "/explore"
     | "/features"
-    | "/lab"
     | "/workflows"
     | "/api/v0/health"
     | "/explore/plugins/$slug"
@@ -395,12 +373,10 @@ export interface FileRouteTypes {
     | "/explore/marketplace.json"
     | "/features/$slug"
     | "/guides/$slug"
-    | "/lab/$design"
     | "/w/$shareId"
     | "/workflows/$slug"
     | "/explore/"
     | "/features/"
-    | "/lab/"
     | "/workflows/"
     | "/api/v0/health"
     | "/explore/plugins/$slug"
@@ -430,12 +406,10 @@ export interface RootRouteChildren {
   ExploreMarketplaceDotjsonRoute: typeof ExploreMarketplaceDotjsonRoute;
   FeaturesSlugRoute: typeof FeaturesSlugRoute;
   GuidesSlugRoute: typeof GuidesSlugRoute;
-  LabDesignRoute: typeof LabDesignRoute;
   WShareIdRoute: typeof WShareIdRoute;
   WorkflowsSlugRoute: typeof WorkflowsSlugRoute;
   ExploreIndexRoute: typeof ExploreIndexRoute;
   FeaturesIndexRoute: typeof FeaturesIndexRoute;
-  LabIndexRoute: typeof LabIndexRoute;
   WorkflowsIndexRoute: typeof WorkflowsIndexRoute;
   ApiV0HealthRoute: typeof ApiV0HealthRoute;
   ExplorePluginsSlugRoute: typeof ExplorePluginsSlugRoute;
@@ -564,20 +538,6 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof GuidesSlugRouteImport;
       parentRoute: typeof rootRouteImport;
     };
-    "/lab/": {
-      id: "/lab/";
-      path: "/lab";
-      fullPath: "/lab/";
-      preLoaderRoute: typeof LabIndexRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/lab/$design": {
-      id: "/lab/$design";
-      path: "/lab/$design";
-      fullPath: "/lab/$design";
-      preLoaderRoute: typeof LabDesignRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
     "/w/$shareId": {
       id: "/w/$shareId";
       path: "/w/$shareId";
@@ -694,12 +654,10 @@ const rootRouteChildren: RootRouteChildren = {
   ExploreMarketplaceDotjsonRoute: ExploreMarketplaceDotjsonRoute,
   FeaturesSlugRoute: FeaturesSlugRoute,
   GuidesSlugRoute: GuidesSlugRoute,
-  LabDesignRoute: LabDesignRoute,
   WShareIdRoute: WShareIdRoute,
   WorkflowsSlugRoute: WorkflowsSlugRoute,
   ExploreIndexRoute: ExploreIndexRoute,
   FeaturesIndexRoute: FeaturesIndexRoute,
-  LabIndexRoute: LabIndexRoute,
   WorkflowsIndexRoute: WorkflowsIndexRoute,
   ApiV0HealthRoute: ApiV0HealthRoute,
   ExplorePluginsSlugRoute: ExplorePluginsSlugRoute,

@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import { Mark } from "../open-5/page";
+import { Mark } from "./kinetic-shell";
 import { GUIDE_ONLY, IMPORTS } from "./content";
 import { HarnessTile, harnessStyle } from "./harness-icons";
 
