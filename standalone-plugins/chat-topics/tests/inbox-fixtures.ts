@@ -4,7 +4,6 @@ import type {
   InboxEntry,
   InboxPrimary,
   InboxSnapshot,
-  InboxWaitingRow,
 } from "../lib/inbox.ts";
 
 export type InboxCause = InboxCard["causes"][number];
@@ -109,7 +108,9 @@ export function entry(threadId: string, change: Partial<InboxEntry> = {}): Inbox
   return { ...base, latch: change.latch ?? latchOf(base) };
 }
 
-export function row(change: Partial<InboxWaitingRow> = {}): InboxWaitingRow {
+type HostWaitingRow = NonNullable<InboxEntry["waiting"]>;
+
+export function row(change: Partial<HostWaitingRow> = {}): HostWaitingRow {
   return {
     group: "comes-back",
     kind: "event",
@@ -127,7 +128,7 @@ export function row(change: Partial<InboxWaitingRow> = {}): InboxWaitingRow {
   };
 }
 
-export function waiting(threadId: string, change: Partial<InboxWaitingRow> = {}): InboxEntry {
+export function waiting(threadId: string, change: Partial<HostWaitingRow> = {}): InboxEntry {
   return entry(threadId, { view: "waiting", card: null, waiting: row(change) });
 }
 

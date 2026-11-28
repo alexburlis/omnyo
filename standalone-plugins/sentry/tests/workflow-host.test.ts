@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -804,16 +804,16 @@ describe("Bootstrap runtime source marker", () => {
     await mkdir(join(plugin, "dist"));
     await mkdir(join(plugin, "skills"));
     await mkdir(join(plugin, "docs/evidence"), { recursive: true });
-    await copyFile(
-      resolve("scripts/package-runtime.mjs"),
-      join(plugin, "scripts/package-runtime.mjs"),
-    );
+    const packager = resolve("../package-runtime.mjs");
     await symlink(resolve("node_modules"), join(plugin, "node_modules"));
     await writeFile(
       join(plugin, "package.json"),
       JSON.stringify({
         name: "omnyo-plugin-sentry",
         version: "0.3.1",
+        runtimePackage: {
+          workflowSourceMarker: true,
+        },
         omnyo: {
           name: "Sentry",
           server: "./server.ts",
@@ -849,7 +849,7 @@ describe("Bootstrap runtime source marker", () => {
     git(root, "add", ".");
     git(root, "commit", "-m", "source");
 
-    const output = execFileSync(process.execPath, [join(plugin, "scripts/package-runtime.mjs")], {
+    const output = execFileSync(process.execPath, [packager, "--root", plugin, "--skip-build"], {
       encoding: "utf8",
     });
 
@@ -872,7 +872,7 @@ describe("Bootstrap runtime source marker", () => {
     expect(packaged.build).toBe(expected.slice(0, 20));
     await writeFile(join(plugin, "server.ts"), "uncommitted change\n");
     expect(() =>
-      execFileSync(process.execPath, [join(plugin, "scripts/package-runtime.mjs")], {
+      execFileSync(process.execPath, [packager, "--root", plugin, "--skip-build"], {
         stdio: "pipe",
       }),
     ).toThrow();
@@ -911,5 +911,25 @@ describe("Runtime delivery scope", () => {
       { status: "planned", kind: "runtime", releaseRequired: true },
     );
     expect(f.calls.some((call) => call[1] === "private:ship")).toBe(false);
+  });
+
+  it("uses configurable worktreesRoot instead of hardcoded ~/worktrees", async () => {
+    const f = await fixture();
+    const customWorktrees = await mkdtemp(join(tmpdir(), "sentry-custom-worktrees-"));
+    scratch.push(customWorktrees);
+
+    const host = new WorkflowHost(f.journalRoot, undefined, f.runner, {
+      worktreesRoot: customWorktrees,
+      standalonePluginsRepo: "custom-plugins",
+    });
+
+    const result = await host.worktreePath({
+      repositoryPath: f.path,
+      runId: "run_custom",
+      suffix: "fix",
+    });
+
+    expect(result.path.startsWith(customWorktrees + "/")).toBe(true);
+    expect(result.path).toContain("run_custom--sentry-fix");
   });
 });

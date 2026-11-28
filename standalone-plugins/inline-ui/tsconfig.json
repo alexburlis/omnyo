@@ -5,11 +5,22 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["node"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ],
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "skipLibCheck": false
+    "skipLibCheck": true,
+    "noUncheckedSideEffectImports": false
   },
-  "include": ["*.ts", "*.tsx", "tests/*.tsx"]
+  "include": [
+    "*.ts",
+    "*.tsx",
+    "tests/*.tsx"
+  ]
 }

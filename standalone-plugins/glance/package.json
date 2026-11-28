@@ -20,37 +20,37 @@
     "format:check": "oxfmt --check .",
     "build": "omnyo plugin build",
     "package:runtime": "node ../package-runtime.mjs --plugin glance",
-    "install:runtime": "node scripts/install-runtime.mjs",
+    "install:runtime": "node ../install-runtime.mjs --plugin glance",
     "verify": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build"
   },
   "dependencies": {
-    "zod": "4.6.5"
+    "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@omnyo/plugin-sdk": "file:./vendor/omnyo-plugin-sdk-0.6.51-9f0ed325bab7.tgz",
-    "@oxlint/plugins": "1.88.0",
-    "@testing-library/react": "^16.3.2",
+    "@omnyo/plugin-sdk": "workspace:*",
+    "@oxlint/plugins": "1.79.0",
+    "@testing-library/react": "16.3.2",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "better-sqlite3": "^12.0.0",
+    "better-sqlite3": "12.10.0",
     "cron-parser": "^5.5.0",
     "esbuild": "0.28.1",
-    "hono": "^4.11.9",
+    "hono": "4.13.18",
     "jsdom": "^27.0.0",
-    "oxfmt": "0.72.0",
-    "oxlint": "1.88.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "typescript": "7.0.2",
-    "vitest": "^4.0.0"
+    "oxfmt": "^0.64.0",
+    "oxlint": "^1.79.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "4.1.11",
+    "typescript-7": "npm:typescript@^7.0.2"
   },
   "engines": {
     "omnyo": ">=0.46.246",
     "omnyoPluginSdk": ">=0.6.51"
   },
-  "packageManager": "pnpm@11.28.5",
   "omnyo": {
     "name": "Glance",
     "description": "A live card for every chat: status, proof and deliverables, with what changed since you last looked.",
@@ -62,5 +62,8 @@
     "skills": [
       "skills"
     ]
+  },
+  "runtimePackage": {
+    "reloadAfterInstall": true
   }
 }

@@ -354,6 +354,7 @@ export default async function plugin(api: PluginApi) {
           multiSelect: input.multiSelect,
           allowFreeText: input.options.length === 0 || input.allowText,
           additiveNotes: true,
+          delegable: false,
           options: input.options.map((option, index) => ({
             value: String.fromCharCode(97 + index),
             label: option.label,

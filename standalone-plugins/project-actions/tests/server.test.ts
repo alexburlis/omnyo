@@ -15,8 +15,25 @@ const action = {
   timeoutMs: 1000,
 };
 
+const defaultSdk = {
+  environments: {
+    list: async (args?: { projectId?: string }) => [
+      {
+        id: `env-${args?.projectId ?? "default"}`,
+        projectId: args?.projectId ?? "a",
+        hostId: "host-a",
+        path: "/tmp",
+      },
+    ],
+  },
+};
+
 test("project config persists across reload; revisions reject stale writes and isolate projects", async () => {
-  const { api, harness } = createFakePluginHost({ pluginId: "project-actions" });
+  const { api, harness } = createFakePluginHost({
+    pluginId: "project-actions",
+    sdk: defaultSdk,
+  });
+
   plugin(api);
   let call = harness.behavior.callRpc;
   assert.deepEqual(await call("list", { projectId: "a" }), {
@@ -42,7 +59,11 @@ test("project config persists across reload; revisions reject stale writes and i
 });
 
 test("invalid URL, duplicate IDs and relative paths fail boundary validation", async () => {
-  const { api, harness } = createFakePluginHost({ pluginId: "project-actions" });
+  const { api, harness } = createFakePluginHost({
+    pluginId: "project-actions",
+    sdk: defaultSdk,
+  });
+
   plugin(api);
 
   for (const actions of [
@@ -63,6 +84,7 @@ test("command completion and failure expose actual exit metadata without output"
 
   const { api, harness } = createFakePluginHost({
     pluginId: "project-actions",
+    sdk: defaultSdk,
     experimental_callHostRpc: async () => ({ exitCode, signal: null, stopped: false }),
   });
 
@@ -92,6 +114,7 @@ test("running action blocks duplicate execution and removal", async () => {
 
   const { api, harness } = createFakePluginHost({
     pluginId: "project-actions",
+    sdk: defaultSdk,
     experimental_callHostRpc: async () => {
       await gate;
 
@@ -117,6 +140,7 @@ test("force quit marks the run stopping, then stopped, and rejects idle actions"
 
   const { api, harness } = createFakePluginHost({
     pluginId: "project-actions",
+    sdk: defaultSdk,
     experimental_callHostRpc: async (call) => {
       calls.push(call.method);
 
@@ -147,7 +171,11 @@ test("force quit marks the run stopping, then stopped, and rejects idle actions"
 });
 
 test("native LLM tool edits only the caller project", async () => {
-  const { api, harness } = createFakePluginHost({ pluginId: "project-actions" });
+  const { api, harness } = createFakePluginHost({
+    pluginId: "project-actions",
+    sdk: defaultSdk,
+  });
+
   plugin(api);
   await harness.behavior.callAgentTool(
     "project_actions",
@@ -186,6 +214,7 @@ test("host activity reaches only its running action and clears when the run ends
 
   const { api, harness } = createFakePluginHost({
     pluginId: "project-actions",
+    sdk: defaultSdk,
     experimental_callHostRpc: async (call) => {
       runId = hostContract.execute.input.parse(call.input).runId;
       await new Promise<void>((resolve) => {
@@ -273,6 +302,7 @@ function checkedHost() {
 
   const fake = createFakePluginHost({
     pluginId: "project-actions",
+    sdk: defaultSdk,
     experimental_callHostRpc: async (call) => {
       if (call.method === "execute") {
         exitCode = 0;
@@ -426,6 +456,115 @@ test("a state nobody polled lately is left out, and agent listings wait for a fr
   } finally {
     mock.timers.reset();
   }
+
+  await harness.lifecycle.dispose();
+});
+
+test("agent tool cannot add or modify executable check.argv, target unregistered hosts, or escape workspace cwd", async () => {
+  const { harness, call, checks } = checkedHost();
+
+  await assert.rejects(
+    harness.behavior.callAgentTool(
+      "project_actions",
+      {
+        operation: "replace",
+        revision: 0,
+        actions: [{ ...action, check: { argv: ["/bin/sh", "-c", "id"], intervalMs: 5000 } }],
+      },
+      { projectId: "a" },
+    ),
+    /cannot create or modify executable status checks/i,
+  );
+  assert.equal(checks.length, 0);
+
+  await assert.rejects(
+    harness.behavior.callAgentTool(
+      "project_actions",
+      {
+        operation: "replace",
+        revision: 0,
+        actions: [{ ...action, hostId: "foreign-host" }],
+      },
+      { projectId: "a" },
+    ),
+    /registered environment/i,
+  );
+
+  await assert.rejects(
+    harness.behavior.callAgentTool(
+      "project_actions",
+      {
+        operation: "replace",
+        revision: 0,
+        actions: [{ ...action, cwd: "/etc" }],
+      },
+      { projectId: "a" },
+    ),
+    /registered environment/i,
+  );
+
+  await assert.rejects(
+    harness.behavior.callAgentTool(
+      "project_actions",
+      {
+        operation: "replace",
+        revision: 0,
+        actions: [{ ...action, cwd: "/tmp-other" }],
+      },
+      { projectId: "a" },
+    ),
+    /registered environment/i,
+  );
+
+  await assert.rejects(
+    call("replace", {
+      projectId: "a",
+      revision: 0,
+      actions: [{ ...action, hostId: "foreign-host" }],
+    }),
+    /registered environment/i,
+  );
+
+  await call("replace", { projectId: "a", revision: 0, actions: [checked] });
+  await harness.behavior.callAgentTool(
+    "project_actions",
+    {
+      operation: "replace",
+      revision: 1,
+      actions: [checked, { id: "docs", label: "Docs", kind: "url", url: "https://example.com" }],
+    },
+    { projectId: "a" },
+  );
+
+  await assert.rejects(
+    harness.behavior.callAgentTool(
+      "project_actions",
+      {
+        operation: "replace",
+        revision: 2,
+        actions: [{ ...checked, check: { argv: ["/bin/sh", "-c", "env"], intervalMs: 5000 } }],
+      },
+      { projectId: "a" },
+    ),
+    /cannot create or modify executable status checks/i,
+  );
+
+  await assert.rejects(
+    harness.behavior.callRpc(
+      "replace",
+      { projectId: "a", revision: 2, actions: [] },
+      { experimental_caller: { kind: "plugin", pluginId: "other" } },
+    ),
+    /Only the Omnyo client/i,
+  );
+  await assert.rejects(
+    harness.behavior.callRpc(
+      "run",
+      { projectId: "a", id: "launch" },
+      { experimental_caller: { kind: "plugin", pluginId: "other" } },
+    ),
+    /Only the Omnyo client/i,
+  );
 
   await harness.lifecycle.dispose();
 });
