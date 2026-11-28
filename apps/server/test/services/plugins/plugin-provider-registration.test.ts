@@ -371,7 +371,7 @@ describe("api.providers.register (server)", () => {
       expect(logo.headers.get("content-type")).toBe("image/svg+xml");
       expect(logo.headers.get("x-content-type-options")).toBe("nosniff");
       expect(logo.headers.get("content-security-policy")).toBe(
-        "default-src 'none'; style-src 'unsafe-inline'",
+        "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
       );
       expect(logo.headers.get("cache-control")).toBe("no-store");
       expect(await logo.text()).toBe(svg);
@@ -402,7 +402,7 @@ describe("api.providers.register (server)", () => {
       expect(logo.headers.get("content-type")).toBe("image/svg+xml");
       expect(logo.headers.get("x-content-type-options")).toBe("nosniff");
       expect(logo.headers.get("content-security-policy")).toBe(
-        "default-src 'none'; style-src 'unsafe-inline'",
+        "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
       );
       expect(await logo.text()).toBe(svg);
     });

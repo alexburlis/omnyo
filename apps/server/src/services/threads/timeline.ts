@@ -95,7 +95,7 @@ import {
   getStoredItemTreeSequenceRange,
   listStoredItemLifecycleRowsByItems,
   listLatestBackgroundTaskStateRowsByItemIds,
-  listLatestThreadStateEventRowsByThreadIds,
+  listLatestTimelineHeadStateEventRows,
   listLatestOpenBackgroundTaskStateRowsForThread,
   listStoredTimelineWindowEventRows,
   listStoredTimelineTurnEventRows,
@@ -1240,31 +1240,23 @@ function ensureLatestTimelineOpenBackgroundTaskStateRows(
   return mergeStoredEventRowsById([...args.rows, ...stateRows]);
 }
 
+const TIMELINE_HEAD_STATE_EXTENSION_KINDS = [
+  LEGACY_CODEX_GOAL_EXTENSION_KIND,
+  THREAD_PROVIDER_COMMANDS_STATE_KIND,
+  THREAD_SESSION_OPTIONS_STATE_KIND,
+  THREAD_SESSION_OPTION_SELECTIONS_STATE_KIND,
+] as const;
+
 function listLatestTimelineHeadStateRows(
   db: DbConnection,
   threadId: string,
   beforeSequence: number,
 ): StoredEventRow[] {
   return mergeStoredEventRowsById([
-    ...listLatestThreadStateEventRowsByThreadIds(db, {
-      threadIds: [threadId],
+    ...listLatestTimelineHeadStateEventRows(db, {
+      threadId,
       beforeSequence,
-      kind: LEGACY_CODEX_GOAL_EXTENSION_KIND,
-    }),
-    ...listLatestThreadStateEventRowsByThreadIds(db, {
-      threadIds: [threadId],
-      beforeSequence,
-      kind: THREAD_PROVIDER_COMMANDS_STATE_KIND,
-    }),
-    ...listLatestThreadStateEventRowsByThreadIds(db, {
-      threadIds: [threadId],
-      beforeSequence,
-      kind: THREAD_SESSION_OPTIONS_STATE_KIND,
-    }),
-    ...listLatestThreadStateEventRowsByThreadIds(db, {
-      threadIds: [threadId],
-      beforeSequence,
-      kind: THREAD_SESSION_OPTION_SELECTIONS_STATE_KIND,
+      kinds: TIMELINE_HEAD_STATE_EXTENSION_KINDS,
     }),
     ...listTodoSnapshotEventRowsForThread(db, { threadId, beforeSequence }),
   ]);
@@ -2539,7 +2531,7 @@ function buildThreadConversationRows(
     });
 
     const decodedRawEvents = rawEventRows.map((row) =>
-      toThreadEventWithMeta(row),
+      withRowMeta(row, decodeStoredEventRowCached(db, row)),
     );
 
     const decodedEvents = compactThreadTimelineSummaryEvents(decodedRawEvents);
@@ -2552,10 +2544,10 @@ function buildThreadConversationRows(
 
     const acceptedClientRequestContext: AcceptedClientRequestContext = {
       acceptedClientRequestEvents: clientRequestContextRows.acceptedRows.map(
-        (row) => toThreadEventWithMeta(row),
+        (row) => withRowMeta(row, decodeStoredEventRowCached(db, row)),
       ),
       rejectedClientRequestEvents: clientRequestContextRows.rejectedRows.map(
-        (row) => toThreadEventWithMeta(row),
+        (row) => withRowMeta(row, decodeStoredEventRowCached(db, row)),
       ),
     };
 
@@ -2741,34 +2733,6 @@ function selectThreadConversationOutline(
       return items;
     },
   };
-}
-
-export function buildThreadConversationOutline(
-  db: DbConnection,
-  thread: Thread,
-  options: BuildThreadConversationOutlineOptions,
-): ThreadConversationOutlineResponse {
-  return runEventLoopWorkSync(`conversation-outline ${thread.id}`, () => {
-    const sequenceStart = resolveConversationHistorySequenceStart(
-      db,
-      thread,
-      options,
-    );
-
-    const selection = selectThreadConversationOutline(
-      db,
-      thread,
-      options,
-      sequenceStart,
-      0,
-      null,
-    );
-
-    return {
-      items: selection.project().map(({ item }) => item),
-      maxSeq: options.maxSeq,
-    };
-  });
 }
 
 export function buildThreadConversationPage(

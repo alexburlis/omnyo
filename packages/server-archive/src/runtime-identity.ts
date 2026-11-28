@@ -3,12 +3,6 @@ import { createReadStream } from "node:fs";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import {
-  LEGACY_INSTALLED_RUNTIME_V1,
-  legacyInstalledRuntimeVersionV1Schema,
-  legacyWorkerPackageRoleV1,
-  legacyFullPackageRoleV1,
-} from "./legacy-runtime-identity-v1.js";
 
 const roots = [
   "dist",
@@ -151,66 +145,6 @@ async function inventory(
   return filesSchema.parse(files);
 }
 
-async function installedLegacyRuntimeRootsV1(
-  root: string,
-  value: unknown,
-): Promise<readonly string[]> {
-  const metadata = z
-    .object({
-      files: z.array(z.string()),
-      bin: z.record(z.string(), z.string()),
-    })
-    .parse(value);
-
-  const declared = JSON.stringify({
-    files: [...metadata.files].sort(),
-    bin: Object.entries(metadata.bin).sort(([a], [b]) => a.localeCompare(b)),
-  });
-
-  const matches = (
-    role: typeof legacyWorkerPackageRoleV1 | typeof legacyFullPackageRoleV1,
-  ) =>
-    declared ===
-    JSON.stringify({
-      files: [...role.files].sort(),
-      bin: Object.entries(role.bin).sort(([a], [b]) => a.localeCompare(b)),
-    });
-
-  async function directory(name: string): Promise<boolean> {
-    const info = await lstat(join(root, name)).catch((error: unknown) => {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT")
-        return null;
-      throw error;
-    });
-
-    if (info === null) return false;
-
-    if (!info.isDirectory() || info.isSymbolicLink())
-      throw new Error("Legacy runtime role has a nonordinary directory");
-
-    return true;
-  }
-
-  const server = await directory("server");
-  const app = await directory("app");
-
-  if (matches(legacyWorkerPackageRoleV1)) {
-    if (server || app)
-      throw new Error("Legacy worker runtime has mixed product roots");
-
-    return ["dist", "host-daemon/dist", "package.json"];
-  }
-
-  if (matches(legacyFullPackageRoleV1)) {
-    if (!server || !app)
-      throw new Error("Legacy full runtime has missing product roots");
-
-    return roots;
-  }
-
-  throw new Error("Unsupported legacy runtime product role");
-}
-
 async function assertWorkerPackageRole(
   root: string,
   value: unknown,
@@ -325,7 +259,6 @@ export async function readRuntimeIdentity(
 async function inventoryRuntimeIdentity(
   root: string,
   labels: Pick<RuntimeIdentity, "runtimeVersion" | "hostDaemonProtocolVersion">,
-  legacyInputV1: boolean,
   worker: boolean = false,
 ): Promise<RuntimeIdentity> {
   const actual = z
@@ -333,26 +266,14 @@ async function inventoryRuntimeIdentity(
     .passthrough()
     .parse(JSON.parse(await readFile(join(root, "package.json"), "utf8")));
 
-  if (
-    actual.name !==
-      (legacyInputV1 ? LEGACY_INSTALLED_RUNTIME_V1.packageName : "omnyo-app") ||
-    (legacyInputV1 &&
-      !legacyInstalledRuntimeVersionV1Schema.safeParse(actual.version)
-        .success) ||
-    (legacyInputV1 && labels.hostDaemonProtocolVersion !== 252) ||
-    labels.runtimeVersion !== actual.version
-  )
+  if (actual.name !== "omnyo-app" || labels.runtimeVersion !== actual.version)
     throw new Error("Runtime package version mismatch");
 
   if (worker) await assertWorkerPackageRole(root, actual);
 
   const files = await inventory(
     root,
-    legacyInputV1
-      ? await installedLegacyRuntimeRootsV1(root, actual)
-      : worker
-        ? ["dist", "host-daemon/dist", "package.json"]
-        : roots,
+    worker ? ["dist", "host-daemon/dist", "package.json"] : roots,
   );
 
   return parseRuntimeIdentity({
@@ -411,7 +332,7 @@ export async function createWorkerRuntimeIdentity(
   root: string,
   labels: Pick<RuntimeIdentity, "runtimeVersion" | "hostDaemonProtocolVersion">,
 ): Promise<RuntimeIdentity> {
-  return inventoryRuntimeIdentity(root, labels, false, true);
+  return inventoryRuntimeIdentity(root, labels, true);
 }
 
 export async function verifyWorkerRuntimeIdentity(
@@ -429,44 +350,6 @@ export async function verifyWorkerRuntimeIdentity(
     );
 
   return actual;
-}
-
-export async function verifyInstalledLegacyRuntimeIdentityV1(
-  root: string,
-  value: Parameters<typeof runtimeIdentitySchema.parse>[0],
-): Promise<RuntimeIdentity> {
-  const identity = parseRuntimeIdentity(value);
-
-  if (
-    !legacyInstalledRuntimeVersionV1Schema.safeParse(identity.runtimeVersion)
-      .success
-  )
-    throw new Error("Unsupported legacy installed runtime version");
-  const actual = await inventoryRuntimeIdentity(root, identity, true);
-
-  if (
-    JSON.stringify(actual.files) !== JSON.stringify(identity.files) ||
-    actual.runtimeSha256 !== identity.runtimeSha256
-  )
-    throw inventoryDigestMismatch(
-      "Legacy runtime identity inventory digest mismatch",
-      identity.files,
-      actual.files,
-    );
-
-  return identity;
-}
-
-export async function readInstalledLegacyRuntimeIdentityV1(
-  root: string,
-  labels: Pick<RuntimeIdentity, "hostDaemonProtocolVersion"> &
-    Partial<Pick<RuntimeIdentity, "runtimeVersion">>,
-): Promise<RuntimeIdentity> {
-  return inventoryRuntimeIdentity(
-    root,
-    { runtimeVersion: LEGACY_INSTALLED_RUNTIME_V1.version, ...labels },
-    true,
-  );
 }
 
 export async function verifyRuntimeIdentity(

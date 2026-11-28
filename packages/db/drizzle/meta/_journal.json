@@ -1247,6 +1247,13 @@
       "when": 1795552021768,
       "tag": "0177_native_claude_profile_binding",
       "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "6",
+      "when": 1795638421768,
+      "tag": "0178_retire_dead_tables_and_callbacks",
+      "breakpoints": true
     }
   ]
 }

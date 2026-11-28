@@ -14,10 +14,8 @@ if (workerData.kind === "lock") {
 
   if (workerData.surface === "primary")
     database
-      .prepare(
-        "INSERT INTO thread_timeline_records (key,thread_id,kind,body,byte_size,created_at) VALUES (?,?,'root','{}',2,0)",
-      )
-      .run("inert-primary-lock", workerData.threadId);
+      .prepare("UPDATE threads SET updated_at = updated_at WHERE id = ?")
+      .run(workerData.threadId);
   else
     database
       .prepare(

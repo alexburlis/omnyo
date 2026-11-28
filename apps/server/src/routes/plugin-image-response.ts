@@ -17,7 +17,8 @@ export function pluginImageResponse(
   return context.body(new Uint8Array(asset.bytes), 200, {
     "content-type": asset.contentType,
     "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
+    "content-security-policy":
+      "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
     "cache-control": cacheControl,
   });
 }

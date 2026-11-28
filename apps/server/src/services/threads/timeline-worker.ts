@@ -17,11 +17,9 @@ import { ApiError } from "../../errors.js";
 import { timelineProjectionDiagnostic } from "./timeline-projection-diagnostics.js";
 import {
   buildThreadTimelineWithProfile,
-  buildTimelineTurnSummaryDetails,
   threadTimelineBuildIdentity,
   buildThreadConversationOutlineProjectionKey,
   buildConversationOutlineCheckpointKey,
-  loadThreadConversationOutline,
   resolveConversationHistorySequenceStart,
 } from "./timeline.js";
 import {
@@ -43,13 +41,15 @@ import {
   conversationOutlineCheckpointSchema,
   restoreConversationOutlineCheckpoint,
 } from "./conversation-outline-cache.js";
+import { redactThreadHistory } from "./thread-history-redaction.js";
 import {
-  redactThreadHistory,
-  redactThreadHistoryEvent,
-} from "./thread-history-redaction.js";
-import { listThreadEventRows } from "./thread-data.js";
-import { truncateTimelineResponseOutputs } from "./timeline-output-truncation.js";
-import { previewTimelineResponseOutputs } from "./timeline-output-preview.js";
+  shapeConversationOutlineResponse,
+  shapeThreadConversationPageResponse,
+  shapeThreadEventListResponse,
+  shapeThreadMessageResponse,
+  shapeTimelinePageResponse,
+  shapeTimelineTurnDetailsResponse,
+} from "./timeline-response-shaping.js";
 
 const port = parentPort;
 
@@ -270,15 +270,7 @@ if (data.mode === "write") {
             id: request.id,
             result: {
               body: JSON.stringify(
-                redactThreadHistory(
-                  db,
-                  thread.id,
-                  listThreadEventRows(db, {
-                    threadId: thread.id,
-                    ...request.options,
-                  }).map(redactThreadHistoryEvent),
-                  { invalidJsonText: "withhold" },
-                ),
+                shapeThreadEventListResponse(db, thread.id, request.options),
               ),
               queries: [...queries],
             },
@@ -290,12 +282,35 @@ if (data.mode === "write") {
             id: request.id,
             result: {
               body: JSON.stringify(
-                redactThreadHistory(
+                shapeTimelineTurnDetailsResponse(db, thread, request.options),
+              ),
+              queries: [...queries],
+            },
+          };
+
+        if (request.kind === "conversation")
+          return {
+            type: "conversation-result",
+            id: request.id,
+            result: {
+              body: JSON.stringify(
+                shapeThreadConversationPageResponse(
                   db,
-                  thread.id,
-                  buildTimelineTurnSummaryDetails(db, thread, request.options),
-                  { invalidJsonText: "withhold" },
+                  thread,
+                  request.options,
                 ),
+              ),
+              queries: [...queries],
+            },
+          };
+
+        if (request.kind === "message")
+          return {
+            type: "message-result",
+            id: request.id,
+            result: {
+              body: JSON.stringify(
+                shapeThreadMessageResponse(db, thread, request.options),
               ),
               queries: [...queries],
             },
@@ -409,11 +424,11 @@ if (data.mode === "write") {
             }
           }
 
-          const outline = loadThreadConversationOutline(db, thread, options);
-
-          const sanitized = redactThreadHistory(db, thread.id, outline, {
-            invalidJsonText: "withhold",
-          });
+          const { sanitized, response } = shapeConversationOutlineResponse(
+            db,
+            thread,
+            options,
+          );
 
           const digest = createHash("sha256")
             .update(JSON.stringify(sanitized.items))
@@ -444,14 +459,6 @@ if (data.mode === "write") {
 
           while (outlineDigests.size > 16)
             outlineDigests.delete(outlineDigests.keys().next().value!);
-
-          const response = {
-            ...sanitized,
-            items:
-              options.role === undefined
-                ? sanitized.items
-                : sanitized.items.filter((item) => item.role === options.role),
-          };
 
           return {
             type: "outline-result",
@@ -546,21 +553,11 @@ if (data.mode === "write") {
             root.expiresAt,
           );
 
-        const truncated =
-          options.maxInlineOutputChars === null
-            ? timeline.response
-            : truncateTimelineResponseOutputs(
-                timeline.response,
-                options.maxInlineOutputChars,
-              );
-
-        const response = redactThreadHistory(
+        const response = shapeTimelinePageResponse(
           db,
           thread.id,
-          options.includeNestedRows
-            ? truncated
-            : previewTimelineResponseOutputs(truncated),
-          { invalidJsonText: "withhold" },
+          timeline.response,
+          options,
         );
 
         const result = {
@@ -617,8 +614,8 @@ if (data.mode === "write") {
                     : undefined,
               },
             }),
-        ...(status === 400 && error instanceof ApiError
-          ? { message: error.message }
+        ...((status === 400 || status === 404) && error instanceof ApiError
+          ? { code: error.body.code, message: error.message }
           : {}),
       });
     }

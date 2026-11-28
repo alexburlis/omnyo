@@ -16,7 +16,6 @@ import {
   threadPruningWork,
   threads,
 } from "../schema.js";
-import { bumpThreadEventRewriteGeneration } from "./event-rewrite-generation.js";
 import {
   getHighWaterMarks,
   pruneContextWindowUsageEventsInTransaction,
@@ -468,9 +467,6 @@ function advanceThreadPruningTransaction(
     },
     { behavior: "immediate" },
   );
-
-  if (result.removed > 0 && result.threadId !== null)
-    bumpThreadEventRewriteGeneration(result.threadId);
 
   return result;
 }

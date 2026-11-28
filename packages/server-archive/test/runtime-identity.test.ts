@@ -1,21 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it } from "vitest";
 import {
   createRuntimeIdentity,
-  runtimeIdentityDigest,
-  verifyInstalledLegacyRuntimeIdentityV1,
-  readInstalledLegacyRuntimeIdentityV1,
   verifyRuntimeIdentity,
   createWorkerRuntimeIdentity,
   verifyWorkerRuntimeIdentity,
 } from "../src/runtime-identity.js";
-import {
-  legacyFullPackageRoleV1,
-  legacyWorkerPackageRoleV1,
-} from "../src/legacy-runtime-identity-v1.js";
 
 const roots: string[] = [];
 
@@ -46,127 +39,21 @@ async function fixture(runtimeVersion = "0.46.238+private.1") {
   return { root, identity };
 }
 
-it.each([
-  "0.46.238+private.1",
-  "0.46.241+private.1",
-  "0.46.242+private.1",
-  "0.46.245+private.1",
-])(
-  "produces only canonical runtime identities while the finite installed legacy decoder remains read only on %s",
-  async (runtimeVersion) => {
-    const f = await fixture(runtimeVersion);
-    await expect(verifyRuntimeIdentity(f.root, f.identity)).resolves.toEqual(
-      f.identity,
-    );
-    await expect(
-      readInstalledLegacyRuntimeIdentityV1(f.root, {
-        hostDaemonProtocolVersion: 252,
-        runtimeVersion: f.identity.runtimeVersion,
-      }),
-    ).rejects.toThrow(/package version/);
-    await writeFile(
-      join(f.root, "package.json"),
-      JSON.stringify({
-        name: "bb-app",
-        version: runtimeVersion,
-        ...legacyFullPackageRoleV1,
-      }),
-    );
-    const bytes = await readFile(join(f.root, "package.json"));
-
-    const files = f.identity.files.map((file) =>
-      file.path === "package.json"
-        ? { ...file, sha256: createHash("sha256").update(bytes).digest("hex") }
-        : file,
-    );
-
-    const legacy = {
-      ...f.identity,
-      files,
-      runtimeSha256: runtimeIdentityDigest(files),
-    };
-
-    await expect(
-      readInstalledLegacyRuntimeIdentityV1(f.root, {
-        hostDaemonProtocolVersion: 252,
-        runtimeVersion: f.identity.runtimeVersion,
-      }),
-    ).resolves.toEqual(legacy);
-    await expect(createRuntimeIdentity(f.root, legacy)).rejects.toThrow(
-      /package version/,
-    );
-    await expect(verifyRuntimeIdentity(f.root, legacy)).rejects.toThrow(
-      /package version/,
-    );
-    await expect(
-      verifyInstalledLegacyRuntimeIdentityV1(f.root, legacy),
-    ).resolves.toEqual(legacy);
-    await expect(
-      verifyInstalledLegacyRuntimeIdentityV1(f.root, {
-        ...legacy,
-        hostDaemonProtocolVersion: 253,
-      }),
-    ).rejects.toThrow(/package version/);
-    await writeFile(join(f.root, "dist/entry.js"), "changed bytes\n");
-    await expect(
-      verifyInstalledLegacyRuntimeIdentityV1(f.root, legacy),
-    ).rejects.toThrow(
-      /^Legacy runtime identity inventory digest mismatch \(missing 0, extra 0, changed 1; changed: dist\/entry\.js\)$/,
-    );
-    await expect(
-      verifyInstalledLegacyRuntimeIdentityV1(f.root, {
-        ...legacy,
-        runtimeVersion: "0.46.239+private.1",
-      }),
-    ).rejects.toThrow(/Unsupported legacy/);
-  },
-);
-
-it("reads only the positively declared finite V1 worker role without inventing server or app roots", async () => {
-  const f = await fixture();
-  await rm(join(f.root, "server"), { recursive: true });
-  await rm(join(f.root, "app"), { recursive: true });
+it("produces and verifies canonical runtime identities and rejects non-omnyo package names", async () => {
+  const f = await fixture("0.46.245+private.1");
+  await expect(verifyRuntimeIdentity(f.root, f.identity)).resolves.toEqual(
+    f.identity,
+  );
   await writeFile(
     join(f.root, "package.json"),
-    JSON.stringify({
-      name: "bb-app",
-      version: "0.46.238+private.1",
-      ...legacyWorkerPackageRoleV1,
-    }),
+    JSON.stringify({ name: "bb-app", version: f.identity.runtimeVersion }),
   );
-  const before = await readFile(join(f.root, "package.json"));
-
-  const identity = await readInstalledLegacyRuntimeIdentityV1(f.root, {
-    hostDaemonProtocolVersion: 252,
-  });
-
-  expect(identity.files.map((file) => file.path)).toEqual([
-    "dist/entry.js",
-    "host-daemon/dist/entry.js",
-    "package.json",
-  ]);
-  await expect(
-    verifyInstalledLegacyRuntimeIdentityV1(f.root, identity),
-  ).resolves.toEqual(identity);
-  expect(await readFile(join(f.root, "package.json"))).toEqual(before);
-  await mkdir(join(f.root, "server"));
-  await expect(
-    readInstalledLegacyRuntimeIdentityV1(f.root, {
-      hostDaemonProtocolVersion: 252,
-      runtimeVersion: f.identity.runtimeVersion,
-    }),
-  ).rejects.toThrow("mixed product roots");
-  await rm(join(f.root, "server"), { recursive: true });
-  await writeFile(
-    join(f.root, "package.json"),
-    JSON.stringify({ name: "bb-app", version: "0.46.238+private.1" }),
+  await expect(createRuntimeIdentity(f.root, f.identity)).rejects.toThrow(
+    /package version/,
   );
-  await expect(
-    readInstalledLegacyRuntimeIdentityV1(f.root, {
-      hostDaemonProtocolVersion: 252,
-      runtimeVersion: f.identity.runtimeVersion,
-    }),
-  ).rejects.toThrow();
+  await expect(verifyRuntimeIdentity(f.root, f.identity)).rejects.toThrow(
+    /package version/,
+  );
 });
 
 it("creates and verifies only a declared canonical worker with its state helper and bound private SDK archive", async () => {

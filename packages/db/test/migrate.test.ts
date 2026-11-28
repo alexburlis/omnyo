@@ -682,6 +682,32 @@ function dropHostMaxPermissionModeColumn(db: DbConnection): void {
   }
 }
 
+function restorePre0081AppSettingsTable(db: DbConnection): void {
+  const columns = db.$client
+    .prepare<[], TableInfoRow>("PRAGMA table_info(app_settings)")
+    .all();
+
+  if (columns.length > 0) {
+    return;
+  }
+
+  db.$client.exec(`
+    CREATE TABLE app_settings (
+      id text PRIMARY KEY NOT NULL,
+      caffeinate integer DEFAULT false NOT NULL,
+      show_keyboard_hints integer DEFAULT true NOT NULL,
+      show_unhandled_provider_events integer DEFAULT false NOT NULL,
+      codex_memory_enabled integer DEFAULT true NOT NULL,
+      claude_code_memory_enabled integer DEFAULT true NOT NULL,
+      codex_subagents_disabled integer DEFAULT false NOT NULL,
+      claude_code_subagents_disabled integer DEFAULT false NOT NULL,
+      claude_code_workflows_disabled integer DEFAULT false NOT NULL,
+      keybinding_overrides text DEFAULT '[]' NOT NULL,
+      updated_at integer NOT NULL
+    );
+  `);
+}
+
 function dropSteerActiveThreadOnEnterColumn(db: DbConnection): void {
   const columns = db.$client
     .prepare<[], TableInfoRow>("PRAGMA table_info(app_settings)")
@@ -2626,6 +2652,7 @@ describe("migrate", () => {
       dropSideChatPluginExperimentColumn(db);
       dropToolsHubExperimentColumn(db);
       restorePluginsExperimentColumn(db);
+      restorePre0081AppSettingsTable(db);
       dropSteerActiveThreadOnEnterColumn(db);
       dropOnboardingCompletedAtColumn(db);
       dropAppSettingsValuesTable(db);
@@ -2805,6 +2832,7 @@ describe("migrate", () => {
       dropSideChatPluginExperimentColumn(db);
       dropToolsHubExperimentColumn(db);
       restorePluginsExperimentColumn(db);
+      restorePre0081AppSettingsTable(db);
       dropSteerActiveThreadOnEnterColumn(db);
       dropOnboardingCompletedAtColumn(db);
       dropAppSettingsValuesTable(db);
@@ -4462,8 +4490,8 @@ describe("migrate", () => {
           catalog_marketplace_name text
         );
         INSERT INTO plugin_marketplaces VALUES
-          ('bb-official', 'W/\"abc\"', 'Wed, 01 Jan 2025 00:00:00 GMT'),
-          ('acme', 'W/\"xyz\"', 'Thu, 02 Jan 2025 00:00:00 GMT');
+          ('bb-official', 'W/"abc"', 'Wed, 01 Jan 2025 00:00:00 GMT'),
+          ('acme', 'W/"xyz"', 'Thu, 02 Jan 2025 00:00:00 GMT');
         INSERT INTO plugin_marketplace_icons VALUES
           ('bb-official', 'notes'),
           ('acme', 'tasks');
@@ -4663,13 +4691,20 @@ describe("migrate", () => {
     try {
       migrate(db);
       db.$client.exec(`
+        CREATE TABLE app_settings (
+          id text PRIMARY KEY NOT NULL,
+          caffeinate integer DEFAULT false NOT NULL,
+          updated_at integer NOT NULL
+        );
         INSERT INTO app_settings (id, caffeinate, updated_at)
-        VALUES ('current', 1, 123)
-        ON CONFLICT (id) DO UPDATE SET caffeinate = 1, updated_at = 123;
+        VALUES ('current', 1, 123);
         DELETE FROM plugin_kv
         WHERE plugin_id = 'keep-awake' AND key = 'configuration';
+        DELETE FROM __drizzle_migrations
+        WHERE created_at >= 1795638421768;
       `);
       migrate(db);
+      expect(readTableNames(db)).not.toContain("app_settings");
       expect(
         db.$client
           .prepare<

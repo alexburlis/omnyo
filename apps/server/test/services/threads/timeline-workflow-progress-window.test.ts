@@ -21,10 +21,8 @@ import type {
   TimelinePaginationCursor,
   TimelineRow,
 } from "@omnyo/server-contract";
-import {
-  buildThreadConversationOutline,
-  buildThreadTimelineWithProfile,
-} from "../../../src/services/threads/timeline.js";
+import { buildThreadTimelineWithProfile } from "../../../src/services/threads/timeline.js";
+import { buildThreadConversationOutline } from "../../helpers/conversation-outline-oracle.js";
 
 const LARGE_BUDGET = 1_000_000;
 

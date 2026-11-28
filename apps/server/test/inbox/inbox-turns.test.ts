@@ -1,6 +1,7 @@
 import {
   getThread,
-  readThreadAttention,
+  readThreadAttentionFacts,
+  summarizeThreadAttention,
   threadFailures,
   threadOwnerInputs,
   threadReceipts,
@@ -245,7 +246,9 @@ describe("inbox turns on the real server", () => {
       expect(entryOf(result, root.id)?.view).toBe("running");
       expect(entryOf(result, root.id)?.card?.kind).not.toBe("question");
       expect(
-        readThreadAttention(harness.db, [asking.id]).get(asking.id),
+        summarizeThreadAttention(
+          readThreadAttentionFacts(harness.db, [asking.id]),
+        ).get(asking.id),
       ).toMatchObject({ kind: "none", requiredCount: 0, optionalCount: 0 });
       expect(
         harness.db
@@ -322,7 +325,9 @@ describe("inbox turns on the real server", () => {
         expect(shown?.running?.label).toBeTruthy();
         expect(getThread(harness.db, root.id)?.status).toBe("active");
         expect(
-          readThreadAttention(harness.db, [asking.id]).get(asking.id),
+          summarizeThreadAttention(
+            readThreadAttentionFacts(harness.db, [asking.id]),
+          ).get(asking.id),
         ).toMatchObject({
           kind: "optional-input",
           requiredCount: 0,
@@ -393,7 +398,9 @@ describe("inbox turns on the real server", () => {
         if (action === "wait") {
           expect(getThread(harness.db, chat.id)?.status).toBe("idle");
           expect(
-            readThreadAttention(harness.db, [chat.id]).get(chat.id),
+            summarizeThreadAttention(
+              readThreadAttentionFacts(harness.db, [chat.id]),
+            ).get(chat.id),
           ).toMatchObject({ requiredCount: 0, optionalCount: 1 });
           expect(harness.db.select().from(threadWaits).all()).toHaveLength(1);
         } else

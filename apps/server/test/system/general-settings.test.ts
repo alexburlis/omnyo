@@ -282,7 +282,13 @@ it("preserves telemetry opt-out when older clients update other settings", async
       (await put({ ...defaultAppSettings, telemetryEnabled: false })).status,
     ).toBe(200);
     expect(getAppSettings(harness.db).telemetryEnabled).toBe(false);
-    const { telemetryEnabled, ...legacy } = defaultAppSettings;
+
+    const {
+      telemetryEnabled,
+      usageConsent: _usageConsent,
+      ...legacy
+    } = defaultAppSettings;
+
     expect(telemetryEnabled).toBe(true);
     expect((await put({ ...legacy, showKeyboardHints: false })).status).toBe(
       200,
@@ -343,24 +349,30 @@ it("stops and resumes coordinator crash reports when the setting changes", async
     "setProcessErrorReportingEnabled",
   );
 
-  await withTestHarness(async (harness) => {
-    const put = (crashReportsEnabled: boolean) =>
-      harness.app.request("/api/v1/settings/general", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...defaultAppSettings, crashReportsEnabled }),
-      });
+  await withTestHarness(
+    {
+      isDevelopment: false,
+      errorReportingDsn: "https://public@sentry.example.invalid/1",
+    },
+    async (harness) => {
+      const put = (crashReportsEnabled: boolean) =>
+        harness.app.request("/api/v1/settings/general", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...defaultAppSettings, crashReportsEnabled }),
+        });
 
-    try {
-      expect((await put(false)).status).toBe(200);
-      expect(replacePolicy).toHaveBeenLastCalledWith(false);
-      expect((await put(true)).status).toBe(200);
-      expect(replacePolicy).toHaveBeenLastCalledWith(true);
-    } finally {
-      setProcessErrorReportingEnabled(true);
-      replacePolicy.mockRestore();
-    }
-  });
+      try {
+        expect((await put(false)).status).toBe(200);
+        expect(replacePolicy).toHaveBeenLastCalledWith(false);
+        expect((await put(true)).status).toBe(200);
+        expect(replacePolicy).toHaveBeenLastCalledWith(true);
+      } finally {
+        setProcessErrorReportingEnabled(true);
+        replacePolicy.mockRestore();
+      }
+    },
+  );
 });
 
 describe("system config diagnostics", () => {

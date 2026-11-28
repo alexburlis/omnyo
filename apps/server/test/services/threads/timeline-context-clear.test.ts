@@ -17,8 +17,8 @@ import {
   upsertHost,
   type DbConnection,
 } from "@omnyo/db";
+import { buildThreadConversationOutline } from "../../helpers/conversation-outline-oracle.js";
 import {
-  buildThreadConversationOutline,
   buildThreadTimelineWithProfile,
   getThreadMessage,
   loadThreadConversationOutline,

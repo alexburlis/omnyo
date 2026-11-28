@@ -203,24 +203,6 @@ describe("plugin catalog service", () => {
     }
   }
 
-  it("refuses a legacy bundled marketplace before the constructor can seed any catalog", () => {
-    const legacyMarketplaceNameV1 = "bb-official";
-    db.$client
-      .prepare(
-        "INSERT INTO plugin_marketplaces(name,source_kind,manifest_url,manifest_json,created_at,updated_at) VALUES (?,'path','/legacy/source','{}',41,42)",
-      )
-      .run(legacyMarketplaceNameV1);
-
-    const before = db.$client
-      .prepare("SELECT * FROM plugin_marketplaces")
-      .all();
-
-    expect(() => service()).toThrow("stopped Omnyo state migration");
-    expect(
-      db.$client.prepare("SELECT * FROM plugin_marketplaces").all(),
-    ).toEqual(before);
-  });
-
   function registerInstalledOfficial(args: {
     pluginId: string;
     name: string;

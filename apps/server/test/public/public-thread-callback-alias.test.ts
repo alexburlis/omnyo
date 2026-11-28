@@ -1,9 +1,4 @@
-import {
-  threadCallbacks,
-  threadTurnMarks,
-  threadWaitConditions,
-  threadWaits,
-} from "@omnyo/db";
+import { threadTurnMarks, threadWaits } from "@omnyo/db";
 import {
   INBOX_CALLER_THREAD_HEADER,
   type Thread,
@@ -12,7 +7,6 @@ import {
 } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { runInboxSweep } from "../../src/services/inbox/sweep.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
@@ -96,27 +90,6 @@ function recordAttentionChanges(world: InboxWorld, thread: Thread) {
   return seen;
 }
 
-function insertLegacyCallback(
-  world: InboxWorld,
-  waiter: Thread,
-  source: Thread,
-  marker: string,
-): void {
-  world.harness.db
-    .insert(threadCallbacks)
-    .values({
-      threadId: waiter.id,
-      id: "legacy-1",
-      sourceThreadId: source.id,
-      sourceTitle: "Source",
-      reason: "the legacy result",
-      createdAt: Date.now(),
-      afterSeq: 0,
-      matchText: marker,
-    })
-    .run();
-}
-
 describe("omnyo callback wait as an alias of omnyo wait --chat", () => {
   it("registers a continuation, stores the source's marked reply, and resumes the waiter once", async () => {
     await withTestHarness(async (harness) => {
@@ -137,7 +110,6 @@ describe("omnyo callback wait as an alias of omnyo wait --chat", () => {
 
       expect(callbackMarker).toMatch(/^\[omnyo wait [0-9a-f-]{36}\]$/);
       expect(waitsOf(world, waiter)).toHaveLength(1);
-      expect(harness.db.select().from(threadCallbacks).all()).toEqual([]);
       await endTurn(world, waiterTurn, "completed");
 
       const delivered = await tell(
@@ -217,94 +189,6 @@ describe("omnyo callback wait as an alias of omnyo wait --chat", () => {
       const waiter = seedChat(world);
       const idleSource = seedChat(world);
       expect((await callbackWait(world, waiter, idleSource)).status).toBe(400);
-    });
-  });
-
-  it("converts a legacy callback row and still routes its old marker as a result", async () => {
-    await withTestHarness(async (harness) => {
-      const world = seedInboxWorld(harness, "host-callback-legacy");
-      const waiter = seedChat(world);
-      const source = seedChat(world);
-      const marker = "[callback-wait:0f0e5b9d-5a7e-4c22-9d1f-4d3a8e6b1c2a]";
-      insertLegacyCallback(world, waiter, source, marker);
-
-      await runInboxSweep(harness.deps, Date.now());
-      const [wait] = waitsOf(world, waiter);
-      expect(wait).toMatchObject({ kind: "chat", status: "live", marker });
-      expect(wait?.deadline).toBeGreaterThan(Date.now());
-      expect(harness.db.select().from(threadCallbacks).all()).toEqual([]);
-      expect(
-        harness.db
-          .select()
-          .from(threadWaitConditions)
-          .where(eq(threadWaitConditions.waitId, wait?.id ?? ""))
-          .all()[0]?.target,
-      ).toBe(source.id);
-
-      const delivered = await tell(world, source, waiter, `${marker} done`);
-      expect(await delivered.json()).toMatchObject({ delivery: "stored" });
-    });
-  });
-
-  it("drops a legacy row whose waiter already holds an open native wait on the same source", async () => {
-    await withTestHarness(async (harness) => {
-      const world = seedInboxWorld(harness, "host-callback-legacy-collision");
-      const waiter = seedChat(world);
-      const source = seedChat(world);
-      await ownerSend(world, source.id, "Write the report");
-      await startSubmittedTurn(world, source.id);
-      expect((await callbackWait(world, waiter, source)).status).toBe(200);
-      const [native] = waitsOf(world, waiter);
-      insertLegacyCallback(world, waiter, source, "[callback-wait:legacy-1]");
-
-      await runInboxSweep(harness.deps, Date.now());
-
-      expect(harness.db.select().from(threadCallbacks).all()).toEqual([]);
-      expect(waitsOf(world, waiter)).toEqual([native]);
-    });
-  });
-
-  it("converts a legacy row into the next generation after the waiter's earlier native wait closed", async () => {
-    await withTestHarness(async (harness) => {
-      const world = seedInboxWorld(harness, "host-callback-legacy-generation");
-      const waiter = seedChat(world);
-      const source = seedChat(world);
-      await ownerSend(world, source.id, "Write the report");
-      await startSubmittedTurn(world, source.id);
-      expect((await callbackWait(world, waiter, source)).status).toBe(200);
-      const [native] = waitsOf(world, waiter);
-
-      const cleared = await world.harness.app.request(
-        `/api/v1/threads/${waiter.id}/attention`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            [INBOX_CALLER_THREAD_HEADER]: waiter.id,
-          },
-          body: JSON.stringify({ action: "clear", id: native?.id }),
-        },
-      );
-
-      expect(await cleared.json()).toMatchObject({ cleared: true });
-      const marker = "[callback-wait:legacy-1]";
-      insertLegacyCallback(world, waiter, source, marker);
-
-      await runInboxSweep(harness.deps, Date.now());
-
-      expect(harness.db.select().from(threadCallbacks).all()).toEqual([]);
-      expect(
-        waitsOf(world, waiter)
-          .map(({ generation, marker: stored, status }) => ({
-            generation,
-            marker: stored,
-            status,
-          }))
-          .sort((left, right) => left.generation - right.generation),
-      ).toEqual([
-        { generation: 1, marker: native?.marker, status: "closed" },
-        { generation: 2, marker, status: "live" },
-      ]);
     });
   });
 });

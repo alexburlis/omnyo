@@ -30,7 +30,6 @@ import {
   insertEvents,
   noopNotifier,
   getNextThreadPruningPolicy,
-  getThreadEventRewriteGeneration,
   threadPruningCursors,
   threads,
 } from "@omnyo/db";
@@ -142,7 +141,11 @@ describe("thread pruning sweep", () => {
         .set({ status: "idle" })
         .where(eq(threads.id, thread.id))
         .run();
-      const generation = getThreadEventRewriteGeneration(thread.id);
+
+      const rewriteEpoch = getThreadHistoryState(
+        harness.db,
+        thread.id,
+      ).rewriteEpoch;
 
       const notify = vi
         .spyOn(harness.deps.hub, "notifyThread")
@@ -155,9 +158,9 @@ describe("thread pruning sweep", () => {
             message === "Thread pruning policy advanced" &&
             removedEvents(fields)
           ) {
-            expect(getThreadEventRewriteGeneration(thread.id)).toBeGreaterThan(
-              generation,
-            );
+            expect(
+              getThreadHistoryState(harness.db, thread.id).rewriteEpoch,
+            ).not.toBe(rewriteEpoch);
             expect(harness.db.select().from(events).all()).toHaveLength(
               1200 - THREAD_PRUNING_SWEEP_BATCH_SIZE,
             );

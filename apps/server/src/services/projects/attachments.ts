@@ -259,7 +259,7 @@ export async function resolvePromptAttachmentReferences(
         );
       }
 
-      const { hostId: hostId, ...attachment } = input;
+      const { hostId, ...attachment } = input;
 
       if (
         hostId !== undefined &&
@@ -285,8 +285,7 @@ export async function resolvePromptAttachmentReferences(
       );
     }
 
-    const { sourceProjectId: sourceProjectId = args.projectId, ...attachment } =
-      input;
+    const { sourceProjectId = args.projectId, ...attachment } = input;
 
     requirePublicProject(args.db, sourceProjectId);
     await ensureAttachmentReferenceExists(

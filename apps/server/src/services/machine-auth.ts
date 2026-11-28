@@ -440,9 +440,11 @@ export async function createMachineAuthService(
     async issueDaemonHostKey({
       hostId,
     }: IssueDaemonHostKeyArgs): Promise<string> {
-      const created = await createDaemonHostKey({ hostId });
+      return runSerialized(hostOperations, hostId, async () => {
+        const created = await createDaemonHostKey({ hostId });
 
-      return created.key;
+        return created.key;
+      });
     },
     async issueHostEnrollKey({
       enrollSource,
@@ -491,8 +493,10 @@ export async function createMachineAuthService(
     async revokeHostAuthKeys({
       hostId,
     }: RevokeHostAuthKeysArgs): Promise<void> {
-      await disableActiveKeysForHost(DAEMON_ENROLL_CONFIG_ID, hostId);
-      await disableActiveKeysForHost(DAEMON_HOST_CONFIG_ID, hostId);
+      await runSerialized(hostOperations, hostId, async () => {
+        await disableActiveKeysForHost(DAEMON_ENROLL_CONFIG_ID, hostId);
+        await disableActiveKeysForHost(DAEMON_HOST_CONFIG_ID, hostId);
+      });
     },
     async verifyDaemonHostKey(
       token: string,

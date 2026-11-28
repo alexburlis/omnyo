@@ -1,0 +1,272 @@
+import type { Environment } from "@omnyo/domain";
+import {
+  binaryResponse,
+  defineRoute,
+  jsonRequest,
+  jsonResponse,
+  noRequest,
+  optionalQueryRequest,
+  queryRequest,
+} from "@omnyo/hono-typed-routes";
+import {
+  previewListQuerySchema,
+  previewRegisterRequestSchema,
+  previewRestartRequestSchema,
+  type PreviewBinding,
+  type PreviewListResponse,
+  type PreviewStatus,
+} from "../api/previews.js";
+import {
+  cleanupEnvironmentQuerySchema,
+  closeTerminalRequestSchema,
+  createTerminalRequestSchema,
+  environmentActionRequestSchema,
+  environmentDiffBranchesQuerySchema,
+  environmentDiffFileQuerySchema,
+  environmentDiffPatchRequestSchema,
+  environmentDiffQuerySchema,
+  environmentPathsQuerySchema,
+  environmentStatusQuerySchema,
+  listEnvironmentsQuerySchema,
+  restartTerminalRequestSchema,
+  terminalInputRequestSchema,
+  terminalListQuerySchema,
+  terminalOutputQuerySchema,
+  terminalResizeRequestSchema,
+  updateEnvironmentRequestSchema,
+  updateTerminalRequestSchema,
+  type EnvironmentActionApiError,
+  type EnvironmentActionResponse,
+  type EnvironmentArchiveThreadsResponse,
+  type EnvironmentDiffBranchesResponse,
+  type EnvironmentDiffFileResponse,
+  type EnvironmentDiffFilesResponse,
+  type EnvironmentDiffPatchResponse,
+  type EnvironmentDiffResponse,
+  type EnvironmentPullRequestResponse,
+  type EnvironmentStatusResponse,
+  type TerminalForegroundResponse,
+  type TerminalListResponse,
+  type TerminalOutputResponse,
+  type TerminalSession,
+  type WorkspacePathListResponse,
+} from "../api-types.js";
+import type { ApiError } from "../errors.js";
+
+export const previewsRoutes = {
+  register: defineRoute({
+    path: "/previews",
+    method: "post",
+    request: jsonRequest(previewRegisterRequestSchema),
+    response: jsonResponse<PreviewBinding>({ status: 201 }),
+  }),
+  list: defineRoute({
+    path: "/previews",
+    method: "get",
+    request: queryRequest(previewListQuerySchema),
+    response: jsonResponse<PreviewListResponse>(),
+  }),
+  get: defineRoute({
+    path: "/previews/:previewId",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<PreviewBinding>(),
+  }),
+  status: defineRoute({
+    path: "/previews/:previewId/status",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<PreviewStatus>(),
+  }),
+  restart: defineRoute({
+    path: "/previews/:previewId/restart",
+    method: "post",
+    request: jsonRequest(previewRestartRequestSchema),
+    response: jsonResponse<PreviewStatus>(),
+  }),
+  remove: defineRoute({
+    path: "/previews/:previewId",
+    method: "delete",
+    request: noRequest(),
+    response: jsonResponse<{ ok: true }>(),
+  }),
+};
+
+export const terminalsRoutes = {
+  list: defineRoute({
+    path: "/terminals",
+    method: "get",
+    request: queryRequest(terminalListQuerySchema),
+    response: jsonResponse<TerminalListResponse>(),
+  }),
+  create: defineRoute({
+    path: "/terminals",
+    method: "post",
+    request: jsonRequest(createTerminalRequestSchema),
+    response: jsonResponse<TerminalSession>({ status: 201 }),
+  }),
+  get: defineRoute({
+    path: "/terminals/:terminalId",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<TerminalSession>(),
+  }),
+  update: defineRoute({
+    path: "/terminals/:terminalId",
+    method: "patch",
+    request: jsonRequest(updateTerminalRequestSchema),
+    response: jsonResponse<TerminalSession>(),
+  }),
+  restart: defineRoute({
+    path: "/terminals/:terminalId/restart",
+    method: "post",
+    request: jsonRequest(restartTerminalRequestSchema),
+    response: jsonResponse<TerminalSession>({ status: 201 }),
+  }),
+  close: defineRoute({
+    path: "/terminals/:terminalId/close",
+    method: "post",
+    request: jsonRequest(closeTerminalRequestSchema),
+    response: jsonResponse<TerminalSession>(),
+  }),
+  input: defineRoute({
+    path: "/terminals/:terminalId/input",
+    method: "post",
+    request: jsonRequest(terminalInputRequestSchema),
+    response: jsonResponse<TerminalSession>(),
+  }),
+  resize: defineRoute({
+    path: "/terminals/:terminalId/resize",
+    method: "post",
+    request: jsonRequest(terminalResizeRequestSchema),
+    response: jsonResponse<TerminalSession>(),
+  }),
+  foreground: defineRoute({
+    path: "/terminals/:terminalId/foreground",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<TerminalForegroundResponse>(),
+  }),
+  output: defineRoute({
+    path: "/terminals/:terminalId/output",
+    method: "get",
+    request: optionalQueryRequest(terminalOutputQuerySchema),
+    response: jsonResponse<TerminalOutputResponse>(),
+  }),
+};
+
+export const environmentsRoutes = {
+  cleanup: defineRoute({
+    path: "/environments/:id/cleanup",
+    method: "post",
+    request: optionalQueryRequest(cleanupEnvironmentQuerySchema),
+    response: jsonResponse<{ ok: true }>(),
+  }),
+  list: defineRoute({
+    path: "/environments",
+    method: "get",
+    request: optionalQueryRequest(listEnvironmentsQuerySchema),
+    response: jsonResponse<Environment[]>(),
+  }),
+  delete: defineRoute({
+    path: "/environments/:id",
+    method: "delete",
+    request: noRequest(),
+    response: [
+      jsonResponse<{ ok: true }>(),
+      jsonResponse<ApiError>({ status: 404 }),
+      jsonResponse<ApiError>({ status: 409 }),
+    ],
+  }),
+  get: defineRoute({
+    path: "/environments/:id",
+    method: "get",
+    request: noRequest(),
+    response: [
+      jsonResponse<Environment>(),
+      jsonResponse<ApiError>({ status: 404 }),
+    ],
+  }),
+  update: defineRoute({
+    path: "/environments/:id",
+    method: "patch",
+    request: jsonRequest(updateEnvironmentRequestSchema),
+    response: jsonResponse<Environment>(),
+  }),
+  status: defineRoute({
+    path: "/environments/:id/status",
+    method: "get",
+    request: queryRequest(environmentStatusQuerySchema),
+    response: jsonResponse<EnvironmentStatusResponse>(),
+  }),
+  pullRequest: defineRoute({
+    path: "/environments/:id/pull-request",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<EnvironmentPullRequestResponse>(),
+  }),
+  diff: defineRoute({
+    path: "/environments/:id/diff",
+    method: "get",
+    request: queryRequest(environmentDiffQuerySchema),
+    response: jsonResponse<EnvironmentDiffResponse>(),
+  }),
+  diffFiles: defineRoute({
+    path: "/environments/:id/diff/files",
+    method: "get",
+    request: queryRequest(environmentDiffQuerySchema),
+    response: jsonResponse<EnvironmentDiffFilesResponse>(),
+  }),
+  diffPatch: defineRoute({
+    path: "/environments/:id/diff/patch",
+    method: "post",
+    request: jsonRequest(environmentDiffPatchRequestSchema),
+    response: jsonResponse<EnvironmentDiffPatchResponse>(),
+  }),
+  diffFile: defineRoute({
+    path: "/environments/:id/diff/file",
+    method: "get",
+    request: queryRequest(environmentDiffFileQuerySchema),
+    response: jsonResponse<EnvironmentDiffFileResponse>(),
+  }),
+  diffBranches: defineRoute({
+    path: "/environments/:id/diff/branches",
+    method: "get",
+    request: queryRequest(environmentDiffBranchesQuerySchema),
+    response: jsonResponse<EnvironmentDiffBranchesResponse>(),
+  }),
+  paths: defineRoute({
+    path: "/environments/:id/paths",
+    method: "get",
+    request: queryRequest(environmentPathsQuerySchema),
+    response: jsonResponse<WorkspacePathListResponse>(),
+  }),
+  file: defineRoute({
+    path: "/environments/:id/files/:filePath{.+}",
+    method: "get",
+    request: noRequest(),
+    response: binaryResponse<Uint8Array>(),
+  }),
+  revisionFile: defineRoute({
+    path: "/environments/:id/revisions/:ref/files/:filePath{.+}",
+    method: "get",
+    request: noRequest(),
+    response: binaryResponse<Uint8Array>(),
+  }),
+  actions: defineRoute({
+    path: "/environments/:id/actions",
+    method: "post",
+    request: jsonRequest(environmentActionRequestSchema),
+    response: [
+      jsonResponse<EnvironmentActionResponse>(),
+      jsonResponse<EnvironmentActionApiError>({ status: 409 }),
+      jsonResponse<ApiError>({ status: 404 }),
+    ],
+  }),
+  archiveThreads: defineRoute({
+    path: "/environments/:id/archive-threads",
+    method: "post",
+    request: noRequest(),
+    response: jsonResponse<EnvironmentArchiveThreadsResponse>(),
+  }),
+};

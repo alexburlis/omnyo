@@ -69,7 +69,6 @@ import {
   runQueuedMessageDispatch,
   type QueueWaitPluginDirectory,
 } from "../threads/queued-message-dispatch.js";
-import { deliverLegacyDeferredThreadMessages } from "../threads/legacy-deferred-messages.js";
 import { releaseOrphanedQueuedMessageDispatchClaims } from "../threads/queued-messages.js";
 import { runEventLoopWork, runEventLoopWorkSync } from "./event-loop-work.js";
 import { purgeCompactedThreadHistories } from "../threads/history-compaction.js";
@@ -166,6 +165,7 @@ type PeriodicSweepJobCategory =
 export interface PeriodicSweepJob {
   cadenceMs: number;
   category: PeriodicSweepJobCategory;
+  isolation?: "local" | "remote";
   name: string;
   run(deps: PeriodicSweepDeps, now: number): Promise<void> | void;
 }
@@ -242,9 +242,33 @@ export async function runPeriodicSweepJobs(
   jobs: PeriodicSweepJobList,
   now: number,
 ): Promise<void> {
+  const localJobs: PeriodicSweepJob[] = [];
+  const remoteJobs: PeriodicSweepJob[] = [];
+
   for (const job of jobs) {
-    await runPeriodicSweepJob(deps, job, now);
+    if (job.isolation === "remote") {
+      remoteJobs.push(job);
+    } else {
+      localJobs.push(job);
+    }
   }
+
+  const runLocalLane = async (): Promise<void> => {
+    for (const job of localJobs) {
+      await runPeriodicSweepJob(deps, job, now);
+    }
+  };
+
+  if (remoteJobs.length === 0) {
+    await runLocalLane();
+
+    return;
+  }
+
+  await Promise.all([
+    runLocalLane(),
+    ...remoteJobs.map((job) => runPeriodicSweepJob(deps, job, now)),
+  ]);
 }
 
 async function runChunkedIncrementalVacuum(
@@ -635,12 +659,14 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
   {
     cadenceMs: 0,
     category: "durable-intent-retry",
+    isolation: "remote",
     name: "environment-provider-lifecycle",
     run: sweepProviderLifecycles,
   },
   {
     cadenceMs: 0,
     category: "durable-intent-retry",
+    isolation: "remote",
     name: "machine-provider-lifecycle",
     run: (deps) => sweepMachineLifecycles(deps, { background: true }),
   },
@@ -671,12 +697,14 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
   {
     cadenceMs: 0,
     category: "orphan-cleanup",
+    isolation: "remote",
     name: "environment-provisioning-orphan-cleanup",
     run: runEnvironmentProvisioningSweep,
   },
   {
     cadenceMs: 0,
     category: "orphan-cleanup",
+    isolation: "remote",
     name: "thread-provisioning-orphan-cleanup",
     run: runThreadProvisioningOrphanCleanupSweep,
   },
@@ -712,6 +740,7 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
   {
     cadenceMs: INBOX_EVENT_SOURCE_SWEEP_CADENCE_MS,
     category: "scheduler",
+    isolation: "remote",
     name: "inbox-event-sources",
     run: (deps, now) => runEventSourcePoll(deps, now),
   },
@@ -735,12 +764,14 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
   {
     cadenceMs: 0,
     category: "durable-intent-retry",
+    isolation: "remote",
     name: "project-deletion",
     run: runProjectDeletionSweep,
   },
   {
     cadenceMs: 0,
     category: "scheduler",
+    isolation: "remote",
     name: "plugin-schedule",
     run: (deps, now) => deps.pluginSchedules.sweepDueSchedules(now),
   },
@@ -771,12 +802,14 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
   {
     cadenceMs: THREAD_STORAGE_ORPHAN_SWEEP_CADENCE_MS,
     category: "orphan-cleanup",
+    isolation: "remote",
     name: "thread-storage-orphan-cleanup",
     run: runThreadStorageOrphanSweep,
   },
   {
     cadenceMs: AUTO_COMPACTION_SWEEP_CADENCE_MS,
     category: "scheduler",
+    isolation: "remote",
     name: "auto-compact-before-cache-expiry",
     run: (deps, now) => autoCompactionSweep.run(deps, now),
   },
@@ -797,7 +830,6 @@ export async function runStartupRecoverySweep(
     );
   }
 
-  await deliverLegacyDeferredThreadMessages(deps);
   await runEnvironmentProvisioningSweep(deps);
   await runThreadLifecycleSweep(deps);
 }

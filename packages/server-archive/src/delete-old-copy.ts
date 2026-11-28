@@ -3,8 +3,8 @@ import { resolve, sep } from "node:path";
 import { writeServerMovedFile, type ServerMovedFile } from "./markers.js";
 
 const OLD_COPY_PROTECTED_ENTRIES: ReadonlySet<string> = new Set([
+  "app-runtime.json",
   "auth.json",
-  "bb-app-runtime.json",
   "checkouts",
   "config.json",
   "daemon.lock",
