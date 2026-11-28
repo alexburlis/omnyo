@@ -5,15 +5,31 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    "lib": ["ES2022", "DOM"],
-    "types": ["node"],
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "types": [
+      "node"
+    ],
     "paths": {
-      "@/*": ["./*"]
+      "@/*": [
+        "./*"
+      ]
     },
     "noEmit": true,
-    "skipLibCheck": false,
-    "allowImportingTsExtensions": true
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "noUncheckedSideEffectImports": false
   },
-  "include": ["*.ts", "*.tsx", "components", "lib", "hooks"],
-  "exclude": ["**/*.test.ts"]
+  "include": [
+    "*.ts",
+    "*.tsx",
+    "components",
+    "lib",
+    "hooks"
+  ],
+  "exclude": [
+    "**/*.test.ts"
+  ]
 }

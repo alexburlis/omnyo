@@ -91,6 +91,42 @@ describe("native plugin boundary", () => {
     expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
   });
 
+  it("rejects untrusted plugin RPC callers on routes.save and projects.add", async () => {
+    const host = await setup();
+    const untrusted = { experimental_caller: { kind: "plugin" as const, pluginId: "other" } };
+
+    await expect(host.harness.behavior.callRpc("routes.save", route(), untrusted)).rejects.toThrow(
+      /Only the Omnyo client/u,
+    );
+    await expect(
+      host.harness.behavior.callRpc(
+        "projects.add",
+        { ...route(), id: "injected" },
+        untrusted,
+      ),
+    ).rejects.toThrow(/Only the Omnyo client/u);
+    await expect(
+      host.harness.behavior.callRpc(
+        "workflow.start",
+        {
+          instanceId: "ins_1",
+          entryId: "ent_1",
+          invocationId: "inv_1",
+          attemptId: "try_1",
+          generation: 1,
+          specHash: "a".repeat(64),
+          projectId: "proj_1",
+          environmentId: "env_1",
+          stateId: "publish",
+          operation: "publish",
+          runId: "run_1",
+          deadlineAt: Date.now() + 60_000,
+        },
+        untrusted,
+      ),
+    ).rejects.toThrow(/Only the Omnyo client or State Machines/u);
+  });
+
   it("does not grant worker tools based on forged display metadata", async () => {
     const host = await setup();
 

@@ -244,6 +244,15 @@ function sidebarSdk(readThread: () => ReturnType<typeof makeThreadResponse>) {
         }) as never,
     },
     plugins: { list: async () => ({ plugins: [] }) as never },
+    experimental_attention: {
+      history: async () =>
+        ({
+          callbackMarker: null,
+          cleared: false,
+          callbacks: [],
+          questions: [],
+        }) as never,
+    },
   };
 }
 
@@ -495,12 +504,11 @@ describe("sidebar completion agreement", () => {
     "pending sidebar input",
     "missing sidebar row",
     "unavailable sidebar",
-    "callback wait",
-    "owned worker",
+    "native callback wait",
+    "native open question",
     "open decision",
-    "green disabled",
-    "unavailable Needs You",
-    "failed callback read",
+    "unavailable decisions",
+    "legacy needs-you enabled with zero RPCs",
     "settled unread success",
   ])("matches the green rule for %s", async (scenario) => {
     const thread = makeThreadResponse({
@@ -512,24 +520,48 @@ describe("sidebar completion agreement", () => {
     const base = sidebarSdk(() => thread);
     const originalBootstrap = base.projects.sidebarBootstrap;
     const pluginStates =
-      scenario.includes("callback") ||
-      scenario === "owned worker" ||
-      scenario === "open decision" ||
-      scenario === "green disabled" ||
-      scenario === "unavailable Needs You"
+      scenario === "open decision" || scenario === "unavailable decisions"
         ? [
             {
-              id: "needs-you",
+              id: "decisions",
               enabled: true,
-              status: scenario === "unavailable Needs You" ? "failed" : "running",
+              status: scenario === "unavailable decisions" ? "failed" : "running",
             },
-            { id: "decisions", enabled: true, status: "running" },
           ]
-        : [];
+        : scenario === "legacy needs-you enabled with zero RPCs"
+          ? [{ id: "needs-you", enabled: true, status: "running" }]
+          : [];
     const { api, harness } = createFakePluginHost({
       pluginId: "chime",
       sdk: {
         subscribe: () => () => {},
+        experimental_attention: {
+          history: async () =>
+            ({
+              callbackMarker: null,
+              cleared: false,
+              callbacks:
+                scenario === "native callback wait"
+                  ? [
+                      {
+                        id: "cb-1",
+                        threadId: thread.id,
+                        afterSeq: 1,
+                        createdAt: Date.now(),
+                        matchText: "",
+                        reason: "waiting",
+                        sourceState: "working",
+                        sourceThreadId: "worker-1",
+                        sourceTitle: "Worker",
+                      },
+                    ]
+                  : [],
+              questions:
+                scenario === "native open question"
+                  ? [{ id: "q-1", state: "open", createdAt: Date.now() }]
+                  : [],
+            }) as never,
+        },
         projects: {
           sidebarBootstrap: async () => {
             if (scenario === "unavailable sidebar") throw new Error("sidebar unavailable");
@@ -561,20 +593,10 @@ describe("sidebar completion agreement", () => {
         },
         plugins: {
           list: async () => ({ plugins: pluginStates }) as never,
-          getSettings: async () =>
-            ({
-              ok: true,
-              schema: {},
-              values: { unreadSuccess: scenario !== "green disabled" },
-            }) as never,
           callRpc: async (args) => {
-            if (scenario === "failed callback read") throw new Error("callbacks unavailable");
-            if (args.method === "callbacks.list")
-              return {
-                waits: scenario === "callback wait" ? [{ threadId: thread.id }] : [],
-              } as never;
-            if (args.method === "worker-activity.list")
-              return { ownerThreadIds: scenario === "owned worker" ? [thread.id] : [] } as never;
+            if (args.pluginId === "needs-you") {
+              throw new Error("needs-you registers no RPCs");
+            }
             if (args.method === "open_index")
               return {
                 threads: scenario === "open decision" ? [{ threadId: thread.id, count: 1 }] : [],
@@ -608,7 +630,18 @@ describe("sidebar completion agreement", () => {
     try {
       await harness.behavior.emitThreadEvent("thread.idle", { thread, lastAssistantText: "done" });
       const payload = await (await harness.behavior.fetchHttp("GET", "/events?after=0")).json();
-      expect(payload.events).toHaveLength(scenario === "settled unread success" ? 1 : 0);
+      const expectsPlay =
+        scenario === "settled unread success" ||
+        scenario === "legacy needs-you enabled with zero RPCs";
+      expect(payload.events).toHaveLength(expectsPlay ? 1 : 0);
+      if (scenario === "legacy needs-you enabled with zero RPCs") {
+        const completion = await harness.behavior.fetchHttp(
+          "GET",
+          "/completion?threadId=thread-1&turnSeq=99",
+        );
+        expect(completion.status).toBe(200);
+        expect(await completion.json()).toEqual({ play: true });
+      }
     } finally {
       await harness.lifecycle.dispose();
     }

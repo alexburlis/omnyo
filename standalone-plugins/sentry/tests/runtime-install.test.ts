@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 const execute = promisify(execFile);
 
-const installer = resolve("scripts/install-runtime.mjs");
+const installer = resolve("../install-runtime.mjs");
 
 async function attempt(options: {
   recovery: boolean;
@@ -142,6 +142,8 @@ else throw Error("Unexpected fake omnyo operation");process.stdout.write(JSON.st
 
     const args = [
       join(scratch, "scripts/install-runtime.mjs"),
+      "--root",
+      scratch,
       "--machine",
       "host_mac",
       "--preserve-state",

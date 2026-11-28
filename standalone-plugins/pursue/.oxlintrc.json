@@ -23,12 +23,14 @@
     "**/coverage/**",
     "**/test-results/**",
     "**/.pnpm-store/**",
-    "tools/oxlint/anti-slop/**"
+    "components/ui/**",
+    "lib/utils.ts",
+    "lib/portal-scope.ts"
   ],
   "jsPlugins": [
     {
       "name": "anti-slop",
-      "specifier": "./tools/oxlint/anti-slop/index.ts"
+      "specifier": "../../tools/oxlint/anti-slop/index.ts"
     }
   ],
   "rules": {

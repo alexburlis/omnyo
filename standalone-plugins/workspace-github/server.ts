@@ -26,7 +26,18 @@ const MERGE_RECHECK_LIMIT = 40;
 
 const MERGE_RECHECK_DELAY_MS = 4_000;
 
-const repoNameSchema = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
+const REPO_NAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]+$/;
+
+export function isRepoName(value: string): boolean {
+  if (!REPO_NAME_PATTERN.test(value)) return false;
+  const [, name] = value.split("/");
+
+  return name !== undefined && name !== "." && name !== ".." && !name.startsWith("-");
+}
+
+export const repoNameSchema = z
+  .string()
+  .refine(isRepoName, 'Invalid repository name; expected "owner/repo".');
 
 const itemNumberSchema = z.number().int().positive();
 
@@ -525,10 +536,6 @@ function isGhUnavailableError(error: unknown): error is Error {
 }
 
 const GH_HOST = "github.com";
-
-function isRepoName(value: string): boolean {
-  return /^[\w.-]+\/[\w.-]+$/.test(value);
-}
 
 export function parseExtraRepos(raw: string) {
   const repos: string[] = [];

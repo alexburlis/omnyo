@@ -19,8 +19,8 @@
     "lint": "oxlint --deny-warnings --format=agent",
     "format:check": "oxfmt --check .",
     "test": "vitest run",
-    "package:runtime": "node scripts/package-runtime.mjs",
-    "install:runtime": "node scripts/install-runtime.mjs",
+    "package:runtime": "node ../package-runtime.mjs --plugin workspace-github --create-evidence-directory",
+    "install:runtime": "node ../install-runtime.mjs --plugin workspace-github",
     "verify": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
@@ -30,8 +30,8 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@omnyo/plugin-sdk": "file:./vendor/omnyo-plugin-sdk-0.6.52-a6663b865ecc.tgz",
-    "@oxlint/plugins": "1.87.0",
+    "@omnyo/plugin-sdk": "workspace:*",
+    "@oxlint/plugins": "1.79.0",
     "@pierre/diffs": "^1.2.9",
     "@radix-ui/react-alert-dialog": "^1.1.19",
     "@radix-ui/react-context-menu": "^2.3.3",
@@ -44,26 +44,27 @@
     "@radix-ui/react-select": "^2.3.3",
     "@radix-ui/react-tooltip": "^1.2.12",
     "@testing-library/dom": "^10.4.1",
-    "@testing-library/react": "^16.3.2",
+    "@testing-library/react": "16.3.2",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "better-sqlite3": "^12.0.0",
+    "better-sqlite3": "12.10.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cron-parser": "^5.5.0",
-    "hono": "^4.11.9",
+    "hono": "4.13.18",
     "jsdom": "^29.0.1",
-    "oxfmt": "0.72.0",
-    "oxlint": "1.87.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
+    "oxfmt": "^0.64.0",
+    "oxlint": "^1.79.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
     "sonner": "^1.7.4",
     "tailwind-merge": "^3.4.0",
-    "typescript": "^5.7.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vaul": "^1.1.2",
-    "vitest": "^4.1.1"
+    "vitest": "4.1.11",
+    "typescript-7": "npm:typescript@^7.0.2"
   },
   "engines": {
     "omnyo": ">=0.46",
@@ -80,6 +81,13 @@
     "host": "./host.ts",
     "skills": [
       "skills"
+    ]
+  },
+  "runtimePackage": {
+    "requireCleanAfterBuild": true,
+    "allowedInstalledStatuses": [
+      "running",
+      "needs-configuration"
     ]
   }
 }

@@ -1,4 +1,4 @@
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import type { ExperimentalPluginRpcHandlerContext, PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { completionSchema, rpcContract, packageInputSchema, batchFinishSchema } from "./contract";
 import { coordinatorInterrupted, ProjectBatches } from "./src/batches";
@@ -102,23 +102,76 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
         });
       runner.changed();
     });
+
+    function requireClientCaller(context: ExperimentalPluginRpcHandlerContext): void {
+      if (context.experimental_caller.kind !== "client") {
+        throw new Error("Only the Omnyo client may modify Sentry configuration or runs");
+      }
+    }
+
+    function requireWorkflowCaller(context: ExperimentalPluginRpcHandlerContext): void {
+      const caller = context.experimental_caller;
+
+      if (caller.kind === "client") return;
+
+      if (caller.kind === "plugin" && caller.pluginId === "state-machines") return;
+
+      throw new Error("Only the Omnyo client or State Machines may invoke Sentry workflow steps");
+    }
+
     api.rpc.register(
       rpcContract,
       {
-        "workflow.configure": (input) => workflow.configure(input),
-        "workflow.recoverSetup": ({ runId }) => workflow.recoverSetup(runId),
+        "workflow.configure": (input, context) => {
+          requireClientCaller(context);
+
+          return workflow.configure(input);
+        },
+        "workflow.recoverSetup": ({ runId }, context) => {
+          requireClientCaller(context);
+
+          return workflow.recoverSetup(runId);
+        },
         "workflow.status": () => workflow.status(),
-        "workflow.authorize": (input) => workflow.authorize(input),
-        "workflow.start": (input) => workflow.start(input),
-        "workflow.inspect": (input) => workflow.inspect(input),
-        "workflow.cancel": (input) => workflow.cancel(input),
-        "workflow.log": (input) => workflow.log(input),
+        "workflow.authorize": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return workflow.authorize(input);
+        },
+        "workflow.start": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return workflow.start(input);
+        },
+        "workflow.inspect": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return workflow.inspect(input);
+        },
+        "workflow.cancel": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return workflow.cancel(input);
+        },
+        "workflow.log": (input, context) => {
+          requireWorkflowCaller(context);
+
+          return workflow.log(input);
+        },
         status: () => runner.status(),
         "inbox.list": (input) => runner.store.listInbox(input),
         badge: () => runner.store.badge(),
         "callback.status": () => batches.callbackStatus(),
-        "queue.reconcile": reconcileQueue,
-        "projects.policy": (input) => runner.savePolicy(input),
+        "queue.reconcile": (_input, context) => {
+          requireClientCaller(context);
+
+          return reconcileQueue();
+        },
+        "projects.policy": (input, context) => {
+          requireClientCaller(context);
+
+          return runner.savePolicy(input);
+        },
         targets: async () => {
           const [projects, hosts] = await Promise.all([
             api.sdk.projects.list(),
@@ -162,27 +215,71 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
 
           return repositories;
         },
-        "projects.add": async (input) => {
+        "projects.add": async (input, context) => {
+          requireClientCaller(context);
           const saved = runner.saveRoute({ ...input, enabled: false, delivery: "local" });
           const watching = await runner.enable(saved.id, true);
           runner.startSync();
 
           return watching;
         },
-        "projects.solveAll": ({ projectId, model }) => batches.start(projectId, model),
-        "models.save": ({ role, selection }) => runner.saveModelDefault(role, selection),
-        "batches.stop": ({ id }) => batches.stop(id),
-        "batches.resume": ({ id }) => batches.resume(id),
+        "projects.solveAll": ({ projectId, model }, context) => {
+          requireClientCaller(context);
+
+          return batches.start(projectId, model);
+        },
+        "models.save": ({ role, selection }, context) => {
+          requireClientCaller(context);
+
+          return runner.saveModelDefault(role, selection);
+        },
+        "batches.stop": ({ id }, context) => {
+          requireClientCaller(context);
+
+          return batches.stop(id);
+        },
+        "batches.resume": ({ id }, context) => {
+          requireClientCaller(context);
+
+          return batches.resume(id);
+        },
         doctor: ({ routeId }) => runner.doctor(routeId),
-        "routes.save": (input) => runner.saveRoute(input),
-        "routes.enable": ({ id, enabled }) => runner.enable(id, enabled),
-        "sync.start": () => runner.startSync(),
-        sync: ({ dryRun }) => runner.sync(dryRun),
-        investigate: ({ routeId, issueUrl, mode, model }) =>
-          runner.investigate(routeId, issueUrl, mode, model),
+        "routes.save": (input, context) => {
+          requireClientCaller(context);
+
+          return runner.saveRoute(input);
+        },
+        "routes.enable": ({ id, enabled }, context) => {
+          requireClientCaller(context);
+
+          return runner.enable(id, enabled);
+        },
+        "sync.start": (_input, context) => {
+          requireClientCaller(context);
+
+          return runner.startSync();
+        },
+        sync: ({ dryRun }, context) => {
+          requireClientCaller(context);
+
+          return runner.sync(dryRun);
+        },
+        investigate: ({ routeId, issueUrl, mode, model }, context) => {
+          requireClientCaller(context);
+
+          return runner.investigate(routeId, issueUrl, mode, model);
+        },
         "runs.show": ({ id }) => runner.store.getRun(id),
-        "runs.stop": ({ id }) => runner.stop(id),
-        "runs.retry": ({ id }) => runner.retry(id),
+        "runs.stop": ({ id }, context) => {
+          requireClientCaller(context);
+
+          return runner.stop(id);
+        },
+        "runs.retry": ({ id }, context) => {
+          requireClientCaller(context);
+
+          return runner.retry(id);
+        },
       },
       {
         experimental_discoverable: true,

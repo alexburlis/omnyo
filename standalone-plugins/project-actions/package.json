@@ -21,33 +21,29 @@
   },
   "dependencies": {
     "sonner": "^1.7.4",
-    "zod": "^4.3.6"
+    "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@omnyo/plugin-sdk": "file:./vendor/omnyo-plugin-sdk-0.6.46-3b89f84383f5.tgz",
-    "@oxlint/plugins": "1.85.0",
+    "@omnyo/plugin-sdk": "workspace:*",
+    "@oxlint/plugins": "1.79.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-test-renderer": "^19.3.0",
-    "better-sqlite3": "^12.0.0",
+    "better-sqlite3": "12.10.0",
     "cron-parser": "5.5.0",
-    "hono": "4.13.11",
-    "oxfmt": "0.72.0",
-    "oxlint": "1.85.0",
-    "react": "^19.0.0",
-    "react-test-renderer": "19.3.1",
-    "tsx": "^4.20.0",
-    "typescript": "^5.7.0"
+    "hono": "4.13.18",
+    "oxfmt": "^0.64.0",
+    "oxlint": "^1.79.0",
+    "react": "19.2.4",
+    "react-test-renderer": "19.2.4",
+    "tsx": "^4.23.1",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-7": "npm:typescript@^7.0.2"
   },
   "engines": {
     "omnyo": ">=0.46.247",
     "omnyoPluginSdk": ">=0.6.46"
-  },
-  "pnpm": {
-    "overrides": {
-      "node-abi>semver": "7.8.5"
-    }
   },
   "omnyo": {
     "name": "Project Actions",

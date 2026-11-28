@@ -246,6 +246,7 @@ it("holds a framed card until its frame settles and measures only the settled ca
     class implements IntersectionObserver {
       readonly root = null;
       readonly rootMargin = "";
+      readonly scrollMargin = "";
       readonly thresholds = [];
 
       constructor(private readonly callback: IntersectionObserverCallback) {}
