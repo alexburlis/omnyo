@@ -118,4 +118,17 @@ describe("project.clone", () => {
     );
     await expect(fs.stat(dataDir)).rejects.toMatchObject({ code: "ENOENT" });
   });
+
+  it("rejects remote URLs starting with a dash to prevent git option injection", async () => {
+    const root = await tempDir();
+
+    const error = await cloneProject({
+      dataDir: path.join(root, "data"),
+      projectSlug: "project",
+      remoteUrl: "--upload-pack=touch /tmp/pwned",
+    }).catch((caught) => caught);
+
+    expect(isExpectedCommandDispatchError(error)).toBe(true);
+    expect(error).toMatchObject({ code: "invalid_remote_url" });
+  });
 });

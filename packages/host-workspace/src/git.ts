@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { GitCheckoutRef, WorkspaceGitOperation } from "@omnyo/domain";
+import type { WorkspaceGitOperation } from "@omnyo/domain";
 import {
   execPortableFile,
   runVcsProcess,
@@ -13,7 +13,6 @@ import {
 } from "@omnyo/process-utils";
 import {
   createGitQueries,
-  parseOriginHeadBranchName,
   resolvePreferredLocalDefaultBranch,
   type GitCommandResult,
   type GitProcessOptions,
@@ -565,6 +564,8 @@ export const {
   getCurrentBranch,
   hasRef,
   readDefaultBranchRefs,
+  readRepoDefaultBranch,
+  getCheckoutRef,
 } = gitQueries;
 
 const { readLocalBranches, readOriginHeadBranchName, isAncestorRef } =
@@ -600,73 +601,34 @@ export async function detectLinkedWorktree(
   cwd: string,
   options: GitTimeoutOptions = {},
 ): Promise<boolean> {
-  const gitDirResult = await runGit(["rev-parse", "--git-dir"], {
-    cwd,
-    ...options,
-    allowFailure: true,
-  });
-
-  if (gitDirResult.exitCode !== 0) {
-    return false;
-  }
-
-  return gitDirResult.stdout.trim().includes("/worktrees/");
-}
-
-async function readHeadSha(
-  cwd: string,
-  options: GitTimeoutOptions = {},
-): Promise<string | null> {
-  const result = await runGit(["rev-parse", "--verify", "HEAD"], {
-    cwd,
-    ...options,
-    allowFailure: true,
-  });
-
-  if (result.exitCode !== 0) {
-    return null;
-  }
-
-  const sha = trimOutput(result.stdout);
-
-  return sha || null;
-}
-
-export async function getCheckoutRef(
-  cwd: string,
-  options: GitTimeoutOptions = {},
-): Promise<GitCheckoutRef> {
-  if (!(await detectGitSource(cwd, options))) {
-    return { kind: "unknown", reason: "Path is not a git repository" };
-  }
-
-  const [symbolicRef, headSha] = await Promise.all([
-    runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], {
+  const result = await runGit(
+    ["rev-parse", "--absolute-git-dir", "--git-common-dir"],
+    {
       cwd,
       ...options,
       allowFailure: true,
-    }),
-    readHeadSha(cwd, options),
-  ]);
+    },
+  );
 
-  const branchName = trimOutput(symbolicRef.stdout);
-
-  if (symbolicRef.exitCode === 0 && branchName) {
-    if (headSha === null) {
-      return { kind: "unborn", branchName };
-    }
-
-    return { kind: "branch", branchName, headSha };
+  if (result.exitCode !== 0) {
+    return false;
   }
 
-  if (headSha !== null) {
-    return { kind: "detached", headSha };
+  const [gitDirLine, commonDirLine] = result.stdout
+    .split(/\r?\n/u)
+    .map((line) => line.trim());
+
+  if (!gitDirLine || !commonDirLine) {
+    return false;
   }
 
-  return {
-    kind: "unknown",
-    reason: "HEAD is not symbolic and no commit is checked out",
-  };
+  const resolvedGitDir = path.resolve(cwd, gitDirLine);
+  const resolvedCommonDir = path.resolve(cwd, commonDirLine);
+
+  return (
+    resolvedGitDir !== resolvedCommonDir &&
+    path.basename(path.dirname(resolvedGitDir)) === "worktrees"
+  );
 }
 
 function appendUtf8Bytes(bytes: number[], value: string): void {
@@ -1129,43 +1091,6 @@ export async function readDefaultBranch(
   return readRepoDefaultBranch(cwd, options);
 }
 
-export async function readRepoDefaultBranch(
-  cwd: string,
-  options: GitTimeoutOptions = {},
-): Promise<string | undefined> {
-  const refs = await runGit(
-    [
-      "for-each-ref",
-      "--format=%(refname)%00%(refname:short)%00%(symref)",
-      "refs/remotes/origin/HEAD",
-      "refs/heads",
-    ],
-    { cwd, ...options },
-  );
-
-  const records = refs.stdout
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => line.split("\0"));
-
-  const originHeadBranch = parseOriginHeadBranchName(
-    records.find(([refname]) => refname === "refs/remotes/origin/HEAD")?.[2] ??
-      "",
-  );
-
-  if (originHeadBranch !== undefined) {
-    return originHeadBranch;
-  }
-
-  return resolvePreferredLocalDefaultBranch(
-    records
-      .filter(([refname]) => refname?.startsWith("refs/heads/"))
-      .map(([, shortName]) => shortName ?? "")
-      .filter(Boolean),
-    undefined,
-  );
-}
-
 async function fetchRemoteBranchesNonInteractively(
   cwd: string,
   options: GitTimeoutOptions,
@@ -1246,11 +1171,23 @@ export function originMergeBaseBranch(ref: string): string | undefined {
     : `refs/remotes/origin/${ref}`;
 }
 
+export function assertSafeGitRef(value: string, label: string): void {
+  if (
+    value.trim().length === 0 ||
+    value.startsWith("-") ||
+    /[\0\r\n]/u.test(value)
+  ) {
+    throw new WorkspaceError("invalid_git_ref", `Invalid ${label}: "${value}"`);
+  }
+}
+
 async function resolveCommitRevision(
   cwd: string,
   ref: string,
   options: GitTimeoutOptions = {},
 ): Promise<string | undefined> {
+  assertSafeGitRef(ref, "git ref");
+
   const result = await runGit(
     ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
     { cwd, ...options, allowFailure: true },
@@ -1328,8 +1265,13 @@ export async function revParse(
   ref: string,
   options: GitProcessOptions = {},
 ): Promise<string> {
+  assertSafeGitRef(ref, "git ref");
   await ensureGitRepo(cwd, options);
-  const result = await runGit(["rev-parse", ref], { cwd, ...options });
+
+  const result = await runGit(["rev-parse", ref], {
+    cwd,
+    ...options,
+  });
 
   return trimOutput(result.stdout);
 }
@@ -1345,6 +1287,7 @@ async function gitBlobSize(
   relativePath: string,
   options: GitProcessOptions,
 ): Promise<number | undefined> {
+  assertSafeGitRef(ref, "git ref");
   await ensureGitRepo(cwd, options);
   const target = `${ref}:${relativePath}`;
   const typeArgs = ["cat-file", "-t", target];
@@ -1413,6 +1356,7 @@ export async function readGitBlob(
   maxBytes: number,
   options: GitProcessOptions = {},
 ): Promise<ReadGitBlobResult> {
+  assertSafeGitRef(ref, "git ref");
   const target = `${ref}:${relativePath}`;
   const size = await gitBlobSize(cwd, ref, relativePath, options);
 

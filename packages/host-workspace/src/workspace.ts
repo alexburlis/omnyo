@@ -18,6 +18,7 @@ import {
   type GitHostPullRequestLookup,
 } from "./git-host.js";
 import {
+  assertSafeGitRef,
   createTempDir,
   ensureGitRepo,
   getCurrentBranch,
@@ -170,14 +171,6 @@ type ReadDiffArtifactsArgs = {
   maxUntrackedFiles?: number;
 } & DiffOutputLimits &
   DiffPathSubset;
-
-type DiffStatArtifacts = {
-  nameStatus: string;
-  numstat: string;
-  shortstat: string;
-  mergeBaseRef: string | null;
-  untrackedPaths: string[];
-};
 
 type BoundedDiffStatArtifacts = {
   trackedEntries: NameStatusSourceEntry[];
@@ -1294,6 +1287,9 @@ export class Workspace {
     maxFiles: number | undefined,
     timeoutMs?: number,
   ): Promise<MergeBaseStatusComputation> {
+    assertSafeGitRef(baseRevision, "base revision");
+    assertSafeGitRef(headRevision, "head revision");
+
     const [mergeBaseRef, history, nameStatus, numstat] = await Promise.all([
       this.runGit(["merge-base", baseRevision, headRevision], {
         cwd: this.path,
@@ -1914,18 +1910,29 @@ export class Workspace {
     );
   }
 
-  private async readDiffStatArtifacts(
+  private async readTrackedNameStatus(
     target: WorkspaceDiffTarget,
-  ): Promise<DiffStatArtifacts> {
-    const untrackedPaths = this.targetIncludesUntracked(target)
-      ? await this.listUntrackedPaths()
-      : [];
-
+  ): Promise<string> {
     switch (target.type) {
       case "uncommitted": {
-        const stats = await this.runUncommittedDiffStatCommands();
+        const runUncommittedDiff = createUncommittedDiffRunner(
+          this.path,
+          this.gitProcessOptions,
+        );
 
-        return { ...stats, mergeBaseRef: null, untrackedPaths };
+        const result = await runUncommittedDiff(
+          (baseRef) => [
+            "diff",
+            "--no-ext-diff",
+            "--name-status",
+            "-M",
+            "-z",
+            baseRef,
+          ],
+          { cwd: this.path },
+        );
+
+        return result.stdout;
       }
 
       case "branch_committed": {
@@ -1936,18 +1943,22 @@ export class Workspace {
         );
 
         if (!mergeBaseRef) {
-          return {
-            nameStatus: "",
-            numstat: "",
-            shortstat: "",
-            mergeBaseRef: null,
-            untrackedPaths: [],
-          };
+          return "";
         }
 
-        const stats = await this.runDiffStatCommands([`${mergeBaseRef}..HEAD`]);
+        const result = await this.runGit(
+          [
+            "diff",
+            "--no-ext-diff",
+            "--name-status",
+            "-M",
+            "-z",
+            `${mergeBaseRef}..HEAD`,
+          ],
+          { cwd: this.path },
+        );
 
-        return { ...stats, mergeBaseRef, untrackedPaths: [] };
+        return result.stdout;
       }
 
       case "all": {
@@ -1958,61 +1969,35 @@ export class Workspace {
         );
 
         if (!mergeBaseRef) {
-          return {
-            nameStatus: "",
-            numstat: "",
-            shortstat: "",
-            mergeBaseRef: null,
-            untrackedPaths: [],
-          };
+          return "";
         }
 
-        const stats = await this.runDiffStatCommands([mergeBaseRef]);
+        const result = await this.runGit(
+          ["diff", "--no-ext-diff", "--name-status", "-M", "-z", mergeBaseRef],
+          { cwd: this.path },
+        );
 
-        return { ...stats, mergeBaseRef, untrackedPaths };
+        return result.stdout;
       }
 
       case "commit": {
-        const [nameStatus, numstat, shortstat] = await Promise.all([
-          this.runGit(
-            [
-              "show",
-              "--format=",
-              "--no-ext-diff",
-              "--name-status",
-              "-M",
-              "-z",
-              target.sha,
-            ],
-            { cwd: this.path },
-          ),
-          this.runGit(
-            [
-              "show",
-              "--format=",
-              "--no-ext-diff",
-              "--numstat",
-              "-M",
-              "-z",
-              target.sha,
-            ],
-            { cwd: this.path },
-          ),
-          this.runGit(
-            ["show", "--format=", "--no-ext-diff", "--shortstat", target.sha],
-            {
-              cwd: this.path,
-            },
-          ),
-        ]);
+        assertSafeGitRef(target.sha, "commit SHA");
 
-        return {
-          nameStatus: nameStatus.stdout,
-          numstat: numstat.stdout,
-          shortstat: shortstat.stdout,
-          mergeBaseRef: null,
-          untrackedPaths: [],
-        };
+        const result = await this.runGit(
+          [
+            "show",
+            "--format=",
+            "--no-ext-diff",
+            "--name-status",
+            "-M",
+            "-z",
+            target.sha,
+            "--",
+          ],
+          { cwd: this.path },
+        );
+
+        return result.stdout;
       }
 
       default: {
@@ -2021,78 +2006,6 @@ export class Workspace {
         return _exhaustive;
       }
     }
-  }
-
-  private async runDiffStatCommands(
-    rangeArgs: string[],
-  ): Promise<{ nameStatus: string; numstat: string; shortstat: string }> {
-    const [nameStatus, numstat, shortstat] = await Promise.all([
-      this.runGit(
-        ["diff", "--no-ext-diff", "--name-status", "-M", "-z", ...rangeArgs],
-        { cwd: this.path },
-      ),
-      this.runGit(
-        ["diff", "--no-ext-diff", "--numstat", "-M", "-z", ...rangeArgs],
-        {
-          cwd: this.path,
-        },
-      ),
-      this.runGit(["diff", "--no-ext-diff", "--shortstat", ...rangeArgs], {
-        cwd: this.path,
-      }),
-    ]);
-
-    return {
-      nameStatus: nameStatus.stdout,
-      numstat: numstat.stdout,
-      shortstat: shortstat.stdout,
-    };
-  }
-
-  private async runUncommittedDiffStatCommands(): Promise<{
-    nameStatus: string;
-    numstat: string;
-    shortstat: string;
-  }> {
-    const runUncommittedDiff = createUncommittedDiffRunner(
-      this.path,
-      this.gitProcessOptions,
-    );
-
-    const [nameStatus, numstat, shortstat] = await Promise.all([
-      runUncommittedDiff(
-        (baseRef) => [
-          "diff",
-          "--no-ext-diff",
-          "--name-status",
-          "-M",
-          "-z",
-          baseRef,
-        ],
-        { cwd: this.path },
-      ),
-      runUncommittedDiff(
-        (baseRef) => [
-          "diff",
-          "--no-ext-diff",
-          "--numstat",
-          "-M",
-          "-z",
-          baseRef,
-        ],
-        { cwd: this.path },
-      ),
-      runUncommittedDiff(
-        (baseRef) => ["diff", "--no-ext-diff", "--shortstat", baseRef],
-        { cwd: this.path },
-      ),
-    ]);
-
-    return {
-      nameStatus: nameStatus.stdout,
-      numstat: numstat.stdout,
-      shortstat: shortstat.stdout,
-    };
   }
 
   private async readUntrackedDiffFileStats(
@@ -2224,10 +2137,10 @@ export class Workspace {
   private async readTrackedPatchByPathPerFile(
     args: ReadTrackedPatchByPathArgs,
   ): Promise<Map<string, string>> {
-    const stats = await this.readDiffStatArtifacts(args.target);
+    const nameStatus = await this.readTrackedNameStatus(args.target);
 
     const previousPathByPath = new Map(
-      parseNameStatusSourceEntries(stats.nameStatus).map(
+      parseNameStatusSourceEntries(nameStatus).map(
         (entry) => [entry.path, entry.previousPath] as const,
       ),
     );
@@ -2365,6 +2278,8 @@ export class Workspace {
       }
 
       case "commit":
+        assertSafeGitRef(target.sha, "commit SHA");
+
         return {
           baseArgs: ["show", "--format=", "--no-ext-diff"],
           rangeArgs: [target.sha],
@@ -2457,25 +2372,26 @@ export class Workspace {
 
       case "commit": {
         const sha = args.target.sha;
+        assertSafeGitRef(sha, "commit SHA");
 
         const [diff, shortstat, files] = await Promise.all([
           this.runGit(
             withDiffPathspec(
-              ["show", "--format=", "--no-ext-diff", "--binary", sha],
+              ["show", "--format=", "--no-ext-diff", "--binary", sha, "--"],
               args.paths,
             ),
             buildDiffOutputGitOptions(this.path, args.maxDiffBytes),
           ),
           this.runGit(
             withDiffPathspec(
-              ["show", "--format=", "--shortstat", sha],
+              ["show", "--format=", "--shortstat", sha, "--"],
               args.paths,
             ),
             { cwd: this.path },
           ),
           this.runGit(
             withDiffPathspec(
-              ["show", "--format=", "--name-status", sha],
+              ["show", "--format=", "--name-status", sha, "--"],
               args.paths,
             ),
             buildDiffOutputGitOptions(this.path, args.maxFileListBytes),

@@ -1,9 +1,11 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import {
   mimeTypeFromExtension,
   type PromptInput,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import type { ImageContent } from "@earendil-works/pi-ai";
+
+const MAX_LOCAL_IMAGE_BYTES = 10 * 1024 * 1024;
 
 interface ExtractedPiPromptInput {
   text: string;
@@ -50,6 +52,12 @@ export function extractPiPromptInput(
       }
     } else if (item.type === "localImage") {
       try {
+        const fileStat = statSync(item.path);
+
+        if (!fileStat.isFile() || fileStat.size > MAX_LOCAL_IMAGE_BYTES) {
+          throw new Error("Local image is unavailable or exceeds size limit");
+        }
+
         const data = readFileSync(item.path).toString("base64");
         images.push({
           type: "image",

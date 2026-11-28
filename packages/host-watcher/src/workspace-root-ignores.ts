@@ -1,5 +1,7 @@
-import { execFile } from "node:child_process";
-import { runVcsProcess } from "@omnyo/process-utils";
+import {
+  execPortableFile,
+  sanitizeInheritedChildProcessEnv,
+} from "@omnyo/process-utils";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { toWatchErrorMessage } from "./watch-error.js";
@@ -41,7 +43,7 @@ interface WorkspaceRootIgnores {
   ignore: string[];
 }
 
-function runGitIgnoredMatchingStatus(cwd: string): Promise<string> {
+async function runGitIgnoredMatchingStatus(cwd: string): Promise<string> {
   const gitArgs = [
     "--no-optional-locks",
     "status",
@@ -51,33 +53,15 @@ function runGitIgnoredMatchingStatus(cwd: string): Promise<string> {
     "--untracked-files=normal",
   ];
 
-  return runVcsProcess(
-    "git",
-    gitArgs,
-    () =>
-      new Promise<string>((resolve, reject) => {
-        execFile(
-          "git",
-          gitArgs,
-          {
-            cwd,
-            encoding: "utf8",
-            maxBuffer: REPOSITORY_STATUS_MAX_BUFFER_BYTES,
-            timeout: REPOSITORY_STATUS_TIMEOUT_MS,
-          },
-          (error, stdout) => {
-            if (error) {
-              reject(error);
+  const result = await execPortableFile("git", gitArgs, {
+    cwd,
+    env: sanitizeInheritedChildProcessEnv({ env: process.env }),
+    maxBuffer: REPOSITORY_STATUS_MAX_BUFFER_BYTES,
+    priority: "background",
+    timeout: REPOSITORY_STATUS_TIMEOUT_MS,
+  });
 
-              return;
-            }
-
-            resolve(stdout);
-          },
-        );
-      }),
-    { priority: "background" },
-  );
+  return result.stdout;
 }
 
 function collectStatusDirectories(

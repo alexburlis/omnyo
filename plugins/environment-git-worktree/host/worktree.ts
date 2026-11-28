@@ -4,7 +4,6 @@ import {
 } from "@omnyo/plugin-sdk/host";
 import {
   findWorktreeEntry,
-  parseWorktreeListPorcelain,
   selectAdoptableWorktrees,
   type GitWorktreeEntry,
 } from "./worktree-list.js";
@@ -12,10 +11,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  assertSafeGitRefArgument,
   findWorktreeForBranch,
   getCurrentBranch,
   getGitCommonDir,
   hasRef,
+  listGitWorktrees as listHostGitWorktrees,
   readDefaultBranch,
   readGitRepositoryState,
   runGit,
@@ -650,10 +651,15 @@ export async function createWorktree(
     args.branchMode === "reuse-existing" &&
     (await hasRef(args.sourcePath, `refs/heads/${args.branchName}`));
 
+  const safeBranchName = assertSafeGitRefArgument(
+    args.branchName,
+    "worktree branch name",
+  );
+
   let gitArgs: string[];
 
   if (reuseExistingBranch) {
-    gitArgs = ["worktree", "add", args.targetPath, args.branchName];
+    gitArgs = ["worktree", "add", "--", args.targetPath, safeBranchName];
   } else {
     const defaultBranch =
       args.baseBranch === null
@@ -673,10 +679,15 @@ export async function createWorktree(
       );
     }
 
+    const safeBaseRef = assertSafeGitRefArgument(
+      baseBranch.ref,
+      "worktree base branch",
+    );
+
     throwIfProvisionAborted(args.signal);
     await fetchRemoteBaseBranch({
       sourcePath: args.sourcePath,
-      baseBranch: baseBranch.ref,
+      baseBranch: safeBaseRef,
       fetchFailureFallback: baseBranch.fetchFailureFallback,
       onProgress: args.onProgress,
       signal: args.signal,
@@ -686,9 +697,10 @@ export async function createWorktree(
       "add",
       "--no-track",
       "-B",
-      args.branchName,
+      safeBranchName,
+      "--",
       args.targetPath,
-      baseBranch.ref,
+      safeBaseRef,
     ];
   }
 
@@ -1043,12 +1055,7 @@ export async function listGitWorktrees(args: {
   sourcePath: string;
   signal?: AbortSignal;
 }): Promise<GitWorktreeEntry[]> {
-  const result = await runGit(["worktree", "list", "--porcelain", "-z"], {
-    cwd: args.sourcePath,
-    ...(args.signal !== undefined ? { signal: args.signal } : {}),
-  });
-
-  return parseWorktreeListPorcelain(result.stdout);
+  return listHostGitWorktrees(args.sourcePath, signalOptions(args.signal));
 }
 
 export async function listAdoptableWorktrees(args: {

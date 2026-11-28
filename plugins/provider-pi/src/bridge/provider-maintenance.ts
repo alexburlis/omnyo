@@ -12,6 +12,7 @@ import {
   experimental_compareVersions as compareVersions,
   experimental_formatCommand as formatCommand,
   experimental_installationVerification as installationVerification,
+  experimental_isPathWithinDirectory as isPathWithinDirectory,
   experimental_npmGlobalInstallCommand as npmGlobalInstallCommand,
   experimental_npmGlobalInstallSource as npmGlobalInstallSource,
   experimental_npmLatestVersion as npmLatestVersion,
@@ -58,12 +59,7 @@ function firstOutputLine(output: string | null): string | null {
 }
 
 function pathIsInside(child: string, parent: string): boolean {
-  const relativePath = path.relative(path.resolve(parent), path.resolve(child));
-
-  return (
-    relativePath === "" ||
-    (!relativePath.startsWith("..") && !path.isAbsolute(relativePath))
-  );
+  return isPathWithinDirectory(path.resolve(parent), path.resolve(child));
 }
 
 function expandHomePath(value: string): string {

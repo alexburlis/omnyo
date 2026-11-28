@@ -41,6 +41,32 @@ const claudeModelPageSchema = z.object({
   last_id: z.string().nullable(),
 });
 
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase();
+
+  return (
+    normalized === "localhost" ||
+    normalized === "::1" ||
+    normalized === "[::1]" ||
+    /^127(?:\.\d{1,3}){3}$/u.test(normalized)
+  );
+}
+
+function parseClaudeModelsUrl(endpoint: string): URL {
+  const url = new URL(endpoint);
+
+  if (
+    url.protocol !== "https:" &&
+    !(url.protocol === "http:" && isLoopbackHostname(url.hostname))
+  ) {
+    throw new Error(
+      `${CLAUDE_MODELS_URL_ENV} must use https or loopback http, got ${url.protocol}`,
+    );
+  }
+
+  return url;
+}
+
 export async function listAccountModels(
   env: NodeJS.ProcessEnv,
 ): Promise<ModelInfo[] | null> {
@@ -53,7 +79,7 @@ export async function listAccountModels(
 
   const models: ModelInfo[] = [];
   const signal = AbortSignal.timeout(CLAUDE_MODELS_TIMEOUT_MS);
-  const url = new URL(endpoint);
+  const url = parseClaudeModelsUrl(endpoint);
   url.searchParams.set("limit", "1000");
 
   while (true) {
@@ -62,6 +88,7 @@ export async function listAccountModels(
         authorization: `Bearer ${token}`,
         "anthropic-version": "2023-06-01",
       },
+      redirect: "error",
       signal,
     });
 

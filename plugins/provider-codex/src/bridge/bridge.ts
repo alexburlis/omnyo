@@ -14,7 +14,9 @@ import {
   type ThreadDelta,
   type ProviderRateLimitState,
   sanitizeInheritedChildProcessEnv,
-  buildShellEnvOverrides,
+  experimental_createBridgeCommandDecoder as createBridgeCommandDecoder,
+  experimental_createBridgeRuntimeRequestBroker as createBridgeRuntimeRequestBroker,
+  experimental_filterBridgeChildEnvOverrides as filterBridgeChildEnvOverrides,
   BRIDGE_INBOUND_REQUEST_METHODS,
   BRIDGE_JSON_RPC_ERRORS,
   BRIDGE_NOTIFICATION_METHODS,
@@ -41,13 +43,11 @@ import {
   turnSteerParamsSchema,
   type BridgeExecutionOptions,
   type InitializeResult,
-  bridgeRequestEnvelopeSchema,
   createBridgeIo,
   createBridgeLineHandler,
   decodeBridgeJsonRpcResponse,
   runBridgeRequest,
   withoutBridgeRuntimeEnv,
-  type BridgeJsonRpcResponse,
   type DecodedInteractiveRequest,
   type PreparedProviderCommandDispatch,
   type ProviderRuntimeEvent,
@@ -205,63 +205,9 @@ const codexBridgeCommandSchema = z.discriminatedUnion("method", [
 
 type CodexBridgeCommand = z.infer<typeof codexBridgeCommandSchema>;
 
-const codexBridgeCommandMethodValues = codexBridgeCommandSchema.options.map(
-  (option) => option.shape.method.value,
+const decodeCodexBridgeJsonRpcRequest = createBridgeCommandDecoder(
+  codexBridgeCommandSchema,
 );
-
-type DecodedCodexBridgeRequest =
-  | { kind: "request"; request: CodexBridgeCommand & { id: string | number } }
-  | { kind: "unknown-method"; id: string | number; method: string }
-  | {
-      kind: "invalid-params";
-      id: string | number;
-      method: string;
-      issues: string;
-    }
-  | { kind: "ignored" };
-
-function decodeCodexBridgeJsonRpcRequest(
-  raw: unknown,
-): DecodedCodexBridgeRequest {
-  const envelope = bridgeRequestEnvelopeSchema.safeParse(raw);
-
-  if (!envelope.success) {
-    return { kind: "ignored" };
-  }
-
-  const command = codexBridgeCommandSchema.safeParse({
-    method: envelope.data.method,
-    params: envelope.data.params ?? {},
-  });
-
-  if (command.success) {
-    return {
-      kind: "request",
-      request: { ...command.data, id: envelope.data.id },
-    };
-  }
-
-  if (
-    !(codexBridgeCommandMethodValues as readonly string[]).includes(
-      envelope.data.method,
-    )
-  ) {
-    return {
-      kind: "unknown-method",
-      id: envelope.data.id,
-      method: envelope.data.method,
-    };
-  }
-
-  return {
-    kind: "invalid-params",
-    id: envelope.data.id,
-    method: envelope.data.method,
-    issues: command.error.issues
-      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-      .join("; "),
-  };
-}
 
 interface BridgeNotification {
   jsonrpc: "2.0";
@@ -287,39 +233,13 @@ function sendNotification(
   send({ jsonrpc: "2.0", method, params });
 }
 
-const pendingRuntimeRequests = new Map<
-  number,
-  (response: BridgeJsonRpcResponse) => void
->();
-
-let runtimeRequestIdCounter = 0;
+const runtimeRequestBroker = createBridgeRuntimeRequestBroker({ send });
 
 function sendRuntimeRequest(
   method: string,
   params: Record<string, unknown>,
 ): Promise<unknown> {
-  runtimeRequestIdCounter += 1;
-  const requestId = runtimeRequestIdCounter;
-
-  const responsePromise = new Promise<unknown>(
-    (resolveResponse, rejectResponse) => {
-      pendingRuntimeRequests.set(requestId, (response) => {
-        if ("error" in response) {
-          rejectResponse(
-            new Error(response.error.message ?? "Runtime request failed"),
-          );
-
-          return;
-        }
-
-        resolveResponse(response.result);
-      });
-    },
-  );
-
-  send({ jsonrpc: "2.0", id: requestId, method, params });
-
-  return responsePromise;
+  return runtimeRequestBroker.sendRequest(method, params);
 }
 
 const CODEX_APP_SERVER_COMMAND_ENV = "OMNYO_CODEX_BRIDGE_APP_SERVER_COMMAND";
@@ -556,24 +476,13 @@ function buildAppServerEnv(
 ): NodeJS.ProcessEnv {
   const env = appServerLaunchEnv(envVars);
 
-  for (const [name, value] of Object.entries(buildShellEnvOverrides(envVars))) {
-    const normalized = name.toUpperCase();
-
-    if (
-      APP_SERVER_PROCESS_CONTROL_ENV_NAMES.has(normalized) ||
-      normalized.startsWith("LD_") ||
-      normalized.startsWith("DYLD_") ||
-      normalized.startsWith("CODEX_") ||
-      normalized.startsWith("OPENAI_") ||
-      normalized.startsWith("NODE_") ||
-      normalized.startsWith("SSL_") ||
-      normalized.startsWith("OPENSSL_") ||
-      normalized.startsWith("CURL_") ||
-      normalized.endsWith("_PROXY")
-    )
-      continue;
-    env[name] = value;
-  }
+  Object.assign(
+    env,
+    filterBridgeChildEnvOverrides(envVars, {
+      extraBlockedNames: APP_SERVER_PROCESS_CONTROL_ENV_NAMES,
+      extraBlockedPrefixes: ["CODEX_", "OPENAI_"],
+    }),
+  );
 
   return withoutBridgeRuntimeEnv(sanitizeInheritedChildProcessEnv({ env }));
 }
@@ -3800,15 +3709,8 @@ async function handleRequest(
 function handleParsedMessage(parsed: unknown): void {
   const response = decodeBridgeJsonRpcResponse(parsed);
 
-  if (response && typeof response.id === "number") {
-    const pending = pendingRuntimeRequests.get(response.id);
-
-    if (pending) {
-      pendingRuntimeRequests.delete(response.id);
-      pending(response);
-
-      return;
-    }
+  if (response && runtimeRequestBroker.handleResponse(response)) {
+    return;
   }
 
   const decoded = decodeCodexBridgeJsonRpcRequest(parsed);
@@ -3842,11 +3744,17 @@ function handleParsedMessage(parsed: unknown): void {
 
 export const handleLine = createBridgeLineHandler({ handleParsedMessage });
 
-function killAllChildren(): void {
+function killAllChildren(): Promise<void> {
+  const kills: Promise<unknown>[] = [];
+
   for (const session of sessionsByOmnyoThreadId.values()) {
     session.closing = true;
-    session.connection?.kill();
+    const connection = session.connection;
     session.connection = null;
+
+    if (connection !== null) {
+      kills.push(Promise.resolve(connection.kill()).catch(() => undefined));
+    }
   }
 
   sessionsByOmnyoThreadId.clear();
@@ -3855,14 +3763,29 @@ function killAllChildren(): void {
   modelListEnvKey = "[]";
 
   for (const connection of maintenanceConnections) {
-    connection.kill();
+    kills.push(Promise.resolve(connection.kill()).catch(() => undefined));
   }
 
   maintenanceConnections.clear();
+
+  return Promise.all(kills).then(() => undefined);
 }
 
 /** @internal Test cleanup for bridge tests that create a persistent child. */
 export const experimental_killAllChildrenForTests = killAllChildren;
+
+let codexBridgeShuttingDown = false;
+
+function shutdownCodexBridge(): void {
+  if (codexBridgeShuttingDown) {
+    return;
+  }
+
+  codexBridgeShuttingDown = true;
+  void killAllChildren().finally(() => {
+    process.exit(0);
+  });
+}
 
 export const experimental_providerBridge = experimental_defineProviderBridge({
   handleLine,
@@ -3871,16 +3794,7 @@ export const experimental_providerBridge = experimental_defineProviderBridge({
       join(dataDir, "codex-instruction-context"),
     );
   },
-  onClose: () => {
-    killAllChildren();
-    process.exit(0);
-  },
-  onSigterm: () => {
-    killAllChildren();
-    process.exit(0);
-  },
-  onSigint: () => {
-    killAllChildren();
-    process.exit(0);
-  },
+  onClose: shutdownCodexBridge,
+  onSigterm: shutdownCodexBridge,
+  onSigint: shutdownCodexBridge,
 });

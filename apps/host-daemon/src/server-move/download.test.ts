@@ -119,4 +119,25 @@ describe("downloadVerifiedFile", () => {
       }),
     ).rejects.toMatchObject({ code: "server_move_digest_mismatch" });
   });
+
+  it("refuses HTTP redirects so credentials cannot be forwarded elsewhere", async () => {
+    const { url: targetUrl } = await listen((_request, response) => {
+      response.setHeader("content-length", String(PAYLOAD.byteLength));
+      response.end(PAYLOAD);
+    });
+
+    const { url: redirectorUrl } = await listen((_request, response) => {
+      response.statusCode = 302;
+      response.setHeader("location", `${targetUrl}/stolen.tgz`);
+      response.end();
+    });
+
+    await expect(
+      download({
+        url: `${redirectorUrl}/internal/server-move/move-1/app-runtime.tgz`,
+        expectedSizeBytes: PAYLOAD.byteLength,
+        maxSizeBytes: 1024,
+      }),
+    ).rejects.toThrow();
+  });
 });

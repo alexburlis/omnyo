@@ -2,8 +2,20 @@ import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { environmentHostProgressSchema } from "omnyo-environment-provider-host/progress";
 
+const safeGitRefSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) =>
+      !value.trimStart().startsWith("-") &&
+      !/[\u0000-\u001f\u007f]/u.test(value),
+    {
+      message: "Git branch or ref name cannot start with '-'",
+    },
+  );
+
 export const worktreeBaseBranchSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("named"), name: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("named"), name: safeGitRefSchema }).strict(),
   z.object({ kind: z.literal("default") }).strict(),
 ]);
 
@@ -109,7 +121,7 @@ export const worktreeHostContract = defineRpcContract({
         operationId: z.string().min(1),
         sourcePath: z.string().min(1),
         pathKey: z.string().min(1),
-        branchName: z.string().min(1),
+        branchName: safeGitRefSchema,
         baseBranch: worktreeBaseBranchSchema,
         branchMode: z.enum(["reset", "reuse-existing"]),
         shareWorktreeStorage: z.boolean().optional(),

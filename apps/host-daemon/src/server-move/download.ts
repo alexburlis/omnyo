@@ -127,6 +127,7 @@ export async function downloadVerifiedFile(
   const response = await args.fetchFn(args.url, {
     method: "GET",
     headers: args.headers,
+    redirect: "error",
     signal: args.signal,
   });
 

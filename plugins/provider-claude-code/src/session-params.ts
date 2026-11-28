@@ -195,8 +195,6 @@ export function buildClaudeSessionParams(
     args.options.providerOptions ?? {},
   );
 
-  const config = buildClaudeCodeConfig(args.options.envVars);
-
   return buildInternalSessionParams({
     additionalWorkspaceWriteRoots:
       providerOptions.additionalWorkspaceWriteRoots ?? [],

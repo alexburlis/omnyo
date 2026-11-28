@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,6 +170,32 @@ describe("personal workspace host entry", () => {
         path: outside,
       }),
     ).rejects.toThrow(/outside the personal workspace roots/);
+
+    const spoofedRoot = await mkdtemp(join(tmpdir(), "omnyo-spoofed-root-"));
+    temporaryRoots.push(spoofedRoot);
+    const spoofedLegacy = join(spoofedRoot, "personal-workspaces", "victim");
+    await mkdir(spoofedLegacy, { recursive: true });
+
+    await expect(
+      harness.experimental_call("removeWorkspace", {
+        pathKey: "victim",
+        path: spoofedLegacy,
+      }),
+    ).rejects.toThrow(/outside the personal workspace roots/);
+    expect(existsSync(spoofedLegacy)).toBe(true);
+
+    const symlinkTarget = join(dataDir, "workspaces", "thr_link");
+    await mkdir(join(dataDir, "workspaces"), { recursive: true });
+    await symlink(spoofedLegacy, symlinkTarget);
+
+    await expect(
+      harness.experimental_call("removeWorkspace", {
+        pathKey: "thr_link",
+        path: symlinkTarget,
+      }),
+    ).rejects.toThrow(/symlink/);
+    expect(existsSync(spoofedLegacy)).toBe(true);
+
     await expect(
       harness.experimental_call("createWorkspace", { pathKey: "../escape" }),
     ).rejects.toThrow(/single path segment/);

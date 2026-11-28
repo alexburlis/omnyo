@@ -8,7 +8,10 @@ import {
   EMPTY_PROVIDER_NATIVE_ROOTS,
   EMPTY_PROVIDER_RESOLVED_NATIVE_ROOTS,
 } from "@omnyo/domain";
-import { CommandMetadataCatalog } from "./command-metadata.js";
+import {
+  CommandMetadataCatalog,
+  WatchedCommandMetadataCatalog,
+} from "./command-metadata.js";
 
 it("discovers and refreshes skills while unrelated provider state keeps changing", async () => {
   const root = await fs.realpath(
@@ -22,7 +25,7 @@ it("discovers and refreshes skills while unrelated provider state keeps changing
   const changed = vi.fn();
   const watched: WatchPathRootArgs[] = [];
 
-  const catalog = new CommandMetadataCatalog(
+  const catalog = new WatchedCommandMetadataCatalog(
     {
       ...createHostWatcher(),
       watchPathRoot(args) {
@@ -119,7 +122,7 @@ async function linkedSkillFixture(
     watched: WatchPathRootArgs[];
     stopped: ReturnType<typeof vi.fn>;
     changed: ReturnType<typeof vi.fn>;
-    catalog: CommandMetadataCatalog;
+    catalog: CommandMetadataCatalog | WatchedCommandMetadataCatalog;
     command: Parameters<CommandMetadataCatalog["list"]>[0];
   }) => Promise<void>,
   observationOnly = false,
@@ -135,7 +138,7 @@ async function linkedSkillFixture(
 
   const catalog = observationOnly
     ? new CommandMetadataCatalog({ mode: "observation-only" })
-    : new CommandMetadataCatalog(
+    : new WatchedCommandMetadataCatalog(
         {
           ...createHostWatcher(),
           watchPathRoot(args) {
@@ -259,6 +262,8 @@ it("retains direct catalog interests by the actual workspace and provider scope"
 it("returns isolated observation snapshots and validates edits without native subscriptions", async () => {
   await linkedSkillFixture(
     async ({ root, skills, watched, catalog, command }) => {
+      if (!(catalog instanceof CommandMetadataCatalog))
+        throw new Error("Expected observation-only catalog");
       const collection = path.join(root, "shared", "skills");
       await writeLinkedSkill(collection, skills, "review");
       const first = await catalog.listSnapshot(command);
@@ -322,7 +327,7 @@ it("refreshes project metadata from real files even when native events are misse
     await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-command-metadata-")),
   );
 
-  const catalog = new CommandMetadataCatalog(
+  const catalog = new WatchedCommandMetadataCatalog(
     createHostWatcher(),
     () => undefined,
   );

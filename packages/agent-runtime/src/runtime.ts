@@ -80,6 +80,7 @@ import type {
   RunTurnResult,
 } from "./types.js";
 import {
+  resolveContributedEnvValue,
   resolveThreadEnvironment,
   type DroppedThreadEnvironmentContribution,
   type ResolvedThreadEnvironmentEntry,
@@ -210,18 +211,15 @@ function resolveProviderCommandEnvVars(
   const envVars: Record<string, string> = {};
 
   for (const entry of entries) {
-    if (typeof entry.value === "string") {
-      envVars[entry.name] = entry.value;
-      continue;
-    }
+    const value = resolveContributedEnvValue(entry, serverUrl);
 
-    if (serverUrl === undefined) {
+    if (value === null) {
       throw new Error(
         `Provider environment ${entry.name} needs OMNYO_SERVER_URL on this machine`,
       );
     }
 
-    envVars[entry.name] = `${serverUrl}${entry.value.serverPath}`;
+    envVars[entry.name] = value;
   }
 
   return envVars;

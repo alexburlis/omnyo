@@ -288,6 +288,138 @@ describe("local API server", () => {
     expect(openInTarget).toHaveBeenCalledTimes(1);
   });
 
+  it("blocks DNS-rebinding Host headers, foreign Referers, non-JSON open-in-target posts, and bad auth", async () => {
+    const openInTarget = vi.fn(async () => undefined);
+    server = await startLocalApiServer({
+      hostId: "host-1",
+      localApiConfig: createLocalApiConfig(),
+      serverUrl: "http://server.test",
+      serverPort: 3334,
+      devAppPort: 5173,
+      getConnected: () => true,
+      openInTarget,
+      management: {
+        hostKey: "<test-host-key>",
+        getStatus: () => {
+          throw new Error("unused");
+        },
+        requestUpdate: async () => "skipped",
+      },
+    });
+    const { port, bindHost } = server;
+
+    function rawRequest(args: {
+      method: "GET" | "POST";
+      path: string;
+      headers: Record<string, string>;
+      body?: string;
+    }): Promise<number> {
+      return new Promise((resolve, reject) => {
+        const request = http.request(
+          {
+            host: bindHost,
+            port,
+            path: args.path,
+            method: args.method,
+            headers: args.headers,
+          },
+          (response) => {
+            response.resume();
+            resolve(response.statusCode ?? 0);
+          },
+        );
+
+        request.once("error", reject);
+        request.end(args.body);
+      });
+    }
+
+    const payload = JSON.stringify({
+      context: { kind: "local" },
+      columnNumber: null,
+      lineNumber: null,
+      path: tmpdir(),
+      targetId: "vscode",
+    });
+
+    expect(
+      await rawRequest({
+        method: "GET",
+        path: "/status",
+        headers: { host: `attacker.example:${port}` },
+      }),
+    ).toBe(403);
+    expect(
+      await rawRequest({
+        method: "GET",
+        path: "/status",
+        headers: { host: `93.184.216.34:${port}` },
+      }),
+    ).toBe(403);
+    expect(
+      await rawRequest({
+        method: "POST",
+        path: "/open-in-target",
+        headers: {
+          host: `${bindHost}:${port}`,
+          "content-type": "application/json",
+          referer: "https://evil.example/page",
+        },
+        body: payload,
+      }),
+    ).toBe(403);
+    expect(
+      await rawRequest({
+        method: "POST",
+        path: "/open-in-target",
+        headers: {
+          host: `${bindHost}:${port}`,
+          "content-type": "text/plain",
+        },
+        body: payload,
+      }),
+    ).toBe(415);
+    expect(
+      await rawRequest({
+        method: "POST",
+        path: "/open-in-target",
+        headers: {
+          host: `${bindHost}:${port}`,
+          "content-type": "application/json",
+          "sec-fetch-mode": "no-cors",
+        },
+        body: payload,
+      }),
+    ).toBe(403);
+    expect(
+      await rawRequest({
+        method: "POST",
+        path: "/open-in-target",
+        headers: {
+          host: `${bindHost}:${port}`,
+          "content-type": "application/json",
+          authorization: "Bearer wrong-key",
+        },
+        body: payload,
+      }),
+    ).toBe(401);
+    expect(openInTarget).not.toHaveBeenCalled();
+
+    expect(
+      await rawRequest({
+        method: "POST",
+        path: "/open-in-target",
+        headers: {
+          host: `${bindHost}:${port}`,
+          "content-type": "application/json",
+          authorization: "Bearer <test-host-key>",
+        },
+        body: payload,
+      }),
+    ).toBe(200);
+    expect(openInTarget).toHaveBeenCalledTimes(1);
+  });
+
   it("serves host identity and status over localhost", async () => {
     server = await startLocalApiServer({
       hostId: "host-1",
