@@ -1,7 +1,6 @@
 {
   "name": "omnyo-plugin-decisions",
   "private": true,
-  "packageManager": "pnpm@10.34.5+sha512.a4ee05f2f73658255bd6a89859c065a45c28a57daefae2c893a168ee2b73168c37b91e83e57ea67654ad03f03031746430e8bce38e362e042605fb8abc80192e",
   "version": "0.1.0",
   "author": {
     "name": "Omnyo",
@@ -26,8 +25,8 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@omnyo/plugin-sdk": "file:./vendor/omnyo-plugin-sdk-0.6.52-a6663b865ecc.tgz",
-    "@oxlint/plugins": "1.87.0",
+    "@omnyo/plugin-sdk": "workspace:*",
+    "@oxlint/plugins": "1.79.0",
     "@pierre/diffs": "^1.2.9",
     "@radix-ui/react-alert-dialog": "^1.1.19",
     "@radix-ui/react-context-menu": "^2.3.3",
@@ -43,17 +42,18 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "better-sqlite3": "^12.0.0",
+    "better-sqlite3": "12.10.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cron-parser": "^5.5.0",
-    "hono": "^4.11.9",
-    "oxfmt": "0.70.0",
-    "oxlint": "1.87.0",
+    "hono": "4.13.18",
+    "oxfmt": "^0.64.0",
+    "oxlint": "^1.79.0",
     "sonner": "^1.7.4",
     "tailwind-merge": "^3.4.0",
-    "typescript": "^5.7.0",
-    "vaul": "^1.1.2"
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vaul": "^1.1.2",
+    "typescript-7": "npm:typescript@^7.0.2"
   },
   "engines": {
     "omnyo": ">=0.46.83",

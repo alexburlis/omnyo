@@ -1,4 +1,8 @@
-import { type PluginApi, type PluginRpcHandlers } from "@omnyo/plugin-sdk";
+import {
+  type ExperimentalPluginRpcHandlerContext,
+  type ExperimentalPluginRpcHandlersWithContext,
+  type PluginApi,
+} from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { type JsonValue, type MachineDefinition, isJsonObject } from "./contracts/definition.js";
 import {
@@ -33,6 +37,29 @@ export interface RpcOptions {
 }
 
 const actor: Actor = { kind: "client" };
+
+const SENTRY_WORKFLOW_PLUGINS = ["sentry"] as const;
+
+type OptionalRpcHandlers<Contract extends typeof stateMachinesRpc> = {
+  [Method in keyof Contract]: (
+    input: Parameters<ExperimentalPluginRpcHandlersWithContext<Contract>[Method]>[0],
+    context?: ExperimentalPluginRpcHandlerContext,
+  ) => ReturnType<ExperimentalPluginRpcHandlersWithContext<Contract>[Method]>;
+};
+
+function assertCaller(
+  context: ExperimentalPluginRpcHandlerContext | undefined,
+  allowedPlugins: readonly string[] = [],
+): void {
+  if (!context || context.experimental_caller.kind === "client") return;
+
+  if (!allowedPlugins.includes(context.experimental_caller.pluginId)) {
+    throw new StateMachineError(
+      "FORBIDDEN",
+      "Only the Omnyo client may perform this state machine operation.",
+    );
+  }
+}
 
 async function attempt<Value>(operation: () => Value | Promise<Value>): Promise<Envelope<Value>> {
   try {
@@ -453,25 +480,38 @@ function historyEntry(item: HistoryItem): RpcHistoryEntry {
 export function createStateMachineRpcHandlers(
   service: StateMachineService,
   options: RpcOptions,
-): PluginRpcHandlers<typeof stateMachinesRpc> {
+): OptionalRpcHandlers<typeof stateMachinesRpc> {
   return {
-    sm_machine_list: (input) =>
-      attempt(() =>
-        service
-          .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit }, actor)
-          .map((machine) => machineSummary(service, machine)),
-      ),
-    sm_machine_create: (input) =>
-      attempt(() => ({ machineId: service.createMachine(input, actor).machineId })),
-    sm_machine_draft_get: (input) => attempt(() => draftView(service, input.machineId)),
-    sm_machine_draft_save: (input) =>
+    sm_machine_list: (input, context) =>
       attempt(() => {
+        assertCaller(context);
+
+        return service
+          .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit }, actor)
+          .map((machine) => machineSummary(service, machine));
+      }),
+    sm_machine_create: (input, context) =>
+      attempt(() => {
+        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
+
+        return { machineId: service.createMachine(input, actor).machineId };
+      }),
+    sm_machine_draft_get: (input, context) =>
+      attempt(() => {
+        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
+
+        return draftView(service, input.machineId);
+      }),
+    sm_machine_draft_save: (input, context) =>
+      attempt(() => {
+        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
         service.saveDraft(input, actor);
 
         return draftView(service, input.machineId);
       }),
-    sm_machine_validate: (input) =>
+    sm_machine_validate: (input, context) =>
       attempt(() => {
+        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
         const checked = service.validateDraft(input, actor);
         const draft = draftView(service, input.machineId);
 
@@ -482,18 +522,24 @@ export function createStateMachineRpcHandlers(
           changeSummary: draft.changeSummary,
         };
       }),
-    sm_machine_publish: (input) =>
+    sm_machine_publish: (input, context) =>
       attempt(() => {
+        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
         const version = service.publishVersion(input, actor);
 
         return { versionId: version.versionId, number: version.number };
       }),
-    sm_machine_versions: (input) =>
-      attempt(() =>
-        service.listVersions(input, actor).map((version) => versionSummary(service, version)),
-      ),
-    sm_machine_version_get: (input) =>
+    sm_machine_versions: (input, context) =>
       attempt(() => {
+        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
+
+        return service
+          .listVersions(input, actor)
+          .map((version) => versionSummary(service, version));
+      }),
+    sm_machine_version_get: (input, context) =>
+      attempt(() => {
+        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
         const version = service.getVersion(input, actor);
 
         if (version.machineId !== input.machineId)
@@ -508,30 +554,52 @@ export function createStateMachineRpcHandlers(
           definition: version.document,
         };
       }),
-    sm_machine_export: (input) =>
-      attempt(() => ({ definition: service.exportDefinition(input, actor) })),
-    sm_instance_list: (input) =>
-      attempt(() => service.listInstances(input, actor).map(instanceSummary)),
-    sm_instance_start: ({ home, ...input }) =>
-      attempt(async () => ({
-        instanceId: (
-          await service.startInstance(
-            {
-              ...input,
-              home:
-                home?.kind === "thread"
-                  ? { kind: "thread", threadId: home.threadId }
-                  : { kind: "new", title: home?.title ?? null },
-            },
-            actor,
-          )
-        ).instanceId,
-      })),
-    sm_instance_inspect: (input) =>
-      attempt(() => instanceView(service, service.inspectInstance(input, actor))),
-    sm_instance_control: (input) =>
+    sm_machine_export: (input, context) =>
+      attempt(() => {
+        assertCaller(context);
+
+        return { definition: service.exportDefinition(input, actor) };
+      }),
+    sm_instance_list: (input, context) =>
+      attempt(() => {
+        assertCaller(context);
+
+        return service.listInstances(input, actor).map(instanceSummary);
+      }),
+    sm_instance_start: ({ home, ...input }, context) =>
+      attempt(async () => {
+        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
+
+        return {
+          instanceId: (
+            await service.startInstance(
+              {
+                ...input,
+                home:
+                  home?.kind === "thread"
+                    ? { kind: "thread", threadId: home.threadId }
+                    : { kind: "new", title: home?.title ?? null },
+              },
+              actor,
+            )
+          ).instanceId,
+        };
+      }),
+    sm_instance_inspect: (input, context) =>
+      attempt(() => {
+        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
+
+        return instanceView(service, service.inspectInstance(input, actor));
+      }),
+    sm_instance_control: (input, context) =>
       attempt(() => {
         const operation = input.operation;
+        assertCaller(
+          context,
+          operation.kind === "mark-unknown" || operation.kind === "cancel-step"
+            ? []
+            : SENTRY_WORKFLOW_PLUGINS,
+        );
 
         const specific =
           operation.kind === "cancel-step" || operation.kind === "mark-unknown"
@@ -563,8 +631,10 @@ export function createStateMachineRpcHandlers(
           ),
         );
       }),
-    sm_instance_signal: (input) =>
+    sm_instance_signal: (input, context) =>
       attempt(() => {
+        assertCaller(context);
+
         const receipt = service.signalInstance(
           {
             instanceId: input.instanceId,
@@ -583,23 +653,28 @@ export function createStateMachineRpcHandlers(
 
         return { eventId: receipt.eventId };
       }),
-    sm_attention_list: (input) =>
-      attempt(() =>
-        service
+    sm_attention_list: (input, context) =>
+      attempt(() => {
+        assertCaller(context);
+
+        return service
           .listAttention(
             { instanceId: input.instanceId ?? undefined, machineId: input.machineId ?? undefined },
             actor,
           )
-          .map((item) => attentionView(service, item)),
-      ),
-    sm_attention_resolve: (input) =>
+          .map((item) => attentionView(service, item));
+      }),
+    sm_attention_resolve: (input, context) =>
       attempt(async () => {
+        assertCaller(context);
         await service.resolveAttention(input, actor);
 
         return { resolved: true as const };
       }),
-    sm_history_list: (input) =>
+    sm_history_list: (input, context) =>
       attempt(() => {
+        assertCaller(context);
+
         const kinds = input.kinds.flatMap((kind) =>
           kind === "step"
             ? ["result-ready", "attempt-ended"]
@@ -624,8 +699,10 @@ export function createStateMachineRpcHandlers(
           nextCursor: page.items.length === input.limit ? page.nextCursor : null,
         };
       }),
-    sm_state_history: (input) =>
+    sm_state_history: (input, context) =>
       attempt(() => {
+        assertCaller(context);
+
         const page = service.listStateHistory(
           {
             instanceId: input.instanceId,
@@ -649,8 +726,9 @@ export function createStateMachineRpcHandlers(
           retainedSince: page.retainedSince,
         };
       }),
-    sm_events_catalog: (input) =>
+    sm_events_catalog: (input, context) =>
       attempt(() => {
+        assertCaller(context);
         const instance = service.inspectInstance(input, actor);
 
         return service.eventCatalog(input, actor).map((entry) => ({
@@ -663,8 +741,9 @@ export function createStateMachineRpcHandlers(
           stateIds: [instance.stateId],
         }));
       }),
-    sm_log_read: (input) =>
+    sm_log_read: (input, context) =>
       attempt(async () => {
+        assertCaller(context);
         const page = await service.readLog(input, actor);
 
         return {
@@ -673,7 +752,12 @@ export function createStateMachineRpcHandlers(
             page.nextCursor === input.cursor && page.text.length === 0 ? null : page.nextCursor,
         };
       }),
-    sm_environment_list: (input) => attempt(() => options.listEnvironments(input.projectId)),
+    sm_environment_list: (input, context) =>
+      attempt(() => {
+        assertCaller(context);
+
+        return options.listEnvironments(input.projectId);
+      }),
   };
 }
 

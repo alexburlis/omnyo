@@ -4,6 +4,7 @@ import {
   experimental_Diff as Diff,
   experimental_FileLink as FileLink,
   experimental_useAppNavigate,
+  Markdown,
   UrlLink,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
@@ -39,7 +40,6 @@ import {
   StateGlyph,
 } from "./glyphs.js";
 import { ItemActions } from "./item-actions.js";
-import { Markdown } from "./markdown-lite.js";
 import { Button } from "./ui/button.js";
 import { DelayedLoading } from "./ui/delayed-loading.js";
 import {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
-import host, { parseActivity } from "../host";
+import host, { buildSafeChildEnv, parseActivity } from "../host";
 import type { Action } from "../contract";
 
 const action = {
@@ -179,4 +179,49 @@ test("a status check returns its exit, its last line or why it could not start, 
     "Each check removes its status file.",
   );
   await harness.experimental_dispose();
+});
+
+test("spawned commands and checks receive only an allowlisted environment without host secrets", async () => {
+  const scrubbed = buildSafeChildEnv("/tmp/status", {
+    PATH: "/usr/bin",
+    HOME: "/Users/test",
+    LANG: "en_US.UTF-8",
+    OMNYO_HOST_ENROLL_KEY: "secret-enroll",
+    AWS_SECRET_ACCESS_KEY: "secret-aws",
+    ANTHROPIC_API_KEY: "secret-anthropic",
+  });
+
+  assert.equal(scrubbed.PATH, "/usr/bin");
+  assert.equal(scrubbed.HOME, "/Users/test");
+  assert.equal(scrubbed.LANG, "en_US.UTF-8");
+  assert.equal(scrubbed.OMNYO_ACTION_STATUS, "/tmp/status");
+  assert.equal(scrubbed.OMNYO_HOST_ENROLL_KEY, undefined);
+  assert.equal(scrubbed.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(scrubbed.ANTHROPIC_API_KEY, undefined);
+
+  const secretKey = "OMNYO_PROJECT_ACTIONS_TEST_SECRET";
+  const previous = process.env[secretKey];
+  process.env[secretKey] = "top-secret-value";
+  const harness = harnessFor();
+
+  try {
+    const result = await harness.experimental_call("check", {
+      cwd: "/private/tmp",
+      argv: [
+        process.execPath,
+        "-e",
+        `const fs = require("node:fs");
+         const leaked = process.env.${secretKey} ?? "SCRUBBED";
+         fs.writeFileSync(process.env.OMNYO_ACTION_STATUS, leaked + "\\n");`,
+      ],
+      timeoutMs: 5000,
+    });
+
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.activity, { text: "SCRUBBED", progress: null });
+  } finally {
+    if (previous === undefined) delete process.env[secretKey];
+    else process.env[secretKey] = previous;
+    await harness.experimental_dispose();
+  }
 });

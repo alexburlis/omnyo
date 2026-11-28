@@ -15,8 +15,6 @@ import { ClientPresence } from "./client-presence";
 import { isServerPlaybackAvailable, playServerSound, readSoundAsset } from "./server-audio";
 import { StormBuffer } from "./storm-buffer";
 
-const callbackThreadsSchema = z.object({ waits: z.array(z.object({ threadId: z.string() })) });
-const workerOwnersSchema = z.object({ ownerThreadIds: z.array(z.string()) });
 const decisionThreadsSchema = z.object({
   threads: z.array(z.object({ threadId: z.string(), count: z.number() })),
 });
@@ -144,33 +142,15 @@ export default async function plugin(api: PluginApi) {
     )
       return false;
 
-    // Read the same plugin-owned wait/worker/decision projections as the green rail.
-    // An unavailable projection must never turn into a successful completion.
-    const { plugins } = await api.sdk.plugins.list();
-    const needsYou = plugins.find((candidate) => candidate.id === "needs-you" && candidate.enabled);
-    if (!needsYou) return true;
-    if (needsYou.status !== "running") return false;
-    const [settings, callbacks, workers] = await Promise.all([
-      api.sdk.plugins.getSettings({ pluginId: "needs-you" }),
-      api.sdk.plugins.callRpc({
-        pluginId: "needs-you",
-        method: "callbacks.list",
-        input: null,
-        outputSchema: callbackThreadsSchema,
-      }),
-      api.sdk.plugins.callRpc({
-        pluginId: "needs-you",
-        method: "worker-activity.list",
-        input: null,
-        outputSchema: workerOwnersSchema,
-      }),
-    ]);
+    // Check native thread attention waits/questions instead of retired needs-you RPCs.
+    const attention = await api.sdk.experimental_attention.history({ threadId });
     if (
-      settings.values.unreadSuccess !== true ||
-      callbacks.waits.some((wait) => wait.threadId === threadId) ||
-      workers.ownerThreadIds.includes(threadId)
+      attention.callbacks.length > 0 ||
+      attention.questions.some((question) => question.state === "open")
     )
       return false;
+
+    const { plugins } = await api.sdk.plugins.list();
     const decisions = plugins.find(
       (candidate) => candidate.id === "decisions" && candidate.enabled,
     );

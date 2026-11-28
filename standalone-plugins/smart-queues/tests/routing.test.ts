@@ -714,6 +714,28 @@ function withMaintenanceEvents(api: PluginApi) {
   };
 }
 
+function withoutMaintenanceEvents(api: PluginApi): PluginApi {
+  function on<E extends PluginThreadEventName>(
+    event: E,
+    handler: PluginThreadEventHandler<E>,
+  ): void;
+
+  function on(
+    event: PluginThreadEventName,
+    handler: PluginThreadEventHandler<PluginThreadEventName>,
+  ): void {
+    if (event === "experimental_thread.maintenance") {
+      throw new Error('unknown event "experimental_thread.maintenance"');
+    }
+
+    api.events.on(event, handler);
+  }
+
+  const events: PluginEvents = { on };
+
+  return { ...api, events };
+}
+
 test("an automatic compaction ending settles the source queue like an idle turn", async () => {
   const f = setup();
   const core = withMaintenanceEvents(f.host.api);
@@ -777,7 +799,7 @@ test("loads on a core without automatic compaction events and keeps its lifecycl
   const f = setup();
 
   try {
-    await plugin(f.host.api);
+    await plugin(withoutMaintenanceEvents(f.host.api));
     const listeners = f.host.harness.inspection.registrations.threadEventHandlers;
     assert.equal(listeners["thread.idle"], 1);
     assert.equal(listeners["thread.failed"], 1);

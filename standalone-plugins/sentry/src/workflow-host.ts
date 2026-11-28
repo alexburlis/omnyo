@@ -112,16 +112,41 @@ async function atomicJson(path: string, value: JournalValue): Promise<void> {
   await rename(temporary, path);
 }
 
+export interface WorkflowHostOptions {
+  worktreesRoot?: string;
+  standalonePluginsRepo?: string;
+}
+
 export class WorkflowHost {
   private readonly snapshots = new PluginSnapshots({
     command: (...args) => this.command(...args),
     checked: (...args) => this.checked(...args),
   });
+  private readonly worktreesRoot: string;
+  private readonly standalonePluginsRepo: string;
+
   constructor(
     private readonly journalRoot: string,
     private readonly signal?: AbortSignal,
     private readonly run: RunCommand = execute,
-  ) {}
+    options: WorkflowHostOptions = {},
+  ) {
+    this.worktreesRoot =
+      options.worktreesRoot ??
+      process.env.OMNYO_SENTRY_WORKTREES_DIR ??
+      join(homedir(), "worktrees");
+    this.standalonePluginsRepo = (
+      options.standalonePluginsRepo ??
+      process.env.OMNYO_SENTRY_STANDALONE_PLUGINS_REPO ??
+      "omnyo-plugins"
+    ).replace(/^\/+/u, "");
+  }
+
+  private isStandalonePluginsRepo(repository: string): boolean {
+    if (this.standalonePluginsRepo.includes("/")) return repository === this.standalonePluginsRepo;
+
+    return repository.split("/")[1] === this.standalonePluginsRepo;
+  }
 
   private path(runId: string, file: string): string {
     if (!/^[A-Za-z0-9_-]{1,120}$/u.test(runId)) throw new Error("Invalid workflow run identity");
@@ -177,7 +202,7 @@ export class WorkflowHost {
     const top = await realpath(await this.checked("git", ["rev-parse", "--show-toplevel"], root));
 
     if (root !== top) throw new Error("Select the exact repository root");
-    const parent = join(homedir(), "worktrees", basename(root));
+    const parent = join(this.worktreesRoot, basename(root));
     await mkdir(parent, { recursive: true });
 
     return { path: join(parent, input.runId + "--sentry-" + input.suffix) };
@@ -499,7 +524,7 @@ export class WorkflowHost {
       let kind: WorkflowPlan["kind"] = "none";
       let blocked: string | null = null;
 
-      if (!input.repository.endsWith("/omnyo-plugins")) {
+      if (!this.isStandalonePluginsRepo(input.repository)) {
         const candidate = outputJson(
           plannerSchema,
           await this.checked("pnpm", ["private:plan"], path),
@@ -700,7 +725,7 @@ export class WorkflowHost {
 
     if (plan.blocked) return response("blocked", plan.blocked);
 
-    if (plan.kind === "plugin" && plan.input.repository.endsWith("/omnyo-plugins"))
+    if (plan.kind === "plugin" && this.isStandalonePluginsRepo(plan.input.repository))
       return response("blocked", "Standalone plugin delivery requires the guarded installer");
 
     const path = await this.repository(
@@ -920,7 +945,7 @@ export class WorkflowHost {
   async pluginTargets(input: WorkflowDeliveryInput) {
     const plan = await this.storedPlan(input);
 
-    if (plan.kind !== "plugin" || plan.input.repository.split("/")[1] !== "omnyo-plugins")
+    if (plan.kind !== "plugin" || !this.isStandalonePluginsRepo(plan.input.repository))
       throw new Error("This delivery is not a separately managed plugin update");
 
     if (plan.blocked) throw new Error(plan.blocked);
