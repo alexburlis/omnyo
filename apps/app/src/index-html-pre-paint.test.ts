@@ -62,15 +62,6 @@ describe("index.html pre-paint script", async () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
-    vi.stubGlobal("navigator", {
-      locks: {
-        request: async (
-          _name: string,
-          _options: unknown,
-          work: (lock: object) => unknown,
-        ) => work({}),
-      },
-    });
     installDocument(indexHtml);
     stubPrefersDark(false);
   });
@@ -78,8 +69,6 @@ describe("index.html pre-paint script", async () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    Reflect.deleteProperty(window, "__omnyoOriginSessionRestoreV1");
-    Reflect.deleteProperty(window, "__omnyoBeginBrowserStorageAdmissionV1");
     localStorage.clear();
     sessionStorage.clear();
     document.documentElement.className = "";
@@ -88,8 +77,18 @@ describe("index.html pre-paint script", async () => {
     document.body.innerHTML = "";
   });
 
-  it("extracts the startup read, browser floor, admission and both palette scripts from index.html", async () => {
-    expect(extractInlineScripts(indexHtml)).toHaveLength(5);
+  it("extracts the startup read, browser floor and both palette scripts from index.html", async () => {
+    expect(extractInlineScripts(indexHtml)).toHaveLength(4);
+  });
+
+  it("applies pre-paint preferences without navigator.locks on non-secure origins", async () => {
+    vi.stubGlobal("navigator", {});
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+
+    await runInlineScripts();
+
+    expect(document.documentElement.dataset.omnyoStorageMigrationError).toBeUndefined();
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 
   it("adopts legacy theme, color and palette before their first canonical reads", async () => {

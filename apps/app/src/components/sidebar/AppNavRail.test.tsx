@@ -426,6 +426,20 @@ beforeEach(() => {
   markPluginFrontendsSettled();
   window.localStorage.clear();
   setPluginSlotRegistrations(
+    "skill-discovery",
+    registrationSet({
+      navPanels: [
+        {
+          id: "browse",
+          title: "Skills",
+          icon: "Zap",
+          path: "browse",
+          component: () => null,
+        },
+      ],
+    }),
+  );
+  setPluginSlotRegistrations(
     "garden",
     registrationSet({
       navPanels: [
@@ -975,7 +989,6 @@ describe("AppNavRail", () => {
     renderRail(THREAD_PATH);
 
     fireEvent.click(railButton("Plugins"));
-    fireEvent.click(railButton("Skills"));
     fireEvent.click(railButton("Settings"));
     fireEvent.click(railButton("Inbox"));
     fireEvent.click(railButton("Settings"));

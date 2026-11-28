@@ -29,19 +29,20 @@ import type {
 } from "@omnyo/server-contract";
 import type { AppCreateThreadRequest } from "@omnyo/client-core";
 import {
-  applyOptimisticThreadListState,
-  restoreOptimisticThreadLists,
-} from "./thread-list-optimism";
+  projectCachedThreadListEntries,
+  restoreCachedThreadListEntries,
+} from "./thread-answer-cache-owner";
 import { buildOptimisticUserMessageRow } from "./optimistic-user-message";
 import {
+  beginPendingComposerStatus,
+  cancelPendingComposerThreadStatusReads,
   confirmPendingQueuedMessageRemoval,
   mergePendingComposerQueuedMessages,
   releasePendingComposerQueuedMessage,
   releasePendingQueuedMessageRemoval,
   retainPendingComposerQueuedMessage,
-  retainPendingComposerThreadState,
   retainPendingQueuedMessageRemoval,
-  settlePendingComposerThreadState,
+  settlePendingComposerStatus,
 } from "./pending-composer-cache-owner";
 import {
   acceptPendingSentMessage,
@@ -53,7 +54,6 @@ import { readCachedThreadDispatchWait } from "./dispatch-readiness-cache-owner";
 import {
   localQueuedMessageWork,
   withLocalThreadWork,
-  type LocalQueuedMessage,
 } from "./local-thread-work";
 import { carryQueuedMessageRenderKey } from "./queued-message-render-keys";
 import {
@@ -69,7 +69,6 @@ import type {
 import {
   optimisticallyInsertThread,
   applyToCachedThreadListsAndSidebarNavigation,
-  getCachedSidebarNavigationThreads,
   updateCachedThread,
 } from "./query-cache";
 import {
@@ -88,8 +87,6 @@ import {
   projectSourceBranchesQueryKeyPrefix,
   threadPromptHistoryQueryKey,
   threadQueryKey,
-  sidebarNavigationQueryKey,
-  threadDetailBootstrapQueryKey,
   systemAppUpdateQueryKey,
   threadQueuedMessagesQueryKey,
   threadSearchQueryKeyPrefix,
@@ -513,12 +510,12 @@ function insertOptimisticQueuedMessage({
     waitingOn,
   });
 
-  beginComposerThreadState(
+  beginPendingComposerStatus(
     queryClient,
     request.id,
     optimisticQueuedMessage.id,
     "queued",
-    optimisticQueuedMessage,
+    { queuedMessage: optimisticQueuedMessage },
   );
 
   retainPendingComposerQueuedMessage(
@@ -538,7 +535,7 @@ function insertOptimisticQueuedMessage({
   return {
     optimisticCreatedAt,
     optimisticQueuedMessageId: optimisticQueuedMessage.id,
-    listRollback: applyOptimisticThreadListState(
+    listRollback: projectCachedThreadListEntries(
       queryClient,
       request.id,
       (thread) =>
@@ -547,79 +544,6 @@ function insertOptimisticQueuedMessage({
         ]),
     ),
   };
-}
-
-function cancelComposerThreadStateReads(
-  queryClient: QueryClient,
-  threadId: string,
-): void {
-  for (const queryKey of [
-    sidebarNavigationQueryKey(),
-    threadsQueryKey(),
-    threadQueryKey(threadId),
-    threadDetailBootstrapQueryKey(threadId),
-  ])
-    void queryClient.cancelQueries({ queryKey });
-}
-
-function beginComposerThreadState(
-  queryClient: QueryClient,
-  threadId: string,
-  token: string,
-  kind: "active" | "queued",
-  queuedMessage: LocalQueuedMessage | null = null,
-): void {
-  cancelComposerThreadStateReads(queryClient, threadId);
-  retainPendingComposerThreadState(
-    queryClient,
-    threadId,
-    token,
-    kind,
-    queryClient.getQueryData<ThreadResponse>(threadQueryKey(threadId)) ??
-      getCachedSidebarNavigationThreads(queryClient).find(
-        (thread) => thread.id === threadId,
-      ),
-    queuedMessage,
-  );
-}
-
-function settleComposerThreadState(
-  queryClient: QueryClient,
-  threadId: string,
-  token: string,
-  outcome: "sent" | "queued" | "failed",
-): void {
-  cancelComposerThreadStateReads(queryClient, threadId);
-
-  const restore = settlePendingComposerThreadState(
-    queryClient,
-    threadId,
-    token,
-    outcome,
-  );
-
-  if (restore !== null) {
-    applyToCachedThreadListsAndSidebarNavigation(queryClient, (threads) =>
-      threads.map((thread) =>
-        thread.id === threadId && thread.updatedAt <= restore.updatedAt
-          ? { ...thread, ...restore }
-          : thread,
-      ),
-    );
-    updateCachedThread(queryClient, threadId, (thread) =>
-      thread.updatedAt <= restore.updatedAt
-        ? { ...thread, ...restore }
-        : thread,
-    );
-  }
-
-  for (const queryKey of [
-    sidebarNavigationQueryKey(),
-    threadsQueryKey(),
-    threadQueryKey(threadId),
-  ]) {
-    void queryClient.invalidateQueries({ queryKey });
-  }
 }
 
 function restoreQueuedMessageSnapshotIfUnchanged({
@@ -856,7 +780,7 @@ function removeCachedQueuedMessage({
     listRollback:
       remaining === undefined
         ? new Map()
-        : applyOptimisticThreadListState(queryClient, request.id, (thread) =>
+        : projectCachedThreadListEntries(queryClient, request.id, (thread) =>
             withQueuedMessageWork(thread, remaining, removedIds),
           ),
     optimisticCreatedAt: null,
@@ -1056,7 +980,7 @@ function applyOptimisticAcceptedTurnListState({
       ? "waiting"
       : "none";
 
-  return applyOptimisticThreadListState(queryClient, threadId, (thread) =>
+  return projectCachedThreadListEntries(queryClient, threadId, (thread) =>
     withLocalThreadWork({ ...withAcceptedTurnStatus(thread), queuedWork }),
   );
 }
@@ -1114,7 +1038,7 @@ function applyOptimisticStopRequest({
     }),
   );
 
-  return applyOptimisticThreadListState(queryClient, threadId, (thread) =>
+  return projectCachedThreadListEntries(queryClient, threadId, (thread) =>
     withLocalThreadWork({
       ...thread,
       status: "stopping",
@@ -1341,7 +1265,7 @@ export async function beginSendThreadMessageTransaction({
     threadStatus: previousThread?.status ?? null,
   });
 
-  beginComposerThreadState(queryClient, request.id, optimisticRow.id, "active");
+  beginPendingComposerStatus(queryClient, request.id, optimisticRow.id, "active");
 
   const listRollback = applyOptimisticAcceptedTurnListState({
     queryClient,
@@ -1386,7 +1310,7 @@ export function rollbackSendThreadMessageTransaction({
         threadQueuedMessagesQueryKey(request.id),
       )?.length ?? 0) > 0;
 
-    restoreOptimisticThreadLists(
+    restoreCachedThreadListEntries(
       queryClient,
       transaction.listRollback,
       (thread) => ({
@@ -1395,7 +1319,7 @@ export function rollbackSendThreadMessageTransaction({
       }),
     );
 
-    settleComposerThreadState(
+    settlePendingComposerStatus(
       queryClient,
       request.id,
       transaction.optimisticQueuedMessageId,
@@ -1409,7 +1333,7 @@ export function rollbackSendThreadMessageTransaction({
     return;
   }
 
-  restoreOptimisticThreadLists(queryClient, transaction.listRollback);
+  restoreCachedThreadListEntries(queryClient, transaction.listRollback);
 
   removePendingSentMessage(
     queryClient,
@@ -1423,7 +1347,7 @@ export function rollbackSendThreadMessageTransaction({
     queryClient,
     threadId: request.id,
   });
-  settleComposerThreadState(
+  settlePendingComposerStatus(
     queryClient,
     request.id,
     transaction.optimisticRowId,
@@ -1473,7 +1397,7 @@ export function applySendThreadMessageSuccess({
     });
 
     if (transaction?.kind === "accepted-turn" && optimisticTimelineRowRemoved) {
-      restoreOptimisticThreadLists(
+      restoreCachedThreadListEntries(
         queryClient,
         transaction.listRollback,
         (thread) => ({ ...thread, queuedWork: "waiting" }),
@@ -1498,7 +1422,7 @@ export function applySendThreadMessageSuccess({
     invalidateThreadQueueQueries({ queryClient, threadId: request.id });
 
     if (transaction !== undefined)
-      settleComposerThreadState(
+      settlePendingComposerStatus(
         queryClient,
         request.id,
         transaction.kind === "accepted-turn"
@@ -1556,7 +1480,7 @@ export function applySendThreadMessageSuccess({
   });
 
   if (transaction !== undefined)
-    settleComposerThreadState(
+    settlePendingComposerStatus(
       queryClient,
       request.id,
       transaction.kind === "accepted-turn"
@@ -1588,14 +1512,14 @@ export function rollbackCreateQueuedMessageTransaction({
     return;
   }
 
-  restoreOptimisticThreadLists(queryClient, transaction.listRollback);
+  restoreCachedThreadListEntries(queryClient, transaction.listRollback);
 
   removeOptimisticQueuedMessage(
     queryClient,
     request.id,
     transaction.optimisticQueuedMessageId,
   );
-  settleComposerThreadState(
+  settlePendingComposerStatus(
     queryClient,
     request.id,
     transaction.optimisticQueuedMessageId,
@@ -1668,7 +1592,7 @@ export function applyQueuedMessageCreateResult({
   invalidateThreadQueueQueries({ queryClient, threadId });
 
   if (transaction !== undefined)
-    settleComposerThreadState(
+    settlePendingComposerStatus(
       queryClient,
       threadId,
       transaction.optimisticQueuedMessageId,
@@ -1815,14 +1739,14 @@ function beginAcceptedQueuedMessageSend({
   const remaining =
     queryClient.getQueryData<ThreadQueuedMessageListResponse>(queueKey) ?? [];
 
-  beginComposerThreadState(
+  beginPendingComposerStatus(
     queryClient,
     request.id,
     pendingStatusToken,
     "active",
   );
 
-  const listRollback = applyOptimisticThreadListState(
+  const listRollback = projectCachedThreadListEntries(
     queryClient,
     request.id,
     (thread) =>
@@ -1951,15 +1875,15 @@ export async function beginSendQueuedMessageTransaction({
     waitingOn: null,
   };
 
-  beginComposerThreadState(
+  beginPendingComposerStatus(
     queryClient,
     request.id,
     pendingStatusToken,
     "queued",
-    dispatchingMessage,
+    { queuedMessage: dispatchingMessage },
   );
 
-  const listRollback = applyOptimisticThreadListState(
+  const listRollback = projectCachedThreadListEntries(
     queryClient,
     request.id,
     (thread) =>
@@ -2009,7 +1933,7 @@ export function rollbackRemoveQueuedMessageTransaction({
     request.id,
     transaction.optimisticRowIds,
   );
-  restoreOptimisticThreadLists(queryClient, transaction.listRollback);
+  restoreCachedThreadListEntries(queryClient, transaction.listRollback);
 
   const queueRestored = restoreQueuedMessageSnapshotIfUnchanged({
     optimisticQueueDataUpdateCount: transaction.optimisticQueueDataUpdateCount,
@@ -2032,7 +1956,7 @@ export function rollbackRemoveQueuedMessageTransaction({
     });
 
   if (transaction.pendingStatusToken !== null)
-    settleComposerThreadState(
+    settlePendingComposerStatus(
       queryClient,
       request.id,
       transaction.pendingStatusToken,
@@ -2071,7 +1995,7 @@ export function applyQueuedMessageSendResult({
 
   if (result.delivery === "queued") {
     if (transaction !== undefined) {
-      restoreOptimisticThreadLists(queryClient, transaction.listRollback);
+      restoreCachedThreadListEntries(queryClient, transaction.listRollback);
     }
 
     if (accepted) {
@@ -2159,7 +2083,7 @@ export function applyQueuedMessageSendResult({
   });
 
   if (transaction?.pendingStatusToken)
-    settleComposerThreadState(
+    settlePendingComposerStatus(
       queryClient,
       request.id,
       transaction.pendingStatusToken,
@@ -2278,7 +2202,7 @@ export async function beginStopThreadTransaction({
   queryClient,
   threadId,
 }: ThreadIdCacheArgs): Promise<StopThreadTransaction> {
-  cancelComposerThreadStateReads(queryClient, threadId);
+  void cancelPendingComposerThreadStatusReads(queryClient, threadId);
   await Promise.all([
     queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) }),
     queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
@@ -2327,7 +2251,7 @@ export function rollbackStopThreadTransaction({
   )
     void queryClient.invalidateQueries({ queryKey: threadQueryKey(threadId) });
 
-  restoreOptimisticThreadLists(queryClient, transaction.listRollback);
+  restoreCachedThreadListEntries(queryClient, transaction.listRollback);
 }
 
 export function settleStopThreadTransaction({
@@ -2455,7 +2379,7 @@ export function beginEditMessageTransaction({
     };
 
   const pendingStatusToken = nanoid();
-  beginComposerThreadState(
+  beginPendingComposerStatus(
     queryClient,
     request.id,
     pendingStatusToken,
@@ -2510,7 +2434,7 @@ export function rollbackEditMessageTransaction({
 
   if (transaction.pendingStatusToken === null) return;
 
-  restoreOptimisticThreadLists(queryClient, transaction.listRollback);
+  restoreCachedThreadListEntries(queryClient, transaction.listRollback);
   restoreOptimisticThreadSnapshotIfUnchanged({
     optimisticThreadDataUpdateCount:
       transaction.optimisticThreadDataUpdateCount,
@@ -2518,7 +2442,7 @@ export function rollbackEditMessageTransaction({
     queryClient,
     threadId,
   });
-  settleComposerThreadState(
+  settlePendingComposerStatus(
     queryClient,
     threadId,
     transaction.pendingStatusToken,
@@ -2534,7 +2458,7 @@ export function applyEditMessageResult({
   transaction?.inboxPrediction?.settle();
 
   if (transaction?.pendingStatusToken)
-    settleComposerThreadState(
+    settlePendingComposerStatus(
       queryClient,
       threadId,
       transaction.pendingStatusToken,

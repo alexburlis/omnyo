@@ -1,10 +1,6 @@
 import { getComposerEditorBridge } from "@/lib/composer-editor-registry";
 import { memo, useMemo, useState, type ReactNode } from "react";
-import type {
-  ComposerPlusMenuItem,
-  ComposerView,
-  PluginComposerApi,
-} from "@omnyo/plugin-sdk";
+import type { ComposerPlusMenuItem, ComposerView } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
 import { DropdownMenuItem } from "@omnyo/shared-ui/dropdown-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -24,10 +20,7 @@ import type {
   ResolvedComposerAction,
   ResolvedComposerPlusMenuItem,
 } from "@/lib/plugin-slot-resolvers";
-import {
-  useComposerDerivedValue,
-  useComposerView,
-} from "@/lib/plugin-sdk-hooks";
+import { useComposerDerivedValue } from "@/lib/plugin-sdk-hooks";
 import { useResolvedComposerActions } from "./composer-slot-hooks";
 import { PluginIcon } from "./PluginIcon";
 import { PluginSlotMount } from "./PluginSlotMount";
@@ -315,11 +308,9 @@ function PluginComposerPlusMenuEntryContent({
       : item.disabled,
   );
 
-  const view = useComposerView();
-
   const run = async () => {
     try {
-      await item.run({ composer, view } as { composer: PluginComposerApi });
+      await item.run({ composer });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(

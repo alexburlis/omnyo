@@ -4,7 +4,6 @@ import {
   lifecycleApiErrorSchema,
   type LifecycleApiError,
 } from "@omnyo/server-contract";
-import { HttpError } from "./api";
 
 type LifecycleErrorSeverity = "info" | "warning" | "error";
 
@@ -438,7 +437,7 @@ function describeDispatchHookFailed({
 }
 
 export function parseLifecycleError(error: unknown): LifecycleApiError | null {
-  if (!(error instanceof HttpError) && !(error instanceof OmnyoHttpError)) {
+  if (!(error instanceof OmnyoHttpError)) {
     return null;
   }
 

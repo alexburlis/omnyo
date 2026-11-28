@@ -1,16 +1,11 @@
 import { PluginChromePortalContent } from "@/lib/plugin-portal-retention";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
-import {
-  getPanelTabHistoryKey,
-  forgetClosedPanelTab,
-  rememberClosedPanelTab,
-} from "@/components/secondary-panel/recentlyClosedPanelTabs";
+import { getPanelTabHistoryKey } from "@/components/secondary-panel/recentlyClosedPanelTabs";
 import {
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -41,7 +36,6 @@ import {
 } from "@/components/layout/WindowRightPanelToggle";
 import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
 import {
-  LazyBrowserTabDeck,
   LazyHostScopedFilePreviewTabContent,
   LazyNewTabPage,
   LazyThreadSecondaryPanel,
@@ -56,6 +50,7 @@ import type {
   SecondaryPanelRenderableTab,
 } from "@/components/secondary-panel/ThreadSecondaryPanel";
 import { useThreadFileTabs } from "@/components/secondary-panel/useThreadFileTabs";
+import { useSecondaryPanelCommands } from "@/components/secondary-panel/useSecondaryPanelCommands";
 import {
   useCloseFixedSecondaryPanel,
   useReconciledFixedPanelTabsState,
@@ -100,7 +95,10 @@ import { PluginPanelTabContent } from "./PluginPanelActions";
 import { PluginDetailRouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { usePluginCatalogSearch } from "@/hooks/queries/plugin-catalog-queries";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
-import { PluginDetailTabContent } from "./plugin-detail-navigation";
+import {
+  PluginDetailTabContent,
+  usePluginDetailPanelState,
+} from "./plugin-detail-navigation";
 
 const MARKETPLACE_PLUGIN_DETAIL_TAB_PREFIX = "marketplace-plugin:";
 
@@ -283,12 +281,16 @@ export function PluginPanelRightPanelHost({
 
   const updatePanelState = useUpdateFixedPanelTabsState(panelStateId, null);
   const closePersistedPanel = useCloseFixedSecondaryPanel(panelStateId, null);
-  const [openedPluginIds, setOpenedPluginIds] = useState<string[]>([]);
-  const openedPluginIdsRef = useRef(openedPluginIds);
 
-  const [activePluginDetailId, setActivePluginDetailId] = useState<
-    string | null
-  >(null);
+  const pluginDetails = usePluginDetailPanelState(
+    panelStateId,
+    isFocused,
+    historyContextKey,
+    false,
+  );
+
+  const activePluginDetailId = pluginDetails.activePluginId;
+  const openedPluginDestinations = pluginDetails.destinations;
 
   const [isPluginDetailPanelOpen, setIsPluginDetailPanelOpen] = useState(false);
   const [isPanelFullPage, setIsPanelFullPage] = useState(false);
@@ -298,7 +300,7 @@ export function PluginPanelRightPanelHost({
   >({});
 
   const pluginListQuery = usePluginList({
-    enabled: openedPluginIds.length > 0,
+    enabled: openedPluginDestinations.length > 0,
   });
 
   const activePluginCatalogQuery = usePluginCatalogSearch(
@@ -471,33 +473,23 @@ export function PluginPanelRightPanelHost({
   }, [isCompactViewport, setCompactDrawerOpen, updatePanelState]);
 
   const selectPersistedPanelTab = useCallback(() => {
-    setActivePluginDetailId(null);
+    pluginDetails.dismiss();
     setIsPluginDetailPanelOpen(false);
     setIsPanelFullPage(false);
-  }, []);
+  }, [pluginDetails]);
 
   const openPluginDetail = useCallback(
     (nextPluginId: string) => {
-      if (historyContextKey !== null)
-        forgetClosedPanelTab(
-          historyContextKey,
-          `marketplace-plugin:${nextPluginId}`,
-        );
-      const current = openedPluginIdsRef.current;
-
-      const next = current.includes(nextPluginId)
-        ? current
-        : [...current, nextPluginId];
-
-      openedPluginIdsRef.current = next;
-      setOpenedPluginIds(next);
-      setActivePluginDetailId(nextPluginId);
+      pluginDetails.open({
+        pluginId: nextPluginId,
+        title: pluginDetailTabMetadata[nextPluginId]?.label ?? nextPluginId,
+      });
       setIsPluginDetailPanelOpen(true);
       revealPanel();
 
       return true;
     },
-    [historyContextKey, revealPanel],
+    [pluginDetailTabMetadata, pluginDetails, revealPanel],
   );
 
   const targetStore = useStore();
@@ -610,15 +602,6 @@ export function PluginPanelRightPanelHost({
     onCloseLastTab: closeCompactDrawer,
   });
 
-  const navigationCapabilities = useMemo(
-    () => ({
-      openFilePreview: openLiveFilePreview,
-      openFixedTab,
-      openTerminal: terminals.open,
-    }),
-    [openFixedTab, openLiveFilePreview, terminals.open],
-  );
-
   const hidePanel = useCallback(() => {
     setIsPluginDetailPanelOpen(false);
     setIsPanelFullPage(false);
@@ -632,11 +615,76 @@ export function PluginPanelRightPanelHost({
     closePersistedPanel();
   }, [closeCompactDrawer, closePersistedPanel, isCompactViewport]);
 
-  const openNewTab = useCallback(() => {
-    selectPersistedPanelTab();
-    openTab({ kind: "new-tab" });
-    revealPanel();
-  }, [openTab, revealPanel, selectPersistedPanelTab]);
+  const panelBrowser = usePanelBrowser({
+    available: isDesktopBrowserAvailable(),
+    browserTabs,
+    isFocused,
+    openTab,
+    reveal: revealPersistedPanel,
+  });
+
+  const openBrowser = panelBrowser.open;
+
+  const closePluginDetailTab = useCallback(
+    (closingPluginId: string) => {
+      const remainingCount = pluginDetails.close(closingPluginId);
+
+      if (activePluginDetailId !== closingPluginId) return;
+
+      setIsPanelFullPage(false);
+
+      if (
+        remainingCount === 0 &&
+        fixedViewTabs.length === 0 &&
+        panelState.secondary.tabs.length === 0
+      ) {
+        hidePanel();
+      }
+    },
+    [
+      activePluginDetailId,
+      fixedViewTabs.length,
+      hidePanel,
+      panelState.secondary.tabs.length,
+      pluginDetails,
+    ],
+  );
+
+  const {
+    appNavigationCapabilities: navigationCapabilities,
+    handleOpenNewTab: openNewTab,
+    renderBrowserDeck,
+  } = useSecondaryPanelCommands({
+    isFocused,
+    isEnabled: panel !== null,
+    isPanelOpen: isOpen,
+    activeTab:
+      activeTab !== null && activeTab.kind !== "marketplace-plugin-detail"
+        ? activeTab
+        : null,
+    pluginDetails,
+    terminals,
+    openTab,
+    reopenClosedTab,
+    closeTab,
+    closePanel: hidePanel,
+    activateTab,
+    reveal: revealPanel,
+    onBeforeOpenNewTab: selectPersistedPanelTab,
+    onClosePluginDetail: closePluginDetailTab,
+    enableQuickOpen: false,
+    openFilePreview: openLiveFilePreview,
+    openFixedTab,
+    browserDeck: {
+      activeBrowserTabId: activeBrowserTab?.id ?? null,
+      browserTabs,
+      environmentId: null,
+      panelBrowser,
+      requireNonEmpty: true,
+      threadId: panelStateId,
+      updateBrowserTab,
+    },
+  });
 
   const togglePanel = useCallback(() => {
     if (isOpen) {
@@ -660,48 +708,6 @@ export function PluginPanelRightPanelHost({
   const titleBarHostsRightPanelToggle =
     useWindowTitleBarHostsRightPanelToggle();
 
-  useAppCommandHandler("panel.newTab", () => {
-    if (!isFocused || panel === null) return false;
-    openNewTab();
-
-    return true;
-  });
-  useAppCommandHandler("panel.reopenClosedTab", () => {
-    if (
-      !isFocused ||
-      panel === null ||
-      !reopenClosedTab({
-        destinations: openedPluginIds.map((pluginId) => ({
-          pluginId,
-          title: pluginDetailTabMetadata[pluginId]?.label ?? pluginId,
-        })),
-        dismiss: selectPersistedPanelTab,
-        restore: ({ index, destination }) => {
-          openPluginDetail(destination.pluginId);
-
-          const next = openedPluginIdsRef.current.filter(
-            (id) => id !== destination.pluginId,
-          );
-
-          next.splice(Math.min(index, next.length), 0, destination.pluginId);
-          openedPluginIdsRef.current = next;
-          setOpenedPluginIds(next);
-          setPluginDetailTabMetadata((current) => ({
-            ...current,
-            [destination.pluginId]: {
-              icon: current[destination.pluginId]?.icon ?? null,
-              label: destination.title,
-            },
-          }));
-        },
-      })
-    )
-      return false;
-    revealPanel();
-
-    return true;
-  });
-
   const [togglePortalTarget, setTogglePortalTarget] =
     useState<HTMLElement | null>(null);
 
@@ -709,72 +715,10 @@ export function PluginPanelRightPanelHost({
     setTogglePortalTarget(findPluginRightPanelTogglePortal(panelStateId));
   }, [panel, panelStateId, titleBarHostsRightPanelToggle]);
 
-  const panelBrowser = usePanelBrowser({
-    available: isDesktopBrowserAvailable(),
-    browserTabs,
-    isFocused,
-    openTab,
-    reveal: revealPersistedPanel,
-  });
-
-  const openBrowser = panelBrowser.open;
-
-  const closePluginDetailTab = useCallback(
-    (closingPluginId: string) => {
-      const closingIndex = openedPluginIdsRef.current.indexOf(closingPluginId);
-
-      if (closingIndex === -1) return;
-
-      const nextPluginIds = openedPluginIdsRef.current.filter(
-        (candidate) => candidate !== closingPluginId,
-      );
-
-      openedPluginIdsRef.current = nextPluginIds;
-      setOpenedPluginIds(nextPluginIds);
-
-      if (historyContextKey !== null)
-        rememberClosedPanelTab(historyContextKey, {
-          kind: "plugin-detail",
-          index: closingIndex,
-          destination: {
-            pluginId: closingPluginId,
-            title:
-              pluginDetailTabMetadata[closingPluginId]?.label ??
-              closingPluginId,
-          },
-        });
-
-      if (activePluginDetailId !== closingPluginId) return;
-
-      const nextActivePluginId =
-        nextPluginIds[Math.min(closingIndex, nextPluginIds.length - 1)] ?? null;
-
-      setActivePluginDetailId((current) =>
-        current === closingPluginId ? nextActivePluginId : current,
-      );
-      setIsPanelFullPage(false);
-
-      if (
-        nextActivePluginId === null &&
-        fixedViewTabs.length === 0 &&
-        panelState.secondary.tabs.length === 0
-      ) {
-        hidePanel();
-      }
-    },
-    [
-      activePluginDetailId,
-      fixedViewTabs.length,
-      hidePanel,
-      historyContextKey,
-      pluginDetailTabMetadata,
-      panelState.secondary.tabs.length,
-    ],
-  );
-
   const pluginDetailTabs = useMemo<readonly SecondaryPanelRenderableTab[]>(
     () =>
-      openedPluginIds.map((tabPluginId) => {
+      openedPluginDestinations.map((destination) => {
+        const tabPluginId = destination.pluginId;
         const catalogEntry = pluginDetailTabMetadata[tabPluginId];
 
         const installedPlugin = pluginListQuery.data?.plugins.find(
@@ -785,7 +729,7 @@ export function PluginPanelRightPanelHost({
           catalogEntry?.label ??
           installedPlugin?.name ??
           installedPlugin?.id ??
-          tabPluginId;
+          destination.title;
 
         return {
           contentFillsRegion: true,
@@ -800,7 +744,8 @@ export function PluginPanelRightPanelHost({
           ),
           onClose: () => closePluginDetailTab(tabPluginId),
           onSelect: () => {
-            setActivePluginDetailId(tabPluginId);
+            pluginDetails.open({ pluginId: tabPluginId, title: label });
+            setIsPluginDetailPanelOpen(true);
             revealPanel();
           },
           renderContent: () => (
@@ -812,8 +757,9 @@ export function PluginPanelRightPanelHost({
       }),
     [
       closePluginDetailTab,
-      openedPluginIds,
+      openedPluginDestinations,
       pluginDetailTabMetadata,
+      pluginDetails,
       pluginListQuery.data?.plugins,
       revealPanel,
     ],
@@ -1135,32 +1081,11 @@ export function PluginPanelRightPanelHost({
       onToggleMainCollapse: () => void;
       resizablePanelId?: string;
     }) => {
-      const renderDeck = (
-        activeBrowserTabId: string | null,
-        canHandleBrowserCommands: boolean,
-        onNativeFocus?: () => void,
-      ) =>
-        browserTabs.length === 0 ? null : (
-          <LazyBrowserTabDeck
-            browserTabs={browserTabs}
-            activeBrowserTabId={activeBrowserTabId}
-            addressFocusRequest={panelBrowser.addressFocusRequest}
-            onAddressFocusRequestConsumed={
-              panelBrowser.handleAddressFocusRequestConsumed
-            }
-            environmentId={null}
-            canShowNativeBrowserView={canShowNativeBrowserView}
-            canHandleBrowserCommands={canHandleBrowserCommands}
-            onNativeFocus={onNativeFocus}
-            threadId={panelStateId}
-            onUpdate={updateBrowserTab}
-          />
-        );
-
-      const drawerFallback = renderDeck(
-        activeBrowserTab?.id ?? null,
+      const drawerFallback = renderBrowserDeck({
+        activeBrowserTabId: activeBrowserTab?.id ?? null,
+        canHandleBrowserCommands: canShowNativeBrowserView,
         canShowNativeBrowserView,
-      );
+      });
 
       return (
         <LazyThreadSecondaryPanel
@@ -1174,11 +1099,13 @@ export function PluginPanelRightPanelHost({
           }
           onTabReorder={reorderTab}
           renderBrowserDeck={(activeBrowserTabId, pane) =>
-            renderDeck(
+            renderBrowserDeck({
               activeBrowserTabId,
-              canShowNativeBrowserView && pane.isFocused,
-              pane.onFocusPane,
-            )
+              canHandleBrowserCommands:
+                canShowNativeBrowserView && pane.isFocused,
+              canShowNativeBrowserView,
+              onNativeFocus: pane.onFocusPane,
+            })
           }
           isOpen={isOpen}
           fixedTabs={fixedTabs}
@@ -1199,17 +1126,14 @@ export function PluginPanelRightPanelHost({
       activeBrowserTab,
       activePluginDetailId,
       activeTab,
-      panelBrowser.addressFocusRequest,
-      browserTabs,
       fixedTabs,
-      panelBrowser.handleAddressFocusRequestConsumed,
       hidePanel,
       isOpen,
       openNewTab,
       panelStateId,
+      renderBrowserDeck,
       reorderTab,
       tabs,
-      updateBrowserTab,
     ],
   );
 

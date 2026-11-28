@@ -92,15 +92,6 @@ interface BuildFollowUpSubmitModeArgs {
   runtimeDisplayStatus: ThreadRuntimeDisplayStatus;
 }
 
-interface BuildSideChatSubmitModeArgs {
-  childThreadId: string | null;
-  hasPendingInteraction: boolean;
-  isDefaultExecutionOptionsLoading: boolean;
-  isStopRequested: boolean;
-  onStop: () => void;
-  runtimeDisplayStatus: ThreadRuntimeDisplayStatus;
-}
-
 interface ResolveDefaultExecutionOptionsStateArgs {
   hasConcreteDefaultExecutionOptions: boolean;
   hasResolvedDefaultExecutionOptions: boolean;
@@ -156,29 +147,6 @@ export function buildFollowUpSubmitMode({
   }
 
   return { kind: "ready" };
-}
-
-export function buildSideChatSubmitMode({
-  childThreadId,
-  hasPendingInteraction,
-  isDefaultExecutionOptionsLoading,
-  isStopRequested,
-  onStop,
-  runtimeDisplayStatus,
-}: BuildSideChatSubmitModeArgs): FollowUpSubmitMode {
-  if (childThreadId === null) {
-    return isDefaultExecutionOptionsLoading
-      ? { kind: "blocked", reason: "loading-execution-options" }
-      : { kind: "ready" };
-  }
-
-  return buildFollowUpSubmitMode({
-    hasPendingInteraction,
-    isDefaultExecutionOptionsLoading,
-    isStopRequested,
-    onStop,
-    runtimeDisplayStatus,
-  });
 }
 
 export function canSubmitFollowUpShortcut({

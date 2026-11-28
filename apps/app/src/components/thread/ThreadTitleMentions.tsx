@@ -14,7 +14,6 @@ import {
 } from "react";
 import {
   isRawThreadId,
-  PERSONAL_PROJECT_ID,
   RAW_THREAD_ID_PATTERN_SOURCE,
   type PromptMentionResource,
   type PromptTextMention,
@@ -33,68 +32,26 @@ import { PromptMentionPill } from "@/components/thread/timeline/ConversationMess
 import { useThread } from "@/hooks/queries/thread-queries";
 import { threadQueryKey } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
-import { getThreadRoutePath } from "@/lib/route-paths";
-import { getMessageLinkPath } from "@omnyo/client-core";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import {
+  EMPTY_TITLE_MENTION_RESOURCES,
+  ThreadTitleMentionResourcesContext,
+  ThreadTitleMentionResourcesRefContext,
+  useThreadRoutePath,
+  useThreadTitleMentionResources,
+  useThreadTitleMentionResourcesRef,
+  type ThreadTitleMentionResources,
+  type ThreadTitleMentionThread,
+} from "./thread-title-mention-context";
 
-type ThreadTitleMentionThread = Pick<
-  ThreadListEntry,
-  "id" | "projectId" | "title" | "titleFallback"
->;
-
-export interface ThreadTitleMentionResources {
-  sectionNamesById: ReadonlyMap<string, string>;
-  projectNamesById: ReadonlyMap<string, string>;
-  threadById: ReadonlyMap<string, ThreadTitleMentionThread>;
-}
-
-export const EMPTY_TITLE_MENTION_RESOURCES: ThreadTitleMentionResources = {
-  sectionNamesById: new Map(),
-  projectNamesById: new Map(),
-  threadById: new Map(),
+export {
+  EMPTY_TITLE_MENTION_RESOURCES,
+  useThreadRoutePath,
+  useThreadTitleMentionResources,
+  useThreadTitleMentionResourcesRef,
+  type ThreadTitleMentionResources,
 };
-
-const ThreadTitleMentionResourcesContext =
-  createContext<ThreadTitleMentionResources>(EMPTY_TITLE_MENTION_RESOURCES);
-
-export function useThreadTitleMentionResources(): ThreadTitleMentionResources {
-  return useContext(ThreadTitleMentionResourcesContext);
-}
-
-interface ThreadTitleMentionResourcesRef {
-  readonly current: ThreadTitleMentionResources;
-}
-
-const ThreadTitleMentionResourcesRefContext =
-  createContext<ThreadTitleMentionResourcesRef>({
-    current: EMPTY_TITLE_MENTION_RESOURCES,
-  });
-
-export function useThreadTitleMentionResourcesRef(): ThreadTitleMentionResourcesRef {
-  return useContext(ThreadTitleMentionResourcesRefContext);
-}
-
-export function useThreadRoutePath(): (
-  threadId: string,
-  projectId: string | undefined,
-  messageSeq: number | null,
-) => string {
-  const { threadById } = useThreadTitleMentionResources();
-
-  return (threadId, projectId, messageSeq) => {
-    const resolvedProjectId =
-      projectId ?? threadById.get(threadId)?.projectId ?? PERSONAL_PROJECT_ID;
-
-    return messageSeq === null
-      ? getThreadRoutePath({ projectId: resolvedProjectId, threadId })
-      : getMessageLinkPath({
-          projectId: resolvedProjectId,
-          threadId,
-          seq: messageSeq,
-        });
-  };
-}
 
 function areStringMapsEqual(
   left: ReadonlyMap<string, string>,

@@ -4,9 +4,8 @@ import {
   AUTOMATIONS_PLUGIN_ID,
   getPluginPanelRoutePath,
   getPluginsRoutePath,
-  getSkillsRoutePath,
   SKILLS_PANEL,
-  isToolsRoutePath,
+  isPluginsRoutePath,
 } from "@/lib/route-paths";
 import {
   hasWorkflowsPanel,
@@ -41,7 +40,6 @@ export type SidebarNavigationAction =
   | { kind: "new-thread" }
   | { kind: "search-threads" }
   | { kind: "open-extensions" }
-  | { kind: "open-skills" }
   | {
       kind: "open-plugin-panel";
       pluginId: string;
@@ -49,7 +47,7 @@ export type SidebarNavigationAction =
     };
 
 export type SidebarNavigationItemIcon =
-  | { kind: "host"; name: "new-thread" | "search" | "extensions" | "skills" }
+  | { kind: "host"; name: "new-thread" | "search" | "extensions" }
   | { kind: "plugin"; pluginId: string; icon: string | null };
 
 export interface SidebarNavigationItem {
@@ -144,9 +142,6 @@ const HOST_ROWS: readonly SidebarNavigationRow[] = [
   hostRow(PLUGINS_NAVIGATION_ITEM_ID, "Plugins", "extensions", {
     kind: "open-extensions",
   }),
-  hostRow(SKILLS_NAVIGATION_ITEM_ID, "Skills", "skills", {
-    kind: "open-skills",
-  }),
 ];
 
 export function createSidebarNavigationRows(
@@ -156,16 +151,8 @@ export function createSidebarNavigationRows(
     panelEntries.map(({ chrome }) => chrome),
   );
 
-  const hasSkills = panelEntries.some(
-    ({ chrome }) =>
-      chrome.pluginId === SKILLS_PANEL.pluginId &&
-      chrome.path === SKILLS_PANEL.path,
-  );
-
   return [
-    ...HOST_ROWS.filter(
-      (row) => !hasSkills || row.action.kind !== "open-skills",
-    ),
+    ...HOST_ROWS,
     ...panelEntries
       .filter(
         ({ chrome }) =>
@@ -304,11 +291,8 @@ export function resolveActiveSidebarNavigationItemId({
 }): string | null {
   if (pathname === "/") return NEW_THREAD_NAVIGATION_ITEM_ID;
 
-  if (isToolsRoutePath(pathname)) {
-    return pathname === getSkillsRoutePath() ||
-      pathname.startsWith(`${getSkillsRoutePath()}/`)
-      ? SKILLS_NAVIGATION_ITEM_ID
-      : PLUGINS_NAVIGATION_ITEM_ID;
+  if (isPluginsRoutePath(pathname)) {
+    return PLUGINS_NAVIGATION_ITEM_ID;
   }
 
   for (const row of rows) {
@@ -333,8 +317,6 @@ export function getResourceNavigationRoutePath(
   action: SidebarNavigationAction,
 ): string | null {
   if (action.kind === "open-extensions") return getPluginsRoutePath();
-
-  if (action.kind === "open-skills") return getSkillsRoutePath();
 
   return null;
 }

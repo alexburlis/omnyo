@@ -250,6 +250,7 @@ export function projectCachedThreadListEntries(
 export function restoreCachedThreadListEntries(
   queryClient: QueryClient,
   originals: ReadonlyMap<ThreadListEntry, ThreadListEntry>,
+  project: (thread: ThreadListEntry) => ThreadListEntry = (thread) => thread,
 ): void {
   applyToCachedThreadListsAndSidebarNavigation(queryClient, (list) => {
     let changed = false;
@@ -260,7 +261,7 @@ export function restoreCachedThreadListEntries(
       if (original === undefined) return thread;
       changed = true;
 
-      return original;
+      return project(original);
     });
 
     return changed ? next : list;

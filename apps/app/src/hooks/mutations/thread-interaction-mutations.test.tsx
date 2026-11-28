@@ -3,7 +3,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeEnvironment, makeHost } from "@omnyo/test-helpers/domain-fixtures";
-import { HttpError } from "@/lib/api";
+import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
@@ -28,7 +28,7 @@ vi.mock("@/hooks/useRealtimeSubscription", () => ({
   useThreadDetailRealtimeSubscription: vi.fn(),
 }));
 
-const hostOfflineError = new HttpError({
+const hostOfflineError = new OmnyoHttpError({
   status: 502,
   code: "host_unavailable",
   message: "Host is not connected",

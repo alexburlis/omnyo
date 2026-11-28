@@ -1,5 +1,4 @@
 import { appToast, AppToastContent, type AppToastTone } from "./app-toast";
-import { AppToastCommitDescription } from "./app-toast-descriptions";
 import { ArchivedThreadToastDescription } from "../thread/ArchivedThreadToastDescription";
 import { pluginNotificationDescription } from "../plugin/PluginNotificationDescription";
 import { Button } from "@omnyo/shared-ui/button";
@@ -46,28 +45,10 @@ interface ToastUsageHintProps {
   usage: readonly string[];
 }
 
-interface GitSuccessDescriptionParams {
-  commitSha: string;
-  commitSubject: string;
-}
-
 const LIVE_TOAST_DURATION = Infinity;
 
-const GIT_SUCCESS_COMMIT_SHA = "e547e81c0ffee1234567890abcdef123456789";
-
-const GIT_SUCCESS_COMMIT_SUBJECT = "Update provider CLI health toasts";
-
-function gitSuccessDescription({
-  commitSha,
-  commitSubject,
-}: GitSuccessDescriptionParams): ReactNode {
-  return (
-    <AppToastCommitDescription
-      commitSha={commitSha}
-      commitSubject={commitSubject}
-    />
-  );
-}
+const GIT_SUCCESS_COMMIT_DESCRIPTION =
+  "e547e81 · Update provider CLI health toasts";
 
 const TOAST_EXAMPLES: readonly ToastExample[] = [
   {
@@ -185,10 +166,7 @@ const TOAST_EXAMPLES: readonly ToastExample[] = [
     current: {
       tone: "success",
       title: "Commit created",
-      description: gitSuccessDescription({
-        commitSha: GIT_SUCCESS_COMMIT_SHA,
-        commitSubject: GIT_SUCCESS_COMMIT_SUBJECT,
-      }),
+      description: GIT_SUCCESS_COMMIT_DESCRIPTION,
     },
   },
   {

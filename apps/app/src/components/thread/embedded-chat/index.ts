@@ -17,3 +17,5 @@ export {
 export { useComposerTypeahead } from "./useComposerTypeahead";
 
 export { useQueuedMessageActions } from "./useQueuedMessageActions";
+
+export { useQueuedMessageComposerHost } from "./useQueuedMessageComposerHost";

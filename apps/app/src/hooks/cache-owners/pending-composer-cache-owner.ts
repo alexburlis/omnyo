@@ -1,15 +1,28 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type {
+  ThreadListEntry,
   ThreadQueuedMessage,
   QueuedMessageWork,
   ThreadStatusChangeMetadata,
   ThreadWorkSummary,
 } from "@omnyo/domain";
+import type {
+  SidebarBootstrapResponse,
+  ThreadResponse,
+} from "@omnyo/server-contract";
+import {
+  sidebarNavigationQueryKey,
+  threadDetailBootstrapQueryKey,
+  threadQueryKey,
+  threadsQueryKey,
+} from "../queries/query-keys";
+import { patchCachedQueryData } from "./cache-effect-utils";
 import {
   localQueuedMessageWork,
   projectLocalThreadWork,
   type LocalQueuedMessage,
 } from "./local-thread-work";
+import { applyToCachedThreadLists } from "./thread-list-cache-data";
 
 const removedQueuedMessagesByClient = new WeakMap<
   QueryClient,
@@ -132,6 +145,152 @@ export function settlePendingComposerThreadState(
   return [...state.inputs.values()].some((pending) => pending.kind === "active")
     ? null
     : state.authoritative;
+}
+
+export function pendingComposerThreadStatusQueryKeys(threadId: string) {
+  return [
+    sidebarNavigationQueryKey(),
+    threadsQueryKey(),
+    threadQueryKey(threadId),
+    threadDetailBootstrapQueryKey(threadId),
+  ];
+}
+
+export function cancelPendingComposerThreadStatusReads(
+  queryClient: QueryClient,
+  threadId: string,
+): Promise<void[]> {
+  return Promise.all(
+    pendingComposerThreadStatusQueryKeys(threadId).map((queryKey) =>
+      queryClient.cancelQueries({ queryKey }),
+    ),
+  );
+}
+
+function readCachedSidebarNavigationThread(
+  queryClient: QueryClient,
+  threadId: string,
+): ThreadListEntry | undefined {
+  const navigation = queryClient.getQueryData<SidebarBootstrapResponse>(
+    sidebarNavigationQueryKey(),
+  );
+
+  if (!navigation) return undefined;
+
+  for (const project of navigation.projects) {
+    const match = project.threads.find((thread) => thread.id === threadId);
+
+    if (match !== undefined) return match;
+  }
+
+  return navigation.personalProject.threads.find(
+    (thread) => thread.id === threadId,
+  );
+}
+
+function restoreCachedThreadStatus(
+  queryClient: QueryClient,
+  threadId: string,
+  restore: ThreadStatusFields,
+): void {
+  const mapRestored = (threads: ThreadListEntry[]) =>
+    threads.map((thread) =>
+      thread.id === threadId && thread.updatedAt <= restore.updatedAt
+        ? { ...thread, ...restore }
+        : thread,
+    );
+
+  applyToCachedThreadLists(queryClient, {
+    queryKey: threadsQueryKey(),
+    mapper: mapRestored,
+  });
+
+  patchCachedQueryData<SidebarBootstrapResponse>(
+    queryClient,
+    sidebarNavigationQueryKey(),
+    (navigation) => {
+      if (!navigation) return navigation;
+
+      return {
+        ...navigation,
+        projects: navigation.projects.map((project) => ({
+          ...project,
+          threads: mapRestored(project.threads),
+        })),
+        personalProject: {
+          ...navigation.personalProject,
+          threads: mapRestored(navigation.personalProject.threads),
+        },
+      };
+    },
+  );
+
+  queryClient.setQueryData<ThreadResponse>(
+    threadQueryKey(threadId),
+    (thread) => {
+      if (!thread) return thread;
+
+      return thread.updatedAt <= restore.updatedAt
+        ? { ...thread, ...restore }
+        : thread;
+    },
+  );
+}
+
+export function beginPendingComposerStatus(
+  queryClient: QueryClient,
+  threadId: string,
+  token: string,
+  kind: "active" | "queued",
+  {
+    cancelReads = true,
+    previous,
+    queuedMessage = null,
+  }: {
+    cancelReads?: boolean;
+    previous?: ThreadStatusFields | undefined;
+    queuedMessage?: LocalQueuedMessage | null;
+  } = {},
+): void {
+  if (cancelReads)
+    void cancelPendingComposerThreadStatusReads(queryClient, threadId);
+
+  retainPendingComposerThreadState(
+    queryClient,
+    threadId,
+    token,
+    kind,
+    previous ??
+      queryClient.getQueryData<ThreadResponse>(threadQueryKey(threadId)) ??
+      readCachedSidebarNavigationThread(queryClient, threadId),
+    queuedMessage,
+  );
+}
+
+export function settlePendingComposerStatus(
+  queryClient: QueryClient,
+  threadId: string,
+  token: string,
+  outcome: "sent" | "queued" | "failed",
+  { cancelReads = true }: { cancelReads?: boolean } = {},
+): void {
+  if (cancelReads)
+    void cancelPendingComposerThreadStatusReads(queryClient, threadId);
+
+  const restore = settlePendingComposerThreadState(
+    queryClient,
+    threadId,
+    token,
+    outcome,
+  );
+
+  if (restore !== null) {
+    restoreCachedThreadStatus(queryClient, threadId, restore);
+  }
+
+  for (const queryKey of pendingComposerThreadStatusQueryKeys(threadId)) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
 }
 
 export function getComposerThreadStateGeneration(
