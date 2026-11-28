@@ -218,7 +218,6 @@ configures the machine with optional configured `preset` and `image` names;
 - `omnyo server maintenance prepare rebind-plugin`
 - `omnyo server maintenance release`
 - `omnyo server maintenance repair-runtime`
-- `omnyo server maintenance adopt-identity`
 - `omnyo server move`
 - `omnyo server move status`
 - `omnyo server move cancel`
@@ -356,7 +355,6 @@ Read [thread command index](thread-command-index.md) for this topic.
 - `omnyo plugin update-jobs`
 - `omnyo plugin new`
 - `omnyo plugin types`
-- `omnyo plugin migrate`
 - `omnyo plugin build`
 - `omnyo plugin dev`
 - `omnyo plugin reload`

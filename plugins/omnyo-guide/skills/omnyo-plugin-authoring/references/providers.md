@@ -295,7 +295,7 @@ and environment setup, installation and version checks, tool presentation,
 bounded output, and recording. Read `provider-bridge-api-index.md` for every
 symbol, then read the installed declaration for its exact signature.
 
-For an ACP agent, use `@omnyo/plugin-sdk/provider-bridge/acp`. Re-export
+For an ACP agent, use `@omnyo/plugin-sdk/provider-bridge/acp-next`. Re-export
 `experimental_acpProviderBridge` as `experimental_providerBridge`. Supply a
 validated `acpLaunchSpec` and an ACP dialect in the static bridge options. The
 public ACP entrypoint includes the bridge, launch schema, agent probe, model
@@ -304,8 +304,8 @@ catalog, tool, and dialect contracts. The built-in dialects are `acp`
 `provider-bridge-api-index.md` for the complete export list.
 
 To register a custom dialect, import `experimental_registerAcpDialect` from
-`@omnyo/plugin-sdk/provider-bridge/acp-next`. Both SDK paths use the same
-bridge. Call `experimental_registerAcpDialect({ id, ...hooks })` at module
+`@omnyo/plugin-sdk/provider-bridge/acp-next`. Call
+`experimental_registerAcpDialect({ id, ...hooks })` at module
 load in the host artifact, using a unique dialect ID. Set `acpDialect` to
 that ID in the provider registration.
 

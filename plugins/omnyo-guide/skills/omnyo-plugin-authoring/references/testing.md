@@ -9,8 +9,7 @@ workspace and standalone plugins. The examples use Vitest. The packed package
 ships runtime JavaScript and portable
 declarations for all three testing entrypoints. A current scaffold already declares
 `@omnyo/plugin-sdk` as an exact devDependency, so the harness is on disk after
-`npm install`; an older plugin that still vendors `types/` must add that
-devDependency (or run `omnyo plugin migrate`) before tests can import the harness.
+`npm install`.
 Either way, install its optional peers too: `better-sqlite3` for backend tests,
 and React, React DOM, and Testing Library for frontend tests. Add jsdom as a
 test-runner development dependency.
@@ -295,7 +294,5 @@ Remaining reference examples in `examples/plugins/`:
 - The declarations you read are pinned to one SDK version, not a live view:
   new plugins get them from the exact `@omnyo/plugin-sdk` devDependency, older
   ones from a vendored `types/*.d.ts` copy. Run `omnyo plugin types` before
-  trusting either — it repins the devDependency or rewrites `types/` as
-  appropriate — and never fall back to a minified `dist/` bundle — see
-  "Looking up the exact API". `omnyo plugin migrate` moves an older plugin off the
-  vendored copy, but only when the user asks for it.
+  trusting them — it repins the devDependency — and never fall back to a
+  minified `dist/` bundle — see "Looking up the exact API".

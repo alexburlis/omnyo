@@ -12,10 +12,7 @@ This skill is a guide. Read the selected runtime's declarations for exact signat
    declarations.
 2. Read `node_modules/@omnyo/plugin-sdk/bundled-types/omnyo-plugin-sdk.d.ts`.
    The app and host entries use `omnyo-plugin-sdk-app.d.ts` and
-   `omnyo-plugin-sdk-host.d.ts`. Existing plugins with `types/*.d.ts` require
-   `omnyo plugin migrate` first. Migration displays its plan, asks before applying,
-   and requires `--yes` without interactive stdin. It preserves the original
-   declarations in `vendor/legacy-plugin-sdk-v1`. Migrate only an authorized plugin.
+   `omnyo-plugin-sdk-host.d.ts`.
 3. **`git clone --depth 1 https://github.com/get-bb/bb`** provides upstream
    reference implementations in `packages/plugin-sdk/src/`,
    `apps/server/src/services/plugins/`, and `plugins/`. Private Omnyo extensions

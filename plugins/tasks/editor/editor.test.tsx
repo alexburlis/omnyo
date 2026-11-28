@@ -6,6 +6,55 @@ import { POINTER_COARSE_QUERY } from "@/components/ui/hooks/use-pointer-coarse";
 import { createEditorExtensions } from "./extensions.js";
 import { TasksEditor } from "./tasks-editor.js";
 
+const EMPTY_RECT: DOMRect = {
+  x: 0,
+  y: 0,
+  width: 0,
+  height: 0,
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  toJSON: () => ({}),
+};
+
+const EMPTY_RECT_LIST = () =>
+  ({
+    length: 0,
+    item: () => null,
+    [Symbol.iterator]: function* () {},
+  }) as DOMRectList;
+
+if (typeof Range !== "undefined") {
+  if (!Range.prototype.getClientRects) {
+    Range.prototype.getClientRects = EMPTY_RECT_LIST;
+  }
+
+  if (!Range.prototype.getBoundingClientRect) {
+    Range.prototype.getBoundingClientRect = () => EMPTY_RECT;
+  }
+}
+
+if (typeof Element !== "undefined" && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = EMPTY_RECT_LIST;
+}
+
+if (typeof Text !== "undefined") {
+  if (!("getClientRects" in Text.prototype)) {
+    Object.defineProperty(Text.prototype, "getClientRects", {
+      configurable: true,
+      value: EMPTY_RECT_LIST,
+    });
+  }
+
+  if (!("getBoundingClientRect" in Text.prototype)) {
+    Object.defineProperty(Text.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value: () => EMPTY_RECT,
+    });
+  }
+}
+
 afterEach(cleanup);
 
 function mockPointerCoarse(matches: boolean): () => void {

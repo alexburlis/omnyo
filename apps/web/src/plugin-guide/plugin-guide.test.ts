@@ -3,8 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { plainSurfaceCopy } from "../../../../plugins/plugin-api-docs/src/surface-copy";
-import { SURFACE_GROUPS } from "../../../../plugins/plugin-api-docs/src/surfaces";
+import { plainSurfaceCopy } from "omnyo-plugin-plugin-api-docs/surface-copy";
+import { SURFACE_GROUPS } from "omnyo-plugin-plugin-api-docs/surfaces";
 import { PluginSurfaceIndex } from "./plugin-surface-index";
 
 const pluginsDir = new URL("../../../../plugins/", import.meta.url);
