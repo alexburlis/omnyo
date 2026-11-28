@@ -1,20 +1,21 @@
+import { RequestError } from "@agentclientprotocol/sdk";
 import { spawn, type ChildProcess } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAcpSessionModel } from "../session/session-model.js";
 import type { AcpSessionEvent } from "../session/session-types.js";
+import { acpRequestPermissionParamsSchema } from "../wire.js";
 import {
   ACP_AUTH_REQUIRED_CODE,
   AcpRequestTimeoutError,
   acpErrorCode,
   connectAcpClient,
-  decodeAcpPermissionRequest,
   type AcpClient,
   type AcpClientHandlers,
-  type AcpPermissionRequest,
   type AcpSessionUpdateNotification,
 } from "./acp-client.js";
+import { createAcpMessageStream } from "./message-stream.js";
 import {
   ACP_CLIENT_PROTOCOL_VERSION,
   AcpUnsupportedProtocolVersionError,
@@ -194,12 +195,12 @@ describe("message handling", () => {
   });
 
   it("passes permission options with kinds outside the v1 enum to the handler", async () => {
-    const requests: AcpPermissionRequest[] = [];
+    const requests: unknown[] = [];
 
     const peer = scriptedPeer({
       requests: {
         "session/request_permission": (params) => {
-          requests.push(decodeAcpPermissionRequest(params));
+          requests.push(params);
 
           return { outcome: { outcome: "selected", optionId: "o1" } };
         },
@@ -229,9 +230,13 @@ describe("message handling", () => {
     ]);
   });
 
-  it("rejects a permission request without options as invalid params", async () => {
+  it("answers with invalid params when an inbound handler throws RequestError.invalidParams", async () => {
     const peer = scriptedPeer({
-      requests: { "session/request_permission": decodeAcpPermissionRequest },
+      requests: {
+        "session/request_permission": () => {
+          throw RequestError.invalidParams();
+        },
+      },
     });
 
     peer.feed({
@@ -242,6 +247,44 @@ describe("message handling", () => {
     });
     await peer.nextWritten(1);
     expect(peer.written).toMatchObject([{ id: 6, error: { code: -32602 } }]);
+  });
+
+  it("drops lines that exceed maxLineBytes and keeps reading subsequent messages", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const updates: unknown[] = [];
+    const discarded: Array<[string, string]> = [];
+
+    const stream = createAcpMessageStream({
+      input,
+      output,
+      closeOnInputEnd: true,
+      maxLineBytes: 128,
+      onSessionUpdate: (params) => updates.push(params),
+      onDiscard: (reason, line) => discarded.push([reason, line]),
+    });
+
+    const reader = stream.readable.getReader();
+
+    input.write(`${JSON.stringify({ huge: "x".repeat(256) })}\n`);
+    input.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "s1", update: { sessionUpdate: "ok" } },
+      })}\n`,
+    );
+    input.end();
+
+    await expect(reader.read()).resolves.toEqual({
+      done: true,
+      value: undefined,
+    });
+    expect(discarded).toHaveLength(1);
+    expect(discarded[0]?.[0]).toBe("line-too-long");
+    expect(updates).toEqual([
+      { sessionId: "s1", update: { sessionUpdate: "ok" } },
+    ]);
   });
 });
 
@@ -474,7 +517,7 @@ describe("against the fake agent process", () => {
         },
         requests: {
           "session/request_permission": (params) => {
-            const request = decodeAcpPermissionRequest(params);
+            const request = acpRequestPermissionParamsSchema.parse(params);
             events.push(...model.actionRequested("permission"));
 
             const option = request.options.find(

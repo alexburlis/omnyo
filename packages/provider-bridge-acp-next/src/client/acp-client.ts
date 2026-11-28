@@ -8,7 +8,6 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { Readable, Writable } from "node:stream";
 import { isJsonObject, readString } from "../session/decode.js";
-import type { AcpJsonObject } from "../session/session-types.js";
 import {
   createAcpMessageStream,
   type AcpDiscardReason,
@@ -23,20 +22,6 @@ export const ACP_REQUEST_CANCELLED_CODE = -32800;
 export interface AcpSessionUpdateNotification {
   sessionId: string;
   update: unknown;
-}
-
-export interface AcpPermissionOption {
-  optionId: string;
-  name: string;
-  kind: string;
-}
-
-export interface AcpPermissionRequest {
-  sessionId: string;
-  toolCall: AcpJsonObject;
-  options: AcpPermissionOption[];
-  title?: string;
-  description?: string;
 }
 
 export interface AcpRequestContext {
@@ -98,63 +83,6 @@ export class AcpRequestTimeoutError extends Error {
 
 export function acpErrorCode(error: unknown): number | undefined {
   return error instanceof RequestError ? error.code : undefined;
-}
-
-export function decodeAcpPermissionRequest(
-  params: unknown,
-): AcpPermissionRequest {
-  if (!isJsonObject(params)) {
-    throw RequestError.invalidParams();
-  }
-
-  const sessionId = readString(params, "sessionId");
-  const rawOptions = params["options"];
-
-  if (sessionId === undefined || !Array.isArray(rawOptions)) {
-    throw RequestError.invalidParams();
-  }
-
-  const options: AcpPermissionOption[] = [];
-
-  for (const entry of rawOptions) {
-    if (!isJsonObject(entry)) {
-      continue;
-    }
-
-    const optionId = readString(entry, "optionId");
-
-    if (optionId === undefined) {
-      continue;
-    }
-
-    options.push({
-      optionId,
-      name: readString(entry, "name") ?? optionId,
-      kind: readString(entry, "kind") ?? "",
-    });
-  }
-
-  const subject = params["subject"];
-
-  const subjectToolCall =
-    isJsonObject(subject) && isJsonObject(subject["toolCall"])
-      ? subject["toolCall"]
-      : undefined;
-
-  const toolCall = isJsonObject(params["toolCall"])
-    ? params["toolCall"]
-    : (subjectToolCall ?? {});
-
-  const title = readString(params, "title");
-  const description = readString(params, "description");
-
-  return {
-    sessionId,
-    toolCall,
-    options,
-    ...(title !== undefined ? { title } : {}),
-    ...(description !== undefined ? { description } : {}),
-  };
 }
 
 export function connectAcpClient(options: AcpClientOptions): AcpClient {

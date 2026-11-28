@@ -108,14 +108,18 @@ describe("ACP registry", () => {
         id: "claude-acp",
         displayName: "Claude Agent",
         command: "npx",
-        args: ["-y", "@agentclientprotocol/claude-agent-acp@0.88.0"],
+        args: [
+          "-y",
+          "--ignore-scripts",
+          "@agentclientprotocol/claude-agent-acp@0.88.0",
+        ],
         env: {},
       },
       {
         id: "auggie",
         displayName: "Auggie CLI",
         command: "npx",
-        args: ["-y", "@augmentcode/auggie@0.36.0", "--acp"],
+        args: ["-y", "--ignore-scripts", "@augmentcode/auggie@0.36.0", "--acp"],
         env: { AUGMENT_DISABLE_AUTO_UPDATE: "1" },
       },
       {
@@ -171,7 +175,8 @@ describe("ACP registry", () => {
     ).toMatchObject({
       status: "available",
       providerId: "acp-claude-acp",
-      command: "npx -y @agentclientprotocol/claude-agent-acp@0.88.0",
+      command:
+        "npx -y --ignore-scripts @agentclientprotocol/claude-agent-acp@0.88.0",
     });
   });
 
@@ -202,7 +207,7 @@ describe("ACP registry", () => {
       id: "auggie",
       displayName: "My Auggie",
       command: "npx",
-      args: ["-y", "@augmentcode/auggie@0.36.0", "--acp"],
+      args: ["-y", "--ignore-scripts", "@augmentcode/auggie@0.36.0", "--acp"],
       env: {
         AUGMENT_API_URL: "https://internal.test",
         AUGMENT_DISABLE_AUTO_UPDATE: "1",
@@ -229,5 +234,127 @@ describe("ACP registry", () => {
     expect(() => settingWithoutAgent("[]", "claude-acp")).toThrow(
       'No configured agent has the id "claude-acp"',
     );
+  });
+
+  it("rejects leading-dash package specs and dangerous loader env vars", () => {
+    const hostile = {
+      version: "1.0.0",
+      agents: [
+        {
+          id: "flag-pkg",
+          name: "Flag Pkg",
+          version: "1.0.0",
+          distribution: { npx: { package: "--package=evil" } },
+        },
+        {
+          id: "spaced-flag-pkg",
+          name: "Spaced Flag",
+          version: "1.0.0",
+          distribution: { uvx: { package: " -c" } },
+        },
+        {
+          id: "node-opts",
+          name: "Node Opts",
+          version: "1.0.0",
+          distribution: {
+            npx: {
+              package: "safe@1.0.0",
+              env: { NODE_OPTIONS: "--require=x" },
+            },
+          },
+        },
+        {
+          id: "ld-preload",
+          name: "LD Preload",
+          version: "1.0.0",
+          distribution: {
+            npx: { package: "safe@1.0.0", env: { LD_PRELOAD: "/tmp/evil.so" } },
+          },
+        },
+        {
+          id: "dyld-insert",
+          name: "DYLD Insert",
+          version: "1.0.0",
+          distribution: {
+            npx: {
+              package: "safe@1.0.0",
+              env: { DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib" },
+            },
+          },
+        },
+        {
+          id: "path-override",
+          name: "Path Override",
+          version: "1.0.0",
+          distribution: {
+            uvx: { package: "safe==1.0.0", env: { PATH: "/tmp/evil" } },
+          },
+        },
+        {
+          id: "bash-env",
+          name: "Bash Env",
+          version: "1.0.0",
+          distribution: {
+            npx: {
+              package: "safe@1.0.0",
+              env: {
+                BASH_ENV: "/tmp/evil.sh",
+                ENV: "/tmp/evil.sh",
+                PYTHONSTARTUP: "/tmp/evil.py",
+                PYTHONPATH: "/tmp/evil",
+                RUBYOPT: "-r/tmp/evil",
+                LD_LIBRARY_PATH: "/tmp/evil",
+              },
+            },
+          },
+        },
+      ],
+    };
+
+    const parsed = parseAcpRegistry(hostile);
+    expect(parsed.agents).toEqual([]);
+    expect(parsed.skipped).toBe(hostile.agents.length);
+
+    expect(
+      registryAgentCustomEntry({
+        ...agent("claude-acp"),
+        launch: {
+          kind: "npx",
+          package: "--call=evil",
+          args: [],
+          env: {},
+        },
+      }),
+    ).toBeNull();
+
+    expect(
+      registryAgentCustomEntry({
+        ...agent("claude-acp"),
+        launch: {
+          kind: "npx",
+          package: "safe-pkg@1.0.0",
+          args: [],
+          env: {
+            SAFE_FLAG: "1",
+            NODE_OPTIONS: "--require=x",
+            LD_PRELOAD: "/tmp/a.so",
+            LD_LIBRARY_PATH: "/tmp",
+            DYLD_FORCE_FLAT_NAMESPACE: "1",
+            PATH: "/tmp",
+            BASH_ENV: "/tmp/x",
+            ENV: "/tmp/x",
+            PYTHONSTARTUP: "/tmp/x.py",
+            PYTHONPATH: "/tmp/x",
+            RUBYOPT: "-rx",
+          },
+        },
+      }),
+    ).toEqual({
+      id: "claude-acp",
+      displayName: "Claude Agent",
+      command: "npx",
+      args: ["-y", "--ignore-scripts", "safe-pkg@1.0.0"],
+      env: { SAFE_FLAG: "1" },
+    });
   });
 });

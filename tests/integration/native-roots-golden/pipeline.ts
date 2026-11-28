@@ -24,7 +24,7 @@ import {
   KNOWN_ACP_AGENTS,
   acpProviderDeclaration,
   resolveAcpNativeRoots,
-} from "../../../plugins/provider-acp/src/native-roots/index.js";
+} from "../../../plugins/provider-acp-next/src/native-roots/index.js";
 import {
   CLAUDE_NATIVE_ROOTS_DECLARATION,
   resolveClaudeNativeRoots,
