@@ -153,7 +153,7 @@ const PUBLIC_PLUGIN_SDK_EXPORT_NAMES = [
   "omnyo-plugin-sdk.d.ts",
   "omnyo-plugin-sdk-provider-bridge.d.ts",
   "omnyo-plugin-sdk-provider-bridge-testing.d.ts",
-  "omnyo-plugin-sdk-provider-bridge-acp.d.ts",
+  "omnyo-plugin-sdk-provider-bridge-acp-next.d.ts",
   "omnyo-plugin-sdk-host.d.ts",
   "omnyo-plugin-sdk-testing.d.ts",
 ].flatMap((filename) =>

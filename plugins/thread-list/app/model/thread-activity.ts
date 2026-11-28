@@ -96,7 +96,7 @@ export function resolveThreadStatus(
   if (stopping && hasThreadListWorkingActivity(state))
     return {
       accessibleLabel: STOPPING_ROW_STATUS.label,
-      indicatorKind: "none",
+      indicatorKind: "open",
       rowStatusIsVisible: true,
       rowStatus: STOPPING_ROW_STATUS,
     };
@@ -105,9 +105,7 @@ export function resolveThreadStatus(
 
   const rowStatusIsVisible =
     rowStatus !== null &&
-    (indicatorKind === "open" ||
-      indicatorKind === "none" ||
-      indicatorKind === "draft");
+    (indicatorKind === "open" || indicatorKind === "draft");
 
   return {
     accessibleLabel: rowStatusIsVisible

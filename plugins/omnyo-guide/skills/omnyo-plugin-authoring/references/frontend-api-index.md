@@ -364,6 +364,9 @@ Read the installed SDK declarations for the exact current signatures.
 - `experimental_AppContext`
 - `experimental_AppNavigate`
 - `PluginSdkApp`
+- `PluginResourceKey`
+- `PluginResourceOptions`
+- `PluginResourceState`
 - `JsonValue`
 - `ReadonlyJsonValue`
 - `PluginRpcCallArgs`

@@ -724,7 +724,7 @@ describe("chat notice cards", () => {
         planMode: 0,
         goals: 0,
       },
-      indicator: "none",
+      indicator: "open",
       indicatorLabel: null,
       isUnread: true,
       isPinned: false,

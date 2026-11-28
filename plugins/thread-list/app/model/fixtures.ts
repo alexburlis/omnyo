@@ -94,7 +94,7 @@ export function makeSidebarThread(
     runtimeStatus: "idle",
     queuedWork: "none",
     hasPendingInteraction: false,
-    indicator: "none",
+    indicator: "open",
     indicatorLabel: null,
     isUnread: (lastReadAt ?? 0) < latestAttentionAt,
     isPinned: pinnedAt !== null,

@@ -17,10 +17,6 @@ export const APP_UPDATE_STATE_FILE_NAME = "omnyo-app-update.json";
 
 export const APP_UPDATE_SHIM_LOCK_FILE_NAME = "omnyo-app-update-shim.json";
 
-export const LEGACY_APP_UPDATE_STATE_FILE_V1 = "bb-app-update.json";
-
-export const LEGACY_APP_UPDATE_SHIM_FILE_V1 = "bb-app-update-shim.json";
-
 export const APP_UPDATE_VERSIONS_DIR_NAME = "app-versions";
 
 export const APP_UPDATE_PASSIVE_MODE = "passive";

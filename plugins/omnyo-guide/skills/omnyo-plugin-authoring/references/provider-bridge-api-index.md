@@ -86,14 +86,19 @@ Context breakdowns are optional snapshots on `contextWindow` deltas:
 - `experimental_clampPercent`
 - `experimental_commandOutput`
 - `experimental_compareVersions`
+- `experimental_createBridgeCommandDecoder`
+- `experimental_createBridgeRuntimeRequestBroker`
 - `experimental_defineProviderBridge`
 - `experimental_downloadedInstallerCommand`
 - `experimental_fileReadPresentation`
+- `experimental_filterBridgeChildEnvOverrides`
 - `experimental_formatCommand`
 - `experimental_importLegacyOwnedToolNameV1(name)` — the canonical name for one
   of the two recorded V1 workflow tool names, else `null`;
   a read-only transcript helper that grants no registration, dispatch or replay
 - `experimental_installationVerification`
+- `experimental_isBlockedBridgeChildEnvKey`
+- `experimental_isPathWithinDirectory`
 - `experimental_isProviderBridgeRecording`
 - `experimental_killPortableProcess` — end a child from
   `experimental_spawnPortableProcess`; terminates the whole process tree on
@@ -213,16 +218,19 @@ Context breakdowns are optional snapshots on `contextWindow` deltas:
 - `BackgroundTaskUsage`
 - `BoundedLineReaderArgs`
 - `BridgeCapabilities`
+- `BridgeCommandDiscriminatedUnion`
 - `BridgeErrorData`
 - `BridgeExecutionOptions`
 - `BridgeGrammarVersions`
 - `BridgeJsonRpcResponse`
+- `BridgeRuntimeRequestMessage`
 - `BridgeSendError`
 - `BridgeSteerMode`
 - `BridgeToolCallRequest`
 - `BuildInteractiveResponseArgs`
-- `ClaudeTaskToolOutput`
 - `ClientTurnRequestId`
+- `DecodedBridgeCommandRequest`
+- `FilterBridgeChildEnvOverridesOptions`
 - `DecodedInteractiveRequest`
 - `DeltaBackgroundTaskShape`
 - `DeltaDelegationShape`
