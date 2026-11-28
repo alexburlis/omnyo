@@ -104,6 +104,11 @@ reaches a status.
 - `omnyo settings ui set`
 - `omnyo settings ui reset`
 - `omnyo settings usage`
+- `omnyo settings usage analytics`
+- `omnyo settings usage count`
+- `omnyo settings usage erase`
+- `omnyo settings usage preview`
+- `omnyo settings usage status`
 - `omnyo settings version`
 - `omnyo settings reload`
 
@@ -166,6 +171,7 @@ readiness. The default waits for a complete refresh.
 - `omnyo provider claude-profile login-cancel`
 - `omnyo provider claude-profile default`
 - `omnyo provider claude-profile pilot`
+- `omnyo provider claude-profile remove`
 
 ## machine
 
@@ -193,9 +199,11 @@ readiness. The default waits for a complete refresh.
 - `omnyo machine retry-update`
 - `omnyo machine provider-cli`
 - `omnyo machine provider-cli status`
-- `omnyo machine provider-cli detect <machine>` checks for Claude Code, Codex, and ACP executables.
-- `omnyo machine rtk-status <machine>` checks the machine's agent PATH.
+- `omnyo machine provider-cli detect`
 - `omnyo machine provider-cli install`
+- `omnyo machine rtk-status`
+
+`omnyo machine provider-cli detect <machine>` checks for Claude Code, Codex, and ACP executables. `omnyo machine rtk-status <machine>` checks the machine's agent PATH.
 
 `omnyo thread spawn --new-machine <provider-id>` creates a machine for a new
 environment and requires `--environment-provider <id>`. For a composed option,

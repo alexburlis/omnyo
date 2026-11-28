@@ -8,12 +8,20 @@ import {
   type CommandGroupDeps,
 } from "../command-groups.js";
 
-const COMMAND_INDEX_PATH = fileURLToPath(
-  new URL(
-    "../../../../plugins/omnyo-guide/skills/omnyo-cli/references/command-index.md",
-    import.meta.url,
+const COMMAND_INDEX_PATHS = [
+  fileURLToPath(
+    new URL(
+      "../../../../plugins/omnyo-guide/skills/omnyo-cli/references/command-index.md",
+      import.meta.url,
+    ),
   ),
-);
+  fileURLToPath(
+    new URL(
+      "../../../../plugins/omnyo-guide/skills/omnyo-cli/references/thread-command-index.md",
+      import.meta.url,
+    ),
+  ),
+];
 
 const OMNYO_CLI_SKILL_ROOT = fileURLToPath(
   new URL("../../../../plugins/omnyo-guide/skills/omnyo-cli", import.meta.url),
@@ -61,7 +69,9 @@ describe("omnyo-cli skill command index", () => {
       register(program, deps);
     }
 
-    const index = readFileSync(COMMAND_INDEX_PATH, "utf8");
+    const index = COMMAND_INDEX_PATHS.map((filePath) =>
+      readFileSync(filePath, "utf8"),
+    ).join("\n");
 
     const documented = new Set(
       [...index.matchAll(/^- `omnyo ([^`]+)`$/gm)].map((match) => match[1]),
