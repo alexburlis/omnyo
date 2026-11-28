@@ -24,6 +24,7 @@
 !packages/process-utils/src/**
 !assets/omnyo-logo.svg
 !plugins
+!plugins/plugin-api-docs
 !plugins/*/package.json
 !plugins/*/*.svg
 !plugins/*/icons

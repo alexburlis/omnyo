@@ -116,7 +116,7 @@ jobs:
   tests:
     name: Tests (${{ matrix.shard }})
     needs: plan
-    if: length(fromJSON(needs.plan.outputs.plan).tests.include) > 0
+    if: toJSON(fromJSON(needs.plan.outputs.plan).tests.include) != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
