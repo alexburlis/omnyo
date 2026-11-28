@@ -7,6 +7,7 @@ import {
   makeTempDir,
 } from "../test/command/dispatch-helpers.js";
 import {
+  isSupportedClaudeCodeVersion,
   manageClaudeProfiles,
   setClaudeCheckTimeoutForTests,
   withClaudeProfileEnvironment,
@@ -15,9 +16,13 @@ import { RuntimeManager } from "./runtime-manager.js";
 
 afterEach(cleanupTempDirs);
 
-async function fixture() {
+async function fixture(optionsInput?: {
+  versionOutput?: string;
+  extraShellEnv?: Record<string, string>;
+}) {
   const dataDir = await makeTempDir("omnyo-native-claude-profiles-");
   const executable = path.join(dataDir, "claude");
+  const versionOutput = optionsInput?.versionOutput ?? "2.1.331 (Claude Code)";
   await fs.writeFile(
     executable,
     `#!${process.execPath}
@@ -28,7 +33,7 @@ const slowMarker = require("node:path").join(
 if (require("node:fs").existsSync(slowMarker)) {
   setTimeout(() => {}, 10_000);
 } else if (process.argv[2] === "--version") {
-  console.log("2.1.331 (Claude Code)");
+  console.log(${JSON.stringify(versionOutput)});
 } else {
   const fs = require("node:fs");
   const path = require("node:path");
@@ -57,6 +62,7 @@ if (require("node:fs").existsSync(slowMarker)) {
       ...Object.fromEntries(Object.keys(process.env).map((key) => [key, ""])),
       HOME: dataDir,
       OMNYO_CLAUDE_CODE_EXECUTABLE: executable,
+      ...optionsInput?.extraShellEnv,
     },
   });
 
@@ -252,5 +258,62 @@ describe.skipIf(process.platform !== "darwin")(
         restore();
       }
     });
+
+    it.each([
+      ["2.1.331 (Claude Code)", true],
+      ["2.1.332 (Claude Code)", true],
+      ["2.2.0 (Claude Code)", true],
+      ["2.1.330 (Claude Code)", false],
+      ["2.0.999 (Claude Code)", false],
+      ["3.0.0 (Claude Code)", false],
+      ["malformed output", false],
+    ])(
+      "evaluates native support for version %s as %s",
+      async (versionOutput, expectedSupported) => {
+        const { options } = await fixture({ versionOutput });
+
+        await expect(
+          manageClaudeProfiles({ action: "list" }, options),
+        ).resolves.toMatchObject({ supported: expectedSupported });
+      },
+    );
+
+    it("supports OMNYO_CLAUDE_PROFILES_ALLOW_UNVERIFIED_VERSION=1 override", async () => {
+      const { options } = await fixture({
+        versionOutput: "3.0.0 (Claude Code)",
+        extraShellEnv: { OMNYO_CLAUDE_PROFILES_ALLOW_UNVERIFIED_VERSION: "1" },
+      });
+
+      await expect(
+        manageClaudeProfiles({ action: "list" }, options),
+      ).resolves.toMatchObject({ supported: true });
+    });
   },
 );
+
+describe("isSupportedClaudeCodeVersion", () => {
+  it("accepts 2.x releases at or above 2.1.331 and rejects older, next-major, or malformed output", () => {
+    expect(isSupportedClaudeCodeVersion("2.1.331 (Claude Code)\n")).toBe(true);
+    expect(isSupportedClaudeCodeVersion("2.1.332 (Claude Code)")).toBe(true);
+    expect(isSupportedClaudeCodeVersion("2.2.0 (Claude Code)")).toBe(true);
+    expect(isSupportedClaudeCodeVersion("2.1.332-beta.1 (Claude Code)")).toBe(
+      true,
+    );
+    expect(isSupportedClaudeCodeVersion("2.1.331-beta.1 (Claude Code)")).toBe(
+      false,
+    );
+    expect(isSupportedClaudeCodeVersion("2.1.330 (Claude Code)")).toBe(false);
+    expect(isSupportedClaudeCodeVersion("2.0.400 (Claude Code)")).toBe(false);
+    expect(isSupportedClaudeCodeVersion("1.9.999 (Claude Code)")).toBe(false);
+    expect(isSupportedClaudeCodeVersion("3.0.0 (Claude Code)")).toBe(false);
+    expect(isSupportedClaudeCodeVersion("not a version")).toBe(false);
+    expect(
+      isSupportedClaudeCodeVersion("3.0.0 (Claude Code)", {
+        allowUnverified: true,
+      }),
+    ).toBe(true);
+    expect(
+      isSupportedClaudeCodeVersion("   ", { allowUnverified: true }),
+    ).toBe(false);
+  });
+});

@@ -18,7 +18,6 @@ vi.mock("node:fs", async (importOriginal) => {
     "daemon-bundle.mjs",
     "omnyo",
     "omnyo-provider-bridge-worker.mjs",
-    "omnyo-parcel-watcher-child.mjs",
     "omnyo-plugin-host-worker.mjs",
     "omnyo-file-search-worker.mjs",
     "omnyo-process-launcher-worker.mjs",

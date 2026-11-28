@@ -1,21 +1,53 @@
-import { mkdir, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, realpath, rm } from "node:fs/promises";
+import path from "node:path";
 import {
   experimental_defineHostEntry,
   experimental_killProcessesWithCwdUnder,
 } from "@omnyo/plugin-sdk/host";
 import { personalWorkspaceHostContract } from "./contract.js";
 import {
+  allowedWorkspaceRoots,
   assertRemovableWorkspacePath,
+  PersonalWorkspacePathError,
   resolveWorkspacePath,
 } from "./host/paths.js";
 
-async function pathExists(target: string): Promise<boolean> {
+async function inspectTarget(
+  target: string,
+): Promise<{ exists: boolean; isSymlink: boolean }> {
   try {
-    await stat(target);
+    const entry = await lstat(target);
 
-    return true;
+    return { exists: true, isSymlink: entry.isSymbolicLink() };
   } catch {
-    return false;
+    return { exists: false, isSymlink: false };
+  }
+}
+
+async function assertRealParentAllowed(args: {
+  dataDir: string;
+  target: string;
+}): Promise<void> {
+  const realParent = await realpath(path.dirname(args.target)).catch(
+    () => null,
+  );
+
+  if (realParent === null) {
+    return;
+  }
+
+  const realRoots = (
+    await Promise.all(
+      allowedWorkspaceRoots(args.dataDir).map((root) =>
+        realpath(root).catch(() => null),
+      ),
+    )
+  ).filter((root): root is string => root !== null);
+
+  if (!realRoots.includes(realParent)) {
+    throw new PersonalWorkspacePathError(
+      `Refusing to remove a path outside the personal workspace roots: ${args.target}`,
+    );
   }
 }
 
@@ -46,9 +78,19 @@ export function createPersonalWorkspaceHostEntry() {
                 path: input.path,
               });
 
-        const existed = await pathExists(target);
+        const inspection = await inspectTarget(target);
 
-        if (existed) {
+        if (inspection.isSymlink) {
+          throw new PersonalWorkspacePathError(
+            `Refusing to remove a symlink workspace path: ${target}`,
+          );
+        }
+
+        if (inspection.exists) {
+          await assertRealParentAllowed({
+            dataDir: context.experimental_paths.dataDir,
+            target,
+          });
           await experimental_killProcessesWithCwdUnder({
             directories: [target],
           });
@@ -56,7 +98,7 @@ export function createPersonalWorkspaceHostEntry() {
 
         await rm(target, { recursive: true, force: true });
 
-        return { removed: existed };
+        return { removed: inspection.exists };
       },
     },
   });

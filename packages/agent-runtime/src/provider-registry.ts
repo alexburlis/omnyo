@@ -1,3 +1,4 @@
+import { isBlockedBridgeChildEnvKey } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import {
   createBridgeProtocolAdapter,
   type BridgeProtocolAdapter,
@@ -62,6 +63,10 @@ function pickDeclaredEnv(
   const picked: Record<string, string> = {};
 
   for (const name of names) {
+    if (isBlockedBridgeChildEnvKey(name)) {
+      continue;
+    }
+
     const value = env[name];
 
     if (value !== undefined && value !== "") picked[name] = value;

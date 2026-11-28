@@ -49,7 +49,42 @@ const POSSIBLE_CREDENTIAL_LABEL_PATTERN =
 const JSON_TEXT_PATTERN =
   /^\s*(?:\{\s*(?:"|\}|$)|\[\s*(?:"|\{|\[|\]|-?\d|true\b|false\b|null\b|$))/;
 
+const CREDENTIAL_LABEL_PATTERN =
+  /(?<![\w.-])(["']?([\w.-]+)["']?[ \t]*[:=][ \t]*)/g;
+
+const QUOTED_OR_TOKEN_VALUE_PATTERN =
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;{}]+/y;
+
+const AUTHORIZATION_VALUE_PATTERN =
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z][A-Za-z0-9._-]*[ \t]+[A-Za-z0-9._-]+=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',{}<>]+)(?:[ \t]*,[ \t]*[A-Za-z0-9._-]+=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',{}<>]+))*|[A-Za-z][A-Za-z0-9._-]*[ \t]+[^\s"',;{}<>]+|[^\s"',;{}]+/y;
+
+const COOKIE_VALUE_PATTERN =
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:[^\s"',;{}]+=(?:"[^"\r\n]*"|[^\s"',;{}]*)|[^\s"',;{}]+)(?:[ \t]*;[ \t]*(?:Expires=[^;\r\n"'{}\]]+|[^\s"',;{}]+=(?:"[^"\r\n]*"|[^\s"',;{}]*)|(?:HttpOnly|Secure|Partitioned)\b)|[ \t]*,[ \t]*[^\s"',;{}]+=(?:"[^"\r\n]*"|[^\s"',;{}]*))*/iy;
+
 const knownValuePatterns = new WeakMap<readonly string[], RegExp | undefined>();
+
+function normalizeFieldName(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .toUpperCase();
+}
+
+function isTokenCounterField(normalized: string): boolean {
+  return /^(?:TOKEN_USAGE|TOKENS_USAGE|TOKEN_COUNTS?|TOKENS_USED|TOKEN_LIMITS?|TOKEN_BUDGETS?|TOKEN_WINDOW|(?:TOTAL|INPUT|OUTPUT|CACHED_INPUT|REASONING_OUTPUT|PROMPT|COMPLETION|CONTEXT|CACHE_CREATION_INPUT|CACHE_READ_INPUT|MAX|MIN|USED|REMAINING)_TOKENS)$/.test(
+    normalized,
+  );
+}
+
+function isNumericCounterField(name: string): boolean {
+  const normalized = normalizeFieldName(name);
+
+  if (isTokenCounterField(normalized)) return true;
+
+  return /(?:^|_)(?:USAGE|COUNTS?|TOTALS?|LIMITS?|BUDGETS?|SIZES?|LENGTHS?|WINDOW|MS|SECONDS|BYTES|CHARS)(?:_|$)/.test(
+    normalized,
+  );
+}
 
 export function isCredentialField(name: string): boolean {
   const cached = credentialFieldNames.get(name);
@@ -66,16 +101,33 @@ export function isCredentialField(name: string): boolean {
 }
 
 function classifyCredentialField(name: string): boolean {
-  const normalized = name
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/[^A-Za-z0-9]+/g, "_")
-    .toUpperCase();
+  const normalized = normalizeFieldName(name);
 
   if (/^(?:NEXT_PUBLIC_|PUBLIC_|VITE_)/.test(normalized)) return false;
+
+  if (isTokenCounterField(normalized)) return false;
 
   return /(?:^|_)(?:PASSWORDS?|PASSWDS?|SECRETS?|TOKENS?|API_KEYS?|AUTHORIZATION|ACCESS_KEYS?|PRIVATE_KEYS?|CREDENTIALS?|COOKIES?)(?:_|$)/.test(
     normalized,
   );
+}
+
+function matchCredentialLabelValue(
+  text: string,
+  start: number,
+  name: string,
+): string | undefined {
+  const normalized = normalizeFieldName(name);
+
+  const pattern = /(?:^|_)AUTHORIZATION$/.test(normalized)
+    ? AUTHORIZATION_VALUE_PATTERN
+    : /(?:^|_)COOKIES?$/.test(normalized)
+      ? COOKIE_VALUE_PATTERN
+      : QUOTED_OR_TOKEN_VALUE_PATTERN;
+
+  pattern.lastIndex = start;
+
+  return pattern.exec(text)?.[0];
 }
 
 function redactCredentialLabels(text: string): string {
@@ -86,26 +138,23 @@ function redactCredentialLabels(text: string): string {
   const parts: string[] = [];
   let cursor = 0;
 
-  for (const match of text.matchAll(
-    /(?<![\w.-])(["']?([\w.-]+)["']?[ \t]*[:=][ \t]*)/g,
-  )) {
+  for (const match of text.matchAll(CREDENTIAL_LABEL_PATTERN)) {
     const name = match[2]?.replace(/^[^A-Za-z]+/, "");
     const start = match.index + match[0].length;
 
     if (name === undefined || !isCredentialField(name) || start < cursor)
       continue;
 
-    const value = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;{}]+)/.exec(
-      text.slice(start),
-    )?.[0];
+    const value = matchCredentialLabelValue(text, start, name);
 
     if (value === undefined) continue;
 
-    const quote = value.startsWith('"')
-      ? '"'
-      : value.startsWith("'")
-        ? "'"
-        : "";
+    const quote =
+      value.length >= 2 && value.startsWith('"') && value.endsWith('"')
+        ? '"'
+        : value.length >= 2 && value.startsWith("'") && value.endsWith("'")
+          ? "'"
+          : "";
 
     parts.push(
       text.slice(cursor, start),
@@ -179,7 +228,27 @@ function createCredentialRedactor(
     return redactCredentialLabels(result);
   };
 
+  const matchesKnownValue = (value: string): boolean => {
+    if (exactPattern === undefined) return false;
+    exactPattern.lastIndex = 0;
+
+    return exactPattern.test(value);
+  };
+
   let nodes = 0;
+
+  const defineOwnProperty = (
+    target: Record<string, unknown>,
+    key: string,
+    value: unknown,
+  ): void => {
+    Object.defineProperty(target, key, {
+      configurable: true,
+      enumerable: true,
+      value,
+      writable: true,
+    });
+  };
 
   const visit = (
     current: object,
@@ -187,25 +256,81 @@ function createCredentialRedactor(
     credentialContext: boolean,
   ): object => {
     if (depth > MAX_DEPTH) throw new CredentialRedactionError();
-    let copy: object | null = null;
 
-    for (const [key, child] of Object.entries(current)) {
+    if (Array.isArray(current)) {
+      let copy: unknown[] | null = null;
+
+      for (let index = 0; index < current.length; index += 1) {
+        nodes += 1;
+
+        if (nodes > MAX_NODES) throw new CredentialRedactionError();
+
+        const child: unknown = current[index];
+        let next: unknown = child;
+
+        if (typeof child === "string") {
+          const sanitized = redactText(child, depth + 1);
+          next = credentialContext ? CREDENTIAL_REDACTION_MARKER : sanitized;
+        } else if (typeof child === "number" || typeof child === "boolean") {
+          if (credentialContext || matchesKnownValue(String(child)))
+            next = CREDENTIAL_REDACTION_MARKER;
+        } else if (child !== null && typeof child === "object") {
+          next = visit(child, depth + 1, credentialContext);
+        }
+
+        if (next === child) continue;
+        copy ??= [...current];
+        copy[index] = next;
+      }
+
+      return copy ?? current;
+    }
+
+    const entries = Object.entries(current);
+    let copy: Record<string, unknown> | null = null;
+
+    for (let index = 0; index < entries.length; index += 1) {
       nodes += 1;
 
       if (nodes > MAX_NODES) throw new CredentialRedactionError();
+
+      const entry = entries[index];
+
+      if (entry === undefined) continue;
+
+      const [key, child] = entry;
+      const redactedKey = redactPlainText(key);
       const sensitive = credentialContext || isCredentialField(key);
       let next: unknown = child;
 
       if (typeof child === "string") {
         const sanitized = redactText(child, depth + 1);
         next = sensitive ? CREDENTIAL_REDACTION_MARKER : sanitized;
+      } else if (typeof child === "number") {
+        if (
+          matchesKnownValue(String(child)) ||
+          (sensitive && !isNumericCounterField(key))
+        )
+          next = CREDENTIAL_REDACTION_MARKER;
+      } else if (typeof child === "boolean") {
+        if (sensitive || matchesKnownValue(String(child)))
+          next = CREDENTIAL_REDACTION_MARKER;
       } else if (child !== null && typeof child === "object") {
         next = visit(child, depth + 1, sensitive);
       }
 
-      if (next === child) continue;
-      copy ??= Array.isArray(current) ? [...current] : { ...current };
-      Reflect.set(copy, key, next);
+      if (copy === null) {
+        if (redactedKey === key && next === child) continue;
+        copy = {};
+
+        for (let previous = 0; previous < index; previous += 1) {
+          const prior = entries[previous];
+
+          if (prior !== undefined) defineOwnProperty(copy, prior[0], prior[1]);
+        }
+      }
+
+      defineOwnProperty(copy, redactedKey, next);
     }
 
     return copy ?? current;
@@ -233,7 +358,9 @@ function createCredentialRedactor(
 
     const redacted = visit(decoded, depth, false);
 
-    return redacted === decoded ? text : JSON.stringify(redacted);
+    if (redacted !== decoded) return JSON.stringify(redacted);
+
+    return plain !== text ? plain : text;
   };
 
   return {

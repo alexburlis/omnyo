@@ -85,17 +85,4 @@ export const bundleTargets = [
 
     splitting: true,
   },
-  {
-    banner: NODE_ESM_REQUIRE_BANNER,
-    entryPoint: resolve(
-      workspaceRoot,
-      "packages",
-      "host-watcher",
-      "src",
-      "parcel-subprocess",
-      "parcel-child-entry.ts",
-    ),
-    label: "parcel watcher child",
-    outfile: resolve(packageRoot, "dist", "omnyo-parcel-watcher-child.mjs"),
-  },
 ];

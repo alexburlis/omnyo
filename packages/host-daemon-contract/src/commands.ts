@@ -732,7 +732,12 @@ const projectCloneCommandSchema = z
     type: z.literal("project.clone"),
     operationId: z.string().min(1),
     contributedEnv: z.array(hostDaemonContributedEnvEntrySchema).default([]),
-    remoteUrl: z.string().min(1),
+    remoteUrl: z
+      .string()
+      .min(1)
+      .refine((value) => !value.trimStart().startsWith("-"), {
+        message: "Git remote URL cannot start with '-'",
+      }),
     projectSlug: z.string().min(1),
     targetPath: z.string().min(1).optional(),
   })
@@ -1177,9 +1182,27 @@ const workspaceStatusCommandSchema = hostDaemonWorkspaceTargetSchema.extend({
   maxUntrackedLineStatBytes: z.number().int().positive(),
 });
 
+const safeWorkspaceDiffTargetSchema = workspaceDiffTargetSchema.refine(
+  (target) => {
+    if (target.type === "commit") {
+      return !target.sha.startsWith("-") && !/[\0\r\n]/u.test(target.sha);
+    }
+
+    if (target.type === "branch_committed" || target.type === "all") {
+      return (
+        !target.mergeBaseBranch.startsWith("-") &&
+        !/[\0\r\n]/u.test(target.mergeBaseBranch)
+      );
+    }
+
+    return true;
+  },
+  { message: "Git diff target must not start with '-'" },
+);
+
 const workspaceDiffCommandSchema = hostDaemonWorkspaceTargetSchema.extend({
   type: z.literal("workspace.diff"),
-  target: workspaceDiffTargetSchema,
+  target: safeWorkspaceDiffTargetSchema,
   maxDiffBytes: z.number().int().positive(),
   maxFileListBytes: z.number().int().positive(),
   maxUntrackedFiles: z.number().int().positive(),
@@ -1187,13 +1210,13 @@ const workspaceDiffCommandSchema = hostDaemonWorkspaceTargetSchema.extend({
 
 const workspaceDiffFilesCommandSchema = hostDaemonWorkspaceTargetSchema.extend({
   type: z.literal("workspace.diffFiles"),
-  target: workspaceDiffTargetSchema,
+  target: safeWorkspaceDiffTargetSchema,
   maxFiles: z.number().int().positive(),
 });
 
 const workspaceDiffPatchCommandSchema = hostDaemonWorkspaceTargetSchema.extend({
   type: z.literal("workspace.diffPatch"),
-  target: workspaceDiffTargetSchema,
+  target: safeWorkspaceDiffTargetSchema,
   paths: z.array(z.string()),
   maxBytesPerFile: z.number().int().positive(),
 });

@@ -121,7 +121,11 @@ function safeScopeSegment(threadId: string | null): string {
 
   const sanitized = threadId.replace(/[^A-Za-z0-9_.-]+/g, "-");
 
-  return sanitized === "" || sanitized.startsWith("_")
+  return sanitized === "" ||
+    sanitized === "." ||
+    sanitized === ".." ||
+    sanitized.startsWith(".") ||
+    sanitized.startsWith("_")
     ? `t-${sanitized}`
     : sanitized;
 }

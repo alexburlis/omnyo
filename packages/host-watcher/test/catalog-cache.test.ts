@@ -6,50 +6,27 @@ import { describe, expect, it, vi } from "vitest";
 import { CatalogCache, catalogWatchTouches } from "../src/catalog-cache.js";
 import { readMarkdownHeader } from "@omnyo/process-utils";
 import { createDeferredPromise } from "@omnyo/test-helpers";
-import type {
-  HostWatcher,
-  WatchPathRootArgs,
-} from "../src/host-watcher-types.js";
 
 async function fixture(
-  run: (
-    root: string,
-    watched: WatchPathRootArgs[],
-    stopped: ReturnType<typeof vi.fn>,
-    cache: CatalogCache<string>,
-  ) => Promise<void>,
+  run: (root: string, cache: CatalogCache<string>) => Promise<void>,
 ) {
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-command-cache-")),
   );
 
-  const watched: WatchPathRootArgs[] = [];
-  const stopped = vi.fn();
-
-  const watcher: HostWatcher = {
-    watchWorkspace: () => () => undefined,
-    watchThreadStorage: () => () => undefined,
-    watchPathRoot: (args) => {
-      watched.push(args);
-      queueMicrotask(args.onReady);
-
-      return stopped;
-    },
-  };
-
-  const cache = new CatalogCache<string>(watcher, () => undefined);
+  const cache = new CatalogCache<string>({ mode: "observation-only" });
 
   try {
-    await run(root, watched, stopped, cache);
+    await run(root, cache);
   } finally {
     await cache.dispose();
     await fs.rm(root, { recursive: true, force: true });
   }
 }
 
-describe("watched command catalog", () => {
+describe("observed command catalog", () => {
   it("checks sibling metadata while an earlier file is pending", async () => {
-    await fixture(async (root, _watched, _stopped, cache) => {
+    await fixture(async (root, cache) => {
       const firstPath = path.join(root, "a.md");
       const secondPath = path.join(root, "b.md");
       await fs.writeFile(firstPath, "first");
@@ -94,32 +71,8 @@ describe("watched command catalog", () => {
     });
   });
 
-  it("publishes metadata while unrelated nested files keep changing", async () => {
-    await fixture(async (root, watched, _stopped, cache) => {
-      const header = path.join(root, "SKILL.md");
-      const references = path.join(root, "references");
-      const body = path.join(references, "guide.md");
-      await fs.mkdir(references);
-      await fs.writeFile(header, "metadata");
-      await fs.writeFile(body, "original guide");
-      let edits = 0;
-
-      const value = await cache.get("scope", async (observe) => {
-        await observe(root);
-        await observe(header);
-        const metadata = await fs.readFile(header, "utf8");
-        await fs.writeFile(body, `updated guide ${++edits}`);
-        watched[0]!.onChange([{ path: body, type: "update" }]);
-
-        return metadata;
-      });
-
-      expect(value).toBe("metadata");
-    });
-  });
-
-  it("shares in-flight scans and invalidates only affected scopes", async () => {
-    await fixture(async (root, watched, _stopped, cache) => {
+  it("shares in-flight scans and invalidates on stamp change or explicit invalidation", async () => {
+    await fixture(async (root, cache) => {
       const file = path.join(root, "SKILL.md");
       await fs.writeFile(file, "old");
 
@@ -137,17 +90,18 @@ describe("watched command catalog", () => {
       const before = build.mock.calls.length;
       expect(await cache.get("a", build)).toBe("old");
       expect(build).toHaveBeenCalledTimes(before);
-      await fs.writeFile(file, "new");
-      watched[0]!.onChange([{ path: file, type: "update" }]);
-      expect(await cache.get("a", build)).toBe("new");
-      expect(watched).toHaveLength(1);
-      await fs.writeFile(file, "missed event");
-      expect(await cache.get("a", build)).toBe("missed event");
+
+      cache.invalidate();
+      expect(await cache.get("a", build)).toBe("old");
+      expect(build).toHaveBeenCalledTimes(before + 1);
+
+      await fs.writeFile(file, "updated");
+      expect(await cache.get("a", build)).toBe("updated");
     });
   });
 
-  it("never publishes a generation changed during its scan", async () => {
-    await fixture(async (root, watched, _stopped, cache) => {
+  it("never publishes a generation invalidated during its scan", async () => {
+    await fixture(async (root, cache) => {
       let builds = 0;
 
       const value = await cache.get("a", async (observe) => {
@@ -155,7 +109,7 @@ describe("watched command catalog", () => {
         builds++;
 
         if (builds === 1) {
-          watched[0]!.onRescanRequired();
+          cache.invalidate();
 
           return "obsolete";
         }
@@ -167,133 +121,66 @@ describe("watched command catalog", () => {
     });
   });
 
-  it("rebuilds metadata when an observed header changes during its scan", async () => {
-    await fixture(async (root, watched, _stopped, cache) => {
-      const header = path.join(root, "SKILL.md");
-      await fs.writeFile(header, "old metadata");
-      let edited = false;
+  it("returns observed roots and ignored directories for missing targets", async () => {
+    await fixture(async (root, cache) => {
+      const missing = path.join(root, "missing", "SKILL.md");
+      const existing = path.join(root, "unrelated");
+      await fs.mkdir(existing);
 
-      const value = await cache.get("scope", async (observe) => {
-        await observe(header);
-        const metadata = await fs.readFile(header, "utf8");
-
-        if (!edited) {
-          edited = true;
-          await fs.writeFile(header, "new metadata");
-          watched[0]!.onChange([{ path: header, type: "update" }]);
-        }
-
-        return metadata;
-      });
-
-      expect(value).toBe("new metadata");
-    });
-  });
-
-  it("fails visibly on lost watching, recovers, and releases evicted watchers", async () => {
-    await fixture(async (root, watched, stopped, cache) => {
-      const build = async (observe: (target: string) => Promise<void>) => {
-        await observe(root);
-
-        return "current";
-      };
-
-      await cache.get("a", build);
-      watched[0]!.onWatchError({ rootPath: root, message: "watch lost" });
-      await expect(cache.get("a", build)).rejects.toThrow("watch lost");
-      watched[0]!.onReady();
-      expect(await cache.get("a", build)).toBe("current");
-      await cache.get("b", async (observe) => {
-        const child = path.join(root, "b");
-        await fs.mkdir(child);
-        await observe(child);
-
-        return "b";
-      });
-
-      for (let index = 0; index < 33; index++)
-        await cache.get(`scope-${index}`, async () => "c");
-      expect(stopped).toHaveBeenCalledTimes(1);
-      await cache.dispose();
-      expect(stopped).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("observes creation beneath an initially missing skills root", async () => {
-    await fixture(async (root, watched, _stopped, cache) => {
-      const missing = path.join(root, "skills");
-
-      const build = async (observe: (target: string) => Promise<void>) => {
+      const observed = await cache.getSnapshot("key", async (observe) => {
         await observe(missing);
 
-        return fs.readdir(missing).then(
-          (items) => items.join(","),
-          () => "missing",
-        );
-      };
+        return "metadata";
+      });
 
-      expect(await cache.get("a", build)).toBe("missing");
-      await fs.mkdir(missing);
-      await fs.writeFile(path.join(missing, "SKILL.md"), "new");
-      watched[0]!.onChange([{ path: missing, type: "create" }]);
-      expect(await cache.get("a", build)).toBe("SKILL.md");
+      expect(observed.watches).toEqual([
+        {
+          rootPath: root,
+          ignoredPaths: ["**/node_modules/**", "**/.git/**", existing],
+          targets: [{ path: missing, shallow: false }],
+        },
+      ]);
     });
   });
 
-  it("releases roots that leave a scope after configuration changes", async () => {
-    await fixture(async (root, watched, stopped, cache) => {
-      const first = path.join(root, "first");
-      const second = path.join(root, "second");
-      await fs.mkdir(first);
-      await fs.mkdir(second);
-      let selected = first;
-
-      const build = async (observe: (target: string) => Promise<void>) => {
-        await observe(selected);
-
-        return selected;
-      };
-
-      expect(await cache.get("scope", build)).toBe(first);
-      selected = second;
-      cache.invalidate();
-      expect(await cache.get("scope", build)).toBe(second);
-      expect(watched).toHaveLength(2);
-      expect(stopped).toHaveBeenCalledTimes(1);
-      await cache.dispose();
-      expect(stopped).toHaveBeenCalledTimes(2);
-    });
-  });
-
-  it("releases direct roots only after their last retained scope leaves", async () => {
-    await fixture(async (root, watched, stopped, cache) => {
-      const scopes = [
-        { cwd: "/first", providerId: "test" },
-        { cwd: "/second", providerId: "test" },
-      ];
+  it("refreshes missing-root and ignore preflight even when metadata is cached", async () => {
+    await fixture(async (root, cache) => {
+      const parent = path.join(root, "new-parent");
+      const missing = path.join(parent, "missing");
 
       const build = vi.fn(
         async (observe: (target: string) => Promise<void>) => {
-          await observe(root);
+          await observe(missing);
 
-          return "metadata";
+          return "missing";
         },
       );
 
-      await cache.getSnapshot("first", build, scopes[0]);
-      await cache.getSnapshot("second", build, scopes[1]);
-      expect(watched).toHaveLength(1);
-      await cache.retain([scopes[1]!]);
-      expect(stopped).not.toHaveBeenCalled();
-      await cache.getSnapshot("second", build, scopes[1]);
-      expect(build).toHaveBeenCalledTimes(2);
-      await cache.retain([]);
-      expect(stopped).toHaveBeenCalledTimes(1);
+      const first = await cache.getSnapshot("key", build);
+      await fs.mkdir(parent);
+      const unrelated = path.join(parent, "unrelated");
+      await fs.mkdir(unrelated);
+      const second = await cache.getSnapshot("key", build);
+      expect(build).toHaveBeenCalledTimes(1);
+      expect(first.watches[0]?.rootPath).toBe(root);
+      expect(second.watches).toEqual([
+        {
+          rootPath: parent,
+          ignoredPaths: ["**/node_modules/**", "**/.git/**", unrelated],
+          targets: [{ path: missing, shallow: false }],
+        },
+      ]);
+      await fs.rmdir(unrelated);
+      await fs.rmdir(parent);
+      expect((await cache.getSnapshot("key", build)).watches).toEqual(
+        first.watches,
+      );
+      expect(build).toHaveBeenCalledTimes(1);
     });
   });
 
   it("does not let an evicted pending read replace or charge a recreated key", async () => {
-    await fixture(async (root, watched, stopped, cache) => {
+    await fixture(async (root, cache) => {
       const scope = { cwd: root, providerId: "test" };
       const started = createDeferredPromise<void>();
       const release = createDeferredPromise<void>();
@@ -314,7 +201,6 @@ describe("watched command catalog", () => {
       try {
         await started.promise;
         await cache.retain([]);
-        expect(stopped).toHaveBeenCalledTimes(1);
 
         const replacement = vi.fn(
           async (observe: (target: string) => Promise<void>) => {
@@ -332,13 +218,10 @@ describe("watched command catalog", () => {
           async () => "y".repeat(8 * 1024 * 1024),
           scope,
         );
-        watched[0]!.onRescanRequired();
         expect(
           (await cache.getSnapshot("same", replacement, scope)).value,
         ).toBe("replacement");
         expect(replacement).toHaveBeenCalledTimes(1);
-        expect(watched).toHaveLength(2);
-        expect(stopped).toHaveBeenCalledTimes(1);
       } finally {
         release.resolve();
         await old;
@@ -346,185 +229,8 @@ describe("watched command catalog", () => {
     });
   });
 
-  it("does not install a subscription whose pending preflight lost its consumer", async () => {
-    await fixture(async (root, watched, _stopped, cache) => {
-      const started = createDeferredPromise<void>();
-      const release = createDeferredPromise<void>();
-      const original = fs.readdir.bind(fs);
-      let held = false;
-
-      const readdir = vi
-        .spyOn(fs, "readdir")
-        .mockImplementation(async (...args) => {
-          if (String(args[0]) === root && !held) {
-            held = true;
-            started.resolve();
-            await release.promise;
-          }
-
-          return original(...args);
-        });
-
-      const pending = cache.getSnapshot(
-        "key",
-        async (observe) => {
-          await observe(path.join(root, "missing"));
-
-          return "metadata";
-        },
-        { cwd: root, providerId: "test" },
-      );
-
-      try {
-        await started.promise;
-        await cache.retain([]);
-        release.resolve();
-        expect((await pending).value).toBe("metadata");
-        expect(watched).toEqual([]);
-      } finally {
-        release.resolve();
-        await pending;
-        readdir.mockRestore();
-      }
-    });
-  });
-
-  it("finishes a detached read when its released watcher was not ready", async () => {
-    await fixture(async (root) => {
-      const started = createDeferredPromise<void>();
-      const watched: WatchPathRootArgs[] = [];
-      const stop = vi.fn();
-
-      const cache = new CatalogCache<string>(
-        {
-          watchWorkspace: () => () => undefined,
-          watchThreadStorage: () => () => undefined,
-          watchPathRoot: (args) => {
-            watched.push(args);
-            started.resolve();
-
-            return stop;
-          },
-        },
-        () => undefined,
-      );
-
-      const reading = cache.getSnapshot(
-        "key",
-        async (observe) => {
-          await observe(root);
-
-          return "metadata";
-        },
-        { cwd: root, providerId: "test" },
-      );
-
-      try {
-        await started.promise;
-        await cache.retain([]);
-        expect((await reading).value).toBe("metadata");
-        expect(stop).toHaveBeenCalledTimes(1);
-        expect(watched).toHaveLength(1);
-      } finally {
-        watched[0]?.onReady();
-        await reading;
-        await cache.dispose();
-      }
-    });
-  });
-});
-
-describe("observed command catalog", () => {
-  it("returns the same roots and filters as native watching without subscribing", async () => {
-    await fixture(async (root, watched) => {
-      const cache = new CatalogCache<string>({ mode: "observation-only" });
-
-      const direct = new CatalogCache<string>(
-        {
-          watchWorkspace: () => () => undefined,
-          watchThreadStorage: () => () => undefined,
-          watchPathRoot: (args) => {
-            watched.push(args);
-            queueMicrotask(args.onReady);
-
-            return () => undefined;
-          },
-        },
-        () => undefined,
-      );
-
-      const missing = path.join(root, "missing", "SKILL.md");
-      const existing = path.join(root, "unrelated");
-      await fs.mkdir(existing);
-
-      const build = async (observe: (target: string) => Promise<void>) => {
-        await observe(missing);
-
-        return "metadata";
-      };
-
-      try {
-        const observed = await cache.getSnapshot("key", build);
-        expect(watched).toEqual([]);
-        const subscribed = await direct.getSnapshot("key", build);
-        expect(observed).toEqual(subscribed);
-        expect(observed.watches).toEqual([
-          {
-            rootPath: root,
-            ignoredPaths: ["**/node_modules/**", "**/.git/**", existing],
-            targets: [{ path: missing, shallow: false }],
-          },
-        ]);
-      } finally {
-        await Promise.all([cache.dispose(), direct.dispose()]);
-      }
-    });
-  });
-
-  it("refreshes missing-root and ignore preflight even when metadata is cached", async () => {
-    await fixture(async (root) => {
-      const cache = new CatalogCache<string>({ mode: "observation-only" });
-      const parent = path.join(root, "new-parent");
-      const missing = path.join(parent, "missing");
-
-      const build = vi.fn(
-        async (observe: (target: string) => Promise<void>) => {
-          await observe(missing);
-
-          return "missing";
-        },
-      );
-
-      try {
-        const first = await cache.getSnapshot("key", build);
-        await fs.mkdir(parent);
-        const unrelated = path.join(parent, "unrelated");
-        await fs.mkdir(unrelated);
-        const second = await cache.getSnapshot("key", build);
-        expect(build).toHaveBeenCalledTimes(1);
-        expect(first.watches[0]?.rootPath).toBe(root);
-        expect(second.watches).toEqual([
-          {
-            rootPath: parent,
-            ignoredPaths: ["**/node_modules/**", "**/.git/**", unrelated],
-            targets: [{ path: missing, shallow: false }],
-          },
-        ]);
-        await fs.rmdir(unrelated);
-        await fs.rmdir(parent);
-        expect((await cache.getSnapshot("key", build)).watches).toEqual(
-          first.watches,
-        );
-        expect(build).toHaveBeenCalledTimes(1);
-      } finally {
-        await cache.dispose();
-      }
-    });
-  });
-
   it("keeps each concurrent response bound to its key across pruning", async () => {
-    await fixture(async (root) => {
-      const cache = new CatalogCache<string>({ mode: "observation-only" });
+    await fixture(async (root, cache) => {
       const released = createDeferredPromise<void>();
       const started = createDeferredPromise<void>();
       const file = path.join(root, "first.md");
@@ -575,14 +281,12 @@ describe("observed command catalog", () => {
         ]);
       } finally {
         released.resolve();
-        await cache.dispose();
       }
     });
   });
 
   it("revalidates file stamps and symlink targets without native events", async () => {
-    await fixture(async (root) => {
-      const cache = new CatalogCache<string>({ mode: "observation-only" });
+    await fixture(async (root, cache) => {
       const physical = path.join(root, "physical");
       const linked = path.join(root, "linked");
       await fs.mkdir(physical);
@@ -603,28 +307,23 @@ describe("observed command catalog", () => {
         return value;
       };
 
-      try {
-        const first = await cache.getSnapshot("key", build);
-        expect(first.value).toBe("changed during scan");
-        expect(first.watches.flatMap((watch) => watch.targets)).toEqual(
-          expect.arrayContaining([
-            { path: file, shallow: false },
-            { path: path.join(physical, "SKILL.md"), shallow: false },
-          ]),
-        );
-        await fs.writeFile(file, "changed after retirement");
-        expect((await cache.getSnapshot("key", build)).value).toBe(
-          "changed after retirement",
-        );
-      } finally {
-        await cache.dispose();
-      }
+      const first = await cache.getSnapshot("key", build);
+      expect(first.value).toBe("changed during scan");
+      expect(first.watches.flatMap((watch) => watch.targets)).toEqual(
+        expect.arrayContaining([
+          { path: file, shallow: false },
+          { path: path.join(physical, "SKILL.md"), shallow: false },
+        ]),
+      );
+      await fs.writeFile(file, "changed after retirement");
+      expect((await cache.getSnapshot("key", build)).value).toBe(
+        "changed after retirement",
+      );
     });
   });
 
   it("keeps the cached observation compact when child stamps complete first", async () => {
-    await fixture(async (root) => {
-      const cache = new CatalogCache<string>({ mode: "observation-only" });
+    await fixture(async (root, cache) => {
       const child = path.join(root, "child");
       const file = path.join(child, "SKILL.md");
       await fs.mkdir(child);
@@ -663,15 +362,12 @@ describe("observed command catalog", () => {
       } finally {
         releaseRoot.resolve();
         lstat.mockRestore();
-        await cache.dispose();
       }
     });
   });
 
   it("preflights a recursive root once while validating every covered target", async () => {
-    await fixture(async (root) => {
-      const cache = new CatalogCache<string>({ mode: "observation-only" });
-
+    await fixture(async (root, cache) => {
       const files = await Promise.all(
         Array.from({ length: 4 }, async (_, index) => {
           const file = path.join(root, `skill-${index}.md`);
@@ -701,7 +397,6 @@ describe("observed command catalog", () => {
       } finally {
         stat.mockRestore();
         lstat.mockRestore();
-        await cache.dispose();
       }
     });
   });

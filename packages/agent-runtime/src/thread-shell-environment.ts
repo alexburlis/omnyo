@@ -49,6 +49,21 @@ interface ResolveThreadEnvironmentArgs extends ThreadShellEnvironmentArgs {
   contributedEnv: readonly AgentRuntimeContributedEnvEntry[];
 }
 
+export function resolveContributedEnvValue(
+  entry: Pick<AgentRuntimeContributedEnvEntry, "name" | "value">,
+  serverUrl: string | undefined,
+): string | null {
+  if (typeof entry.value === "string") {
+    return entry.value;
+  }
+
+  if (serverUrl === undefined) {
+    return null;
+  }
+
+  return `${serverUrl}${entry.value.serverPath}`;
+}
+
 export function resolveThreadEnvironment(args: ResolveThreadEnvironmentArgs): {
   droppedContributions: DroppedThreadEnvironmentContribution[];
   envVars: Record<string, string>;
@@ -62,34 +77,29 @@ export function resolveThreadEnvironment(args: ResolveThreadEnvironmentArgs): {
   );
 
   for (const contribution of args.contributedEnv) {
-    let value: string;
+    const resolvedValue = resolveContributedEnvValue(
+      contribution,
+      args.baseShellEnv?.OMNYO_SERVER_URL,
+    );
 
-    if (typeof contribution.value === "string") {
-      value = contribution.value;
-    } else {
-      const serverUrl = args.baseShellEnv?.OMNYO_SERVER_URL;
-
-      if (serverUrl === undefined) {
-        entries.push({
-          name: contribution.name,
-          source: contribution.source,
-          value: { masked: true },
-          reason: `${redactCredentialText(contribution.reason, Object.values(envVars))} (dropped: no OMNYO_SERVER_URL)`,
-        });
-        droppedContributions.push({
-          name: contribution.name,
-          plugin:
-            "plugin" in contribution.source
-              ? contribution.source.plugin
-              : contribution.source.core,
-        });
-        continue;
-      }
-
-      value = `${serverUrl}${contribution.value.serverPath}`;
+    if (resolvedValue === null) {
+      entries.push({
+        name: contribution.name,
+        source: contribution.source,
+        value: { masked: true },
+        reason: `${redactCredentialText(contribution.reason, Object.values(envVars))} (dropped: no OMNYO_SERVER_URL)`,
+      });
+      droppedContributions.push({
+        name: contribution.name,
+        plugin:
+          "plugin" in contribution.source
+            ? contribution.source.plugin
+            : contribution.source.core,
+      });
+      continue;
     }
 
-    envVars[contribution.name] = value;
+    envVars[contribution.name] = resolvedValue;
 
     const existingIndex = entries.findIndex(
       (entry) => entry.name === contribution.name,

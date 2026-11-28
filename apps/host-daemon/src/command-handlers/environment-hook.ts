@@ -13,27 +13,67 @@ interface HookOutcome {
 }
 
 interface HookOperation {
+  kind: "operation";
   controller: AbortController;
   done: Promise<Record<string, never>>;
   outcome: HookOutcome;
   path: string;
-  kind: "setup" | "teardown";
+  hookKind: "setup" | "teardown";
+  settledAtMs: number | null;
 }
 
-const operations = new WeakMap<
-  object,
-  Map<string, HookOperation | "cancelled">
->();
+interface CancelledHookOperation {
+  kind: "cancelled";
+  createdAtMs: number;
+}
+
+type TrackedHookOperation = HookOperation | CancelledHookOperation;
+
+const SETTLED_OPERATION_TTL_MS = 10 * 60 * 1_000;
+
+const MAX_TRACKED_OPERATIONS = 1_000;
+
+const operations = new WeakMap<object, Map<string, TrackedHookOperation>>();
+
+function pruneOperations(
+  active: Map<string, TrackedHookOperation>,
+  nowMs = Date.now(),
+): void {
+  for (const [operationId, entry] of active) {
+    const timestamp =
+      entry.kind === "cancelled" ? entry.createdAtMs : entry.settledAtMs;
+
+    if (timestamp !== null && nowMs - timestamp > SETTLED_OPERATION_TTL_MS) {
+      active.delete(operationId);
+    }
+  }
+
+  if (active.size <= MAX_TRACKED_OPERATIONS) {
+    return;
+  }
+
+  for (const [operationId, entry] of active) {
+    if (active.size <= MAX_TRACKED_OPERATIONS) {
+      break;
+    }
+
+    if (entry.kind === "cancelled" || entry.settledAtMs !== null) {
+      active.delete(operationId);
+    }
+  }
+}
 
 function controllers(
   options: CommandDispatchOptions,
-): Map<string, HookOperation | "cancelled"> {
+): Map<string, TrackedHookOperation> {
   let active = operations.get(options.runtimeManager);
 
   if (active === undefined) {
     active = new Map();
     operations.set(options.runtimeManager, active);
   }
+
+  pruneOperations(active);
 
   return active;
 }
@@ -45,11 +85,11 @@ export async function runEnvironmentHook(
   const active = controllers(options);
   const existing = active.get(command.operationId);
 
-  if (existing === "cancelled")
+  if (existing?.kind === "cancelled")
     throw new Error("Environment hook cancelled before dispatch");
 
   if (existing !== undefined) {
-    if (existing.path !== command.path || existing.kind !== command.kind)
+    if (existing.path !== command.path || existing.hookKind !== command.kind)
       throw new Error("Environment hook identity mismatch");
 
     return existing.done;
@@ -95,13 +135,28 @@ export async function runEnvironmentHook(
     },
   );
 
-  active.set(command.operationId, {
+  const entry: HookOperation = {
+    kind: "operation",
     controller,
     done,
     outcome,
     path: command.path,
-    kind: command.kind,
-  });
+    hookKind: command.kind,
+    settledAtMs: null,
+  };
+
+  active.set(command.operationId, entry);
+
+  void done.then(
+    () => {
+      entry.settledAtMs = Date.now();
+      pruneOperations(active);
+    },
+    () => {
+      entry.settledAtMs = Date.now();
+      pruneOperations(active);
+    },
+  );
 
   return done;
 }
@@ -113,8 +168,12 @@ export async function cancelEnvironmentHook(
   const active = controllers(options);
   const operation = active.get(command.operationId);
 
-  if (operation === undefined || operation === "cancelled") {
-    active.set(command.operationId, "cancelled");
+  if (operation === undefined || operation.kind === "cancelled") {
+    active.set(command.operationId, {
+      kind: "cancelled",
+      createdAtMs: Date.now(),
+    });
+    pruneOperations(active);
 
     return { status: "unknown" };
   }

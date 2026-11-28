@@ -1,10 +1,10 @@
 import type { ChildProcess } from "node:child_process";
-import { createInterface, type Interface } from "node:readline";
 import {
   bridgeErrorDataSchema,
   type ProviderErrorInfo,
   type ProviderRateLimitState,
   experimental_killPortableProcess,
+  experimental_readBoundedLines,
   experimental_recordProviderChildIo,
   experimental_spawnPortableProcess,
 } from "@omnyo/plugin-sdk/provider-bridge";
@@ -199,7 +199,6 @@ export function createCodexAppServerConnection(
   let killStarted = false;
   let stdinFailure: CodexAppServerExitedError | null = null;
   let closeGraceTimer: NodeJS.Timeout | null = null;
-  let stdoutLines: Interface | null = null;
   let resolveExit!: () => void;
 
   const exitPromise = new Promise<void>((resolve) => {
@@ -308,7 +307,6 @@ export function createCodexAppServerConnection(
       closeGraceTimer = null;
     }
 
-    stdoutLines?.close();
     child.stdout?.destroy();
     child.stderr?.destroy();
     const stderrTail = stderrChunks.join("\n");
@@ -329,91 +327,104 @@ export function createCodexAppServerConnection(
   }
 
   if (child.stdout) {
-    stdoutLines = createInterface({ input: child.stdout, terminal: false });
-    stdoutLines.on("line", (line) => {
-      if (finalized) {
-        return;
-      }
-
-      const message = parseChildLine(line);
-
-      if (!message) {
-        return;
-      }
-
-      const id = message.id;
-
-      if (
-        (typeof id === "string" || typeof id === "number") &&
-        message.method === undefined
-      ) {
-        const numericId = typeof id === "number" ? id : Number(id);
-        const request = pending.get(numericId);
-
-        if (!request) {
+    experimental_readBoundedLines({
+      input: child.stdout,
+      onOverflow: (bytes) => {
+        if (finalized) {
           return;
         }
 
-        pending.delete(numericId);
-
-        if (request.timeout !== null) {
-          clearTimeout(request.timeout);
+        pushStderrChunk(`stdout line exceeded limit (${bytes} bytes)`);
+        killStarted = true;
+        experimental_killPortableProcess(child, "SIGKILL");
+      },
+      onLine: (line) => {
+        if (finalized) {
+          return;
         }
 
-        if (message.error) {
-          request.reject(
-            new CodexAppServerRpcError(
-              message.error.message ??
-                `codex app-server returned error code ${message.error.code ?? "unknown"}`,
-              message.error.code,
-              message.error.data,
-            ),
-          );
-        } else {
-          request.resolve(message.result);
+        const message = parseChildLine(line);
+
+        if (!message) {
+          return;
         }
 
-        return;
-      }
+        const id = message.id;
 
-      if (typeof message.method !== "string") {
-        return;
-      }
+        if (
+          (typeof id === "string" || typeof id === "number") &&
+          message.method === undefined
+        ) {
+          const numericId = typeof id === "number" ? id : Number(id);
+          const request = pending.get(numericId);
 
-      if (typeof id === "string" || typeof id === "number") {
-        let settled = false;
-        options.onRequest(message.method, message.params, {
-          result(value) {
-            if (settled || finalized) return;
-            settled = true;
-            writeLine({ jsonrpc: "2.0", id, result: value ?? null });
-          },
-          error(code, errorMessage) {
-            if (settled || finalized) return;
-            settled = true;
-            writeLine({
-              jsonrpc: "2.0",
-              id,
-              error: { code, message: errorMessage },
-            });
-          },
-        });
+          if (!request) {
+            return;
+          }
 
-        return;
-      }
+          pending.delete(numericId);
 
-      options.onNotification(message.method, message.params);
+          if (request.timeout !== null) {
+            clearTimeout(request.timeout);
+          }
+
+          if (message.error) {
+            request.reject(
+              new CodexAppServerRpcError(
+                message.error.message ??
+                  `codex app-server returned error code ${message.error.code ?? "unknown"}`,
+                message.error.code,
+                message.error.data,
+              ),
+            );
+          } else {
+            request.resolve(message.result);
+          }
+
+          return;
+        }
+
+        if (typeof message.method !== "string") {
+          return;
+        }
+
+        if (typeof id === "string" || typeof id === "number") {
+          let settled = false;
+          options.onRequest(message.method, message.params, {
+            result(value) {
+              if (settled || finalized) return;
+              settled = true;
+              writeLine({ jsonrpc: "2.0", id, result: value ?? null });
+            },
+            error(code, errorMessage) {
+              if (settled || finalized) return;
+              settled = true;
+              writeLine({
+                jsonrpc: "2.0",
+                id,
+                error: { code, message: errorMessage },
+              });
+            },
+          });
+
+          return;
+        }
+
+        options.onNotification(message.method, message.params);
+      },
     });
   }
 
   if (child.stderr) {
-    const stderrLines = createInterface({
+    experimental_readBoundedLines({
       input: child.stderr,
-      terminal: false,
-    });
-
-    stderrLines.on("line", (line) => {
-      pushStderrChunk(line);
+      maxLineBytes: 64 * 1024,
+      onLine: (line) => {
+        pushStderrChunk(line);
+      },
+      onOverflow: (bytes) => {
+        pushStderrChunk(`[stderr line truncated: ${bytes} bytes]`);
+      },
     });
   }
 

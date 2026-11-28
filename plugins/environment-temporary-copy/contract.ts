@@ -9,9 +9,21 @@ export const fileKeySchema = z
   .max(200)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u);
 
+const safeGitRefSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) =>
+      !value.trimStart().startsWith("-") &&
+      !/[\u0000-\u001f\u007f]/u.test(value),
+    {
+      message: "Git branch or ref name cannot start with '-'",
+    },
+  );
+
 export const branchSelectionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("default") }).strict(),
-  z.object({ kind: z.literal("named"), name: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("named"), name: safeGitRefSchema }).strict(),
 ]);
 
 const shaSchema = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u);
@@ -72,8 +84,8 @@ export const temporaryCopyHostContract = defineRpcContract({
       .object({
         snapshotId: fileKeySchema,
         pathKey: fileKeySchema,
-        branch: z.string().min(1),
-        baseRef: z.string().min(1),
+        branch: safeGitRefSchema,
+        baseRef: safeGitRefSchema,
         baseCommit: shaSchema,
         ...digestShape,
       })
@@ -86,7 +98,7 @@ export const temporaryCopyHostContract = defineRpcContract({
         snapshotId: fileKeySchema,
         path: z.string().min(1),
         baseCommit: shaSchema,
-        baseRef: z.string().min(1),
+        baseRef: safeGitRefSchema,
         haves: z.array(shaSchema),
         recordUnsaved: z.boolean(),
       })
@@ -171,7 +183,7 @@ export const temporaryCopyHostContract = defineRpcContract({
         snapshotId: fileKeySchema,
         sourcePath: z.string().min(1),
         threadId: fileKeySchema,
-        branch: z.string().min(1),
+        branch: safeGitRefSchema,
         baseCommit: shaSchema,
         refs: z.array(copyRefSchema),
         ...digestShape,

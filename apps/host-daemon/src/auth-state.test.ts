@@ -74,6 +74,17 @@ describe("auth state", () => {
       const stats = await fs.stat(authStatePath);
       expect(stats.mode & 0o777).toBe(0o600);
     }
+
+    if (process.platform !== "win32") {
+      await fs.chmod(authStatePath, 0o644);
+      await writeHostAuthState(dataDir, {
+        hostId: "host_auth_state",
+        hostKey: "bbdh_rotated_key",
+      });
+      const updatedStats = await fs.stat(authStatePath);
+      expect(updatedStats.mode & 0o777).toBe(0o600);
+      expect(await fs.readdir(dataDir)).toEqual([HOST_AUTH_FILE_NAME]);
+    }
   });
 
   it("reads legacy auth state that still contains server URL", async () => {

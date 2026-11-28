@@ -121,16 +121,106 @@ const CLIENT_CONFIG_CACHE_TTL_MS = 1_000;
 
 const EMPTY_CLIENT_CONFIG: ClientConfig = { servers: {} };
 
+function isLoopbackIpv4(hostname: string): boolean {
+  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(hostname);
+
+  if (match === null) {
+    return false;
+  }
+
+  return match.slice(1).every((octet) => Number(octet) <= 255);
+}
+
 function isSelfEvidentLocalHostname(hostname: string): boolean {
-  if (hostname === "localhost" || hostname.endsWith(".localhost")) {
+  const normalized = hostname.toLowerCase();
+
+  if (normalized === "localhost" || normalized.endsWith(".localhost")) {
     return true;
   }
 
-  if (hostname.startsWith("[") && hostname.endsWith("]")) {
+  if (isLoopbackIpv4(normalized)) {
     return true;
   }
 
-  return /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(hostname);
+  const unbracketed =
+    normalized.startsWith("[") && normalized.endsWith("]")
+      ? normalized.slice(1, -1)
+      : normalized;
+
+  if (unbracketed === "::1" || unbracketed === "0:0:0:0:0:0:0:1") {
+    return true;
+  }
+
+  if (unbracketed.startsWith("::ffff:")) {
+    const mapped = unbracketed.slice("::ffff:".length);
+
+    return (
+      isLoopbackIpv4(mapped) || /^7f[0-9a-f]{2}:[0-9a-f]{1,4}$/u.test(mapped)
+    );
+  }
+
+  return false;
+}
+
+function parseHostHeaderHostname(hostHeader: string): string | null {
+  const trimmed = hostHeader.trim();
+
+  if (
+    trimmed.length === 0 ||
+    /[\s/@\\]/u.test(trimmed)
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(`http://${trimmed}`);
+
+    if (
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.pathname !== "/" ||
+      parsed.search !== "" ||
+      parsed.hash !== ""
+    ) {
+      return null;
+    }
+
+    return parsed.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedRequestHost(
+  hostHeader: string | undefined,
+  bindHost: string,
+): boolean {
+  if (hostHeader === undefined) {
+    return false;
+  }
+
+  const hostname = parseHostHeaderHostname(hostHeader);
+
+  if (hostname === null) {
+    return false;
+  }
+
+  return (
+    isSelfEvidentLocalHostname(hostname) ||
+    hostname === bindHost.toLowerCase()
+  );
+}
+
+function hasValidManagementBearerToken(
+  authorizationHeader: string | undefined,
+  hostKey: string,
+): boolean {
+  const supplied = Buffer.from(authorizationHeader ?? "");
+  const expected = Buffer.from(`Bearer ${hostKey}`);
+
+  return (
+    supplied.length === expected.length && timingSafeEqual(supplied, expected)
+  );
 }
 
 function createClientConfigLoader(
@@ -300,6 +390,19 @@ export async function startLocalApiServer(
     );
   };
 
+  app.use("*", async (c, next) => {
+    const hostHeader = c.req.header("host");
+
+    if (!isAllowedRequestHost(hostHeader, options.localApiConfig.bindHost)) {
+      return c.json(
+        { error: `host "${hostHeader ?? ""}" is not a local Omnyo host` },
+        403,
+      );
+    }
+
+    await next();
+  });
+
   app.use(
     "*",
     cors({
@@ -314,14 +417,35 @@ export async function startLocalApiServer(
   app.use("*", async (c, next) => {
     const origin = c.req.header("origin");
 
-    if (
-      origin !== undefined &&
-      !(await isAllowedAppOrigin(origin, c.req.url))
-    ) {
-      return c.json(
-        { error: `origin "${origin}" is not a local Omnyo app origin` },
-        403,
-      );
+    if (origin !== undefined) {
+      if (!(await isAllowedAppOrigin(origin, c.req.url))) {
+        return c.json(
+          { error: `origin "${origin}" is not a local Omnyo app origin` },
+          403,
+        );
+      }
+    } else {
+      const referer = c.req.header("referer");
+
+      if (referer !== undefined) {
+        let refererOrigin: string | null = null;
+
+        try {
+          refererOrigin = new URL(referer).origin;
+        } catch {
+          refererOrigin = null;
+        }
+
+        if (
+          refererOrigin === null ||
+          !(await isAllowedAppOrigin(refererOrigin, c.req.url))
+        ) {
+          return c.json(
+            { error: `referer "${referer}" is not a local Omnyo app origin` },
+            403,
+          );
+        }
+      }
     }
 
     await next();
@@ -332,14 +456,55 @@ export async function startLocalApiServer(
 
     if (!management)
       return c.json({ error: "Worker management is unavailable" }, 503);
-    const supplied = Buffer.from(c.req.header("authorization") ?? "");
-    const expected = Buffer.from(`Bearer ${management.hostKey}`);
 
     if (
-      supplied.length !== expected.length ||
-      !timingSafeEqual(supplied, expected)
+      !hasValidManagementBearerToken(
+        c.req.header("authorization"),
+        management.hostKey,
+      )
     ) {
       return c.json({ error: "Worker authentication required" }, 401);
+    }
+
+    await next();
+  });
+
+  app.use("/open-in-target", async (c, next) => {
+    if (c.req.method === "POST") {
+      const fetchMode = c.req.header("sec-fetch-mode")?.toLowerCase();
+      const fetchSite = c.req.header("sec-fetch-site")?.toLowerCase();
+
+      if (
+        fetchMode === "no-cors" ||
+        (fetchSite === "cross-site" && c.req.header("origin") === undefined)
+      ) {
+        return c.json(
+          { error: "Cross-site request to local open-in-target is not allowed" },
+          403,
+        );
+      }
+
+      const contentType = c.req.header("content-type")?.toLowerCase() ?? "";
+
+      if (
+        contentType !== "application/json" &&
+        !contentType.startsWith("application/json;")
+      ) {
+        return c.json(
+          { error: "Content-Type must be application/json" },
+          415,
+        );
+      }
+
+      const authorization = c.req.header("authorization");
+
+      if (
+        authorization !== undefined &&
+        options.management !== undefined &&
+        !hasValidManagementBearerToken(authorization, options.management.hostKey)
+      ) {
+        return c.json({ error: "Worker authentication required" }, 401);
+      }
     }
 
     await next();

@@ -1075,25 +1075,132 @@ function listKnownMacWorkspaceOpenTargets(
   return targets;
 }
 
-async function scanKnownMacWorkspaceOpenTargets(
+async function findMacApplicationPathsByBundleIds(
+  bundleIds: readonly string[],
   runtime: WorkspaceOpenTargetRuntime,
-): Promise<WorkspaceOpenTarget[]> {
-  const targets: WorkspaceOpenTarget[] = [];
+): Promise<Map<string, string[]>> {
+  const uniqueBundleIds = Array.from(new Set(bundleIds));
+  const byBundleId = new Map<string, string[]>();
 
-  for (const adapter of LAUNCH_ADAPTERS) {
-    if (adapter.macos.openMode === "default-app" || adapter.macos.builtIn) {
-      targets.push(await toWorkspaceOpenTarget(adapter, runtime, null));
+  if (uniqueBundleIds.length === 0) {
+    return byBundleId;
+  }
+
+  let appPaths: string[];
+
+  try {
+    const query = uniqueBundleIds
+      .map(
+        (bundleId) =>
+          `kMDItemCFBundleIdentifier == ${toMdfindStringLiteral(bundleId)}`,
+      )
+      .join(" || ");
+
+    const result = await runtime.execFile("mdfind", [query]);
+
+    appPaths = Array.from(
+      new Set(
+        result.stdout
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.endsWith(".app")),
+      ),
+    );
+  } catch {
+    return byBundleId;
+  }
+
+  const resolved = await Promise.all(
+    appPaths.map(async (appPath) => ({
+      appPath,
+      bundleId: await readMacApplicationInfoPlistValue(
+        appPath,
+        "CFBundleIdentifier",
+        runtime,
+      ),
+    })),
+  );
+
+  for (const { appPath, bundleId } of resolved) {
+    if (bundleId === null) {
       continue;
     }
 
-    const appPath = await findMacApplicationPath(adapter, runtime);
+    const existing = byBundleId.get(bundleId);
 
-    if (appPath !== null) {
-      targets.push(await toWorkspaceOpenTarget(adapter, runtime, appPath));
+    if (existing === undefined) {
+      byBundleId.set(bundleId, [appPath]);
+    } else {
+      existing.push(appPath);
     }
   }
 
-  return targets;
+  return byBundleId;
+}
+
+async function findMacApplicationPathWithoutMdfind(
+  definition: LaunchAdapter,
+  runtime: WorkspaceOpenTargetRuntime,
+): Promise<string | null> {
+  const candidatePaths = getMacApplicationCandidatePaths(definition, runtime);
+  const results = await Promise.all(candidatePaths.map(pathExists));
+  const index = results.findIndex(Boolean);
+
+  if (index !== -1) {
+    return candidatePaths[index] ?? null;
+  }
+
+  return findJetBrainsToolboxApplicationPath(definition, runtime);
+}
+
+async function scanKnownMacWorkspaceOpenTargets(
+  runtime: WorkspaceOpenTargetRuntime,
+): Promise<WorkspaceOpenTarget[]> {
+  const bundleIdsToProbe: string[] = [];
+
+  for (const adapter of LAUNCH_ADAPTERS) {
+    if (adapter.macos.openMode === "default-app" || adapter.macos.builtIn) {
+      continue;
+    }
+
+    bundleIdsToProbe.push(...adapter.macos.bundleIds);
+  }
+
+  const mdfindPathsByBundleId = await findMacApplicationPathsByBundleIds(
+    bundleIdsToProbe,
+    runtime,
+  );
+
+  const resolved = await Promise.all(
+    LAUNCH_ADAPTERS.map(async (adapter): Promise<WorkspaceOpenTarget | null> => {
+      if (adapter.macos.openMode === "default-app" || adapter.macos.builtIn) {
+        return toWorkspaceOpenTarget(adapter, runtime, null);
+      }
+
+      let appPath: string | null = null;
+
+      for (const bundleId of adapter.macos.bundleIds) {
+        const candidate = mdfindPathsByBundleId.get(bundleId)?.[0];
+
+        if (candidate !== undefined) {
+          appPath = candidate;
+          break;
+        }
+      }
+
+      if (appPath === null) {
+        appPath = await findMacApplicationPathWithoutMdfind(adapter, runtime);
+      }
+
+      if (appPath === null) {
+        return null;
+      }
+
+      return toWorkspaceOpenTarget(adapter, runtime, appPath);
+    }),
+  );
+
+  return resolved.filter(isWorkspaceOpenTarget);
 }
 
 export async function listWorkspaceOpenTargetsWithRuntime(

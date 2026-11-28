@@ -1,9 +1,11 @@
-import { execPortableFile } from "@omnyo/process-utils";
-import { execFile } from "node:child_process";
+import {
+  execPortableFile,
+  isPathWithinDirectory,
+  resolveExecutable,
+} from "@omnyo/process-utils";
 import { constants as fsConstants } from "node:fs";
 import { access } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import semverCompare from "semver/functions/compare.js";
 import semverValid from "semver/functions/valid.js";
 import { z } from "zod";
@@ -14,13 +16,35 @@ import type {
   ProviderInstallationVerification,
 } from "../provider-maintenance.js";
 
-const execFileAsync = promisify(execFile);
+export { isPathWithinDirectory };
 
 const CLI_PROBE_TIMEOUT_MS = 5_000;
 
 const INSTALLATION_CHECK_TIMEOUT_MS = 15_000;
 
 const DEFAULT_WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD";
+
+const UNSAFE_INSTALLER_URL_CHAR_PATTERN = /[\u0000-\u0020\u007f'"`$;|&<>\\]/u;
+
+function assertSafeInstallerHttpsUrl(rawUrl: string): string {
+  if (UNSAFE_INSTALLER_URL_CHAR_PATTERN.test(rawUrl)) {
+    throw new Error(`Invalid installer URL: ${rawUrl}`);
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid installer URL: ${rawUrl}`);
+  }
+
+  if (parsed.protocol !== "https:" || parsed.hostname.length === 0) {
+    throw new Error(`Installer URL must use https: ${rawUrl}`);
+  }
+
+  return parsed.toString();
+}
 
 export function selectResolvedExecutable(args: {
   candidates: readonly string[];
@@ -60,21 +84,12 @@ export async function resolveExecutablePath(
     }
   }
 
-  try {
-    const lookup = process.platform === "win32" ? "where" : "which";
-
-    const { stdout } = await execFileAsync(lookup, [command], {
-      timeout: CLI_PROBE_TIMEOUT_MS,
-    });
-
-    return selectResolvedExecutable({
-      candidates: stdout.split(/\r?\n/u),
-      platform: process.platform,
-      pathExt: process.env.PATHEXT,
-    });
-  } catch {
-    return null;
-  }
+  return (
+    resolveExecutable(command, {
+      cwd: process.cwd(),
+      env: process.env,
+    }) ?? null
+  );
 }
 
 export async function commandOutput(
@@ -216,15 +231,6 @@ function npmGlobalPackageVersion(
   }
 }
 
-function pathIsInside(child: string, parent: string): boolean {
-  const relativePath = path.relative(path.resolve(parent), path.resolve(child));
-
-  return (
-    relativePath === "" ||
-    (!relativePath.startsWith("..") && !path.isAbsolute(relativePath))
-  );
-}
-
 export function npmGlobalInstallSource(args: {
   installed: boolean;
   executablePath: string | null;
@@ -234,7 +240,10 @@ export function npmGlobalInstallSource(args: {
     ? "notInstalled"
     : args.executablePath !== null &&
         args.npmBin !== null &&
-        pathIsInside(args.executablePath, args.npmBin)
+        isPathWithinDirectory(
+          path.resolve(args.npmBin),
+          path.resolve(args.executablePath),
+        )
       ? "npmGlobal"
       : "external";
 }
@@ -257,11 +266,18 @@ export function downloadedInstallerCommand(
   url: string,
   options: { platform?: NodeJS.Platform; powershellUrl?: string } = {},
 ): ProviderInstallationCommand {
+  const safeUrl = assertSafeInstallerHttpsUrl(url);
+
   if (
     (options.platform ?? process.platform) === "win32" &&
     options.powershellUrl !== undefined
   ) {
-    const powershellScript = `irm ${options.powershellUrl} | iex`;
+    const safePowershellUrl = assertSafeInstallerHttpsUrl(
+      options.powershellUrl,
+    );
+
+    const quotedPowershellUrl = `'${safePowershellUrl.replaceAll("'", "''")}'`;
+    const powershellScript = `irm ${quotedPowershellUrl} | iex`;
 
     return {
       command: "powershell.exe",
@@ -279,11 +295,22 @@ export function downloadedInstallerCommand(
   const script = [
     'tmp=$(mktemp "${TMPDIR:-/tmp}/provider-installation.XXXXXX")',
     "trap 'rm -f \"$tmp\"' EXIT",
-    `curl -fsSL ${url} -o "$tmp"`,
+    'curl -fsSL -- "$1" -o "$tmp"',
     'bash "$tmp"',
   ].join(" && ");
 
-  return { command: "sh", args: ["-c", script], displayCommand: script };
+  const displayCommand = [
+    'tmp=$(mktemp "${TMPDIR:-/tmp}/provider-installation.XXXXXX")',
+    "trap 'rm -f \"$tmp\"' EXIT",
+    `curl -fsSL -- ${formatCommand(safeUrl, [])} -o "$tmp"`,
+    'bash "$tmp"',
+  ].join(" && ");
+
+  return {
+    command: "sh",
+    args: ["-c", script, "_", safeUrl],
+    displayCommand,
+  };
 }
 
 export function clampPercent(value: number): number {

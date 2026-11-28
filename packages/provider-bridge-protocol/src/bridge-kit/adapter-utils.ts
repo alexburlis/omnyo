@@ -257,8 +257,92 @@ export function withParentToolCallId<TItem extends ThreadEventItem>(
   };
 }
 
+const BLOCKED_BRIDGE_CHILD_ENV_PREFIXES = [
+  "LD_",
+  "DYLD_",
+  "NODE_",
+  "SSL_",
+  "OPENSSL_",
+  "CURL_",
+] as const;
+
+const BLOCKED_BRIDGE_CHILD_ENV_EXACT_NAMES = new Set<string>([
+  "BASH_ENV",
+  "ENV",
+  "ZDOTDIR",
+  "IFS",
+  "PROMPT_COMMAND",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "RUBYOPT",
+  "PERL5OPT",
+  "PERL5LIB",
+  "ELECTRON_RUN_AS_NODE",
+  "OMNYO_HOST_ENROLL_KEY",
+  "OMNYO_SERVER_HEADERS",
+  "HOST_DAEMON_HOST_KEY",
+]);
+
+export interface FilterBridgeChildEnvOverridesOptions {
+  allowNames?: ReadonlySet<string>;
+  extraBlockedNames?: ReadonlySet<string>;
+  extraBlockedPrefixes?: readonly string[];
+}
+
+export function isBlockedBridgeChildEnvKey(
+  key: string,
+  options?: FilterBridgeChildEnvOverridesOptions,
+): boolean {
+  const normalized = key.toUpperCase();
+
+  if (options?.allowNames?.has(normalized)) {
+    return false;
+  }
+
+  if (
+    BLOCKED_BRIDGE_CHILD_ENV_EXACT_NAMES.has(normalized) ||
+    options?.extraBlockedNames?.has(normalized) ||
+    normalized.endsWith("_PROXY")
+  ) {
+    return true;
+  }
+
+  for (const prefix of BLOCKED_BRIDGE_CHILD_ENV_PREFIXES) {
+    if (normalized.startsWith(prefix)) {
+      return true;
+    }
+  }
+
+  if (options?.extraBlockedPrefixes) {
+    for (const prefix of options.extraBlockedPrefixes) {
+      if (normalized.startsWith(prefix)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+export function filterBridgeChildEnvOverrides(
+  envVars?: Readonly<Record<string, string>>,
+  options?: FilterBridgeChildEnvOverridesOptions,
+): Record<string, string> {
+  const filtered: Record<string, string> = {};
+
+  for (const [key, value] of Object.entries(buildShellEnvOverrides(envVars))) {
+    if (isBlockedBridgeChildEnvKey(key, options)) {
+      continue;
+    }
+
+    filtered[key] = value;
+  }
+
+  return filtered;
+}
+
 export function buildShellEnvOverrides(
-  envVars?: Record<string, string>,
+  envVars?: Readonly<Record<string, string>>,
 ): Record<string, string> {
   const overrides: Record<string, string> = {};
 

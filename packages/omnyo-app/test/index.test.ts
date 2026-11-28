@@ -2252,7 +2252,6 @@ describe("omnyo-app launcher", () => {
         context.daemonEntry,
         join(context.daemonBundleDir, "omnyo"),
         join(context.daemonBundleDir, "omnyo-provider-bridge-worker.mjs"),
-        join(context.daemonBundleDir, "omnyo-parcel-watcher-child.mjs"),
         join(context.daemonBundleDir, "omnyo-plugin-host-worker.mjs"),
         join(context.daemonBundleDir, "omnyo-file-search-worker.mjs"),
         join(context.daemonBundleDir, "omnyo-process-launcher-worker.mjs"),

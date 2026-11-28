@@ -17,6 +17,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { z } from "zod";
 import { copyPrivateSdkArtifact } from "../../plugin-sdk/scripts/private-artifact.mjs";
+import { HOST_DAEMON_ARTIFACT_FILES } from "../src/host-artifact-manifest.mjs";
 
 const execute = promisify(execFile);
 
@@ -47,18 +48,7 @@ export const hostDependencyNames = Object.freeze([
   "pino-roll",
 ]);
 
-const daemonFiles = [
-  "omnyo",
-  "omnyo.cmd",
-  "omnyo-file-search-worker.mjs",
-  "omnyo-parcel-watcher-child.mjs",
-  "omnyo-plugin-host-worker.mjs",
-  "omnyo-process-launcher-worker.mjs",
-  "omnyo-workspace-observer-child.mjs",
-  "omnyo-workspace-read-child.mjs",
-  "omnyo-provider-bridge-worker.mjs",
-  "daemon-bundle.mjs",
-];
+const daemonFiles = HOST_DAEMON_ARTIFACT_FILES;
 
 export async function buildHostArtifact({ packageRoot, protocolVersion }) {
   z.number().int().positive().parse(protocolVersion);

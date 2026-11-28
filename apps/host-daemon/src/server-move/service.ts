@@ -2149,11 +2149,32 @@ export class ServerMoveService {
     maxSizeBytes: number;
     signal: AbortSignal;
   }): Promise<void> {
+    if (
+      !args.downloadPath.startsWith("/") ||
+      args.downloadPath.startsWith("//") ||
+      /[\\\r\n]/u.test(args.downloadPath)
+    ) {
+      throw new CommandDispatchError(
+        "server_move_download_failed",
+        `Refusing non-relative server move download path: ${args.downloadPath}`,
+      );
+    }
+
+    const serverOrigin = new URL(this.options.serverUrl).origin;
+    const resolvedUrl = new URL(args.downloadPath, this.options.serverUrl);
+
+    if (resolvedUrl.origin !== serverOrigin) {
+      throw new CommandDispatchError(
+        "server_move_download_failed",
+        `Refusing cross-origin server move download URL: ${resolvedUrl.origin}`,
+      );
+    }
+
     this.emitProgress(args.moveId, args.step, `Downloading ${args.label}`);
     let lastProgressAt = this.options.now();
     await downloadVerifiedFile({
       fetchFn: this.options.fetchFn,
-      url: new URL(args.downloadPath, this.options.serverUrl).toString(),
+      url: resolvedUrl.toString(),
       headers: {
         ...this.options.serverHeaders,
         authorization: `Bearer ${this.options.hostKey}`,

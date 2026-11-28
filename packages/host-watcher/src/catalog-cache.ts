@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isPathWithinDirectory } from "@omnyo/process-utils";
-import type { HostWatcher } from "./host-watcher-types.js";
 
 type Observe = (filePath: string, shallow?: boolean) => Promise<void>;
 
@@ -46,49 +45,24 @@ interface Entry<T> {
   snapshot: CatalogSnapshot<T> | undefined;
   bytes: number;
   pending: Promise<CatalogSnapshot<T>> | null;
-  roots: Set<string>;
   stamps: Map<string, { shallow: boolean; value: string }>;
 }
 
-interface Root<T> {
-  targets: Map<Entry<T>, Map<string, boolean>>;
+interface ObservedRoot {
+  targets: Map<string, boolean>;
   path: string;
   shallow: boolean;
   ignoredPaths: string[];
-  ready: Promise<void>;
-  finishReady: () => void;
-  error: Error | null;
-  stop: () => void | Promise<void>;
 }
 
 export class CatalogCache<T> {
   private readonly entries = new Map<string, Entry<T>>();
-  private readonly roots = new Map<string, Root<T>>();
   private readonly pending = new Set<Promise<CatalogSnapshot<T>>>();
-  private readonly stopping = new Set<Promise<void>>();
   private bytes = 0;
   private disposed = false;
-  private notifyTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly limits = { entries: 32, bytes: 16 * 1024 * 1024 };
-  private readonly watcher: HostWatcher | null;
-  private readonly onChange: () => void;
 
-  constructor(watcher: HostWatcher, onChange: () => void);
-  constructor(options: CatalogObservationOptions);
-  constructor(
-    source: HostWatcher | CatalogObservationOptions,
-    onChange?: () => void,
-  ) {
-    if ("mode" in source) {
-      this.watcher = null;
-      this.onChange = () => undefined;
-    } else {
-      if (!onChange)
-        throw new Error("Command catalog requires a change handler");
-      this.watcher = source;
-      this.onChange = onChange;
-    }
-  }
+  constructor(_options?: CatalogObservationOptions) {}
 
   invalidate(): void {
     for (const entry of this.entries.values()) {
@@ -108,13 +82,6 @@ export class CatalogCache<T> {
         !retained.has(JSON.stringify([entry.scope.cwd, entry.scope.providerId]))
       )
         this.remove(key);
-
-    if (this.entries.size === 0 && this.notifyTimer) {
-      clearTimeout(this.notifyTimer);
-      this.notifyTimer = null;
-    }
-
-    await Promise.all(this.stopping);
   }
 
   async get(key: string, build: (observe: Observe) => Promise<T>): Promise<T> {
@@ -143,7 +110,6 @@ export class CatalogCache<T> {
         snapshot: undefined,
         bytes: 0,
         pending: null,
-        roots: new Set(),
         stamps: new Map(),
       };
     }
@@ -158,11 +124,9 @@ export class CatalogCache<T> {
       const cachedValidationVersion = current.version;
 
       const cachedWatches =
-        current.snapshot &&
-        current.builtRescanVersion === current.rescanVersion &&
-        this.watcher === null
-          ? await this.observeStamps(current, current.stamps)
-          : current.snapshot?.watches;
+        current.snapshot && current.builtRescanVersion === current.rescanVersion
+          ? await this.observeStamps(current.stamps)
+          : undefined;
 
       if (
         current.builtRescanVersion === current.rescanVersion &&
@@ -178,17 +142,12 @@ export class CatalogCache<T> {
 
       for (let attempt = 0; attempt < 3; attempt++) {
         const rescanVersion = current.rescanVersion;
-
         const stamps = new Map<string, { shallow: boolean; value: string }>();
-
-        const roots =
-          this.watcher === null ? new Map<string, Root<T>>() : this.roots;
-
-        const rootKeys =
-          this.watcher === null ? new Set<string>() : current.roots;
+        const roots = new Map<string, ObservedRoot>();
+        const rootKeys = new Set<string>();
 
         const value = await build(async (target, shallow = false) => {
-          await this.observe(current, rootKeys, roots, target, shallow);
+          await this.observe(rootKeys, roots, target, shallow);
           stamps.set(path.resolve(target), {
             shallow,
             value: await this.stamp(target, shallow),
@@ -216,16 +175,15 @@ export class CatalogCache<T> {
 
         for (const rootKey of rootKeys) {
           const root = roots.get(rootKey);
-          const targets = root?.targets.get(current);
 
-          if (!root || !targets) continue;
+          if (!root) continue;
 
-          for (const target of targets.keys())
-            if (!stamps.has(target)) targets.delete(target);
+          for (const target of root.targets.keys())
+            if (!stamps.has(target)) root.targets.delete(target);
 
-          if (targets.size > 0) continue;
+          if (root.targets.size > 0) continue;
           rootKeys.delete(rootKey);
-          this.release(rootKey, current, roots);
+          roots.delete(rootKey);
         }
 
         const bytes = Buffer.byteLength(JSON.stringify(value));
@@ -240,7 +198,7 @@ export class CatalogCache<T> {
 
         const snapshot = {
           value,
-          watches: this.snapshotWatches(current, rootKeys, roots),
+          watches: this.snapshotWatches(rootKeys, roots),
         };
 
         current.snapshot = snapshot;
@@ -269,12 +227,9 @@ export class CatalogCache<T> {
 
   async dispose(): Promise<void> {
     this.disposed = true;
-
-    if (this.notifyTimer) clearTimeout(this.notifyTimer);
     await Promise.allSettled(this.pending);
 
     for (const key of this.entries.keys()) this.remove(key);
-    await Promise.all(this.stopping);
   }
 
   private async stamp(target: string, shallow: boolean): Promise<string> {
@@ -338,13 +293,11 @@ export class CatalogCache<T> {
   }
 
   private async observe(
-    entry: Entry<T>,
     rootKeys: Set<string>,
-    roots: Map<string, Root<T>>,
+    roots: Map<string, ObservedRoot>,
     target: string,
     shallow = false,
   ): Promise<void> {
-    if (this.watcher !== null && !entry.retained) return;
     const logical = path.resolve(target);
 
     const physical = await fs.realpath(logical).catch((error: unknown) => {
@@ -358,32 +311,29 @@ export class CatalogCache<T> {
       throw error;
     });
 
-    await this.subscribe(entry, rootKeys, roots, physical, shallow);
+    await this.recordWatch(rootKeys, roots, physical, shallow);
 
     if (physical !== logical)
-      await this.subscribe(entry, rootKeys, roots, logical, shallow);
+      await this.recordWatch(rootKeys, roots, logical, shallow);
   }
 
-  private async subscribe(
-    entry: Entry<T>,
+  private async recordWatch(
     rootKeys: Set<string>,
-    roots: Map<string, Root<T>>,
+    roots: Map<string, ObservedRoot>,
     target: string,
     shallow: boolean,
   ): Promise<void> {
-    if (this.watcher !== null && !entry.retained) return;
     let rootPath = target;
     let watchShallow = shallow;
     let rootKey: string | undefined;
 
-    if (this.watcher === null)
-      for (const [watchedKey, watched] of roots) {
-        if (!watched.shallow && isPathWithinDirectory(watched.path, target)) {
-          rootPath = watched.path;
-          rootKey = watchedKey;
-          break;
-        }
+    for (const [watchedKey, watched] of roots) {
+      if (!watched.shallow && isPathWithinDirectory(watched.path, target)) {
+        rootPath = watched.path;
+        rootKey = watchedKey;
+        break;
       }
+    }
 
     if (rootKey === undefined) {
       for (;;) {
@@ -428,160 +378,55 @@ export class CatalogCache<T> {
     let root = roots.get(rootKey);
 
     if (!root) {
-      const watch = this.watcher?.watchPathRoot;
-
-      if (this.watcher !== null && !watch)
-        throw new Error(
-          "Filesystem watching is unavailable for command discovery",
-        );
-      let ready!: () => void;
-      let reject!: (error: Error) => void;
-
-      const state: Root<T> = {
-        path: rootPath,
-        shallow: watchShallow,
-        ignoredPaths: [],
-        targets: new Map(),
-        error: null,
-        stop: () => undefined,
-        ready: new Promise<void>((resolve, fail) => {
-          ready = resolve;
-          reject = fail;
-        }),
-        finishReady: () => ready(),
-      };
-
-      root = state;
-      roots.set(rootKey, state);
-      void state.ready.catch(() => {});
-
       const ignoredChildren = watchShallow
-        ? (
-            await fs
-              .readdir(rootPath, { withFileTypes: true })
-              .catch((error: unknown) => {
-                state.error =
-                  error instanceof Error ? error : new Error(String(error));
-                reject(state.error);
-                throw state.error;
-              })
-          )
+        ? (await fs.readdir(rootPath, { withFileTypes: true }))
             .filter((child) => child.isDirectory())
             .map((child) => path.join(rootPath, child.name))
             .sort()
         : [];
 
-      state.ignoredPaths = [
-        "**/node_modules/**",
-        "**/.git/**",
-        ...ignoredChildren,
-      ];
-
-      const dirty = (paths?: readonly string[]) => {
-        let changed = false;
-
-        for (const [affected, targets] of state.targets) {
-          if (
-            paths &&
-            !paths.some((p) =>
-              [...targets].some(([targetPath, shallow]) =>
-                catalogWatchTouches({ path: targetPath, shallow }, p),
-              ),
-            )
-          )
-            continue;
-
-          if (affected.retained) {
-            affected.version++;
-
-            if (paths === undefined) affected.rescanVersion++;
-            changed = true;
-          }
-        }
-
-        if (changed && !this.disposed && !this.notifyTimer) {
-          this.notifyTimer = setTimeout(() => {
-            this.notifyTimer = null;
-
-            if (!this.disposed) this.onChange();
-          }, 75);
-          this.notifyTimer.unref();
-        }
+      root = {
+        path: rootPath,
+        shallow: watchShallow,
+        ignoredPaths: ["**/node_modules/**", "**/.git/**", ...ignoredChildren],
+        targets: new Map(),
       };
-
-      if (watch && !entry.retained && state.targets.size === 0) {
-        if (roots.get(rootKey) === state) roots.delete(rootKey);
-        ready();
-      } else if (watch)
-        state.stop = watch.call(this.watcher, {
-          rootPath,
-          ignoredPaths: state.ignoredPaths,
-          onChange: (changes) => dirty(changes.map((change) => change.path)),
-          onReady: () => {
-            const recovered = state.error !== null;
-            state.error = null;
-            state.ready = Promise.resolve();
-            ready();
-
-            if (recovered) dirty();
-          },
-          onRescanRequired: () => dirty(),
-          onWatchError: ({ message }) => {
-            state.error = new Error(message);
-            reject(state.error);
-            dirty();
-          },
-        });
-      else ready();
+      roots.set(rootKey, root);
     }
 
-    if (this.watcher !== null && !entry.retained) {
-      if (roots.get(rootKey) === root) this.release(rootKey, entry, roots);
-
-      return;
-    }
-
-    const targets = root.targets.get(entry) ?? new Map<string, boolean>();
-    targets.set(target, shallow);
-    root.targets.set(entry, targets);
+    root.targets.set(target, shallow);
     rootKeys.add(rootKey);
-    await root.ready;
-
-    if (root.error) throw root.error;
   }
 
   private async observeStamps(
-    entry: Entry<T>,
     stamps: Entry<T>["stamps"],
   ): Promise<CatalogWatch[]> {
-    const roots = new Map<string, Root<T>>();
+    const roots = new Map<string, ObservedRoot>();
     const rootKeys = new Set<string>();
 
     for (const [target, stamp] of [...stamps].sort(
       ([left], [right]) =>
         left.length - right.length || left.localeCompare(right),
     ))
-      await this.subscribe(entry, rootKeys, roots, target, stamp.shallow);
+      await this.recordWatch(rootKeys, roots, target, stamp.shallow);
 
-    return this.snapshotWatches(entry, rootKeys, roots);
+    return this.snapshotWatches(rootKeys, roots);
   }
 
   private snapshotWatches(
-    entry: Entry<T>,
     rootKeys: Set<string>,
-    roots: Map<string, Root<T>>,
+    roots: Map<string, ObservedRoot>,
   ): CatalogWatch[] {
     return [...rootKeys]
       .flatMap((rootKey) => {
         const root = roots.get(rootKey);
-        const targets = root?.targets.get(entry);
 
-        return root && targets
+        return root && root.targets.size > 0
           ? [
               {
                 rootPath: root.path,
                 ignoredPaths: [...root.ignoredPaths],
-                targets: [...targets]
+                targets: [...root.targets]
                   .map(([targetPath, shallow]) => ({
                     path: targetPath,
                     shallow,
@@ -614,23 +459,5 @@ export class CatalogCache<T> {
     entry.retained = false;
     this.bytes -= entry.bytes;
     entry.bytes = 0;
-
-    for (const rootPath of entry.roots) {
-      this.release(rootPath, entry);
-    }
-  }
-
-  private release(rootKey: string, entry: Entry<T>, roots = this.roots): void {
-    const root = roots.get(rootKey);
-
-    if (!root) return;
-    root.targets.delete(entry);
-
-    if (root.targets.size !== 0) return;
-    roots.delete(rootKey);
-    root.finishReady();
-    const stopped = Promise.resolve(root.stop());
-    this.stopping.add(stopped);
-    void stopped.finally(() => this.stopping.delete(stopped)).catch(() => {});
   }
 }

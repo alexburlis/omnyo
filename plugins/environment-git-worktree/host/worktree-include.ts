@@ -150,8 +150,31 @@ export async function copyWorktreeIncludeFiles(
         continue;
       }
 
-      await fs.mkdir(path.dirname(targetFile), { recursive: true });
-      const parentRealPath = await fs.realpath(path.dirname(targetFile));
+      const targetParent = path.dirname(targetFile);
+
+      if (!isInside(targetRealPath, targetParent)) {
+        skipped.push(`${relativePath}: destination escapes the worktree`);
+        continue;
+      }
+
+      let probeAncestor = targetParent;
+
+      while (!(await pathPresent(probeAncestor))) {
+        const nextParent = path.dirname(probeAncestor);
+
+        if (nextParent === probeAncestor) break;
+        probeAncestor = nextParent;
+      }
+
+      const existingAncestorRealPath = await fs.realpath(probeAncestor);
+
+      if (!isInside(targetRealPath, existingAncestorRealPath)) {
+        skipped.push(`${relativePath}: destination escapes the worktree`);
+        continue;
+      }
+
+      await fs.mkdir(targetParent, { recursive: true });
+      const parentRealPath = await fs.realpath(targetParent);
 
       if (!isInside(targetRealPath, parentRealPath)) {
         skipped.push(`${relativePath}: destination escapes the worktree`);

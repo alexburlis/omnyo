@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import * as fs from "node:fs/promises";
 import {
   mkdtemp,
   readFile,
@@ -21,10 +20,34 @@ import {
 
 registerServerMoveFixtureCleanup();
 
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
+let tempCleanupHook:
+  | ((tempDir: string, run: () => Promise<void>) => Promise<void>)
+  | null = null;
 
-  return { ...actual, rm: vi.fn(actual.rm) };
+vi.mock("@omnyo/process-utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@omnyo/process-utils")>();
+
+  return {
+    ...actual,
+    async createPluginProcessTempAllocation(
+      args: Parameters<typeof actual.createPluginProcessTempAllocation>[0],
+    ) {
+      const allocation = await actual.createPluginProcessTempAllocation(args);
+
+      return {
+        ...allocation,
+        async attachChild(child: Parameters<typeof allocation.attachChild>[0]) {
+          const run = () => allocation.attachChild(child);
+
+          if (tempCleanupHook !== null) {
+            return tempCleanupHook(allocation.tempDir, run);
+          }
+
+          return run();
+        },
+      };
+    },
+  };
 });
 
 type PluginCall = Extract<
@@ -1073,17 +1096,7 @@ describe("PluginHostManager", () => {
   });
 
   it("waits for temporary directory cleanup without racing another removal", async () => {
-    const manager = await createManager();
-    const command = callCommand({ method: "pathsAndSignal" });
-    const result = await manager.call(command);
-    const tempDir = Reflect.get(Object(result.output), "tempDir");
-
-    const { rm: remove } =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-
-    let removalStarted = false;
+    let removalCount = 0;
     let releaseRemoval!: () => void;
 
     const removalGate = new Promise<void>((resolve) => {
@@ -1096,29 +1109,25 @@ describe("PluginHostManager", () => {
       notifyRemoval = resolve;
     });
 
-    const rmSpy = vi
-      .spyOn(fs, "rm")
-      .mockImplementation(async (path, options) => {
-        if (path === tempDir) {
-          if (removalStarted) {
-            throw Object.assign(
-              new Error("EPERM: concurrent directory removal"),
-              {
-                code: "EPERM",
-                syscall: "scandir",
-              },
-            );
-          }
+    tempCleanupHook = async (_tempDir, run) => {
+      removalCount += 1;
+      await run();
+      notifyRemoval();
+      await removalGate;
+    };
 
-          removalStarted = true;
-          notifyRemoval();
-          await removalGate;
-        }
-
-        await remove(path, options);
-      });
+    const manager = await createManager();
+    const command = callCommand({ method: "pathsAndSignal" });
+    const result = await manager.call(command);
+    const tempDir = Reflect.get(Object(result.output), "tempDir");
 
     const disposed = Promise.allSettled([
+      manager.dispose({
+        type: "plugin.host.dispose",
+        includeRetained: false,
+        pluginId: command.pluginId,
+        generation: command.generation,
+      }),
       manager.dispose({
         type: "plugin.host.dispose",
         includeRetained: false,
@@ -1130,15 +1139,17 @@ describe("PluginHostManager", () => {
     try {
       await started;
       await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(removalCount).toBe(1);
       releaseRemoval();
       expect(await disposed).toEqual([
         { status: "fulfilled", value: { disposed: true } },
+        { status: "fulfilled", value: { disposed: false } },
       ]);
       await expect(stat(tempDir)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
+      tempCleanupHook = null;
       releaseRemoval();
       await disposed;
-      rmSpy.mockRestore();
     }
   });
 

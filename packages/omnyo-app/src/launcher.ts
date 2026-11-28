@@ -8,6 +8,7 @@ import {
   managedProcessQosClamp,
   spawnLoggedProcess,
 } from "./logged-process.js";
+import { HOST_DAEMON_CHILD_BUNDLE_ENTRIES } from "./host-artifact-manifest.mjs";
 import { startHostDaemonLivenessMonitor } from "./host-daemon-liveness.js";
 import {
   formatServerMovedNotice,
@@ -2383,41 +2384,13 @@ function requiredHostArtifactPaths(
       label: "bundled Omnyo CLI chunks",
       path: join(context.daemonBundleDir, "omnyo-chunks"),
     },
-    {
-      kind: "file",
-      label: "provider bridge worker",
-      path: join(context.daemonBundleDir, "omnyo-provider-bridge-worker.mjs"),
-    },
-    {
-      kind: "file",
-      label: "parcel watcher child",
-      path: join(context.daemonBundleDir, "omnyo-parcel-watcher-child.mjs"),
-    },
-    {
-      kind: "file",
-      label: "plugin host worker",
-      path: join(context.daemonBundleDir, "omnyo-plugin-host-worker.mjs"),
-    },
-    {
-      kind: "file",
-      label: "file search worker",
-      path: join(context.daemonBundleDir, "omnyo-file-search-worker.mjs"),
-    },
-    {
-      kind: "file",
-      label: "process launcher worker",
-      path: join(context.daemonBundleDir, "omnyo-process-launcher-worker.mjs"),
-    },
-    {
-      kind: "file",
-      label: "workspace observer child",
-      path: join(context.daemonBundleDir, "omnyo-workspace-observer-child.mjs"),
-    },
-    {
-      kind: "file",
-      label: "workspace read child",
-      path: join(context.daemonBundleDir, "omnyo-workspace-read-child.mjs"),
-    },
+    ...HOST_DAEMON_CHILD_BUNDLE_ENTRIES.map(
+      ({ file, label }): ArtifactPath => ({
+        kind: "file",
+        label,
+        path: join(context.daemonBundleDir, file),
+      }),
+    ),
   ];
 }
 

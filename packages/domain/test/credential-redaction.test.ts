@@ -140,4 +140,119 @@ describe("credential text redaction", () => {
 
     expect(redactCredentialText(input)).toBe(input);
   });
+
+  it("redacts sensitive JSON object keys and non-string primitive values while keeping numeric counters", () => {
+    const providerKey = shaped("sk", "-", "1234567890abcdef");
+    expect(redactCredentialText(`{"${providerKey}":1}`)).toBe(
+      '{"[REDACTED]":1}',
+    );
+    expect(
+      redactCredentialText('{"MY_SUPER_SECRET":true}', ["MY_SUPER_SECRET"]),
+    ).toBe('{"[REDACTED]":"[REDACTED]"}');
+    expect(
+      redactCredentialText('{"KNOWN_ALPHA_MARKER":true}', [
+        "KNOWN_ALPHA_MARKER",
+      ]),
+    ).toBe('{"[REDACTED]":true}');
+    expect(
+      redactCredentialText('{"password":123456,"token":999888777}'),
+    ).toBe('{"password":"[REDACTED]","token":"[REDACTED]"}');
+
+    const payload = redactCredentialPayload({
+      [providerKey]: 1,
+      password: 123456,
+      secret: false,
+      tokens: [111222, true],
+      token: { value: "secret", usage: 42 },
+      credentials: { nested: { value: "secret" }, count: 7 },
+      tokenUsage: 42,
+    });
+
+    expect(payload).toEqual({
+      "[REDACTED]": 1,
+      password: "[REDACTED]",
+      secret: "[REDACTED]",
+      tokens: ["[REDACTED]", "[REDACTED]"],
+      token: { value: "[REDACTED]", usage: 42 },
+      credentials: { nested: { value: "[REDACTED]" }, count: 7 },
+      tokenUsage: 42,
+    });
+
+    const unchangedJson =
+      '{\n  "message": "build passed", "tokenUsage": 42\n}\n';
+
+    expect(redactCredentialText(unchangedJson)).toBe(unchangedJson);
+  });
+
+  it("does not discard plain-text redactions when JSON traversal leaves the decoded structure unchanged", () => {
+    const spanSecret = '"alpha":1';
+    const redacted = redactCredentialText('{"alpha":1,"beta":2}', [spanSecret]);
+
+    expect(redacted).not.toContain(spanSecret);
+    expect(redacted).toContain("[REDACTED]");
+  });
+
+  it.each([
+    [
+      "Basic",
+      "Authorization: Basic dXNlcjpwYXNz",
+      "dXNlcjpwYXNz",
+    ],
+    [
+      "Token",
+      "Authorization: Token ghp_fixture_secret_value",
+      "ghp_fixture_secret_value",
+    ],
+    [
+      "ApiKey",
+      "Authorization: ApiKey fixture-api-key-value",
+      "fixture-api-key-value",
+    ],
+    [
+      "Digest",
+      'Authorization: Digest username="alice", realm="omnyo", nonce="n1", response="deadbeef1234"',
+      "deadbeef1234",
+    ],
+    [
+      "AWS4-HMAC-SHA256",
+      "Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261128/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=fe5f80f77d5fa3beca038a248ff027d0",
+      "fe5f80f77d5fa3beca038a248ff027d0",
+    ],
+  ])("redacts full %s Authorization header credentials", (_scheme, header, leaked) => {
+    const text = `${header}\nHost: example.com`;
+    const redacted = redactCredentialText(text);
+
+    expect(redacted).not.toContain(leaked);
+    expect(redacted).toContain("Host: example.com");
+    expect(redacted).toBe("Authorization: [REDACTED]\nHost: example.com");
+  });
+
+  it("redacts every key-value pair in Cookie and Set-Cookie headers", () => {
+    const cookieHeader =
+      "Cookie: pref=dark; __Host-omnyo-gate=supersecret; sid=secret-session-id\nHost: example.com";
+
+    const redactedCookie = redactCredentialText(cookieHeader);
+
+    expect(redactedCookie).not.toContain("supersecret");
+    expect(redactedCookie).not.toContain("secret-session-id");
+    expect(redactedCookie).toBe("Cookie: [REDACTED]\nHost: example.com");
+
+    const setCookieHeader =
+      "Set-Cookie: __Host-omnyo-gate=supersecret; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Secure; SameSite=Lax\nContent-Type: text/plain";
+
+    const redactedSetCookie = redactCredentialText(setCookieHeader);
+
+    expect(redactedSetCookie).not.toContain("supersecret");
+    expect(redactedSetCookie).toBe(
+      "Set-Cookie: [REDACTED]\nContent-Type: text/plain",
+    );
+
+    const curlCookie =
+      "curl -H 'Cookie: pref=dark; __Host-omnyo-gate=supersecret' https://example.com";
+
+    const redactedCurl = redactCredentialText(curlCookie);
+
+    expect(redactedCurl).not.toContain("supersecret");
+    expect(redactedCurl).toBe("curl -H 'Cookie: [REDACTED]' https://example.com");
+  });
 });
