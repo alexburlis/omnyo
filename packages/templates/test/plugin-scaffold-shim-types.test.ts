@@ -22,10 +22,12 @@ const repoRoot = resolve(import.meta.dirname, "..", "..", "..");
 
 const appRoot = join(repoRoot, "apps", "app");
 
+const sharedUiRoot = join(repoRoot, "packages", "shared-ui");
+
 const pluginSdkRoot = join(repoRoot, "packages", "plugin-sdk");
 
 function workspacePackageRoot(name: string): string {
-  for (const base of [appRoot, repoRoot, pluginSdkRoot]) {
+  for (const base of [appRoot, sharedUiRoot, repoRoot, pluginSdkRoot]) {
     const candidate = join(base, "node_modules", name);
 
     try {
@@ -54,9 +56,7 @@ async function installDeclaredDependencies(targetDir: string): Promise<void> {
     await mkdir(dirname(target), { recursive: true });
 
     const source =
-      name === "@get-bb/plugin-sdk"
-        ? pluginSdkRoot
-        : workspacePackageRoot(name);
+      name === "@omnyo/plugin-sdk" ? pluginSdkRoot : workspacePackageRoot(name);
 
     await symlink(source, target, "dir");
   }

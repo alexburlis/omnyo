@@ -23,7 +23,7 @@ installTestPluginRuntime();
 const {
   definePluginApp,
   experimental_FileLink: FileLink,
-  UrlLink: UrlLink,
+  UrlLink,
   experimental_ProviderModelPicker: ProviderModelPicker,
   experimental_PermissionModePicker: PermissionModePicker,
   experimental_useActionHistory,
@@ -33,7 +33,6 @@ const {
   experimental_useAppNavigate,
   useComposer,
   useComposers,
-  useComposerView,
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
@@ -472,7 +471,6 @@ function InlineVis({
 function ComposerProbe() {
   const composer = useComposer();
   const listed = useComposers();
-  const view = useComposerView();
   capturedComposerVisualSetters = {
     setTextEffect: composer.setTextEffect,
     setInputLock: composer.setInputLock,
@@ -495,11 +493,11 @@ function ComposerProbe() {
       <span data-testid="composer-listed">
         {String(listed.length === 1 && listed[0] === composer)}
       </span>
-      <span data-testid="composer-view-text">{view.draft.text}</span>
+      <span data-testid="composer-view-text">{composer.draft.text}</span>
       <span data-testid="composer-attachment-count">
-        {view.draft.attachmentCount}
+        {composer.attachmentCount}
       </span>
-      <span data-testid="composer-is-empty">{String(view.draft.isEmpty)}</span>
+      <span data-testid="composer-is-empty">{String(composer.isEmpty)}</span>
       <button type="button" onClick={() => composer.setText("replacement")}>
         replace
       </button>

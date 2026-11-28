@@ -188,7 +188,6 @@ export function loadServerConfig(
       !PUBLIC_BETA_COLLECTION_DISABLED &&
       loader.env.OMNYO_DESKTOP_RELEASE_CHANNEL !== "public-beta" &&
       loader.env.OMNYO_POSTHOG_API_KEY !== "" &&
-      loader.env.BB_POSTHOG_API_KEY !== "" &&
       readEnvVarWithDefault({
         context: loader.context,
         defaultValue: DEFAULT_OMNYO_TELEMETRY,

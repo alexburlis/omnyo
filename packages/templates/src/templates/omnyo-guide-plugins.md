@@ -414,14 +414,6 @@ omnyo plugin types [path] Sync the selected private SDK and declared
 runtime-shim type dependencies (default: cwd).
 --check writes nothing and verifies the local
 artifact bytes as well as the manifest pin.
-Legacy SDK layouts must migrate first.
-omnyo plugin migrate [path] Import legacy metadata, SDK imports and public
-SDK symbols into the private Omnyo layout.
-Remove legacy tsconfig maps and preserve
-declaration bytes in vendor/legacy-plugin-sdk-v1/.
-Conflicting identities or archive paths refuse
-before writes. Prints the bound plan and asks;
---yes skips confirmation.
 omnyo plugin build [path] Compile the plugin into dist/ — the backend
 bundle (server.js, server.meta.json); when
 omnyo.app is declared, the minified frontend
@@ -947,17 +939,7 @@ and syncs declared runtime-shim type dependencies. `--check` writes nothing and
 fails for a stale pin, missing artifact or changed bytes. Unused shim packages
 are optional; declare packages imported by the plugin.
 
-The finite legacy layout importer is `omnyo plugin migrate`. It accepts the
-recorded @get-bb/plugin-sdk and @bb/plugin-sdk package identities, converts
-metadata and source-bound imports, removes their tsconfig maps, and preserves
-original declaration bytes under vendor/legacy-plugin-sdk-v1/. User bindings,
-prose, unknown files and plugin IDs remain intact. Differing dual identities,
-malformed source and archive collisions refuse before mutation. The command
-prints a content-bound plan and asks before applying it; --yes selects that
-same checked migration without a prompt. Run pnpm install afterward.
-
-Need a symbol the types do not explain? The selected upstream remains useful.
-Clone the repo: https://github.com/get-bb/bb. The API in
+The API in
 one line each — api.log (plugin-scoped logger behind `omnyo plugin logs`);
 api.settings.define (declarative settings incl. secrets, editable via
 `omnyo plugin config`); api.storage.kv (JSON rows ≤256KB) and

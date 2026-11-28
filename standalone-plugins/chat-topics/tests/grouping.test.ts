@@ -95,7 +95,7 @@ describe("shared work grouping", () => {
     const tree = buildTree([
       chat("one", "working", {
         status: "error",
-        indicator: "unread-success",
+        indicator: "open",
         hasPendingInteraction: true,
       }),
     ]);

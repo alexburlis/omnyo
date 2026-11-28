@@ -22,7 +22,7 @@ import {
 import { assignIfDefined } from "./objects.js";
 import { loadHostDaemonPortValue } from "./ports.js";
 import { validateOptionalUrl } from "./public-url.js";
-import { validatePortNumber } from "./runtime.js";
+import { parseDataDirEnvValue, validatePortNumber } from "./runtime.js";
 import { loadServerUrlValue } from "./server-url.js";
 
 interface HostDaemonConnectionConfig {
@@ -167,8 +167,13 @@ export function loadHostDaemonStartConfig(
     };
   }
 
+  const loader = resolveEnvLoader(args);
+
   return {
     connectionConfig: loadHostDaemonConnectionConfig(args),
-    dataDir: args.dataDir,
+    dataDir: parseDataDirEnvValue({
+      homeDir: loader.context.homeDir,
+      rawDataDir: args.dataDir,
+    }),
   };
 }

@@ -336,6 +336,7 @@ type ExpectedPluginsKey =
   | "install"
   | "installJobs"
   | "list"
+  | "logs"
   | "listUpdateResults"
   | "marketplaces"
   | "reload"

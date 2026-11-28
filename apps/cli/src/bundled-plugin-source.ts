@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
+import { compareSemverCore } from "@omnyo/config/release-version";
 import { z } from "zod";
 
 const execFileAsync = promisify(execFile);
@@ -276,23 +277,10 @@ async function containmentBaseline(
   return mergeBase.status === 0 ? mergeBase.stdout.trim() : null;
 }
 
-function releaseParts(version: string) {
-  const match = /^(\d+)\.(\d+)\.(\d+)/u.exec(version);
-
-  return match === null ? null : [match[1], match[2], match[3]].map(Number);
-}
-
 function isLowerVersion(candidate: string, installed: string) {
-  const left = releaseParts(candidate);
-  const right = releaseParts(installed);
+  const delta = compareSemverCore(candidate, installed);
 
-  if (left === null || right === null) return false;
-
-  for (const [index, part] of left.entries()) {
-    if (part !== right[index]) return part < right[index];
-  }
-
-  return false;
+  return delta !== null && delta < 0;
 }
 
 export async function reviewBundledPluginReplacement(args: {

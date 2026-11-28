@@ -12,25 +12,13 @@ export type ThreadListIndicatorKind =
   | "unread-error"
   | "waiting-for-input"
   | "working-draft"
-  | "workflow"
-  | "background-agent"
-  | "background-command"
-  | "plan-mode"
-  | "goal"
   | "runtime"
-  | "queued-failed"
-  | "queued-waiting"
   | "draft"
-  | "unread-success"
   | "ready-to-archive"
   | "external"
-  | "open"
-  | "none";
+  | "open";
 
-const THREAD_LIST_INDICATOR_LABELS: Record<
-  Exclude<ThreadListIndicatorKind, "none">,
-  string
-> = {
+const THREAD_LIST_INDICATOR_LABELS: Record<ThreadListIndicatorKind, string> = {
   "ready-to-archive": "Ready to archive",
   external: "External",
   open: "Open",
@@ -40,22 +28,14 @@ const THREAD_LIST_INDICATOR_LABELS: Record<
   "unread-error": "Failed",
   "waiting-for-input": "Needs you",
   "working-draft": "Thread working with unsubmitted draft",
-  workflow: "Workflow running",
-  "background-agent": "Background agent running",
-  "background-command": "Background command running",
-  "plan-mode": "Plan mode active",
-  goal: "Goal active",
   runtime: "Working",
-  "queued-failed": "Queued message failed to send",
-  "queued-waiting": "Thread has a message waiting to send",
   draft: "Thread has unsubmitted draft",
-  "unread-success": "Unread thread succeeded",
 };
 
 export function getThreadListIndicatorLabel(
   kind: ThreadListIndicatorKind,
 ): string | null {
-  return kind === "none" ? null : THREAD_LIST_INDICATOR_LABELS[kind];
+  return THREAD_LIST_INDICATOR_LABELS[kind];
 }
 
 export function hasThreadListWorkingActivity(

@@ -102,6 +102,11 @@ const pluginReloadResponseSchema = z.object({
   plugins: z.array(installedPluginResponseSchema),
 });
 
+const pluginLogsResponseSchema = z.object({
+  ok: z.literal(true),
+  lines: z.array(z.string()),
+});
+
 const pluginCatalogSearchResponseCompatibilitySchema =
   pluginCatalogSearchResponseSchema.extend({
     collections: pluginCatalogSearchResponseSchema.shape.collections.default(
@@ -215,6 +220,11 @@ export interface PluginListArgs {
   signal?: AbortSignal;
 }
 
+export interface PluginLogsArgs extends PluginIdArgs {
+  tail?: number;
+  signal?: AbortSignal;
+}
+
 export interface PluginListUpdateResultsArgs {
   signal?: AbortSignal;
 }
@@ -253,6 +263,8 @@ export type PluginInstallResult = InstalledPlugin;
 export type PluginInstallJob = PluginInstallJobContract;
 
 export type PluginListResult = PluginListResponse;
+
+export type PluginLogsResult = z.infer<typeof pluginLogsResponseSchema>;
 
 export type PluginReloadResult = PluginReloadResponse;
 
@@ -361,6 +373,7 @@ export interface PluginsArea {
   startInstall(args: PluginInstallArgs): Promise<PluginInstallJob>;
   installJobs: PluginInstallJobsArea;
   list(args?: PluginListArgs): Promise<PluginListResult>;
+  logs(args: PluginLogsArgs): Promise<PluginLogsResult>;
   listUpdateResults(
     args?: PluginListUpdateResultsArgs,
   ): Promise<PluginCheckUpdatesResult>;
@@ -862,6 +875,20 @@ export function createPluginsArea(args: CreateSdkAreaArgs): PluginsArea {
       return requestParsed("/api/v1/plugins", pluginListResponseSchema, {
         signal: input.signal,
       });
+    },
+    async logs(input) {
+      const suffix =
+        input.tail === undefined
+          ? "/logs"
+          : `/logs?tail=${encodeURIComponent(String(z.number().int().positive().parse(input.tail)))}`;
+
+      return requestParsed(
+        pluginPath(input.pluginId, suffix),
+        pluginLogsResponseSchema,
+        {
+          signal: input.signal,
+        },
+      );
     },
     async listUpdateResults(input = {}) {
       const response = await requestParsed(

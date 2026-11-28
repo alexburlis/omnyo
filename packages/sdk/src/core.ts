@@ -91,13 +91,15 @@ export function createOmnyoSdk(
     transport: args.transport,
   });
 
+  const server = createServerArea(sdkContext);
+
   const areas: OmnyoSdkAreas = {
     experimental_attention: createThreadAttentionArea(sdkContext),
     experimental_inbox: createInboxArea(sdkContext),
     experimental_desktopBrowsers: createDesktopBrowsersArea(sdkContext),
     experimental_promptHistory: createPromptHistoryArea(sdkContext),
-    server: createServerArea(sdkContext),
-    experimental_server: createServerArea(sdkContext),
+    server,
+    experimental_server: server,
     environments: createEnvironmentsArea(sdkContext),
     files: createFilesArea(sdkContext),
     hosts: createHostsArea(sdkContext),
@@ -125,7 +127,4 @@ import {
   createThreadAttentionArea,
   type ExperimentalThreadAttentionArea,
 } from "./areas/thread-attention.js";
-import {
-  createInboxArea,
-  type ExperimentalInboxArea,
-} from "./areas/inbox.js";
+import { createInboxArea, type ExperimentalInboxArea } from "./areas/inbox.js";

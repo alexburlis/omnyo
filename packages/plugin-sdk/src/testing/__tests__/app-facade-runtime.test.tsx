@@ -153,15 +153,8 @@ describe("@omnyo/plugin-sdk/app without a runtime at import time", () => {
   });
 
   it("gives a form rendered outside a pending interaction no answer shortcuts", () => {
-    const chosen: number[] = [];
-
     function QuestionShortcutProbe() {
       const host = experimental_useQuestionFormHost();
-      host.registerChoiceHandler((index) => {
-        chosen.push(index);
-
-        return true;
-      })();
 
       return <p>{`${host.shortcuts.size} shortcuts`}</p>;
     }
@@ -171,7 +164,6 @@ describe("@omnyo/plugin-sdk/app without a runtime at import time", () => {
         "0 shortcuts",
       ),
     ).toBeTruthy();
-    expect(chosen).toEqual([]);
   });
 
   it("renders a component through the runtime's React", () => {

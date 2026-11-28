@@ -40,7 +40,7 @@ function isPrivatePackage(specifier: string): boolean {
 /** Specifiers plugin code (server, host, bridge, app) may import. */
 const PLUGIN_IMPORT_ALLOWLIST: readonly RegExp[] = [
   /^@omnyo\/plugin-sdk$/u,
-  /^@omnyo\/plugin-sdk\/(?:host|app|provider-bridge|provider-bridge\/acp)$/u,
+  /^@omnyo\/plugin-sdk\/(?:host|app|provider-bridge|provider-bridge\/acp-next)$/u,
   /^zod$/u,
   /^node:/u,
   /^\.\.?\//u,

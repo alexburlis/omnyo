@@ -20,7 +20,7 @@ const repoRoot = path.resolve(pkgRoot, "..", "..");
 
 const PACKAGE_NAME = "@omnyo/plugin-sdk";
 
-const REGISTRY_URL = "https://registry.npmjs.org/@get-bb%2Fplugin-sdk";
+const REGISTRY_URL = "https://registry.npmjs.org/@omnyo%2Fplugin-sdk";
 
 export const COMPARED_MANIFEST_FIELDS = [
   "exports",
@@ -322,7 +322,16 @@ async function main() {
   const { version } = manifest;
 
   if (manifest.private === true) {
-    const decision = { package: manifest.name, version, status: "pass", exitCode: 0, reason: "private-publication-disabled", message: "Private SDK uses the existing reviewed tarball owner; public registry publication is disabled." };
+    const decision = {
+      package: manifest.name,
+      version,
+      status: "pass",
+      exitCode: 0,
+      reason: "private-publication-disabled",
+      message:
+        "Private SDK uses the existing reviewed tarball owner; public registry publication is disabled.",
+    };
+
     console.log(asJson ? JSON.stringify(decision) : decision.message);
 
     return;

@@ -1,11 +1,12 @@
 import type { PluginErrorDiagnostic } from "../error-report-diagnostic.js";
 import {
   environmentCompositionSchema,
-  createThreadEventFilter,
   validateEventSourceDeclaration,
   validatePluginErrorReport,
   validateServerAccessProviderDeclaration,
   type NormalizedPluginEnvironmentComposition,
+  type PluginHostSignalRecord,
+  type PluginHostWorkerExitHandler,
   type PluginThreadEventFilter,
 } from "../internal/host-policy.js";
 import type { MachineBootstrapApi } from "../machine-bootstrap.js";
@@ -22,10 +23,16 @@ import {
 import {
   adoptHttpRouteResponse,
   aiServiceAlreadyRegisteredMessage,
+  assertHostRpcCallAllowed,
   coerceStoredPluginSettingValue,
   enforcePluginCliOutputLimit,
-  isStandardSchema,
+  registerAgentConfigurationProvider,
+  registerAgentInstructionProvider,
   registerPluginHook,
+  registerPluginThreadEvent,
+  registerProviderContribution,
+  subscribeHostSignal,
+  subscribeHostWorkerExit,
   validatePluginEnvironmentProviderDeclaration,
   validatePluginMachineProviderDeclaration,
   type NormalizedPluginEnvironmentProvider,
@@ -53,7 +60,6 @@ import {
   validatePluginAiServiceDeclaration,
   validatePluginProviderDeclaration,
   validatePluginProviderEnvEntries,
-  validateProviderEnvContribution,
   validateRpcValue,
   validateScheduleRegistration,
   validateSettingsUpdate,
@@ -678,19 +684,6 @@ interface FakeRpcRecord {
   ) => unknown;
 }
 
-type FakeHostWorkerExitSubscription = (event: {
-  readonly hostId: string;
-}) => void | Promise<void>;
-
-interface FakeHostSignalSubscription {
-  signal: string;
-  payloadSchema: StandardSchemaV1;
-  handler: (event: {
-    hostId: string;
-    payload: unknown;
-  }) => void | Promise<void>;
-}
-
 function throwRpcError(error: PluginRpcError): never {
   const thrown = new Error(error.message);
   Reflect.set(thrown, "code", error.code);
@@ -711,6 +704,8 @@ const fakeHostDisposers = new WeakMap<
   (cleanupStorage: boolean) => Promise<void>
 >();
 
+const fakeHostActivators = new WeakMap<FakePluginHarness, () => void>();
+
 export function createFakePluginHost(
   options: CreateFakePluginHostOptions = {},
 ): FakePluginHost {
@@ -720,6 +715,7 @@ export function createFakePluginHost(
 function createFakePluginHostInternal(
   options: CreateFakePluginHostOptions,
   sharedState?: FakePluginPersistentState,
+  initialActivated = true,
 ): FakePluginHost {
   const persistentState =
     sharedState ??
@@ -744,6 +740,7 @@ function createFakePluginHostInternal(
     throw new Error("agentSkillIds must not contain duplicates");
   }
 
+  let activated = initialActivated;
   let invalidated = false;
   let disposed = false;
 
@@ -1213,34 +1210,18 @@ function createFakePluginHostInternal(
 
   const agents: PluginAgents = {
     configure(provider) {
-      assertLive();
-
-      if (agentConfigurationProvider !== null) {
-        throw new Error("agent configuration is already registered");
-      }
-
-      if (typeof provider !== "function") {
-        throw new Error(
-          "configure requires a provider function (context) => ({ tools, skills, instructions? })",
-        );
-      }
-
-      agentConfigurationProvider = provider;
+      agentConfigurationProvider = registerAgentConfigurationProvider(
+        agentConfigurationProvider,
+        assertLive,
+        provider,
+      );
     },
     contributeInstructions(provider) {
-      assertLive();
-
-      if (instructionProvider !== null) {
-        throw new Error("agent instructions are already registered");
-      }
-
-      if (typeof provider !== "function") {
-        throw new Error(
-          "contributeInstructions requires a provider function (ctx) => string | null",
-        );
-      }
-
-      instructionProvider = provider;
+      instructionProvider = registerAgentInstructionProvider(
+        instructionProvider,
+        assertLive,
+        provider,
+      );
     },
     registerTool(tool: {
       name: string;
@@ -1451,30 +1432,22 @@ function createFakePluginHostInternal(
     [];
 
   const hostRpcCalls: ExperimentalFakeHostRpcCall[] = [];
-  const hostWorkerExitSubscriptions: FakeHostWorkerExitSubscription[] = [];
-  const hostSignalSubscriptions: FakeHostSignalSubscription[] = [];
+  const hostWorkerExitSubscriptions: PluginHostWorkerExitHandler[] = [];
+  const hostSignalSubscriptions: PluginHostSignalRecord[] = [];
 
   const hosts: PluginHosts = {
     experimental_client({ contract, experimental_signals }) {
+      assertLive();
+
       return {
         async call(method, input, callOptions) {
-          assertLive();
-          const methodContract = contract[method];
-
-          if (methodContract === undefined) {
-            throw new Error(`unknown host rpc method "${String(method)}"`);
-          }
-
-          if (
-            typeof callOptions !== "object" ||
-            callOptions === null ||
-            typeof callOptions.hostId !== "string" ||
-            callOptions.hostId.length === 0
-          ) {
-            throw new Error(
-              `host rpc method "${String(method)}" requires a host id`,
-            );
-          }
+          const methodContract = assertHostRpcCallAllowed({
+            assertLive,
+            isActivated: () => activated,
+            contract,
+            method,
+            callOptions,
+          });
 
           if (callOptions.signal?.aborted) {
             throw Object.assign(new Error("Host plugin call was cancelled"), {
@@ -1527,57 +1500,20 @@ function createFakePluginHostInternal(
           ) as never;
         },
         experimental_onWorkerExit(handler) {
-          assertLive();
-
-          if (typeof handler !== "function") {
-            throw new Error("host worker exit subscription requires a handler");
-          }
-
-          hostWorkerExitSubscriptions.push(handler);
-          let subscribed = true;
-
-          return () => {
-            if (!subscribed) return;
-            subscribed = false;
-            const index = hostWorkerExitSubscriptions.indexOf(handler);
-
-            if (index >= 0) hostWorkerExitSubscriptions.splice(index, 1);
-          };
+          return subscribeHostWorkerExit(
+            hostWorkerExitSubscriptions,
+            assertLive,
+            handler,
+          );
         },
         experimental_onSignal(signal, handler) {
-          assertLive();
-          const descriptor = experimental_signals?.[signal];
-
-          if (
-            typeof signal !== "string" ||
-            signal.length === 0 ||
-            typeof descriptor !== "object" ||
-            descriptor === null ||
-            !isStandardSchema(descriptor.payload)
-          ) {
-            throw new Error(`unknown host signal "${String(signal)}"`);
-          }
-
-          if (typeof handler !== "function") {
-            throw new Error("host signal subscription requires a handler");
-          }
-
-          const record: FakeHostSignalSubscription = {
+          return subscribeHostSignal(
+            hostSignalSubscriptions,
+            assertLive,
+            experimental_signals,
             signal,
-            payloadSchema: descriptor.payload,
-            handler,
-          };
-
-          hostSignalSubscriptions.push(record);
-          let subscribed = true;
-
-          return () => {
-            if (!subscribed) return;
-            subscribed = false;
-            const index = hostSignalSubscriptions.indexOf(record);
-
-            if (index >= 0) hostSignalSubscriptions.splice(index, 1);
-          };
+            handler as PluginHostSignalRecord["handler"],
+          );
         },
       };
     },
@@ -1636,33 +1572,14 @@ function createFakePluginHostInternal(
 
   const events: PluginEvents = {
     on(event, handler, options) {
-      assertLive();
-      const handlers = threadEventHandlers[event];
-
-      if (handlers === undefined) {
-        throw new Error(
-          `unknown event "${String(event)}" — supported events: ${Object.keys(
-            threadEventHandlers,
-          ).join(", ")}`,
-        );
-      }
-
-      if (options === undefined) {
-        handlers.push(handler);
-      } else {
-        if (event !== "experimental_thread.events") {
-          throw new Error(
-            "Event type filters require experimental_thread.events",
-          );
-        }
-
-        const subscription: typeof handler = (payload) => handler(payload);
-        threadEventFilters.set(
-          subscription,
-          createThreadEventFilter(options.experimental_eventTypes),
-        );
-        handlers.push(subscription);
-      }
+      registerPluginThreadEvent(
+        threadEventHandlers,
+        threadEventFilters,
+        assertLive,
+        event,
+        handler,
+        options,
+      );
     },
   };
 
@@ -1671,34 +1588,31 @@ function createFakePluginHostInternal(
       return registerProviderDeclaration(declaration);
     },
     experimental_contributeEnv(providerId, resolve) {
-      assertLive();
-      validateProviderEnvContribution(
+      registerProviderContribution(
         "provider environment contribution",
+        providerEnvResolvers,
+        assertLive,
         providerId,
         resolve,
-        providerEnvResolvers,
       );
-      providerEnvResolvers.set(providerId, resolve);
     },
     experimental_contributeEnvHealth(providerId, resolve) {
-      assertLive();
-      validateProviderEnvContribution(
+      registerProviderContribution(
         "provider environment health contribution",
+        providerEnvHealthResolvers,
+        assertLive,
         providerId,
         resolve,
-        providerEnvHealthResolvers,
       );
-      providerEnvHealthResolvers.set(providerId, resolve);
     },
     experimental_contributeModelNotice(providerId, resolve) {
-      assertLive();
-      validateProviderEnvContribution(
+      registerProviderContribution(
         "provider model notice contribution",
+        providerModelNoticeResolvers,
+        assertLive,
         providerId,
         resolve,
-        providerModelNoticeResolvers,
       );
-      providerModelNoticeResolvers.set(providerId, resolve);
     },
   };
 
@@ -2611,6 +2525,7 @@ function createFakePluginHostInternal(
       const replacement = createFakePluginHostInternal(
         options,
         persistentState,
+        false,
       );
 
       try {
@@ -2620,6 +2535,7 @@ function createFakePluginHostInternal(
         throw error;
       }
 
+      fakeHostActivators.get(replacement.harness)?.();
       await disposeHost(false);
 
       return replacement;
@@ -2643,6 +2559,9 @@ function createFakePluginHostInternal(
   };
 
   fakeHostDisposers.set(harness, disposeHost);
+  fakeHostActivators.set(harness, () => {
+    activated = true;
+  });
 
   return { api, harness };
 }
