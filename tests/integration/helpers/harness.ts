@@ -221,6 +221,7 @@ async function startIntegrationServer(
     serverPort: 0,
     sharedSkillRoots: { user: [], project: [] },
     isDevelopment: false,
+    nativeClaudeProfilesOwnerPilotAvailable: false,
     performanceDiagnosticsAvailable: false,
   };
 

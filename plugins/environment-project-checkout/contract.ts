@@ -51,6 +51,7 @@ export const workspaceGitOperationSchema = z.union([
       hasConflicts: z.boolean(),
     })
     .strict(),
+  z.object({ kind: z.literal("unknown"), reason: z.string() }).strict(),
 ]);
 
 export type WorkspaceGitOperation = z.infer<typeof workspaceGitOperationSchema>;

@@ -144,7 +144,7 @@ function sidebarThread(
       planMode: 0,
       goals: 0,
     },
-    indicator: "none",
+    indicator: "open",
     indicatorLabel: null,
     isUnread: false,
     isPinned: false,

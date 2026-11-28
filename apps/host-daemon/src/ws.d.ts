@@ -18,10 +18,15 @@ declare module "ws" {
       protocols?: string | string[],
       options?: ClientOptions,
     );
+    static readonly CONNECTING: number;
     static readonly OPEN: number;
+    static readonly CLOSING: number;
+    static readonly CLOSED: number;
     readonly readyState: number;
     readonly bufferedAmount: number;
     readonly protocol: string;
+    pause(): void;
+    resume(): void;
     send(data: RawData | Uint8Array, callback?: (error?: Error) => void): void;
     send(
       data: RawData | Uint8Array,

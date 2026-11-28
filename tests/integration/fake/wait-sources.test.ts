@@ -126,9 +126,10 @@ describe.sequential("wait sources on the real server and host daemon", () => {
 
         expect(await check(harness, httpKey)).toMatchObject({
           valid: false,
-          fired: false,
-          error:
+          fired: null,
+          error: expect.stringContaining(
             "private, loopback, link-local, and metadata URLs are not allowed",
+          ),
         });
         expect(status.requests()).toBe(0);
       } finally {

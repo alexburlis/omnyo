@@ -991,7 +991,7 @@ describe("workflow QuickJS runtime", () => {
         body: `
           await agent("hi");
           const chunks = [];
-          while (true) chunks.push("x".repeat(262144));
+          while (true) chunks.push(new Uint8Array(262144));
         `,
         limits: {
           memoryLimitBytes: 1 * 1024 * 1024,
@@ -1011,7 +1011,7 @@ describe("workflow QuickJS runtime", () => {
         body: `
           agent("a").then(() => {
             const chunks = [];
-            while (true) chunks.push("y".repeat(262144));
+            while (true) chunks.push(new Uint8Array(262144));
           });
           return await agent("b");
         `,
