@@ -9,13 +9,71 @@ const REGISTRY_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/u;
 
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
+const BLOCKED_REGISTRY_ENV_NAMES = new Set([
+  "NODE_OPTIONS",
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "PATH",
+  "BASH_ENV",
+  "ENV",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "RUBYOPT",
+]);
+
+function isBlockedRegistryEnvName(name: string): boolean {
+  const normalized = name.toUpperCase();
+
+  return (
+    BLOCKED_REGISTRY_ENV_NAMES.has(normalized) ||
+    normalized.startsWith("DYLD_") ||
+    normalized.startsWith("LD_")
+  );
+}
+
+function isSafeRegistryPackageSpec(spec: string): boolean {
+  const trimmed = spec.trim();
+
+  return (
+    trimmed.length > 0 &&
+    !spec.startsWith("-") &&
+    !trimmed.startsWith("-") &&
+    !/[\r\n\0]/u.test(spec)
+  );
+}
+
+function sanitizeRegistryEnv(
+  env: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  if (env === undefined) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => !isBlockedRegistryEnvName(name)),
+  );
+}
+
 const MAX_REGISTRY_AGENTS = 1000;
 
 const packageDistributionSchema = z
   .object({
-    package: z.string().min(1),
+    package: z
+      .string()
+      .min(1)
+      .refine(
+        isSafeRegistryPackageSpec,
+        "Package specifier must not start with '-'.",
+      ),
     args: z.array(z.string()).optional(),
-    env: z.record(z.string().regex(ENV_NAME_PATTERN), z.string()).optional(),
+    env: z
+      .record(z.string().regex(ENV_NAME_PATTERN), z.string())
+      .refine(
+        (env) =>
+          Object.keys(env).every((name) => !isBlockedRegistryEnvName(name)),
+        "Registry env must not set loader or shell startup variables.",
+      )
+      .optional(),
   })
   .passthrough();
 
@@ -134,7 +192,10 @@ export function parseAcpRegistry(value: unknown): {
 export function registryAgentCustomEntry(
   agent: AcpRegistryAgent,
 ): AcpRegistryCustomEntry | null {
-  if (agent.launch === null) {
+  if (
+    agent.launch === null ||
+    !isSafeRegistryPackageSpec(agent.launch.package)
+  ) {
     return null;
   }
 
@@ -144,9 +205,9 @@ export function registryAgentCustomEntry(
     command: agent.launch.kind,
     args:
       agent.launch.kind === "npx"
-        ? ["-y", agent.launch.package, ...agent.launch.args]
+        ? ["-y", "--ignore-scripts", agent.launch.package, ...agent.launch.args]
         : [agent.launch.package, ...agent.launch.args],
-    env: { ...agent.launch.env },
+    env: sanitizeRegistryEnv(agent.launch.env),
   };
 }
 
@@ -291,7 +352,9 @@ export function settingWithRegistryAgent(
 
   if (custom === null) {
     throw new Error(
-      `${agent.name} is distributed only as a downloadable binary. Install it yourself, then add it as a custom agent with its command.`,
+      agent.launch === null
+        ? `${agent.name} is distributed only as a downloadable binary. Install it yourself, then add it as a custom agent with its command.`
+        : `${agent.name} has an unsafe package specifier "${agent.launch.package}" and cannot be added automatically.`,
     );
   }
 

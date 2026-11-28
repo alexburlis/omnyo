@@ -378,6 +378,45 @@ describe("acpProviderDeclaration", () => {
     expect(cursor.experimental_visibility).toBeUndefined();
     expect(cursor.maintenance?.usage).toBe(true);
     expect(cursor.maintenance?.installation).toBe(true);
+
+    const antigravity = acpProviderDeclaration(
+      KNOWN_ACP_AGENTS.find((agent) => agent.id === "acp-antigravity")!,
+    );
+
+    expect(antigravity.displayName).toBe("Antigravity");
+    expect(antigravity.icon).toBe(`${PLUGIN_ID}/antigravity`);
+    expect(antigravity.strings?.signInHint).toContain("agy acp --login");
+    expect(antigravity.strings?.installUrl).toBe(
+      "https://antigravity.google/docs/getting-started",
+    );
+    expect(antigravity.strings?.iconTint).toEqual({
+      light: "#111827",
+      dark: "#F5F5F5",
+    });
+    expect(antigravity.experimental_visibility).toBe("installed");
+    expect(antigravity.capabilities.supportsManualCompaction).toBe(true);
+    expect(antigravity.capabilities.fork).toBe("none");
+    expect(antigravity.capabilities.reasoningLevels).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+    expect(antigravity.experimental_resolvesNativeRoots).toBe(true);
+    expect(antigravity.experimental_bridgeOptions).toMatchObject({
+      acpLaunchSpec: {
+        displayName: "Antigravity",
+        command: "agy",
+        args: ["acp"],
+        env: {},
+        permissionCli: { full: ["--dangerously-skip-permissions"] },
+        nativeReasoning: {
+          configId: "thought_level",
+          supportedLevels: ["low", "medium", "high", "xhigh"],
+          defaultLevel: "high",
+        },
+      },
+    });
   });
 
   it("gives a configured agent honest copy when it names no sign-in command", () => {

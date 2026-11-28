@@ -1,17 +1,20 @@
 import type { AnyMessage, Stream } from "@agentclientprotocol/sdk";
-import { createInterface } from "node:readline";
+import { MAX_JSON_RPC_LINE_BYTES } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import type { Readable, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import { isJsonObject } from "../session/decode.js";
 
 export type AcpDiscardReason =
   | "not-json"
   | "not-a-message"
-  | "unexpected-response";
+  | "unexpected-response"
+  | "line-too-long";
 
 export interface AcpMessageStreamOptions {
   input: Readable;
   output: Writable;
   closeOnInputEnd: boolean;
+  maxLineBytes?: number;
   onSessionUpdate(params: unknown): void;
   onNotification?(method: string, params: unknown): void;
   onDiscard(reason: AcpDiscardReason, line: string): void;
@@ -30,6 +33,7 @@ function readId(message: Record<string, unknown>): JsonRpcId | undefined {
 export function createAcpMessageStream(
   options: AcpMessageStreamOptions,
 ): Stream {
+  const maxLineBytes = options.maxLineBytes ?? MAX_JSON_RPC_LINE_BYTES;
   const outstandingRequestIds = new Set<JsonRpcId>();
 
   let closed = false;
@@ -53,19 +57,15 @@ export function createAcpMessageStream(
 
   const readable = new ReadableStream<AnyMessage>({
     start(controller) {
-      const lines = createInterface({ input: options.input, terminal: false });
+      const decoder = new StringDecoder("utf8");
+      let pending = "";
+      let pendingBytes = 0;
+      let discarding = false;
+      let discardedBytes = 0;
 
-      const close = () => {
-        if (closed) {
-          return;
-        }
+      const handleLine = (rawLine: string) => {
+        const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
 
-        closed = true;
-        controller.close();
-      };
-
-      detach = () => lines.close();
-      lines.on("line", (line) => {
         if (closed || line.trim() === "") {
           return;
         }
@@ -111,12 +111,121 @@ export function createAcpMessageStream(
         }
 
         controller.enqueue(parsed as AnyMessage);
-      });
+      };
 
-      if (options.closeOnInputEnd) {
-        lines.on("close", close);
-        options.input.on("error", close);
-      }
+      const close = () => {
+        if (closed) {
+          return;
+        }
+
+        closed = true;
+        detach();
+        controller.close();
+      };
+
+      const onData = (chunk: Buffer | string) => {
+        if (closed) {
+          return;
+        }
+
+        const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
+        let start = 0;
+
+        for (;;) {
+          const newlineIndex = text.indexOf("\n", start);
+
+          if (newlineIndex === -1) {
+            break;
+          }
+
+          const segment = text.slice(start, newlineIndex);
+
+          if (discarding) {
+            discardedBytes += Buffer.byteLength(segment);
+            discarding = false;
+            options.onDiscard("line-too-long", `${discardedBytes} bytes`);
+            discardedBytes = 0;
+          } else {
+            const lineBytes = pendingBytes + Buffer.byteLength(segment);
+
+            if (lineBytes > maxLineBytes) {
+              options.onDiscard("line-too-long", `${lineBytes} bytes`);
+            } else {
+              handleLine(pending + segment);
+            }
+          }
+
+          pending = "";
+          pendingBytes = 0;
+          start = newlineIndex + 1;
+        }
+
+        const tail = text.slice(start);
+        const tailBytes = Buffer.byteLength(tail);
+
+        if (discarding) {
+          discardedBytes += tailBytes;
+
+          return;
+        }
+
+        pendingBytes += tailBytes;
+
+        if (pendingBytes > maxLineBytes) {
+          discarding = true;
+          discardedBytes = pendingBytes;
+          pending = "";
+          pendingBytes = 0;
+
+          return;
+        }
+
+        pending += tail;
+      };
+
+      const onEnd = () => {
+        if (!closed) {
+          const remaining = decoder.end();
+
+          if (discarding) {
+            discardedBytes += Buffer.byteLength(remaining);
+            options.onDiscard("line-too-long", `${discardedBytes} bytes`);
+            discarding = false;
+            discardedBytes = 0;
+          } else if (pending.length > 0 || remaining.length > 0) {
+            const totalBytes = pendingBytes + Buffer.byteLength(remaining);
+
+            if (totalBytes > maxLineBytes) {
+              options.onDiscard("line-too-long", `${totalBytes} bytes`);
+            } else {
+              handleLine(pending + remaining);
+            }
+          }
+        }
+
+        pending = "";
+        pendingBytes = 0;
+
+        if (options.closeOnInputEnd) {
+          close();
+        }
+      };
+
+      const onError = () => {
+        if (options.closeOnInputEnd) {
+          close();
+        }
+      };
+
+      detach = () => {
+        options.input.off("data", onData);
+        options.input.off("end", onEnd);
+        options.input.off("error", onError);
+      };
+
+      options.input.on("data", onData);
+      options.input.on("end", onEnd);
+      options.input.on("error", onError);
     },
     cancel() {
       closed = true;

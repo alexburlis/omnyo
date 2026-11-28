@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { experimental_nativeRootsResolveOutputSchema } from "@omnyo/plugin-sdk/host";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resolveAntigravityNativeRoots } from "./antigravity.js";
 import { resolveGrokNativeRoots } from "./grok.js";
 import { resolveHermesNativeRoots } from "./hermes.js";
 import { resolveOmpNativeRoots } from "./omp.js";
@@ -606,5 +607,193 @@ describe("grok", () => {
       origin: "project",
       namePrefix: "repo-plugin:",
     });
+  });
+});
+
+describe("antigravity", () => {
+  it("resolves global config skills and follows GEMINI_CLI_HOME", async () => {
+    const roots = await resolveSkills(resolveAntigravityNativeRoots, argsFor());
+    expect(roots).toEqual([
+      {
+        path: home(".gemini", "config", "skills"),
+        origin: "user",
+        recursive: false,
+        shape: "skills",
+      },
+    ]);
+
+    const moved = await resolveSkills(
+      resolveAntigravityNativeRoots,
+      argsFor({ GEMINI_CLI_HOME: "~/custom-gemini" }),
+    );
+
+    expect(moved.map((root) => root.path)).toEqual([
+      home("custom-gemini", "config", "skills"),
+      home("custom-gemini", "skills"),
+    ]);
+  });
+
+  it("expands user and project skills.json entries and inherits without looping on cycles", async () => {
+    await mkdir(path.join(cwd, ".git"), { recursive: true });
+    const nested = path.join(cwd, "packages", "app");
+    await mkdir(nested, { recursive: true });
+
+    const sharedSkillsJson = path.join(tempRoot, "shared", "skills.json");
+    const cycleSkillsJson = path.join(tempRoot, "shared", "cycle.json");
+    const sharedSkillsDir = path.join(tempRoot, "shared", "extra-skills");
+    const projectSkillsDir = path.join(cwd, "tools", "skills");
+
+    await writeFileEnsuringDir(
+      sharedSkillsJson,
+      JSON.stringify({
+        inherits: [{ path: cycleSkillsJson }],
+        entries: [{ path: "./extra-skills" }],
+      }),
+    );
+    await writeFileEnsuringDir(
+      cycleSkillsJson,
+      JSON.stringify({
+        inherits: [{ path: sharedSkillsJson }],
+        entries: [{ path: "~/inherited-file/SKILL.md" }],
+      }),
+    );
+    await writeFileEnsuringDir(
+      home(".gemini", "config", "skills.json"),
+      JSON.stringify({
+        inherits: [{ path: sharedSkillsJson }],
+        entries: [{ path: "~/personal-skills" }],
+      }),
+    );
+    await writeFileEnsuringDir(
+      path.join(cwd, ".agents", "skills.json"),
+      JSON.stringify({
+        entries: [{ path: "tools/skills" }],
+      }),
+    );
+
+    const roots = await resolveSkills(
+      resolveAntigravityNativeRoots,
+      argsFor({}, nested),
+    );
+
+    expect(byPath(roots, sharedSkillsDir)).toMatchObject({
+      origin: "user",
+      shape: "skills",
+    });
+    expect(byPath(roots, home("inherited-file", "SKILL.md"))).toMatchObject({
+      origin: "user",
+      shape: "skill-file",
+    });
+    expect(byPath(roots, home("personal-skills"))).toMatchObject({
+      origin: "user",
+      shape: "skills",
+    });
+    expect(byPath(roots, projectSkillsDir)).toMatchObject({
+      origin: "project",
+      shape: "skills",
+    });
+  });
+
+  it("discovers enabled user and project plugins and honors config.json overrides", async () => {
+    await mkdir(path.join(cwd, ".git"), { recursive: true });
+
+    await writeFileEnsuringDir(
+      home(".gemini", "config", "config.json"),
+      JSON.stringify({
+        plugins: {
+          "disabled-by-config": { enabled: false },
+          "enabled-override": { enabled: true },
+        },
+      }),
+    );
+
+    await writeFileEnsuringDir(
+      home(".gemini", "config", "plugins", "user-kit", "plugin.json"),
+      JSON.stringify({ name: "user-kit" }),
+    );
+    await writeSkill(
+      home(".gemini", "config", "plugins", "user-kit", "skills"),
+      "deploy",
+    );
+
+    await writeFileEnsuringDir(
+      home(".gemini", "config", "plugins", "disabled-by-config", "plugin.json"),
+      JSON.stringify({ name: "disabled-by-config" }),
+    );
+    await writeSkill(
+      home(".gemini", "config", "plugins", "disabled-by-config", "skills"),
+      "off",
+    );
+
+    await writeFileEnsuringDir(
+      home(
+        ".gemini",
+        "config",
+        "plugins",
+        "default-off",
+        ".antigravity-plugin",
+        "plugin.json",
+      ),
+      JSON.stringify({ name: "default-off", disabled: true }),
+    );
+    await writeSkill(
+      home(".gemini", "config", "plugins", "default-off", "skills"),
+      "off2",
+    );
+
+    await writeFileEnsuringDir(
+      home(
+        ".gemini",
+        "config",
+        "plugins",
+        "enabled-override",
+        ".gemini-plugin",
+        "plugin.json",
+      ),
+      JSON.stringify({ name: "enabled-override", disabled: true }),
+    );
+    await writeSkill(
+      home(".gemini", "config", "plugins", "enabled-override", "skills"),
+      "on",
+    );
+
+    await writeFileEnsuringDir(
+      path.join(cwd, ".agents", "plugins", "team-kit", "plugin.json"),
+      JSON.stringify({ name: "team-kit" }),
+    );
+    await writeSkill(
+      path.join(cwd, ".agents", "plugins", "team-kit", "skills"),
+      "lint",
+    );
+
+    const roots = await resolveSkills(resolveAntigravityNativeRoots, argsFor());
+    const pluginRoots = roots.filter((root) => root.namePrefix !== undefined);
+
+    expect(pluginRoots).toEqual([
+      {
+        path: path.join(cwd, ".agents", "plugins", "team-kit", "skills"),
+        origin: "project",
+        namePrefix: "team-kit:",
+        shape: "skills",
+      },
+      {
+        path: home(
+          ".gemini",
+          "config",
+          "plugins",
+          "enabled-override",
+          "skills",
+        ),
+        origin: "user",
+        namePrefix: "enabled-override:",
+        shape: "skills",
+      },
+      {
+        path: home(".gemini", "config", "plugins", "user-kit", "skills"),
+        origin: "user",
+        namePrefix: "user-kit:",
+        shape: "skills",
+      },
+    ]);
   });
 });

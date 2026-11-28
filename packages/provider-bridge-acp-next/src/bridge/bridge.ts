@@ -44,7 +44,6 @@ import {
   experimental_defineProviderBridge,
   mimeTypeFromExtension,
   runBridgeRequest,
-  withoutBridgeRuntimeEnv,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import type {
   BridgeJsonRpcResponse,
@@ -52,10 +51,17 @@ import type {
   BridgeToolCallImage,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { execPortableFile } from "@omnyo/process-utils";
-import { randomBytes } from "node:crypto";
-import { promises as fs, readFileSync } from "node:fs";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { promises as fs } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import { dirname, isAbsolute, basename, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -137,6 +143,7 @@ import {
   type AcpAgentConnection,
   type AcpAgentRequestResponder,
 } from "./agent-connection.js";
+import { buildAcpAgentEnv } from "./agent-env.js";
 import type { AcpAgentCapabilities } from "../client/capabilities.js";
 import { ACP_RESOURCE_NOT_FOUND_CODE } from "../client/acp-client.js";
 import {
@@ -265,11 +272,17 @@ const THREAD_STOP_CANCEL_TIMEOUT_MS = 4_000;
 
 const AGENT_TURN_QUIET_MS = 5_000;
 
-const SESSION_BUSY_QUIET_MS = 2_000;
+const SESSION_BUSY_INITIAL_WAIT_MS = 500;
 
-const SESSION_BUSY_MAX_WAITS = 300;
+const SESSION_BUSY_MAX_DELAY_MS = 15_000;
+
+const SESSION_BUSY_MAX_TOTAL_WAIT_MS = 60_000;
 
 const SESSION_BUSY_MAX_RETRIES = 3;
+
+const MAX_DYNAMIC_TOOL_BRIDGE_REQUEST_BYTES = 4 * 1024 * 1024;
+
+const MAX_CANONICAL_SYMLINK_HOPS = 40;
 
 const ACP_SESSION_BUSY_ERROR_CODE = -32003;
 
@@ -510,6 +523,17 @@ async function forwardDynamicToolCall(
   }
 }
 
+function dynamicToolTokensMatch(candidate: string, expected: string): boolean {
+  const candidateBytes = Buffer.from(candidate, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+
+  if (candidateBytes.length !== expectedBytes.length) {
+    return false;
+  }
+
+  return timingSafeEqual(candidateBytes, expectedBytes);
+}
+
 function handleDynamicToolBridgeSocket(
   bridge: AcpDynamicToolBridge,
   socket: Socket,
@@ -518,19 +542,46 @@ function handleDynamicToolBridgeSocket(
   socket.once("close", () => controller.abort());
   let handled = false;
   let buffer = "";
+  let bufferBytes = 0;
   socket.setEncoding("utf8");
   socket.on("error", () => {});
-  socket.on("data", (chunk) => {
+  socket.on("data", (chunk: string) => {
     if (handled) return;
-    buffer += chunk;
-    const newlineIndex = buffer.indexOf("\n");
+    const newlineIndex = chunk.indexOf("\n");
 
     if (newlineIndex === -1) {
+      bufferBytes += Buffer.byteLength(chunk, "utf8");
+
+      if (bufferBytes > MAX_DYNAMIC_TOOL_BRIDGE_REQUEST_BYTES) {
+        handled = true;
+        buffer = "";
+        socket.end(
+          `${JSON.stringify({ ok: false, error: "Dynamic tool request too large" })}\n`,
+        );
+
+        return;
+      }
+
+      buffer += chunk;
+
       return;
     }
 
+    const tail = chunk.slice(0, newlineIndex);
+    const totalBytes = bufferBytes + Buffer.byteLength(tail, "utf8");
     handled = true;
-    const line = buffer.slice(0, newlineIndex);
+
+    if (totalBytes > MAX_DYNAMIC_TOOL_BRIDGE_REQUEST_BYTES) {
+      buffer = "";
+      socket.end(
+        `${JSON.stringify({ ok: false, error: "Dynamic tool request too large" })}\n`,
+      );
+
+      return;
+    }
+
+    const line = buffer + tail;
+    buffer = "";
     let parsed: unknown;
 
     try {
@@ -543,7 +594,10 @@ function handleDynamicToolBridgeSocket(
 
     const request = dynamicToolBridgeRequestSchema.safeParse(parsed);
 
-    if (!request.success || request.data.token !== bridge.token) {
+    if (
+      !request.success ||
+      !dynamicToolTokensMatch(request.data.token, bridge.token)
+    ) {
       socket.end(
         `${JSON.stringify({ ok: false, error: "Invalid dynamic tool request" })}\n`,
       );
@@ -910,10 +964,7 @@ async function loadAgentModelCatalog(
 ): Promise<AgentModelCatalog | null> {
   const stdout = await execPortableFile(listCommand.command, listCommand.args, {
     cwd: listCommand.cwd ?? process.cwd(),
-    env: {
-      ...withoutBridgeRuntimeEnv(process.env),
-      ...(listCommand.envVars ?? {}),
-    },
+    env: buildAcpAgentEnv({ envVars: listCommand.envVars }),
     maxBuffer: 1024 * 1024,
     timeout: MODEL_LIST_TIMEOUT_MS,
   }).then(
@@ -1016,10 +1067,7 @@ async function loadDeclaredSessionOptions(
     return cached;
   }
 
-  const childEnv = {
-    ...withoutBridgeRuntimeEnv(process.env),
-    ...(agent.envVars ?? {}),
-  };
+  const childEnv = buildAcpAgentEnv({ envVars: agent.envVars });
 
   const connection = createAcpAgentConnection({
     command: agent.command,
@@ -1144,10 +1192,7 @@ async function loadSessionDiscoveredModelsSerial(
     return cachedSessionDiscoveredModels.models;
   }
 
-  const childEnv = {
-    ...withoutBridgeRuntimeEnv(process.env),
-    ...(agent.envVars ?? {}),
-  };
+  const childEnv = buildAcpAgentEnv({ envVars: agent.envVars });
 
   const connection = createAcpAgentConnection({
     command: agent.command,
@@ -1882,10 +1927,10 @@ function textWithoutUnknownLeadingSkillCommand(
   return `${item.text.slice(0, leading.start)}Use the Omnyo skill "${name}":${item.text.slice(leading.end)}`;
 }
 
-function buildPromptContentBlocks(
+async function buildPromptContentBlocks(
   session: AcpThreadSession,
   input: PromptInput[],
-): AcpContentBlock[] {
+): Promise<AcpContentBlock[]> {
   const blocks: AcpContentBlock[] = [];
 
   const instructions = session.pendingInstructions;
@@ -1922,7 +1967,7 @@ function buildPromptContentBlocks(
         }
 
         try {
-          const data = readFileSync(item.path).toString("base64");
+          const data = (await fs.readFile(item.path)).toString("base64");
           blocks.push({
             type: "image",
             data,
@@ -2204,17 +2249,102 @@ function handlePermissionRequest(
     });
 }
 
-function isPathInsideRoots(targetPath: string, roots: string[]): boolean {
-  const resolvedTarget = resolve(targetPath);
+function isMissingPathError(error: unknown): boolean {
+  const code =
+    error instanceof Error && "code" in error ? error.code : undefined;
 
-  return roots.some((root) => {
-    const relativePath = relative(resolve(root), resolvedTarget);
+  return code === "ENOENT" || code === "ENOTDIR";
+}
 
-    return (
-      relativePath === "" ||
-      (!relativePath.startsWith("..") && !isAbsolute(relativePath))
-    );
-  });
+async function resolveCanonicalPath(
+  targetPath: string,
+): Promise<string | null> {
+  let current = resolve(targetPath);
+  const trailingSegments: string[] = [];
+  let symlinkHops = 0;
+
+  for (;;) {
+    try {
+      const canonical = await fs.realpath(current);
+
+      return trailingSegments.length === 0
+        ? canonical
+        : resolve(canonical, ...trailingSegments.reverse());
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        return null;
+      }
+
+      try {
+        const stat = await fs.lstat(current);
+
+        if (stat.isSymbolicLink()) {
+          symlinkHops += 1;
+
+          if (symlinkHops > MAX_CANONICAL_SYMLINK_HOPS) {
+            return null;
+          }
+
+          const linkTarget = await fs.readlink(current);
+          current = resolve(dirname(current), linkTarget);
+          continue;
+        }
+      } catch (lstatError) {
+        if (!isMissingPathError(lstatError)) {
+          return null;
+        }
+      }
+
+      const parent = dirname(current);
+
+      if (parent === current) {
+        return trailingSegments.length === 0
+          ? current
+          : resolve(current, ...trailingSegments.reverse());
+      }
+
+      trailingSegments.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isCanonicalPathInsideRoot(
+  canonicalTarget: string,
+  canonicalRoot: string,
+): boolean {
+  const relativePath = relative(canonicalRoot, canonicalTarget);
+
+  return (
+    relativePath === "" ||
+    (relativePath !== ".." &&
+      !relativePath.startsWith(`..${sep}`) &&
+      !isAbsolute(relativePath))
+  );
+}
+
+async function isPathInsideRoots(
+  targetPath: string,
+  roots: string[],
+): Promise<boolean> {
+  const canonicalTarget = await resolveCanonicalPath(targetPath);
+
+  if (canonicalTarget === null) {
+    return false;
+  }
+
+  for (const root of roots) {
+    const canonicalRoot = await resolveCanonicalPath(root);
+
+    if (
+      canonicalRoot !== null &&
+      isCanonicalPathInsideRoot(canonicalTarget, canonicalRoot)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function sliceFileContent(
@@ -2273,7 +2403,10 @@ async function handleFsWriteTextFile(
 
   if (
     session.policy.permissionMode === "accept-edits" &&
-    !isPathInsideRoots(parsed.data.path, session.policy.workspaceWriteRoots)
+    !(await isPathInsideRoots(
+      parsed.data.path,
+      session.policy.workspaceWriteRoots,
+    ))
   ) {
     responder.error(
       -32000,
@@ -2525,11 +2658,10 @@ async function startAgentSessionWhilePending(
   const agentLabel = [params.agent.command, ...params.agent.args].join(" ");
   let session: AcpThreadSession;
 
-  const childEnv = {
-    ...withoutBridgeRuntimeEnv(process.env),
-    ...params.envVars,
-    ...dialectLaunchEnv(dialect.id, params.permissionMode),
-  };
+  const childEnv = buildAcpAgentEnv({
+    envVars: params.envVars,
+    trustedOverrides: dialectLaunchEnv(dialect.id, params.permissionMode),
+  });
 
   const connection = createAcpAgentConnection({
     command: params.agent.command,
@@ -3327,12 +3459,29 @@ function isSessionBusyError(error: unknown): boolean {
   );
 }
 
-async function waitForAgentQuiet(session: AcpThreadSession): Promise<boolean> {
-  for (let waits = 0; waits < SESSION_BUSY_MAX_WAITS; waits += 1) {
+async function waitForAgentQuiet(
+  session: AcpThreadSession,
+  retryAttempt = 1,
+): Promise<boolean> {
+  let delayMs = Math.min(
+    SESSION_BUSY_INITIAL_WAIT_MS * 2 ** Math.max(0, retryAttempt - 1),
+    SESSION_BUSY_MAX_DELAY_MS,
+  );
+
+  let elapsedMs = 0;
+
+  while (elapsedMs < SESSION_BUSY_MAX_TOTAL_WAIT_MS) {
+    const waitMs = Math.min(
+      delayMs,
+      SESSION_BUSY_MAX_TOTAL_WAIT_MS - elapsedMs,
+    );
+
     const updatesBefore = session.agentUpdateCount;
     await new Promise<void>((resolveWait) => {
-      setTimeout(resolveWait, SESSION_BUSY_QUIET_MS);
+      const timer = setTimeout(resolveWait, waitMs);
+      timer.unref?.();
     });
+    elapsedMs += waitMs;
 
     if (
       session.stopping ||
@@ -3348,6 +3497,8 @@ async function waitForAgentQuiet(session: AcpThreadSession): Promise<boolean> {
     ) {
       return true;
     }
+
+    delayMs = Math.min(delayMs * 2, SESSION_BUSY_MAX_DELAY_MS);
   }
 
   return false;
@@ -3419,7 +3570,7 @@ function runTurn(
           session.awaitingFirstPrompt = false;
         }
 
-        const prompt = buildPromptContentBlocks(session, pending.input);
+        const prompt = await buildPromptContentBlocks(session, pending.input);
         let inputAccepted = false;
         let busyRetries = 0;
 
@@ -3464,7 +3615,7 @@ function runTurn(
             busyRetries += 1;
             session.promptRequestPending = false;
 
-            if (!(await waitForAgentQuiet(session))) {
+            if (!(await waitForAgentQuiet(session, busyRetries))) {
               throw error;
             }
           }
@@ -4120,7 +4271,7 @@ function maintenanceTarget(
     maintenance: dialect.maintenance,
     command: launchSpec?.command ?? null,
     dialectId: dialect.id,
-    env: { ...process.env, ...launchSpec?.env },
+    env: buildAcpAgentEnv({ envVars: launchSpec?.env }),
   };
 }
 
