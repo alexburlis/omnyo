@@ -1311,4 +1311,37 @@ describe("third-party marketplaces", () => {
       }),
     ).rejects.toThrow(/names one branch, tag, or commit/u);
   });
+
+  it("rejects an oversized HTTPS marketplace manifest before reading the full body", async () => {
+    const oversizedBytes = 10 * 1024 * 1024 + 1;
+    let bodyRead = false;
+
+    const catalog = service({
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                bodyRead = true;
+                controller.enqueue(new Uint8Array(1024));
+                controller.close();
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              "content-length": String(oversizedBytes),
+            },
+          },
+        ),
+    });
+
+    await expect(
+      catalog.addMarketplace({ source: ACME_URL, subdirectory: null }),
+    ).rejects.toThrow(/marketplace manifest exceeds/u);
+    expect(bodyRead).toBe(false);
+  });
 });

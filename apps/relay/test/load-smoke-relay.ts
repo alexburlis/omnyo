@@ -1,13 +1,13 @@
 import { z } from "zod";
-import { DEFAULT_MAX_BUFFERED_MB } from "../config.js";
+import { DEFAULT_MAX_BUFFERED_MB } from "../src/config.js";
 import {
   RELAY_RESTART_CLOSE_CODE,
   RELAY_RESTART_CLOSE_REASON,
   type RelayLogger,
-} from "../contracts.js";
-import { openRelayDatabase } from "../db.js";
-import { startTunnelHarness } from "./harness.js";
-import { createTunnelRegistry } from "./registry.js";
+} from "../src/contracts.js";
+import { openRelayDatabase } from "../src/db.js";
+import { startTunnelHarness } from "./tunnel-harness.js";
+import { createTunnelRegistry } from "../src/tunnel/registry.js";
 
 const RSS_SAMPLE_INTERVAL_MS = 100;
 

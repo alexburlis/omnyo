@@ -51,7 +51,7 @@ export interface Deps {
   appUrl: string;
   serverUrlTemplate: string;
   closeTunnel: (routingKey: string) => Promise<void>;
-  recordRevocation: (revocation: AccountRevocation) => void;
+  recordRevocation: (revocation: AccountRevocation) => void | Promise<void>;
   tunnelConnected: TunnelConnectedLookup | null;
 }
 
@@ -288,8 +288,11 @@ type ConnectApiResult =
 
 export function connectApiResponse(result: ConnectApiResult): Response {
   return "status" in result
-    ? Response.json({ error: result.error }, { status: result.status })
-    : Response.json(result);
+    ? Response.json(
+        { error: result.error },
+        { status: result.status, headers: { "cache-control": "no-store" } },
+      )
+    : Response.json(result, { headers: { "cache-control": "no-store" } });
 }
 
 export interface ServerSummary {
@@ -573,7 +576,7 @@ export async function revokeMachine(
     .get();
 
   if (newlyRevoked !== undefined) {
-    deps.recordRevocation({ kind: "machine", id: machineId, userId });
+    await deps.recordRevocation({ kind: "machine", id: machineId, userId });
   }
 
   const claim = await deps.db
@@ -1175,7 +1178,7 @@ export async function disconnectServer(
     .run();
 
   if (srv.revokedAt == null) {
-    deps.recordRevocation({
+    await deps.recordRevocation({
       kind: "server",
       id: srv.id,
       userId,

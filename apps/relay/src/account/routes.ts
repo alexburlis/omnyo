@@ -94,6 +94,7 @@ export const ACCOUNT_RATE_LIMITS = {
   codeMintPerAccount: { limit: 10, periodMs: MINUTE_MS },
   machineCodeMintPerAccount: { limit: 10, periodMs: MINUTE_MS },
   machineCodeFailurePerIp: { limit: 30, periodMs: MINUTE_MS },
+  credentialedApiPerIp: { limit: 60, periodMs: MINUTE_MS },
 } as const satisfies Readonly<Record<string, RateLimitRule>>;
 
 function securityTxtResponse(body: string): Response {
@@ -119,7 +120,9 @@ export interface AccountAppDeps {
   auth: RelayAuthService;
   log: RelayLogger;
   now: () => number;
-  recordShareRevocation?: (entry: RevocationJournalInput) => void;
+  recordShareRevocation?: (
+    entry: RevocationJournalInput,
+  ) => void | Promise<void>;
 }
 
 const redeemMachineSchema = z.object({
@@ -266,6 +269,10 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
   const machineCodeFailurePerIp = limiter(
     ACCOUNT_RATE_LIMITS.machineCodeFailurePerIp,
+  );
+
+  const credentialedApiPerIp = limiter(
+    ACCOUNT_RATE_LIMITS.credentialedApiPerIp,
   );
 
   const app = new Hono();
@@ -741,11 +748,32 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     return Response.json({ servers });
   });
 
-  app.get("/api/account/me", async (c) =>
-    accountApiResponse(
+  async function admitCredentialedApi(c: Context): Promise<Response | null> {
+    const ip = clientIp(c) ?? "unknown";
+
+    return (await overLimit([[credentialedApiPerIp, ip]]))
+      ? Response.json(
+          { error: "rate-limited" },
+          {
+            status: 429,
+            headers: {
+              "cache-control": "no-store",
+              "retry-after": "60",
+            },
+          },
+        )
+      : null;
+  }
+
+  app.get("/api/account/me", async (c) => {
+    const refused = await admitCredentialedApi(c);
+
+    if (refused !== null) return refused;
+
+    return accountApiResponse(
       await getAccountMe(deps, serverCredentialFromHeaders(c.req.raw.headers)),
-    ),
-  );
+    );
+  });
 
   app.post("/api/account/link/start", async (c) => {
     const origin = linkRequestOrigin(c.req.raw.headers);
@@ -763,6 +791,9 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   });
 
   app.post("/api/account/link/poll", async (c) => {
+    const refused = await admitCredentialedApi(c);
+
+    if (refused !== null) return refused;
     const body = await readJsonObject(c.req.raw);
 
     return accountApiResponse(
@@ -811,6 +842,10 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   });
 
   app.get("/api/connect/devices", async (c) => {
+    const refused = await admitCredentialedApi(c);
+
+    if (refused !== null) return refused;
+
     const result = await listMachinesForServerCredential(
       deps,
       serverCredentialFromHeaders(c.req.raw.headers),
@@ -823,6 +858,10 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   });
 
   app.get("/api/connect/machine-code", async (c) => {
+    const refused = await admitCredentialedApi(c);
+
+    if (refused !== null) return refused;
+
     const result = await lookupMachineCodeForServerCredential(
       deps,
       c.req.header(SERVER_CREDENTIAL_HEADER) ?? "",
@@ -831,6 +870,7 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
     return Response.json(result, {
       status: "status" in result ? result.status : 200,
+      headers: { "cache-control": "no-store" },
     });
   });
 
@@ -858,6 +898,9 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   });
 
   app.post("/api/connect/machine-code-lookup", async (c) => {
+    const refused = await admitCredentialedApi(c);
+
+    if (refused !== null) return refused;
     const body = await readJsonObject(c.req.raw);
     const code = typeof body.code === "string" ? body.code : "";
 
@@ -871,10 +914,14 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
     return Response.json(result, {
       status: "status" in result ? result.status : 200,
+      headers: { "cache-control": "no-store" },
     });
   });
 
   app.post("/api/connect/revoke-machine", async (c) => {
+    const refused = await admitCredentialedApi(c);
+
+    if (refused !== null) return refused;
     const body = await readJsonObject(c.req.raw);
     const machineId = typeof body.machineId === "string" ? body.machineId : "";
 

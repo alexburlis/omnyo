@@ -14,6 +14,7 @@ import {
   type RelayUser,
 } from "../contracts.js";
 import type { RelayDb } from "../db.js";
+import { validateReturn } from "../gate/return-url.js";
 import {
   AUTH_BASE_PATH,
   GITHUB_PROVIDER_ID,
@@ -31,8 +32,6 @@ const ALLOWED_AUTH_ROUTES: ReadonlySet<string> = new Set([
   `GET ${AUTH_BASE_PATH}/error`,
   `GET ${AUTH_BASE_PATH}/ok`,
 ]);
-
-const UNSAFE_PATH_CHARACTERS = /[\u0000- \u007f\\]/u;
 
 const sessionResponseSchema = z.object({
   session: z.object({
@@ -77,35 +76,7 @@ export function isAllowedAuthRoute(method: string, pathname: string): boolean {
 }
 
 export function safeAppPath(raw: string, appUrl: string): string | null {
-  if (raw === "" || !raw.startsWith("/") || raw.startsWith("//")) return null;
-
-  let decoded: string;
-
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-
-  if (UNSAFE_PATH_CHARACTERS.test(raw) || UNSAFE_PATH_CHARACTERS.test(decoded))
-    return null;
-
-  let resolved: URL;
-
-  try {
-    resolved = new URL(raw, appUrl);
-  } catch {
-    return null;
-  }
-
-  if (
-    resolved.origin !== new URL(appUrl).origin ||
-    resolved.pathname.startsWith("//")
-  ) {
-    return null;
-  }
-
-  return `${resolved.pathname}${resolved.search}`;
+  return validateReturn(raw, new URL(appUrl).origin);
 }
 
 function toRelaySession(row: typeof session.$inferSelect): RelaySession {

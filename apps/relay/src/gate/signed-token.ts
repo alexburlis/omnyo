@@ -41,10 +41,6 @@ export function sha256Base64Url(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("base64url");
 }
 
-export function sha256HexOf(value: string): string {
-  return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
 export function constantTimeTextEqual(a: string, b: string): boolean {
   const left = createHash("sha256").update(a, "utf8").digest();
   const right = createHash("sha256").update(b, "utf8").digest();

@@ -5,7 +5,7 @@ import {
   isAllowedBaseUrl,
   resolveDefaultBaseUrl,
   type BaseUrlAllowed,
-} from "./base-url.js";
+} from "@omnyo/connect-client";
 import { registerAccountCli } from "./cli.js";
 import { ACCOUNT_REALTIME_CHANNEL } from "./contract.js";
 import {

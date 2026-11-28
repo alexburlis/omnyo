@@ -11,6 +11,8 @@ export const TUNNEL_REPLACED_CLOSE_REASON =
 
 export const MAX_CHUNK_BYTES = 1024 * 1024;
 
+export const MAX_WS_DATA_BYTES = 8 * 1024 * 1024;
+
 export const MAX_CONTROL_FRAME_PAYLOAD_BYTES = 64 * 1024;
 
 export class InvalidFrameError extends Error {
@@ -255,6 +257,12 @@ export function encodeFrame(frame: Frame): Uint8Array {
         jsonPayload("ws-open-ack", { protocol: frame.protocol }),
       );
     case "ws-data": {
+      if (frame.data.length > MAX_WS_DATA_BYTES) {
+        throw new Error(
+          `tunnel-contract: ws-data frame of ${frame.data.length} bytes exceeds MAX_WS_DATA_BYTES`,
+        );
+      }
+
       const payload = new Uint8Array(1 + frame.data.length);
       payload[0] = frame.isBinary ? 1 : 0;
       payload.set(frame.data, 1);
@@ -530,6 +538,13 @@ export function decodeFrame(message: ArrayBuffer | Uint8Array): Frame {
       if (payload.length < 1) {
         throw new InvalidFrameError(
           "ws-data frame missing binary flag",
+          streamId,
+        );
+      }
+
+      if (payload.length - 1 > MAX_WS_DATA_BYTES) {
+        throw new InvalidFrameError(
+          `ws-data frame of ${payload.length - 1} bytes exceeds MAX_WS_DATA_BYTES`,
           streamId,
         );
       }

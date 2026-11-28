@@ -1,7 +1,7 @@
 import { request as httpRequest } from "node:http";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { machine, server } from "@omnyo/connect-db";
+import { machine, server, sha256HexSync } from "@omnyo/connect-db";
 import { deleteRelayUser, suspendUser, unsuspendUser } from "../user-blocks.js";
 import { ACCESS_REVOKED_REASON } from "./gate.js";
 import { issueGateCookie } from "./gate-cookie.js";
@@ -20,7 +20,6 @@ import {
   GATE_KEY_LABEL,
   derivePurposeKey,
   randomToken,
-  sha256HexOf,
 } from "./signed-token.js";
 
 const LABEL = "mallory";
@@ -264,7 +263,7 @@ describe("a tunnel dialed with a credential that is no longer the server's", () 
     expect(stale.kind).toBe("open");
     h.database.db
       .update(server)
-      .set({ credentialHash: sha256HexOf(randomToken()), revokedAt: null })
+      .set({ credentialHash: sha256HexSync(randomToken()), revokedAt: null })
       .where(eq(server.id, paired.id))
       .run();
 

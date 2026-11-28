@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { defineRpcContract, type PluginRpcHandlers } from "@omnyo/plugin-sdk";
+import {
+  defineRpcContract,
+  type ExperimentalPluginRpcHandlersWithContext,
+} from "@omnyo/plugin-sdk";
 import {
   ConnectListError,
   type DesktopSession,
@@ -121,7 +124,9 @@ export const connectRpcContract = defineRpcContract({
   },
 });
 
-type ConnectRpcHandlers = PluginRpcHandlers<typeof connectRpcContract>;
+type ConnectRpcHandlers = ExperimentalPluginRpcHandlersWithContext<
+  typeof connectRpcContract
+>;
 
 async function rethrowErrorCode<T>(
   operation: () => Promise<T>,
@@ -137,6 +142,15 @@ async function rethrowErrorCode<T>(
 
 export interface RemoteAccessSwitch {
   set(enabled: boolean): Promise<ConnectStatus>;
+}
+
+function assertClientCaller(
+  caller: { kind: string },
+  method: string,
+): void {
+  if (caller.kind !== "client") {
+    throw new Error(`connect/${method} can only be called by a client`);
+  }
 }
 
 export function createRpcHandlers(args: {
@@ -161,13 +175,19 @@ export function createRpcHandlers(args: {
   };
 
   return {
-    async status() {
+    async status(_input, context) {
+      assertClientCaller(context.experimental_caller, "status");
+
       return tunnel.refreshStatus();
     },
-    async setRemoteAccess(args) {
+    async setRemoteAccess(args, context) {
+      assertClientCaller(context.experimental_caller, "setRemoteAccess");
+
       return remoteAccess.set(args.enabled);
     },
-    async expose(args) {
+    async expose(args, context) {
+      assertClientCaller(context.experimental_caller, "expose");
+
       const host =
         args.hostId === undefined
           ? await hostResolver.serverHost()
@@ -175,25 +195,35 @@ export function createRpcHandlers(args: {
 
       return tunnel.expose(args.port, host);
     },
-    async unexpose(args) {
+    async unexpose(args, context) {
+      assertClientCaller(context.experimental_caller, "unexpose");
+
       return tunnel.unexpose(
         args.port,
         args.hostId ?? (await hostResolver.serverHostId()),
       );
     },
-    async unexposeAll(args) {
+    async unexposeAll(args, context) {
+      assertClientCaller(context.experimental_caller, "unexposeAll");
+
       return tunnel.unexposeAll(args.hostId);
     },
-    async listShares() {
+    async listShares(_input, context) {
+      assertClientCaller(context.experimental_caller, "listShares");
+
       return tunnel.listShares();
     },
-    async listAccountServers() {
+    async listAccountServers(_input, context) {
+      assertClientCaller(context.experimental_caller, "listAccountServers");
+
       return rethrowErrorCode(
         () => hosted.listAccountServers(identity()),
         (error) => error instanceof ConnectListError,
       );
     },
-    async listPairedDevices() {
+    async listPairedDevices(_input, context) {
+      assertClientCaller(context.experimental_caller, "listPairedDevices");
+
       return rethrowErrorCode(
         () => {
           identity();
@@ -203,7 +233,9 @@ export function createRpcHandlers(args: {
         (error) => error instanceof ConnectListError,
       );
     },
-    async createDesktopSession() {
+    async createDesktopSession(_input, context) {
+      assertClientCaller(context.experimental_caller, "createDesktopSession");
+
       return rethrowErrorCode(
         () => {
           identity();
@@ -213,7 +245,9 @@ export function createRpcHandlers(args: {
         (error) => error instanceof ConnectListError,
       );
     },
-    async createMachineCode() {
+    async createMachineCode(_input, context) {
+      assertClientCaller(context.experimental_caller, "createMachineCode");
+
       return rethrowErrorCode(
         () => {
           if (tunnel.getIdentity() === null) {
@@ -225,7 +259,9 @@ export function createRpcHandlers(args: {
         (error) => error instanceof MachineCodeError,
       );
     },
-    async revokeMachine(args) {
+    async revokeMachine(args, context) {
+      assertClientCaller(context.experimental_caller, "revokeMachine");
+
       if (tunnel.getIdentity() === null) throw new Error("not_paired");
       await hosted.revokeMachine(args.machineId);
 

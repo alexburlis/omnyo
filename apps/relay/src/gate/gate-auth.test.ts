@@ -1043,3 +1043,161 @@ describe("client IP, limits and hosts", () => {
     ).toBe(true);
   });
 });
+
+describe("path canonicalization and internal denylist", () => {
+  it("blocks percent-encoded internal, control, and host-management paths over HTTP and WebSocket", async () => {
+    const cookie = await signIn(alice);
+    const phone = h.addMachine(alice.id, null);
+    const machineHeader = { "x-omnyo-connect-machine": phone.credential };
+
+    const headerSets: Array<Record<string, string>> = [
+      { cookie },
+      machineHeader,
+      {},
+    ];
+
+    for (const path of [
+      "/%69nternal/hosts/enroll-key",
+      "/%69nternal/ws",
+      "/%5f_/secret",
+      "/%5f_tunnel",
+      "/api/v1/%68osts/join-codes",
+      "/%2e/internal/hosts/enroll-key",
+      "/%ZZ",
+    ]) {
+      for (const headers of headerSets) {
+        const response = await send(h.port, {
+          host: ALICE_HOST,
+          path,
+          method: "POST",
+          body: "{}",
+          headers,
+        });
+
+        expect(response.status, `${path}`).toBe(400);
+      }
+    }
+
+    const sessionInternal = await send(h.port, {
+      host: ALICE_HOST,
+      path: "/internal/hosts/enroll-key",
+      method: "POST",
+      body: "{}",
+      headers: { cookie },
+    });
+
+    expect(sessionInternal.status).toBe(403);
+
+    for (const [method, path] of [
+      ["POST", "/api/v1/hosts/%6aoin-codes"],
+      ["PATCH", "/api/v1/hosts/h1%2fpermission-ceiling"],
+    ] as const) {
+      const response = await send(h.port, {
+        host: ALICE_HOST,
+        path,
+        method,
+        body: "{}",
+        headers: machineHeader,
+      });
+
+      expect(response.status, `${method} ${path}`).toBe(400);
+    }
+
+    const plainHostMutation = await send(h.port, {
+      host: ALICE_HOST,
+      path: "/api/v1/hosts/join-codes",
+      method: "POST",
+      body: "{}",
+      headers: machineHeader,
+    });
+
+    expect(plainHostMutation.status).toBe(403);
+
+    for (const path of [
+      "/%69nternal/ws",
+      "/%5f_/secret",
+      "/%5f_tunnel",
+      "/%ZZ",
+    ]) {
+      const viaSession = await openWs(h.port, {
+        host: ALICE_HOST,
+        path,
+        headers: { cookie },
+      });
+
+      expect(viaSession.kind, path).toBe("refused");
+      expect(viaSession.status, path).toBe(400);
+
+      const viaMachine = await openWs(h.port, {
+        host: ALICE_HOST,
+        path,
+        headers: machineHeader,
+      });
+
+      expect(viaMachine.kind, path).toBe("refused");
+      expect(viaMachine.status, path).toBe(400);
+    }
+
+    const sessionInternalWs = await openWs(h.port, {
+      host: ALICE_HOST,
+      path: "/internal/ws",
+      headers: { cookie },
+    });
+
+    expect(sessionInternalWs.kind).toBe("refused");
+    expect(sessionInternalWs.status).toBe(403);
+    expect(h.tunnels.httpRequests).toHaveLength(0);
+    expect(h.tunnels.wsRequests).toHaveLength(0);
+
+    const desktopResponse = await send(h.port, {
+      host: ALICE_HOST,
+      path: "/api/connect/desktop-session",
+      method: "POST",
+      headers: machineHeader,
+    });
+
+    const desktopCookie = (
+      JSON.parse(desktopResponse.body) as {
+        cookie: { name: string; value: string };
+      }
+    ).cookie;
+
+    const machineDesktopCookie = `${desktopCookie.name}=${desktopCookie.value}`;
+
+    for (const [method, path] of [
+      ["POST", "/api/v1/hosts/join-codes"],
+      ["PATCH", "/api/v1/hosts/h1"],
+    ] as const) {
+      const denied = await send(h.port, {
+        host: ALICE_HOST,
+        path,
+        method,
+        body: "{}",
+        headers: { cookie: machineDesktopCookie },
+      });
+
+      expect(denied.status, `${method} ${path}`).toBe(403);
+    }
+
+    expect(h.tunnels.httpRequests).toHaveLength(0);
+
+    const validEnroll = await send(h.port, {
+      host: ALICE_HOST,
+      path: "/internal/hosts/enroll",
+      method: "POST",
+      body: "{}",
+      headers: machineHeader,
+    });
+
+    expect(validEnroll.status).toBe(200);
+
+    const validWs = await openWs(h.port, {
+      host: ALICE_HOST,
+      path: "/internal/ws",
+      headers: machineHeader,
+    });
+
+    expect(validWs.kind).toBe("open");
+    validWs.socket?.close();
+  });
+});

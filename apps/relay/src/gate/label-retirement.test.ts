@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { account, machine, server, user } from "@omnyo/connect-db";
+import {
+  account,
+  machine,
+  server,
+  sha256HexSync,
+  user,
+} from "@omnyo/connect-db";
 import {
   type Deps,
   checkAvailability,
@@ -21,7 +27,6 @@ import {
   startHarness,
 } from "./gate-test-harness.js";
 import { assignMachineLabel } from "./machine-label.js";
-import { sha256HexOf } from "./signed-token.js";
 
 let h: Harness;
 
@@ -94,7 +99,7 @@ async function addAndRemoveServer(userId: string, label: string) {
   if (!("ok" in created)) throw new Error(`setup: ${created.error}`);
   h.database.db
     .update(server)
-    .set({ credentialHash: sha256HexOf(`${label}-credential`) })
+    .set({ credentialHash: sha256HexSync(`${label}-credential`) })
     .where(eq(server.id, created.server.id))
     .run();
   expect(await disconnectServer(deps, userId, created.server.id)).toEqual({

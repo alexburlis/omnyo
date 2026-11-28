@@ -1,17 +1,4 @@
-const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
-
-const FRAME_DESTINATIONS: ReadonlySet<string> = new Set([
-  "iframe",
-  "frame",
-  "embed",
-  "object",
-  "fencedframe",
-]);
-
-const TRUSTED_FETCH_SITES: ReadonlySet<string> = new Set([
-  "same-origin",
-  "none",
-]);
+import { sameOriginViolation as gateSameOriginViolation } from "../gate/same-origin.js";
 
 export type SameOriginViolation =
   | "cross-site-mutation"
@@ -23,32 +10,14 @@ export function sameOriginViolation(
   request: Request,
   appOrigin: string,
 ): SameOriginViolation {
-  const site = request.headers.get("sec-fetch-site")?.toLowerCase() ?? null;
+  const violation = gateSameOriginViolation({
+    method: request.method,
+    headers: request.headers,
+    origin: appOrigin,
+    isWebSocket: false,
+  });
 
-  const destination =
-    request.headers.get("sec-fetch-dest")?.toLowerCase() ?? null;
-
-  const origin = request.headers.get("origin");
-
-  if (
-    !SAFE_METHODS.has(request.method.toUpperCase()) &&
-    (site === "same-site" || site === "cross-site")
-  ) {
-    return "cross-site-mutation";
-  }
-
-  if (origin !== null && origin !== appOrigin) return "foreign-origin";
-
-  if (
-    site !== null &&
-    !TRUSTED_FETCH_SITES.has(site) &&
-    destination !== null &&
-    FRAME_DESTINATIONS.has(destination)
-  ) {
-    return "framed";
-  }
-
-  return null;
+  return violation === "foreign-websocket-origin" ? null : violation;
 }
 
 export function apexSecurityHeaders(

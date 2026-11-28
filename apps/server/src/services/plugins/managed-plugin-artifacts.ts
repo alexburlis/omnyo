@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, stat } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { derivePluginId } from "@omnyo/domain";
 import {
   createPluginArtifact,
@@ -151,10 +151,23 @@ async function cloneGitCommit(
   commit: string,
   notFoundHint?: string,
 ): Promise<void> {
-  await runInstallCommand("git", ["clone", "--quiet", url, stagingDir], {
-    notFoundHint,
-  });
+  await runInstallCommand(
+    "git",
+    [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "clone",
+      "--quiet",
+      "--no-checkout",
+      "--",
+      url,
+      stagingDir,
+    ],
+    { notFoundHint },
+  );
   await runInstallCommand("git", [
+    "-c",
+    "core.hooksPath=/dev/null",
     "-C",
     stagingDir,
     "checkout",
@@ -387,31 +400,56 @@ export function createManagedPluginArtifacts(
     return manifest;
   }
 
-  async function readNpmIntegrity(
-    prefix: string,
+  async function extractNpmLockIntegrity(
+    value: unknown,
     packageName: string,
+    prefix: string,
   ): Promise<string | null> {
-    let value: unknown;
-
-    try {
-      value = JSON.parse(
-        await readFile(join(prefix, "package-lock.json"), "utf8"),
-      );
-    } catch {
-      return null;
-    }
-
     if (typeof value !== "object" || value === null) return null;
     const lock = value as Record<string, unknown>;
     const packages = lock.packages;
 
     if (typeof packages === "object" && packages !== null) {
-      const entry = (packages as Record<string, unknown>)[
-        `node_modules/${packageName}`
-      ];
+      const packageMap = packages as Record<string, unknown>;
+      const directKey = `node_modules/${packageName}`;
+      const directEntry = packageMap[directKey];
 
-      if (typeof entry === "object" && entry !== null && "integrity" in entry) {
-        if (typeof entry.integrity === "string") return entry.integrity;
+      if (
+        typeof directEntry === "object" &&
+        directEntry !== null &&
+        "integrity" in directEntry &&
+        typeof directEntry.integrity === "string"
+      ) {
+        return directEntry.integrity;
+      }
+
+      const targetRoot = await realpath(npmPackageRoot(prefix, packageName)).catch(
+        () => resolve(npmPackageRoot(prefix, packageName)),
+      );
+
+      const suffix = `/${directKey}`;
+
+      for (const [key, entry] of Object.entries(packageMap)) {
+        if (key !== directKey && !key.endsWith(suffix)) continue;
+
+        if (
+          typeof entry !== "object" ||
+          entry === null ||
+          !("integrity" in entry) ||
+          typeof entry.integrity !== "string"
+        ) {
+          continue;
+        }
+
+        const candidateRoots = [resolve(prefix, key), resolve(process.cwd(), key)];
+
+        for (const candidateRoot of candidateRoots) {
+          const resolvedCandidate = await realpath(candidateRoot).catch(
+            () => candidateRoot,
+          );
+
+          if (resolvedCandidate === targetRoot) return entry.integrity;
+        }
       }
     }
 
@@ -431,6 +469,36 @@ export function createManagedPluginArtifacts(
     return typeof dependency.integrity === "string"
       ? dependency.integrity
       : null;
+  }
+
+  async function readNpmIntegrity(
+    prefix: string,
+    packageName: string,
+  ): Promise<string | null> {
+    const lockfilePaths = [
+      join(prefix, "package-lock.json"),
+      join(prefix, "node_modules", ".package-lock.json"),
+    ];
+
+    for (const lockfilePath of lockfilePaths) {
+      let value: unknown;
+
+      try {
+        value = JSON.parse(await readFile(lockfilePath, "utf8"));
+      } catch {
+        continue;
+      }
+
+      const integrity = await extractNpmLockIntegrity(
+        value,
+        packageName,
+        prefix,
+      );
+
+      if (integrity !== null) return integrity;
+    }
+
+    return null;
   }
 
   async function resolveNpmRegistry(
@@ -1124,7 +1192,6 @@ export function createManagedPluginArtifacts(
 
         if (
           candidate.integrity.length > 0 &&
-          installedIntegrity !== null &&
           installedIntegrity !== candidate.integrity
         ) {
           throw new Error(
@@ -1557,7 +1624,6 @@ export function createManagedPluginArtifacts(
 
         if (
           args.candidate.integrity.length > 0 &&
-          installedIntegrity !== null &&
           installedIntegrity !== args.candidate.integrity
         ) {
           throw new Error(

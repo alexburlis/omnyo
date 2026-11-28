@@ -16,7 +16,7 @@ import {
   VISITOR_SOCKET_SERVER_OPTIONS,
   type TunnelOwner,
   type TunnelRegistry,
-} from "../contracts.js";
+} from "../src/contracts.js";
 
 export const HARNESS_ROUTING_KEY_HEADER = "x-harness-routing-key";
 

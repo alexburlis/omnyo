@@ -2,7 +2,7 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { migrateLegacyRelayServerUrl } from "@omnyo/connect-client";
 import type { HostedConnectApi } from "./hosted.js";
-import { moveKvValueToSecret } from "./kv-secret.js";
+import { moveKvValueToSecret } from "@omnyo/connect-client";
 import { redeemMachineCode } from "./machine-code.js";
 
 export type ServerAccessCloud = Pick<

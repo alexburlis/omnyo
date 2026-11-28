@@ -21,6 +21,7 @@ import {
   profile,
   server as pairedServer,
   session,
+  sha256HexSync,
   user,
 } from "@omnyo/connect-db";
 import { TunnelSession } from "@omnyo/tunnel-client";
@@ -51,7 +52,6 @@ import {
   GATE_KEY_LABEL,
   derivePurposeKey,
   randomToken,
-  sha256HexOf,
 } from "./gate/signed-token.js";
 import { sourceMigrationDirectories } from "./migrations.js";
 import {
@@ -419,7 +419,7 @@ function seedOwner(databasePath: string): SeededOwner {
         userId: owner.userId,
         name: OWNER_LABEL,
         subdomain: OWNER_LABEL,
-        credentialHash: sha256HexOf(owner.credential),
+        credentialHash: sha256HexSync(owner.credential),
         version: null,
         lastSeenAt: null,
         createdAt: at,

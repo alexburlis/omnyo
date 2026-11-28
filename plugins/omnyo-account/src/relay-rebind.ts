@@ -1,8 +1,36 @@
 import { z } from "zod";
-import {
-  migrateLegacyRelayApexUrl,
-  migrateLegacyRelayServerUrl,
-} from "@omnyo/connect-client";
+import { migrateLegacyRelayServerUrl } from "@omnyo/connect-client";
+
+const LEGACY_APEXES = [
+  ["stg.slashnew.com", "stg.omnyo.link"],
+  ["slashnew.com", "omnyo.link"],
+] as const;
+
+function migrateLegacyRelayApexUrl(value: string): string | null {
+  let url: URL;
+
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+
+  if (
+    url.protocol !== "https:" ||
+    url.port !== "" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.pathname !== "/" ||
+    url.search !== "" ||
+    url.hash !== ""
+  ) {
+    return null;
+  }
+
+  const mapping = LEGACY_APEXES.find(([oldApex]) => url.hostname === oldApex);
+
+  return mapping ? `https://${mapping[1]}` : null;
+}
 
 export const relayRebindInputSchema = z
   .object({

@@ -1,10 +1,11 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
-  aiRequestLog,
-  aiUsageDay,
   connectCode,
   schema,
   server,
@@ -13,10 +14,20 @@ import {
   resolveServerCredential,
   serverCredentialFromHeaders,
 } from "../src/index.js";
-import {
-  connectDbMigrationFiles,
-  readConnectDbMigration,
-} from "../src/testing.js";
+
+const MIGRATIONS_DIR = fileURLToPath(
+  new URL("../migrations", import.meta.url),
+);
+
+function connectDbMigrationFiles(): string[] {
+  return readdirSync(MIGRATIONS_DIR)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
+}
+
+function readConnectDbMigration(file: string): string {
+  return readFileSync(join(MIGRATIONS_DIR, file), "utf8");
+}
 
 function migrate(sqlite: Database.Database, files: string[]): void {
   for (const file of files) sqlite.exec(readConnectDbMigration(file));
@@ -144,27 +155,31 @@ describe("0006 account link and AI usage", () => {
 
     try {
       seedUser(db, "u1");
-      db.insert(aiUsageDay).values({ userId: "u1", day: "2026-09-22" }).run();
-      db.insert(aiUsageDay)
-        .values({ userId: "u1", day: "2026-09-23", spentMicros: 5 })
-        .run();
+      sqlite
+        .prepare("INSERT INTO ai_usage_day (user_id, day) VALUES (?, ?)")
+        .run("u1", "2026-09-22");
+      sqlite
+        .prepare(
+          "INSERT INTO ai_usage_day (user_id, day, spent_micros) VALUES (?, ?, ?)",
+        )
+        .run("u1", "2026-09-23", 5);
       expect(() =>
-        db.insert(aiUsageDay).values({ userId: "u1", day: "2026-09-22" }).run(),
+        sqlite
+          .prepare("INSERT INTO ai_usage_day (user_id, day) VALUES (?, ?)")
+          .run("u1", "2026-09-22"),
       ).toThrow(/UNIQUE|PRIMARY/u);
-      db.insert(aiRequestLog)
-        .values({
-          id: "r1",
-          userId: "u1",
-          serverId: null,
-          model: null,
-          latencyMs: 3,
-          outcome: "ok",
-          createdAt: new Date(),
-        })
-        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO ai_request_log (id, user_id, server_id, model, latency_ms, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("r1", "u1", null, null, 3, "ok", Date.now());
       db.delete(user).where(eq(user.id, "u1")).run();
-      expect(db.select().from(aiUsageDay).all()).toHaveLength(0);
-      expect(db.select().from(aiRequestLog).all()).toHaveLength(0);
+      expect(sqlite.prepare("SELECT * FROM ai_usage_day").all()).toHaveLength(
+        0,
+      );
+      expect(sqlite.prepare("SELECT * FROM ai_request_log").all()).toHaveLength(
+        0,
+      );
     } finally {
       sqlite.close();
     }

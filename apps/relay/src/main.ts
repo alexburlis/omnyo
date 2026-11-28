@@ -525,8 +525,8 @@ export async function startRelay(
       database,
       tunnels,
       revocations: {
-        record(revocation) {
-          journal.append({ ...revocation, at: now() });
+        async record(revocation) {
+          await journal.append({ ...revocation, at: now() });
           gate.sweep();
         },
       },
