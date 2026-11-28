@@ -1,5 +1,10 @@
 import { RealtimeTargetRetention } from "@omnyo/domain";
 import {
+  createBrowserOmnyoSdk,
+  type CreateBrowserOmnyoSdkArgs,
+  type OmnyoRealtimeUnsubscribe,
+} from "@omnyo/sdk/browser";
+import {
   changedMessageLenientSchema,
   pluginSignalLenientSchema,
   pongMessageLenientSchema,
@@ -16,6 +21,12 @@ import {
   type RealtimeSocketFactory,
   type RealtimeSocketLike,
 } from "./socket";
+
+type MobileSdkRealtimeSocketFactory = NonNullable<
+  CreateBrowserOmnyoSdkArgs["websocket"]
+>;
+
+type MobileSdkRealtimeSocket = ReturnType<MobileSdkRealtimeSocketFactory>;
 
 export type MobileRealtimeConnectionState =
   | "connecting"
@@ -69,12 +80,6 @@ export interface CreateMobileRealtimeOptions {
   onInvalidMessage?: (error: unknown) => void;
 }
 
-const REALTIME_MIN_RECONNECT_DELAY_MS = 1000;
-
-const REALTIME_MAX_RECONNECT_DELAY_MS = 30_000;
-
-const REALTIME_RECONNECT_GROW_FACTOR = 1.5;
-
 const REALTIME_CONNECTION_TIMEOUT_MS = 10_000;
 
 export const REALTIME_PING_INTERVAL_MS = 25_000;
@@ -100,12 +105,6 @@ export function createMobileRealtime(
 ): MobileRealtime {
   const socketFactory = options.socketFactory ?? defaultRealtimeSocketFactory;
 
-  const backoff = {
-    minDelayMs: REALTIME_MIN_RECONNECT_DELAY_MS,
-    maxDelayMs: REALTIME_MAX_RECONNECT_DELAY_MS,
-    growFactor: REALTIME_RECONNECT_GROW_FACTOR,
-  };
-
   const connectionTimeoutMs =
     options.connectionTimeoutMs ?? REALTIME_CONNECTION_TIMEOUT_MS;
 
@@ -129,16 +128,12 @@ export function createMobileRealtime(
 
   const connectionStateCallbacks = new Set<() => void>();
 
-  let socket: RealtimeSocketLike | null = null;
-  let socketOpened = false;
-  let socketErrorMessage: string | null = null;
+  let activeRawSocket: RealtimeSocketLike | null = null;
+  let sdkUnsubscribes: OmnyoRealtimeUnsubscribe[] = [];
   let started = false;
   let suspended = false;
   let disposed = false;
   let hasConnected = false;
-  let reconnectAttempt = 0;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let connectionTimer: ReturnType<typeof setTimeout> | null = null;
   let pingTimer: ReturnType<typeof setInterval> | null = null;
   let pongTimer: ReturnType<typeof setTimeout> | null = null;
   let lastServerActivityAt = 0;
@@ -152,23 +147,9 @@ export function createMobileRealtime(
     for (const callback of connectionStateCallbacks) callback();
   }
 
-  function clearReconnectTimer(): void {
-    if (reconnectTimer !== null) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-  }
-
-  function clearConnectionTimer(): void {
-    if (connectionTimer !== null) {
-      clearTimeout(connectionTimer);
-      connectionTimer = null;
-    }
-  }
-
-  function send(message: ClientMessage): void {
-    if (socket && socket.readyState === SOCKET_OPEN) {
-      socket.send(JSON.stringify(message));
+  function sendRaw(message: ClientMessage): void {
+    if (activeRawSocket && activeRawSocket.readyState === SOCKET_OPEN) {
+      activeRawSocket.send(JSON.stringify(message));
     }
   }
 
@@ -189,10 +170,10 @@ export function createMobileRealtime(
   }
 
   function sendPing(): void {
-    if (!socket || socket.readyState !== SOCKET_OPEN) return;
+    if (!activeRawSocket || activeRawSocket.readyState !== SOCKET_OPEN) return;
 
     if (Date.now() - lastServerActivityAt < REALTIME_PONG_TIMEOUT_MS) return;
-    send({ type: "ping" });
+    sendRaw({ type: "ping" });
 
     if (pongTimer !== null) return;
     pongTimer = setTimeout(() => {
@@ -204,7 +185,7 @@ export function createMobileRealtime(
   function startPingLoop(): void {
     if (pingTimer !== null) return;
 
-    if (!socket || socket.readyState !== SOCKET_OPEN) return;
+    if (!activeRawSocket || activeRawSocket.readyState !== SOCKET_OPEN) return;
     pingTimer = setInterval(sendPing, REALTIME_PING_INTERVAL_MS);
   }
 
@@ -223,33 +204,6 @@ export function createMobileRealtime(
     setConnectionState(hasConnected ? "reconnecting" : "connecting");
   }
 
-  function teardownSocket(): void {
-    clearConnectionTimer();
-    const current = socket;
-    socket = null;
-
-    if (!current) return;
-    current.onopen = null;
-    current.onmessage = null;
-    current.onclose = null;
-    current.onerror = null;
-
-    try {
-      current.close(1000, "client closing");
-    } catch {}
-  }
-
-  function scheduleReconnect(): void {
-    if (disposed || suspended || !started) return;
-    clearReconnectTimer();
-    const delay = reconnectDelayMs(reconnectAttempt, backoff);
-    reconnectAttempt += 1;
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      openSocket();
-    }, delay);
-  }
-
   function emitConnectFailed(message: string | null): void {
     const event: MobileRealtimeConnectFailedEvent = {
       message,
@@ -259,94 +213,85 @@ export function createMobileRealtime(
     for (const callback of connectFailedCallbacks) callback(event);
   }
 
-  function handleSocketClosed(closed: RealtimeSocketLike): void {
-    if (closed !== socket) return;
-    clearConnectionTimer();
-    socket = null;
-
+  function emitChanged(message: ChangedMessage): void {
     if (disposed) return;
 
-    if (!socketOpened) {
-      const message = socketErrorMessage;
-      socketErrorMessage = null;
-      markSocketLost(Date.now());
-      emitConnectFailed(message);
-      scheduleReconnect();
-
-      return;
-    }
-
-    if (pongTimer !== null) {
-      markSocketLost(lastServerActivityAt);
-      openSocket();
-
-      return;
-    }
-
-    markSocketLost(Date.now());
-    scheduleReconnect();
+    for (const callback of changedCallbacks) callback(message);
   }
 
-  function reconnectNow(): void {
-    if (disposed || suspended || !started) return;
-    const current = socket;
-
-    if (current) {
-      const watermark =
-        current.readyState === SOCKET_OPEN ? lastServerActivityAt : Date.now();
-
-      teardownSocket();
-      markSocketLost(watermark);
+  function teardownRawSocket(raw: RealtimeSocketLike): void {
+    if (activeRawSocket === raw) {
+      activeRawSocket = null;
     }
 
-    clearReconnectTimer();
-    openSocket();
+    raw.onopen = null;
+    raw.onmessage = null;
+    raw.onclose = null;
+    raw.onerror = null;
+
+    try {
+      raw.close(1000, "client closing");
+    } catch {}
   }
 
-  function probeOrReconnect(): void {
-    if (disposed || suspended || !started) return;
+  const websocketFactory: MobileSdkRealtimeSocketFactory = (url) => {
+    const raw = socketFactory(url);
+    activeRawSocket = raw;
+    let rawOpened = false;
+    let rawClosed = false;
+    let rawErrorMessage: string | null = null;
+    let connectionTimer: ReturnType<typeof setTimeout> | null = null;
 
-    if (!socket) {
-      if (reconnectTimer !== null) reconnectNow();
+    const clearConnectionTimer = () => {
+      if (connectionTimer !== null) {
+        clearTimeout(connectionTimer);
+        connectionTimer = null;
+      }
+    };
 
-      return;
-    }
+    const adapter: MobileSdkRealtimeSocket = {
+      onclose: null,
+      onerror: null,
+      onmessage: null,
+      onopen: null,
+      get readyState() {
+        return rawClosed ? 3 : raw.readyState;
+      },
+      send() {},
+      close() {
+        if (rawClosed) return;
+        rawClosed = true;
+        clearConnectionTimer();
+        teardownRawSocket(raw);
+      },
+    };
 
-    if (socket.readyState === SOCKET_OPEN) sendPing();
-  }
-
-  function openSocket(): void {
-    if (socket || disposed || suspended || !started) return;
-    clearReconnectTimer();
-    const next = socketFactory(options.url);
-    socket = next;
-    socketOpened = false;
-    socketErrorMessage = null;
     connectionTimer = setTimeout(() => {
       connectionTimer = null;
 
-      if (socket !== next) return;
-      teardownSocket();
+      if (rawClosed || activeRawSocket !== raw) return;
+      rawClosed = true;
+      teardownRawSocket(raw);
       setConnectionState(hasConnected ? "reconnecting" : "connecting");
       emitConnectFailed("handshake timeout");
-      scheduleReconnect();
+      adapter.onclose?.();
     }, connectionTimeoutMs);
 
-    next.onopen = () => {
-      if (socket !== next) return;
-      socketOpened = true;
+    raw.onopen = () => {
+      if (rawClosed || activeRawSocket !== raw) return;
+      rawOpened = true;
       clearConnectionTimer();
-      reconnectAttempt = 0;
       const previousDisconnectedAt = disconnectedAt;
       disconnectedAt = null;
       lastServerActivityAt = Date.now();
       const reconnected = hasConnected;
       hasConnected = true;
+      adapter.onopen?.();
       setConnectionState("connected");
       startPingLoop();
 
       for (const target of subscriptions.values()) {
-        send({ type: "subscribe", target });
+        sendRaw({ type: "subscribe", target });
       }
 
       const event: MobileRealtimeConnectedEvent = reconnected
@@ -359,61 +304,141 @@ export function createMobileRealtime(
       for (const callback of connectedCallbacks) callback(event);
     };
 
-    next.onmessage = (event) => {
-      if (socket !== next) return;
+    raw.onmessage = (event) => {
+      if (rawClosed || activeRawSocket !== raw) return;
 
       if (typeof event.data !== "string") return;
       noteServerActivity();
-      handleIncomingMessage(event.data);
-    };
 
-    next.onclose = (event) => {
-      if (socket === next && !socketOpened && socketErrorMessage === null) {
-        socketErrorMessage = event.reason.length > 0 ? event.reason : null;
+      let parsed: unknown;
+
+      try {
+        parsed = JSON.parse(event.data);
+      } catch {
+        return;
       }
 
-      handleSocketClosed(next);
+      if (pongMessageLenientSchema.safeParse(parsed).success) return;
+
+      const threadOpen = threadOpenSignalLenientSchema.safeParse(parsed);
+
+      if (threadOpen.success) {
+        for (const callback of threadOpenCallbacks) callback(threadOpen.data);
+
+        return;
+      }
+
+      if (threadPaneActionSignalLenientSchema.safeParse(parsed).success) return;
+
+      if (pluginSignalLenientSchema.safeParse(parsed).success) return;
+
+      const changed = changedMessageLenientSchema.safeParse(parsed);
+
+      if (!changed.success) {
+        onInvalidMessage(changed.error);
+
+        return;
+      }
+
+      adapter.onmessage?.({ data: event.data });
     };
 
-    next.onerror = (event) => {
-      if (socket !== next) return;
+    raw.onclose = (event) => {
+      if (rawClosed || activeRawSocket !== raw) return;
+      rawClosed = true;
+      clearConnectionTimer();
+      activeRawSocket = null;
 
-      if (event.message !== null) socketErrorMessage = event.message;
+      if (disposed) return;
+
+      if (!rawOpened) {
+        const message =
+          rawErrorMessage ?? (event.reason.length > 0 ? event.reason : null);
+
+        rawErrorMessage = null;
+        markSocketLost(Date.now());
+        emitConnectFailed(message);
+        adapter.onclose?.();
+
+        return;
+      }
+
+      if (pongTimer !== null) {
+        markSocketLost(lastServerActivityAt);
+        detachSdkListeners();
+        attachSdkListeners();
+
+        return;
+      }
+
+      markSocketLost(Date.now());
+      adapter.onclose?.();
     };
+
+    raw.onerror = (event) => {
+      if (rawClosed || activeRawSocket !== raw) return;
+
+      if (event.message !== null) rawErrorMessage = event.message;
+    };
+
+    return adapter;
+  };
+
+  const sdk = createBrowserOmnyoSdk({
+    baseUrl: "http://127.0.0.1",
+    realtimeUrl: options.url,
+    websocket: websocketFactory,
+  });
+
+  function attachSdkListeners(): void {
+    if (sdkUnsubscribes.length > 0 || disposed || suspended || !started) return;
+
+    sdkUnsubscribes = [
+      sdk.subscribe({ event: "thread:changed", callback: emitChanged }),
+      sdk.subscribe({ event: "project:changed", callback: emitChanged }),
+      sdk.subscribe({ event: "environment:changed", callback: emitChanged }),
+      sdk.subscribe({ event: "host:changed", callback: emitChanged }),
+      sdk.subscribe({ event: "system:changed", callback: emitChanged }),
+    ];
   }
 
-  function handleIncomingMessage(data: string): void {
-    let parsed: unknown;
+  function detachSdkListeners(): void {
+    const active = sdkUnsubscribes;
+    sdkUnsubscribes = [];
 
-    try {
-      parsed = JSON.parse(data);
-    } catch {
+    for (const unsubscribe of active) {
+      unsubscribe();
+    }
+  }
+
+  function reconnectNow(): void {
+    if (disposed || suspended || !started) return;
+
+    if (activeRawSocket !== null) {
+      const watermark =
+        activeRawSocket.readyState === SOCKET_OPEN
+          ? lastServerActivityAt
+          : Date.now();
+
+      detachSdkListeners();
+      markSocketLost(watermark);
+    } else {
+      detachSdkListeners();
+    }
+
+    attachSdkListeners();
+  }
+
+  function probeOrReconnect(): void {
+    if (disposed || suspended || !started) return;
+
+    if (!activeRawSocket) {
+      if (sdkUnsubscribes.length > 0) reconnectNow();
+
       return;
     }
 
-    if (pongMessageLenientSchema.safeParse(parsed).success) return;
-
-    const threadOpen = threadOpenSignalLenientSchema.safeParse(parsed);
-
-    if (threadOpen.success) {
-      for (const callback of threadOpenCallbacks) callback(threadOpen.data);
-
-      return;
-    }
-
-    if (threadPaneActionSignalLenientSchema.safeParse(parsed).success) return;
-
-    if (pluginSignalLenientSchema.safeParse(parsed).success) return;
-
-    const changed = changedMessageLenientSchema.safeParse(parsed);
-
-    if (changed.success) {
-      for (const callback of changedCallbacks) callback(changed.data);
-
-      return;
-    }
-
-    onInvalidMessage(changed.error);
+    if (activeRawSocket.readyState === SOCKET_OPEN) sendPing();
   }
 
   function listen<T>(set: Set<T>, callback: T): () => void {
@@ -430,15 +455,13 @@ export function createMobileRealtime(
       started = true;
 
       if (suspended) return;
-      openSocket();
+      attachSdkListeners();
     },
     disconnect() {
       started = false;
-      clearReconnectTimer();
       stopPingLoop();
-      const hadSocket = socket !== null;
-      teardownSocket();
-      reconnectAttempt = 0;
+      const hadSocket = activeRawSocket !== null;
+      detachSdkListeners();
 
       if (hadSocket && hasConnected && disconnectedAt === null) {
         disconnectedAt = Date.now();
@@ -449,9 +472,7 @@ export function createMobileRealtime(
     suspend() {
       if (suspended) return;
       suspended = true;
-      clearReconnectTimer();
-      teardownSocket();
-      reconnectAttempt = 0;
+      detachSdkListeners();
 
       if (started) {
         markSocketLost(Date.now());
@@ -469,16 +490,16 @@ export function createMobileRealtime(
       suspended = false;
 
       if (!started || disposed) return;
-      openSocket();
+      attachSdkListeners();
     },
     probeOrReconnect,
     subscribe(target) {
       if (!subscriptions.retain(target)) return;
-      send({ type: "subscribe", target });
+      sendRaw({ type: "subscribe", target });
     },
     unsubscribe(target) {
       if (!subscriptions.release(target)) return;
-      send({ type: "unsubscribe", target });
+      sendRaw({ type: "unsubscribe", target });
     },
     onChanged: (callback) => listen(changedCallbacks, callback),
     onThreadOpen: (callback) => listen(threadOpenCallbacks, callback),
@@ -492,9 +513,8 @@ export function createMobileRealtime(
       if (disposed) return;
       disposed = true;
       started = false;
-      clearReconnectTimer();
       stopPingLoop();
-      teardownSocket();
+      detachSdkListeners();
       changedCallbacks.clear();
       threadOpenCallbacks.clear();
       connectFailedCallbacks.clear();

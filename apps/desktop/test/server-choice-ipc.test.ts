@@ -15,9 +15,12 @@ const ipc = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn() }));
 
 vi.mock("electron", () => ({ ipcMain: ipc }));
 
-const frame = {};
+const frame = { url: "https://app.omnyo.test/" };
 
-const event = { sender: { id: 7, mainFrame: frame }, senderFrame: frame };
+const event = {
+  sender: { id: 7, mainFrame: frame, isDestroyed: () => false },
+  senderFrame: frame,
+};
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -73,6 +76,7 @@ describe("server choice IPC", () => {
 
     registerServerChoiceIpc({
       applicationWindowWebContentsIds: new Set([7]),
+      getAllowedAppOrigin: () => "https://app.omnyo.test",
       onListRequested: sync.onListRequested,
       list: () => buildDesktopServerChoices(store, servers),
       select: async () => undefined,
@@ -107,11 +111,21 @@ describe("server choice IPC", () => {
     list(event);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     await sync.syncNow();
-    expect(() => list({ ...event, senderFrame: {} })).toThrow(
-      "limited to Omnyo windows",
-    );
     expect(() =>
-      list({ ...event, sender: { id: 99, mainFrame: frame } }),
+      list({ ...event, senderFrame: { url: frame.url } }),
+    ).toThrow("limited to Omnyo windows");
+    expect(() =>
+      list({
+        ...event,
+        sender: { id: 99, mainFrame: frame, isDestroyed: () => false },
+      }),
+    ).toThrow("limited to Omnyo windows");
+    const foreignFrame = { url: "https://evil.example/" };
+    expect(() =>
+      list({
+        sender: { id: 7, mainFrame: foreignFrame, isDestroyed: () => false },
+        senderFrame: foreignFrame,
+      }),
     ).toThrow("limited to Omnyo windows");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
@@ -121,6 +135,7 @@ describe("server choice IPC", () => {
     const onError = vi.fn();
     registerServerChoiceIpc({
       applicationWindowWebContentsIds: new Set([7]),
+      getAllowedAppOrigin: () => "https://app.omnyo.test",
       onListRequested: () => undefined,
       list: () => [
         { id: "builtin", name: "Local", active: true },
@@ -138,8 +153,22 @@ describe("server choice IPC", () => {
 
     for (const id of ["builtin", "unknown", "https://injected.example", {}, ""])
       request(event, id);
-    request({ ...event, senderFrame: {} }, "remote");
-    request({ ...event, sender: { id: 99, mainFrame: frame } }, "remote");
+    request({ ...event, senderFrame: { url: frame.url } }, "remote");
+    request(
+      {
+        ...event,
+        sender: { id: 99, mainFrame: frame, isDestroyed: () => false },
+      },
+      "remote",
+    );
+    const foreignFrame = { url: "https://evil.example/" };
+    request(
+      {
+        sender: { id: 7, mainFrame: foreignFrame, isDestroyed: () => false },
+        senderFrame: foreignFrame,
+      },
+      "remote",
+    );
     expect(select).not.toHaveBeenCalled();
     request(event, "remote");
     expect(select).toHaveBeenCalledWith("remote");

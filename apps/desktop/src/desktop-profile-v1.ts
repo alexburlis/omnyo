@@ -1,15 +1,4 @@
 import {
-  readAdoptedDesktopProfileV1Sync,
-  assertDesktopProfileSourceNotFencedV1,
-} from "./desktop-profile-adoption-v1.js";
-
-export {
-  prepareDesktopProfileAdoptionV1,
-  acceptDesktopProfileAdoptionV1,
-  rollbackDesktopProfileAdoptionV1,
-} from "./desktop-profile-adoption-v1.js";
-
-import {
   closeSync,
   fsyncSync,
   lstatSync,
@@ -47,6 +36,18 @@ const currentProfileSchema = z
   })
   .strict();
 
+const adoptedProfileSchema = z
+  .object({
+    version: z.literal(1),
+    kind: z.literal("adopted"),
+    applicationName: z.enum([
+      "Omnyo Private",
+      "Omnyo Private Nightly",
+      "omnyo-dev",
+    ]),
+  })
+  .passthrough();
+
 const profileMarkerName = "product-profile-v1.json";
 
 function optionalInfo(path: string) {
@@ -75,26 +76,59 @@ function profileExists(path: string): boolean {
   return true;
 }
 
+function readMarkerText(markerPath: string): string | null {
+  const marker = optionalInfo(markerPath);
+
+  if (marker === null) return null;
+
+  if (
+    !marker.isFile() ||
+    marker.isSymbolicLink() ||
+    marker.size > 4096 ||
+    realpathSync(markerPath) !== markerPath ||
+    (process.getuid !== undefined && marker.uid !== process.getuid())
+  )
+    throw new Error("Desktop profile identity record is not owned");
+
+  return readFileSync(markerPath, "utf8");
+}
+
+function isRecognizedAdoptedProfile(
+  path: string,
+  applicationName: DesktopProfileName,
+): boolean {
+  const rawText = readMarkerText(join(path, profileMarkerName));
+
+  if (rawText === null) return false;
+  const raw: unknown = JSON.parse(rawText);
+
+  if (
+    typeof raw !== "object" ||
+    raw === null ||
+    !("kind" in raw) ||
+    raw.kind !== "adopted"
+  )
+    return false;
+  const parsed = adoptedProfileSchema.parse(raw);
+
+  if (parsed.applicationName !== applicationName)
+    throw new Error(
+      "Desktop profile belongs to another application identity",
+    );
+
+  return true;
+}
+
 function prepareFreshProfile(
   path: string,
   applicationName: DesktopProfileName,
 ): void {
   if (!profileExists(path)) mkdirSync(path, { recursive: true, mode: 0o700 });
   const markerPath = join(path, profileMarkerName);
-  const marker = optionalInfo(markerPath);
+  const rawText = readMarkerText(markerPath);
 
-  if (marker !== null) {
-    if (
-      !marker.isFile() ||
-      marker.isSymbolicLink() ||
-      marker.size > 4096 ||
-      (process.getuid !== undefined && marker.uid !== process.getuid())
-    )
-      throw new Error("Desktop profile identity record is not owned");
-
-    const parsed = currentProfileSchema.parse(
-      JSON.parse(readFileSync(markerPath, "utf8")),
-    );
+  if (rawText !== null) {
+    const parsed = currentProfileSchema.parse(JSON.parse(rawText));
 
     if (parsed.applicationName !== applicationName)
       throw new Error(
@@ -159,15 +193,9 @@ export function prepareDesktopProfilePathV1(input: {
       ? join(input.appDataPath, applicationName)
       : resolve(input.explicitUserDataPath);
 
-  assertDesktopProfileSourceNotFencedV1(
-    input.appDataPath,
-    applicationName,
-    target,
-  );
-
   if (
     profileExists(target) &&
-    readAdoptedDesktopProfileV1Sync(target, applicationName)
+    isRecognizedAdoptedProfile(target, applicationName)
   )
     return target;
 

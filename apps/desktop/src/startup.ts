@@ -7,28 +7,15 @@ const args = process.argv.slice(1);
 
 if (
   process.env.OMNYO_DESKTOP_RELEASE_CHANNEL === "public-beta" &&
-  args.some(
-    (argument) =>
-      argument.startsWith("--omnyo-profile-continuity") ||
-      argument.startsWith("--omnyo-profile-adoption") ||
-      argument.startsWith(flag),
-  )
+  args.some((argument) => argument.startsWith(flag))
 ) {
   process.stderr.write(
-    "Private profile migration modes are unavailable in the public Omnyo app\n",
+    "Private probe modes are unavailable in the public Omnyo app\n",
   );
   process.exit(2);
 }
 
-if (
-  args.some((argument) => argument.startsWith("--omnyo-profile-continuity"))
-) {
-  const {
-    runDesktopProfileContinuityEntryV2,
-  } = require("./desktop-profile-continuity-entry-v2.cjs");
-
-  void runDesktopProfileContinuityEntryV2(args).catch(() => process.exit(2));
-} else if (args.some((argument) => argument.startsWith(flag))) {
+if (args.some((argument) => argument.startsWith(flag))) {
   const [mode, profile, result] = args;
 
   if (

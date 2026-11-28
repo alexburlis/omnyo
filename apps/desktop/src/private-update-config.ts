@@ -15,6 +15,11 @@ import {
 
 export const PRIVATE_GATEWAY_ORIGIN = `https://${PRIVATE_APP_HOSTNAME}`;
 
+export const PRIVATE_UPDATE_ALLOWED_HOSTS: ReadonlySet<string> = new Set([
+  PRIVATE_APP_HOSTNAME,
+  "app.omnyohq.com",
+]);
+
 export const PRIVATE_UPDATE_TEAM_ID = "Z7T4C33A35";
 
 export const PRIVATE_UPDATE_APP_ID = "dev.omnyo.private";
@@ -112,14 +117,11 @@ export function parsePrivateUpdateConfig(
       url.protocol !== "https:" ||
       url.username ||
       url.password ||
+      url.port !== "" ||
       url.search ||
       url.hash ||
       !url.pathname.endsWith("/") ||
-      [
-        "github.com",
-        "api.github.com",
-        "objects.githubusercontent.com",
-      ].includes(url.hostname)
+      !PRIVATE_UPDATE_ALLOWED_HOSTS.has(url.hostname.toLowerCase())
     )
       throw new Error();
 

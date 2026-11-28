@@ -50,7 +50,7 @@ const version = packageLine.match(/versionName='([^']+)'/)?.[1];
 const versionCode = Number(packageLine.match(/versionCode='(\d+)'/)?.[1]);
 
 if (
-  packageName !== "app.getbb.mobile" ||
+  packageName !== "com.omnyohq.app" ||
   !version ||
   !Number.isSafeInteger(versionCode) ||
   versionCode <= 0

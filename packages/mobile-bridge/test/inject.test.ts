@@ -518,21 +518,7 @@ it.skipIf(!process.env.OMNYO_MOBILE_BRIDGE_MEASUREMENT_OUTPUT)(
 
 it("installs only the Omnyo native bridge global", () => {
   const { fakeWindow } = installBridge();
-  const legacyNativeGlobalV1 = "bb";
 
   expect(Reflect.get(fakeWindow, "omnyo")).toBeDefined();
-  expect(Reflect.get(fakeWindow, legacyNativeGlobalV1)).toBeUndefined();
-});
-
-it("refuses a legacy native singleton before admitting an Omnyo writer", () => {
-  const legacyNativeGlobalV1 = "bb";
-  const previous = { native: { __installed: true } };
-  const window = { [legacyNativeGlobalV1]: previous };
-  const inject = new Function("window", buildBridgeInjectionScript(handshake));
-
-  expect(() => inject(window)).toThrow(
-    "Legacy native bridge requires an Omnyo native update",
-  );
-  expect(Reflect.get(window, legacyNativeGlobalV1)).toBe(previous);
-  expect(Reflect.get(window, "omnyo")).toBeUndefined();
+  expect(Reflect.get(fakeWindow, "bb")).toBeUndefined();
 });

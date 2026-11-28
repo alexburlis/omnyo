@@ -22,10 +22,18 @@ const mock = vi.hoisted(() => {
 vi.mock("electron", () => ({ ipcMain: { on: mock.on } }));
 
 class FakeWebContents extends EventEmitter {
-  readonly mainFrame = { name: "main" };
+  readonly mainFrame: { url: string };
 
-  constructor(readonly id: number) {
+  constructor(
+    readonly id: number,
+    url = "https://app.omnyo.test/",
+  ) {
     super();
+    this.mainFrame = { url };
+  }
+
+  isDestroyed(): boolean {
+    return false;
   }
 }
 
@@ -36,6 +44,7 @@ beforeEach(() => {
   changes.length = 0;
   registerDesktopAttentionIpc({
     applicationWindowWebContentsIds: new Set([1, 2]),
+    getAllowedAppOrigin: () => "https://app.omnyo.test",
     onChange: (active) => changes.push(active),
   });
 });
@@ -81,11 +90,13 @@ describe("desktop attention votes", () => {
     expect(first.listenerCount("did-navigate")).toBe(1);
   });
 
-  it("ignores invalid payloads, subframes and other web contents", () => {
+  it("ignores invalid payloads, subframes, foreign origins, and other web contents", () => {
     const window = new FakeWebContents(1);
+    const foreign = new FakeWebContents(1, "https://evil.example/");
 
     send(window, "yes");
-    send(window, true, { name: "child" });
+    send(window, true, { url: window.mainFrame.url });
+    send(foreign, true);
     send(new FakeWebContents(9), true);
 
     expect(changes).toEqual([]);

@@ -14,11 +14,9 @@ const startup = transpileModule(
   },
 ).outputText;
 
-async function boot(argv: string[], rejectContinuity = false) {
+async function boot(argv: string[]) {
   const ordinary: string[] = [];
-  const calls: string[][] = [];
   const exits: number[] = [];
-  const pending: Promise<void>[] = [];
 
   const context = createContext({
     exports: {},
@@ -36,72 +34,20 @@ async function boot(argv: string[], rejectContinuity = false) {
         return {};
       }
 
-      if (name === "./desktop-profile-continuity-entry-v2.cjs") {
-        return {
-          runDesktopProfileContinuityEntryV2(args: string[]) {
-            calls.push([...args]);
-
-            const result = rejectContinuity
-              ? Promise.reject(
-                  new Error("Closed native authentication refusal"),
-                )
-              : Promise.resolve();
-
-            pending.push(result);
-
-            return result;
-          },
-        };
-      }
-
       throw new Error(`Unexpected bootstrap module: ${name}`);
     },
   });
 
   runInContext(startup, context);
-  await Promise.allSettled(pending);
 
-  return { ordinary, calls, exits };
+  return { ordinary, exits };
 }
-
-it("enters the closed continuity handler before ordinary desktop startup", async () => {
-  const argv = ["--omnyo-profile-continuity-v2", "/owned-closed-job"];
-  const result = await boot(argv);
-  expect(result.calls).toEqual([argv]);
-  expect(result.ordinary).toEqual([]);
-  expect(result.exits).toEqual([]);
-});
-
-it.each([
-  ["--omnyo-profile-continuity-v2"],
-  ["--omnyo-profile-continuity-v2=bad"],
-  ["--omnyo-profile-continuity-v3", "/owned-closed-job"],
-  ["--another-flag", "--omnyo-profile-continuity-v2", "/owned-closed-job"],
-])(
-  "keeps reserved continuity arguments out of ordinary startup: %j",
-  async (...argv) => {
-    const result = await boot(argv);
-    expect(result.calls).toEqual([argv]);
-    expect(result.ordinary).toEqual([]);
-  },
-);
-
-it("exits after a rejected continuity handler without ordinary fallback", async () => {
-  const result = await boot(
-    ["--omnyo-profile-continuity-v2", "/owned-closed-job"],
-    true,
-  );
-
-  expect(result.exits).toEqual([2]);
-  expect(result.ordinary).toEqual([]);
-});
 
 it.each([[], ["--another-user-argument"]])(
   "preserves ordinary desktop startup for non-reserved arguments: %j",
   async (...argv) => {
     const result = await boot(argv);
     expect(result.ordinary).toEqual(["./desktop-main.cjs"]);
-    expect(result.calls).toEqual([]);
     expect(result.exits).toEqual([]);
   },
 );

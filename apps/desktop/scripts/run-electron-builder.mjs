@@ -1,14 +1,5 @@
-import { signDesktopProtectedStoreConsumersV1 } from "./prepare-protected-store-consumers.mjs";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -245,10 +236,7 @@ function resolveElectronBuilderConfig(
   if (releaseChannel === "public-beta") {
     const selection = desktopBuildSelection(releaseChannel);
     config.asarUnpack = config.asarUnpack.filter(
-      (entry) =>
-        entry !== "dist/omnyo-app-bridge.mjs" &&
-        entry !== "dist/desktop-profile-adoption-v1.cjs" &&
-        entry !== "dist/desktop-protected-store-*",
+      (entry) => entry !== "dist/omnyo-app-bridge.mjs",
     );
     config.asarUnpack.push(selection.outputDirectory + "/omnyo-app-bridge.mjs");
     config.files = config.files.filter(
@@ -348,46 +336,7 @@ async function main() {
 
   const printConfig = args.includes(printConfigFlag);
 
-  const internalFlags = [
-    "--protected-store-build-job",
-    "--protected-store-build-job-sha256",
-  ];
-
-  if (
-    args.some(
-      (arg) =>
-        arg.startsWith("--protected-store-") && !internalFlags.includes(arg),
-    )
-  )
-    throw new Error("Unsupported protected-store build argument");
-
-  const internalValues = internalFlags.map((flag) => {
-    const index = args.indexOf(flag);
-
-    if (index < 0) return null;
-
-    if (
-      args.lastIndexOf(flag) !== index ||
-      !args[index + 1] ||
-      args[index + 1].startsWith("--")
-    )
-      throw new Error("Protected-store build job arguments differ");
-
-    return args[index + 1];
-  });
-
-  if (
-    internalValues.some((value) => value !== null) &&
-    internalValues.some((value) => value === null)
-  )
-    throw new Error("Protected-store build job requires its exact digest");
-
-  const electronBuilderArgs = args.filter(
-    (arg, index) =>
-      arg !== printConfigFlag &&
-      !internalFlags.includes(arg) &&
-      !internalFlags.includes(args[index - 1]),
-  );
+  const electronBuilderArgs = args.filter((arg) => arg !== printConfigFlag);
 
   const baseConfig = await readBaseConfig();
 
@@ -395,31 +344,12 @@ async function main() {
     await readFile(resolve(desktopPackageRoot, "package.json"), "utf8"),
   );
 
-  const { config, profileName, signingPlan, releaseChannel } =
-    resolveElectronBuilderConfig(
-      baseConfig,
-      process.env,
-      electronBuilderArgs,
-      metadata.version,
-    );
-
-  if (
-    releaseChannel === "public-beta" &&
-    internalValues.some((value) => value !== null)
-  )
-    throw new Error("Public beta refuses private protected-store build jobs");
-
-  if (
-    internalValues[0] !== null &&
-    (process.platform !== "darwin" ||
-      metadata.desktopProfileAdoptionProtocol !== 2 ||
-      ((electronBuilderArgs.includes("--linux") ||
-        electronBuilderArgs.includes("--win")) &&
-        !electronBuilderArgs.includes("--mac")))
-  )
-    throw new Error(
-      "Protected-store build job requires the selected Mac surface",
-    );
+  const { config, signingPlan } = resolveElectronBuilderConfig(
+    baseConfig,
+    process.env,
+    electronBuilderArgs,
+    metadata.version,
+  );
 
   if (printConfig) {
     console.log(JSON.stringify(config, null, 2));
@@ -435,71 +365,6 @@ async function main() {
     console.log("macOS signing is not applicable for this build.");
   } else {
     logSigningPlan(signingPlan);
-  }
-
-  if (
-    desktopBuildSelection(releaseChannel).privateContinuity &&
-    process.platform === "darwin" &&
-    metadata.desktopProfileAdoptionProtocol === 2 &&
-    !(
-      (electronBuilderArgs.includes("--linux") ||
-        electronBuilderArgs.includes("--win")) &&
-      !electronBuilderArgs.includes("--mac")
-    )
-  ) {
-    if (signingPlan.mode === "disabled")
-      throw new Error(
-        "Replacement native profile consumers require the existing signing owner",
-      );
-
-    let selectedBuild;
-
-    if (internalValues[0] !== null) {
-      const [path, expectedSha256] = internalValues;
-
-      if (resolve(path) !== path || !/^[a-f0-9]{64}$/u.test(expectedSha256))
-        throw new Error("Protected-store build job path or digest differs");
-      const info = await lstat(path);
-
-      if (
-        !info.isFile() ||
-        info.isSymbolicLink() ||
-        info.nlink !== 1 ||
-        info.uid !== process.getuid() ||
-        (info.mode & 0o077) !== 0 ||
-        info.size > 16384 ||
-        (await realpath(path)) !== path
-      )
-        throw new Error(
-          "Protected-store build job is not an exact private file",
-        );
-      const bytes = await readFile(path);
-
-      if (createHash("sha256").update(bytes).digest("hex") !== expectedSha256)
-        throw new Error("Protected-store build job bytes differ");
-
-      try {
-        selectedBuild = JSON.parse(bytes.toString("utf8"));
-      } catch {
-        throw new Error("Protected-store build job JSON is invalid");
-      }
-
-      if (
-        selectedBuild?.appId !== config.appId ||
-        selectedBuild?.applicationName !== profileName
-      )
-        throw new Error("Protected-store selected build identity differs");
-    }
-
-    const consumerPatterns = await signDesktopProtectedStoreConsumersV1(
-      desktopPackageRoot,
-      selectedBuild,
-    );
-
-    config.mac.signIgnore = [
-      ...(config.mac.signIgnore ?? []),
-      ...consumerPatterns,
-    ];
   }
 
   await mkdir(dirname(generatedConfigPath), { recursive: true });

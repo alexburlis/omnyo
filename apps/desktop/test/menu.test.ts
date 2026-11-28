@@ -4,9 +4,10 @@ import type { BaseWindow, MenuItemConstructorOptions } from "electron";
 vi.mock("electron", () => ({
   app: { name: "Omnyo" },
   Menu: { sendActionToFirstResponder: vi.fn() },
+  shell: { openExternal: vi.fn() },
 }));
 
-import { Menu } from "electron";
+import { Menu, shell } from "electron";
 
 import {
   buildApplicationMenuTemplate,
@@ -95,6 +96,17 @@ describe("application menu", () => {
     expect(versionItem?.label).toBe("Version 1.0.32");
     versionItem?.click?.({} as never, undefined, {} as never);
     expect(openAbout).toHaveBeenCalledOnce();
+
+    vi.mocked(shell.openExternal).mockClear();
+
+    const licenseItem = helpSubmenu.find(
+      (item) => item.label === "View License",
+    );
+
+    licenseItem?.click?.({} as never, undefined, {} as never);
+    expect(shell.openExternal).toHaveBeenCalledWith(
+      "https://github.com/alexburlis/omnyo/blob/main/LICENSE",
+    );
   });
 
   it("reopens the last closed tab from the File menu", () => {

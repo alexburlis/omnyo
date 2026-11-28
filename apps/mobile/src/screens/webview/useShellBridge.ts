@@ -12,10 +12,15 @@ import { Linking, Platform, Share } from "react-native";
 import type { WebView, WebViewMessageEvent } from "react-native-webview";
 import { describeError } from "@/lib/describe-error";
 import { haptic } from "@/lib/haptics";
-import { buildBridgeSharePayload, isExternallyOpenable } from "@/lib/shell";
+import {
+  buildBridgeSharePayload,
+  isExternallyOpenable,
+  isShellNavigation,
+} from "@/lib/shell";
 import { updateAppBadgeCount } from "@/notifications/AppBadgeSync";
 
 export interface ShellBridgeCallbacks {
+  serverUrl: string | null;
   onReady(path: string): void;
   onPath(path: string): void;
   onCapabilities(capabilities: readonly PageCapability[]): void;
@@ -116,6 +121,21 @@ export function useShellBridge(
 
   const onMessage = useCallback(
     (event: WebViewMessageEvent) => {
+      const serverUrl = callbacksRef.current.serverUrl;
+
+      if (
+        serverUrl === null ||
+        !isShellNavigation(event.nativeEvent.url, serverUrl)
+      ) {
+        if (__DEV__)
+          console.warn(
+            "shell bridge dropped a message from an untrusted URL",
+            event.nativeEvent.url,
+          );
+
+        return;
+      }
+
       const parsed = parsePageToShellMessage(event.nativeEvent.data);
 
       if (!parsed.ok) {

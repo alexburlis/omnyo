@@ -2,11 +2,37 @@ import { spawn } from "node:child_process";
 
 const MACOS_LOGIN_SHELL = "/bin/zsh";
 
-const SHELL_PATH_COMMAND = 'printf "%s" "$PATH"';
+const SHELL_PATH_START_MARKER = "__OMNYO_SHELL_PATH_START__";
+
+const SHELL_PATH_END_MARKER = "__OMNYO_SHELL_PATH_END__";
+
+const SHELL_PATH_COMMAND = `printf "${SHELL_PATH_START_MARKER}%s${SHELL_PATH_END_MARKER}" "$PATH"`;
 
 const SHELL_PATH_TIMEOUT_MS = 2_000;
 
 const SHELL_PATH_MAX_BUFFER_BYTES = 1024 * 1024;
+
+export function extractShellPath(stdout: string): string | null {
+  const start = stdout.lastIndexOf(SHELL_PATH_START_MARKER);
+
+  if (start === -1) return null;
+  const valueStart = start + SHELL_PATH_START_MARKER.length;
+  const end = stdout.indexOf(SHELL_PATH_END_MARKER, valueStart);
+
+  if (end === -1) return null;
+  const value = stdout.slice(valueStart, end).trim();
+
+  if (
+    value.length === 0 ||
+    value.includes("\0") ||
+    value.includes("\r") ||
+    value.includes("\n")
+  ) {
+    return null;
+  }
+
+  return value;
+}
 
 export interface DesktopShellPathLogger {
   warn(message: string): void;
@@ -180,9 +206,9 @@ export async function ensurePackagedUserShellPath(
     return { kind: "unchanged", reason: "non-zero-status" };
   }
 
-  const shellPath = result.stdout.trim();
+  const shellPath = extractShellPath(result.stdout);
 
-  if (shellPath.length === 0) {
+  if (shellPath === null) {
     warnShellPathFallback(args, "shell returned an empty PATH");
 
     return { kind: "unchanged", reason: "empty-output" };

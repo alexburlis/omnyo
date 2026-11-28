@@ -115,13 +115,12 @@ describe("desktop release identity", () => {
 });
 
 describe("private desktop update support", () => {
-  it("disables binary installation and official version checks", () => {
+  it("disables binary installation when unconfigured", () => {
     expect(resolveDesktopUpdateSupport()).toEqual({
       autoUpdate: false,
-      versionCheck: false,
     });
   });
-  it("enables configured macOS and Windows native updates and keeps the JSON version checker disabled", () => {
+  it("enables configured macOS and Windows native updates", () => {
     const feedConfig = {
       provider: "generic" as const,
       channel: "latest" as const,
@@ -130,16 +129,16 @@ describe("private desktop update support", () => {
 
     expect(
       resolveDesktopUpdateSupport({ feedConfig, platform: "macos" }),
-    ).toEqual({ autoUpdate: true, versionCheck: false });
+    ).toEqual({ autoUpdate: true });
     expect(
       resolveDesktopUpdateSupport({ feedConfig, platform: "windows" }),
-    ).toEqual({ autoUpdate: true, versionCheck: false });
+    ).toEqual({ autoUpdate: true });
     expect(
       resolveDesktopUpdateSupport({ feedConfig, platform: "linux" }),
-    ).toEqual({ autoUpdate: false, versionCheck: false });
+    ).toEqual({ autoUpdate: false });
     expect(
       resolveDesktopUpdateSupport({ feedConfig: null, platform: "windows" }),
-    ).toEqual({ autoUpdate: false, versionCheck: false });
+    ).toEqual({ autoUpdate: false });
   });
   it("shows Omnyo while keeping the existing Omnyo Private profile identity", () => {
     expect(createDesktopReleaseInfo("latest")).toMatchObject({

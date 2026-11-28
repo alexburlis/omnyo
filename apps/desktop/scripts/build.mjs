@@ -1,5 +1,4 @@
 import { publicBetaCollectionPlugins } from "../../../scripts/public-beta-collection.mjs";
-import { compileDesktopProtectedStoreConsumersV1 } from "./prepare-protected-store-consumers.mjs";
 import { execFileSync } from "node:child_process";
 import { copyFile, readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -90,6 +89,7 @@ const desktopBuildDate = readBuildDate(process.env);
 
 const commonOptions = {
   bundle: true,
+  conditions: ["source"],
   plugins: publicBetaCollectionPlugins(),
   define: {
     "process.env.OMNYO_DESKTOP_BUILD_DATE": JSON.stringify(desktopBuildDate),
@@ -108,46 +108,6 @@ const commonOptions = {
 };
 
 await Promise.all([
-  ...(selection.privateContinuity
-    ? [
-        compileDesktopProtectedStoreConsumersV1(packageRoot, distDir),
-        build({
-          ...commonOptions,
-          entryPoints: [
-            resolve(packageRoot, "src", "desktop-profile-adoption-v1.ts"),
-          ],
-          format: "cjs",
-          define: {
-            ...commonOptions.define,
-            "import.meta.url": "__omnyoProfileRuntimeAnchor",
-          },
-          banner: {
-            js: 'const __omnyoProfileRuntimeAnchor = require("node:url").pathToFileURL(require("node:path").resolve(__dirname, "../node_modules/omnyo-app/package.json")).href;',
-          },
-          outfile: resolve(distDir, "desktop-profile-adoption-v1.cjs"),
-        }),
-        build({
-          ...commonOptions,
-          entryPoints: [
-            resolve(
-              packageRoot,
-              "src",
-              "desktop-profile-continuity-entry-v2.ts",
-            ),
-          ],
-          external: ["electron", "original-fs"],
-          format: "cjs",
-          define: {
-            ...commonOptions.define,
-            "import.meta.url": "__omnyoContinuityRuntimeAnchor",
-          },
-          banner: {
-            js: 'const __omnyoContinuityRuntimeAnchor = require("node:url").pathToFileURL(require("node:path").resolve(__dirname, "../node_modules/omnyo-app/package.json")).href;',
-          },
-          outfile: resolve(distDir, "desktop-profile-continuity-entry-v2.cjs"),
-        }),
-      ]
-    : []),
   build({
     ...commonOptions,
     bundle: false,

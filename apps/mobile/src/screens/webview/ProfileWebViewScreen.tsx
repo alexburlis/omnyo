@@ -160,6 +160,7 @@ export function ProfileWebViewScreen() {
   }, [router]);
 
   const bridge = useShellBridge(webViewRef, {
+    serverUrl: profile?.serverUrl ?? null,
     onReady: (path) => {
       setLoad({ kind: "ready" });
       setOpenPath((previous) =>
@@ -465,7 +466,7 @@ export function ProfileWebViewScreen() {
         domStorageEnabled
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
-        mediaCapturePermissionGrantType="grant"
+        mediaCapturePermissionGrantType="grantIfSameHostElseDeny"
         hideKeyboardAccessoryView
         allowsBackForwardNavigationGestures={false}
         bounces={false}

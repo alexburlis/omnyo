@@ -16,11 +16,18 @@ import {
   type StatefulBrowserWindow,
 } from "./window-state.js";
 import { resolveDesktopExternalUrl } from "./desktop-external-url.js";
+import { parseHttpOrigin } from "./desktop-ipc-sender.js";
 import type { DesktopContextMenuWebContents } from "./desktop-context-menu.js";
 import {
   createDesktopWindowNavigation,
   type DesktopWindowNavigationEvents,
 } from "./desktop-window-navigation.js";
+
+interface DesktopWillFrameNavigateEvent {
+  url: string;
+  isMainFrame: boolean;
+  preventDefault(): void;
+}
 
 type DesktopWindowEvents = DesktopWindowNavigationEvents & {
   "context-menu": Parameters<
@@ -28,6 +35,13 @@ type DesktopWindowEvents = DesktopWindowNavigationEvents & {
   >;
   "did-change-theme-color": [event: Event, color: string | null];
   "did-finish-load": [];
+  "will-frame-navigate": [event: DesktopWillFrameNavigateEvent];
+  "will-redirect": [
+    event: Event,
+    url: string,
+    isInPlace: boolean,
+    isMainFrame: boolean,
+  ];
 };
 
 type DesktopWindowIcon = BrowserWindowConstructorOptions["icon"];
@@ -62,9 +76,9 @@ export interface DesktopWindowWebContents extends DesktopContextMenuWebContents 
     eventName: K,
     listener: (...args: DesktopWindowEvents[K]) => void,
   ): void;
-  removeListener<K extends keyof DesktopWindowNavigationEvents>(
+  removeListener<K extends keyof DesktopWindowEvents>(
     eventName: K,
-    listener: (...args: DesktopWindowNavigationEvents[K]) => void,
+    listener: (...args: DesktopWindowEvents[K]) => void,
   ): void;
   openDevTools(options: DesktopWindowOpenDevToolsOptions): void;
   setWindowOpenHandler(handler: DesktopWindowOpenHandler): void;
@@ -112,15 +126,7 @@ interface CreateDesktopWindowFactoryArgs {
   openExternalUrl(args: OpenExternalUrlArgs): void;
   preloadPath: string;
   userDataPath: string;
-  resolveInitialUrl?(args: {
-    stateKey: WindowStateKey;
-    initialUrl: string | null;
-  }): string | null;
-  onNavigation?(args: {
-    stateKey: WindowStateKey;
-    url: string;
-    webContentsId: number;
-  }): void;
+  getAllowedAppOrigin?: () => string | null;
 }
 
 interface CreateDesktopWindowArgs {
@@ -140,6 +146,7 @@ export interface DesktopWindowFactory {
   createWindow(args: CreateDesktopWindowArgs): Promise<DesktopBrowserWindow>;
   focusFirstWindow(): boolean;
   hasOpenWindows(): boolean;
+  isAllowedLocalViewUrl(webContentsId: number, url: string): boolean;
   loadUrl(args: LoadDesktopWindowsUrlArgs): Promise<void>;
   openDevTools(): void;
   persistOpenWindows(): Promise<void>;
@@ -236,6 +243,40 @@ export function createDesktopWindowFactory(
 ): DesktopWindowFactory {
   const activeWindows = new Map<WindowStateKey, DesktopWindowEntry>();
   const pendingStateKeys = new Set<WindowStateKey>();
+  let lastLoadedHttpOrigin: string | null = null;
+
+  function resolveAllowedAppOrigin(): string | null {
+    return (
+      parseHttpOrigin(args.getAllowedAppOrigin?.() ?? null) ??
+      lastLoadedHttpOrigin
+    );
+  }
+
+  function isAllowedTopLevelNavigation(
+    navigation: ReturnType<typeof createDesktopWindowNavigation>,
+    url: string,
+  ): boolean {
+    if (navigation.isExpectedUrl(url)) {
+      return true;
+    }
+
+    const allowedOrigin = resolveAllowedAppOrigin();
+    const targetOrigin = parseHttpOrigin(url);
+
+    return (
+      allowedOrigin !== null &&
+      targetOrigin !== null &&
+      targetOrigin === allowedOrigin
+    );
+  }
+
+  function openDisallowedExternalNavigation(url: string): void {
+    const externalUrl = resolveDesktopExternalUrl(url);
+
+    if (externalUrl !== null) {
+      args.openExternalUrl({ url: externalUrl });
+    }
+  }
 
   async function createWindow(
     createArgs: CreateDesktopWindowArgs,
@@ -289,13 +330,39 @@ export function createDesktopWindowFactory(
       });
 
       activeWindows.set(stateKey, { browserWindow, navigation });
-      browserWindow.webContents.on("did-finish-load", () => {
-        args.onNavigation?.({
-          stateKey,
-          url: browserWindow.webContents.getURL(),
-          webContentsId: browserWindow.webContents.id,
-        });
-      });
+
+      const onWillFrameNavigate = (
+        event: DesktopWillFrameNavigateEvent,
+      ): void => {
+        if (
+          !event.isMainFrame ||
+          isAllowedTopLevelNavigation(navigation, event.url)
+        ) {
+          return;
+        }
+
+        event.preventDefault();
+        openDisallowedExternalNavigation(event.url);
+      };
+
+      const onWillRedirect = (
+        event: Event,
+        url: string,
+        _isInPlace: boolean,
+        isMainFrame: boolean,
+      ): void => {
+        if (!isMainFrame || isAllowedTopLevelNavigation(navigation, url)) {
+          return;
+        }
+
+        event.preventDefault();
+        openDisallowedExternalNavigation(url);
+      };
+
+      const webContents = browserWindow.webContents;
+
+      webContents.on("will-frame-navigate", onWillFrameNavigate);
+      webContents.on("will-redirect", onWillRedirect);
 
       if (restoredState.isMaximized) {
         browserWindow.maximize();
@@ -309,6 +376,8 @@ export function createDesktopWindowFactory(
         browserWindow.show();
       });
       browserWindow.on("closed", () => {
+        webContents.removeListener("will-frame-navigate", onWillFrameNavigate);
+        webContents.removeListener("will-redirect", onWillRedirect);
         navigation.stop();
         activeWindows.delete(stateKey);
 
@@ -329,15 +398,15 @@ export function createDesktopWindowFactory(
         return { action: "deny" };
       });
 
-      const initialUrl =
-        args.resolveInitialUrl === undefined
-          ? createArgs.initialUrl
-          : args.resolveInitialUrl({
-              stateKey,
-              initialUrl: createArgs.initialUrl,
-            });
+      const initialUrl = createArgs.initialUrl;
 
       if (initialUrl !== null) {
+        const origin = parseHttpOrigin(initialUrl);
+
+        if (origin !== null) {
+          lastLoadedHttpOrigin = origin;
+        }
+
         browserWindow.webContents.setZoomFactor(1);
         await navigation.load(initialUrl);
       }
@@ -379,6 +448,12 @@ export function createDesktopWindowFactory(
   }
 
   async function loadUrl(args: LoadDesktopWindowsUrlArgs): Promise<void> {
+    const origin = parseHttpOrigin(args.url);
+
+    if (origin !== null) {
+      lastLoadedHttpOrigin = origin;
+    }
+
     const loadPromises: Promise<void>[] = [];
 
     for (const { browserWindow, navigation } of activeWindows.values()) {
@@ -387,6 +462,21 @@ export function createDesktopWindowFactory(
     }
 
     await Promise.all(loadPromises);
+  }
+
+  function isAllowedLocalViewUrl(webContentsId: number, url: string): boolean {
+    if (!url.startsWith("data:")) return false;
+
+    for (const { browserWindow, navigation } of activeWindows.values()) {
+      if (
+        !browserWindow.isDestroyed() &&
+        browserWindow.webContents.id === webContentsId
+      ) {
+        return navigation.isExpectedUrl(url);
+      }
+    }
+
+    return false;
   }
 
   function focusFirstWindow(): boolean {
@@ -428,6 +518,7 @@ export function createDesktopWindowFactory(
     hasOpenWindows() {
       return activeWindows.size > 0;
     },
+    isAllowedLocalViewUrl,
     loadUrl,
     openDevTools,
     persistOpenWindows,

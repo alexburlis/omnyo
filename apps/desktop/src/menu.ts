@@ -26,7 +26,7 @@ const OPEN_SETTINGS_MENU_LABEL = "Settings…";
 
 const VIEW_LICENSE_MENU_LABEL = "View License";
 
-const LICENSE_URL = "https://github.com/example/omnyo/blob/main/LICENSE";
+const LICENSE_URL = "https://github.com/alexburlis/omnyo/blob/main/LICENSE";
 
 const TOGGLE_DEVELOPER_TOOLS_MENU_LABEL = "Toggle Developer Tools";
 
