@@ -37,6 +37,37 @@ describe("http targets", () => {
     expect(parseHttpTarget("not a url")).toMatchObject({ ok: false });
   });
 
+  it("refuses private, loopback, link-local, and metadata hosts", () => {
+    for (const blocked of [
+      "http://127.0.0.1/health",
+      "http://localhost:3334/status",
+      "http://sub.localhost/status",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://10.0.0.1/status",
+      "http://172.16.0.1/status",
+      "http://192.168.1.1/status",
+      "http://100.64.0.1/status",
+      "http://0.0.0.0/status",
+      "http://[::1]/status",
+      "http://[::ffff:127.0.0.1]/status",
+      "http://[::ffff:169.254.169.254]/status",
+      "http://[fe80::1]/status",
+      "http://[fc00::1]/status",
+      "http://metadata.google.internal/computeMetadata/v1/",
+      "http://printer.local/status",
+    ]) {
+      expect(parseHttpTarget(blocked), blocked).toEqual({
+        ok: false,
+        error:
+          "private, loopback, link-local, and metadata URLs are not allowed",
+      });
+    }
+
+    expect(parseHttpTarget("https://93.184.216.34/health")).toMatchObject({
+      ok: true,
+    });
+  });
+
   it("fires only on a 2xx answer that contains the text", () => {
     const parsed = parseHttpTarget("https://example.com/#v0.47");
 

@@ -5,7 +5,7 @@ import {
   type ExperimentalFakeHostRpcCall,
 } from "@omnyo/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import plugin from "./server.js";
+import { createWaitSourcesPlugin, type HostLookup } from "./server.js";
 
 const hosts: ReturnType<typeof createFakePluginHost>[] = [];
 
@@ -16,10 +16,16 @@ afterEach(async () => {
 
 const context = () => ({ signal: new AbortController().signal });
 
+const defaultTestLookup: HostLookup = async (hostname) =>
+  hostname === "rebind.example.com"
+    ? [{ address: "169.254.169.254" }]
+    : [{ address: "93.184.216.34" }];
+
 async function load(
   callHost: (call: ExperimentalFakeHostRpcCall) => unknown = () => {
     throw new Error("no host call expected");
   },
+  lookup: HostLookup = defaultTestLookup,
 ): Promise<ReadonlyMap<string, PluginEventSourceDeclaration>> {
   const host = createFakePluginHost({
     pluginId: "omnyo--wait-sources",
@@ -40,7 +46,7 @@ async function load(
   });
 
   hosts.push(host);
-  await plugin(host.api);
+  await createWaitSourcesPlugin({ lookup })(host.api);
 
   return host.harness.registrations.eventSources;
 }
@@ -56,7 +62,7 @@ function check(
 }
 
 describe("wait sources", () => {
-  it("registers http and command behind owner approval, file without", async () => {
+  it("registers http, file, and command behind owner approval", async () => {
     const sources = await load();
 
     expect(
@@ -67,13 +73,17 @@ describe("wait sources", () => {
       ]),
     ).toEqual([
       ["http", "owner", 60_000],
-      ["file", "none", 60_000],
+      ["file", "owner", 60_000],
       ["command", "owner", 120_000],
     ]);
   });
 
-  it("fires an http key on a 2xx answer that contains its text", async () => {
-    const fetch = vi.fn(async (url: URL) => {
+  it("fires an http key on a 2xx answer that contains its text and blocks SSRF/redirects", async () => {
+    const seenInits: Array<RequestInit | undefined> = [];
+
+    const fetch = vi.fn(async (url: URL, init?: RequestInit) => {
+      seenInits.push(init);
+
       if (url.hostname === "down.example.com")
         throw new TypeError("fetch failed");
 
@@ -93,6 +103,8 @@ describe("wait sources", () => {
         "https://ci.example.com/busy",
         "https://down.example.com/",
         "ftp://ci.example.com/",
+        "http://169.254.169.254/latest/meta-data/",
+        "https://rebind.example.com/secret#token",
       ]),
     ).resolves.toEqual([
       {
@@ -104,7 +116,23 @@ describe("wait sources", () => {
         target: "ftp://ci.example.com/",
         problem: "expected an http or https URL",
       },
+      {
+        target: "http://169.254.169.254/latest/meta-data/",
+        problem:
+          "private, loopback, link-local, and metadata URLs are not allowed",
+      },
+      {
+        target: "https://rebind.example.com/secret#token",
+        problem:
+          "private, loopback, link-local, and metadata URLs are not allowed",
+      },
     ]);
+    expect(seenInits.length).toBeGreaterThan(0);
+    expect(seenInits.every((init) => init?.redirect === "error")).toBe(true);
+    expect(fetch).not.toHaveBeenCalledWith(
+      expect.objectContaining({ hostname: "rebind.example.com" }),
+      expect.anything(),
+    );
     expect(http?.describe("https://ci.example.com/status#v0.47")).toBe(
       'ci.example.com/status shows "v0.47"',
     );

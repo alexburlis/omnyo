@@ -375,20 +375,6 @@ export const loginTargetSchema = z.discriminatedUnion("kind", [
 
 export type LoginTarget = z.infer<typeof loginTargetSchema>;
 
-export const loginStartSchema = z
-  .object({
-    sessionId: z.string().uuid(),
-    authorizeUrl: z.string().url(),
-  })
-  .strict();
-
-export const loginCompleteInputSchema = z
-  .object({
-    sessionId: z.string().uuid(),
-    pasted: z.string().trim().min(1),
-  })
-  .strict();
-
 export const codexLoginStartSchema = z
   .object({
     sessionId: z.string().uuid(),

@@ -5,7 +5,7 @@
   "type": "module",
   "engines": {
     "omnyo": ">=0.0",
-    "omnyoPluginSdk": ">=0.4.3 >=0.6.44"
+    "omnyoPluginSdk": ">=0.6.44"
   },
   "omnyo": {
     "name": "Slack bot",

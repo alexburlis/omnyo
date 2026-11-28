@@ -15,16 +15,24 @@ function PdfFileOpener({ path, source, Original }: PluginFileOpenerProps) {
   const [reloadNonce, setReloadNonce] = useState(0);
   const [state, setState] = useState<PreviewState>({ status: "loading" });
 
+  const {
+    environmentId,
+    experimental_hostId: hostId,
+    kind,
+    projectId,
+    threadId,
+  } = source;
+
   const url = useMemo(
-    () => resolvePdfUrl(path, source),
-    // oxlint-disable-next-line react/exhaustive-deps
-    [
-      path,
-      source.environmentId,
-      source.kind,
-      source.projectId,
-      source.threadId,
-    ],
+    () =>
+      resolvePdfUrl(path, {
+        environmentId,
+        experimental_hostId: hostId,
+        kind,
+        projectId,
+        threadId,
+      }),
+    [environmentId, hostId, kind, path, projectId, threadId],
   );
 
   useEffect(() => {

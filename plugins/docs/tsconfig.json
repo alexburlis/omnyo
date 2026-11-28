@@ -13,6 +13,9 @@
       "@/components/ui/icon": [
         "../../packages/plugin-registry/flavors/components/ui/icon.tsx"
       ],
+      "@/lib/tiptap-markdown-extensions": [
+        "../../packages/plugin-registry/items/lib/tiptap-markdown-extensions.ts"
+      ],
       "@/*": ["../../packages/shared-ui/src/*"]
     }
   },

@@ -7,5 +7,5 @@
     "rootDir": ".",
     "types": ["node"]
   },
-  "include": ["src", "flavors"]
+  "include": ["src", "flavors", "items"]
 }

@@ -1896,13 +1896,13 @@ describe("chat notice cards", () => {
   });
 });
 
-describe("notification identity migration admission", () => {
+describe("notification identity persistence", () => {
   afterEach(() => localStorage.clear());
 
-  it("acknowledges with the same imported ID across a reconnect", async () => {
+  it("acknowledges with the same canonical ID across a reconnect", async () => {
     localStorage.clear();
     localStorage.setItem(
-      "bb.push-notifications.client-id",
+      "omnyo.push-notifications.client-id",
       "preserved-client-id",
     );
     localStorage.setItem("opaque.user.preference", "untouched");
@@ -1975,47 +1975,31 @@ describe("notification identity migration admission", () => {
     expect(localStorage.getItem("omnyo.push-notifications.client-id")).toBe(
       "preserved-client-id",
     );
-    expect(localStorage.getItem("bb.push-notifications.client-id")).toBeNull();
     expect(localStorage.getItem("opaque.user.preference")).toBe("untouched");
   });
 
-  it.each(["collision", "malformed"])(
-    "stops delivery before pending or ACK when identity is %s",
-    async (kind) => {
-      localStorage.clear();
-      localStorage.setItem(
-        "bb.push-notifications.client-id",
-        "preserved-client-id",
-      );
-      localStorage.setItem(
-        "omnyo.push-notifications.client-id",
-        kind === "collision" ? "different-client-id" : "",
-      );
-      const pending = vi.fn(() => ({ messages: [] }));
-      const acknowledge = vi.fn(() => ({ ok: true, acceptedTargetCount: 1 }));
-      vi.spyOn(console, "error").mockImplementation(() => undefined);
+  it("stops delivery before pending or ACK when stored canonical identity is malformed", async () => {
+    localStorage.clear();
+    localStorage.setItem("omnyo.push-notifications.client-id", "");
+    const pending = vi.fn(() => ({ messages: [] }));
+    const acknowledge = vi.fn(() => ({ ok: true, acceptedTargetCount: 1 }));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-      const view = renderSlot(
-        app.appOverlays[0]!,
-        {},
-        {
-          settings: { webEnabled: true },
-          rpc: {
-            "notifications.pending": pending,
-            "notifications.ack": acknowledge,
-          },
+    const view = renderSlot(
+      app.appOverlays[0]!,
+      {},
+      {
+        settings: { webEnabled: true },
+        rpc: {
+          "notifications.pending": pending,
+          "notifications.ack": acknowledge,
         },
-      );
+      },
+    );
 
-      await view.findByRole("alert");
-      expect(pending).not.toHaveBeenCalled();
-      expect(acknowledge).not.toHaveBeenCalled();
-      expect(localStorage.getItem("bb.push-notifications.client-id")).toBe(
-        "preserved-client-id",
-      );
-      expect(localStorage.getItem("omnyo.push-notifications.client-id")).toBe(
-        kind === "collision" ? "different-client-id" : "",
-      );
-    },
-  );
+    await view.findByRole("alert");
+    expect(pending).not.toHaveBeenCalled();
+    expect(acknowledge).not.toHaveBeenCalled();
+    expect(localStorage.getItem("omnyo.push-notifications.client-id")).toBe("");
+  });
 });

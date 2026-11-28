@@ -5,7 +5,7 @@
   "type": "module",
   "engines": {
     "omnyo": ">=0.0",
-    "omnyoPluginSdk": ">=0.4.10 >=0.6.44"
+    "omnyoPluginSdk": ">=0.6.44"
   },
   "omnyo": {
     "name": "ThreadChat demo",
@@ -23,7 +23,7 @@
     "@omnyo/plugin-sdk": "workspace:*",
     "@types/react": "^19.0.0",
     "react": "^19.0.0",
-    "typescript": "^5.7.0"
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -156,3 +156,77 @@ it("decorates native attention, respects settings, remounts with the sidebar and
     root.remove();
   }
 });
+
+it("highlights live unread finished threads and live queued work when settings are enabled", async () => {
+  const root = document.createElement("aside");
+  root.dataset.sidebar = "content";
+  root.innerHTML =
+    '<a data-sidebar-thread-id="unread-done"></a><a data-sidebar-thread-id="queued-live"></a><a data-sidebar-thread-id="queued-err"></a>';
+  document.body.append(root);
+  const overlay = app.appOverlays[0];
+
+  if (overlay === undefined) throw new Error("Missing sidebar overlay");
+
+  const slot = renderSlot(
+    overlay,
+    {
+      pluginId: "ask-user-question",
+      generation: 1,
+      signal: new AbortController().signal,
+    },
+    {
+      settings: { unreadSuccess: true, queued: true, working: true },
+      sidebarThreads: {
+        threads: [
+          { ...thread("unread-done", "ready-to-archive"), isUnread: true },
+          {
+            ...thread("queued-live", "runtime"),
+            queuedWork: "waiting",
+            isUnread: false,
+          },
+          {
+            ...thread("queued-err", "open"),
+            queuedWork: "failed",
+            isUnread: false,
+          },
+        ],
+      },
+      sdk: {
+        experimental_attention: {
+          snapshot: async () => ({ questions: [], callbacks: [] }),
+        },
+        subscribe: () => () => {},
+      },
+    },
+  );
+
+  try {
+    await waitFor(() =>
+      expect(
+        root
+          .querySelector('[data-sidebar-thread-id="unread-done"]')
+          ?.getAttribute("data-needs-you"),
+      ).toBe("unread-success"),
+    );
+    expect(
+      root
+        .querySelector('[data-sidebar-thread-id="queued-live"]')
+        ?.getAttribute("data-needs-you-queued"),
+    ).toBe("waiting");
+    expect(
+      root
+        .querySelector('[data-sidebar-thread-id="queued-err"]')
+        ?.getAttribute("data-needs-you-queued"),
+    ).toBe("failed");
+    expect(
+      JSON.parse(
+        document.documentElement.getAttribute(
+          "data-omnyo-sidebar-unread-targets",
+        ) ?? "[]",
+      ),
+    ).toEqual(["unread-done"]);
+  } finally {
+    slot.unmount();
+    root.remove();
+  }
+});

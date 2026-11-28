@@ -14,11 +14,11 @@ import {
   type ThreadChatMessageAction,
 } from "@omnyo/plugin-sdk/app";
 
-const PLUGIN_ID = "side-chat";
-
 const PANEL_ACTION_ID = "side-chat";
 
 const PANEL_TAB_TITLE = "Side chat";
+
+let mountedPluginId: string | null = null;
 
 type SideChatPanelParams = {
   threadId: string;
@@ -59,8 +59,12 @@ async function callBackendRpc(
   method: string,
   input: unknown,
 ): Promise<unknown> {
+  if (mountedPluginId === null) {
+    throw new Error("Side chat plugin is not mounted.");
+  }
+
   const response = await fetch(
-    `/api/v1/plugins/${PLUGIN_ID}/rpc/${encodeURIComponent(method)}`,
+    `/api/v1/plugins/${encodeURIComponent(mountedPluginId)}/rpc/${encodeURIComponent(method)}`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -315,6 +319,16 @@ function SideChatPanel({ params }: PluginThreadPanelProps) {
 }
 
 export default definePluginApp((app) => {
+  app.contentScripts.register({
+    id: "side-chat-runtime",
+    mount({ pluginId }) {
+      mountedPluginId = pluginId;
+
+      return () => {
+        if (mountedPluginId === pluginId) mountedPluginId = null;
+      };
+    },
+  });
   app.slots.messageAction({
     id: "reply-in-side-chat",
     title: "Reply in side chat",

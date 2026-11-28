@@ -94,4 +94,51 @@ describe("PDF file opener", () => {
     expect(slot.container.querySelector("iframe")).toBeNull();
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
+
+  it("re-fetches the PDF when source.experimental_hostId changes", async () => {
+    vi.mocked(fetch).mockImplementation(
+      async () =>
+        new Response(new Uint8Array([37, 80, 68, 70]), {
+          headers: { "content-type": "application/pdf" },
+        }),
+    );
+
+    const FileOpener = app.fileOpeners[0]!.component;
+
+    const baseSource = {
+      kind: "workspace" as const,
+      threadId: null,
+      environmentId: null,
+      projectId: "proj_1",
+      experimental_hostId: "host_a",
+    };
+
+    const slot = renderSlot(app.fileOpeners[0]!, {
+      path: "doc.pdf",
+      source: baseSource,
+      Original: () => null,
+    });
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "/api/v1/projects/proj_1/hosts/host_a/files/doc.pdf",
+        expect.objectContaining({ credentials: "same-origin" }),
+      ),
+    );
+
+    slot.rerender(
+      <FileOpener
+        path="doc.pdf"
+        source={{ ...baseSource, experimental_hostId: "host_b" }}
+        Original={() => null}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "/api/v1/projects/proj_1/hosts/host_b/files/doc.pdf",
+        expect.objectContaining({ credentials: "same-origin" }),
+      ),
+    );
+  });
 });

@@ -8,6 +8,7 @@ import {
   experimental_recoverProcessPrivateTemps as recoverProcessPrivateTemps,
 } from "@omnyo/plugin-sdk/host";
 import { z } from "zod";
+import { atomicWrite } from "./fs-atomic.js";
 import {
   housekeepingBindingsSchema,
   housekeepingHostPreviewSchema,
@@ -384,36 +385,8 @@ export function createHousekeepingHost(options: {
   }
 
   async function write(state: z.infer<typeof persistedSchema>) {
-    await fs.mkdir(directory, { recursive: true });
     const temporary = path.join(directory, `state-${randomUUID()}.tmp`);
-    await atomicWrite(temporary, file, state);
-  }
-
-  async function atomicWrite(
-    temporary: string,
-    destination: string,
-    value: unknown,
-  ) {
-    const handle = await fs.open(temporary, "wx", 0o600);
-
-    try {
-      await handle.writeFile(JSON.stringify(value));
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-
-    await fs.rename(temporary, destination);
-
-    if (process.platform !== "win32") {
-      const parent = await fs.open(directory, "r");
-
-      try {
-        await parent.sync();
-      } finally {
-        await parent.close();
-      }
-    }
+    await atomicWrite(file, state, { temporaryPath: temporary });
   }
 
   async function readRun(id: string) {
@@ -430,13 +403,10 @@ export function createHousekeepingHost(options: {
   }
 
   async function writeRun(run: HousekeepingRun) {
-    await fs.mkdir(directory, { recursive: true });
     const temporary = path.join(directory, `run-${run.id}-${randomUUID()}.tmp`);
-    await atomicWrite(
-      temporary,
-      path.join(directory, `run-${run.id}.json`),
-      run,
-    );
+    await atomicWrite(path.join(directory, `run-${run.id}.json`), run, {
+      temporaryPath: temporary,
+    });
   }
 
   async function validate(registration: HousekeepingRegistration) {

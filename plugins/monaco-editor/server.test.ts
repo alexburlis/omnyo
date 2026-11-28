@@ -30,18 +30,25 @@ async function setup() {
 
   const write = vi.fn(() => ({ outcome: "written", sha256: "updated" }));
 
+  const environmentsGet = vi.fn(() => ({
+    id: "environment-editor-test",
+    hostId,
+    path: "/workspace/project",
+  }));
+
   const { api, harness } = createFakePluginHost({
     pluginId: "monaco-editor",
     sdk: {
       system: { config: () => ({ dataDir: "/server-data" }) },
       threads: { storageLocation },
+      environments: { get: environmentsGet },
       files: { read, listPaths, write },
     },
   });
 
   await plugin(api);
 
-  return { harness, storageLocation, read, listPaths, write };
+  return { harness, storageLocation, environmentsGet, read, listPaths, write };
 }
 
 describe("thread storage host routing", () => {
@@ -104,5 +111,107 @@ describe("thread storage host routing", () => {
       expectedSha256: "original",
     });
     expect(result).toEqual({ outcome: "written", sha256: "updated" });
+  });
+});
+
+describe("caller authorization and host containment", () => {
+  const hostSource = {
+    kind: "host" as const,
+    threadId: null,
+    environmentId: "environment-editor-test",
+    projectId: null,
+  };
+
+  it("rejects plugin callers across RPC methods", async () => {
+    const { harness, read, write, listPaths } = await setup();
+
+    const rogue = {
+      experimental_caller: { kind: "plugin", pluginId: "other-plugin" } as const,
+    };
+
+    await expect(harness.callRpc("assets", null, rogue)).rejects.toThrow(
+      /not authorized/,
+    );
+    await expect(
+      harness.callRpc("read", { source, path: "notes/document.txt" }, rogue),
+    ).rejects.toThrow(/not authorized/);
+    await expect(
+      harness.callRpc("tree", { source }, rogue),
+    ).rejects.toThrow(/not authorized/);
+    await expect(
+      harness.callRpc(
+        "write",
+        {
+          source,
+          path: "notes/document.txt",
+          content: "bad",
+          expectedSha256: "original",
+        },
+        rogue,
+      ),
+    ).rejects.toThrow(/not authorized/);
+
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(listPaths).not.toHaveBeenCalled();
+  });
+
+  it("pins host source reads and writes to the environment root and requires expectedSha256 on host writes", async () => {
+    const { harness, read, write } = await setup();
+
+    await expect(
+      harness.callRpc("read", {
+        source: hostSource,
+        path: "/etc/passwd",
+      }),
+    ).rejects.toThrow(/within the environment root/);
+    await expect(
+      harness.callRpc("read", {
+        source: hostSource,
+        path: "/workspace/project/../secret.txt",
+      }),
+    ).rejects.toThrow(/canonical absolute path/);
+    await expect(
+      harness.callRpc("read", {
+        source: hostSource,
+        path: "relative.txt",
+      }),
+    ).rejects.toThrow(/canonical absolute path/);
+    await expect(
+      harness.callRpc("write", {
+        source: hostSource,
+        path: "/workspace/project/src/index.ts",
+        content: "x",
+        expectedSha256: null,
+      }),
+    ).rejects.toThrow(/expectedSha256/);
+
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+
+    await harness.callRpc("read", {
+      source: hostSource,
+      path: "/workspace/project/src/index.ts",
+    });
+    expect(read).toHaveBeenCalledWith({
+      hostId,
+      rootPath: "/workspace/project",
+      path: "/workspace/project/src/index.ts",
+    });
+
+    await harness.callRpc("write", {
+      source: hostSource,
+      path: "/workspace/project/src/index.ts",
+      content: "updated",
+      expectedSha256: "original",
+    });
+    expect(write).toHaveBeenCalledWith({
+      hostId,
+      rootPath: "/workspace/project",
+      path: "/workspace/project/src/index.ts",
+      content: "updated",
+      contentEncoding: "utf8",
+      expectedSha256: "original",
+    });
   });
 });

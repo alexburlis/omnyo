@@ -8,133 +8,66 @@ export type ClientChannel = "web" | "desktop";
 
 export class NotificationStateMigrationErrorV1 extends Error {}
 
-export function importLegacyNotificationStateV1(
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
+const CLIENT_ID_STORAGE_KEY = "omnyo.push-notifications.client-id";
+
+function withNotificationLock<T>(
+  name: string,
+  task: () => T | Promise<T>,
+): Promise<T> {
+  const locks =
+    typeof navigator === "undefined" ? undefined : navigator.locks;
+
+  if (locks && typeof locks.request === "function") {
+    return locks.request(name, () => task());
+  }
+
+  return Promise.resolve().then(task);
+}
+
+export function ensureNotificationClientId(
+  storage: Pick<Storage, "getItem" | "setItem">,
   createId: () => string = () => crypto.randomUUID(),
 ): string {
   const identitySchema =
     pushNotificationsRpcContract["notifications.ack"].input.shape.clientId;
 
-  const seenSchema = clientNotificationSchema.shape.id.array();
+  let existing: string | null;
 
-  const copies: {
-    legacyKey: string;
-    canonicalKey: string;
-    legacy: string | null;
-    canonical: string | null;
-    value: string | null;
-  }[] = [];
+  try {
+    existing = storage.getItem(CLIENT_ID_STORAGE_KEY);
+  } catch {
+    throw new NotificationStateMigrationErrorV1(
+      "Saved notification state could not be read.",
+    );
+  }
 
-  function plan(
-    legacyKey: string,
-    canonicalKey: string,
-    normalize: (raw: string) => string,
-  ) {
-    let legacy: string | null;
-    let canonical: string | null;
+  if (existing !== null) {
+    const parsed = identitySchema.safeParse(existing);
 
-    try {
-      legacy = storage.getItem(legacyKey);
-      canonical = storage.getItem(canonicalKey);
-    } catch {
-      throw new NotificationStateMigrationErrorV1(
-        "Saved notification state could not be read.",
-      );
-    }
-
-    let legacyValue: string | null;
-    let canonicalValue: string | null;
-
-    try {
-      legacyValue = legacy === null ? null : normalize(legacy);
-      canonicalValue = canonical === null ? null : normalize(canonical);
-    } catch {
+    if (!parsed.success) {
       throw new NotificationStateMigrationErrorV1(
         "Saved notification state is invalid. Existing data was preserved.",
       );
     }
 
-    if (
-      legacyValue !== null &&
-      canonicalValue !== null &&
-      legacyValue !== canonicalValue
-    )
-      throw new NotificationStateMigrationErrorV1(
-        "Saved notification state conflicts. Existing data was preserved.",
-      );
-
-    const copy = {
-      legacyKey,
-      canonicalKey,
-      legacy,
-      canonical,
-      value: canonical ?? legacy,
-    };
-
-    copies.push(copy);
-
-    return copy;
+    return parsed.data;
   }
 
-  const identity = plan(
-    "bb.push-notifications.client-id",
-    "omnyo.push-notifications.client-id",
-    (raw) => identitySchema.parse(raw),
-  );
+  const generated = identitySchema.safeParse(createId());
 
-  for (const channel of ["web", "desktop"])
-    plan(
-      `bb.push-notifications.seen.${channel}`,
-      `omnyo.push-notifications.seen.${channel}`,
-      (raw) => JSON.stringify(seenSchema.parse(JSON.parse(raw))),
-    );
-
-  const generated = identitySchema.safeParse(identity.value ?? createId());
-
-  if (!generated.success)
+  if (!generated.success) {
     throw new NotificationStateMigrationErrorV1(
       "Notification identity could not be created.",
     );
+  }
+
   const clientId = generated.data;
-  identity.value = clientId;
 
   try {
-    for (const copy of copies)
-      if (
-        storage.getItem(copy.legacyKey) !== copy.legacy ||
-        storage.getItem(copy.canonicalKey) !== copy.canonical
-      )
-        throw new Error("Saved notification state changed.");
+    storage.setItem(CLIENT_ID_STORAGE_KEY, clientId);
 
-    for (const copy of copies) {
-      if (copy.value === null) continue;
-
-      if (copy.canonical !== copy.value)
-        storage.setItem(copy.canonicalKey, copy.value);
-
-      if (storage.getItem(copy.canonicalKey) !== copy.value)
-        throw new Error("Saved notification state changed.");
-    }
-
-    for (const copy of copies)
-      if (
-        storage.getItem(copy.legacyKey) !== copy.legacy ||
-        storage.getItem(copy.canonicalKey) !== copy.value
-      )
-        throw new Error("Saved notification state changed.");
-
-    for (const copy of copies) {
-      if (copy.legacy === null) continue;
-
-      if (
-        storage.getItem(copy.legacyKey) !== copy.legacy ||
-        storage.getItem(copy.canonicalKey) !== copy.value
-      )
-        throw new Error("Saved notification state changed.");
-      storage.removeItem(copy.legacyKey);
-
-      if (storage.getItem(copy.legacyKey) !== null)
-        throw new Error("Saved notification state changed.");
+    if (storage.getItem(CLIENT_ID_STORAGE_KEY) !== clientId) {
+      throw new Error("Saved notification state changed.");
     }
   } catch {
     throw new NotificationStateMigrationErrorV1(
@@ -200,25 +133,14 @@ export function createClientDelivery(
 
   function prepare(): Promise<string> {
     if (preparation === null)
-      preparation = (async () => {
-        const locks = navigator.locks;
-
-        if (!locks || typeof locks.request !== "function")
+      preparation = withNotificationLock("omnyo-notifications-identity", () => {
+        if (disposed)
           throw new NotificationStateMigrationErrorV1(
-            "Notification storage ownership could not be verified.",
+            "Notification storage owner was disposed.",
           );
 
-        return locks.request("omnyo-notifications-web", () =>
-          locks.request("omnyo-notifications-desktop", () => {
-            if (disposed)
-              throw new NotificationStateMigrationErrorV1(
-                "Notification storage owner was disposed.",
-              );
-
-            return importLegacyNotificationStateV1(localStorage);
-          }),
-        );
-      })();
+        return ensureNotificationClientId(localStorage);
+      });
 
     return preparation;
   }
@@ -335,7 +257,7 @@ export function createClientDelivery(
       return accepted;
     };
 
-    return navigator.locks.request(`omnyo-notifications-${channel}`, claim);
+    return withNotificationLock(`omnyo-notifications-${channel}`, claim);
   }
 
   return {

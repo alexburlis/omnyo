@@ -1146,6 +1146,90 @@ describe("Docs nav panel", () => {
     });
   });
 
+  it("blocks data: and http: embeds and gates external https: embeds behind explicit click-to-load", async () => {
+    for (const blockedSrc of [
+      "data:text/html,<script>alert(1)</script>",
+      "http://example.com/plain.html",
+    ]) {
+      const blockedSlot = renderSlot(
+        docsRegistration,
+        { subPath: "personal/projects/embeds.md" },
+        {
+          rpc: {
+            listNotes: () =>
+              listNotesResult([
+                {
+                  path: "projects/embeds.md",
+                  title: "Embeds",
+                  preview: "",
+                  modifiedAtMs: Date.now(),
+                },
+              ]),
+            readNote: () => ({
+              content: `# Embeds\n\n::html{src="${blockedSrc}" height="200"}`,
+              sha256: "sha-embeds-blocked",
+            }),
+            preparePreview: () => preview,
+            renameToTitle: () => ({ path: "projects/embeds.md" }),
+          },
+        },
+      );
+
+      await blockedSlot.findByText("Embeds");
+      await waitFor(() =>
+        expect(
+          blockedSlot.container.querySelectorAll('[role="alert"]'),
+        ).toHaveLength(1),
+      );
+      expect(blockedSlot.container.querySelectorAll("iframe")).toHaveLength(0);
+      blockedSlot.unmount();
+    }
+
+    const slot = renderSlot(
+      docsRegistration,
+      { subPath: "personal/projects/embeds.md" },
+      {
+        rpc: {
+          listNotes: () =>
+            listNotesResult([
+              {
+                path: "projects/embeds.md",
+                title: "Embeds",
+                preview: "",
+                modifiedAtMs: Date.now(),
+              },
+            ]),
+          readNote: () => ({
+            content:
+              '# Embeds\n\n::html{src="https://example.com/safe.html" height="200"}',
+            sha256: "sha-embeds",
+          }),
+          preparePreview: () => preview,
+          renameToTitle: () => ({ path: "projects/embeds.md" }),
+        },
+      },
+    );
+
+    await slot.findByText("Embeds");
+
+    const loadButton = await slot.findByRole("button", {
+      name: "Load external embed",
+    });
+
+    expect(slot.container.querySelectorAll("iframe")).toHaveLength(0);
+    fireEvent.click(loadButton);
+
+    await waitFor(() => {
+      const iframes = slot.container.querySelectorAll("iframe");
+      expect(iframes).toHaveLength(1);
+      expect(iframes[0]?.getAttribute("sandbox")).toBe("allow-scripts");
+      expect(iframes[0]?.getAttribute("referrerpolicy")).toBe("no-referrer");
+      expect(iframes[0]?.getAttribute("src")).toBe(
+        "https://example.com/safe.html",
+      );
+    });
+  });
+
   it("creates a note inside the currently selected folder", async () => {
     const slot = renderSlot(
       navigationRegistration,
