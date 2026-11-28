@@ -27,11 +27,11 @@ A busy owner should understand the chat from these rows alone:
   changes the request. Without any goal, the card shows the chat title instead.
 - **Now:** where the chat's main request stands and its impact. Say what is true
   now and why it matters, for example `Checkout works on iPhone again; no lost
-  orders`. Report side requests in facts, not this row. Do not narrate process, such as gates, check counts, apply
+orders`. Report side requests in facts, not this row. Do not narrate process, such as gates, check counts, apply
   attempts, timestamps, paths, commands, event IDs or internal version strings,
   unless the reader must act on that value.
 - **Next:** who acts next and what they do, for example `The owner picks the
-  release scope` or `The agent runs the device check`. Omit it once the chat is
+release scope` or `The agent runs the device check`. Omit it once the chat is
   done. When the Tidy plugin is installed, its **Ready to archive** mark replaces
   the Next row when Omnyo's current work summary recommends archiving; until then
   a done card shows **Not marked ready to archive yet**. Without Tidy, a done card

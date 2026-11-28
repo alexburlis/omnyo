@@ -56,7 +56,10 @@ const settings = api.settings.define({
     label: "Host",
     default: "",
     experimental_placeholder: "https://api.example.com",
-    experimental_section: { title: "Example API", description: "Read data from Example." },
+    experimental_section: {
+      title: "Example API",
+      description: "Read data from Example.",
+    },
   },
   // Multi-line editor (JSON, lists); the value is still a string the plugin
   // parses itself. Cannot be combined with `secret`.

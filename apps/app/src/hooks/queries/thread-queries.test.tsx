@@ -38,6 +38,7 @@ import {
   threadDetailBootstrapQueryKey,
   threadHostFilePreviewQueryKey,
   threadPendingInteractionsQueryKey,
+  threadPluginBootstrapQueryKey,
   threadQueuedMessagesQueryKey,
   threadQueryKey,
   threadTimelineQueryKey,
@@ -58,6 +59,7 @@ import {
   useThreadHostFilePreview,
   useThreadMentionCandidates,
   useThreadPendingInteractions,
+  useThreadPluginBootstrap,
   useThreadQueuedMessages,
   useThreadStorageLocation,
   useThreadTimeline,
@@ -535,7 +537,7 @@ describe("useThreadDetailBootstrap", () => {
 
     const result = renderHook(
       ({ threadId }) => {
-        const thread = useThreadDetailBootstrap(threadId);
+        const thread = useThreadPluginBootstrap(threadId);
         const card = experimental_useThreadBootstrapData(threadId, "read");
 
         return { thread, card };
@@ -565,11 +567,11 @@ describe("useThreadDetailBootstrap", () => {
     expect(sdk.threads.get).toHaveBeenCalledTimes(1);
     expect(sdk.threads.get).toHaveBeenCalledWith({
       threadId: "thread-1",
-      include: "environment,host",
+      include: "experimental_pluginData",
       signal: expect.any(AbortSignal),
     });
     act(() =>
-      queryClient.setQueryData(threadDetailBootstrapQueryKey("thread-1"), {
+      queryClient.setQueryData(threadPluginBootstrapQueryKey("thread-1"), {
         ...payload,
         experimental_pluginData: [
           {
@@ -587,7 +589,7 @@ describe("useThreadDetailBootstrap", () => {
       }),
     );
     act(() =>
-      queryClient.setQueryData(threadDetailBootstrapQueryKey("thread-1"), {
+      queryClient.setQueryData(threadPluginBootstrapQueryKey("thread-1"), {
         ...payload,
         experimental_pluginData: [
           {
@@ -636,7 +638,7 @@ describe("useThreadDetailBootstrap", () => {
 
     function Conversation({ mounted }: { mounted: boolean }) {
       useRouteState();
-      const thread = useThreadDetailBootstrap("thread-1");
+      const thread = useThreadPluginBootstrap("thread-1");
 
       return (
         <>
@@ -674,7 +676,7 @@ describe("useThreadDetailBootstrap", () => {
       createQueryClientTestHarness();
 
     queryClient.setQueryData(
-      threadDetailBootstrapQueryKey("thread-1"),
+      threadPluginBootstrapQueryKey("thread-1"),
       {
         ...THREAD_WITH_INCLUDES,
         experimental_pluginData: [

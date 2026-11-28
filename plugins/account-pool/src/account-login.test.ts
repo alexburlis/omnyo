@@ -569,7 +569,10 @@ describe("Account Pooler logins", () => {
     const behavior = host.harness.behavior;
 
     const rogue = {
-      experimental_caller: { kind: "plugin", pluginId: "rogue-plugin" } as const,
+      experimental_caller: {
+        kind: "plugin",
+        pluginId: "rogue-plugin",
+      } as const,
     };
 
     const usageCaller = {
@@ -586,15 +589,15 @@ describe("Account Pooler logins", () => {
     await expect(
       behavior.callRpc("config.set", { switchThreshold: 0.5 }, rogue),
     ).rejects.toThrow(/not authorized/);
-    await expect(
-      behavior.callRpc("account.list", null, rogue),
-    ).rejects.toThrow(/not authorized/);
-    await expect(
-      behavior.callRpc("status.get", null, rogue),
-    ).rejects.toThrow(/not authorized/);
-    await expect(
-      behavior.callRpc("config.get", null, rogue),
-    ).rejects.toThrow(/not authorized/);
+    await expect(behavior.callRpc("account.list", null, rogue)).rejects.toThrow(
+      /not authorized/,
+    );
+    await expect(behavior.callRpc("status.get", null, rogue)).rejects.toThrow(
+      /not authorized/,
+    );
+    await expect(behavior.callRpc("config.get", null, rogue)).rejects.toThrow(
+      /not authorized/,
+    );
     await expect(
       behavior.callRpc("bypass.set", { threadId: "t1", bypassed: true }, rogue),
     ).rejects.toThrow(/not authorized/);

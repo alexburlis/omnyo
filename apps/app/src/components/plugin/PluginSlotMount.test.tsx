@@ -45,7 +45,7 @@ describe("PluginSlotMount", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps the preferences controller alive through a sidebar collision and recovers through the typed owner RPC and Reload", async () => {
+  it("keeps the preferences controller alive through a sidebar sync failure and recovers through the typed owner RPC and Reload", async () => {
     const { useState } = await import("react");
     const { useAtomValue, getDefaultStore } = await import("jotai");
     const { toast, Toaster } = await import("sonner");
@@ -80,21 +80,18 @@ describe("PluginSlotMount", () => {
       },
     });
 
-    await api.storage.kv.set("preference:organizationMode", "project");
+    await api.storage.kv.set("preference:organizationMode", "chronological");
     await threadListPlugin(api);
-    const legacyKey = "bb.thread-list.preferences.v1";
     const currentKey = "omnyo.thread-list.preferences.v1";
-    const receiptKey = "omnyo.thread-list.preferences-import.v1";
 
     const original = JSON.stringify({
       organizationMode: "chronological",
       futureField: { opaque: "kept" },
     });
 
-    for (const key of [legacyKey, currentKey, receiptKey])
-      window.localStorage.removeItem(key);
-    window.localStorage.setItem(legacyKey, original);
+    window.localStorage.setItem(currentKey, original);
     owner.setPreferencesMirrorStorageForTest(window.localStorage);
+    let failInitialList = true;
 
     function MoveCollector() {
       const useData = moveThreadAction.useData;
@@ -159,8 +156,17 @@ describe("PluginSlotMount", () => {
       {
         pluginId: "thread-list",
         rpc: {
-          listPreferences: () =>
-            harness.behavior.callRpc("listPreferences", null),
+          listPreferences: () => {
+            if (failInitialList) {
+              failInitialList = false;
+
+              return Promise.reject(
+                new Error("Sidebar preferences could not be loaded."),
+              );
+            }
+
+            return harness.behavior.callRpc("listPreferences", null);
+          },
           setPreference: (input: unknown) =>
             harness.behavior.callRpc("setPreference", input),
         },
@@ -172,9 +178,7 @@ describe("PluginSlotMount", () => {
       expect(screen.getByText("collector closed; choices none")).toBeDefined();
       expect(getDefaultStore().get(owner.preferencesReadyAtom())).toBe(false);
       expect(screen.queryByText("plugin thread-list crashed")).toBeNull();
-      await screen.findByText(
-        /omnyo plugin rpc call thread-list setPreference --input-file FILE/,
-      );
+      await screen.findByText("Sidebar preferences need attention");
       expect(
         view.rpcCalls.filter(({ method }) => method === "listPreferences"),
       ).toHaveLength(1);
@@ -194,16 +198,6 @@ describe("PluginSlotMount", () => {
       if (signal === undefined)
         throw new Error("Current owner did not publish its committed field");
       await view.emitRealtime(signal.channel, signal.payload);
-      await waitFor(() =>
-        expect(getDefaultStore().get(owner.preferencesReadyAtom())).toBe(true),
-      );
-      expect(screen.getByText("collector ready; choices none")).toBeDefined();
-      expect(
-        JSON.parse(window.localStorage.getItem(receiptKey) ?? "null"),
-      ).toMatchObject({
-        originalRaw: original,
-        acknowledged: { organizationMode: "project" },
-      });
       expect(
         JSON.parse(window.localStorage.getItem(currentKey) ?? "null"),
       ).toMatchObject({
@@ -215,23 +209,20 @@ describe("PluginSlotMount", () => {
       ).toEqual([]);
       fireEvent.click(screen.getByRole("button", { name: "Reload" }));
       await screen.findByText("primary mounted");
+      await waitFor(() =>
+        expect(getDefaultStore().get(owner.preferencesReadyAtom())).toBe(true),
+      );
+      expect(screen.getByText("collector ready; choices none")).toBeDefined();
       expect(screen.queryByText("Thread list stopped working.")).toBeNull();
-      expect(getDefaultStore().get(owner.preferencesReadyAtom())).toBe(true);
       expect(await api.storage.kv.get("preference:organizationMode")).toBe(
         "project",
       );
-      expect(
-        JSON.parse(window.localStorage.getItem(receiptKey) ?? "null")
-          .originalRaw,
-      ).toBe(original);
     } finally {
       view.unmount();
       owner.resetPreferencesSyncForTest();
       owner.setPreferencesMirrorStorageForTest(undefined);
-
-      for (const key of [legacyKey, currentKey, receiptKey])
-        window.localStorage.removeItem(key);
-      toast.dismiss("thread-list:preferences-import-v1");
+      window.localStorage.removeItem(currentKey);
+      toast.dismiss("thread-list:preferences-sync");
     }
   });
 

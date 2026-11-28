@@ -5,7 +5,10 @@ import {
   useRef,
   type RefObject,
 } from "react";
-import { emptyPromptDraftState, type PromptDraftState } from "@omnyo/client-core";
+import {
+  emptyPromptDraftState,
+  type PromptDraftState,
+} from "@omnyo/client-core";
 import type { ComposerSelection } from "@omnyo/plugin-sdk";
 import {
   useComposerHostDraftNotifier,

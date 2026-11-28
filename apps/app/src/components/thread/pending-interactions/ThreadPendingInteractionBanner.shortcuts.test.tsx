@@ -98,10 +98,10 @@ function pressDigit(digit: string) {
   });
 }
 
-function pressedState(name: string): string | null {
+function checkedState(name: string): string | null {
   return screen
-    .getByRole("button", { name, hidden: true })
-    .getAttribute("aria-pressed");
+    .getByRole("radio", { name, hidden: true })
+    .getAttribute("aria-checked");
 }
 
 afterEach(() => {
@@ -123,17 +123,17 @@ describe("ThreadPendingInteractionBanner question shortcuts", () => {
       </QueryClientProvider>,
     );
     pressDigit("1");
-    expect(pressedState("AOption A")).toBe("true");
-    expect(pressedState("BOption B")).toBe("false");
+    expect(checkedState("A")).toBe("true");
+    expect(checkedState("B")).toBe("false");
 
     fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
     pressDigit("2");
-    expect(pressedState("AOption A")).toBe("true");
-    expect(pressedState("BOption B")).toBe("false");
+    expect(checkedState("A")).toBe("true");
+    expect(checkedState("B")).toBe("false");
 
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     pressDigit("2");
-    expect(pressedState("AOption A")).toBe("false");
-    expect(pressedState("BOption B")).toBe("true");
+    expect(checkedState("A")).toBe("false");
+    expect(checkedState("B")).toBe("true");
   });
 });

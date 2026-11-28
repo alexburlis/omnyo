@@ -189,11 +189,12 @@ describe("finite browser importer unknown-field authority", () => {
   );
 });
 
-
 describe("finite Branch Tree browser admission", () => {
   const legacyKey = "bb:branch-tree:collapsed:v1";
   const canonicalKey = "omnyo:branch-tree:collapsed:v1";
-  const raw = '[\n  "project:bb/user-name", "chat:thr_stable", "section:opaque/../用户"\n]';
+
+  const raw =
+    '[\n  "project:bb/user-name", "chat:thr_stable", "section:opaque/../用户"\n]';
 
   it("copies exact raw opaque IDs before removing the legacy key and preserves later canonical work", () => {
     const local = new MemoryStorage();
@@ -203,7 +204,10 @@ describe("finite Branch Tree browser admission", () => {
     migrateLegacyBrowserStorageV1({ local, session });
     expect(local.getItem(canonicalKey)).toBe(raw);
     expect(local.getItem(legacyKey)).toBeNull();
-    expect(local.mutations).toEqual([`set:${canonicalKey}`, `remove:${legacyKey}`]);
+    expect(local.mutations).toEqual([
+      `set:${canonicalKey}`,
+      `remove:${legacyKey}`,
+    ]);
     const later = '["chat:thr_later", "opaque-bb-value"]';
     local.setItem(canonicalKey, later);
     local.mutations.length = 0;
@@ -231,28 +235,36 @@ describe("finite Branch Tree browser admission", () => {
     local.setItem(canonicalKey, '["chat:thr_other"]');
     const before = local.snapshot();
     local.mutations.length = 0;
-    expect(() => migrateLegacyBrowserStorageV1({ local, session })).toThrow(/conflict/i);
+    expect(() => migrateLegacyBrowserStorageV1({ local, session })).toThrow(
+      /conflict/i,
+    );
     expect(local.snapshot()).toEqual(before);
     expect(local.mutations).toEqual([]);
   });
 
-  it.each([legacyKey, canonicalKey])("refuses malformed %s before any writes", (key) => {
-    const local = new MemoryStorage();
-    const session = new MemoryStorage();
-    local.setItem("bb.desktopUpdateLaterVersion", "0.46.20");
-    local.setItem(key, '[{"opaque":"wrong-shape"}]');
-    const before = local.snapshot();
-    local.mutations.length = 0;
-    expect(() => migrateLegacyBrowserStorageV1({ local, session })).toThrow(/invalid/i);
-    expect(local.snapshot()).toEqual(before);
-    expect(local.mutations).toEqual([]);
-  });
+  it.each([legacyKey, canonicalKey])(
+    "refuses malformed %s before any writes",
+    (key) => {
+      const local = new MemoryStorage();
+      const session = new MemoryStorage();
+      local.setItem("bb.desktopUpdateLaterVersion", "0.46.20");
+      local.setItem(key, '[{"opaque":"wrong-shape"}]');
+      const before = local.snapshot();
+      local.mutations.length = 0;
+      expect(() => migrateLegacyBrowserStorageV1({ local, session })).toThrow(
+        /invalid/i,
+      );
+      expect(local.snapshot()).toEqual(before);
+      expect(local.mutations).toEqual([]);
+    },
+  );
 
   it("retains the original on quota failure and resumes through the same owner", () => {
     class QuotaStorage extends MemoryStorage {
       failCopy = true;
       override setItem(key: string, value: string): void {
-        if (key === canonicalKey && this.failCopy) throw new Error("quota exceeded");
+        if (key === canonicalKey && this.failCopy)
+          throw new Error("quota exceeded");
         super.setItem(key, value);
       }
     }
@@ -260,7 +272,9 @@ describe("finite Branch Tree browser admission", () => {
     const local = new QuotaStorage();
     const session = new MemoryStorage();
     local.setItem(legacyKey, raw);
-    expect(() => migrateLegacyBrowserStorageV1({ local, session })).toThrow(/quota/i);
+    expect(() => migrateLegacyBrowserStorageV1({ local, session })).toThrow(
+      /quota/i,
+    );
     expect(local.getItem(legacyKey)).toBe(raw);
     expect(local.getItem(canonicalKey)).toBeNull();
     local.failCopy = false;

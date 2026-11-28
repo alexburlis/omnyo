@@ -49,7 +49,9 @@ describe("bundled plugin SDK declarations", () => {
     );
 
     expect(appDeclarations).not.toMatch(/from ['"]@bb\//u);
-    expect(appDeclarations).toContain("useSdk(): experimental_PluginBrowserSdk;");
+    expect(appDeclarations).toContain(
+      "useSdk(): experimental_PluginBrowserSdk;",
+    );
     expect(appDeclarations).toContain("interface ThreadSectionsArea");
     expect(appDeclarations).toContain("threadSections: ThreadSectionsArea;");
     expect(appDeclarations).toContain("interface PluginCatalogArea");

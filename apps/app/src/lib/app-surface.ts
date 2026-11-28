@@ -45,13 +45,25 @@ export async function fetchWithAppSurface(
 ): Promise<Response> {
   const options = appSurfaceRequestInit(init);
 
-  const target = new URL(
-    input instanceof Request ? input.url : String(input),
-    window.location.origin,
-  );
+  const pageOrigin =
+    typeof window !== "undefined" &&
+    typeof window.location?.origin === "string" &&
+    window.location.origin !== "null" &&
+    window.location.origin.length > 0
+      ? window.location.origin
+      : null;
+
+  const target =
+    pageOrigin === null
+      ? null
+      : new URL(
+          input instanceof Request ? input.url : String(input),
+          pageOrigin,
+        );
 
   if (
-    target.origin === window.location.origin &&
+    target !== null &&
+    target.origin === pageOrigin &&
     usageRequestEligible(
       target.pathname,
       init?.method ?? (input instanceof Request ? input.method : "GET"),
@@ -67,7 +79,8 @@ export async function fetchWithAppSurface(
   }
 
   if (
-    target.origin === window.location.origin &&
+    target !== null &&
+    target.origin === pageOrigin &&
     target.pathname.startsWith("/api/v1/system/usage")
   )
     options.redirect = "error";

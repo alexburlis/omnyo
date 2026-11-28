@@ -99,11 +99,7 @@ describe("native plugin boundary", () => {
       /Only the Omnyo client/u,
     );
     await expect(
-      host.harness.behavior.callRpc(
-        "projects.add",
-        { ...route(), id: "injected" },
-        untrusted,
-      ),
+      host.harness.behavior.callRpc("projects.add", { ...route(), id: "injected" }, untrusted),
     ).rejects.toThrow(/Only the Omnyo client/u);
     await expect(
       host.harness.behavior.callRpc(

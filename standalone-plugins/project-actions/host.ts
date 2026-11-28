@@ -81,14 +81,7 @@ function terminate(child: ChildProcess) {
   setTimeout(() => signalTree(child, "SIGKILL"), STOP_GRACE_MS).unref();
 }
 
-const SAFE_ENV_KEYS = [
-  "PATH",
-  "HOME",
-  "LANG",
-  "LC_ALL",
-  "TERM",
-  "TMPDIR",
-] as const;
+const SAFE_ENV_KEYS = ["PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR"] as const;
 
 const WINDOWS_SAFE_ENV_KEYS = [
   "SystemRoot",

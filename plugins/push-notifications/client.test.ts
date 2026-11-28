@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createClientDelivery,
-  ensureNotificationClientId,
-} from "./client.js";
+import { createClientDelivery, ensureNotificationClientId } from "./client.js";
 
 const originalNotificationLocks = Object.getOwnPropertyDescriptor(
   navigator,
@@ -15,7 +12,7 @@ function notificationLocksFixture() {
 
   return {
     request: vi.fn(
-      <T,>(name: string, callback: (lock: Lock) => T | PromiseLike<T>) => {
+      <T>(name: string, callback: (lock: Lock) => T | PromiseLike<T>) => {
         const lock: Lock = { name, mode: "exclusive" };
 
         const operation = (pending.get(name) ?? Promise.resolve()).then(() =>
@@ -318,7 +315,10 @@ describe("canonical notification client identity", () => {
   const canonicalKey = "omnyo.push-notifications.client-id";
 
   it("creates, persists, and reuses only the canonical key while ignoring retired legacy keys", () => {
-    localStorage.setItem("bb.push-notifications.client-id", "retired-legacy-id");
+    localStorage.setItem(
+      "bb.push-notifications.client-id",
+      "retired-legacy-id",
+    );
     localStorage.setItem("opaque.user.state", "untouched bytes");
     const createId = vi.fn(() => "new-client-id");
 

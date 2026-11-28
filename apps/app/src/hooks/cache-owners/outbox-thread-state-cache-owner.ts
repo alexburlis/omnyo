@@ -33,6 +33,7 @@ import {
   threadQueuedMessagesQueryKey,
   threadQueryKey,
   threadsQueryKey,
+  threadTimelineQueryKey,
 } from "../queries/query-keys";
 
 export interface OutboxThreadPrediction {
@@ -216,4 +217,18 @@ export function beginOutboxThreadMessageTransaction({
       refresh();
     },
   };
+}
+
+export async function invalidateThreadTimelineAfterDelivery(
+  queryClient: QueryClient,
+  threadId: string,
+): Promise<void> {
+  await queryClient.invalidateQueries(
+    { queryKey: threadQueuedMessagesQueryKey(threadId) },
+    { throwOnError: true },
+  );
+  await queryClient.invalidateQueries(
+    { queryKey: threadTimelineQueryKey(threadId) },
+    { throwOnError: true },
+  );
 }

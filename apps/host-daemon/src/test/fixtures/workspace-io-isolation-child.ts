@@ -9,7 +9,10 @@ import {
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import type { AgentRuntimeBridgeLaunch, AgentRuntime } from "@omnyo/agent-runtime";
+import type {
+  AgentRuntimeBridgeLaunch,
+  AgentRuntime,
+} from "@omnyo/agent-runtime";
 import type { HostDaemonOnlineRpcResponseMessage } from "@omnyo/host-daemon-contract";
 import { createHostDaemonApp } from "../../app.js";
 

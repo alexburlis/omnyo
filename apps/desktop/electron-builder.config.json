@@ -8,10 +8,7 @@
   },
   "afterPack": "scripts/prepare-native-modules.cjs",
   "asar": true,
-  "asarUnpack": [
-    "dist/omnyo-app-bridge.mjs",
-    "node_modules/**"
-  ],
+  "asarUnpack": ["dist/omnyo-app-bridge.mjs", "node_modules/**"],
   "directories": {
     "buildResources": "assets",
     "output": "release"

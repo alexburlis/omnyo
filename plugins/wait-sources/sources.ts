@@ -47,7 +47,9 @@ const BLOCKED_HOSTNAMES = new Set([
   "instance-data",
 ]);
 
-function parseIpv4Octets(value: string): [number, number, number, number] | null {
+function parseIpv4Octets(
+  value: string,
+): [number, number, number, number] | null {
   const parts = value.split(".");
 
   if (parts.length !== 4) return null;
@@ -108,7 +110,10 @@ function parseIpv6Groups(raw: string): number[] | null {
 
   if (halves.length > 2) return null;
 
-  const parseSide = (side: string, allowEmbeddedIpv4: boolean): number[] | null => {
+  const parseSide = (
+    side: string,
+    allowEmbeddedIpv4: boolean,
+  ): number[] | null => {
     if (side === "") return [];
     const tokens = side.split(":");
     const groups: number[] = [];
@@ -116,7 +121,11 @@ function parseIpv6Groups(raw: string): number[] | null {
     for (let index = 0; index < tokens.length; index += 1) {
       const token = tokens[index]!;
 
-      if (allowEmbeddedIpv4 && index === tokens.length - 1 && token.includes(".")) {
+      if (
+        allowEmbeddedIpv4 &&
+        index === tokens.length - 1 &&
+        token.includes(".")
+      ) {
         const ipv4 = parseIpv4Octets(token);
 
         if (ipv4 === null) return null;
@@ -271,7 +280,9 @@ export function parseHttpTarget(target: string): Parsed<HttpTarget> {
     return failed("keep credentials out of the URL");
 
   if (isBlockedHttpHost(url.hostname))
-    return failed("private, loopback, link-local, and metadata URLs are not allowed");
+    return failed(
+      "private, loopback, link-local, and metadata URLs are not allowed",
+    );
 
   return { ok: true, value: { url, text } };
 }

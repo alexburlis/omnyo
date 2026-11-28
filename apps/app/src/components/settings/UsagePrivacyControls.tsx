@@ -3,6 +3,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@omnyo/shared-ui/button";
 import { Switch } from "@omnyo/shared-ui/switch";
 import { SettingsWithControl } from "@/components/ui/settings-section";
+import {
+  USAGE_PRIVACY_QUERY_KEY,
+  applyUsagePrivacyStatus,
+  invalidateUsagePrivacyStatus,
+} from "@/hooks/cache-owners/system-config-cache-owner";
 import { sdk } from "@/lib/sdk";
 import {
   readClientUsageConsent,
@@ -10,13 +15,11 @@ import {
 } from "@/lib/usage-consent";
 import type { UsageConsentRequest } from "@omnyo/domain/usage-telemetry";
 
-const key = ["system", "usage"];
-
 export function useUsagePrivacy() {
   const client = useQueryClient();
 
   const query = useQuery({
-    queryKey: key,
+    queryKey: USAGE_PRIVACY_QUERY_KEY,
     queryFn: () => sdk.system.experimental_usageStatus(),
     staleTime: 0,
   });
@@ -62,7 +65,7 @@ export function useUsagePrivacy() {
         }
       }
 
-      client.setQueryData(key, result.status);
+      applyUsagePrivacyStatus(client, result.status);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -94,7 +97,7 @@ export function useUsagePrivacy() {
           "Erasure is pending. The saved proof remains available here so you can retry.",
         );
       saveClientUsageConsent({ active: null, proofs: [] });
-      await client.invalidateQueries({ queryKey: key });
+      await invalidateUsagePrivacyStatus(client);
     } catch (cause) {
       setError(
         cause instanceof Error

@@ -2,7 +2,10 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Thread } from "@omnyo/domain";
 import { sdk } from "@/lib/sdk";
-import { isThreadForkable, type AppCreateThreadRequest } from "@omnyo/client-core";
+import {
+  isThreadForkable,
+  type AppCreateThreadRequest,
+} from "@omnyo/client-core";
 import type { ThreadRoutePathArgs } from "@/lib/route-paths";
 import { threadDefaultExecutionOptionsQueryKey } from "@/hooks/queries/query-keys";
 import { findCachedProviderInfo } from "@/hooks/queries/system-queries";

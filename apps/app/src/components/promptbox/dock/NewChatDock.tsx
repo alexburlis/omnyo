@@ -367,7 +367,9 @@ function ProjectDock({
 
   const renderTile = (projectId: string) => {
     if (!isShelf) {
-      return <ProjectIcon projectId={projectId} className="size-8 rounded-lg" />;
+      return (
+        <ProjectIcon projectId={projectId} className="size-8 rounded-lg" />
+      );
     }
 
     const face =

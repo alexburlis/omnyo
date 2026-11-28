@@ -144,10 +144,7 @@ export interface RemoteAccessSwitch {
   set(enabled: boolean): Promise<ConnectStatus>;
 }
 
-function assertClientCaller(
-  caller: { kind: string },
-  method: string,
-): void {
+function assertClientCaller(caller: { kind: string }, method: string): void {
   if (caller.kind !== "client") {
     throw new Error(`connect/${method} can only be called by a client`);
   }

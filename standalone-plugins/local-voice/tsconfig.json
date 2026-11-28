@@ -4,21 +4,12 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": [
-      "ES2022",
-      "DOM"
-    ],
-    "types": [
-      "node"
-    ],
+    "lib": ["ES2022", "DOM"],
+    "types": ["node"],
     "noEmit": true,
     "skipLibCheck": true,
     "jsx": "react-jsx",
     "noUncheckedSideEffectImports": false
   },
-  "include": [
-    "*.ts",
-    "*.tsx",
-    "e2e/**/*.ts"
-  ]
+  "include": ["*.ts", "*.tsx", "e2e/**/*.ts"]
 }

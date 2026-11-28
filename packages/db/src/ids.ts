@@ -1,5 +1,8 @@
 import { customAlphabet } from "nanoid";
-import { GENERATED_ID_ALPHABET, GENERATED_ID_SUFFIX_LENGTH } from "@omnyo/domain";
+import {
+  GENERATED_ID_ALPHABET,
+  GENERATED_ID_SUFFIX_LENGTH,
+} from "@omnyo/domain";
 
 const generatePrettyIdSuffix = customAlphabet(
   GENERATED_ID_ALPHABET,

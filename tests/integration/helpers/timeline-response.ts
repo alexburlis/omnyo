@@ -1,4 +1,7 @@
-import type { ThreadTimelineResponse, TimelineRow } from "@omnyo/server-contract";
+import type {
+  ThreadTimelineResponse,
+  TimelineRow,
+} from "@omnyo/server-contract";
 
 export function timelineHasAssistantConversation(
   timeline: ThreadTimelineResponse,

@@ -14,8 +14,7 @@ function withNotificationLock<T>(
   name: string,
   task: () => T | Promise<T>,
 ): Promise<T> {
-  const locks =
-    typeof navigator === "undefined" ? undefined : navigator.locks;
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
 
   if (locks && typeof locks.request === "function") {
     return locks.request(name, () => task());

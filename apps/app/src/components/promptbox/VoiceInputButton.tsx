@@ -1,7 +1,11 @@
 import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Button } from "@omnyo/shared-ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@omnyo/shared-ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@omnyo/shared-ui/tooltip";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Popover, PopoverAnchor } from "@omnyo/shared-ui/popover";
 import { MicrophonePreferencesSplit } from "./MicrophonePreferencesSplit";

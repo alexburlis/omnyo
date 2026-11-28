@@ -26,13 +26,9 @@ function installPlanFor(url: string): unknown {
     displayName: entryId,
     marketplace,
     marketplaceDisplayName:
-      marketplace === "omnyo-official"
-        ? "Omnyo Official"
-        : "Acme Plugins",
+      marketplace === "omnyo-official" ? "Omnyo Official" : "Acme Plugins",
     publisherLabel:
-      marketplace === "omnyo-official"
-        ? "Omnyo Official"
-        : "Acme Plugins",
+      marketplace === "omnyo-official" ? "Omnyo Official" : "Acme Plugins",
     official,
     author: { name: "Acme", url: "https://github.com/acme" },
     source: "git:https://github.com/acme/plugins.git@semver:^1.0.0",

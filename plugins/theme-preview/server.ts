@@ -179,7 +179,10 @@ function collectCssRules(
             index = saved;
           }
         } else if (header.length > 0) {
-          const directBody = stripNestedBlocks(source.slice(bodyStart, bodyEnd));
+          const directBody = stripNestedBlocks(
+            source.slice(bodyStart, bodyEnd),
+          );
+
           onRule(header, directBody);
         }
 

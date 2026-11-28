@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { setAppSettings, findTimelineWindowBudgetFloorSequence } from "@omnyo/db";
+import {
+  setAppSettings,
+  findTimelineWindowBudgetFloorSequence,
+} from "@omnyo/db";
 import { defaultAppSettings, threadScope } from "@omnyo/domain";
 import { threadTimelineResponseSchema } from "@omnyo/server-contract";
 import { readJson } from "../helpers/json.js";

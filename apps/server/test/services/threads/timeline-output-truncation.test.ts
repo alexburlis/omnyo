@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { ThreadTimelineResponse, TimelineRow } from "@omnyo/server-contract";
+import type {
+  ThreadTimelineResponse,
+  TimelineRow,
+} from "@omnyo/server-contract";
 import {
   DEFAULT_MAX_INLINE_OUTPUT_CHARS,
   truncateTimelineResponseOutputs,

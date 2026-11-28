@@ -392,8 +392,11 @@ vi.mock("@/hooks/queries/system-queries", () => ({
     enabled?: boolean;
     hostId?: string;
     environmentId?: string;
+    selectedModel?: string;
   }) => {
-    mocks.executionOptionsArgs.push(args);
+    if (args.selectedModel === undefined) {
+      mocks.executionOptionsArgs.push(args);
+    }
 
     return mocks.modelsLoading
       ? {

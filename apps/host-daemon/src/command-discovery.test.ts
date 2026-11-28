@@ -1260,8 +1260,7 @@ describe("resolveDeclaredScanRoots", () => {
 });
 
 describe("owned source skill identity v1", () => {
-  const marker =
-    "omnyo-source-skill-v1: example/bb-private/core-verification";
+  const marker = "omnyo-source-skill-v1: example/bb-private/core-verification";
 
   function root(directory: string, provider = false): SkillScanRoot {
     return {

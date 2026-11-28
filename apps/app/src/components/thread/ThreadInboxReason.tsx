@@ -5,7 +5,10 @@ import type {
   InboxWaitKind,
   InboxWaitView,
 } from "@omnyo/domain";
-import { inboxServerRevision } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
+import {
+  inboxServerRevision,
+  invalidateInboxChatWaits,
+} from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -285,13 +288,10 @@ export function ThreadInboxReason({
     onSettled: () => {
       refresh();
 
-      return Promise.all(
-        [...new Set([threadId, primaryWaitThreadId])].map((sourceId) =>
-          queryClient.invalidateQueries({
-            queryKey: ["inbox", "chat-waits", sourceId],
-          }),
-        ),
-      );
+      return invalidateInboxChatWaits(queryClient, [
+        threadId,
+        primaryWaitThreadId,
+      ]);
     },
   });
 

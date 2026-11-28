@@ -41,6 +41,7 @@ const commandHandlers = vi.hoisted(() => new Map<string, () => boolean>());
 
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   hasOpenModal: () => false,
+  useAppCommandContext: () => {},
   useIndexedAppCommandHandlers: () => {},
   useAppCommandKeyDispatch: () => () => false,
   useAppCommandHandler: (command: string, handler: () => boolean) => {

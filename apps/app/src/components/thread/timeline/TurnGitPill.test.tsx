@@ -52,9 +52,7 @@ const mainPush: GitActivityPush = {
   commitCount: 2,
 };
 
-const remotes = [
-  { name: "origin", url: "git@github.com:example/omnyo.git" },
-];
+const remotes = [{ name: "origin", url: "git@github.com:example/omnyo.git" }];
 
 const pushedCommits = [
   commit({

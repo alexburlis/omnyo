@@ -12,6 +12,10 @@ const ReasoningExpansionContext = createContext<Map<string, boolean> | null>(
 
 const sessionOverridesByThread = new Map<string, Map<string, boolean>>();
 
+export function resetTimelineReasoningExpansionForTest(): void {
+  sessionOverridesByThread.clear();
+}
+
 function sessionOverridesForThread(
   threadId: string | undefined,
 ): Map<string, boolean> {

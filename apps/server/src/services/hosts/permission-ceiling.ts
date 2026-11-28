@@ -1,5 +1,8 @@
 import { getEnvironment, getHost } from "@omnyo/db";
-import { clampPermissionModeToCeiling, type PermissionMode } from "@omnyo/domain";
+import {
+  clampPermissionModeToCeiling,
+  type PermissionMode,
+} from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
 import type { AppDeps } from "../../types.js";
 

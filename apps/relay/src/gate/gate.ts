@@ -471,7 +471,9 @@ function hasEncodedReservedPrefix(path: CanonicalGatePath): boolean {
 
   if (isAnyHostsApiPath(path)) {
     return (
-      !(path.raw === "/api/v1/hosts" || path.raw.startsWith("/api/v1/hosts/")) ||
+      !(
+        path.raw === "/api/v1/hosts" || path.raw.startsWith("/api/v1/hosts/")
+      ) ||
       ENCODED_SLASH_OR_DOT.test(path.raw) ||
       path.raw !== path.hono
     );
@@ -514,9 +516,7 @@ function isAnyHostManagementMutation(
 async function readBoundedRequestBody(
   request: Request,
   maxBytes: number,
-): Promise<
-  { ok: true; bytes: Uint8Array } | { ok: false; bytesRead: number }
-> {
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; bytesRead: number }> {
   const declared = request.headers.get("content-length");
 
   if (declared !== null) {

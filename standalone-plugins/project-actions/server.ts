@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute, relative, resolve } from "node:path";
-import {
-  type ExperimentalPluginRpcHandlerContext,
-  type PluginApi,
-} from "@omnyo/plugin-sdk";
+import { type ExperimentalPluginRpcHandlerContext, type PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
   actionsSchema,
@@ -72,7 +69,10 @@ function sameArgv(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
-function assertAgentCheckPolicy(previousActions: readonly Action[], nextActions: readonly Action[]) {
+function assertAgentCheckPolicy(
+  previousActions: readonly Action[],
+  nextActions: readonly Action[],
+) {
   const previousById = new Map(previousActions.map((action) => [action.id, action]));
 
   for (const next of nextActions) {

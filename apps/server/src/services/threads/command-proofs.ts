@@ -1,4 +1,7 @@
-import { listRecentCompletedCommandHeaders, type DbConnection } from "@omnyo/db";
+import {
+  listRecentCompletedCommandHeaders,
+  type DbConnection,
+} from "@omnyo/db";
 import {
   COMMAND_PROOF_EVENT_WINDOW,
   type CommandExecutionProof,

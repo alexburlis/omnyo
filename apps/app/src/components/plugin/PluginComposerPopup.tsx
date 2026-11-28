@@ -29,7 +29,7 @@ export function PluginComposerPopup({
         }
       >
         {initialSkillQuery === undefined ? (
-          <Content />
+          <popup.component />
         ) : (
           <Content initialSkillQuery={initialSkillQuery} />
         )}

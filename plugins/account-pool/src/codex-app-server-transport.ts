@@ -87,9 +87,7 @@ export class CodexAppServerTransport {
         this.didExit = true;
 
         if (this.closing === null)
-          this.fail(
-            new Error("Native Codex exited before request completed"),
-          );
+          this.fail(new Error("Native Codex exited before request completed"));
         resolve();
       });
     });
@@ -112,7 +110,8 @@ export class CodexAppServerTransport {
   static async start(
     options: CodexAppServerStartOptions,
   ): Promise<CodexAppServerTransport> {
-    const cancelMessage = options.cancelMessage ?? "Native Codex request canceled";
+    const cancelMessage =
+      options.cancelMessage ?? "Native Codex request canceled";
 
     if (options.signal.aborted) throw new Error(cancelMessage);
 

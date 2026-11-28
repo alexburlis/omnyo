@@ -1024,9 +1024,13 @@ describe("workflow QuickJS runtime", () => {
             if (prompt === "a") return Promise.resolve("ok");
 
             return new Promise((_resolve, reject) => {
-              signal.addEventListener("abort", () => reject(new Error("aborted")), {
-                once: true,
-              });
+              signal.addEventListener(
+                "abort",
+                () => reject(new Error("aborted")),
+                {
+                  once: true,
+                },
+              );
             });
           },
           log: vi.fn(),

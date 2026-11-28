@@ -1046,10 +1046,7 @@
     },
     // ---- BEGIN GENERATED PLUGIN TASKS ----
     "omnyo-plugin-account-pool#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1065,15 +1062,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-agent-annotations#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1089,15 +1081,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-ask-user-question#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1113,15 +1100,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-automations#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1137,15 +1119,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-browser-automation#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1161,21 +1138,13 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-composer-customization#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-concurrency-limit#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1191,15 +1160,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-connect#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-connect#test": {
       "dependsOn": [
@@ -1207,15 +1171,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-custom-instructions#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-custom-instructions#test": {
       "dependsOn": [
@@ -1223,15 +1182,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-drafts#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-drafts#test": {
       "dependsOn": [
@@ -1239,15 +1193,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-echo-provider#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-echo-provider#test": {
       "dependsOn": [
@@ -1255,15 +1204,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-environment-git-worktree#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-environment-git-worktree#test": {
       "dependsOn": [
@@ -1271,15 +1215,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-environment-modal-sandbox#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1295,15 +1234,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-environment-personal-workspace#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-environment-personal-workspace#test": {
       "dependsOn": [
@@ -1311,15 +1245,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-environment-project-checkout#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-environment-project-checkout#test": {
       "dependsOn": [
@@ -1327,15 +1256,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-environment-temporary-copy#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-environment-temporary-copy#test": {
       "dependsOn": [
@@ -1343,15 +1267,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-inline-vis#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1367,15 +1286,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-keep-awake#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1391,15 +1305,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-memory#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1415,15 +1324,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-monaco-editor#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1439,15 +1343,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--account-usage#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-omnyo--account-usage#test": {
       "dependsOn": [
@@ -1455,15 +1354,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--chat-importer#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1479,15 +1373,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--composer-predictions#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-omnyo--composer-predictions#test": {
       "dependsOn": [
@@ -1495,15 +1384,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--git#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1519,15 +1403,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--prompt-library#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-omnyo--prompt-library#test": {
       "dependsOn": [
@@ -1535,15 +1414,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--provider-acp-next#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1559,15 +1433,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--provider-usage#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1583,15 +1452,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--storage-retention#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1607,15 +1471,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo--wait-sources#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-omnyo--wait-sources#test": {
       "dependsOn": [
@@ -1623,15 +1482,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo-account#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-omnyo-account#test": {
       "dependsOn": [
@@ -1639,15 +1493,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-omnyo-guide#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-omnyo-guide#test": {
       "dependsOn": [
@@ -1655,15 +1504,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-pdf-preview#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-pdf-preview#test": {
       "dependsOn": [
@@ -1671,15 +1515,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-plugin-api-docs#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1695,15 +1534,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-plugin-api-tester#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-plugin-api-tester#test": {
       "dependsOn": [
@@ -1711,15 +1545,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-provider-claude-code#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-provider-claude-code#test": {
       "dependsOn": [
@@ -1727,15 +1556,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-provider-codex#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1751,15 +1575,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-provider-pi#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1775,15 +1594,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-provider-retry#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-provider-retry#test": {
       "dependsOn": [
@@ -1791,15 +1605,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-push-notifications#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1815,27 +1624,16 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-replacement-lab-alpha#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-replacement-lab-beta#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-scheduled-send#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1851,15 +1649,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-scripted-echo-provider#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-scripted-echo-provider#test": {
       "dependsOn": [
@@ -1867,15 +1660,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-secrets#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1891,15 +1679,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-side-chat#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1915,15 +1698,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-simple-notes#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1939,9 +1717,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-slack-bot#test": {
       "dependsOn": [
@@ -1949,15 +1725,10 @@
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-tasks#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1973,15 +1744,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-theme-preview#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -1997,21 +1763,13 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-thread-chat-demo#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-thread-list#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -2027,15 +1785,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     "omnyo-plugin-workflows#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
@@ -2051,9 +1804,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
+      "outputs": [".vitest-report/**"]
     },
     // ---- END GENERATED PLUGIN TASKS ----
     "@omnyo/plugin-registry#typecheck": {

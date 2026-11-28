@@ -337,7 +337,11 @@ export function useThreadCreationOptions(
   const usesStoredCreateSelections = scope === "new-thread";
 
   const [newThreadPermissionSelection, setNewThreadPermissionSelection] =
-    useState<{ key: string; value: PermissionMode } | null>(null);
+    useState<{
+      providerId: string;
+      model: string;
+      value: PermissionMode;
+    } | null>(null);
 
   const nextThreadSelections = useMemo(
     () =>
@@ -969,10 +973,12 @@ export function useThreadCreationOptions(
     serviceTierOptions,
   ]);
 
-  const permissionSelectionKey = `${effectiveProviderId}\0${selectedModel}`;
-
   const usesExplicitNewPermission =
-    newThreadPermissionSelection?.key === permissionSelectionKey;
+    newThreadPermissionSelection !== null &&
+    (newThreadPermissionSelection.providerId === "" ||
+      newThreadPermissionSelection.providerId === effectiveProviderId) &&
+    (newThreadPermissionSelection.model === "" ||
+      newThreadPermissionSelection.model === selectedModel);
 
   const newPermissionDefault =
     !usesStoredCreateSelections ||
@@ -988,17 +994,19 @@ export function useThreadCreationOptions(
             selectedModel,
           );
 
-  const permissionMode = usesStoredCreateSelections
+  const candidatePermissionMode = usesStoredCreateSelections
     ? usesExplicitNewPermission
       ? newThreadPermissionSelection.value
       : newPermissionDefault
-    : resolvePermissionModeSelection({
-        rawPermissionMode,
-        permissionModes:
-          allowedPermissionModes.length > 0
-            ? allowedPermissionModes
-            : permissionModes,
-      });
+    : rawPermissionMode;
+
+  const permissionMode = resolvePermissionModeSelection({
+    rawPermissionMode: candidatePermissionMode,
+    permissionModes:
+      allowedPermissionModes.length > 0
+        ? allowedPermissionModes
+        : permissionModes,
+  });
 
   const environmentSelectionValue = rawEnvironmentSelectionValue;
 
@@ -1088,6 +1096,10 @@ export function useThreadCreationOptions(
       touchedThreadFieldsRef.current.add("selectedProviderId");
 
       if (usesStoredCreateSelections) {
+        if (effectiveProviderId !== value) {
+          setNewThreadPermissionSelection(null);
+        }
+
         if (effectiveProviderId.length > 0) {
           setStoredSelectedModel(selectedModel);
           setStoredReasoningLevel(reasoningLevel);
@@ -1160,6 +1172,10 @@ export function useThreadCreationOptions(
       }
 
       if (usesStoredCreateSelections) {
+        if (effectiveProviderId !== providerId || selectedModel !== model) {
+          setNewThreadPermissionSelection(null);
+        }
+
         if (
           effectiveProviderId.length > 0 &&
           effectiveProviderId !== providerId
@@ -1241,6 +1257,10 @@ export function useThreadCreationOptions(
       );
 
       if (usesStoredCreateSelections) {
+        if (selectedModel !== value) {
+          setNewThreadPermissionSelection(null);
+        }
+
         setStoredProviderModelReasoning({
           providerId: effectiveProviderId,
           model: value,
@@ -1272,6 +1292,7 @@ export function useThreadCreationOptions(
       executionOptionsQuery.data?.models,
       executionOptionsQuery.data?.selectedOnlyModels,
       reasoningLevel,
+      selectedModel,
       setStoredProviderModelReasoning,
       usesStoredCreateSelections,
     ],
@@ -1340,7 +1361,11 @@ export function useThreadCreationOptions(
       touchedThreadFieldsRef.current.add("permissionMode");
 
       if (usesStoredCreateSelections) {
-        setNewThreadPermissionSelection({ key: permissionSelectionKey, value });
+        setNewThreadPermissionSelection({
+          providerId: effectiveProviderId,
+          model: selectedModel,
+          value,
+        });
         setStoredPermissionMode(value);
 
         return;
@@ -1355,7 +1380,8 @@ export function useThreadCreationOptions(
       );
     },
     [
-      permissionSelectionKey,
+      effectiveProviderId,
+      selectedModel,
       setStoredPermissionMode,
       usesStoredCreateSelections,
     ],

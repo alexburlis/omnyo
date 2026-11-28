@@ -218,12 +218,7 @@ it("pages mobile panes without using annotation selection as navigation", () => 
 
     expect(previousExample().disabled).toBe(true);
 
-    for (const name of [
-      "Automations",
-      "Docs",
-      "Tasks",
-      "Theme Preview",
-    ]) {
+    for (const name of ["Automations", "Docs", "Tasks", "Theme Preview"]) {
       expect(examples().textContent).toContain(name);
       expect(
         examples().querySelectorAll(

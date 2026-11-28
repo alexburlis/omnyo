@@ -4,8 +4,24 @@ import {
   type AppKeybindingOverrides,
   type AppSettings,
 } from "@omnyo/domain";
+import type { UsageStatus } from "@omnyo/domain/usage-telemetry";
 import type { SystemConfigResponse } from "@omnyo/server-contract";
 import { systemConfigQueryKey } from "../queries/query-keys";
+
+export const USAGE_PRIVACY_QUERY_KEY = ["system", "usage"] as const;
+
+export function applyUsagePrivacyStatus(
+  queryClient: QueryClient,
+  status: UsageStatus,
+): void {
+  queryClient.setQueryData(USAGE_PRIVACY_QUERY_KEY, status);
+}
+
+export function invalidateUsagePrivacyStatus(
+  queryClient: QueryClient,
+): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: USAGE_PRIVACY_QUERY_KEY });
+}
 
 interface KeyboardSettingsCacheTransaction {
   previous: SystemConfigResponse | undefined;

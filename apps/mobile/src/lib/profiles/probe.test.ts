@@ -55,7 +55,10 @@ describe("probeServer", () => {
     const fetchImpl = fakeFetch({
       "/health": { body: { ok: true } },
       "/api/v1/system/config": {
-        body: { serverUrl: "https://device-348a629f.example-tailnet.ts.net/", primaryHostId: null },
+        body: {
+          serverUrl: "https://device-348a629f.example-tailnet.ts.net/",
+          primaryHostId: null,
+        },
       },
     });
 

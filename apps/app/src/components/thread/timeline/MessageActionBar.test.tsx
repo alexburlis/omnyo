@@ -461,9 +461,7 @@ describe("MessageActionBar", () => {
 
     expect(className).toContain("opacity-0");
     expect(className).toContain("group-hover/message:opacity-100");
-    expect(className).toContain(
-      "group-has-[:focus-visible]/message:opacity-100",
-    );
+    expect(className).toContain("message-focus-visible:opacity-100");
     expect(className).not.toContain("group-focus-within/message");
     expect(className).not.toContain("hover:none");
   });

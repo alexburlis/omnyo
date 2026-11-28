@@ -87,7 +87,9 @@ describe("index.html pre-paint script", async () => {
 
     await runInlineScripts();
 
-    expect(document.documentElement.dataset.omnyoStorageMigrationError).toBeUndefined();
+    expect(
+      document.documentElement.dataset.omnyoStorageMigrationError,
+    ).toBeUndefined();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 

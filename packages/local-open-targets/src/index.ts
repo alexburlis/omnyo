@@ -1172,32 +1172,34 @@ async function scanKnownMacWorkspaceOpenTargets(
   );
 
   const resolved = await Promise.all(
-    LAUNCH_ADAPTERS.map(async (adapter): Promise<WorkspaceOpenTarget | null> => {
-      if (adapter.macos.openMode === "default-app" || adapter.macos.builtIn) {
-        return toWorkspaceOpenTarget(adapter, runtime, null);
-      }
-
-      let appPath: string | null = null;
-
-      for (const bundleId of adapter.macos.bundleIds) {
-        const candidate = mdfindPathsByBundleId.get(bundleId)?.[0];
-
-        if (candidate !== undefined) {
-          appPath = candidate;
-          break;
+    LAUNCH_ADAPTERS.map(
+      async (adapter): Promise<WorkspaceOpenTarget | null> => {
+        if (adapter.macos.openMode === "default-app" || adapter.macos.builtIn) {
+          return toWorkspaceOpenTarget(adapter, runtime, null);
         }
-      }
 
-      if (appPath === null) {
-        appPath = await findMacApplicationPathWithoutMdfind(adapter, runtime);
-      }
+        let appPath: string | null = null;
 
-      if (appPath === null) {
-        return null;
-      }
+        for (const bundleId of adapter.macos.bundleIds) {
+          const candidate = mdfindPathsByBundleId.get(bundleId)?.[0];
 
-      return toWorkspaceOpenTarget(adapter, runtime, appPath);
-    }),
+          if (candidate !== undefined) {
+            appPath = candidate;
+            break;
+          }
+        }
+
+        if (appPath === null) {
+          appPath = await findMacApplicationPathWithoutMdfind(adapter, runtime);
+        }
+
+        if (appPath === null) {
+          return null;
+        }
+
+        return toWorkspaceOpenTarget(adapter, runtime, appPath);
+      },
+    ),
   );
 
   return resolved.filter(isWorkspaceOpenTarget);

@@ -32,7 +32,7 @@ Keep that directory stable across retries so recovery can run first.
 Standard output contains one aggregate after an admitted operation:
 
 ```json
-{"sharedFiles":1,"privateBytesReleased":1048576,"skippedFiles":0}
+{ "sharedFiles": 1, "privateBytesReleased": 1048576, "skippedFiles": 0 }
 ```
 
 Exit 0 means the operation settled. Exit 2 means APFS, macOS, or the kernel

@@ -1,6 +1,9 @@
 import { getThread, markThreadDeleted, pinThread } from "@omnyo/db";
 import { threadSchema } from "@omnyo/domain";
-import { apiErrorSchema, threadListResponseSchema } from "@omnyo/server-contract";
+import {
+  apiErrorSchema,
+  threadListResponseSchema,
+} from "@omnyo/server-contract";
 import { describe, expect, it } from "vitest";
 import { readJson } from "../helpers/json.js";
 import {

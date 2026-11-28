@@ -127,7 +127,8 @@ export function redactThreadHistory<T extends object>(
       options,
     );
   } catch (error) {
-    if (error instanceof CredentialRedactionError) throw historyRedactionLimitError();
+    if (error instanceof CredentialRedactionError)
+      throw historyRedactionLimitError();
     throw error;
   }
 }
@@ -176,7 +177,8 @@ export function redactThreadHistoryTimelineRows(
   try {
     return rows.map((row) => visit(row, 0));
   } catch (error) {
-    if (error instanceof CredentialRedactionError) throw historyRedactionLimitError();
+    if (error instanceof CredentialRedactionError)
+      throw historyRedactionLimitError();
     throw error;
   }
 }

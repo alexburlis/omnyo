@@ -54,10 +54,7 @@ import {
 } from "@/components/commands/AppCommandProvider";
 import { useRouteState } from "@/hooks/useRouteState";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
-import {
-  useSidebarScope,
-  useSidebarScopeFollowsLocation,
-} from "./sidebarScope";
+import { useSidebarScopeFollowsLocation } from "./sidebarScope";
 import {
   useSidebarFooterBuiltInActions,
   useSidebarFooterState,
@@ -101,7 +98,6 @@ export function AppSidebar({
   railFooter,
 }: AppSidebarProps) {
   const threadListReplacement = useThreadListReplacement();
-  const scope = useSidebarScope();
   const { threadId: activeThreadId } = useRouteState();
   const navigate = useNavigate();
   const closeOnMobile = useCloseMobileSidebar();
@@ -281,7 +277,7 @@ export function AppSidebar({
           </div>
         }
       />
-      <PluginSidebarEntry scope={scope.kind} />
+      <PluginSidebarEntry />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <SidebarContent ref={scrollRef}>
           <ThreadActionSurfaceVisibility visible={isThreadListVisible}>

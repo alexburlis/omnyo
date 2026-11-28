@@ -6,27 +6,14 @@
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
-    "lib": [
-      "ES2022",
-      "DOM"
-    ],
-    "types": [
-      "node"
-    ],
+    "lib": ["ES2022", "DOM"],
+    "types": ["node"],
     "paths": {
-      "@/*": [
-        "./*"
-      ]
+      "@/*": ["./*"]
     },
     "noEmit": true,
     "skipLibCheck": true,
     "noUncheckedSideEffectImports": false
   },
-  "include": [
-    "*.ts",
-    "*.tsx",
-    "components",
-    "lib",
-    "hooks"
-  ]
+  "include": ["*.ts", "*.tsx", "components", "lib", "hooks"]
 }

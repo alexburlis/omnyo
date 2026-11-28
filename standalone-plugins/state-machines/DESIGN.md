@@ -336,7 +336,7 @@ Lower cards (two columns ≥ 1024px, stacked otherwise), mirroring the
 reference's "Active work" and "Release state":
 
 - **Active work** — one row per owned invocation in `queued | executing |
-  retry-wait | uncertain | cancelling`: kind glyph, step title, attempt `1/3`,
+retry-wait | uncertain | cancelling`: kind glyph, step title, attempt `1/3`,
   elapsed, deadline countdown ("deadline in 14m", absolute on hover), target
   (environment name), and links: **Open thread** (agent steps → `toThread(…, {split:true})`), **Output** (command steps → log entry). Per-row ⋯: **Cancel step** (§8.4). Empty: "No work running." (text-sm muted).
 - **Context** — key/value list of the instance's declared context variables
@@ -1247,8 +1247,7 @@ type GuardExpression =
   | { in: [Path, Literal[]] };
 type Path = { root: "context" | "event" | "result"; segments: string[] };
 type PatchOperation =
-  | { op: "set"; path: string[]; value: Literal | Path }
-  | { op: "remove"; path: string[] };
+  { op: "set"; path: string[]; value: Literal | Path } | { op: "remove"; path: string[] };
 interface GraphLayout {
   initial: Point;
   nodes: Record<string, Point>;

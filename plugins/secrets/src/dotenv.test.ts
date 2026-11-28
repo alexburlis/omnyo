@@ -56,9 +56,9 @@ describe("dotenv reconciliation", () => {
     expect(() =>
       reconcileDotenv("", { ALL: `has ' and " and \` quotes` }),
     ).toThrow("cannot be represented safely");
-    expect(() =>
-      reconcileDotenv("", { MULTILINE: "line1\nline2" }),
-    ).toThrow("cannot be represented safely");
+    expect(() => reconcileDotenv("", { MULTILINE: "line1\nline2" })).toThrow(
+      "cannot be represented safely",
+    );
   });
 
   it("rejects duplicate active assignments before collecting secrets", () => {

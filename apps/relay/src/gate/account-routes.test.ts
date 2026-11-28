@@ -148,12 +148,7 @@ describe("/api/connect/machine-label", () => {
         strangerDevice.credential,
         JSON.stringify({ desiredName: "hijack" }),
       ],
-      [
-        "POST",
-        "/api/connect/disconnect",
-        strangerServer.credential,
-        undefined,
-      ],
+      ["POST", "/api/connect/disconnect", strangerServer.credential, undefined],
     ] as const) {
       const response = await send(h.port, {
         host: HOST,
@@ -161,9 +156,7 @@ describe("/api/connect/machine-label", () => {
         method,
         headers: {
           [MACHINE_CREDENTIAL_HEADER]: credential,
-          ...(body === undefined
-            ? {}
-            : { "content-type": "application/json" }),
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         body,
       });

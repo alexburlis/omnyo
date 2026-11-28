@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  useRealtime,
-  useRealtimeConnectionState,
-} from "@omnyo/plugin-sdk/app";
+import { useRealtime, useRealtimeConnectionState } from "@omnyo/plugin-sdk/app";
 import { useTasksRpc } from "./data.js";
 
 export function TasksSidebarAccessory() {

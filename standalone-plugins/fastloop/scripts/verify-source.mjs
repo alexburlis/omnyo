@@ -7,9 +7,7 @@ import { resolve } from "node:path";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-const sourceRoot = resolve(
-  process.argv[2] ?? fileURLToPath(new URL("../../../", import.meta.url)),
-);
+const sourceRoot = resolve(process.argv[2] ?? fileURLToPath(new URL("../../../", import.meta.url)));
 
 const manifest = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
 

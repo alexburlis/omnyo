@@ -12,7 +12,9 @@ type OpenPanelOptions = NonNullable<
   Parameters<PluginThreadPanelActionContext["openPanel"]>[0]
 >;
 
-type NavigatePanelOptions = Parameters<experimental_AppNavigate["openThreadPanel"]>[0];
+type NavigatePanelOptions = Parameters<
+  experimental_AppNavigate["openThreadPanel"]
+>[0];
 
 describe("plugin SDK JsonValue contract", () => {
   it("types parameter writes as JsonValue and persisted reads as JsonValue or null", () => {
@@ -43,7 +45,10 @@ describe("plugin SDK JsonValue contract", () => {
         "utf8",
       ),
       readFile(
-        new URL("../../bundled-types/omnyo-plugin-sdk-app.d.ts", import.meta.url),
+        new URL(
+          "../../bundled-types/omnyo-plugin-sdk-app.d.ts",
+          import.meta.url,
+        ),
         "utf8",
       ),
     ]);

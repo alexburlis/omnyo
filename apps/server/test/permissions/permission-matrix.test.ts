@@ -5,7 +5,10 @@ import {
   runtimePermissionScopeValues,
   threadTurnInitiatorSchema,
 } from "@omnyo/domain";
-import type { RuntimePermissionPolicy, ThreadTurnInitiator } from "@omnyo/domain";
+import type {
+  RuntimePermissionPolicy,
+  ThreadTurnInitiator,
+} from "@omnyo/domain";
 import { describe, expect, it } from "vitest";
 import { resolvePermissionEscalation } from "../../src/services/threads/thread-runtime-config.js";
 

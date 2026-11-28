@@ -105,9 +105,9 @@ it("does not recreate a card deleted while proof lookup is pending", async () =>
     service.remove("thread-1");
     release({ threadId: "thread-1", proofs: [] });
     await rejected;
-    expect(host.api.storage.database().prepare("SELECT COUNT(*) AS count FROM cards").get()).toEqual(
-      { count: 0 },
-    );
+    expect(
+      host.api.storage.database().prepare("SELECT COUNT(*) AS count FROM cards").get(),
+    ).toEqual({ count: 0 });
   } finally {
     await host.harness.dispose();
   }
@@ -168,9 +168,9 @@ it("does not commit a cancelled card after preview retention finishes", async ()
     controller.abort(new Error("Save cancelled"));
     release();
     await rejected;
-    expect(host.api.storage.database().prepare("SELECT COUNT(*) AS count FROM cards").get()).toEqual(
-      { count: 0 },
-    );
+    expect(
+      host.api.storage.database().prepare("SELECT COUNT(*) AS count FROM cards").get(),
+    ).toEqual({ count: 0 });
   } finally {
     await host.harness.dispose();
   }

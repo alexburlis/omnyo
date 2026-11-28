@@ -24,6 +24,7 @@ import {
   resetAllCrashedPluginSlotsForTest,
 } from "@/components/plugin/PluginSlotMount";
 import { ThreadProviderContext } from "@/components/thread/thread-provider-context";
+import { resetTimelineReasoningExpansionForTest } from "@/components/thread/timeline/TimelineReasoningExpansion";
 import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/plugins";
 import {
   makeThreadResponse,
@@ -146,6 +147,7 @@ afterEach(() => {
   vi.clearAllMocks();
   resetPluginSlotStoreForTest();
   resetAllCrashedPluginSlotsForTest();
+  resetTimelineReasoningExpansionForTest();
 });
 
 beforeEach(() => {

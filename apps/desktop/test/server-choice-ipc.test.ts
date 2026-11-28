@@ -111,9 +111,9 @@ describe("server choice IPC", () => {
     list(event);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     await sync.syncNow();
-    expect(() =>
-      list({ ...event, senderFrame: { url: frame.url } }),
-    ).toThrow("limited to Omnyo windows");
+    expect(() => list({ ...event, senderFrame: { url: frame.url } })).toThrow(
+      "limited to Omnyo windows",
+    );
     expect(() =>
       list({
         ...event,

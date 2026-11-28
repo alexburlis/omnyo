@@ -1,4 +1,7 @@
-import type { WorkspaceCommitSummary, WorkspaceDiffTarget } from "@omnyo/domain";
+import type {
+  WorkspaceCommitSummary,
+  WorkspaceDiffTarget,
+} from "@omnyo/domain";
 import type { DiffFileEntry } from "@omnyo/server-contract";
 import picomatch from "picomatch/posix";
 import type { GitDiffSelectionOption } from "../GitDiffToolbar";

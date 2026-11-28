@@ -154,9 +154,9 @@ describe("credential text redaction", () => {
         "KNOWN_ALPHA_MARKER",
       ]),
     ).toBe('{"[REDACTED]":true}');
-    expect(
-      redactCredentialText('{"password":123456,"token":999888777}'),
-    ).toBe('{"password":"[REDACTED]","token":"[REDACTED]"}');
+    expect(redactCredentialText('{"password":123456,"token":999888777}')).toBe(
+      '{"password":"[REDACTED]","token":"[REDACTED]"}',
+    );
 
     const payload = redactCredentialPayload({
       [providerKey]: 1,
@@ -193,11 +193,7 @@ describe("credential text redaction", () => {
   });
 
   it.each([
-    [
-      "Basic",
-      "Authorization: Basic dXNlcjpwYXNz",
-      "dXNlcjpwYXNz",
-    ],
+    ["Basic", "Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"],
     [
       "Token",
       "Authorization: Token ghp_fixture_secret_value",
@@ -218,14 +214,17 @@ describe("credential text redaction", () => {
       "Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261128/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=fe5f80f77d5fa3beca038a248ff027d0",
       "fe5f80f77d5fa3beca038a248ff027d0",
     ],
-  ])("redacts full %s Authorization header credentials", (_scheme, header, leaked) => {
-    const text = `${header}\nHost: example.com`;
-    const redacted = redactCredentialText(text);
+  ])(
+    "redacts full %s Authorization header credentials",
+    (_scheme, header, leaked) => {
+      const text = `${header}\nHost: example.com`;
+      const redacted = redactCredentialText(text);
 
-    expect(redacted).not.toContain(leaked);
-    expect(redacted).toContain("Host: example.com");
-    expect(redacted).toBe("Authorization: [REDACTED]\nHost: example.com");
-  });
+      expect(redacted).not.toContain(leaked);
+      expect(redacted).toContain("Host: example.com");
+      expect(redacted).toBe("Authorization: [REDACTED]\nHost: example.com");
+    },
+  );
 
   it("redacts every key-value pair in Cookie and Set-Cookie headers", () => {
     const cookieHeader =
@@ -253,6 +252,8 @@ describe("credential text redaction", () => {
     const redactedCurl = redactCredentialText(curlCookie);
 
     expect(redactedCurl).not.toContain("supersecret");
-    expect(redactedCurl).toBe("curl -H 'Cookie: [REDACTED]' https://example.com");
+    expect(redactedCurl).toBe(
+      "curl -H 'Cookie: [REDACTED]' https://example.com",
+    );
   });
 });

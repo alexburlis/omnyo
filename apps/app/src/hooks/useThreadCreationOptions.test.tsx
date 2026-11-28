@@ -1525,7 +1525,7 @@ describe("useThreadCreationOptions", () => {
         ["auto", false],
         ["full", true],
       ]);
-      expect(result.current.permissionMode).toBe("full");
+      expect(result.current.permissionMode).toBe("auto");
     });
     expect(
       result.current.permissionModeOptions.find(

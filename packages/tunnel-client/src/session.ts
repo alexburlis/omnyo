@@ -84,7 +84,11 @@ export function truncateWsCloseReason(reason: string): string {
   return out;
 }
 
-function safeCloseWs(socket: NodeWebSocket, code: number, reason: string): void {
+function safeCloseWs(
+  socket: NodeWebSocket,
+  code: number,
+  reason: string,
+): void {
   if (
     socket.readyState === NodeWebSocket.CLOSED ||
     socket.readyState === NodeWebSocket.CLOSING

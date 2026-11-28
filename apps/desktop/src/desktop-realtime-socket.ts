@@ -94,7 +94,11 @@ export function createDesktopRealtimeSocketFactory(
         return rawSocket.readyState;
       },
       send(data: string) {
-        if (closed || rawSocket === null || rawSocket.readyState !== SOCKET_OPEN) {
+        if (
+          closed ||
+          rawSocket === null ||
+          rawSocket.readyState !== SOCKET_OPEN
+        ) {
           return;
         }
 

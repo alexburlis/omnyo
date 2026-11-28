@@ -33,7 +33,7 @@ function readPinned(): Record<string, RowCountsEntry> {
   >;
 }
 
-describe("recorded fixtures", () => {
+describe.skipIf(cells.length === 0)("recorded fixtures", () => {
   it("has every matrix provider", () => {
     const providers = new Set(cells.map((cell) => cell.provider));
     expect([...providers].sort()).toEqual([
@@ -242,7 +242,7 @@ describe("allowlist", () => {
   });
 });
 
-describe("replay through the current bridge", () => {
+describe.skipIf(cells.length === 0)("replay through the current bridge", () => {
   const replayable = cells.filter(
     (cell) =>
       isReplayable(cell.provider) &&

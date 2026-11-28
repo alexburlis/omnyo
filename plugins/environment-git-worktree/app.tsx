@@ -28,7 +28,11 @@ import {
   OPTION_TRIGGER_CONTENT_CLASS_NAME,
 } from "@omnyo/shared-ui/option-display";
 import { blurActiveKeyboardInputWithin } from "@omnyo/shared-ui/overlay-trigger";
-import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@omnyo/shared-ui/popover";
 import {
   definePluginApp,
   experimental_useBranches,

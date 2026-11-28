@@ -102,7 +102,9 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-function disposeIfAlive(handle: { alive: boolean; dispose(): void } | null | undefined): void {
+function disposeIfAlive(
+  handle: { alive: boolean; dispose(): void } | null | undefined,
+): void {
   if (handle?.alive) {
     handle.dispose();
   }
@@ -431,9 +433,7 @@ function dumpBoundedJson(
     bytes += added;
 
     if (bytes > jsonLimits.bytes) {
-      throw new Error(
-        `${rootPath} exceeds the ${jsonLimits.bytes} byte limit`,
-      );
+      throw new Error(`${rootPath} exceeds the ${jsonLimits.bytes} byte limit`);
     }
   };
 
@@ -449,9 +449,7 @@ function dumpBoundedJson(
     nodes += 1;
 
     if (nodes > jsonLimits.nodes) {
-      throw new Error(
-        `${rootPath} exceeds the ${jsonLimits.nodes} node limit`,
-      );
+      throw new Error(`${rootPath} exceeds the ${jsonLimits.nodes} node limit`);
     }
 
     if (depth > jsonLimits.depth) {
@@ -993,7 +991,9 @@ function createHostCallBridge(
     if (!isHalted() && isTimedOut()) {
       onFatalError(
         new Error(
-          isAborted(signal) ? "Workflow cancelled" : "Workflow script interrupted",
+          isAborted(signal)
+            ? "Workflow cancelled"
+            : "Workflow script interrupted",
         ),
       );
     }
@@ -1658,7 +1658,13 @@ export async function executeWorkflowScript({
     );
     installHostVoidFunction(vm, "log", (handles) => {
       capabilities.log(
-        dumpBoundedString(vm, handles[0], "log message", VALUE_LIMITS.bytes, false),
+        dumpBoundedString(
+          vm,
+          handles[0],
+          "log message",
+          VALUE_LIMITS.bytes,
+          false,
+        ),
       );
     });
     installHostVoidFunction(vm, "phase", (handles) => {
@@ -1768,7 +1774,9 @@ export async function executeWorkflowScript({
       if (!halted && isTimedOut()) {
         runtimeUnsafeToFree = true;
         throw new Error(
-          isAborted(signal) ? "Workflow cancelled" : "Workflow script interrupted",
+          isAborted(signal)
+            ? "Workflow cancelled"
+            : "Workflow script interrupted",
         );
       }
 

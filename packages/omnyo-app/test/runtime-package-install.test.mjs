@@ -19,7 +19,11 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packScript = join(packageRoot, "scripts", "pack-runtime.mjs");
 
 it("installs an extracted runtime root with production dependencies and bound published bytes", async () => {
-  const scratch = join(tmpdir(), `omnyo-runtime-package-install-${randomUUID()}`);
+  const scratch = join(
+    tmpdir(),
+    `omnyo-runtime-package-install-${randomUUID()}`,
+  );
+
   const source = join(scratch, "source");
   const destination = join(scratch, "packed");
   const extracted = join(scratch, "extracted");
@@ -154,7 +158,10 @@ it("installs an extracted runtime root with production dependencies and bound pu
         resolve(packageRoot, "../server-archive/src/runtime-identity.ts"),
         "runtime-identity-verifier.js",
       ],
-      [join(packageRoot, "scripts/prune-omnyo-chunks.mjs"), "prune-omnyo-chunks.mjs"],
+      [
+        join(packageRoot, "scripts/prune-omnyo-chunks.mjs"),
+        "prune-omnyo-chunks.mjs",
+      ],
     ]) {
       await buildNodeEsmEntry({
         entryPoint,

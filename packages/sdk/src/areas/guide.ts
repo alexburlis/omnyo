@@ -1,4 +1,7 @@
-import { templateDefinitions, type TemplateId } from "@omnyo/templates/generated";
+import {
+  templateDefinitions,
+  type TemplateId,
+} from "@omnyo/templates/generated";
 
 export interface GuideRenderArgs {
   chapter?: string;

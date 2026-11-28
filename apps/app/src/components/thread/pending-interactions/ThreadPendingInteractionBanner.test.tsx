@@ -765,25 +765,19 @@ describe("ThreadPendingInteractionBanner collapsed strip", () => {
       renderBanner(question);
       const banner = screen.getByTestId("user-question-banner");
       expect(banner.hasAttribute("data-expanded")).toBe(true);
-      fireEvent.click(screen.getByRole("button", { name: "AOption A" }));
+      fireEvent.click(screen.getByRole("radio", { name: "A" }));
       expect(
-        screen
-          .getByRole("button", { name: "AOption A" })
-          .getAttribute("aria-pressed"),
+        screen.getByRole("radio", { name: "A" }).getAttribute("aria-checked"),
       ).toBe("true");
       fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
       expect(banner.hasAttribute("data-expanded")).toBe(false);
       expect(
-        isHidden(
-          screen.getByRole("button", { name: "AOption A", hidden: true }),
-        ),
+        isHidden(screen.getByRole("radio", { name: "A", hidden: true })),
       ).toBe(true);
       expect(banner.textContent).toContain("Which path should I take?");
       fireEvent.click(screen.getByRole("button", { name: "Show details" }));
       expect(
-        screen
-          .getByRole("button", { name: "AOption A" })
-          .getAttribute("aria-pressed"),
+        screen.getByRole("radio", { name: "A" }).getAttribute("aria-checked"),
       ).toBe("true");
 
       if (action === "submit") {
