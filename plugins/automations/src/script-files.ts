@@ -8,7 +8,15 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { basename, extname, join, resolve, relative } from "node:path";
+import {
+  basename,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import type { AutomationScriptInterpreter } from "./rpc-types.js";
 
 const SCRIPT_DIR_NAME = "scripts";
@@ -110,19 +118,19 @@ export async function writeInlineAutomationScript(args: {
   return storedName;
 }
 
-function ensureContained(
+export function ensureContained(
   rootPath: string,
   candidatePath: string,
 ): string | null {
-  const rel = relative(rootPath, candidatePath);
+  const resolvedRoot = resolve(rootPath);
+  const resolvedCandidate = resolve(candidatePath);
+  const rel = relative(resolvedRoot, resolvedCandidate);
 
   if (
     rel === "" ||
-    (!rel.startsWith("..") &&
-      !rel.startsWith("/") &&
-      !resolve(rel).startsWith(".."))
+    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
   ) {
-    return candidatePath;
+    return resolvedCandidate;
   }
 
   return null;

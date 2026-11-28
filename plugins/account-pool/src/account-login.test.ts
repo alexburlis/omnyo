@@ -257,13 +257,13 @@ describe("Account Pooler logins", () => {
         priority: 100,
         label: null,
       }),
-    ).rejects.toThrow(CLAUDE_POOL_LOGIN_RETIRED);
+    ).rejects.toThrow();
     await expect(
       behavior.callRpc("login.complete", {
         sessionId: RETIRED.id,
         pasted: "obsolete-code",
       }),
-    ).rejects.toThrow(CLAUDE_POOL_LOGIN_RETIRED);
+    ).rejects.toThrow();
     await expect(
       behavior.callRpc("account.enable", { id: RETIRED.id }),
     ).rejects.toThrow(CLAUDE_POOL_LOGIN_RETIRED);
@@ -548,5 +548,97 @@ describe("Account Pooler logins", () => {
     const secret = await pool.store.readSecret(account);
     expect(secret).toMatchObject({ kind: "oauth" });
     expect(secret).not.toMatchObject({ refreshToken: "stale-refresh" });
+  });
+
+  it("enforces experimental_caller authorization on admin RPCs and passes redirect error on Claude API-key upstream fetch", async () => {
+    const seenRedirects: Array<RequestRedirect | undefined> = [];
+
+    const providers = new FakeProviders();
+    const originalFetch = providers.fetch;
+
+    const trackedFetch: typeof fetch = async (input, init) => {
+      seenRedirects.push(init?.redirect);
+
+      return originalFetch(input, init);
+    };
+
+    const { host } = await startPool(
+      Object.assign(providers, { fetch: trackedFetch }),
+    );
+
+    const behavior = host.harness.behavior;
+
+    const rogue = {
+      experimental_caller: { kind: "plugin", pluginId: "rogue-plugin" } as const,
+    };
+
+    const usageCaller = {
+      experimental_caller: {
+        kind: "plugin",
+        pluginId: "omnyo--account-usage",
+      } as const,
+    };
+
+    const statsCaller = {
+      experimental_caller: { kind: "plugin", pluginId: "stats" } as const,
+    };
+
+    await expect(
+      behavior.callRpc("config.set", { switchThreshold: 0.5 }, rogue),
+    ).rejects.toThrow(/not authorized/);
+    await expect(
+      behavior.callRpc("account.list", null, rogue),
+    ).rejects.toThrow(/not authorized/);
+    await expect(
+      behavior.callRpc("status.get", null, rogue),
+    ).rejects.toThrow(/not authorized/);
+    await expect(
+      behavior.callRpc("config.get", null, rogue),
+    ).rejects.toThrow(/not authorized/);
+    await expect(
+      behavior.callRpc("bypass.set", { threadId: "t1", bypassed: true }, rogue),
+    ).rejects.toThrow(/not authorized/);
+
+    await expect(
+      behavior.callRpc("status.get", null, usageCaller),
+    ).resolves.toMatchObject({ accepting: true });
+    await expect(
+      behavior.callRpc("status.get", null, statsCaller),
+    ).resolves.toMatchObject({ accepting: true });
+    await expect(
+      behavior.callRpc("config.get", null, usageCaller),
+    ).resolves.toMatchObject({ switchThreshold: 0.98 });
+
+    await behavior.callRpc("account.add", {
+      provider: "claude",
+      apiKey: "sk-ant-redirect-test",
+      label: "Claude Key",
+      priority: 1,
+    });
+
+    const env = await behavior.resolveProviderEnv(
+      "claude-code",
+      threadContext("redirect-check-thread"),
+    );
+
+    const token = env.find(
+      (entry) => entry.name === "ANTHROPIC_AUTH_TOKEN",
+    )?.value;
+
+    if (typeof token !== "string")
+      throw new Error("Expected an Account Pooler token");
+
+    const response = await behavior.fetchHttp("POST", "/v1/messages", {
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({ model: "claude-opus-4-1", messages: [] }),
+    });
+
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(seenRedirects).toContain("error");
   });
 });

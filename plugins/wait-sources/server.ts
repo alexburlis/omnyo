@@ -1,3 +1,5 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import type {
   PluginApi,
   PluginEventSourceFiring,
@@ -9,6 +11,7 @@ import {
   describeHttp,
   fileResult,
   httpResult,
+  isBlockedIpAddress,
   parseFileTarget,
   parseHostTarget,
   parseHttpTarget,
@@ -89,219 +92,264 @@ function validator<T>(parse: (target: string) => Parsed<T>) {
   };
 }
 
-export default async function plugin(api: PluginApi): Promise<void> {
-  const host = api.hosts.experimental_client({
-    contract: waitSourcesHostContract,
-  });
+export type HostLookup = (
+  hostname: string,
+) => Promise<readonly { address: string }[]>;
 
-  function machines(signal: AbortSignal) {
-    const known = new Map<string, Promise<MachineState>>();
+export interface WaitSourcesPluginOptions {
+  lookup?: HostLookup;
+}
 
-    return (hostId: string): Promise<MachineState> => {
-      const existing = known.get(hostId);
+const defaultLookup: HostLookup = (hostname) =>
+  dnsLookup(hostname, { all: true, verbatim: true });
 
-      if (existing !== undefined) return existing;
+export function createWaitSourcesPlugin(
+  options: WaitSourcesPluginOptions = {},
+) {
+  const lookup = options.lookup ?? defaultLookup;
 
-      const state = api.sdk.hosts.get({ hostId, signal }).then(
-        (machine): MachineState => machine.status,
-        (error: unknown): MachineState => {
-          if (isNotFound(error)) return "unknown";
+  return async function plugin(api: PluginApi): Promise<void> {
+    const host = api.hosts.experimental_client({
+      contract: waitSourcesHostContract,
+    });
 
-          throw error;
-        },
-      );
+    function machines(signal: AbortSignal) {
+      const known = new Map<string, Promise<MachineState>>();
 
-      known.set(hostId, state);
+      return (hostId: string): Promise<MachineState> => {
+        const existing = known.get(hostId);
 
-      return state;
-    };
-  }
+        if (existing !== undefined) return existing;
 
-  async function onMachine(
-    target: string,
-    parsed: HostTarget,
-    machineOf: (hostId: string) => Promise<MachineState>,
-    run: () => Promise<Outcome | null>,
-  ): Promise<Outcome | null> {
-    const state = await machineOf(parsed.hostId);
+        const state = api.sdk.hosts.get({ hostId, signal }).then(
+          (machine): MachineState => machine.status,
+          (error: unknown): MachineState => {
+            if (isNotFound(error)) return "unknown";
 
-    if (state === "unknown")
-      return { target, problem: `no machine ${parsed.hostId}` };
-
-    if (state === "disconnected") return null;
-
-    return run();
-  }
-
-  async function checkHttp(
-    target: string,
-    signal: AbortSignal,
-  ): Promise<Outcome | null> {
-    const parsed = parseHttpTarget(target);
-
-    if (!parsed.ok) return { target, problem: parsed.error };
-
-    try {
-      const response = await fetch(parsed.value.url, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT_MS)]),
-        headers: { "user-agent": "omnyo-wait-sources" },
-      });
-
-      const body =
-        parsed.value.text === null
-          ? ""
-          : await readCapped(response, HTTP_BODY_MAX);
-
-      if (parsed.value.text === null) await response.body?.cancel();
-
-      const result = httpResult(parsed.value, response.status, body);
-
-      return result === null ? null : { target, result };
-    } catch (error) {
-      if (signal.aborted) throw error;
-
-      return null;
-    }
-  }
-
-  api.experimental_eventSources.register({
-    family: "http",
-    label: "A URL answers, optionally with some text on the page",
-    keyFormat: "http:<url>[#<text>]",
-    examples: [
-      "http:https://example.com/health",
-      "http:https://example.com/status#ready",
-    ],
-    approval: "owner",
-    validate: validator(parseHttpTarget),
-    describe: (target) => {
-      const parsed = parseHttpTarget(target);
-
-      return parsed.ok ? describeHttp(parsed.value) : target;
-    },
-    poll: {
-      everyMs: POLL_MS,
-      async check(targets, { signal }) {
-        const outcomes = await bounded(targets, (target) =>
-          checkHttp(target, signal),
+            throw error;
+          },
         );
 
-        return outcomes.filter((outcome) => outcome !== null);
-      },
-    },
-    proof: null,
-  });
+        known.set(hostId, state);
 
-  api.experimental_eventSources.register({
-    family: "file",
-    label: "A file or folder exists on a machine",
-    keyFormat: "file:<hostId>:<absolute path>",
-    examples: ["file:host_j3eq7xguuw:/tmp/build-done"],
-    approval: "none",
-    validate: validator(parseFileTarget),
-    describe: (target) => {
-      const parsed = parseFileTarget(target);
+        return state;
+      };
+    }
 
-      return parsed.ok
-        ? `${lastSegment(parsed.value.value)} exists on ${parsed.value.hostId}`
-        : target;
-    },
-    poll: {
-      everyMs: POLL_MS,
-      async check(targets, { signal }) {
-        const machineOf = machines(signal);
+    async function onMachine(
+      target: string,
+      parsed: HostTarget,
+      machineOf: (hostId: string) => Promise<MachineState>,
+      run: () => Promise<Outcome | null>,
+    ): Promise<Outcome | null> {
+      const state = await machineOf(parsed.hostId);
 
-        const outcomes = await bounded(targets, async (target) => {
-          const parsed = parseFileTarget(target);
+      if (state === "unknown")
+        return { target, problem: `no machine ${parsed.hostId}` };
 
-          if (!parsed.ok) return { target, problem: parsed.error };
+      if (state === "disconnected") return null;
 
-          return onMachine(target, parsed.value, machineOf, async () => {
-            try {
-              const facts = await host.call(
-                "stat",
-                { path: parsed.value.value },
-                { hostId: parsed.value.hostId, signal, timeoutMs: 15_000 },
-              );
+      return run();
+    }
 
-              const result = fileResult(parsed.value, facts);
+    async function checkHttp(
+      target: string,
+      signal: AbortSignal,
+    ): Promise<Outcome | null> {
+      const parsed = parseHttpTarget(target);
 
-              return result === null ? null : { target, result };
-            } catch (error) {
-              if (signal.aborted) throw error;
+      if (!parsed.ok) return { target, problem: parsed.error };
 
-              return {
-                target,
-                problem: `${parsed.value.hostId} could not check: ${errorMessage(error)}`,
-              };
-            }
-          });
+      const hostName = parsed.value.url.hostname.replace(/^\[|\]$/g, "");
+
+      if (isIP(hostName) === 0) {
+        let resolved: readonly { address: string }[];
+
+        try {
+          resolved = await lookup(hostName);
+        } catch (error) {
+          if (signal.aborted) throw error;
+
+          return null;
+        }
+
+        if (resolved.some((entry) => isBlockedIpAddress(entry.address))) {
+          return {
+            target,
+            problem:
+              "private, loopback, link-local, and metadata URLs are not allowed",
+          };
+        }
+      }
+
+      try {
+        const response = await fetch(parsed.value.url, {
+          redirect: "error",
+          signal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(HTTP_TIMEOUT_MS),
+          ]),
+          headers: { "user-agent": "omnyo-wait-sources" },
         });
 
-        return outcomes.filter((outcome) => outcome !== null);
+        const body =
+          parsed.value.text === null
+            ? ""
+            : await readCapped(response, HTTP_BODY_MAX);
+
+        if (parsed.value.text === null) await response.body?.cancel();
+
+        const result = httpResult(parsed.value, response.status, body);
+
+        return result === null ? null : { target, result };
+      } catch (error) {
+        if (signal.aborted) throw error;
+
+        return null;
+      }
+    }
+
+    api.experimental_eventSources.register({
+      family: "http",
+      label: "A URL answers, optionally with some text on the page",
+      keyFormat: "http:<url>[#<text>]",
+      examples: [
+        "http:https://example.com/health",
+        "http:https://example.com/status#ready",
+      ],
+      approval: "owner",
+      validate: validator(parseHttpTarget),
+      describe: (target) => {
+        const parsed = parseHttpTarget(target);
+
+        return parsed.ok ? describeHttp(parsed.value) : target;
       },
-    },
-    proof: null,
-  });
+      poll: {
+        everyMs: POLL_MS,
+        async check(targets, { signal }) {
+          const outcomes = await bounded(targets, (target) =>
+            checkHttp(target, signal),
+          );
 
-  api.experimental_eventSources.register({
-    family: "command",
-    label: "A shell command succeeds on a machine",
-    keyFormat: "command:<hostId>:<shell command>",
-    examples: ["command:host_j3eq7xguuw:test -f /tmp/build-done"],
-    approval: "owner",
-    validate: validator((target) => parseHostTarget(target, "command")),
-    describe: (target) => {
-      const parsed = parseHostTarget(target, "command");
+          return outcomes.filter((outcome) => outcome !== null);
+        },
+      },
+      proof: null,
+    });
 
-      return parsed.ok
-        ? `\`${parsed.value.value}\` succeeds on ${parsed.value.hostId}`
-        : target;
-    },
-    poll: {
-      everyMs: COMMAND_POLL_MS,
-      async check(targets, { signal }) {
-        const machineOf = machines(signal);
+    api.experimental_eventSources.register({
+      family: "file",
+      label: "A file or folder exists on a machine",
+      keyFormat: "file:<hostId>:<absolute path>",
+      examples: ["file:host_j3eq7xguuw:/tmp/build-done"],
+      approval: "owner",
+      validate: validator(parseFileTarget),
+      describe: (target) => {
+        const parsed = parseFileTarget(target);
 
-        const outcomes = await bounded(targets, async (target) => {
-          const parsed = parseHostTarget(target, "command");
+        return parsed.ok
+          ? `${lastSegment(parsed.value.value)} exists on ${parsed.value.hostId}`
+          : target;
+      },
+      poll: {
+        everyMs: POLL_MS,
+        async check(targets, { signal }) {
+          const machineOf = machines(signal);
 
-          if (!parsed.ok) return { target, problem: parsed.error };
+          const outcomes = await bounded(targets, async (target) => {
+            const parsed = parseFileTarget(target);
 
-          return onMachine(target, parsed.value, machineOf, async () => {
-            try {
-              const run = await host.call(
-                "runCheck",
-                { command: parsed.value.value },
-                {
-                  hostId: parsed.value.hostId,
-                  signal,
-                  timeoutMs: COMMAND_TIMEOUT_MS + HOST_CALL_SLACK_MS,
-                },
-              );
+            if (!parsed.ok) return { target, problem: parsed.error };
 
-              const outcome = commandOutcome(parsed.value, run);
+            return onMachine(target, parsed.value, machineOf, async () => {
+              try {
+                const facts = await host.call(
+                  "stat",
+                  { path: parsed.value.value },
+                  { hostId: parsed.value.hostId, signal, timeoutMs: 15_000 },
+                );
 
-              if (outcome.kind === "fired")
-                return { target, result: outcome.result };
+                const result = fileResult(parsed.value, facts);
 
-              return outcome.kind === "problem"
-                ? { target, problem: outcome.problem }
-                : null;
-            } catch (error) {
-              if (signal.aborted) throw error;
+                return result === null ? null : { target, result };
+              } catch (error) {
+                if (signal.aborted) throw error;
 
-              return {
-                target,
-                problem: `${parsed.value.hostId} could not run it: ${errorMessage(error)}`,
-              };
-            }
+                return {
+                  target,
+                  problem: `${parsed.value.hostId} could not check: ${errorMessage(error)}`,
+                };
+              }
+            });
           });
-        });
 
-        return outcomes.filter((outcome) => outcome !== null);
+          return outcomes.filter((outcome) => outcome !== null);
+        },
       },
-    },
-    proof: null,
-  });
+      proof: null,
+    });
+
+    api.experimental_eventSources.register({
+      family: "command",
+      label: "A shell command succeeds on a machine",
+      keyFormat: "command:<hostId>:<shell command>",
+      examples: ["command:host_j3eq7xguuw:test -f /tmp/build-done"],
+      approval: "owner",
+      validate: validator((target) => parseHostTarget(target, "command")),
+      describe: (target) => {
+        const parsed = parseHostTarget(target, "command");
+
+        return parsed.ok
+          ? `\`${parsed.value.value}\` succeeds on ${parsed.value.hostId}`
+          : target;
+      },
+      poll: {
+        everyMs: COMMAND_POLL_MS,
+        async check(targets, { signal }) {
+          const machineOf = machines(signal);
+
+          const outcomes = await bounded(targets, async (target) => {
+            const parsed = parseHostTarget(target, "command");
+
+            if (!parsed.ok) return { target, problem: parsed.error };
+
+            return onMachine(target, parsed.value, machineOf, async () => {
+              try {
+                const run = await host.call(
+                  "runCheck",
+                  { command: parsed.value.value },
+                  {
+                    hostId: parsed.value.hostId,
+                    signal,
+                    timeoutMs: COMMAND_TIMEOUT_MS + HOST_CALL_SLACK_MS,
+                  },
+                );
+
+                const outcome = commandOutcome(parsed.value, run);
+
+                if (outcome.kind === "fired")
+                  return { target, result: outcome.result };
+
+                return outcome.kind === "problem"
+                  ? { target, problem: outcome.problem }
+                  : null;
+              } catch (error) {
+                if (signal.aborted) throw error;
+
+                return {
+                  target,
+                  problem: `${parsed.value.hostId} could not run it: ${errorMessage(error)}`,
+                };
+              }
+            });
+          });
+
+          return outcomes.filter((outcome) => outcome !== null);
+        },
+      },
+      proof: null,
+    });
+  };
 }
+
+export default createWaitSourcesPlugin();

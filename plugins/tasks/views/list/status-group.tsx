@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/motion";
 import { SECTION_COUNT_CLASS } from "@/components/ui/section-header";
 import { cn } from "@/lib/utils";
-import { StatusIcon } from "./icons.js";
+import { StatusIcon } from "../../shared/icons.js";
 import { STATUS_LABELS } from "./lib.js";
 
 export function StatusGroupHeader({

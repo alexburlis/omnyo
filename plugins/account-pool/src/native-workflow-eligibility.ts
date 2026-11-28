@@ -1,8 +1,11 @@
-import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import {
+  CodexAppServerTransport,
+  isolatedEnvironment,
+} from "./codex-app-server-transport.js";
 import {
   CLAUDE_WORKFLOW_UNAVAILABLE,
   type WorkflowModelCapabilities,
@@ -101,115 +104,63 @@ async function readAuth() {
   }
 }
 
+function nativeCodexEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = isolatedEnvironment();
+
+  for (const name of [
+    "CODEX_HOME",
+    "HOME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+  ]) {
+    const value = process.env[name];
+
+    if (value !== undefined) env[name] = value;
+  }
+
+  return env;
+}
+
 async function nativeCodexSnapshot(signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
 
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.env.OMNYO_CODEX_BRIDGE_APP_SERVER_COMMAND?.trim() || "codex",
-      ["app-server"],
-      {
-        stdio: ["pipe", "pipe", "ignore"],
-      },
+  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+
+  let transport: CodexAppServerTransport | null = null;
+
+  try {
+    transport = await CodexAppServerTransport.start({
+      command:
+        process.env.OMNYO_CODEX_BRIDGE_APP_SERVER_COMMAND?.trim() || "codex",
+      args: ["app-server"],
+      cwd: os.tmpdir(),
+      env: nativeCodexEnvironment(),
+      signal: requestSignal,
+      clientName: "omnyo_workflow_allowance",
+      clientVersion: "1",
+      maxMessageBytes: 256 * 1024,
+      cancelMessage: unavailable,
+    });
+
+    const account = await transport.request(
+      "account/read",
+      { refreshToken: false },
+      z.json(),
     );
 
-    let buffer = "";
-    let account: unknown;
-    let settled = false;
-    let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
-    let closeTimer: ReturnType<typeof setTimeout> | undefined;
-    let result: { error?: Error; value?: unknown } | undefined;
+    const quota = await transport.request(
+      "account/rateLimits/read",
+      {},
+      z.json(),
+    );
 
-    const finish = (error?: Error, value?: unknown) => {
-      if (settled) return;
-      settled = true;
-      result = { error, value };
-      clearTimeout(timer);
-      signal.removeEventListener("abort", abort);
-      child.kill();
-      cleanupTimer = setTimeout(() => child.kill("SIGKILL"), 1000);
-      closeTimer = setTimeout(() => reject(new Error(unavailable)), 3000);
-    };
-
-    child.once("close", () => {
-      clearTimeout(cleanupTimer);
-      clearTimeout(closeTimer);
-
-      if (!settled) finish(new Error(unavailable));
-      clearTimeout(cleanupTimer);
-      clearTimeout(closeTimer);
-
-      if (result?.error) reject(result.error);
-      else resolve(result?.value);
-    });
-    const abort = () => finish(new Error(unavailable));
-    const timer = setTimeout(abort, 15_000);
-    signal.addEventListener("abort", abort, { once: true });
-
-    const send = (value: unknown) =>
-      child.stdin.write(JSON.stringify(value) + "\n");
-
-    child.on("error", abort);
-    child.on("exit", () => {
-      if (!settled) abort();
-    });
-    child.stdin.on("error", abort);
-    child.stdout.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-
-      if (Buffer.byteLength(buffer) > 256 * 1024) {
-        abort();
-
-        return;
-      }
-
-      let newline: number;
-
-      while ((newline = buffer.indexOf("\n")) >= 0 && !settled) {
-        const line = buffer.slice(0, newline);
-        buffer = buffer.slice(newline + 1);
-
-        try {
-          const message = z
-            .object({
-              id: z.number().optional(),
-              error: z.unknown().optional(),
-              result: z.unknown().optional(),
-            })
-            .parse(JSON.parse(line));
-
-          if (message.error !== undefined) {
-            abort();
-
-            return;
-          }
-
-          if (message.id === 1) {
-            send({ method: "initialized", params: {} });
-            send({
-              id: 2,
-              method: "account/read",
-              params: { refreshToken: false },
-            });
-          } else if (message.id === 2) {
-            account = message.result;
-            send({ id: 3, method: "account/rateLimits/read", params: {} });
-          } else if (message.id === 3)
-            finish(undefined, { account, quota: message.result });
-        } catch {
-          abort();
-        }
-      }
-    });
-    send({
-      id: 1,
-      method: "initialize",
-      params: {
-        clientInfo: { name: "omnyo_workflow_allowance", version: "1" },
-        capabilities: { experimentalApi: true },
-      },
-    });
-  });
+    return { account, quota };
+  } catch {
+    throw new Error(unavailable);
+  } finally {
+    await transport?.close();
+  }
 }
 
 export async function withNativeWorkflowAccount<T>(

@@ -159,7 +159,34 @@ function visualMarks(
   for (const thread of threads) {
     const visual = visuals.get(thread.indicator);
 
-    if (visual?.enabled) marks.set(thread.id, visual.mark);
+    if (visual !== undefined && visual.mark !== "working") {
+      if (visual.enabled) marks.set(thread.id, visual.mark);
+      continue;
+    }
+
+    if (settings.queued && thread.queuedWork === "failed") {
+      marks.set(thread.id, "queued-failed");
+      continue;
+    }
+
+    if (settings.queued && thread.queuedWork === "waiting") {
+      marks.set(thread.id, "queued-waiting");
+      continue;
+    }
+
+    if (visual !== undefined) {
+      if (visual.enabled) marks.set(thread.id, visual.mark);
+      continue;
+    }
+
+    if (
+      settings.unreadSuccess &&
+      thread.isUnread &&
+      thread.status !== "error" &&
+      thread.runtimeStatus !== "error"
+    ) {
+      marks.set(thread.id, "unread-success");
+    }
   }
 
   return marks;

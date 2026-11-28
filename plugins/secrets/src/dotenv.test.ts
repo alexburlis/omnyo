@@ -29,11 +29,36 @@ describe("dotenv reconciliation", () => {
     const values = {
       SINGLE: "it's secret",
       BOTH: `both ' and " quotes`,
+      BOTH_HASH_AND_SPACE: ` both ' and " # keep `,
+      TRAILING_SLASH: "it's trailing\\",
+      DOLLAR_AND_QUOTE: "it's $HOME",
       SLASH_N: String.raw`it's\\not-a-newline`,
     };
 
     const result = reconcileDotenv("", values);
     expect(parse(result.content)).toEqual(values);
+    expect(result.content).not.toContain('TRAILING_SLASH="');
+    expect(result.content).not.toContain('DOLLAR_AND_QUOTE="');
+    expect(result.content).toContain("BOTH=`both ' and \" quotes`");
+
+    const secondPass = reconcileDotenv(result.content, {
+      ...values,
+      TRAILING_SLASH: "it's still\\",
+    });
+
+    expect(parse(secondPass.content)).toEqual({
+      ...values,
+      TRAILING_SLASH: "it's still\\",
+    });
+  });
+
+  it("rejects values with all three quote characters or embedded newlines", () => {
+    expect(() =>
+      reconcileDotenv("", { ALL: `has ' and " and \` quotes` }),
+    ).toThrow("cannot be represented safely");
+    expect(() =>
+      reconcileDotenv("", { MULTILINE: "line1\nline2" }),
+    ).toThrow("cannot be represented safely");
   });
 
   it("rejects duplicate active assignments before collecting secrets", () => {

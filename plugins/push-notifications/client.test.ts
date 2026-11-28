@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createClientDelivery,
-  importLegacyNotificationStateV1,
+  ensureNotificationClientId,
 } from "./client.js";
 
 const originalNotificationLocks = Object.getOwnPropertyDescriptor(
@@ -15,7 +15,7 @@ function notificationLocksFixture() {
 
   return {
     request: vi.fn(
-      <T>(name: string, callback: (lock: Lock) => T | PromiseLike<T>) => {
+      <T,>(name: string, callback: (lock: Lock) => T | PromiseLike<T>) => {
         const lock: Lock = { name, mode: "exclusive" };
 
         const operation = (pending.get(name) ?? Promise.resolve()).then(() =>
@@ -314,355 +314,55 @@ describe("foreground chat notification delivery", () => {
   });
 });
 
-describe("legacy notification browser state V1", () => {
-  const legacyKey = "bb.push-notifications.client-id";
+describe("canonical notification client identity", () => {
   const canonicalKey = "omnyo.push-notifications.client-id";
 
-  it("imports the exact legacy ID without allocating or rewriting unrelated state", () => {
-    localStorage.setItem(legacyKey, "preserved-client-id");
+  it("creates, persists, and reuses only the canonical key while ignoring retired legacy keys", () => {
+    localStorage.setItem("bb.push-notifications.client-id", "retired-legacy-id");
     localStorage.setItem("opaque.user.state", "untouched bytes");
     const createId = vi.fn(() => "new-client-id");
-    const write = vi.spyOn(Storage.prototype, "setItem");
 
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
-      "preserved-client-id",
-    );
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
-      "preserved-client-id",
-    );
-    expect(write).toHaveBeenCalledExactlyOnceWith(
-      canonicalKey,
-      "preserved-client-id",
-    );
-    expect(localStorage.getItem(legacyKey)).toBeNull();
-    expect(localStorage.getItem("opaque.user.state")).toBe("untouched bytes");
-    expect(createId).not.toHaveBeenCalled();
-  });
-
-  it("keeps an existing canonical ID without a legacy write or new allocation", () => {
-    localStorage.setItem(canonicalKey, "canonical-client-id");
-    const createId = vi.fn(() => "unused-client-id");
-    const write = vi.spyOn(Storage.prototype, "setItem");
-
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
-      "canonical-client-id",
-    );
-    expect(write).not.toHaveBeenCalled();
-    expect(localStorage.getItem(legacyKey)).toBeNull();
-    expect(createId).not.toHaveBeenCalled();
-  });
-
-  it("accepts equal dual IDs and refuses a collision before any write", () => {
-    localStorage.setItem(legacyKey, "stable-client-id");
-    localStorage.setItem(canonicalKey, "stable-client-id");
-    const createId = vi.fn(() => "unused-client-id");
-    const write = vi.spyOn(Storage.prototype, "setItem");
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
-      "stable-client-id",
-    );
-    expect(write).not.toHaveBeenCalled();
-    write.mockRestore();
-    localStorage.setItem(legacyKey, "stable-client-id");
-    localStorage.setItem(canonicalKey, "different-client-id");
-    const collisionWrite = vi.spyOn(Storage.prototype, "setItem");
-
-    expect(() =>
-      importLegacyNotificationStateV1(localStorage, createId),
-    ).toThrow("Saved notification state conflicts");
-    expect(collisionWrite).not.toHaveBeenCalled();
-    expect(localStorage.getItem(legacyKey)).toBe("stable-client-id");
-    expect(localStorage.getItem(canonicalKey)).toBe("different-client-id");
-    expect(createId).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    { key: legacyKey, raw: "" },
-    { key: canonicalKey, raw: "" },
-    { key: legacyKey, raw: "x".repeat(129) },
-    { key: canonicalKey, raw: "x".repeat(129) },
-  ])("refuses invalid stored identity at $key", ({ key, raw }) => {
-    localStorage.setItem(key, raw);
-    const createId = vi.fn(() => "unused-client-id");
-    const write = vi.spyOn(Storage.prototype, "setItem");
-
-    expect(() =>
-      importLegacyNotificationStateV1(localStorage, createId),
-    ).toThrow("Saved notification state is invalid");
-    expect(localStorage.getItem(key)).toBe(raw);
-    expect(write).not.toHaveBeenCalled();
-    expect(createId).not.toHaveBeenCalled();
-  });
-
-  it("leaves the old ID intact when a quota failure prevents its verified copy", () => {
-    localStorage.setItem(legacyKey, "preserved-client-id");
-    const createId = vi.fn(() => "unused-client-id");
-
-    const write = vi
-      .spyOn(Storage.prototype, "setItem")
-      .mockImplementation(() => {
-        throw new DOMException("Quota", "QuotaExceededError");
-      });
-
-    expect(() =>
-      importLegacyNotificationStateV1(localStorage, createId),
-    ).toThrow("Saved notification state could not be verified");
-    expect(localStorage.getItem(legacyKey)).toBe("preserved-client-id");
-    expect(localStorage.getItem(canonicalKey)).toBeNull();
-    expect(createId).not.toHaveBeenCalled();
-    write.mockRestore();
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
-      "preserved-client-id",
-    );
-  });
-
-  it("refuses an unverified write instead of creating an ephemeral identity", () => {
-    localStorage.setItem(legacyKey, "preserved-client-id");
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
-    const createId = vi.fn(() => "unused-client-id");
-
-    expect(() =>
-      importLegacyNotificationStateV1(localStorage, createId),
-    ).toThrow("Saved notification state could not be verified");
-    expect(localStorage.getItem(legacyKey)).toBe("preserved-client-id");
-    expect(localStorage.getItem(canonicalKey)).toBeNull();
-    expect(createId).not.toHaveBeenCalled();
-  });
-
-  it("detects a source change during copy without overwriting either surviving value", () => {
-    localStorage.setItem(legacyKey, "preserved-client-id");
-    const original = Storage.prototype.setItem;
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(
-      function (this: Storage, key, value) {
-        original.call(this, key, value);
-
-        if (key === canonicalKey)
-          original.call(this, legacyKey, "changed-source-id");
-      },
-    );
-
-    expect(() => importLegacyNotificationStateV1(localStorage)).toThrow(
-      "Saved notification state could not be verified",
-    );
-    expect(localStorage.getItem(legacyKey)).toBe("changed-source-id");
-    expect(localStorage.getItem(canonicalKey)).toBe("preserved-client-id");
-  });
-
-  it("creates and reuses only the canonical key on an empty profile", () => {
-    const createId = vi.fn(() => "new-client-id");
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
+    expect(ensureNotificationClientId(localStorage, createId)).toBe(
       "new-client-id",
     );
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
+    expect(ensureNotificationClientId(localStorage, createId)).toBe(
       "new-client-id",
     );
     expect(localStorage.getItem(canonicalKey)).toBe("new-client-id");
-    expect(localStorage.getItem(legacyKey)).toBeNull();
+    expect(localStorage.getItem("bb.push-notifications.client-id")).toBe(
+      "retired-legacy-id",
+    );
+    expect(localStorage.getItem("opaque.user.state")).toBe("untouched bytes");
     expect(createId).toHaveBeenCalledOnce();
   });
-});
 
-describe("canonical notification ownership after admitted realm drain", () => {
-  it("imports seen identities before delivery, removes only exact legacy keys and emits canonical tags", async () => {
-    localStorage.setItem(
-      "bb.push-notifications.client-id",
-      "preserved-client-id",
-    );
-    localStorage.setItem(
-      "bb.push-notifications.seen.web",
-      JSON.stringify([message.id]),
-    );
-    localStorage.setItem(
-      "bb.push-notifications.seen.desktop",
-      JSON.stringify(["desktop-event"]),
-    );
-    localStorage.setItem("opaque.user.preference", "unchanged");
-    const delivery = createClientDelivery(vi.fn());
-    expect(await delivery.prepare()).toBe("preserved-client-id");
-    expect(await delivery.deliver(message, true)).toMatchObject({
-      status: "renderer",
-      id: message.id,
-    });
-    expect(TestNotification.instances).toHaveLength(0);
-    await delivery.deliver({ ...message, id: "new-event" }, true);
-    expect(TestNotification.instances).toHaveLength(1);
-    expect(TestNotification.instances[0]?.options.tag).toBe("omnyo-thread-1");
-    expect(
-      JSON.parse(
-        localStorage.getItem("omnyo.push-notifications.seen.web") ?? "null",
-      ),
-    ).toEqual([message.id, "new-event"]);
-    expect(localStorage.getItem("omnyo.push-notifications.seen.desktop")).toBe(
-      JSON.stringify(["desktop-event"]),
-    );
-
-    for (const suffix of ["client-id", "seen.web", "seen.desktop"])
-      expect(
-        localStorage.getItem("bb.push-notifications." + suffix),
-      ).toBeNull();
-    expect(localStorage.getItem("opaque.user.preference")).toBe("unchanged");
-    delivery.dispose();
-  });
-
-  it.each(["broken-json", "[1]", '[""]'])(
-    "refuses invalid seen input %s before any identity write",
+  it.each(["", "x".repeat(129)])(
+    "refuses invalid stored canonical identity %j",
     (raw) => {
-      localStorage.setItem(
-        "bb.push-notifications.client-id",
-        "preserved-client-id",
-      );
-      localStorage.setItem("bb.push-notifications.seen.web", raw);
-      const createId = vi.fn(() => "unused-id");
+      localStorage.setItem(canonicalKey, raw);
+      const createId = vi.fn(() => "unused-client-id");
       const write = vi.spyOn(Storage.prototype, "setItem");
-      expect(() =>
-        importLegacyNotificationStateV1(localStorage, createId),
-      ).toThrow("Saved notification state is invalid");
+
+      expect(() => ensureNotificationClientId(localStorage, createId)).toThrow(
+        "Saved notification state is invalid",
+      );
+      expect(localStorage.getItem(canonicalKey)).toBe(raw);
       expect(write).not.toHaveBeenCalled();
       expect(createId).not.toHaveBeenCalled();
-      expect(localStorage.getItem("bb.push-notifications.client-id")).toBe(
-        "preserved-client-id",
-      );
-      expect(localStorage.getItem("bb.push-notifications.seen.web")).toBe(raw);
     },
   );
 
-  it("refuses a seen collision before moving the ID or choosing a winner", () => {
-    localStorage.setItem(
-      "bb.push-notifications.client-id",
-      "preserved-client-id",
-    );
-    localStorage.setItem("bb.push-notifications.seen.web", '["old-event"]');
-    localStorage.setItem(
-      "omnyo.push-notifications.seen.web",
-      '["different-event"]',
-    );
-    const write = vi.spyOn(Storage.prototype, "setItem");
-    expect(() => importLegacyNotificationStateV1(localStorage)).toThrow(
-      "Saved notification state conflicts",
-    );
-    expect(write).not.toHaveBeenCalled();
-    expect(
-      localStorage.getItem("omnyo.push-notifications.client-id"),
-    ).toBeNull();
-    expect(localStorage.getItem("bb.push-notifications.client-id")).toBe(
-      "preserved-client-id",
-    );
-  });
+  it("refuses an unverified write instead of creating an ephemeral identity", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
+    const createId = vi.fn(() => "new-client-id");
 
-  it("preserves all old inputs through interrupted copy and resumes without allocating a new ID", () => {
-    localStorage.setItem(
-      "bb.push-notifications.client-id",
-      "preserved-client-id",
-    );
-    localStorage.setItem("bb.push-notifications.seen.web", '["web-event"]');
-    localStorage.setItem(
-      "bb.push-notifications.seen.desktop",
-      '["desktop-event"]',
-    );
-    const original = Storage.prototype.setItem;
-
-    const write = vi
-      .spyOn(Storage.prototype, "setItem")
-      .mockImplementation(function (this: Storage, key, value) {
-        if (key === "omnyo.push-notifications.seen.desktop")
-          throw new DOMException("Quota", "QuotaExceededError");
-        original.call(this, key, value);
-      });
-
-    const createId = vi.fn(() => "unused-id");
-    expect(() =>
-      importLegacyNotificationStateV1(localStorage, createId),
-    ).toThrow("Saved notification state could not be verified");
-    expect(localStorage.getItem("bb.push-notifications.client-id")).toBe(
-      "preserved-client-id",
-    );
-    expect(localStorage.getItem("bb.push-notifications.seen.web")).toBe(
-      '["web-event"]',
-    );
-    expect(localStorage.getItem("bb.push-notifications.seen.desktop")).toBe(
-      '["desktop-event"]',
-    );
-    write.mockRestore();
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
-      "preserved-client-id",
-    );
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
-      "preserved-client-id",
-    );
-    expect(createId).not.toHaveBeenCalled();
-  });
-
-  it("detects an earlier destination changing during copy before retiring any old input", () => {
-    localStorage.setItem(
-      "bb.push-notifications.client-id",
-      "preserved-client-id",
-    );
-    localStorage.setItem("bb.push-notifications.seen.web", '["web-event"]');
-    const original = Storage.prototype.setItem;
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(
-      function (this: Storage, key, value) {
-        original.call(this, key, value);
-
-        if (key === "omnyo.push-notifications.seen.web")
-          original.call(
-            this,
-            "omnyo.push-notifications.client-id",
-            "foreign-client-id",
-          );
-      },
-    );
-    expect(() => importLegacyNotificationStateV1(localStorage)).toThrow(
+    expect(() => ensureNotificationClientId(localStorage, createId)).toThrow(
       "Saved notification state could not be verified",
     );
-    expect(localStorage.getItem("bb.push-notifications.client-id")).toBe(
-      "preserved-client-id",
-    );
-    expect(localStorage.getItem("bb.push-notifications.seen.web")).toBe(
-      '["web-event"]',
-    );
-    expect(localStorage.getItem("omnyo.push-notifications.client-id")).toBe(
-      "foreign-client-id",
-    );
+    expect(localStorage.getItem(canonicalKey)).toBeNull();
   });
 
-  it("resumes interrupted legacy retirement from verified canonical copies", () => {
-    localStorage.setItem(
-      "bb.push-notifications.client-id",
-      "preserved-client-id",
-    );
-    localStorage.setItem("bb.push-notifications.seen.web", '["web-event"]');
-    const original = Storage.prototype.removeItem;
-
-    const remove = vi
-      .spyOn(Storage.prototype, "removeItem")
-      .mockImplementation(function (this: Storage, key) {
-        if (key === "bb.push-notifications.seen.web")
-          throw new DOMException("Denied", "SecurityError");
-        original.call(this, key);
-      });
-
-    const createId = vi.fn(() => "unused-id");
-    expect(() =>
-      importLegacyNotificationStateV1(localStorage, createId),
-    ).toThrow("Saved notification state could not be verified");
-    expect(localStorage.getItem("bb.push-notifications.client-id")).toBeNull();
-    expect(localStorage.getItem("omnyo.push-notifications.client-id")).toBe(
-      "preserved-client-id",
-    );
-    expect(localStorage.getItem("bb.push-notifications.seen.web")).toBe(
-      '["web-event"]',
-    );
-    expect(localStorage.getItem("omnyo.push-notifications.seen.web")).toBe(
-      '["web-event"]',
-    );
-    remove.mockRestore();
-    expect(importLegacyNotificationStateV1(localStorage, createId)).toBe(
-      "preserved-client-id",
-    );
-    expect(localStorage.getItem("bb.push-notifications.seen.web")).toBeNull();
-    expect(createId).not.toHaveBeenCalled();
-  });
-
-  it("uses one canonical owner across concurrent windows without an old-lock alias", async () => {
+  it("uses one canonical owner across concurrent windows", async () => {
     const createId = vi
       .spyOn(crypto, "randomUUID")
       .mockReturnValue("c87a56d4-bae9-4869-aeca-1fe88b61601d");
@@ -692,19 +392,21 @@ describe("canonical notification ownership after admitted realm drain", () => {
     second.dispose();
   });
 
-  it("refuses absent lock ownership before any display", async () => {
+  it("falls back cleanly when navigator.locks is unavailable on plain-HTTP origins", async () => {
     Object.defineProperty(navigator, "locks", {
       configurable: true,
       value: undefined,
     });
     const delivery = createClientDelivery(vi.fn());
-    await expect(delivery.deliver(message, true)).rejects.toThrow(
-      "Notification storage ownership could not be verified",
-    );
-    expect(TestNotification.instances).toHaveLength(0);
-    expect(
-      localStorage.getItem("omnyo.push-notifications.client-id"),
-    ).toBeNull();
+    const clientId = await delivery.prepare();
+    expect(clientId.length).toBeGreaterThan(0);
+    expect(localStorage.getItem(canonicalKey)).toBe(clientId);
+    expect(await delivery.deliver(message, true)).toMatchObject({
+      status: "renderer",
+      id: message.id,
+    });
+    expect(TestNotification.instances).toHaveLength(1);
+    expect(TestNotification.instances[0]?.options.tag).toBe("omnyo-thread-1");
     delivery.dispose();
   });
 });

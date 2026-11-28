@@ -1,7 +1,11 @@
-import { defineRpcContract, type PluginRpcHandlers } from "@omnyo/plugin-sdk";
+import {
+  defineRpcContract,
+  type ExperimentalPluginRpcHandlerContext,
+  type ExperimentalPluginRpcHandlersWithContext,
+  type PluginApi,
+} from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
-  CLAUDE_POOL_LOGIN_RETIRED,
   accountAddInputSchema,
   accountPoolConfigSchema,
   accountPoolConfigSetInputSchema,
@@ -16,8 +20,6 @@ import {
   codexLoginPollSchema,
   codexLoginStartSchema,
   hubTokenSummarySchema,
-  loginCompleteInputSchema,
-  loginStartSchema,
   loginTargetSchema,
   routedThreadStatusListSchema,
   statusSchema,
@@ -27,12 +29,30 @@ import {
 } from "./contracts.js";
 import type { PoolOperations } from "./operations.js";
 import type { CodexDeviceLogin } from "./codex-device-login.js";
-import type {
-  PluginApi,
-  ExperimentalPluginRpcHandlerContext,
-} from "@omnyo/plugin-sdk";
 import { codexResetRpcContract } from "./codex-reset-contract.js";
 import type { AccountPoolHub } from "./hub.js";
+
+const ACCOUNT_USAGE_CALLERS = new Set(["omnyo--account-usage"]);
+
+const STATUS_READ_CALLERS = new Set(["omnyo--account-usage", "stats"]);
+
+function requireClient(context: ExperimentalPluginRpcHandlerContext): void {
+  if (context.experimental_caller.kind !== "client")
+    throw new Error("Account Pooler caller is not authorized");
+}
+
+function requireClientOrPlugin(
+  context: ExperimentalPluginRpcHandlerContext,
+  allowedPlugins: ReadonlySet<string>,
+): void {
+  if (
+    context.experimental_caller.kind === "client" ||
+    (context.experimental_caller.kind === "plugin" &&
+      allowedPlugins.has(context.experimental_caller.pluginId))
+  )
+    return;
+  throw new Error("Account Pooler caller is not authorized");
+}
 
 export function registerCodexResetRpc(
   api: PluginApi,
@@ -107,14 +127,6 @@ export const accountPoolRpcContract = defineRpcContract({
     input: accountPoolConfigSetInputSchema,
     output: accountPoolConfigSchema,
   },
-  "login.start": {
-    input: loginTargetSchema,
-    output: loginStartSchema,
-  },
-  "login.complete": {
-    input: loginCompleteInputSchema,
-    output: accountSchema,
-  },
   "codexLogin.start": {
     input: loginTargetSchema,
     output: codexLoginStartSchema,
@@ -149,52 +161,99 @@ export function createRpcHandlers(
   operations: PoolOperations,
   codexLogin: CodexDeviceLogin,
   config: AccountPoolConfigController,
-): PluginRpcHandlers<typeof accountPoolRpcContract> {
+): ExperimentalPluginRpcHandlersWithContext<typeof accountPoolRpcContract> {
   return {
-    "account.add": (input) => operations.add(input),
-    "account.list": () => operations.list(),
-    "account.remove": async ({ id }) => ({
-      removed: await operations.remove(id),
-    }),
-    "account.enable": async ({ id }) => ({
-      account: await operations.enable(id),
-    }),
-    "account.disable": async ({ id }) => ({
-      account: await operations.disable(id),
-    }),
-    "account.setPriority": async ({ accountId, priority }) => ({
-      account: await operations.setPriority(accountId, priority),
-    }),
-    "account.refreshUsage": async ({ accountId }) => ({
-      account: await operations.refreshUsage(accountId),
-    }),
-    "account.reorder": async ({ provider, accountIds }) => {
+    "account.add": (input, context) => {
+      requireClient(context);
+
+      return operations.add(input);
+    },
+    "account.list": (_input, context) => {
+      requireClient(context);
+
+      return operations.list();
+    },
+    "account.remove": async ({ id }, context) => {
+      requireClient(context);
+
+      return { removed: await operations.remove(id) };
+    },
+    "account.enable": async ({ id }, context) => {
+      requireClient(context);
+
+      return { account: await operations.enable(id) };
+    },
+    "account.disable": async ({ id }, context) => {
+      requireClient(context);
+
+      return { account: await operations.disable(id) };
+    },
+    "account.setPriority": async ({ accountId, priority }, context) => {
+      requireClient(context);
+
+      return { account: await operations.setPriority(accountId, priority) };
+    },
+    "account.refreshUsage": async ({ accountId }, context) => {
+      requireClientOrPlugin(context, ACCOUNT_USAGE_CALLERS);
+
+      return { account: await operations.refreshUsage(accountId) };
+    },
+    "account.reorder": async ({ provider, accountIds }, context) => {
+      requireClient(context);
       await operations.reorder(provider, accountIds);
 
       return null;
     },
-    "routing.set": async ({ provider, enabled }) => {
+    "routing.set": async ({ provider, enabled }, context) => {
+      requireClient(context);
       await operations.setRouting(provider, enabled);
 
       return { provider, enabled };
     },
-    "config.get": () => config.get(),
-    "config.set": (input) => config.set(input),
-    "login.start": () => {
-      throw new Error(CLAUDE_POOL_LOGIN_RETIRED);
+    "config.get": (_input, context) => {
+      requireClientOrPlugin(context, ACCOUNT_USAGE_CALLERS);
+
+      return config.get();
     },
-    "login.complete": () => {
-      throw new Error(CLAUDE_POOL_LOGIN_RETIRED);
+    "config.set": (input, context) => {
+      requireClient(context);
+
+      return config.set(input);
     },
-    "codexLogin.start": (target) => codexLogin.start(target),
-    "codexLogin.poll": (input) => codexLogin.poll(input),
-    "codexLogin.cancel": (input) => ({
-      cancelled: codexLogin.cancel(input),
-    }),
-    "status.get": () => operations.status(),
-    "status.routedThreads": () => operations.routedThreadsWithoutLocalLogin(),
-    "token.rotate": ({ machine }) => operations.rotateToken(machine),
-    "bypass.set": ({ threadId, bypassed }) =>
-      operations.setBypass(threadId, bypassed),
+    "codexLogin.start": (target, context) => {
+      requireClientOrPlugin(context, ACCOUNT_USAGE_CALLERS);
+
+      return codexLogin.start(target);
+    },
+    "codexLogin.poll": (input, context) => {
+      requireClientOrPlugin(context, ACCOUNT_USAGE_CALLERS);
+
+      return codexLogin.poll(input);
+    },
+    "codexLogin.cancel": (input, context) => {
+      requireClientOrPlugin(context, ACCOUNT_USAGE_CALLERS);
+
+      return { cancelled: codexLogin.cancel(input) };
+    },
+    "status.get": (_input, context) => {
+      requireClientOrPlugin(context, STATUS_READ_CALLERS);
+
+      return operations.status();
+    },
+    "status.routedThreads": (_input, context) => {
+      requireClient(context);
+
+      return operations.routedThreadsWithoutLocalLogin();
+    },
+    "token.rotate": ({ machine }, context) => {
+      requireClient(context);
+
+      return operations.rotateToken(machine);
+    },
+    "bypass.set": ({ threadId, bypassed }, context) => {
+      requireClient(context);
+
+      return operations.setBypass(threadId, bypassed);
+    },
   };
 }

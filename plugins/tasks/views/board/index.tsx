@@ -28,7 +28,7 @@ import {
   dropNeighborsForIndex,
   visibleBoardStatuses,
 } from "./drop-position.js";
-import { PriorityIcon, StatusIcon } from "./icons.js";
+import { PriorityIcon, StatusIcon } from "../../shared/icons.js";
 import { isActiveThread } from "../detail/meta.js";
 import { PRIORITY_LABELS, STATUS_LABELS } from "../list/lib.js";
 import { Button } from "@/components/ui/button";

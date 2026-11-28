@@ -115,7 +115,6 @@ async function mountPanel(
         codexRedeemReset: (input) => harness.callRpc("codexRedeemReset", input),
         refreshAccount: (input) => harness.callRpc("refreshAccount", input),
         signInStart: (input) => harness.callRpc("signInStart", input),
-        signInFinish: (input) => harness.callRpc("signInFinish", input),
         signInPoll: (input) => harness.callRpc("signInPoll", input),
         signInCancel: (input) => harness.callRpc("signInCancel", input),
       },
@@ -192,13 +191,6 @@ describe("repairing an account from the usage details", () => {
     await expect(
       harness.callRpc("signInStart", { accountId: ACCOUNT_ID }),
     ).rejects.toThrow("sign in directly in Claude Code");
-    await expect(
-      harness.callRpc("signInFinish", {
-        accountId: ACCOUNT_ID,
-        sessionId: SESSION_ID,
-        code: "synthetic-code",
-      }),
-    ).resolves.toMatchObject({ status: "error" });
     await expect(
       harness.callRpc("refreshAccount", { accountId: ACCOUNT_ID }),
     ).rejects.toThrow("Run /usage in Claude Code");

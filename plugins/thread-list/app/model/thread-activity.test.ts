@@ -46,6 +46,30 @@ describe("shared work summary rendering", () => {
       );
     },
   );
+  it.each([
+    { label: "failed" as const, expected: "unread-error" },
+    { label: "blocked" as const, expected: "dependency-failed" },
+    { label: "waiting" as const, expected: "callback-waiting" },
+  ])(
+    "does not hide $label status behind an optional decision",
+    ({ label, expected }) => {
+      const state = {
+        work: {
+          ...makeSidebarWork(label),
+          optionalInput: [
+            {
+              id: "decision",
+              kind: "question" as const,
+              label: "Choose a home",
+            },
+          ],
+        },
+        hasUnsubmittedDraft: false,
+      };
+
+      expect(resolveThreadListIndicator(state)).toBe(expected);
+    },
+  );
   it("retains an optional decision beside another collapsed child's running work", () => {
     const running = makeSidebarWork("working");
 

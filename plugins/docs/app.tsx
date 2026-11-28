@@ -36,13 +36,7 @@ import {
 } from "@/components/ui/tooltip";
 import type { docsRpcContract } from "./server.js";
 import { isRecord, parseMarkdownDocument } from "./markdown-document.js";
-import {
-  Editor,
-  Extension,
-  InputRule,
-  Node,
-  mergeAttributes,
-} from "@tiptap/core";
+import { Editor, Node, mergeAttributes } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import TaskItem from "@tiptap/extension-task-item";
@@ -54,6 +48,7 @@ import { Markdown } from "tiptap-markdown";
 import {
   MarkdownLink,
   MarkdownTable,
+  MarkdownTaskInput,
   TightTaskList,
 } from "./editor-extensions.js";
 import {
@@ -248,6 +243,70 @@ interface HtmlEmbedOptions {
   notePath: string;
 }
 
+type HtmlEmbedTarget =
+  | { kind: "local"; url: string }
+  | { kind: "external"; url: string }
+  | { kind: "blocked"; reason: string };
+
+function resolveHtmlEmbedTarget(
+  baseUrl: string,
+  notePath: string,
+  rawSource: string,
+): HtmlEmbedTarget {
+  const trimmed = rawSource.trim();
+
+  if (trimmed.length === 0 || trimmed.startsWith("//")) {
+    return {
+      kind: "blocked",
+      reason: "Blocked embed URL: only local vault HTML or HTTPS embeds are allowed.",
+    };
+  }
+
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+
+      if (
+        parsed.protocol === "https:" &&
+        parsed.username === "" &&
+        parsed.password === ""
+      ) {
+        return { kind: "external", url: parsed.toString() };
+      }
+    } catch {
+      return {
+        kind: "blocked",
+        reason: "Blocked embed URL: invalid URL.",
+      };
+    }
+
+    return {
+      kind: "blocked",
+      reason: "Blocked embed URL: only local vault HTML or HTTPS embeds are allowed.",
+    };
+  }
+
+  return {
+    kind: "local",
+    url: previewUrl(baseUrl, notePath, trimmed),
+  };
+}
+
+function createSandboxedEmbedIframe(
+  srcLabel: string,
+  url: string,
+  height: number,
+): HTMLIFrameElement {
+  const iframe = document.createElement("iframe");
+  iframe.title = `Embedded HTML: ${srcLabel}`;
+  iframe.setAttribute("sandbox", "allow-scripts");
+  iframe.setAttribute("referrerpolicy", "no-referrer");
+  iframe.style.height = `${Math.min(1200, Math.max(120, height || 360))}px`;
+  iframe.src = url;
+
+  return iframe;
+}
+
 const HtmlEmbed = Node.create<HtmlEmbedOptions>({
   name: "simpleHtmlEmbed",
   group: "block",
@@ -287,22 +346,46 @@ const HtmlEmbed = Node.create<HtmlEmbedOptions>({
   },
   addNodeView() {
     return ({ node }) => {
+      const srcLabel = String(node.attrs.src);
+      const height = Number(node.attrs.height) || 360;
       const dom = document.createElement("section");
       dom.className = "simple-html-embed";
       dom.contentEditable = "false";
       const header = document.createElement("div");
       header.className = "simple-html-embed-header";
-      header.textContent = `◇ ${String(node.attrs.src)} · sandboxed`;
-      const iframe = document.createElement("iframe");
-      iframe.title = `Embedded HTML: ${String(node.attrs.src)}`;
-      iframe.setAttribute("sandbox", "allow-scripts");
-      iframe.style.height = `${Math.min(1200, Math.max(120, Number(node.attrs.height) || 360))}px`;
-      iframe.src = previewUrl(
+      header.textContent = `◇ ${srcLabel} · sandboxed`;
+      dom.append(header);
+
+      const target = resolveHtmlEmbedTarget(
         this.options.baseUrl,
         this.options.notePath,
-        String(node.attrs.src),
+        srcLabel,
       );
-      dom.append(header, iframe);
+
+      if (target.kind === "local") {
+        dom.append(createSandboxedEmbedIframe(srcLabel, target.url, height));
+      } else if (target.kind === "external") {
+        const placeholder = document.createElement("div");
+        placeholder.className = "simple-html-embed-gate";
+        const message = document.createElement("span");
+        message.textContent = `External embed (${target.url})`;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Load external embed";
+        button.addEventListener("click", () => {
+          placeholder.replaceWith(
+            createSandboxedEmbedIframe(srcLabel, target.url, height),
+          );
+        });
+        placeholder.append(message, button);
+        dom.append(placeholder);
+      } else {
+        const notice = document.createElement("div");
+        notice.className = "simple-html-embed-gate";
+        notice.setAttribute("role", "alert");
+        notice.textContent = target.reason;
+        dom.append(notice);
+      }
 
       return { dom };
     };
@@ -324,25 +407,6 @@ const HtmlEmbed = Node.create<HtmlEmbedOptions>({
         },
       },
     };
-  },
-});
-
-const MarkdownTaskInput = Extension.create({
-  name: "markdownTaskInput",
-  priority: 200,
-  addInputRules() {
-    return [
-      new InputRule({
-        find: /^\s*\[([ xX]?)\]\s$/,
-        handler: ({ range, match, chain }) => {
-          const commands = chain().deleteRange(range).toggleTaskList();
-
-          if (/[xX]/.test(match[1] ?? ""))
-            commands.updateAttributes("taskItem", { checked: true });
-          commands.run();
-        },
-      }),
-    ];
   },
 });
 

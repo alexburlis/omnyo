@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { PriorityIcon, StatusIcon } from "./icons.js";
+import { PriorityIcon, StatusIcon } from "../../shared/icons.js";
 import {
   PRIORITY_LABELS,
   SORT_LABELS,
