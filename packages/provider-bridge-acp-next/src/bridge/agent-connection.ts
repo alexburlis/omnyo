@@ -3,8 +3,10 @@ import {
   isClosedProcessStdinError,
 } from "@omnyo/process-utils";
 import { RequestError } from "@agentclientprotocol/sdk";
-import { createInterface } from "node:readline";
-import { experimental_recordProviderChildIo } from "@omnyo/provider-bridge-protocol/bridge-kit";
+import {
+  experimental_recordProviderChildIo,
+  readBoundedLines,
+} from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { connectAcpClient, type AcpClient } from "../client/acp-client.js";
 import {
   ACP_CLIENT_PROTOCOL_VERSION,
@@ -14,6 +16,8 @@ import {
 import { z } from "zod";
 
 const STDERR_TAIL_MAX_CHUNKS = 40;
+
+const STDERR_LINE_MAX_BYTES = 64 * 1024;
 
 export interface AcpAgentRequestResponder {
   result(value: unknown): void;
@@ -264,17 +268,21 @@ export function createAcpAgentConnection(
   }
 
   if (child.stderr) {
-    const stderrLines = createInterface({
-      input: child.stderr,
-      terminal: false,
-    });
-
-    stderrLines.on("line", (line) => {
+    const pushStderrLine = (line: string): void => {
       stderrChunks.push(line);
 
       if (stderrChunks.length > STDERR_TAIL_MAX_CHUNKS) {
         stderrChunks.shift();
       }
+    };
+
+    readBoundedLines({
+      input: child.stderr,
+      maxLineBytes: STDERR_LINE_MAX_BYTES,
+      onLine: pushStderrLine,
+      onOverflow: (bytes) => {
+        pushStderrLine(`[stderr line omitted: ${bytes} bytes]`);
+      },
     });
   }
 

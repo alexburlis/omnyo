@@ -62,7 +62,7 @@ import {
 } from "./story-fixtures";
 import codexLogoUrl from "../../../plugins/provider-codex/icons/codex.svg";
 import claudeCodeLogoUrl from "../../../plugins/provider-claude-code/icons/claude-code.svg";
-import cursorLogoUrl from "../../../plugins/provider-acp/icons/cursor.svg";
+import cursorLogoUrl from "../../../plugins/provider-acp-next/icons/cursor.svg";
 
 const STORY_GIT_HEALTH = {
   status: "logged in" as const,
