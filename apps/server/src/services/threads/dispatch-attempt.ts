@@ -444,7 +444,7 @@ async function runDispatchAttempt(
   );
 
   if (payload.compactFirst) {
-    const { compactFirst, ...request } = payload;
+    const { compactFirst: _compactFirst, ...request } = payload;
     const currentThread = getThread(deps.db, thread.id);
 
     if (currentThread === null) {

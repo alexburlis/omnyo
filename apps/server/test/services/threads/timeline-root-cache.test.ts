@@ -74,9 +74,11 @@ function storeCompletedRootProjections(
     });
   expect(
     db.$client
-      .prepare("SELECT COUNT(*) AS count FROM thread_timeline_records")
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'thread_timeline_records'",
+      )
       .get(),
-  ).toEqual({ count: 0 });
+  ).toBeUndefined();
 }
 
 function setup() {

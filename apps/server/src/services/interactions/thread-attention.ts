@@ -4,11 +4,9 @@ import {
   createQueuedThreadMessageInTransaction,
   getQueuedThreadMessage,
   getThread,
-  listStoredEventRows,
   listThreadQuestions,
   listThreadCallbacks,
   threadQuestions,
-  threadCallbacks,
   toThreadQuestion,
 } from "@omnyo/db";
 import {
@@ -26,7 +24,6 @@ import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
 import { buildExecutionOptions } from "../threads/thread-commands.js";
 import { sendQueuedMessageNow } from "../threads/queued-messages.js";
-import { parseStoredEvent } from "../threads/thread-data.js";
 import { acknowledgeOwnerMessage, writeReceipt } from "../inbox/engine.js";
 import { getWait, updateWait } from "../inbox/store.js";
 import { dispatchWake, registerWait } from "../inbox/waits.js";
@@ -97,95 +94,7 @@ export function notifyThreadAttentionChanged(
   });
 }
 
-export function reconcileThreadCallbacks(
-  deps: Pick<AppDeps, "db" | "hub">,
-  threadId?: string,
-): void {
-  const rows = deps.db
-    .select()
-    .from(threadCallbacks)
-    .where(
-      threadId === undefined
-        ? undefined
-        : eq(threadCallbacks.threadId, threadId),
-    )
-    .all();
-
-  for (const wait of rows) {
-    if (wait.sourceThreadId === null) continue;
-    let cursor = wait.afterSeq;
-    let matched = false;
-    const requests = new Map<string, number>();
-    const accepted = new Set<string>();
-    const rejected = new Set<string>();
-
-    for (;;) {
-      const events = listStoredEventRows(deps.db, {
-        threadId: wait.threadId,
-        afterSequence: cursor,
-        limit: 100,
-        order: "asc",
-        types: [
-          "client/turn/requested",
-          "turn/input/accepted",
-          "client/turn/rejected",
-        ],
-      });
-
-      for (const row of events) {
-        cursor = row.sequence;
-        const event = parseStoredEvent(row);
-
-        if (event.type === "client/turn/requested") {
-          const text = event.input
-            .flatMap((part) => (part.type === "text" ? [part.text] : []))
-            .join("\n");
-
-          if (
-            event.senderThreadId === wait.sourceThreadId &&
-            row.createdAt >= wait.createdAt &&
-            text.includes(wait.matchText)
-          )
-            requests.set(event.requestId, row.sequence);
-        } else if (event.type === "turn/input/accepted")
-          accepted.add(event.clientRequestId);
-        else if (event.type === "client/turn/rejected")
-          rejected.add(event.requestId);
-      }
-
-      matched = [...requests.keys()].some((id) => accepted.has(id));
-
-      if (matched || events.length < 100) break;
-    }
-
-    for (const [id, sequence] of requests)
-      if (!rejected.has(id)) cursor = Math.min(cursor, sequence - 1);
-
-    const identity = and(
-      eq(threadCallbacks.threadId, wait.threadId),
-      eq(threadCallbacks.id, wait.id),
-    );
-
-    if (matched) {
-      const removed = deps.db
-        .delete(threadCallbacks)
-        .where(identity)
-        .returning()
-        .get();
-
-      if (removed) notifyThreadAttentionChanged(deps, wait.threadId);
-    } else if (cursor !== wait.afterSeq)
-      deps.db
-        .update(threadCallbacks)
-        .set({ afterSeq: cursor })
-        .where(identity)
-        .run();
-  }
-}
-
 export function threadAttentionSnapshot(deps: Pick<AppDeps, "db" | "hub">) {
-  reconcileThreadCallbacks(deps);
-
   return {
     questions: listThreadQuestions(deps.db),
     callbacks: listThreadCallbacks(deps.db),
@@ -359,16 +268,7 @@ export async function executeAttentionCommand(
             Date.now(),
           ),
           true)
-        : deps.db
-            .delete(threadCallbacks)
-            .where(
-              and(
-                eq(threadCallbacks.threadId, threadId),
-                eq(threadCallbacks.id, command.id),
-              ),
-            )
-            .returning()
-            .get() !== undefined;
+        : false;
   } else if (command.action === "answer" || command.action === "answers") {
     const resolution = await resolveQuestions(
       deps,

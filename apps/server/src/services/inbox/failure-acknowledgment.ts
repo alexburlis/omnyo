@@ -5,7 +5,6 @@ import {
   getStoredTurnRequestEventForTurn,
   listPendingInteractionsByThread,
   queuedThreadMessages,
-  threadCallbacks,
   threadQuestions,
   type DbQueryConnection,
 } from "@omnyo/db";
@@ -121,11 +120,6 @@ function requireInactiveTarget(db: DbQueryConnection, threadId: string) {
           eq(threadQuestions.state, "open"),
         ),
       )
-      .get() !== undefined ||
-    db
-      .select({ id: threadCallbacks.id })
-      .from(threadCallbacks)
-      .where(eq(threadCallbacks.threadId, threadId))
       .get() !== undefined ||
     listOpenWaits(db, [threadId]).length > 0 ||
     listActiveProducers(db, [threadId]).length > 0 ||

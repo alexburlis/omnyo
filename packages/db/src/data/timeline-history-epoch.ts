@@ -31,3 +31,35 @@ export function getThreadHistoryEpoch(
 ): string {
   return getThreadHistoryState(db, threadId).epoch;
 }
+
+export function listThreadRewriteEpochs(
+  db: DbQueryConnection,
+  threadIds: readonly string[],
+): Map<string, string> {
+  const result = new Map<string, string>();
+
+  if (threadIds.length === 0) return result;
+
+  if (threadIds.length === 1) {
+    const threadId = threadIds[0]!;
+    const row = prepareCachedQuery(db, historyStateQuery).get({ threadId });
+
+    if (row !== undefined) result.set(threadId, row.rewriteEpoch);
+
+    return result;
+  }
+
+  for (const row of db.all<{ threadId: string; rewriteEpoch: string }>(sql`
+    SELECT
+      ${threadHistoryEpochs.threadId} AS threadId,
+      ${threadHistoryEpochs.rewriteEpoch} AS rewriteEpoch
+    FROM ${threadHistoryEpochs}
+    WHERE ${threadHistoryEpochs.threadId} IN (
+      SELECT value FROM json_each(${JSON.stringify(threadIds)})
+    )
+  `)) {
+    result.set(row.threadId, row.rewriteEpoch);
+  }
+
+  return result;
+}

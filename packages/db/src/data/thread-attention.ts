@@ -200,13 +200,6 @@ export function listCallbackWaiterIds(
   return [...waiters];
 }
 
-export function readThreadAttention(
-  db: DbConnection,
-  ids: readonly string[],
-): Map<string, ThreadAttention> {
-  return summarizeThreadAttention(readThreadAttentionFacts(db, ids));
-}
-
 export interface ThreadAttentionFacts {
   questions: ThreadQuestion[];
   callbacks: ThreadCallback[];

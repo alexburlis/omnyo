@@ -12,6 +12,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  like,
   lt,
   ne,
   or,
@@ -45,7 +46,7 @@ import {
   projects,
   terminalSessions,
   threadSearchSegments,
-  threadCallbacks,
+  threadWaits,
   threadHistoryEpochs,
   threads,
 } from "../schema.js";
@@ -3268,11 +3269,23 @@ export function archiveThread(
       archivedIds.length === 0
         ? []
         : tx
-            .delete(threadCallbacks)
-            .where(inArray(threadCallbacks.threadId, archivedIds))
-            .returning({ threadId: threadCallbacks.threadId })
+            .update(threadWaits)
+            .set({
+              status: "closed",
+              closedReason: "archived",
+              closedAt: now,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                inArray(threadWaits.threadId, archivedIds),
+                like(threadWaits.key, "callback:%"),
+                inArray(threadWaits.status, ["live", "evaluating"]),
+              ),
+            )
+            .returning({ threadId: threadWaits.threadId })
             .all()
-            .map((callback) => callback.threadId),
+            .map((wait) => wait.threadId),
     );
 
     markThreadPruningPolicyWork(tx, archivedIds, "rate-limits");

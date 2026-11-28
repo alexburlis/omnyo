@@ -220,8 +220,28 @@ export function migrateUsageConsent(db: DbConnection): void {
 export function setAppSettings(db: DbConnection, settings: AppSettings): void {
   const updatedAt = Date.now();
   db.transaction((transaction) => {
+    const existing = new Map(
+      transaction
+        .select({ key: appSettingsValues.key, value: appSettingsValues.value })
+        .from(appSettingsValues)
+        .where(inArray(appSettingsValues.key, [...appSettingsKeys]))
+        .all()
+        .map((row) => [row.key, row.value]),
+    );
+
     for (const key of appSettingsKeys) {
-      writeValue(transaction, key, settings[key], updatedAt);
+      const nextText = JSON.stringify(settings[key]);
+
+      if (existing.get(key) !== nextText) {
+        transaction
+          .insert(appSettingsValues)
+          .values({ key, value: nextText, updatedAt })
+          .onConflictDoUpdate({
+            target: appSettingsValues.key,
+            set: { value: nextText, updatedAt },
+          })
+          .run();
+      }
     }
 
     transaction

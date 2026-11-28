@@ -4,7 +4,6 @@ import {
   mkdir,
   readFile,
   readdir,
-  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -24,11 +23,6 @@ import {
 } from "@omnyo/server-contract";
 import { validatePluginArtifactMeta } from "./app-bundle.js";
 import { readPluginManifest, type PluginManifest } from "./manifest.js";
-import {
-  assertOmnyoStagedStateRoot,
-  writeJsonFileAtomically,
-  type OmnyoStagedStateRoot,
-} from "@omnyo/server-archive";
 
 const inventoryName = ".omnyo-builtin-files.json";
 
@@ -290,32 +284,15 @@ export async function stageBuiltinPluginArtifact(args: {
   bundledRootDir: string;
   candidate: NonNullable<PluginApplyUpdateRequest["bundledCandidate"]>;
   checkCompatibility: (manifest: PluginManifest) => string | undefined;
-  identityAdoption?: { stage: OmnyoStagedStateRoot; artifactId: string };
 }) {
   const candidate = pluginApplyUpdateRequestSchema.parse({
     bundledCandidate: args.candidate,
   }).bundledCandidate;
 
   if (candidate === undefined) throw new Error("Bundled candidate required");
-  const adoption = args.identityAdoption;
 
-  if (adoption !== undefined) {
-    await assertOmnyoStagedStateRoot(adoption.stage);
-
-    if (
-      adoption.stage.dataDir !== args.dataDir ||
-      !/^identity_v1_[a-f0-9]{64}$/u.test(adoption.artifactId)
-    )
-      throw new Error("Bundled identity artifact owner differs");
-  }
-
-  const id = adoption?.artifactId ?? randomUUID();
+  const id = randomUUID();
   const rootDir = join(args.dataDir, "plugins", "cache", "builtin", id);
-
-  const registeredRoot =
-    adoption === undefined
-      ? rootDir
-      : join(adoption.stage.destinationDataDir, "plugins/cache/builtin", id);
 
   const paths = new Set<string>();
   let total = 0;
@@ -345,136 +322,17 @@ export async function stageBuiltinPluginArtifact(args: {
 
   const existingInventory = await readOptionalBuiltinPluginInventory(rootDir);
 
-  if (
-    existingInventory !== null &&
-    (adoption === undefined ||
-      existingInventory.raw.toString("utf8") !== inventory)
-  )
+  if (existingInventory !== null)
     throw new Error("Bundled identity artifact inventory collision");
 
-  async function ensureIdentityDirectory(path: string): Promise<void> {
-    const info = await lstat(path).catch((error: unknown) => {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT")
-        return null;
-      throw error;
-    });
-
-    if (info !== null && (!info.isDirectory() || info.isSymbolicLink()))
-      throw new Error("Bundled identity artifact directory collision");
-
-    if (info === null) await mkdir(path);
-
-    if ((await realpath(path)) !== path)
-      throw new Error(
-        "Bundled identity artifact parent resolves outside its owner",
-      );
-  }
-
-  if (adoption !== undefined) {
-    const receiptPath = join(adoption.stage.jobDir, `builtin-stage-${id}.json`);
-
-    const binding = {
-      version: 1,
-      migrationId: adoption.stage.migrationId,
-      artifactId: id,
-      rootDir,
-      registeredRoot,
-      inventoryDigest: digest(inventory),
-    };
-
-    const previous = await readFile(receiptPath, "utf8").then(
-      (raw) =>
-        z
-          .object({
-            version: z.literal(1),
-            migrationId: z.string(),
-            artifactId: z.string(),
-            rootDir: z.string(),
-            registeredRoot: z.string(),
-            inventoryDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-          })
-          .strict()
-          .parse(JSON.parse(raw)),
-      (error: unknown) => {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          error.code === "ENOENT"
-        )
-          return null;
-        throw error;
-      },
-    );
-
-    if (previous === null) {
-      if (
-        await lstat(rootDir).then(
-          () => true,
-          (error: unknown) => {
-            if (
-              error instanceof Error &&
-              "code" in error &&
-              error.code === "ENOENT"
-            )
-              return false;
-            throw error;
-          },
-        )
-      )
-        throw new Error("Bundled identity artifact target collision");
-      await writeJsonFileAtomically(receiptPath, binding, true);
-    } else if (JSON.stringify(previous) !== JSON.stringify(binding))
-      throw new Error("Bundled identity artifact receipt collision");
-  }
-
-  if (adoption === undefined) {
-    await mkdir(dirname(rootDir), { recursive: true });
-    await mkdir(rootDir);
-  } else {
-    let directory = adoption.stage.dataDir;
-
-    for (const segment of ["plugins", "cache", "builtin", id]) {
-      directory = join(directory, segment);
-      await ensureIdentityDirectory(directory);
-    }
-  }
+  await mkdir(dirname(rootDir), { recursive: true });
+  await mkdir(rootDir);
 
   try {
     for (const file of files) {
       const path = join(rootDir, file.path);
-
-      if (adoption === undefined)
-        await mkdir(dirname(path), { recursive: true });
-      else {
-        let directory = rootDir;
-
-        for (const segment of file.path.split("/").slice(0, -1)) {
-          directory = join(directory, segment);
-          await ensureIdentityDirectory(directory);
-        }
-      }
-
-      const existing =
-        adoption === undefined
-          ? null
-          : await lstat(path).catch((error: unknown) => {
-              if (
-                error instanceof Error &&
-                "code" in error &&
-                error.code === "ENOENT"
-              )
-                return null;
-              throw error;
-            });
-
-      if (existing !== null) {
-        if (
-          !existing.isFile() ||
-          existing.isSymbolicLink() ||
-          digest(await readFile(path)) !== file.sha256
-        )
-          throw new Error("Bundled identity artifact partial-write collision");
-      } else await writeFile(path, file.bytes, { flag: "wx" });
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, file.bytes, { flag: "wx" });
     }
 
     const manifest = await readPluginManifest(rootDir);
@@ -502,37 +360,24 @@ export async function stageBuiltinPluginArtifact(args: {
       args.row.id,
       manifest.version,
     );
-    const previousArtifact = getPluginArtifact(args.db, id);
+    createPluginArtifact(args.db, {
+      id,
+      pluginId: args.row.id,
+      sourceKind: "builtin",
+      npmResolvedVersion: null,
+      gitResolvedCommit: null,
+      gitCheckoutRoot: null,
+      bundledRootDir: args.bundledRootDir,
+      path: rootDir,
+      integrity: digest(inventory),
+      contentHash: digest(inventory),
+      validationResult: "valid",
+      validatedAt: Date.now(),
+    });
 
-    if (previousArtifact !== undefined) {
-      if (
-        previousArtifact.pluginId !== args.row.id ||
-        previousArtifact.sourceKind !== "builtin" ||
-        previousArtifact.path !== registeredRoot ||
-        previousArtifact.contentHash !== digest(inventory) ||
-        previousArtifact.bundledRootDir !== args.bundledRootDir
-      )
-        throw new Error("Bundled identity artifact record collision");
-    } else
-      createPluginArtifact(args.db, {
-        id,
-        pluginId: args.row.id,
-        sourceKind: "builtin",
-        npmResolvedVersion: null,
-        gitResolvedCommit: null,
-        gitCheckoutRoot: null,
-        bundledRootDir: args.bundledRootDir,
-        path: registeredRoot,
-        integrity: digest(inventory),
-        contentHash: digest(inventory),
-        validationResult: "valid",
-        validatedAt: Date.now(),
-      });
-
-    return { artifactId: id, rootDir: registeredRoot, manifest };
+    return { artifactId: id, rootDir, manifest };
   } catch (error) {
-    if (adoption === undefined)
-      await rm(rootDir, { recursive: true, force: true });
+    await rm(rootDir, { recursive: true, force: true });
     throw error;
   }
 }

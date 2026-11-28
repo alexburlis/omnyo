@@ -257,14 +257,11 @@ describe("file-backed history outline workers", () => {
       expect(assistant.response.items).toEqual([first.response.items[1]]);
       expect(
         db.$client
-          .prepare("SELECT COUNT(*) AS count FROM thread_conversation_outlines")
-          .get(),
-      ).toEqual({ count: 0 });
-      expect(
-        db.$client
-          .prepare("SELECT COUNT(*) AS count FROM thread_timeline_records")
-          .get(),
-      ).toEqual({ count: 0 });
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('thread_conversation_outlines', 'thread_timeline_records')",
+          )
+          .all(),
+      ).toEqual([]);
 
       const cache = openHistoryCache(historyCachePath(db.$client.name), {
         readonly: true,

@@ -1510,6 +1510,7 @@ export function migrate(db: DbConnection, options: MigrateOptions = {}): void {
     assertNoDuplicatePendingInteractionProviderRequests(db);
     applyDeferredDestructiveLegacyCleanup(db, migrationsFolder);
     skipEventLargeValuesRoundTripForInlineEvents(db, migrationsFolder);
+    seedKeepAwakePluginConfiguration(db);
 
     const stagedConnectMachineId = stageExistingConnectMachineIdColumn(
       db,

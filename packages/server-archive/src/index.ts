@@ -1,29 +1,6 @@
-export {
-  adoptLegacyAppUpdateFilesV1,
-  assertLegacyAppUpdateOwnerStoppedV1,
-  projectLegacyAppUpdateInventoryPathV1,
-} from "./legacy-app-update-files-v1.js";
-
-export {
-  createOriginAdoptionMetadataV1,
-  originAdoptionRecordSchemaV1,
-} from "./origin-adoption-metadata-v1.js";
-
-export {
-  inspectMacStateAclV1,
-  copyMacStateAclV1,
-} from "../mac-state-acl-v1.mjs";
-
-export { legacyInstalledRuntimeVersionV1Schema } from "./legacy-runtime-identity-v1.js";
-
 export { deleteOldServerCopy } from "./delete-old-copy.js";
 
 export { assertServerArchiveFormat } from "./archive-format.js";
-
-export {
-  legacyRuntimeArchiveV1Schema,
-  readLegacyRuntimeArchiveFilesV1,
-} from "./legacy-runtime-archive-v1.js";
 
 export {
   runWindowsStateOwnerProcess,
@@ -106,23 +83,3 @@ export * from "./runtime-identity.js";
 export * from "./maintenance-hold.js";
 
 export * from "./held-runtime-repair.js";
-
-export {
-  inspectOmnyoStateRootForAdoptionV2,
-  readOmnyoStateRootJobBindingV2,
-  restoreUnstagedOmnyoSourceFenceV1,
-  stageOmnyoStateRootFromOwnerV2,
-  verifyOmnyoStateRootDatabaseV2,
-  verifyOmnyoSourceDatabaseCapacityV2,
-  inspectOmnyoStateRoot,
-  OmnyoStateWorkPendingError,
-  preflightOmnyoStateRootKindsV1,
-  stageOmnyoStateRoot,
-  rollBackOmnyoStateRoot,
-  type OmnyoStateRootInput,
-  type OmnyoStagedStateRoot,
-  assertOmnyoStagedStateRoot,
-  prepareHeldIdentitySourceFenceV1,
-  assertHeldIdentitySourceFenceV1,
-  assertOmnyoStateRootRollbackSelected,
-} from "./omnyo-state-root.js";

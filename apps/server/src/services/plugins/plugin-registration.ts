@@ -58,7 +58,6 @@ import type {
   RegisterInstalledArgs,
 } from "./managed-plugin-artifacts.js";
 import { commitInstall } from "./install-cancellation.js";
-import { assertOmnyoPluginNamespacesAdopted } from "./omnyo-plugin-state-v1.js";
 import type { PluginServiceDeps } from "./plugin-service-internal.js";
 import {
   gitResolvedVersion,
@@ -848,8 +847,6 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
   async function reconcileBundled(
     mode: "startup" | "resume" = "startup",
   ): Promise<void> {
-    assertOmnyoPluginNamespacesAdopted(deps.db);
-
     for (const bundled of bundledPlugins) {
       const source = builtinPluginSource(bundled.name);
       const defaultEnabled = isBundledPluginEnabledByDefault(bundled);

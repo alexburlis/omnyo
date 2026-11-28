@@ -269,52 +269,6 @@ export const uiPreferences = sqliteTable("ui_preferences", {
   updatedAt: integer("updated_at").notNull(),
 });
 
-export const appSettings = sqliteTable("app_settings", {
-  id: text("id").primaryKey(),
-  caffeinate: integer("caffeinate", { mode: "boolean" })
-    .notNull()
-    .default(false),
-  showKeyboardHints: integer("show_keyboard_hints", { mode: "boolean" })
-    .notNull()
-    .default(true),
-  steerActiveThreadOnEnter: integer("steer_active_thread_on_enter", {
-    mode: "boolean",
-  })
-    .notNull()
-    .default(false),
-  showUnhandledProviderEvents: integer("show_unhandled_provider_events", {
-    mode: "boolean",
-  })
-    .notNull()
-    .default(false),
-  codexMemoryEnabled: integer("codex_memory_enabled", { mode: "boolean" })
-    .notNull()
-    .default(true),
-  claudeCodeMemoryEnabled: integer("claude_code_memory_enabled", {
-    mode: "boolean",
-  })
-    .notNull()
-    .default(true),
-  codexSubagentsDisabled: integer("codex_subagents_disabled", {
-    mode: "boolean",
-  })
-    .notNull()
-    .default(false),
-  claudeCodeSubagentsDisabled: integer("claude_code_subagents_disabled", {
-    mode: "boolean",
-  })
-    .notNull()
-    .default(false),
-  claudeCodeWorkflowsDisabled: integer("claude_code_workflows_disabled", {
-    mode: "boolean",
-  })
-    .notNull()
-    .default(false),
-  keybindingOverrides: text("keybinding_overrides").notNull().default("[]"),
-  onboardingCompletedAt: text("onboarding_completed_at"),
-  updatedAt: integer("updated_at").notNull(),
-});
-
 export const installedPlugins = sqliteTable("plugins", {
   id: text("id").primaryKey(),
   source: text("source").notNull(),
@@ -847,17 +801,6 @@ export const threadSearchSegments = sqliteTable(
   ],
 );
 
-export const threadConversationOutlines = sqliteTable(
-  "thread_conversation_outlines",
-  {
-    threadId: text("thread_id")
-      .primaryKey()
-      .references(() => threads.id, { onDelete: "cascade" }),
-    projectionKey: text("projection_key").notNull(),
-    itemsJson: text("items_json").notNull(),
-  },
-);
-
 export const threadHistoryEpochs = sqliteTable("thread_history_epochs", {
   threadId: text("thread_id")
     .primaryKey()
@@ -866,35 +809,6 @@ export const threadHistoryEpochs = sqliteTable("thread_history_epochs", {
   rewriteEpoch: text("rewrite_epoch").notNull().default(""),
   highWaterSequence: integer("high_water_sequence").notNull().default(0),
 });
-
-export const threadTimelineRecords = sqliteTable(
-  "thread_timeline_records",
-  {
-    key: text("key").primaryKey(),
-    threadId: text("thread_id")
-      .notNull()
-      .references(() => threads.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["page", "root"] }).notNull(),
-    body: text("body").notNull(),
-    byteSize: integer("byte_size").notNull(),
-    createdAt: integer("created_at").notNull(),
-    expiresAt: integer("expires_at"),
-  },
-  (table) => [
-    index("thread_timeline_records_created_key_idx").on(
-      table.createdAt,
-      table.key,
-    ),
-    check(
-      "thread_timeline_records_kind_check",
-      sql`${table.kind} IN ('page', 'root')`,
-    ),
-    check(
-      "thread_timeline_records_byte_size_check",
-      sql`${table.byteSize} >= 0`,
-    ),
-  ],
-);
 
 export const threadDynamicContextFileStates = sqliteTable(
   "thread_dynamic_context_file_states",
@@ -1387,23 +1301,6 @@ export const threadQuestions = sqliteTable(
   (table) => [
     index("thread_questions_thread_state_idx").on(table.threadId, table.state),
   ],
-);
-
-export const threadCallbacks = sqliteTable(
-  "thread_callbacks",
-  {
-    threadId: text("thread_id")
-      .primaryKey()
-      .references(() => threads.id, { onDelete: "cascade" }),
-    id: text("id").notNull(),
-    sourceThreadId: text("source_thread_id"),
-    sourceTitle: text("source_title").notNull(),
-    reason: text("reason").notNull(),
-    createdAt: integer("created_at").notNull(),
-    afterSeq: integer("after_seq").notNull(),
-    matchText: text("match_text").notNull(),
-  },
-  (table) => [index("thread_callbacks_source_idx").on(table.sourceThreadId)],
 );
 
 export const threadOwnerInputs = sqliteTable(

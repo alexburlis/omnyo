@@ -4,11 +4,6 @@
   "version": "0.0.1",
   "type": "module",
   "exports": {
-    "./test/omnyo-root-fixture": {
-      "source": "./test/omnyo-root-fixture.ts",
-      "types": "./test/omnyo-root-fixture.ts",
-      "default": "./test/omnyo-root-fixture.ts"
-    },
     "./runtime-identity": {
       "source": "./src/runtime-identity.ts",
       "types": "./src/runtime-identity.ts",
@@ -24,19 +19,10 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
-    "./test/omnyo-worker-root-fixture": {
-      "source": "./test/omnyo-worker-root-fixture.ts",
-      "types": "./test/omnyo-worker-root-fixture.ts",
-      "default": "./test/omnyo-worker-root-fixture.ts"
-    },
     "./test/omnyo-worker-runtime-fixture": {
       "source": "./test/omnyo-worker-runtime-fixture.ts",
       "types": "./test/omnyo-worker-runtime-fixture.ts",
       "default": "./test/omnyo-worker-runtime-fixture.ts"
-    },
-    "./mac-state-acl-v1": {
-      "types": "./mac-state-acl-v1.d.mts",
-      "default": "./mac-state-acl-v1.mjs"
     }
   },
   "types": "./src/index.ts",

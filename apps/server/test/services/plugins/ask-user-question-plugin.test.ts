@@ -14,16 +14,17 @@ import {
   seedThread,
 } from "../../helpers/seed.js";
 import {
-  createTestAppHarness,
-  type TestAppHarness,
+  startTestServer,
+  type RunningTestServer,
 } from "../../helpers/test-app.js";
 
 describe("ask-user-question builtin plugin", () => {
-  let harness: TestAppHarness;
+  let harness: RunningTestServer;
   let requestValue = 1;
 
   beforeEach(async () => {
-    harness = await createTestAppHarness();
+    harness = await startTestServer();
+    harness.pluginService.bindSdk({ baseUrl: harness.baseUrl });
 
     const entry = await harness.pluginService.install(
       builtinPluginSource("ask-user-question"),
@@ -35,8 +36,7 @@ describe("ask-user-question builtin plugin", () => {
   });
 
   afterEach(async () => {
-    await harness.pluginService.stop();
-    await harness.cleanup();
+    await harness.close();
   });
 
   async function dynamicToolsFor(args: {

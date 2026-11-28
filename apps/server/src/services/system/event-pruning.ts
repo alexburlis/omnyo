@@ -1,7 +1,7 @@
 import { performance } from "node:perf_hooks";
 import {
   getThread,
-  getThreadEventRewriteGeneration,
+  listThreadRewriteEpochs,
   advanceThreadPruning,
 } from "@omnyo/db";
 import type { ThreadEventType } from "@omnyo/domain";
@@ -80,12 +80,23 @@ export function pruneThreadEventHistory(
   };
 }
 
+function readThreadRewriteEpochBestEffort(
+  db: AppDeps["db"],
+  threadId: string,
+): string | null {
+  try {
+    return listThreadRewriteEpochs(db, [threadId]).get(threadId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function pruneThreadEventHistoryBestEffort(
   deps: Pick<AppDeps, "db" | "logger" | "hub">,
   args: PruneThreadEventHistoryArgs,
 ): ThreadEventPruningResult | null {
   const startedAt = performance.now();
-  const generation = getThreadEventRewriteGeneration(args.threadId);
+  const rewriteEpoch = readThreadRewriteEpochBestEffort(deps.db, args.threadId);
 
   try {
     const result = pruneThreadEventHistory(deps, args);
@@ -119,7 +130,12 @@ export function pruneThreadEventHistoryBestEffort(
 
     return null;
   } finally {
-    if (getThreadEventRewriteGeneration(args.threadId) !== generation) {
+    const nextRewriteEpoch = readThreadRewriteEpochBestEffort(
+      deps.db,
+      args.threadId,
+    );
+
+    if (nextRewriteEpoch !== rewriteEpoch) {
       void purgeCompactedThreadHistories(deps, new Set([args.threadId])).catch(
         (error) =>
           deps.logger.error(
