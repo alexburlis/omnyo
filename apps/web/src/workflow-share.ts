@@ -125,7 +125,7 @@ export async function workflowSharePage(
       throw new Error("Invalid metadata");
 
     return page(
-      `<h1>${escape(metadata.title)}</h1><p>${escape(metadata.description)}</p><p>Shared content is unverified. Review its instructions in Omnyo before saving a disabled copy. Confirm your setup in Omnyo before running. For text workflows, use Omnyo 1.0.140 or later. Choose a connected Codex or Claude Code model in Setup. Omnyo sends your workflow inputs to that model.</p><p>Workflow actions: ${metadata.capabilities.map((x: string) => escape(x)).join(", ")}</p><nav><a href="omnyo://workflows/import/${id}">Open in Omnyo</a><a href="${MACOS_DOWNLOAD_URL}">Download Omnyo</a><a href="${WORKFLOW_RELAY_ORIGIN}/api/workflow-shares/${id}/file">Download workflow file</a></nav><p><a href="/abuse">Report this link</a> · <a href="/privacy">Privacy</a> · <a href="/imprint">Imprint</a></p>`,
+      `<h1>${escape(metadata.title)}</h1><p>${escape(metadata.description)}</p><p>Shared content is unverified. Review its instructions in Omnyo before saving a disabled copy. Confirm your setup in Omnyo before running. For text workflows, use Omnyo 1.0.143 or later. Choose a connected Codex or Claude Code model in Setup. Omnyo sends your workflow inputs to that model.</p><p>Workflow actions: ${metadata.capabilities.map((x: string) => escape(x)).join(", ")}</p><nav><a href="omnyo://workflows/import/${id}">Open in Omnyo</a><a href="${MACOS_DOWNLOAD_URL}">Download Omnyo</a><a href="${WORKFLOW_RELAY_ORIGIN}/api/workflow-shares/${id}/file">Download workflow file</a></nav><p><a href="/abuse">Report this link</a> · <a href="/privacy">Privacy</a> · <a href="/imprint">Imprint</a></p>`,
     );
   } catch {
     return page(

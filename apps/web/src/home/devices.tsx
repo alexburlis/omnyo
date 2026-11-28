@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-import { Mark } from "../open-5/page";
+import { Mark } from "./kinetic-shell";
 
 interface Chat {
   title: string;

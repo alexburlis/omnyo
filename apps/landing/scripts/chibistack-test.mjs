@@ -804,24 +804,67 @@ try {
     }),
   );
 
-  const files = [
-    asset,
-    "/logo.png",
-    "/model.glb",
-    "/releases/latest.json",
-    "/og.png",
-  ];
+  const files = [asset, "/logo.png", "/releases/latest.json", "/og.png"];
 
   const responses = await Promise.all(files.map(get));
   assert.match(
     responses.at(1).headers.get("content-type") ?? "",
     /^image\/png/,
   );
-  assert.match(
-    responses.at(2).headers.get("content-type") ?? "",
-    /^model\/gltf-binary/,
-  );
   assert.match(responses.at(0).headers.get("cache-control") ?? "", /immutable/);
+
+  for (const response of [home, responses.at(1)]) {
+    assertHeaders(response, "security headers", {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "x-frame-options": "deny",
+    });
+  }
+
+  const rawEncoding = (path, acceptEncoding) =>
+    new Promise((resolve, reject) => {
+      const request = httpRequest(
+        {
+          host: "127.0.0.1",
+          port,
+          path,
+          headers: { "accept-encoding": acceptEncoding },
+        },
+        (response) => {
+          response.resume();
+          response.once("end", () =>
+            resolve({
+              status: response.statusCode,
+              encoding: response.headers["content-encoding"] ?? null,
+            }),
+          );
+        },
+      );
+
+      request.once("error", reject);
+      request.end();
+    });
+
+  const brHome = await rawEncoding("/", "br");
+  assert.equal(brHome.status, 200);
+  assert.notEqual(
+    brHome.encoding,
+    "gzip",
+    "a br-only client must never receive gzip",
+  );
+
+  const gzipHome = await rawEncoding("/", "gzip");
+  assert.equal(gzipHome.status, 200);
+  assert.equal(gzipHome.encoding, "gzip");
+
+  const brAsset = await rawEncoding(asset, "br");
+  assert.equal(brAsset.status, 200);
+  assert.notEqual(
+    brAsset.encoding,
+    "gzip",
+    "a br-only client must never receive gzip for static assets",
+  );
+
   await Promise.all(
     responses.map(async (response) => {
       assert.ok(
@@ -849,6 +892,9 @@ try {
 
   const dropped = [
     "/dashboard",
+    "/lab",
+    "/lab/open-1",
+    "/model.glb",
     "/marketplace",
     "/marketplace/v2/marketplace.json",
     "/api/subscribe",

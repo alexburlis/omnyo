@@ -2,8 +2,8 @@ import "./yours.css";
 
 import type { CSSProperties } from "react";
 
-import { at } from "../open-5/page";
-import { STREAM_REACH_SPAN } from "../open-5/particles";
+import { at } from "./kinetic-shell";
+import { STREAM_REACH_SPAN } from "./particles";
 
 const TITLE = [
   { text: "Your machines.", start: -0.72 },
