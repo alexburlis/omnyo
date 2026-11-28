@@ -100,6 +100,13 @@ async function assertSwitchable(
 
   const operation = await getWorkspaceGitOperation(cwd);
 
+  if (operation.kind === "unknown") {
+    throw new WorkspaceError(
+      "checkout_unknown",
+      `Cannot inspect current checkout: ${operation.reason}`,
+    );
+  }
+
   if (operation.kind !== "none" && operation.hasConflicts) {
     throw new WorkspaceError(
       "checkout_conflicts",

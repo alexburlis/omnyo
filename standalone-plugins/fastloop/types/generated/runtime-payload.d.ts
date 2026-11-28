@@ -5,4 +5,5 @@ export declare const runtimeMetadata: {
   lock: z.infer<typeof runtimeLockSchema>;
   manifest: RuntimeManifest;
 };
+
 export declare const packageArchiveBase64: string;

@@ -90,7 +90,7 @@ function thread(id: string, overrides: Partial<PluginSidebarThread> = {}): Plugi
     queuedWork: "none",
     hasPendingInteraction: false,
     activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 },
-    indicator: "none",
+    indicator: "open",
     indicatorLabel: null,
     isUnread: false,
     isPinned: false,

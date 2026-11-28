@@ -345,7 +345,6 @@ function ThreadTrailingIndicator({
 }) {
   const {
     indicatorKind,
-    rowStatusIsVisible,
     rowStatus: resolvedRowStatus,
     accessibleLabel,
   } = resolveThreadStatus(state, rowStatus, stopping);

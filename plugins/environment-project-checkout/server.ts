@@ -143,6 +143,10 @@ export default async function checkoutPlugin(api: PluginApi): Promise<void> {
         return null;
     }
 
+    if (operation.kind === "unknown") {
+      return null;
+    }
+
     if (operation.kind !== "none" && operation.hasConflicts) {
       return CONFLICTS_MESSAGE;
     }
