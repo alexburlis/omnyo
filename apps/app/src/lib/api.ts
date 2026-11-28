@@ -1,4 +1,5 @@
 import { extractErrorMessage, toRecord } from "@omnyo/core-ui";
+import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import type { SystemVoiceTranscriptionResponse } from "@omnyo/server-contract";
 import type { VoiceTranscriptionContext } from "@omnyo/server-contract";
 import { apiClient, toRelativeUrl } from "./api-server";
@@ -24,25 +25,6 @@ function normalizeErrorText(raw: string): string {
 
 export function requestOptions(signal?: AbortSignal) {
   return signal ? { init: { signal } } : undefined;
-}
-
-export class HttpError extends Error {
-  readonly status: number;
-  readonly code?: string;
-  readonly body?: unknown;
-
-  constructor(args: {
-    status: number;
-    message: string;
-    code?: string;
-    body?: unknown;
-  }) {
-    super(`HTTP ${args.status}: ${args.message}`);
-    this.name = "HttpError";
-    this.status = args.status;
-    this.code = args.code;
-    this.body = args.body;
-  }
 }
 
 function parseHttpError(
@@ -112,10 +94,10 @@ async function throwHttpError(res: Response): Promise<never> {
     res.headers.get("content-type"),
   );
 
-  throw new HttpError({
+  throw new OmnyoHttpError({
     status: res.status,
     message,
-    code: extractErrorCode(body),
+    code: extractErrorCode(body) ?? null,
     body,
   });
 }

@@ -40,7 +40,6 @@ import { NotificationCenter } from "@/components/notifications/NotificationCente
 import {
   resolveAutomationBreadcrumbs,
   resolvePluginsWorkspaceHeaderMeta,
-  resolveSkillsWorkspaceHeaderMeta,
   resolveToolsBreadcrumbs,
 } from "@/components/tools/tools-navigation";
 import { AppBreadcrumbs } from "./AppBreadcrumbs";
@@ -102,7 +101,6 @@ import {
   getThreadRoutePath,
   isPluginsRoutePath,
   isProjectlessProjectId,
-  isSkillsRoutePath,
   PLUGIN_PANEL_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
@@ -739,11 +737,10 @@ export function AppLayout({ children }: AppLayoutProps) {
     matchPath(`${SETTINGS_ROUTE_PATH}/*`, location.pathname) !== null;
 
   const isPluginsWorkspace = isPluginsRoutePath(location.pathname);
-  const isSkillsWorkspace = isSkillsRoutePath(location.pathname);
 
   const backToAppRoutePath = isGlobalSettingsView
     ? appRoutePath
-    : isPluginsWorkspace || isSkillsWorkspace
+    : isPluginsWorkspace
       ? toolsBackRoutePath
       : null;
 
@@ -904,9 +901,10 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   const documentTitleBreadcrumbs = toolsBreadcrumbs ?? automationBreadcrumbs;
 
-  const resourceWorkspaceHeaderMeta =
-    resolvePluginsWorkspaceHeaderMeta(location.pathname, location.search) ??
-    resolveSkillsWorkspaceHeaderMeta(location.pathname);
+  const resourceWorkspaceHeaderMeta = resolvePluginsWorkspaceHeaderMeta(
+    location.pathname,
+    location.search,
+  );
 
   const meta =
     resourceWorkspaceHeaderMeta?.kind === "section-title"
@@ -1116,9 +1114,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                           ? "settings"
                           : isPluginsWorkspace
                             ? "plugins"
-                            : isSkillsWorkspace
-                              ? "skills"
-                              : "app"
+                            : "app"
                       }
                       onResizeMouseDown={handleResizeMouseDown}
                       isResizing={isSidebarResizing}

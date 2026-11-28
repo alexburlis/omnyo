@@ -140,7 +140,7 @@ import {
   isProjectlessProjectId,
 } from "@/lib/route-paths";
 import { sdk } from "@/lib/sdk";
-import { prepareComposerAttachmentSubmission } from "@/lib/composer-attachment-submission";
+import { runComposerDraftSubmission } from "@/lib/run-composer-draft-submission";
 import {
   isPendingChatId,
   reservePendingChatSubmission,
@@ -1998,101 +1998,100 @@ export function NewThreadComposer({
           ? capturePendingUploads()
           : (explicitUploads ?? null);
 
-      const attachmentSubmission = prepareComposerAttachmentSubmission({
+      await runComposerDraftSubmission({
         scope: draftStorage,
         draft: submittedDraft,
         uploads,
-      });
-
-      const request: NewThreadComposerSubmission = {
-        projectId,
-        providerId: selectedProviderId,
-        model: selectedThreadModel,
-        reasoningLevel,
-        permissionMode,
-        ...(supportsServiceTier && serviceTier ? { serviceTier } : {}),
-        ...(Object.keys(sessionOptionSelections).length > 0
-          ? { sessionOptions: sessionOptionSelections }
-          : {}),
-        executionInputSources: sources,
-        environment: submissionEnvironment,
-        input: attachmentSubmission.input,
-        ...(sendReservation === undefined ? {} : { sendReservation }),
-        ...(uploads === null
-          ? {}
-          : {
-              capturedUploads: uploads,
-              prepareInput: attachmentSubmission.prepareInput,
-            }),
-        ...(submitOptions?.sendAt === undefined
-          ? {}
-          : { sendAt: submitOptions.sendAt }),
-        ...(pluginSubmission === undefined ? {} : { pluginSubmission }),
-        ...(heldWait === undefined ? {} : { expectedPluginWait: heldWait }),
-      };
-
-      if (explicitDraft === undefined) {
-        isSubmittingRef.current = true;
-        setIsSubmitting(true);
-      }
-
-      setAttachmentError(null);
-
-      const clearedSubmittedDraft =
-        explicitDraft === undefined &&
-        promptDraft.clearIfCurrentMatches(submittedDraft);
-
-      recordTelemetryEvent({
-        name: "new_thread_submit",
-        properties: { outcome: "started" },
-      });
-
-      try {
-        let submission: void | Promise<void>;
-
-        try {
-          registerNewChatStagedCallback(request, () =>
-            attachmentSubmission.complete(),
-          );
-          submission = onSubmit(request);
-
-          if (explicitDraft === undefined) clearReuseEnvironment();
-        } finally {
-          if (explicitDraft === undefined) {
-            isSubmittingRef.current = false;
-            setIsSubmitting(false);
-          }
-        }
-
-        await submission;
-        attachmentSubmission.complete();
-        recordTelemetryEvent({
-          name: "new_thread_submit",
-          properties: { outcome: "accepted" },
-        });
-      } catch (submitError) {
-        recordTelemetryEvent({
-          name: "new_thread_submit",
-          properties: { outcome: "failed" },
-        });
-
-        if (
-          clearedSubmittedDraft ||
+        clearDraft:
+          explicitDraft === undefined
+            ? {
+                kind: "match",
+                clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
+                requireCleared: false,
+              }
+            : { kind: "none" },
+        clearAttachmentError: () => setAttachmentError(null),
+        restoreFailedDraft: (failedDraft) =>
+          restoreFailedPromptDraft(
+            resolvePendingThreadDraftScope(draftStorage),
+            failedDraft,
+          ),
+        shouldRestoreFailed: ({ clearedDraft, uploads: submittedUploads }) =>
+          clearedDraft ||
           explicitDraft !== undefined ||
-          uploads !== null
-        ) {
-          attachmentSubmission.restoreFailed((failedDraft) =>
-            restoreFailedPromptDraft(
-              resolvePendingThreadDraftScope(draftStorage),
-              failedDraft,
-            ),
-          );
-        } else {
-          attachmentSubmission.complete();
-        }
+          submittedUploads !== null,
+        onPrepare: () => {
+          if (explicitDraft === undefined) {
+            isSubmittingRef.current = true;
+            setIsSubmitting(true);
+          }
 
-        throw submitError;
-      }
+          return "continue";
+        },
+        onBeforeDispatch: () => {
+          recordTelemetryEvent({
+            name: "new_thread_submit",
+            properties: { outcome: "started" },
+          });
+        },
+        onDispatch: async (attachmentSubmission, { markStaged }) => {
+          const request: NewThreadComposerSubmission = {
+            projectId,
+            providerId: selectedProviderId,
+            model: selectedThreadModel,
+            reasoningLevel,
+            permissionMode,
+            ...(supportsServiceTier && serviceTier ? { serviceTier } : {}),
+            ...(Object.keys(sessionOptionSelections).length > 0
+              ? { sessionOptions: sessionOptionSelections }
+              : {}),
+            executionInputSources: sources,
+            environment: submissionEnvironment,
+            input: attachmentSubmission.input,
+            ...(sendReservation === undefined ? {} : { sendReservation }),
+            ...(uploads === null
+              ? {}
+              : {
+                  capturedUploads: uploads,
+                  prepareInput: attachmentSubmission.prepareInput,
+                }),
+            ...(submitOptions?.sendAt === undefined
+              ? {}
+              : { sendAt: submitOptions.sendAt }),
+            ...(pluginSubmission === undefined ? {} : { pluginSubmission }),
+            ...(heldWait === undefined ? {} : { expectedPluginWait: heldWait }),
+          };
+
+          let submission: void | Promise<void>;
+
+          try {
+            registerNewChatStagedCallback(request, markStaged);
+            submission = onSubmit(request);
+
+            if (explicitDraft === undefined) clearReuseEnvironment();
+          } finally {
+            if (explicitDraft === undefined) {
+              isSubmittingRef.current = false;
+              setIsSubmitting(false);
+            }
+          }
+
+          await submission;
+        },
+        onComplete: () => {
+          recordTelemetryEvent({
+            name: "new_thread_submit",
+            properties: { outcome: "accepted" },
+          });
+        },
+        onError: () => {
+          recordTelemetryEvent({
+            name: "new_thread_submit",
+            properties: { outcome: "failed" },
+          });
+        },
+        rethrowError: true,
+      });
     },
     [
       clearReuseEnvironment,

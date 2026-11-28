@@ -11,7 +11,7 @@ import {
 import { PromptMentionIcon } from "@/components/promptbox/mentions/PromptMentionIcon";
 import { promptMentionClipboardDataAttributes } from "@/components/promptbox/mentions/prompt-mention-clipboard";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
-import { useThreadRoutePath } from "@/components/thread/ThreadTitleMentions";
+import { useThreadRoutePath } from "@/components/thread/thread-title-mention-context";
 
 interface PromptMentionPillProps {
   interactive?: boolean;

@@ -82,9 +82,33 @@ export function truncateToWidthAtWordBoundary(
   text: string,
   maxWidth: number,
 ): string {
-  if (displayWidth(text) <= maxWidth) {
-    return text;
-  }
+  const graphemeIterator = graphemes(text)[Symbol.iterator]();
+  let nextGrapheme = graphemeIterator.next();
+  let width = 0;
+  let hardCutEnd = 0;
+  let exceeded = false;
+
+  const advanceGraphemesTo = (limitIndex: number): void => {
+    while (
+      !exceeded &&
+      !nextGrapheme.done &&
+      nextGrapheme.value.index < limitIndex
+    ) {
+      const current = nextGrapheme.value;
+      const nextWidth = width + graphemeWidth(current.segment);
+
+      if (nextWidth > maxWidth) {
+        exceeded = true;
+        width = nextWidth;
+
+        break;
+      }
+
+      width = nextWidth;
+      hardCutEnd = current.index + current.segment.length;
+      nextGrapheme = graphemeIterator.next();
+    }
+  };
 
   let end = 0;
 
@@ -94,13 +118,22 @@ export function truncateToWidthAtWordBoundary(
     }
 
     const candidateEnd = segment.index + segment.segment.length;
+    advanceGraphemesTo(candidateEnd);
 
-    if (displayWidth(text.slice(0, candidateEnd)) > maxWidth) {
+    if (exceeded) {
       break;
     }
 
     end = candidateEnd;
   }
 
-  return end > 0 ? text.slice(0, end) : truncateToWidth(text, maxWidth);
+  if (!exceeded) {
+    advanceGraphemesTo(text.length);
+
+    if (!exceeded) {
+      return text;
+    }
+  }
+
+  return end > 0 ? text.slice(0, end) : text.slice(0, hardCutEnd);
 }

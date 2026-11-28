@@ -7,7 +7,7 @@ import {
   QuestionFormHostProvider,
   type QuestionFormHost,
 } from "@omnyo/shared-ui/question-form-host";
-import type { Question } from "./native-question-form";
+import type { Question } from "@omnyo/shared-ui/question-form-state";
 import { QuestionForm } from "./question-form";
 
 const questions: Question[] = [

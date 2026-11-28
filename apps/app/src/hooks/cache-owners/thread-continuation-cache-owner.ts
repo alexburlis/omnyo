@@ -7,11 +7,8 @@ import type {
 } from "@omnyo/server-contract";
 import { startInboxTurn } from "@/lib/inbox-predictions";
 import {
-  sidebarNavigationQueryKey,
   threadContinuationsQueryKey,
-  threadDetailBootstrapQueryKey,
   threadQueryKey,
-  threadsQueryKey,
 } from "../queries/query-keys";
 import {
   predictInboxSnapshot,
@@ -19,14 +16,11 @@ import {
 } from "./inbox-snapshot-cache-owner";
 import { withLocalThreadWork } from "./local-thread-work";
 import {
-  retainPendingComposerThreadState,
-  settlePendingComposerThreadState,
+  beginPendingComposerStatus,
+  cancelPendingComposerThreadStatusReads,
+  settlePendingComposerStatus,
 } from "./pending-composer-cache-owner";
-import {
-  applyToCachedThreadListsAndSidebarNavigation,
-  getCachedSidebarNavigationThreads,
-  updateCachedThread,
-} from "./query-cache";
+import { updateCachedThread } from "./query-cache";
 import { predictCachedThreadSendWait } from "./thread-runtime-cache-owner";
 import {
   projectCachedThreadListEntries,
@@ -62,15 +56,6 @@ const STARTS_TURN: ReadonlySet<ThreadContinueState["action"]> = new Set([
 ]);
 
 let nextContinueToken = 0;
-
-function threadStatusReads(threadId: string) {
-  return [
-    sidebarNavigationQueryKey(),
-    threadsQueryKey(),
-    threadQueryKey(threadId),
-    threadDetailBootstrapQueryKey(threadId),
-  ];
-}
 
 function runningThread<T extends ThreadResponse | ThreadListEntry>(
   thread: T,
@@ -112,11 +97,7 @@ export async function beginContinueThreadTransaction(
 ): Promise<ContinueThreadTransaction | null> {
   if (!predictsContinuedTurn(queryClient, threadId)) return null;
 
-  await Promise.all(
-    threadStatusReads(threadId).map((queryKey) =>
-      queryClient.cancelQueries({ queryKey }),
-    ),
-  );
+  await cancelPendingComposerThreadStatusReads(queryClient, threadId);
 
   const previousThread = queryClient.getQueryData<ThreadResponse>(
     threadQueryKey(threadId),
@@ -125,16 +106,10 @@ export async function beginContinueThreadTransaction(
   nextContinueToken += 1;
   const token = `continue:${threadId}:${nextContinueToken}`;
 
-  retainPendingComposerThreadState(
-    queryClient,
-    threadId,
-    token,
-    "active",
-    previousThread ??
-      getCachedSidebarNavigationThreads(queryClient).find(
-        (thread) => thread.id === threadId,
-      ),
-  );
+  beginPendingComposerStatus(queryClient, threadId, token, "active", {
+    cancelReads: false,
+    previous: previousThread,
+  });
 
   const listRollback = projectCachedThreadListEntries(
     queryClient,
@@ -158,47 +133,15 @@ export async function beginContinueThreadTransaction(
   };
 }
 
-function settleComposerToken(
-  queryClient: QueryClient,
-  { threadId, token }: ContinueThreadTransaction,
-  outcome: "sent" | "queued" | "failed",
-): void {
-  const restore = settlePendingComposerThreadState(
-    queryClient,
-    threadId,
-    token,
-    outcome,
-  );
-
-  if (restore !== null) {
-    applyToCachedThreadListsAndSidebarNavigation(queryClient, (threads) =>
-      threads.map((thread) =>
-        thread.id === threadId && thread.updatedAt <= restore.updatedAt
-          ? { ...thread, ...restore }
-          : thread,
-      ),
-    );
-    updateCachedThread(queryClient, threadId, (thread) =>
-      thread.updatedAt <= restore.updatedAt
-        ? { ...thread, ...restore }
-        : thread,
-    );
-  }
-
-  for (const queryKey of threadStatusReads(threadId))
-    void queryClient.invalidateQueries({ queryKey });
-}
-
 function revertContinueThreadTransaction(
   queryClient: QueryClient,
   transaction: ContinueThreadTransaction,
   outcome: "queued" | "failed",
 ): void {
-  const { threadId } = transaction;
+  const { threadId, token } = transaction;
   transaction.inboxPrediction.discard();
 
-  for (const queryKey of threadStatusReads(threadId))
-    void queryClient.cancelQueries({ queryKey });
+  void cancelPendingComposerThreadStatusReads(queryClient, threadId);
 
   restoreCachedThreadListEntries(queryClient, transaction.listRollback);
 
@@ -213,7 +156,9 @@ function revertContinueThreadTransaction(
       transaction.previousThread,
     );
 
-  settleComposerToken(queryClient, transaction, outcome);
+  settlePendingComposerStatus(queryClient, threadId, token, outcome, {
+    cancelReads: false,
+  });
 }
 
 export function rollbackContinueThreadTransaction(
@@ -234,7 +179,12 @@ export function settleContinueThreadTransaction(
   switch (outcome) {
     case "sent":
       transaction.inboxPrediction.settle();
-      settleComposerToken(queryClient, transaction, "sent");
+      settlePendingComposerStatus(
+        queryClient,
+        transaction.threadId,
+        transaction.token,
+        "sent",
+      );
 
       return;
     case "queued":

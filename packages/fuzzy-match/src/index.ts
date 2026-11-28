@@ -303,46 +303,86 @@ function mergePositions(left: number[], right: number[]): number[] {
   return [...new Set([...left, ...right])].sort((a, b) => a - b);
 }
 
-function getPathSegmentMatch(
-  query: string,
+function compareSegmentCandidateMatch(
+  leftMatch: FzfResultItem<string>,
+  leftSegment: PathSegment,
+  leftSegmentIndex: number,
+  rightMatch: FzfResultItem<string>,
+  rightSegment: PathSegment,
+  rightSegmentIndex: number,
+): number {
+  if (leftMatch.score !== rightMatch.score) {
+    return rightMatch.score - leftMatch.score;
+  }
+
+  if (leftMatch.start !== rightMatch.start) {
+    return leftMatch.start - rightMatch.start;
+  }
+
+  if (leftSegment.text.length !== rightSegment.text.length) {
+    return leftSegment.text.length - rightSegment.text.length;
+  }
+
+  return leftSegmentIndex - rightSegmentIndex;
+}
+
+function getPathSegmentMatchFromLookup(
+  segmentMatches: ReadonlyMap<string, FzfResultItem<string>>,
   pathSegments: readonly PathSegment[],
   startSegmentIndex: number,
   skipFileName: boolean,
 ): PathSegmentMatch | null {
-  const candidates: PathSegmentCandidate[] = pathSegments
-    .map((segment, segmentIndex) => ({ segment, segmentIndex }))
-    .filter(
-      (candidate) =>
-        candidate.segmentIndex >= startSegmentIndex &&
-        !(skipFileName && candidate.segment.isFileName),
-    );
+  let bestMatch: FzfResultItem<string> | null = null;
+  let bestSegment: PathSegment | null = null;
+  let bestSegmentIndex = -1;
 
-  if (candidates.length === 0) {
-    return null;
+  for (
+    let segmentIndex = startSegmentIndex;
+    segmentIndex < pathSegments.length;
+    segmentIndex += 1
+  ) {
+    const segment = pathSegments[segmentIndex];
+
+    if (skipFileName && segment.isFileName) {
+      continue;
+    }
+
+    const match = segmentMatches.get(segment.text);
+
+    if (!match) {
+      continue;
+    }
+
+    if (
+      bestMatch === null ||
+      bestSegment === null ||
+      compareSegmentCandidateMatch(
+        match,
+        segment,
+        segmentIndex,
+        bestMatch,
+        bestSegment,
+        bestSegmentIndex,
+      ) < 0
+    ) {
+      bestMatch = match;
+      bestSegment = segment;
+      bestSegmentIndex = segmentIndex;
+    }
   }
 
-  const matcher = new Fzf<readonly PathSegmentCandidate[]>(candidates, {
-    selector: (candidate: PathSegmentCandidate) => candidate.segment.text,
-    casing: "smart-case",
-    forward: true,
-    tiebreakers: [byPathStartAsc, byPathLengthAsc],
-  });
-
-  const matches: FzfResultItem<PathSegmentCandidate>[] = matcher.find(query);
-  const match = matches[0];
-
-  if (!match) {
+  if (bestMatch === null || bestSegment === null) {
     return null;
   }
 
   return {
-    segment: match.item.segment,
-    segmentIndex: match.item.segmentIndex,
-    positions: [...match.positions]
-      .map((position) => match.item.segment.start + position)
+    segment: bestSegment,
+    segmentIndex: bestSegmentIndex,
+    positions: [...bestMatch.positions]
+      .map((position) => bestSegment.start + position)
       .sort((left, right) => left - right),
-    score: match.score,
-    start: match.item.segment.start + match.start,
+    score: bestMatch.score,
+    start: bestSegment.start + bestMatch.start,
   };
 }
 
@@ -423,162 +463,226 @@ function comparePathSegmentMatches(
   return left.start - right.start;
 }
 
-function getExactDirectoryPrefixPathMatch<T>(
-  item: NormalizedPathItem<T>,
-  query: string,
-): RankedPathMatch<T> | null {
-  const queryParts = getPathQueryParts(query);
-
-  if (
-    !queryParts.directoryPrefix ||
-    !startsWithQueryCase(item.path, queryParts.directoryPrefix)
-  ) {
-    return null;
-  }
-
-  const prefixPositions = getPrefixPositions(queryParts.directoryPrefix.length);
-
-  if (!queryParts.leafQuery) {
-    return {
-      item: item.item,
-      path: item.path,
-      positions: prefixPositions,
-      score: getRankedScore(PathIntentRank.ExactDirectoryPrefix, 0),
-      start: 0,
-    };
-  }
-
-  const tail = item.path.slice(queryParts.directoryPrefix.length);
-
-  const matcher = new Fzf([tail], {
-    casing: "smart-case",
-    forward: true,
-    tiebreakers: [byPathStartAsc, byPathLengthAsc],
-  });
-
-  const tailMatches: FzfResultItem<string>[] = matcher.find(
-    queryParts.leafQuery,
-  );
-
-  const tailMatch = tailMatches[0];
-
-  if (!tailMatch) {
-    return null;
-  }
-
-  return {
-    item: item.item,
-    path: item.path,
-    positions: mergePositions(
-      prefixPositions,
-      [...tailMatch.positions].map(
-        (position) => queryParts.directoryPrefix.length + position,
-      ),
-    ),
-    score: getRankedScore(
-      PathIntentRank.ExactDirectoryPrefix,
-      tailMatch.score + getPathRelevanceBonus(tail, queryParts.leafQuery),
-    ),
-    start: 0,
-  };
-}
-
-function getStructuredPathMatch<T>(
-  item: NormalizedPathItem<T>,
-  query: string,
-): RankedPathMatch<T> | null {
-  const querySegments = query
-    .split("/")
-    .filter((segment) => segment.length > 0);
-
-  if (
-    querySegments.length === 0 ||
-    querySegments.length > STRUCTURED_QUERY_SEGMENT_MAX_COUNT
-  ) {
-    return null;
-  }
-
-  const trailingSlash = query.endsWith("/");
-  const pathSegments = splitPathSegments(item.path);
-  const positions: number[] = [];
-  let score = 0;
-  let firstMatchStart: number | null = null;
-  let nextSegmentIndex = 0;
-
-  for (
-    let querySegmentIndex = 0;
-    querySegmentIndex < querySegments.length;
-    querySegmentIndex += 1
-  ) {
-    const segmentMatch = getPathSegmentMatch(
-      querySegments[querySegmentIndex],
-      pathSegments,
-      nextSegmentIndex,
-      trailingSlash && querySegmentIndex === querySegments.length - 1,
-    );
-
-    if (!segmentMatch) {
-      return null;
-    }
-
-    positions.push(...segmentMatch.positions);
-    firstMatchStart =
-      firstMatchStart === null
-        ? segmentMatch.start
-        : Math.min(firstMatchStart, segmentMatch.start);
-    score += segmentMatch.score;
-
-    if (segmentMatch.segmentIndex === nextSegmentIndex) {
-      score += PATH_INTENT_SCORE.consecutiveSegment;
-    }
-
-    nextSegmentIndex = segmentMatch.segmentIndex + 1;
-  }
-
-  const leafSegment = pathSegments[pathSegments.length - 1];
-
-  const leafMatch = leafSegment
-    ? getPathSegmentMatch(
-        querySegments[querySegments.length - 1],
-        [leafSegment],
-        0,
-        false,
-      )
-    : null;
-
-  if (leafMatch) {
-    const leafQuery = querySegments[querySegments.length - 1];
-    score +=
-      PATH_INTENT_SCORE.leafSegment +
-      leafMatch.score -
-      Math.max(leafSegment.text.length - leafQuery.length, 0);
-  }
-
-  return {
-    item: item.item,
-    path: item.path,
-    positions: [...new Set(positions)].sort((left, right) => left - right),
-    score: getRankedScore(PathIntentRank.StructuredPath, score),
-    start: firstMatchStart ?? 0,
-  };
+interface ExactPrefixTailCandidate<T> {
+  item: NormalizedPathItem<T>;
+  tail: string;
 }
 
 function getExactDirectoryPrefixPathMatches<T>(
   items: readonly NormalizedPathItem<T>[],
   query: string,
 ): RankedPathMatch<T>[] {
-  return items
-    .map((item) => getExactDirectoryPrefixPathMatch(item, query))
-    .filter(isPresent);
+  const queryParts = getPathQueryParts(query);
+
+  if (!queryParts.directoryPrefix) {
+    return [];
+  }
+
+  const prefixLength = queryParts.directoryPrefix.length;
+  const prefixPositions = getPrefixPositions(prefixLength);
+
+  if (!queryParts.leafQuery) {
+    const matches: RankedPathMatch<T>[] = [];
+
+    for (const item of items) {
+      if (!startsWithQueryCase(item.path, queryParts.directoryPrefix)) {
+        continue;
+      }
+
+      matches.push({
+        item: item.item,
+        path: item.path,
+        positions: prefixPositions,
+        score: getRankedScore(PathIntentRank.ExactDirectoryPrefix, 0),
+        start: 0,
+      });
+    }
+
+    return matches;
+  }
+
+  const tailCandidates: ExactPrefixTailCandidate<T>[] = [];
+
+  for (const item of items) {
+    if (!startsWithQueryCase(item.path, queryParts.directoryPrefix)) {
+      continue;
+    }
+
+    tailCandidates.push({
+      item,
+      tail: item.path.slice(prefixLength),
+    });
+  }
+
+  if (tailCandidates.length === 0) {
+    return [];
+  }
+
+  const matcher = new Fzf<readonly ExactPrefixTailCandidate<T>[]>(
+    tailCandidates,
+    {
+      selector: (candidate: ExactPrefixTailCandidate<T>) => candidate.tail,
+      casing: "smart-case",
+      forward: true,
+      tiebreakers: [byPathStartAsc, byPathLengthAsc],
+    },
+  );
+
+  const tailMatches: FzfResultItem<ExactPrefixTailCandidate<T>>[] =
+    matcher.find(queryParts.leafQuery);
+
+  return tailMatches.map((tailMatch) => ({
+    item: tailMatch.item.item.item,
+    path: tailMatch.item.item.path,
+    positions: mergePositions(
+      prefixPositions,
+      [...tailMatch.positions].map((position) => prefixLength + position),
+    ),
+    score: getRankedScore(
+      PathIntentRank.ExactDirectoryPrefix,
+      tailMatch.score +
+        getPathRelevanceBonus(tailMatch.item.tail, queryParts.leafQuery),
+    ),
+    start: 0,
+  }));
 }
 
 function getStructuredPathMatches<T>(
   items: readonly NormalizedPathItem<T>[],
   query: string,
 ): RankedPathMatch<T>[] {
-  return items
-    .map((item) => getStructuredPathMatch(item, query))
-    .filter(isPresent);
+  const querySegments = query
+    .split("/")
+    .filter((segment) => segment.length > 0);
+
+  if (
+    querySegments.length === 0 ||
+    querySegments.length > STRUCTURED_QUERY_SEGMENT_MAX_COUNT ||
+    items.length === 0
+  ) {
+    return [];
+  }
+
+  const trailingSlash = query.endsWith("/");
+  const itemSegments: PathSegment[][] = [];
+  const uniqueSegmentTexts = new Set<string>();
+
+  for (const item of items) {
+    const segments = splitPathSegments(item.path);
+    itemSegments.push(segments);
+
+    for (const segment of segments) {
+      uniqueSegmentTexts.add(segment.text);
+    }
+  }
+
+  const segmentMatcher = new Fzf<readonly string[]>([...uniqueSegmentTexts], {
+    casing: "smart-case",
+    forward: true,
+    sort: false,
+  });
+
+  const segmentMatchesByQuery = new Map<
+    string,
+    Map<string, FzfResultItem<string>>
+  >();
+
+  for (const querySegment of querySegments) {
+    if (segmentMatchesByQuery.has(querySegment)) {
+      continue;
+    }
+
+    const matchMap = new Map<string, FzfResultItem<string>>();
+
+    for (const match of segmentMatcher.find(querySegment)) {
+      matchMap.set(match.item, match);
+    }
+
+    segmentMatchesByQuery.set(querySegment, matchMap);
+  }
+
+  const lastQuerySegment = querySegments[querySegments.length - 1];
+  const lastQuerySegmentMatches = segmentMatchesByQuery.get(lastQuerySegment);
+
+  if (!lastQuerySegmentMatches) {
+    return [];
+  }
+
+  const results: RankedPathMatch<T>[] = [];
+
+  for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
+    const item = items[itemIndex];
+    const pathSegments = itemSegments[itemIndex];
+    const positions: number[] = [];
+    let score = 0;
+    let firstMatchStart: number | null = null;
+    let nextSegmentIndex = 0;
+    let matchedAllSegments = true;
+
+    for (
+      let querySegmentIndex = 0;
+      querySegmentIndex < querySegments.length;
+      querySegmentIndex += 1
+    ) {
+      const querySegmentMatches = segmentMatchesByQuery.get(
+        querySegments[querySegmentIndex],
+      );
+
+      const segmentMatch = querySegmentMatches
+        ? getPathSegmentMatchFromLookup(
+            querySegmentMatches,
+            pathSegments,
+            nextSegmentIndex,
+            trailingSlash && querySegmentIndex === querySegments.length - 1,
+          )
+        : null;
+
+      if (!segmentMatch) {
+        matchedAllSegments = false;
+        break;
+      }
+
+      positions.push(...segmentMatch.positions);
+      firstMatchStart =
+        firstMatchStart === null
+          ? segmentMatch.start
+          : Math.min(firstMatchStart, segmentMatch.start);
+      score += segmentMatch.score;
+
+      if (segmentMatch.segmentIndex === nextSegmentIndex) {
+        score += PATH_INTENT_SCORE.consecutiveSegment;
+      }
+
+      nextSegmentIndex = segmentMatch.segmentIndex + 1;
+    }
+
+    if (!matchedAllSegments) {
+      continue;
+    }
+
+    const leafSegment = pathSegments[pathSegments.length - 1];
+
+    const leafMatch = leafSegment
+      ? lastQuerySegmentMatches.get(leafSegment.text)
+      : undefined;
+
+    if (leafSegment && leafMatch) {
+      score +=
+        PATH_INTENT_SCORE.leafSegment +
+        leafMatch.score -
+        Math.max(leafSegment.text.length - lastQuerySegment.length, 0);
+    }
+
+    results.push({
+      item: item.item,
+      path: item.path,
+      positions: [...new Set(positions)].sort((left, right) => left - right),
+      score: getRankedScore(PathIntentRank.StructuredPath, score),
+      start: firstMatchStart ?? 0,
+    });
+  }
+
+  return results;
 }
 
 function getDirectorySegmentPrefixPathMatches<T>(

@@ -7,7 +7,6 @@ import {
 import {
   PLUGIN_PAGES,
   resolveToolsActivePage,
-  SKILL_PAGES,
   type ToolsSectionId,
 } from "./tools-navigation";
 
@@ -22,7 +21,6 @@ export function ResourceSidebar({
 }) {
   const location = useLocation();
   const activePage = resolveToolsActivePage(location.pathname, location.search);
-  const pages = workspace === "plugins" ? PLUGIN_PAGES : SKILL_PAGES;
 
   return (
     <SectionSidebar
@@ -31,7 +29,7 @@ export function ResourceSidebar({
       testIdPrefix={workspace}
     >
       <div className="mt-1 space-y-0.5">
-        {pages.map((page) => (
+        {PLUGIN_PAGES.map((page) => (
           <SectionSidebarRow
             key={page.id}
             active={activePage === page.id}

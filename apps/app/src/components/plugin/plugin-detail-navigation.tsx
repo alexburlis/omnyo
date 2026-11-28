@@ -38,7 +38,7 @@ interface PluginDetailPanelState {
   activePluginId: string | null;
   destinations: readonly PluginDetailDestination[];
   dismiss: () => void;
-  close: (pluginId: string) => void;
+  close: (pluginId: string) => number;
   open: PluginDetailOpener;
   restore: (entry: {
     index: number;
@@ -55,6 +55,7 @@ export function usePluginDetailPanelState(
   resetKey: Key,
   isFocused: boolean,
   historyContextKey: string | null = null,
+  publishOpener = true,
 ) {
   const [destinations, setDestinations] = useState<PluginDetailDestination[]>(
     [],
@@ -123,19 +124,40 @@ export function usePluginDetailPanelState(
 
   const restore = useCallback(
     ({
+      index,
       destination,
     }: {
       index: number;
       destination: PluginDetailDestination;
     }) => {
-      open(destination);
+      if (historyContextKey !== null) {
+        forgetClosedPanelTab(
+          historyContextKey,
+          `marketplace-plugin:${destination.pluginId}`,
+        );
+      }
+
+      const next = destinationsRef.current.filter(
+        (entry) => entry.pluginId !== destination.pluginId,
+      );
+
+      next.splice(Math.min(index, next.length), 0, destination);
+      destinationsRef.current = next;
+      setDestinations(next);
+      setActivePluginId(destination.pluginId);
     },
-    [open],
+    [historyContextKey],
   );
 
   const close = useCallback(
-    (pluginId: string) => {
-      const index = orderedDestinations.findIndex(
+    (pluginId: string): number => {
+      const orderedCurrent = arrangeByStoredOrder({
+        items: destinationsRef.current,
+        getId: (entry) => `marketplace-plugin:${entry.pluginId}`,
+        storedOrder: tabOrder,
+      }).ordered;
+
+      const index = orderedCurrent.findIndex(
         (entry) => entry.pluginId === pluginId,
       );
 
@@ -143,7 +165,7 @@ export function usePluginDetailPanelState(
         (entry) => entry.pluginId === pluginId,
       );
 
-      if (destination === undefined) return;
+      if (destination === undefined) return destinationsRef.current.length;
 
       const remaining = arrangeByStoredOrder({
         items: destinationsRef.current.filter(
@@ -165,16 +187,23 @@ export function usePluginDetailPanelState(
 
       setDestinations(remaining);
 
-      if (activePluginId === pluginId) {
-        setActivePluginId(
-          remaining[Math.min(index, remaining.length - 1)]?.pluginId ?? null,
-        );
-      }
+      const nextActivePluginId =
+        remaining[Math.min(index, remaining.length - 1)]?.pluginId ?? null;
+
+      setActivePluginId((current) =>
+        current === pluginId
+          ? nextActivePluginId
+          : remaining.some((entry) => entry.pluginId === current)
+            ? current
+            : nextActivePluginId,
+      );
+
+      return remaining.length;
     },
-    [activePluginId, historyContextKey, orderedDestinations, tabOrder],
+    [historyContextKey, tabOrder],
   );
 
-  usePublishPluginDetailOpener(open, isFocused);
+  usePublishPluginDetailOpener(open, publishOpener && isFocused);
 
   return useMemo(
     () => ({

@@ -73,4 +73,14 @@ describe("text measure", () => {
   it("hard-cuts when the first word alone exceeds the budget", () => {
     expect(truncateToWidthAtWordBoundary("abcdefghij", 4)).toBe("abcd");
   });
+
+  it("drops trailing punctuation when it pushes total width past the budget", () => {
+    expect(truncateToWidthAtWordBoundary("alpha beta!", 10)).toBe("alpha beta");
+  });
+
+  it("handles wide characters and long inputs linearly without quadratic blowup", () => {
+    const repeated = "alpha ".repeat(5_000);
+    expect(truncateToWidthAtWordBoundary(repeated, 20)).toBe("alpha alpha alpha");
+    expect(truncateToWidthAtWordBoundary("修复 bug extra", 8)).toBe("修复 bug");
+  });
 });

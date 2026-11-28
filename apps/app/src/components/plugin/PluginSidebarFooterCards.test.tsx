@@ -36,10 +36,6 @@ import {
 import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/plugins";
 import { SidebarThreadEntriesTestProvider } from "@/test/sidebarThreadEntriesTestProvider";
 
-vi.mock("@/components/sidebar/ResourcesRailWidget", () => ({
-  ResourcesRailWidget: () => <span>Native Resources reading</span>,
-}));
-
 vi.mock("@/components/dialogs/ThreadDeleteDialog", () => ({
   ThreadDeleteDialog: () => null,
 }));
@@ -141,47 +137,6 @@ afterEach(() => {
 });
 
 describe("PluginSidebarFooterCards", () => {
-  it("keeps the native Resources reading until the Resources plugin registers its footer card", () => {
-    const panel = {
-      id: "resources",
-      title: "Resources",
-      icon: "Cpu" as const,
-      path: "resources",
-      component: () => null,
-    };
-
-    setPluginSlotRegistrations(
-      "resources",
-      registrationSet({ navPanels: [panel] }),
-    );
-
-    const view = render(
-      <MemoryRouter>
-        <PluginSidebarFooterCards placement="footer" />
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByText("Native Resources reading")).toBeDefined();
-
-    setPluginSlotRegistrations(
-      "resources",
-      registrationSet({
-        navPanels: [panel],
-        sidebarFooterCards: [
-          { id: "footer", component: () => <span>Resources card</span> },
-        ],
-      }),
-    );
-    view.rerender(
-      <MemoryRouter>
-        <PluginSidebarFooterCards placement="footer" />
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByText("Resources card")).toBeDefined();
-    expect(screen.queryByText("Native Resources reading")).toBeNull();
-  });
-
   it("shows usage then Resources on the phone rail and keeps both out of the chat footer", () => {
     setPluginSlotRegistrations(
       "resources",

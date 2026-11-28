@@ -1,6 +1,5 @@
 import {
   assertNever,
-  findTimelineFrontierRow,
   hasTimelineExplorationIntent,
   isTimelineActivityRow,
   type ThreadTimelineViewRow,
@@ -8,15 +7,6 @@ import {
   type TimelineWorkSummaryChild,
 } from "@omnyo/thread-view";
 import { deferredTimelineContentItemId } from "./deferred-content.js";
-
-interface CollectTimelineAutoExpansionRowIdsArgs {
-  rows: readonly ThreadTimelineViewRow[];
-  scopeActive: boolean;
-}
-
-export interface TimelineAutoExpansionRowIds {
-  liveExpandedRowIds: ReadonlySet<string>;
-}
 
 function isWorkRowExpandable(row: TimelineViewWorkRow): boolean {
   switch (row.workKind) {
@@ -94,97 +84,4 @@ export function isNonExpandableSummary(
   return (
     children.length > 0 && children.every((child) => !isRowExpandable(child))
   );
-}
-
-function shouldAutoExpandLiveFrontierRow(row: ThreadTimelineViewRow): boolean {
-  if (!isRowExpandable(row)) {
-    return false;
-  }
-
-  switch (row.kind) {
-    case "system":
-      return row.status === "pending";
-    case "bundle-summary":
-      return true;
-    case "work":
-      return (
-        row.workKind === "delegation" ||
-        row.workKind === "image-view" ||
-        (row.workKind === "workflow" && row.status === "pending")
-      );
-    case "conversation":
-    case "step-summary":
-    case "turn":
-      return false;
-    default:
-      return assertNever(row);
-  }
-}
-
-function visitForLiveFrontierAutoExpand(
-  rows: readonly ThreadTimelineViewRow[],
-  scopeActive: boolean,
-  ids: Set<string>,
-): void {
-  if (!scopeActive) {
-    return;
-  }
-
-  const frontier = findTimelineFrontierRow(rows);
-
-  if (frontier && shouldAutoExpandLiveFrontierRow(frontier)) {
-    ids.add(frontier.id);
-  }
-
-  for (const row of rows) {
-    if (
-      row.kind === "work" &&
-      row.workKind === "delegation" &&
-      row.status === "pending" &&
-      row.childRows !== null
-    ) {
-      visitForLiveFrontierAutoExpand(row.childRows, true, ids);
-    }
-  }
-}
-
-function visitRecentWorkRows(
-  rows: readonly ThreadTimelineViewRow[],
-  work: TimelineViewWorkRow[],
-): void {
-  for (const row of rows) {
-    if (row.kind === "conversation" && row.role === "user") work.length = 0;
-
-    if (
-      row.kind === "work" &&
-      (row.workKind === "command" || row.workKind === "tool")
-    ) {
-      if (isRowExpandable(row)) work.push(row);
-    } else if (
-      row.kind === "bundle-summary" ||
-      row.kind === "step-summary" ||
-      (row.kind === "turn" && row.status === "pending")
-    ) {
-      if (row.children !== null) visitRecentWorkRows(row.children, work);
-    }
-  }
-}
-
-export function collectTimelineAutoExpansionRowIds({
-  rows,
-  scopeActive,
-}: CollectTimelineAutoExpansionRowIdsArgs): TimelineAutoExpansionRowIds {
-  const liveExpandedRowIds = new Set<string>();
-  visitForLiveFrontierAutoExpand(rows, scopeActive, liveExpandedRowIds);
-
-  if (scopeActive) {
-    const work: TimelineViewWorkRow[] = [];
-    visitRecentWorkRows(rows, work);
-
-    for (const row of work.slice(-2)) liveExpandedRowIds.add(row.id);
-  }
-
-  return {
-    liveExpandedRowIds,
-  };
 }

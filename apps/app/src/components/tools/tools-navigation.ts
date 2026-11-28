@@ -1,24 +1,18 @@
 import { matchPath } from "react-router-dom";
 import {
   getPluginsRoutePath,
-  getRegistrySkillsRoutePath,
-  getSkillsRoutePath,
   PLUGIN_DETAIL_ROUTE_PATH,
-  REGISTRY_SKILLS_ROUTE_PATH,
-  REGISTRY_SKILL_DETAIL_ROUTE_PATH,
-  SKILL_DETAIL_ROUTE_PATH,
   SETTINGS_PLUGINS_ROUTE_PATH,
   AUTOMATIONS_BROWSE_ROUTE_PATH,
   AUTOMATIONS_ROUTE_PATH,
   AUTOMATION_DETAIL_ROUTE_PATH,
   AUTOMATION_EDIT_ROUTE_PATH,
   isPluginsRoutePath,
-  isSkillsRoutePath,
 } from "@/lib/route-paths";
 
 import { WORKFLOW_GRAPHS_PATH } from "@/lib/workflow-panel-routes";
 
-export type ToolsSectionId = "skills" | "plugins";
+export type ToolsSectionId = "plugins";
 
 export const TOOLS_PAGE_BAND_CLASSES = "mx-auto w-full max-w-5xl px-4 md:px-5";
 
@@ -29,11 +23,6 @@ interface ToolsSectionDefinition {
 }
 
 const TOOLS_SECTIONS = {
-  skills: {
-    id: "skills",
-    label: "Skills",
-    to: getSkillsRoutePath(),
-  },
   plugins: {
     id: "plugins",
     label: "Plugins",
@@ -42,19 +31,15 @@ const TOOLS_SECTIONS = {
 } satisfies Record<ToolsSectionId, ToolsSectionDefinition>;
 
 const TOOLS_OWNED_COLLECTION_LABEL = {
-  skills: "My skills",
   plugins: "Installed",
 } as const satisfies Record<ToolsSectionId, string>;
 
 const TOOLS_OWNED_COLLECTION_VIEW = {
-  skills: "library",
   plugins: "installed",
 } as const satisfies Record<ToolsSectionId, string>;
 
-export function getToolsOwnedCollectionRoutePath(id: ToolsSectionId): string {
-  return id === "plugins"
-    ? SETTINGS_PLUGINS_ROUTE_PATH
-    : `${TOOLS_SECTIONS[id].to}?view=${TOOLS_OWNED_COLLECTION_VIEW[id]}`;
+export function getToolsOwnedCollectionRoutePath(_id: ToolsSectionId): string {
+  return SETTINGS_PLUGINS_ROUTE_PATH;
 }
 
 interface ToolsBreadcrumbSegment {
@@ -133,12 +118,6 @@ function belongsToRoute(pathname: string, route: string): boolean {
   return pathname === route || pathname.startsWith(`${route}/`);
 }
 
-export function resolveToolsSection(pathname: string): ToolsSectionId {
-  if (belongsToRoute(pathname, TOOLS_SECTIONS.plugins.to)) return "plugins";
-
-  return "skills";
-}
-
 function routeResourceLabel(value: string | undefined, fallback: string) {
   if (!value) return fallback;
   let decoded = value;
@@ -168,24 +147,6 @@ function collectionCrumb(
 
 const DETAIL_ROUTES = [
   {
-    pattern: REGISTRY_SKILL_DETAIL_ROUTE_PATH,
-    section: "skills",
-    collection: collectionCrumb(
-      "skills",
-      "Browse",
-      getRegistrySkillsRoutePath(),
-    ),
-    param: "registrySkillId",
-    fallback: "Skill",
-  },
-  {
-    pattern: SKILL_DETAIL_ROUTE_PATH,
-    section: "skills",
-    collection: collectionCrumb("skills"),
-    param: "skillId",
-    fallback: "Skill",
-  },
-  {
     pattern: PLUGIN_DETAIL_ROUTE_PATH,
     section: "plugins",
     collection: collectionCrumb("plugins"),
@@ -210,22 +171,16 @@ export function resolveToolsBreadcrumbs(
     return pluginCreateBreadcrumbs;
   }
 
-  if (pathname === REGISTRY_SKILLS_ROUTE_PATH) {
-    return [sectionCrumb("skills"), { label: "Browse" }];
-  }
-
-  for (const section of [TOOLS_SECTIONS.plugins, TOOLS_SECTIONS.skills]) {
-    if (pathname === section.to) {
-      return [
-        sectionCrumb(section.id),
-        {
-          label:
-            view === TOOLS_OWNED_COLLECTION_VIEW[section.id]
-              ? TOOLS_OWNED_COLLECTION_LABEL[section.id]
-              : "Browse",
-        },
-      ];
-    }
+  if (pathname === TOOLS_SECTIONS.plugins.to) {
+    return [
+      sectionCrumb("plugins"),
+      {
+        label:
+          view === TOOLS_OWNED_COLLECTION_VIEW.plugins
+            ? TOOLS_OWNED_COLLECTION_LABEL.plugins
+            : "Browse",
+      },
+    ];
   }
 
   for (const detail of DETAIL_ROUTES) {
@@ -234,7 +189,6 @@ export function resolveToolsBreadcrumbs(
     if (!match) continue;
 
     const collection =
-      detail.section === "plugins" &&
       view !== TOOLS_OWNED_COLLECTION_VIEW.plugins
         ? collectionCrumb("plugins", "Browse", getPluginsRoutePath())
         : detail.collection;
@@ -254,11 +208,7 @@ export function resolveToolsBreadcrumbs(
 }
 
 interface ResourcePageDefinition {
-  id:
-    | "plugins-browse"
-    | "plugins-installed"
-    | "skills-browse"
-    | "skills-library";
+  id: "plugins-browse" | "plugins-installed";
   label: string;
   to: string;
 }
@@ -276,50 +226,15 @@ export const PLUGIN_PAGES: readonly ResourcePageDefinition[] = [
   },
 ];
 
-export const SKILL_PAGES: readonly ResourcePageDefinition[] = [
-  {
-    id: "skills-browse",
-    label: "Browse skills",
-    to: TOOLS_SECTIONS.skills.to,
-  },
-  {
-    id: "skills-library",
-    label: TOOLS_OWNED_COLLECTION_LABEL.skills,
-    to: getToolsOwnedCollectionRoutePath("skills"),
-  },
-];
-
 export function resolveToolsActivePage(
-  pathname: string,
+  _pathname: string,
   search = "",
 ): ResourcePageDefinition["id"] {
   const view = new URLSearchParams(search).get("view");
 
-  for (const detail of DETAIL_ROUTES) {
-    if (matchPath(detail.pattern, pathname) === null) continue;
-
-    if (detail.section === "plugins") {
-      return view === TOOLS_OWNED_COLLECTION_VIEW.plugins
-        ? "plugins-installed"
-        : "plugins-browse";
-    }
-
-    return detail.collection.label === TOOLS_OWNED_COLLECTION_LABEL.skills
-      ? "skills-library"
-      : "skills-browse";
-  }
-
-  const section = resolveToolsSection(pathname);
-
-  if (section === "plugins") {
-    return view === TOOLS_OWNED_COLLECTION_VIEW.plugins
-      ? "plugins-installed"
-      : "plugins-browse";
-  }
-
-  return view === TOOLS_OWNED_COLLECTION_VIEW.skills
-    ? "skills-library"
-    : "skills-browse";
+  return view === TOOLS_OWNED_COLLECTION_VIEW.plugins
+    ? "plugins-installed"
+    : "plugins-browse";
 }
 
 type ResourceWorkspaceHeaderMeta =
@@ -342,12 +257,4 @@ export function resolvePluginsWorkspaceHeaderMeta(
   }
 
   return { kind: "section-title", title: "Plugins" };
-}
-
-export function resolveSkillsWorkspaceHeaderMeta(
-  pathname: string,
-): ResourceWorkspaceHeaderMeta | null {
-  if (!isSkillsRoutePath(pathname)) return null;
-
-  return { kind: "section-title", title: "Skills" };
 }

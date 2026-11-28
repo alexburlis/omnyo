@@ -50,8 +50,8 @@ const BACKGROUND_RESET_STYLE = "background-color:var(--background)";
 
 const BACKGROUND_RESET_CONTRAST_STYLE = `${BACKGROUND_RESET_STYLE};color:var(--foreground)`;
 
-function addBackgroundContrastColors(html: string): string {
-  let out = html;
+function addBackgroundContrastToStyle(style: string): string {
+  let out = style;
 
   for (const colorIndex of ANSI_COLOR_INDEXES) {
     const backgroundStyle = `background-color:var(--ansi-${colorIndex})`;
@@ -64,6 +64,14 @@ function addBackgroundContrastColors(html: string): string {
   return out.replaceAll(
     BACKGROUND_RESET_STYLE,
     BACKGROUND_RESET_CONTRAST_STYLE,
+  );
+}
+
+function addBackgroundContrastColors(html: string): string {
+  return html.replace(
+    /<span style="([^"]*)">/gu,
+    (_match, style: string) =>
+      `<span style="${addBackgroundContrastToStyle(style)}">`,
   );
 }
 

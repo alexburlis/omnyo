@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LifecycleApiError } from "@omnyo/server-contract";
-import { HttpError } from "./api";
+import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import {
   describeLifecycleError,
   formatLifecycleErrorDescription,
@@ -16,8 +16,8 @@ interface DescriptionCase {
   operation?: LifecycleErrorOperation;
 }
 
-function httpError(body: LifecycleApiError): HttpError {
-  return new HttpError({
+function httpError(body: LifecycleApiError): OmnyoHttpError {
+  return new OmnyoHttpError({
     body,
     code: body.code,
     message: body.message,
@@ -538,7 +538,7 @@ const descriptionCases: DescriptionCase[] = [
 ];
 
 describe("parseLifecycleError", () => {
-  it("parses HttpError bodies that match the lifecycle union", () => {
+  it("parses OmnyoHttpError bodies that match the lifecycle union", () => {
     const body: LifecycleApiError = {
       code: "environment_not_ready",
       message: "Environment unavailable",
@@ -552,7 +552,7 @@ describe("parseLifecycleError", () => {
   });
 
   it("returns null for non-lifecycle errors", () => {
-    const genericError = new HttpError({
+    const genericError = new OmnyoHttpError({
       body: {
         code: "invalid_request",
         message: "Request failed",

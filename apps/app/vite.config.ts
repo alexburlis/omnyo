@@ -38,7 +38,6 @@ export const sharedViteConfig = {
     rolldownOptions: {
       input: {
         app: resolve(appDir, "index.html"),
-        originAdoption: resolve(appDir, "origin-adoption-v1.html"),
       },
     },
   },

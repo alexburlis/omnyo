@@ -5,7 +5,6 @@ import {
   type ExperimentalSidebarFooterCardSlot,
 } from "@/lib/plugin-slots";
 import { PluginSlotMount } from "./PluginSlotMount";
-import { ResourcesRailWidget } from "@/components/sidebar/ResourcesRailWidget";
 
 type CardPlacement = NonNullable<
   ExperimentalSidebarFooterCardProps["experimental_placement"]
@@ -89,18 +88,11 @@ export function PluginSidebarFooterCards({
   placement?: SidebarFooterCardPlacement;
   ref?: Ref<HTMLDivElement>;
 }) {
-  const { sidebarFooterCards, navPanels } = usePluginSlots();
-
-  const nativeResources =
-    placement !== "sidebar" &&
-    !sidebarFooterCards.some(isResourcesCard) &&
-    navPanels.some(
-      (slot) => slot.pluginId === "resources" && slot.id === "resources",
-    );
+  const { sidebarFooterCards } = usePluginSlots();
 
   const cards = cardsForPlacement(sidebarFooterCards, placement);
 
-  if (cards.length === 0 && !nativeResources) return null;
+  if (cards.length === 0) return null;
 
   const cardPlacement: CardPlacement =
     placement === "status" ? "footer" : placement;
@@ -124,12 +116,6 @@ export function PluginSidebarFooterCards({
           <PluginSidebarFooterCard slot={slot} placement={cardPlacement} />
         </Fragment>
       ))}
-      {nativeResources ? (
-        <>
-          {divides && cards.length > 0 ? <FooterDivider /> : null}
-          <ResourcesRailWidget />
-        </>
-      ) : null}
     </div>
   );
 }

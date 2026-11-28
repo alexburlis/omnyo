@@ -10,9 +10,11 @@ import {
   forceTerminalFontMeasurement,
   focusTerminalFromTouchRelease,
   forwardTerminalData,
+  isAllowedTerminalWebLinkUri,
   loadOptionalTerminalWebglAddon,
   loadTerminalWebglRenderer,
   observeTerminalFontLoading,
+  openTerminalWebLink,
   shouldFocusTerminalAfterAsyncMount,
   startTerminalTouchFocusGesture,
   TERMINAL_ALLOW_PROPOSED_API,
@@ -126,6 +128,39 @@ describe("terminal hyperlinks", () => {
       selectionText: "  wrapped terminal selection\n",
     });
     expect(getSelection).toHaveBeenCalledOnce();
+  });
+
+  it("allows only http, https, and mailto URIs on the web OSC-8 fallback", () => {
+    expect(isAllowedTerminalWebLinkUri("https://example.com/path")).toBe(true);
+    expect(isAllowedTerminalWebLinkUri("http://localhost:3000")).toBe(true);
+    expect(isAllowedTerminalWebLinkUri("mailto:dev@example.com")).toBe(true);
+    expect(isAllowedTerminalWebLinkUri("javascript:alert(1)")).toBe(false);
+    expect(isAllowedTerminalWebLinkUri("file:///etc/passwd")).toBe(false);
+    expect(isAllowedTerminalWebLinkUri("data:text/html,<script>")).toBe(false);
+    expect(isAllowedTerminalWebLinkUri("not a url")).toBe(false);
+
+    const openSpy = vi.fn();
+    vi.stubGlobal("window", { open: openSpy });
+
+    try {
+      openTerminalWebLink({
+        onOpenLink: () => false,
+        uri: "javascript:alert(1)",
+      });
+      expect(openSpy).not.toHaveBeenCalled();
+
+      openTerminalWebLink({
+        onOpenLink: () => false,
+        uri: "mailto:dev@example.com",
+      });
+      expect(openSpy).toHaveBeenCalledWith(
+        "mailto:dev@example.com",
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

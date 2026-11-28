@@ -71,7 +71,10 @@ import {
   type ClosedPanelContentTab,
   type PluginDetailHistoryTarget,
 } from "./recentlyClosedPanelTabs";
-import { pruneTerminalTabsInFixedPanelState } from "./terminalPanelTabs";
+import {
+  buildTerminalSyncedSecondaryFileTabs,
+  syncTerminalTabsInFixedPanelState,
+} from "./terminalPanelTabs";
 
 interface UseThreadFileTabsParams {
   panelStateId: string | null | undefined;
@@ -463,7 +466,7 @@ export function useThreadFileTabs({
   useEffect(() => {
     if (!isPanelStateResolved || terminalSessions === undefined) return;
     updateFixedPanelTabsState((state) =>
-      pruneTerminalTabsInFixedPanelState({
+      syncTerminalTabsInFixedPanelState({
         state,
         terminalSessions,
       }),
@@ -744,11 +747,26 @@ export function useThreadFileTabs({
 
   const activeTab = getActiveSecondaryPanelTab(fixedPanelTabsState);
 
-  const orderedSecondaryFileTabs = buildOrderedSecondaryPanelFileTabs({
-    includeWorkspaceTabsOutsideEnvironment: preserveWorkspaceTabsAcrossContexts,
-    tabs: fixedPanelTabsState.secondary.tabs,
+  const orderedSecondaryFileTabs = useMemo(() => {
+    const orderedTabs = buildOrderedSecondaryPanelFileTabs({
+      includeWorkspaceTabsOutsideEnvironment:
+        preserveWorkspaceTabsAcrossContexts,
+      tabs: fixedPanelTabsState.secondary.tabs,
+      resolvedEnvironmentId,
+    });
+
+    return terminalSessions === undefined
+      ? orderedTabs
+      : buildTerminalSyncedSecondaryFileTabs({
+          orderedTabs,
+          terminalSessions,
+        });
+  }, [
+    fixedPanelTabsState.secondary.tabs,
+    preserveWorkspaceTabsAcrossContexts,
     resolvedEnvironmentId,
-  });
+    terminalSessions,
+  ]);
 
   const browserTabs = useMemo(
     () => fixedPanelTabsState.secondary.tabs.filter(isBrowserTab),
