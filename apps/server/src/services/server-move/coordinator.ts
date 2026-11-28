@@ -998,30 +998,26 @@ export function createServerMoveCoordinator(
     setStep(move, "switch", "running", `Switching to ${targetName}`);
     const movedAt = environment.now();
 
-    try {
-      await writeServerMovedFile(deps.config.dataDir, {
-        version: 1,
-        moveId: move.status.moveId,
-        movedAt,
-        fromHostId: move.sourceServerHost.id,
-        toHostId: move.status.targetHostId,
-        toHostName: targetName,
-        serverUrl: move.status.serverUrl,
-        mode: move.status.mode,
-        connectHandle: move.connectHandle,
-        oldCopyEntries: archive.oldCopyEntries,
-      });
-      await validateOldServerDaemonConfig({
-        dataDir: deps.config.dataDir,
-        headers: grant.headers,
-        serverUrl: grant.serverUrl,
-      });
-      move.movedAt = movedAt;
-      move.activationRequestedAt = environment.now();
-      await persistRun(move);
-    } catch (error) {
-      throw error;
-    }
+    await writeServerMovedFile(deps.config.dataDir, {
+      version: 1,
+      moveId: move.status.moveId,
+      movedAt,
+      fromHostId: move.sourceServerHost.id,
+      toHostId: move.status.targetHostId,
+      toHostName: targetName,
+      serverUrl: move.status.serverUrl,
+      mode: move.status.mode,
+      connectHandle: move.connectHandle,
+      oldCopyEntries: archive.oldCopyEntries,
+    });
+    await validateOldServerDaemonConfig({
+      dataDir: deps.config.dataDir,
+      headers: grant.headers,
+      serverUrl: grant.serverUrl,
+    });
+    move.movedAt = movedAt;
+    move.activationRequestedAt = environment.now();
+    await persistRun(move);
 
     const activation = await activateTarget(
       move,

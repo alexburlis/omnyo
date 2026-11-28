@@ -12,10 +12,6 @@ import type {
   SlowDbQueryLogger,
 } from "@omnyo/db";
 import type { Logger } from "@omnyo/logger";
-import {
-  exportLegacyAutomationsForPluginImport,
-  hasLegacyAutomationsToExport,
-} from "./legacy-automations-export.js";
 
 type InitDbLogger = MigrationWarningLogger &
   SlowDbQueryLogger &
@@ -54,18 +50,6 @@ export function initDb(
   });
 
   try {
-    if (options.dataDir !== undefined && options.logger !== undefined) {
-      exportLegacyAutomationsForPluginImport({
-        dataDir: options.dataDir,
-        db,
-        logger: options.logger,
-      });
-    } else if (hasLegacyAutomationsToExport(db)) {
-      throw new Error(
-        "Cannot migrate legacy automations without dataDir and logger; refusing to drop kernel automation rows before exporting them for the automations plugin",
-      );
-    }
-
     migrate(db, { logger: options.logger });
     ensurePersonalProject(db);
     ensureCoordinatorStoreId(db);

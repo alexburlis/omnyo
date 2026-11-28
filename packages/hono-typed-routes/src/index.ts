@@ -1,6 +1,9 @@
 export type { EmptyInput, Endpoint } from "./endpoint.js";
 
-export type { ApiSchemaFromRouteDescriptors } from "./route-descriptor.js";
+export type {
+  ApiSchemaFromRouteDescriptors,
+  PathParamInput,
+} from "./route-descriptor.js";
 
 export {
   binaryResponse,

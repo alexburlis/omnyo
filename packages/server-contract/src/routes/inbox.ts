@@ -1,0 +1,165 @@
+import {
+  inboxActRequestSchema,
+  inboxEventCheckRequestSchema,
+  inboxEventReportRequestSchema,
+  inboxFailureAcknowledgeRequestSchema,
+  inboxPendingEventsQuerySchema,
+  inboxProducerSettleRequestSchema,
+  inboxProducerStartRequestSchema,
+  inboxRetryDeclineRequestSchema,
+  inboxUndoRequestSchema,
+  inboxWaitMetRequestSchema,
+  inboxWaitRegisterRequestSchema,
+  type InboxActResult,
+  type InboxEventCheckResponse,
+  type InboxEventReportResponse,
+  type InboxEventSourcesResponse,
+  type InboxFailureAcknowledgeResponse,
+  type InboxFailureListResponse,
+  type InboxPendingEventsResponse,
+  type InboxProducerResponse,
+  type InboxRetryDeclineResponse,
+  type InboxSnapshot,
+  type InboxWaitActionResponse,
+  type InboxWaitDetailResponse,
+  type InboxWaitListResponse,
+  type InboxWaitRegisterResponse,
+} from "@omnyo/domain";
+import {
+  defineRoute,
+  jsonRequest,
+  jsonResponse,
+  noRequest,
+  optionalQueryRequest,
+  queryRequest,
+} from "@omnyo/hono-typed-routes";
+import {
+  queuedMessageListQuerySchema,
+  type ThreadQueuedMessageListResponse,
+} from "../api-types.js";
+
+export const inboxRoutes = {
+  snapshot: defineRoute({
+    path: "/inbox",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<InboxSnapshot>(),
+  }),
+  act: defineRoute({
+    path: "/inbox/act",
+    method: "post",
+    request: jsonRequest(inboxActRequestSchema),
+    response: jsonResponse<InboxActResult>(),
+  }),
+  pendingEvents: defineRoute({
+    path: "/inbox/events",
+    method: "get",
+    request: queryRequest(inboxPendingEventsQuerySchema),
+    response: jsonResponse<InboxPendingEventsResponse>(),
+  }),
+  reportEvent: defineRoute({
+    path: "/inbox/events",
+    method: "post",
+    request: jsonRequest(inboxEventReportRequestSchema),
+    response: jsonResponse<InboxEventReportResponse>(),
+  }),
+  eventSources: defineRoute({
+    path: "/inbox/events/sources",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<InboxEventSourcesResponse>(),
+  }),
+  checkEvent: defineRoute({
+    path: "/inbox/events/check",
+    method: "post",
+    request: jsonRequest(inboxEventCheckRequestSchema),
+    response: jsonResponse<InboxEventCheckResponse>(),
+  }),
+  undo: defineRoute({
+    path: "/inbox/undo",
+    method: "post",
+    request: jsonRequest(inboxUndoRequestSchema),
+    response: jsonResponse<InboxActResult>(),
+  }),
+  failures: defineRoute({
+    path: "/threads/:id/failures",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<InboxFailureListResponse>(),
+  }),
+  acknowledgeFailure: defineRoute({
+    path: "/threads/:id/failures/:failureId/acknowledge",
+    method: "post",
+    request: jsonRequest(inboxFailureAcknowledgeRequestSchema),
+    response: jsonResponse<InboxFailureAcknowledgeResponse>(),
+  }),
+  waits: defineRoute({
+    path: "/threads/:id/waits",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<InboxWaitListResponse>(),
+  }),
+  registerWait: defineRoute({
+    path: "/threads/:id/waits",
+    method: "post",
+    request: jsonRequest(inboxWaitRegisterRequestSchema),
+    response: jsonResponse<InboxWaitRegisterResponse>(),
+  }),
+  rearmWait: defineRoute({
+    path: "/threads/:id/waits/:waitId/rearm",
+    method: "post",
+    request: noRequest(),
+    response: jsonResponse<InboxWaitActionResponse>(),
+  }),
+  metWait: defineRoute({
+    path: "/threads/:id/waits/:waitId/met",
+    method: "post",
+    request: jsonRequest(inboxWaitMetRequestSchema),
+    response: jsonResponse<InboxWaitActionResponse>(),
+  }),
+  doneWait: defineRoute({
+    path: "/threads/:id/waits/:waitId/done",
+    method: "post",
+    request: noRequest(),
+    response: jsonResponse<InboxWaitActionResponse>(),
+  }),
+  cancelWait: defineRoute({
+    path: "/threads/:id/waits/:waitId/cancel",
+    method: "post",
+    request: noRequest(),
+    response: jsonResponse<InboxWaitActionResponse>(),
+  }),
+  wait: defineRoute({
+    path: "/threads/:id/waits/:waitId",
+    method: "get",
+    request: noRequest(),
+    response: jsonResponse<InboxWaitDetailResponse>(),
+  }),
+  startProducer: defineRoute({
+    path: "/threads/:id/producers",
+    method: "post",
+    request: jsonRequest(inboxProducerStartRequestSchema),
+    response: jsonResponse<InboxProducerResponse>(),
+  }),
+  declineRetry: defineRoute({
+    path: "/threads/:id/retry/decline",
+    method: "post",
+    request: jsonRequest(inboxRetryDeclineRequestSchema),
+    response: jsonResponse<InboxRetryDeclineResponse>(),
+  }),
+  settleProducer: defineRoute({
+    path: "/threads/:id/producers/:producerId/settle",
+    method: "post",
+    request: jsonRequest(inboxProducerSettleRequestSchema),
+    response: jsonResponse<InboxProducerResponse>(),
+  }),
+};
+
+export const queueRoutes = {
+  list: defineRoute({
+    path: "/queued-messages",
+    method: "get",
+    request: optionalQueryRequest(queuedMessageListQuerySchema),
+    response: jsonResponse<ThreadQueuedMessageListResponse>(),
+  }),
+};

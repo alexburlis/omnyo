@@ -16,10 +16,6 @@ import {
   importLegacyPluginSnapshotIdV1,
 } from "@omnyo/domain";
 import {
-  projectOmnyoSnapshotPathV1,
-  projectLegacyBundledMarketplaceSnapshotV1,
-} from "./omnyo-plugin-state-v1.js";
-import {
   createPluginStateSnapshot,
   getPluginStateSnapshot,
   listPluginKvRows,
@@ -156,17 +152,11 @@ async function readSnapshotHostState(snapshot: PluginStateSnapshotRow) {
 const RETIRED_UPSTREAM_MARKETPLACE_NAME = "bb-community";
 
 function projectSnapshotRegistration(
-  db: DbConnection,
   snapshot: PluginStateSnapshotRow,
   registration: InstalledPluginRow,
 ): InstalledPluginRow {
   const id = importLegacyPluginSnapshotIdV1(registration.id, snapshot.pluginId);
-  const rootDir = projectOmnyoSnapshotPathV1(db, registration.rootDir);
-
-  const sourcePath =
-    registration.sourcePath === null
-      ? null
-      : projectOmnyoSnapshotPathV1(db, registration.sourcePath);
+  const { rootDir, sourcePath } = registration;
 
   const sourceBuiltinName = importLegacyBuiltinNameV1(
     registration.sourceBuiltinName,
@@ -175,24 +165,13 @@ function projectSnapshotRegistration(
   const source =
     registration.source === `builtin:${registration.sourceBuiltinName}`
       ? `builtin:${sourceBuiltinName}`
-      : registration.sourcePath !== null &&
-          registration.source === `path:${registration.sourcePath}`
-        ? `path:${sourcePath}`
-        : registration.source;
-
-  const catalog =
-    registration.provenance === "catalog"
-      ? projectLegacyBundledMarketplaceSnapshotV1(
-          db,
-          registration.catalogMarketplaceName,
-          registration.catalogEntryId,
-        )
-      : null;
+      : registration.source;
 
   const retiredCatalog =
-    catalog !== null &&
-    (catalog.catalogMarketplaceName === null ||
-      catalog.catalogMarketplaceName === RETIRED_UPSTREAM_MARKETPLACE_NAME);
+    registration.provenance === "catalog" &&
+    (registration.catalogMarketplaceName === null ||
+      registration.catalogMarketplaceName ===
+        RETIRED_UPSTREAM_MARKETPLACE_NAME);
 
   return {
     ...registration,
@@ -207,7 +186,7 @@ function projectSnapshotRegistration(
           catalogEntryId: null,
           catalogMarketplaceName: null,
         }
-      : (catalog ?? {})),
+      : {}),
   };
 }
 
@@ -374,11 +353,16 @@ export async function readPluginSnapshotRegistration(args: {
   const current = installedPluginRowSchema.safeParse(json);
 
   if (current.success)
-    return projectSnapshotRegistration(args.db, snapshot, current.data);
+    return projectSnapshotRegistration(snapshot, current.data);
   const legacy = legacyInstalledPluginRowSchema.parse(json);
-  const { marketplaceId, marketplaceEntryId, ...registration } = legacy;
 
-  return projectSnapshotRegistration(args.db, snapshot, {
+  const {
+    marketplaceId: _marketplaceId,
+    marketplaceEntryId: _marketplaceEntryId,
+    ...registration
+  } = legacy;
+
+  return projectSnapshotRegistration(snapshot, {
     ...registration,
     provenance: legacy.provenance === "builtin" ? "builtin" : "direct",
     catalogEntryId: null,

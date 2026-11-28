@@ -9,7 +9,6 @@ import {
   runInstallCommand,
 } from "./install-sources.js";
 import { PluginInstallCancelledError } from "./install-cancellation.js";
-import { legacyNpmPluginEnginesV1Schema } from "./legacy-npm-plugin-engines-v1.js";
 import {
   isPluginSdkRangeSatisfied,
   pluginSdkRangeProblem,
@@ -78,9 +77,16 @@ export interface NpmResolvedCandidate extends PluginResolvedUpdateVersion {
   };
 }
 
+const npmPluginEnginesSchema = z
+  .object({
+    omnyo: z.string().optional(),
+    omnyoPluginSdk: z.string().optional(),
+  })
+  .loose();
+
 const packumentVersionSchema = z.object({
   version: z.string(),
-  engines: legacyNpmPluginEnginesV1Schema.optional(),
+  engines: npmPluginEnginesSchema.optional(),
   dist: z
     .object({
       integrity: z.string().optional(),

@@ -1051,6 +1051,30 @@ export function latestEndedTurnMark(
   );
 }
 
+export function listLatestEndedTurnMarks(
+  db: DbQueryConnection,
+  threadIds: readonly string[],
+): Map<string, TurnMarkRow> {
+  const result = new Map<string, TurnMarkRow>();
+
+  if (threadIds.length === 0) return result;
+
+  const rows = db
+    .select()
+    .from(threadTurnMarks)
+    .where(inArray(threadTurnMarks.threadId, [...new Set(threadIds)]))
+    .orderBy(desc(threadTurnMarks.endedAt))
+    .all();
+
+  for (const row of rows) {
+    if (!result.has(row.threadId)) {
+      result.set(row.threadId, row);
+    }
+  }
+
+  return result;
+}
+
 export function insertProducer(
   db: DbQueryConnection,
   args: {

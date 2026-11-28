@@ -101,9 +101,47 @@ export type EndpointFromRouteResponse<Input, Response> =
       ? Endpoint<Input, Output, Status, Format>
       : never;
 
+type StripParamConstraint<Param extends string> =
+  Param extends `${infer Name}{${string}}`
+    ? Name
+    : Param extends `${infer Name}?`
+      ? Name
+      : Param;
+
+type ExtractPathParamNames<Path extends string> =
+  Path extends `${string}/:${infer Param}/${infer Rest}`
+    ? StripParamConstraint<Param> | ExtractPathParamNames<`/${Rest}`>
+    : Path extends `${string}/:${infer Param}`
+      ? StripParamConstraint<Param>
+      : never;
+
+export type PathParamInput<Path extends string> = [
+  ExtractPathParamNames<Path>,
+] extends [never]
+  ? EmptyInput
+  : { param: { [Key in ExtractPathParamNames<Path>]: string } };
+
+type MergeRouteInput<PathInput, RequestInput> = [keyof PathInput] extends [
+  never,
+]
+  ? RequestInput
+  : [keyof RequestInput] extends [never]
+    ? PathInput
+    : RequestInput extends { param: any }
+      ? RequestInput
+      : PathInput & RequestInput;
+
 export type EndpointFromRouteDescriptor<Descriptor> =
-  Descriptor extends RouteDefinition<any, any, infer Request, infer Response>
-    ? EndpointFromRouteResponse<RouteRequestInput<Request>, Response>
+  Descriptor extends RouteDefinition<
+    infer Path,
+    any,
+    infer Request,
+    infer Response
+  >
+    ? EndpointFromRouteResponse<
+        MergeRouteInput<PathParamInput<Path>, RouteRequestInput<Request>>,
+        Response
+      >
     : never;
 
 export type MethodKeyFromRouteMethod<Method extends RouteMethod> =
@@ -191,39 +229,57 @@ export function noRequest<Input = EmptyInput>(): NoRouteRequest<Input> {
   return { source: "none" };
 }
 
+export function queryRequest<Schema extends ZodType>(
+  schema: Schema,
+): QueryRouteRequest<{ query: z.input<Schema> }, z.output<Schema>>;
 export function queryRequest<
   InputPrefix,
   QueryInput,
   Schema extends ZodType = ZodType<QueryInput>,
 >(
   schema: Schema,
-): QueryRouteRequest<InputPrefix & { query: QueryInput }, z.output<Schema>> {
+): QueryRouteRequest<InputPrefix & { query: QueryInput }, z.output<Schema>>;
+export function queryRequest(schema: ZodType): QueryRouteRequest<any, any> {
   return { source: "query", schema };
 }
 
+export function optionalQueryRequest<Schema extends ZodType>(
+  schema: Schema,
+): QueryRouteRequest<{ query?: z.input<Schema> }, z.output<Schema>>;
 export function optionalQueryRequest<
   InputPrefix,
   QueryInput,
   Schema extends ZodType = ZodType<QueryInput>,
 >(
   schema: Schema,
-): QueryRouteRequest<InputPrefix & { query?: QueryInput }, z.output<Schema>> {
+): QueryRouteRequest<InputPrefix & { query?: QueryInput }, z.output<Schema>>;
+export function optionalQueryRequest(
+  schema: ZodType,
+): QueryRouteRequest<any, any> {
   return { source: "query", schema };
 }
 
+export function jsonRequest<Schema extends ZodType>(
+  schema: Schema,
+): JsonRouteRequest<{ json: z.input<Schema> }, z.output<Schema>>;
 export function jsonRequest<
   InputPrefix,
   BodyInput,
   Schema extends ZodType = ZodType<BodyInput>,
 >(
   schema: Schema,
-): JsonRouteRequest<InputPrefix & { json: BodyInput }, z.output<Schema>> {
+): JsonRouteRequest<InputPrefix & { json: BodyInput }, z.output<Schema>>;
+export function jsonRequest(schema: ZodType): JsonRouteRequest<any, any> {
   return { source: "json", schema };
 }
 
+export function formRequest<FormInput>(): FormRouteRequest<{
+  form: FormInput;
+}>;
 export function formRequest<InputPrefix, FormInput>(): FormRouteRequest<
   InputPrefix & { form: FormInput }
-> {
+>;
+export function formRequest(): FormRouteRequest<any> {
   return { source: "form" };
 }
 

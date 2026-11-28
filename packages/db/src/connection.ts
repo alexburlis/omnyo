@@ -59,6 +59,31 @@ const compiledQueries = new WeakMap<
   Map<(db: DbQueryConnection) => unknown, unknown>
 >();
 
+const sqliteClientByQueryConnection = new WeakMap<
+  DbQueryConnection,
+  Database.Database
+>();
+
+export function getSqliteClient(db: DbQueryConnection): Database.Database {
+  const client = sqliteClientByQueryConnection.get(db);
+
+  if (client !== undefined) return client;
+
+  if ("$client" in db) return db.$client;
+
+  throw new Error("Expected a synchronous SQLite connection");
+}
+
+export function getDatabaseDataVersion(db: DbConnection): number {
+  const version: unknown = db.$client.pragma("data_version", { simple: true });
+
+  if (typeof version !== "number") {
+    throw new Error("PRAGMA data_version did not return a number");
+  }
+
+  return version;
+}
+
 export function prepareCachedQuery<TQuery>(
   db: DbQueryConnection,
   build: (db: DbQueryConnection) => TQuery,
@@ -131,12 +156,19 @@ function formatSqlForLog(source: string): string {
 function runTimedStatementOperation<TValue>(
   args: TimedStatementOperationArgs<TValue>,
 ): TValue {
-  const startedUsage = args.config.diagnosticsEnabled()
-    ? resourceUsage()
-    : null;
+  const diagnostics = args.config.diagnosticsEnabled();
+  const startedUsage = diagnostics ? resourceUsage() : null;
+
+  const thresholdBefore =
+    typeof args.config.thresholdMs === "function"
+      ? args.config.thresholdMs()
+      : args.config.thresholdMs;
 
   const nested = args.config.inTransaction();
-  const startedCpu = threadCpuUsage();
+
+  const startedCpu =
+    diagnostics || thresholdBefore <= 0 ? threadCpuUsage() : null;
+
   const startedAt = performance.now();
 
   try {
@@ -150,14 +182,15 @@ function runTimedStatementOperation<TValue>(
         : args.config.thresholdMs;
 
     if (durationMs >= thresholdMs) {
-      const cpu = threadCpuUsage(startedCpu);
+      const cpu = startedCpu !== null ? threadCpuUsage(startedCpu) : null;
       const finishedUsage = startedUsage ? resourceUsage() : null;
       const work = args.config.work();
       args.config.logger.info(
         {
           bindingArgumentCount: args.bindingArgumentCount,
           durationMs: roundDurationMs(durationMs),
-          cpuDurationMs: roundDurationMs((cpu.user + cpu.system) / 1_000),
+          cpuDurationMs:
+            cpu === null ? 0 : roundDurationMs((cpu.user + cpu.system) / 1_000),
           operation: args.operation,
           sql: formatSqlForLog(args.source),
           thresholdMs,
@@ -415,10 +448,12 @@ export function createConnection(
   const db = drizzle({ client: sqlite, schema });
   const queries = new Map<(db: DbQueryConnection) => unknown, unknown>();
   compiledQueries.set(db, queries);
+  sqliteClientByQueryConnection.set(db, sqlite);
   const originalTransaction = db.transaction.bind(db);
   db.transaction = (work, config) =>
     originalTransaction((tx) => {
       compiledQueries.set(tx, queries);
+      sqliteClientByQueryConnection.set(tx, sqlite);
 
       return work(tx);
     }, config);

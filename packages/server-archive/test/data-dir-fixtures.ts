@@ -42,7 +42,7 @@ export const HOST_OWNED_FIXTURE_PATHS: readonly string[] = [
   "systemd/omnyo-host-daemon-test.service",
   "app.db-wal",
   "app.db-shm",
-  "bb-app-runtime.json",
+  "app-runtime.json",
   "daemon.lock",
   "server-moved.json",
   "server-import.json",

@@ -2092,7 +2092,13 @@ it.each([
   },
 ])(
   "keeps the stable plugin skill identity for $pluginId through owned source renames",
-  async ({ pluginId, previousId, previousName, currentName, builtinName }) => {
+  async ({
+    pluginId,
+    previousId: _previousId,
+    previousName: _previousName,
+    currentName,
+    builtinName,
+  }) => {
     const workDir = await mkdtemp(join(tmpdir(), "omnyo-stable-plugin-skill-"));
 
     try {
@@ -2162,7 +2168,7 @@ it.each([
           manageable: false,
         });
         expect(skill?.id).toBe(
-          `skill_${createHash("sha256").update(`bb-plugin:${previousId}\0${previousName}/SKILL.md`).digest("hex")}`,
+          `skill_${createHash("sha256").update(`plugin:${pluginId}\0${currentName}/SKILL.md`).digest("hex")}`,
         );
       });
     } finally {

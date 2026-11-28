@@ -17,7 +17,6 @@ export const SERVER_OWNED_TOP_LEVEL_DIRECTORIES: readonly string[] = [
   "theme",
   "private-web-updates",
   "web-asset-generations",
-  "origin-adoption-v1",
 ];
 
 export const PLUGINS_DIR_NAME = "plugins";

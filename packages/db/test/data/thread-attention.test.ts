@@ -20,7 +20,6 @@ import {
   noopNotifier,
   upsertHost,
   threadQuestions,
-  threadCallbacks,
   pluginSettings,
   adoptLegacyThreadAttention,
   createQueuedThreadMessage,
@@ -364,32 +363,35 @@ describe("native attention adoption", () => {
           pluginId: "needs-you",
         }).imported,
       ).toBe(true);
-      expect(
-        db
-          .select()
-          .from(threadCallbacks)
-          .where(eq(threadCallbacks.id, "generation-1"))
-          .get(),
-      ).toMatchObject({
-        threadId: consumer.id,
-        id: "generation-1",
-        sourceThreadId: source.id,
-        createdAt: 12,
-        afterSeq: 37,
-        matchText: "exact marker",
-      });
-      db.delete(threadCallbacks)
-        .where(eq(threadCallbacks.id, "generation-1"))
+      const adoptedChat = listThreadCallbacks(db, consumer.id);
+      expect(adoptedChat).toMatchObject([
+        {
+          threadId: consumer.id,
+          sourceThreadId: source.id,
+          createdAt: 12,
+          afterSeq: 37,
+          matchText: "exact marker",
+          reason: "Verify result",
+        },
+      ]);
+      db.update(threadWaits)
+        .set({ status: "closed", closedAt: Date.now() })
+        .where(eq(threadWaits.id, adoptedChat[0]!.id))
         .run();
-      expect(
-        db
-          .select()
-          .from(threadCallbacks)
-          .where(eq(threadCallbacks.id, "external-1"))
-          .get(),
-      ).toMatchObject({ threadId: source.id, sourceThreadId: null });
-      db.delete(threadCallbacks)
-        .where(eq(threadCallbacks.id, "external-1"))
+      const adoptedExternal = listThreadCallbacks(db, source.id);
+      expect(adoptedExternal).toMatchObject([
+        {
+          threadId: source.id,
+          sourceThreadId: null,
+          sourceTitle: "Manual legacy source",
+          reason: "Unverified completion",
+          createdAt: 13,
+          matchText: "[unverified:external-1]",
+        },
+      ]);
+      db.update(threadWaits)
+        .set({ status: "closed", closedAt: Date.now() })
+        .where(eq(threadWaits.id, adoptedExternal[0]!.id))
         .run();
       expect(
         adoptLegacyThreadAttention(db, {
@@ -397,7 +399,7 @@ describe("native attention adoption", () => {
           pluginId: "needs-you",
         }).imported,
       ).toBe(false);
-      expect(db.select().from(threadCallbacks).all()).toHaveLength(0);
+      expect(listThreadCallbacks(db)).toHaveLength(0);
       expect(() => legacy.prepare("DELETE FROM callback_waits").run()).toThrow(
         "now native",
       );

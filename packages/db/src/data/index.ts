@@ -381,14 +381,11 @@ export {
   getThreadConversationSequences,
   getLatestRequestTokenUsageRow,
   getLatestThreadOutputEventRow,
-  getLatestStoredConversationOutlineSequence,
   getLatestCompletedThreadContextClearSequence,
-  getLatestThreadSystemErrorEventRow,
   getLatestThreadSequence,
   insertEvents,
   listActiveBackgroundTaskCountsByThreadIds,
   listContextWindowUsageRows,
-  getLatestTokenUsageRow,
   listEvents,
   listStoredConversationOutlineEventRows,
   listStoredRootConversationOutlineEventRows,
@@ -430,6 +427,7 @@ export {
   getLatestStoredRateLimitsEvent,
   getLatestStoredThreadEventOfTypes,
   listLatestThreadStateEventRowsByThreadIds,
+  listLatestTimelineHeadStateEventRows,
   listLatestBackgroundTaskStateRowsByItemIds,
   listLatestOpenBackgroundTaskStateRowsForThread,
   listTodoSnapshotEventRowsForThread,
@@ -443,14 +441,12 @@ export {
   MissingStoredTurnStartedError,
 } from "./events.js";
 
-export {
-  getDatabaseDataVersion,
-  getThreadEventRewriteGeneration,
-} from "./event-rewrite-generation.js";
+export { getDatabaseDataVersion } from "../connection.js";
 
 export {
   getThreadHistoryEpoch,
   getThreadHistoryState,
+  listThreadRewriteEpochs,
 } from "./timeline-history-epoch.js";
 
 export {

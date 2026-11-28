@@ -963,7 +963,7 @@ describe("background-task lifecycle reconciliation triggers", () => {
         { type: "command-catalog-retain", scopes: [] },
         {
           type: "diagnostics-policy.replace",
-          policy: { revision: expect.any(Number), crashReportsEnabled: true },
+          policy: { revision: expect.any(Number), crashReportsEnabled: false },
         },
         {
           type: "machine-environment.replace",
@@ -1011,7 +1011,7 @@ describe("background-task lifecycle reconciliation triggers", () => {
         { type: "command-catalog-retain", scopes: [] },
         {
           type: "diagnostics-policy.replace",
-          policy: { revision: expect.any(Number), crashReportsEnabled: true },
+          policy: { revision: expect.any(Number), crashReportsEnabled: false },
         },
         {
           type: "machine-environment.replace",

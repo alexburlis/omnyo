@@ -51,7 +51,8 @@ const INKSCAPE_LOGO = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 
 const UNTRUSTED_IMAGE_HEADERS = {
   "x-content-type-options": "nosniff",
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
+  "content-security-policy":
+    "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
 };
 
 function expectUntrustedImageHeaders(response: Response): void {

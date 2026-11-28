@@ -12,8 +12,6 @@ import {
 import { ApiError } from "../../errors.js";
 import {
   buildThreadTimelineWithProfile,
-  buildTimelineTurnSummaryDetails,
-  loadThreadConversationOutline,
   resolveConversationHistorySequenceStart,
   buildThreadConversationOutlineProjectionKey,
   threadTimelineBuildIdentity,
@@ -29,6 +27,8 @@ import {
   type TurnDetailsWorkerResult,
   type EventsBuildOptions,
   type EventsWorkerResult,
+  type ConversationBuildOptions,
+  type MessageBuildOptions,
 } from "./timeline-worker-contract.js";
 
 import {
@@ -37,14 +37,15 @@ import {
   closeHistoryCacheWriter,
   startTimelineWorker,
 } from "./history-cache-writer.js";
+import { historyRedactionLimitError } from "./thread-history-redaction.js";
 import {
-  historyRedactionLimitError,
-  redactThreadHistory,
-  redactThreadHistoryEvent,
-} from "./thread-history-redaction.js";
-import { listThreadEventRows } from "./thread-data.js";
-import { truncateTimelineResponseOutputs } from "./timeline-output-truncation.js";
-import { previewTimelineResponseOutputs } from "./timeline-output-preview.js";
+  shapeConversationOutlineResponse,
+  shapeThreadConversationPageResponse,
+  shapeThreadEventListResponse,
+  shapeThreadMessageResponse,
+  shapeTimelinePageResponse,
+  shapeTimelineTurnDetailsResponse,
+} from "./timeline-response-shaping.js";
 
 type BuildResult =
   | TimelineWorkerResult
@@ -124,11 +125,29 @@ interface BuildEventsArgs {
   priority?: Priority;
 }
 
+interface BuildConversationArgs {
+  kind: "conversation";
+  threadId: string;
+  options: ConversationBuildOptions;
+  signal?: AbortSignal;
+  priority?: Priority;
+}
+
+interface BuildMessageArgs {
+  kind: "message";
+  threadId: string;
+  options: MessageBuildOptions;
+  signal?: AbortSignal;
+  priority?: Priority;
+}
+
 type BuildArgs =
   | (BuildThreadTimelinePageArgs & { kind: "timeline" })
   | BuildThreadOutlineArgs
   | BuildTurnDetailsArgs
-  | BuildEventsArgs;
+  | BuildEventsArgs
+  | BuildConversationArgs
+  | BuildMessageArgs;
 
 interface BuildThreadTimelinePageArgs {
   threadId: string;
@@ -170,6 +189,7 @@ function requestThreadId(request: TimelineWorkerRequest): string | null {
 function workerError(
   status: 400 | 404 | 413 | 503,
   message?: string,
+  code?: string,
 ): ApiError {
   if (status === 400)
     return new ApiError(
@@ -180,7 +200,11 @@ function workerError(
     );
 
   if (status === 404)
-    return new ApiError(404, "not_found", "Chat is unavailable");
+    return new ApiError(
+      404,
+      code ?? "not_found",
+      message ?? "Chat is unavailable",
+    );
 
   if (status === 413)
     return new ApiError(
@@ -388,8 +412,13 @@ function createPageBuilder(db: DbConnection): PageBuilder {
                 ? historyRedactionLimitError()
                 : workerError(
                     parsed.data.status,
-                    current.request.kind === "turn-details"
+                    current.request.kind === "turn-details" ||
+                      current.request.kind === "message" ||
+                      current.request.kind === "conversation"
                       ? parsed.data.message
+                      : undefined,
+                    current.request.kind === "message"
+                      ? parsed.data.code
                       : undefined,
                   )
               : parsed.data.type === "search-result"
@@ -548,12 +577,26 @@ function createPageBuilder(db: DbConnection): PageBuilder {
                       threadId: args.threadId,
                       options: args.options,
                     }
-                  : {
-                      kind: "events",
-                      id: randomUUID(),
-                      threadId: args.threadId,
-                      options: args.options,
-                    },
+                  : args.kind === "conversation"
+                    ? {
+                        kind: "conversation",
+                        id: randomUUID(),
+                        threadId: args.threadId,
+                        options: args.options,
+                      }
+                    : args.kind === "message"
+                      ? {
+                          kind: "message",
+                          id: randomUUID(),
+                          threadId: args.threadId,
+                          options: args.options,
+                        }
+                      : {
+                          kind: "events",
+                          id: randomUUID(),
+                          threadId: args.threadId,
+                          options: args.options,
+                        },
           subscribers: new Set(),
           queuedAt: performance.now(),
           startedAt: null,
@@ -657,21 +700,11 @@ export async function buildThreadTimelinePage(
       const { completedRootProjections: _projections, ...timeline } =
         buildThreadTimelineWithProfile(db, thread, options);
 
-      const truncated =
-        options.maxInlineOutputChars === null
-          ? timeline.response
-          : truncateTimelineResponseOutputs(
-              timeline.response,
-              options.maxInlineOutputChars,
-            );
-
-      const response = redactThreadHistory(
+      const response = shapeTimelinePageResponse(
         db,
         thread.id,
-        options.includeNestedRows
-          ? truncated
-          : previewTimelineResponseOutputs(truncated),
-        { invalidJsonText: "withhold" },
+        timeline.response,
+        options,
       );
 
       return {
@@ -718,15 +751,11 @@ export async function buildThreadConversationOutlinePage(
       maxSeq: getLatestThreadSequence(db, { threadId: thread.id }),
     };
 
-    const response = loadThreadConversationOutline(db, thread, options);
-
-    const sanitized = redactThreadHistory(db, thread.id, {
-      ...response,
-      items:
-        options.role === undefined
-          ? response.items
-          : response.items.filter((item) => item.role === options.role),
-    });
+    const { response: sanitized } = shapeConversationOutlineResponse(
+      db,
+      thread,
+      options,
+    );
 
     return {
       body: JSON.stringify(sanitized),
@@ -779,12 +808,7 @@ export async function loadTimelineTurnSummaryDetails(
 
     return {
       body: JSON.stringify(
-        redactThreadHistory(
-          db,
-          thread.id,
-          buildTimelineTurnSummaryDetails(db, thread, args.options),
-          { invalidJsonText: "withhold" },
-        ),
+        shapeTimelineTurnDetailsResponse(db, thread, args.options),
       ),
     };
   }
@@ -818,15 +842,7 @@ export async function loadThreadEventListBody(
   if (db.$client.memory)
     return {
       body: JSON.stringify(
-        redactThreadHistory(
-          db,
-          args.threadId,
-          listThreadEventRows(db, {
-            threadId: args.threadId,
-            ...args.options,
-          }).map(redactThreadHistoryEvent),
-          { invalidJsonText: "withhold" },
-        ),
+        shapeThreadEventListResponse(db, args.threadId, args.options),
       ),
     };
 
@@ -843,6 +859,82 @@ export async function loadThreadEventListBody(
     kind: "events",
     priority: "background",
   });
+
+  if (!("body" in result)) throw unavailable();
+
+  return result;
+}
+
+export async function loadThreadConversationBody(
+  db: DbConnection,
+  args: {
+    threadId: string;
+    options: ConversationBuildOptions;
+    signal?: AbortSignal;
+  },
+): Promise<TurnDetailsWorkerResult> {
+  if (args.signal?.aborted)
+    throw new DOMException("Loading canceled", "AbortError");
+
+  if (db.$client.memory) {
+    const thread = getThread(db, args.threadId);
+
+    if (thread === null || thread.deletedAt !== null) throw workerError(404);
+
+    return {
+      body: JSON.stringify(
+        shapeThreadConversationPageResponse(db, thread, args.options),
+      ),
+    };
+  }
+
+  await ensureHistoryCache(db);
+  let builder = builders.get(db);
+
+  if (builder === undefined) {
+    builder = createPageBuilder(db);
+    builders.set(db, builder);
+  }
+
+  const result = await builder.build({ ...args, kind: "conversation" });
+
+  if (!("body" in result)) throw unavailable();
+
+  return result;
+}
+
+export async function loadThreadMessageBody(
+  db: DbConnection,
+  args: {
+    threadId: string;
+    options: MessageBuildOptions;
+    signal?: AbortSignal;
+  },
+): Promise<TurnDetailsWorkerResult> {
+  if (args.signal?.aborted)
+    throw new DOMException("Loading canceled", "AbortError");
+
+  if (db.$client.memory) {
+    const thread = getThread(db, args.threadId);
+
+    if (thread === null || thread.deletedAt !== null) throw workerError(404);
+
+    return {
+      body: JSON.stringify(
+        shapeThreadMessageResponse(db, thread, args.options),
+      ),
+    };
+  }
+
+  await ensureHistoryCache(db);
+  let builder = builders.get(db);
+
+  if (builder === undefined) {
+    builder = createPageBuilder(db);
+    builders.set(db, builder);
+  }
+
+  const result = await builder.build({ ...args, kind: "message" });
 
   if (!("body" in result)) throw unavailable();
 

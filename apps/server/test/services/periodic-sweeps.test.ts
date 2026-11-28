@@ -766,4 +766,59 @@ describe("runPeriodicSweeps", () => {
       expect(runCount).toBe(2);
     });
   });
+
+  it("isolates slow remote sweeps so they do not stall local sweep jobs", async () => {
+    await withTestHarness(async (harness) => {
+      let releaseRemote: (() => void) | null = null;
+      let resolveRemoteStarted: (() => void) | null = null;
+
+      const remoteStarted = new Promise<void>((resolve) => {
+        resolveRemoteStarted = resolve;
+      });
+
+      let localRuns = 0;
+
+      const jobs: PeriodicSweepJob[] = [
+        {
+          cadenceMs: 0,
+          category: "durable-intent-retry",
+          isolation: "remote",
+          name: "test-slow-remote-sweep",
+          async run() {
+            resolveRemoteStarted?.();
+            await new Promise<void>((resolve) => {
+              releaseRemote = resolve;
+            });
+          },
+        },
+        {
+          cadenceMs: 0,
+          category: "durable-intent-retry",
+          name: "test-fast-local-sweep",
+          run() {
+            localRuns += 1;
+          },
+        },
+      ];
+
+      const deps = {
+        ...harness.deps,
+        pluginSchedules: harness.pluginService,
+        plugins: harness.pluginService,
+        pluginService: harness.pluginService,
+        pluginCatalogService: harness.pluginCatalogService,
+      };
+
+      const firstSweep = runPeriodicSweepJobs(deps, jobs, 30_000);
+      await remoteStarted;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(localRuns).toBe(1);
+
+      await runPeriodicSweepJobs(deps, jobs, 30_001);
+      expect(localRuns).toBe(2);
+
+      releaseRunningJob(releaseRemote);
+      await firstSweep;
+    });
+  });
 });

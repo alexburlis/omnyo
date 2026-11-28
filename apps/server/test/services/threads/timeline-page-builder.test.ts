@@ -26,10 +26,10 @@ import {
   touchHistoryCache,
 } from "../../../src/services/threads/history-cache-writer.js";
 import {
-  buildThreadConversationOutline,
   buildThreadTimelineWithProfile,
   buildTimelineTurnSummaryDetails,
 } from "../../../src/services/threads/timeline.js";
+import { buildThreadConversationOutline } from "../../helpers/conversation-outline-oracle.js";
 import {
   redactThreadHistory,
   redactThreadHistoryEvent,

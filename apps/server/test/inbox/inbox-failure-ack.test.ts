@@ -4,7 +4,6 @@ import {
   getStoredTurnRequestEventForTurn,
   pendingInteractions,
   queuedThreadMessages,
-  threadCallbacks,
   threadFailures,
   threadOwnerInputs,
   threadQuestions,
@@ -23,8 +22,10 @@ import { and, eq } from "drizzle-orm";
 import { parseStoredTurnRequestEvent } from "../../src/services/threads/thread-events.js";
 import { acquireThreadContinuationAdmission } from "../../src/services/threads/thread-continuation-admission.js";
 import {
+  insertConditions,
   insertFailure,
   insertTurnMark,
+  insertWait,
 } from "../../src/services/inbox/store.js";
 import { startProducer } from "../../src/services/inbox/engine.js";
 import { describe, expect, it } from "vitest";
@@ -682,20 +683,43 @@ describe("exact failure acknowledgment on the real server", () => {
           })
           .run();
 
-      if (kind === "callback")
-        harness.db
-          .insert(threadCallbacks)
-          .values({
-            id: "callback",
-            threadId: fixture.childId,
-            sourceThreadId: fixture.parentId,
-            sourceTitle: "Parent",
-            reason: "Pending reply",
-            createdAt: now,
+      if (kind === "callback") {
+        const wait = insertWait(harness.db, {
+          threadId: fixture.childId,
+          key: `callback:${fixture.parentId}`,
+          generation: 1,
+          kind: "chat",
+          status: "live",
+          readiness: "all",
+          createdBy: "agent",
+          automationId: null,
+          ownerAccepted: false,
+          forText: "Pending reply",
+          resumeText: null,
+          marker: "[omnyo wait callback]",
+          deadline: now + 60_000,
+          chainStartAt: now,
+          nextCheckAt: null,
+          checkIntervalMs: null,
+          reminderAt: null,
+          questionId: null,
+          questionRevision: null,
+          coversReceiptIds: [],
+          proposalKind: null,
+          afterWaitId: null,
+          now,
+        });
+
+        insertConditions(harness.db, wait.id, [
+          {
+            key: `chat:${fixture.parentId}`,
+            kind: "chat",
+            target: fixture.parentId,
+            label: "Parent",
             afterSeq: 0,
-            matchText: "",
-          })
-          .run();
+          },
+        ]);
+      }
 
       if (kind === "wait")
         expect(

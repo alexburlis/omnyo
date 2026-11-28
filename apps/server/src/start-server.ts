@@ -486,6 +486,23 @@ async function runServerWithDataDirLock(
       );
   };
 
+  const workSessionDeps = {
+    config: runtimeConfig,
+    db,
+    hub,
+    lifecycleDedupers,
+    logger,
+    machineAuth,
+    pendingInteractions,
+    providerRegistry,
+    pluginHostArtifacts,
+    aiServices,
+    skillTreeRegistry,
+    telemetry,
+    terminalSessions,
+    vault,
+  };
+
   primeThreadUpdateActivity(db);
 
   const appUpdate = createAppUpdateService({
@@ -524,12 +541,12 @@ async function runServerWithDataDirLock(
     },
     notifyChanged: () => hub.notifySystem(["app-update-changed"]),
     stopRunningThreads: (stopArgs) =>
-      stopRunningWorkForAppUpdate(sweepDeps, stopArgs),
+      stopRunningWorkForAppUpdate(workSessionDeps, stopArgs),
     setDraining: (draining) => {
       setServerUpdateDraining(db, draining);
 
       if (!draining) {
-        requestQueuedMessageDispatch(sweepDeps, {
+        requestQueuedMessageDispatch(workSessionDeps, {
           kind: "idle-recovery",
           now: Date.now(),
         });
@@ -590,25 +607,9 @@ async function runServerWithDataDirLock(
     },
   );
 
-  disconnectImportedDaemonSessions(
-    {
-      config: runtimeConfig,
-      db,
-      hub,
-      lifecycleDedupers,
-      logger,
-      machineAuth,
-      pendingInteractions,
-      providerRegistry,
-      pluginHostArtifacts,
-      aiServices,
-      skillTreeRegistry,
-      telemetry,
-      terminalSessions,
-      vault,
-    },
-    { sessions: serverImport.importedDaemonSessions },
-  );
+  disconnectImportedDaemonSessions(workSessionDeps, {
+    sessions: serverImport.importedDaemonSessions,
+  });
 
   const performanceDiagnostics = await startGatedPerformanceDiagnostics({
     allowed: serverConfig.OMNYO_PERF_DIAGNOSTICS,
@@ -634,56 +635,75 @@ async function runServerWithDataDirLock(
   });
 
   const stopDaemonLivenessChecks = startDaemonLivenessChecks({
-    config: runtimeConfig,
-    db,
-    hub,
-    lifecycleDedupers,
-    logger,
-    machineAuth,
-    pendingInteractions,
-    providerRegistry,
-    pluginHostArtifacts,
-    aiServices,
+    ...workSessionDeps,
     sharedPorts,
-    skillTreeRegistry,
-    telemetry,
-    terminalSessions,
-    vault,
   });
 
   const sweepDeps = {
-    config: runtimeConfig,
-    db,
-    hub,
-    lifecycleDedupers,
-    logger,
-    machineAuth,
-    pendingInteractions,
-    providerRegistry,
-    pluginHostArtifacts,
-    aiServices,
-    skillTreeRegistry,
+    ...workSessionDeps,
     pluginSchedules: pluginService,
     plugins: pluginService,
-    telemetry,
-    terminalSessions,
-    vault,
   };
 
-  let providerModelCatalogPrewarm =
-    pendingServerMove === null && !bootMaintenanceHeld
-      ? installProviderModelCatalogPrewarm(sweepDeps)
-      : null;
+  let providerModelCatalogPrewarm: ReturnType<
+    typeof installProviderModelCatalogPrewarm
+  > | null = null;
 
-  let voiceInputPrewarm =
-    pendingServerMove === null && !bootMaintenanceHeld
-      ? installVoiceInputPrewarm(sweepDeps)
-      : null;
+  let voiceInputPrewarm: ReturnType<typeof installVoiceInputPrewarm> | null =
+    null;
 
-  let projectRemoteSync =
-    pendingServerMove === null && !bootMaintenanceHeld
-      ? installProjectRemoteSync(sweepDeps)
-      : null;
+  let projectRemoteSync: ReturnType<typeof installProjectRemoteSync> | null =
+    null;
+
+  let sweepInterval: ReturnType<typeof setInterval> | null = null;
+
+  const backgroundWork = {
+    startPrewarms(): void {
+      providerModelCatalogPrewarm ??=
+        installProviderModelCatalogPrewarm(sweepDeps);
+      voiceInputPrewarm ??= installVoiceInputPrewarm(sweepDeps);
+      projectRemoteSync ??= installProjectRemoteSync(sweepDeps);
+    },
+    startPeriodicWorkers(options: {
+      includePluginUpdateChecks: boolean;
+    }): void {
+      if (options.includePluginUpdateChecks) {
+        pluginService.startPeriodicUpdateChecks();
+      }
+
+      pluginCatalogService.startPeriodicRefresh();
+
+      if (sweepInterval === null) {
+        sweepInterval = setInterval(() => {
+          telemetry.prune();
+
+          if (!isServerMoveFrozen(db)) {
+            void runPeriodicSweeps(sweepDeps);
+          }
+        }, 10_000);
+        sweepInterval.unref();
+      }
+    },
+    async stopAll(): Promise<void> {
+      providerModelCatalogPrewarm?.stop();
+      providerModelCatalogPrewarm = null;
+      voiceInputPrewarm?.stop();
+      voiceInputPrewarm = null;
+      projectRemoteSync?.stop();
+      projectRemoteSync = null;
+      pluginCatalogService.stopPeriodicRefresh();
+      await pluginService.stopPeriodicUpdateChecks();
+
+      if (sweepInterval !== null) {
+        clearInterval(sweepInterval);
+        sweepInterval = null;
+      }
+    },
+  };
+
+  if (pendingServerMove === null && !bootMaintenanceHeld) {
+    backgroundWork.startPrewarms();
+  }
 
   if (
     pendingServerMove === null &&
@@ -721,7 +741,6 @@ async function runServerWithDataDirLock(
   pluginService.bindSdk({
     baseUrl: `http://127.0.0.1:${serverConfig.OMNYO_SERVER_PORT}`,
   });
-  let sweepInterval: ReturnType<typeof setInterval> | null = null;
 
   if (pendingServerMove === null && !bootMaintenanceHeld) {
     if (serverMoveRun?.kind === "completed") {
@@ -741,15 +760,7 @@ async function runServerWithDataDirLock(
       });
     }
 
-    pluginCatalogService.startPeriodicRefresh();
-    sweepInterval = setInterval(() => {
-      telemetry.prune();
-
-      if (!isServerMoveFrozen(db)) {
-        void runPeriodicSweeps(sweepDeps);
-      }
-    }, 10_000);
-    sweepInterval.unref();
+    backgroundWork.startPeriodicWorkers({ includePluginUpdateChecks: false });
   } else {
     logger.info(
       { moveId: pendingServerMove?.moveId ?? bootMaintenanceHold?.id },
@@ -763,40 +774,13 @@ async function runServerWithDataDirLock(
     },
     () => {
       pendingInteractions.start();
-      providerModelCatalogPrewarm ??=
-        installProviderModelCatalogPrewarm(sweepDeps);
-      voiceInputPrewarm ??= installVoiceInputPrewarm(sweepDeps);
-      projectRemoteSync ??= installProjectRemoteSync(sweepDeps);
+      backgroundWork.startPrewarms();
       void runStartupRecoverySweep(sweepDeps).catch((error: unknown) =>
         logger.error({ err: error }, "Released maintenance recovery failed"),
       );
-      pluginService.startPeriodicUpdateChecks();
-      pluginCatalogService.startPeriodicRefresh();
-
-      if (sweepInterval === null) {
-        sweepInterval = setInterval(() => {
-          telemetry.prune();
-
-          if (!isServerMoveFrozen(db)) void runPeriodicSweeps(sweepDeps);
-        }, 10_000);
-        sweepInterval.unref();
-      }
+      backgroundWork.startPeriodicWorkers({ includePluginUpdateChecks: true });
     },
-    async () => {
-      providerModelCatalogPrewarm?.stop();
-      providerModelCatalogPrewarm = null;
-      voiceInputPrewarm?.stop();
-      voiceInputPrewarm = null;
-      projectRemoteSync?.stop();
-      projectRemoteSync = null;
-      pluginCatalogService.stopPeriodicRefresh();
-      await pluginService.stopPeriodicUpdateChecks();
-
-      if (sweepInterval !== null) {
-        clearInterval(sweepInterval);
-        sweepInterval = null;
-      }
-    },
+    () => backgroundWork.stopAll(),
   );
   let shutdownPromise: Promise<void> | null = null;
 
@@ -811,19 +795,10 @@ async function runServerWithDataDirLock(
       await commandMetadata.dispose();
       serverMove.dispose();
       appUpdate.dispose();
-      providerModelCatalogPrewarm?.stop();
-      voiceInputPrewarm?.stop();
-      projectRemoteSync?.stop();
       eventLoopStallMonitor.stop();
       await performanceDiagnostics.stop();
       stopDaemonLivenessChecks();
-
-      if (sweepInterval !== null) {
-        clearInterval(sweepInterval);
-      }
-
-      pluginCatalogService.stopPeriodicRefresh();
-      await pluginService.stopPeriodicUpdateChecks();
+      await backgroundWork.stopAll();
 
       if (pendingServerMove === null) {
         await pluginService.stop().catch((error) => {

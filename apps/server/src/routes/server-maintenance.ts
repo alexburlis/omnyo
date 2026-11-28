@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { Hono } from "hono";
 import {
   publicApiRoutes,
@@ -36,79 +35,6 @@ export function registerServerMaintenanceRoutes(
         "Machine credentials cannot control server maintenance",
       );
     await next();
-  });
-
-  async function body(
-    context: Parameters<typeof getGateAuthKind>[0] & {
-      req: { json(): Promise<unknown> };
-    },
-  ) {
-    if (
-      context.req
-        .header("content-type")
-        ?.split(";", 1)[0]
-        ?.trim()
-        .toLowerCase() !== "application/json"
-    )
-      throw new ApiError(
-        415,
-        "invalid_request",
-        "Origin adoption requires application/json",
-      );
-
-    try {
-      return await context.req.json();
-    } catch {
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "Origin adoption request is invalid",
-      );
-    }
-  }
-
-  app.post(
-    "/server/maintenance/origin-adoption-v1/prepare",
-    async (context) => {
-      const input = await body(context);
-
-      try {
-        return context.json(await maintenance.originAdoption.prepare(input));
-      } catch (error) {
-        if (error instanceof z.ZodError)
-          throw new ApiError(
-            400,
-            "invalid_request",
-            "Origin adoption request is invalid",
-          );
-        throw error;
-      }
-    },
-  );
-  app.post("/server/maintenance/origin-adoption-v1/check", async (context) => {
-    const origin = context.req.header("origin");
-
-    if (origin === undefined)
-      throw new ApiError(
-        403,
-        "origin_adoption_origin",
-        "Origin adoption requires its selected browser origin",
-      );
-    const input = await body(context);
-
-    try {
-      return context.json(
-        await maintenance.originAdoption.control(input, origin),
-      );
-    } catch (error) {
-      if (error instanceof z.ZodError)
-        throw new ApiError(
-          400,
-          "invalid_request",
-          "Origin adoption request is invalid",
-        );
-      throw error;
-    }
   });
 
   const { get, post } = typedRoutes<PublicApiSchema>(app, {

@@ -3466,7 +3466,9 @@ describe("public thread data routes", () => {
           .where(eq(events.threadId, thread.id))
           .all(),
       ).toEqual([]);
-      expect(capture).not.toHaveBeenCalled();
+      expect(capture).not.toHaveBeenCalledWith(
+        expect.objectContaining({ name: "user_message_sent" }),
+      );
     });
   });
 

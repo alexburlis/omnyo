@@ -1,4 +1,3 @@
-import { assertLegacyBundledMarketplaceAdoptedV1 } from "../plugins/legacy-bundled-marketplace-v1.js";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -190,7 +189,6 @@ export function createPluginCatalogService(deps: {
     return stagingReady;
   }
 
-  assertLegacyBundledMarketplaceAdoptedV1(deps.db);
   seedBundledMarketplace(Date.now());
   let reservedCollections = buildReservedCollectionIndex();
 

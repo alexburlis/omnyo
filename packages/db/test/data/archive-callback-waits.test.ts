@@ -5,9 +5,11 @@ import {
   createProject,
   createThread,
   getThread,
+  listThreadCallbacks,
   migrate,
   noopNotifier,
-  threadCallbacks,
+  threadWaitConditions,
+  threadWaits,
   unarchiveThread,
   upsertHost,
 } from "../../src/index.js";
@@ -49,20 +51,65 @@ describe("archive callback waits", () => {
     const unrelated = create();
 
     try {
-      for (const thread of [consumer, child, unrelated])
-        db.insert(threadCallbacks)
+      const now = Date.now();
+
+      for (const thread of [consumer, child, unrelated]) {
+        const waitId = `callback-${thread.id}`;
+        db.insert(threadWaits)
           .values({
+            id: waitId,
             threadId: thread.id,
-            id: `callback-${thread.id}`,
-            sourceThreadId: source.id,
-            sourceTitle: "Source",
-            reason: "Receive result",
-            createdAt: Date.now(),
-            afterSeq: 0,
-            matchText: `marker-${thread.id}`,
+            key: `callback:${source.id}`,
+            generation: 1,
+            kind: "chat",
+            status: "live",
+            readiness: "all",
+            createdBy: "agent",
+            automationId: null,
+            ownerAccepted: false,
+            forText: "Receive result",
+            resumeText: null,
+            marker: `marker-${thread.id}`,
+            deadline: now + 60_000,
+            chainStartAt: now,
+            nextCheckAt: null,
+            checkIntervalMs: null,
+            checkCount: 0,
+            reminderAt: null,
+            reminderReceiptId: null,
+            questionId: null,
+            questionRevision: null,
+            coversReceiptIds: "[]",
+            proposalKind: null,
+            proposalReceiptId: null,
+            afterWaitId: null,
+            dispatchKey: null,
+            dispatchQueuedMessageId: null,
+            dispatchRequestId: null,
+            closedReason: null,
+            createdAt: now,
+            updatedAt: now,
+            closedAt: null,
           })
           .run();
-      expect(db.select().from(threadCallbacks).all()).toHaveLength(3);
+        db.insert(threadWaitConditions)
+          .values({
+            waitId,
+            conditionKey: `chat:${source.id}`,
+            kind: "chat",
+            target: source.id,
+            label: "Source",
+            state: "pending",
+            afterSeq: 0,
+            result: null,
+            metAt: null,
+            stallWokenAt: null,
+            stallReceiptId: null,
+          })
+          .run();
+      }
+
+      expect(listThreadCallbacks(db)).toHaveLength(3);
       const notifyThread = vi.fn<typeof noopNotifier.notifyThread>();
       archiveThread(db, { ...noopNotifier, notifyThread }, consumer.id);
 
@@ -74,13 +121,9 @@ describe("archive callback waits", () => {
         );
       }
 
-      expect(
-        db
-          .select()
-          .from(threadCallbacks)
-          .all()
-          .map((row) => row.threadId),
-      ).toEqual([unrelated.id]);
+      expect(listThreadCallbacks(db).map((row) => row.threadId)).toEqual([
+        unrelated.id,
+      ]);
 
       for (const threadId of [consumer.id, child.id]) {
         expect(getThread(db, threadId)?.archivedAt).not.toBeNull();
@@ -90,13 +133,9 @@ describe("archive callback waits", () => {
       expect(getThread(db, source.id)?.status).toBe("active");
       unarchiveThread(db, noopNotifier, consumer.id);
       unarchiveThread(db, noopNotifier, child.id);
-      expect(
-        db
-          .select()
-          .from(threadCallbacks)
-          .all()
-          .map((row) => row.threadId),
-      ).toEqual([unrelated.id]);
+      expect(listThreadCallbacks(db).map((row) => row.threadId)).toEqual([
+        unrelated.id,
+      ]);
     } finally {
       db.$client.close();
     }
