@@ -21,7 +21,58 @@ import {
 
 const executableVariable = "OMNYO_CLAUDE_CODE_EXECUTABLE";
 
-const verifiedVersion = /^2\.1\.331 \(Claude Code\)\s*$/u;
+const allowUnverifiedVersionVariable =
+  "OMNYO_CLAUDE_PROFILES_ALLOW_UNVERIFIED_VERSION";
+
+const MIN_CLAUDE_CODE_MAJOR = 2;
+
+const MIN_CLAUDE_CODE_MINOR = 1;
+
+const MIN_CLAUDE_CODE_PATCH = 331;
+
+const claudeCodeVersionPattern =
+  /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)? \(Claude Code\)\s*$/u;
+
+export function isSupportedClaudeCodeVersion(
+  output: string,
+  options?: { allowUnverified?: boolean },
+): boolean {
+  if (options?.allowUnverified === true) return output.trim().length > 0;
+
+  const match = claudeCodeVersionPattern.exec(output.trim());
+
+  if (match === null) return false;
+
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  const prerelease = match[4];
+
+  if (
+    !Number.isSafeInteger(major) ||
+    !Number.isSafeInteger(minor) ||
+    !Number.isSafeInteger(patch)
+  )
+    return false;
+
+  if (major !== MIN_CLAUDE_CODE_MAJOR) return false;
+
+  if (minor > MIN_CLAUDE_CODE_MINOR) return true;
+
+  if (minor < MIN_CLAUDE_CODE_MINOR) return false;
+
+  if (patch > MIN_CLAUDE_CODE_PATCH) return true;
+
+  if (patch < MIN_CLAUDE_CODE_PATCH) return false;
+
+  return prerelease === undefined;
+}
+
+function allowsUnverifiedClaudeVersion(env: NodeJS.ProcessEnv): boolean {
+  const raw = env[allowUnverifiedVersionVariable]?.trim().toLowerCase();
+
+  return raw === "1" || raw === "true";
+}
 
 const duplicateAccountMessage =
   "This Claude account is already added. Sign in with a different account.";
@@ -205,12 +256,13 @@ async function nativeExecutable(
 
   if (stat === null || !stat.isFile()) return null;
 
-  const key = `${real}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+  const allowUnverified = allowsUnverifiedClaudeVersion(env);
+  const key = `${real}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${allowUnverified ? "1" : "0"}`;
   let test = supportedExecutables.get(key);
 
   if (test === undefined) {
     const check = execute(real, ["--version"], env).then((output) =>
-      verifiedVersion.test(output),
+      isSupportedClaudeCodeVersion(output, { allowUnverified }),
     );
 
     test = check;
@@ -876,6 +928,7 @@ export async function withClaudeProfileEnvironment(args: {
         "CLAUDE_CONFIG_DIR",
         "ANTHROPIC_CONFIG_DIR",
         executableVariable,
+        allowUnverifiedVersionVariable,
         "PATH",
         "HOME",
         "XDG_CONFIG_HOME",

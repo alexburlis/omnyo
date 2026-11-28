@@ -36,7 +36,6 @@ beforeAll(async () => {
     "omnyo",
     "omnyo-chunks/fixture.js",
     "omnyo-provider-bridge-worker.mjs",
-    "omnyo-parcel-watcher-child.mjs",
     "omnyo-plugin-host-worker.mjs",
     "omnyo-file-search-worker.mjs",
     "omnyo-process-launcher-worker.mjs",

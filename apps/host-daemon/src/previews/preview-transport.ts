@@ -69,6 +69,8 @@ const RESPONSE_HEADERS = new Set([
   "content-encoding",
 ]);
 
+class PreviewHttpTransportError extends Error {}
+
 function targetUrl(target: PreviewTarget, path: string): URL {
   const hostname = target.hostname === "::1" ? "[::1]" : target.hostname;
   const base = new URL(`${target.protocol}//${hostname}:${target.port}/`);
@@ -145,7 +147,9 @@ export class PreviewHostTransport {
           bytes += chunk.byteLength;
 
           if (bytes > PREVIEW_HTTP_MAX_BYTES)
-            request.destroy(new Error("Preview response is too large"));
+            request.destroy(
+              new PreviewHttpTransportError("Preview response is too large"),
+            );
           else chunks.push(chunk);
         });
         response.on("error", reject);
@@ -176,9 +180,17 @@ export class PreviewHostTransport {
       });
 
       request.setTimeout(20_000, () =>
-        request.destroy(new Error("Preview request timed out")),
+        request.destroy(
+          new PreviewHttpTransportError("Preview request timed out"),
+        ),
       );
-      request.on("error", () => reject(new Error("Preview request failed")));
+      request.on("error", (error) =>
+        reject(
+          error instanceof PreviewHttpTransportError
+            ? error
+            : new Error("Preview request failed"),
+        ),
+      );
       request.end(body);
     });
   }

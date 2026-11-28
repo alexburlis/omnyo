@@ -237,6 +237,56 @@ describe("readHostFile (no ref — disk read)", () => {
     expect(isExpectedCommandDispatchError(thrown)).toBe(true);
   });
 
+  it("blocks dotfile symlinks and oversized files on relative reads", async () => {
+    const rootPath = await makeTempDir("omnyo-host-files-relative-hardening-");
+    await fs.writeFile(path.join(rootPath, ".env"), "SECRET=1\n", "utf8");
+    await fs.mkdir(path.join(rootPath, "public"), { recursive: true });
+    await fs.symlink(
+      path.join(rootPath, ".env"),
+      path.join(rootPath, "public", "config.txt"),
+    );
+
+    const dotfileSymlinkError = await captureReadHostRelativeFileError({
+      type: "host.read_file_relative",
+      followRootSymlink: false,
+      rootPath,
+      path: "public/config.txt",
+      dotfiles: "deny",
+    });
+
+    expect(dotfileSymlinkError).toMatchObject({ code: "ENOENT" });
+
+    const largePath = path.join(rootPath, "huge.txt");
+    const handle = await fs.open(largePath, "w");
+    await handle.write(Buffer.from("x"), 0, 1, 101 * 1024 * 1024);
+    await handle.close();
+
+    const tooLargeError = await captureReadHostRelativeFileError({
+      type: "host.read_file_relative",
+      followRootSymlink: false,
+      rootPath,
+      path: "huge.txt",
+      dotfiles: "deny",
+    });
+
+    expect(tooLargeError).toMatchObject({ code: "file_too_large" });
+
+    if (process.platform !== "win32") {
+      const fifo = path.join(rootPath, "pipe.txt");
+      await execFileAsync("mkfifo", [fifo]);
+
+      const fifoError = await captureReadHostRelativeFileError({
+        type: "host.read_file_relative",
+        followRootSymlink: false,
+        rootPath,
+        path: "pipe.txt",
+        dotfiles: "deny",
+      });
+
+      expect(fifoError).toMatchObject({ code: "invalid_path" });
+    }
+  });
+
   it("rejects rootless directory paths", async () => {
     const repoPath = await initRepo();
 

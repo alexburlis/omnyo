@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { PassThrough, Writable, type Readable } from "node:stream";
 import {
+  experimental_filterBridgeChildEnvOverrides,
   experimental_isProviderBridgeRecording,
   experimental_killPortableProcess,
   experimental_readBoundedLines,
@@ -116,7 +117,7 @@ export function buildPiChildEnv(
     ...withoutBridgeRuntimeEnv(
       sanitizeInheritedChildProcessEnv({ env: process.env }),
     ),
-    ...overrides,
+    ...experimental_filterBridgeChildEnvOverrides(overrides),
   };
 }
 

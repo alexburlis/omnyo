@@ -9,7 +9,26 @@ export const PLUGIN_PROCESS_DATA_KINDS: readonly PluginProcessDataKind[] = [
 ];
 
 export function safePluginSegment(pluginId: string): string {
-  return encodeURIComponent(pluginId);
+  const trimmed = pluginId.trim();
+
+  if (
+    trimmed.length === 0 ||
+    trimmed === "." ||
+    trimmed === ".." ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("\0")
+  ) {
+    throw new Error(`Invalid plugin identifier segment: ${pluginId}`);
+  }
+
+  const encoded = encodeURIComponent(pluginId);
+
+  if (encoded === "." || encoded === "..") {
+    throw new Error(`Invalid plugin identifier segment: ${pluginId}`);
+  }
+
+  return encoded;
 }
 
 export async function ensurePluginProcessDataDir(args: {

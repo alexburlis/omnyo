@@ -23,7 +23,13 @@ import {
 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
+  experimental_runVcsProcess as runVcsProcess,
+  experimental_sanitizeInheritedChildProcessEnv as sanitizeInheritedChildProcessEnv,
+} from "@omnyo/plugin-sdk/host";
+import {
+  assertSafeGitRefArgument,
   findWorktreeForBranch,
+  listGitWorktreesWithHead,
   readDefaultBranchRefs,
   resolveDefaultBaseBranch,
   runGit,
@@ -108,54 +114,64 @@ async function gitPipe(
     env?: NodeJS.ProcessEnv;
   },
 ): Promise<string> {
-  const child = spawn("git", args, {
-    cwd,
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-    ...(io.env === undefined ? {} : { env: { ...process.env, ...io.env } }),
-  });
+  return runVcsProcess(
+    "git",
+    args,
+    async () => {
+      const child = spawn("git", args, {
+        cwd,
+        env: {
+          ...sanitizeInheritedChildProcessEnv({ env: process.env }),
+          ...io.env,
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      });
 
-  let stdout = "";
-  let stderr = "";
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (text: string) => {
-    stderr += text;
-  });
+      let stdout = "";
+      let stderr = "";
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (text: string) => {
+        stderr += text;
+      });
 
-  const exited = new Promise<void>((resolveExit, rejectExit) => {
-    child.on("error", rejectExit);
-    child.on("close", (code) => {
-      if (code === 0) resolveExit();
-      else
-        rejectExit(
-          new Error(
-            `git ${args[0]} failed: ${stderr.trim() || `exit ${code}`}`,
-          ),
-        );
-    });
-  });
-
-  const output =
-    io.stdoutFile === undefined
-      ? new Promise<void>((resolveOutput) => {
-          child.stdout.setEncoding("utf8");
-          child.stdout.on("data", (text: string) => {
-            stdout += text;
-          });
-          child.stdout.on("end", () => resolveOutput());
-        })
-      : pipeline(child.stdout, createWriteStream(io.stdoutFile));
-
-  const input =
-    io.stdinFile !== undefined
-      ? pipeline(createReadStream(io.stdinFile), child.stdin)
-      : new Promise<void>((resolveInput) => {
-          child.stdin.end(io.stdinText ?? "", () => resolveInput());
+      const exited = new Promise<void>((resolveExit, rejectExit) => {
+        child.on("error", rejectExit);
+        child.on("close", (code) => {
+          if (code === 0) resolveExit();
+          else
+            rejectExit(
+              new Error(
+                `git ${args[0]} failed: ${stderr.trim() || `exit ${code}`}`,
+              ),
+            );
         });
+      });
 
-  await Promise.all([exited, output, input]);
+      const output =
+        io.stdoutFile === undefined
+          ? new Promise<void>((resolveOutput) => {
+              child.stdout.setEncoding("utf8");
+              child.stdout.on("data", (text: string) => {
+                stdout += text;
+              });
+              child.stdout.on("end", () => resolveOutput());
+            })
+          : pipeline(child.stdout, createWriteStream(io.stdoutFile));
 
-  return stdout;
+      const input =
+        io.stdinFile !== undefined
+          ? pipeline(createReadStream(io.stdinFile), child.stdin)
+          : new Promise<void>((resolveInput) => {
+              child.stdin.end(io.stdinText ?? "", () => resolveInput());
+            });
+
+      await Promise.all([exited, output, input]);
+
+      return stdout;
+    },
+    { priority: "background" },
+  );
 }
 
 function sha256(buffer: Buffer): string {
@@ -368,10 +384,13 @@ export async function resolveBaseCommit(
   selection: CopyBranchSelection,
 ): Promise<string> {
   if (selection.kind === "named") {
+    const safeName = assertSafeGitRefArgument(selection.name, "branch name");
+
     return git(sourcePath, [
       "rev-parse",
       "--verify",
-      `${selection.name}^{commit}`,
+      "--end-of-options",
+      `${safeName}^{commit}`,
     ]);
   }
 
@@ -384,7 +403,12 @@ export async function resolveBaseCommit(
       originDefaultBranch: refs.originDefaultBranch ?? null,
     }) ?? "HEAD";
 
-  return git(sourcePath, ["rev-parse", "--verify", `${base}^{commit}`]);
+  return git(sourcePath, [
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${base}^{commit}`,
+  ]);
 }
 
 export async function writeSnapshotPack(args: {
@@ -502,7 +526,8 @@ export async function materializeCopy(args: {
       await releaseKeep(keepFile);
     }
 
-    await git(args.copyPath, ["checkout", "-q", args.branch]);
+    const safeBranch = assertSafeGitRefArgument(args.branch, "branch name");
+    await git(args.copyPath, ["checkout", "-q", safeBranch, "--"]);
   } catch (error) {
     await rm(args.copyPath, { recursive: true, force: true });
     throw error;
@@ -964,26 +989,16 @@ async function findLinkedWorktree(
   path: string,
 ): Promise<{ head: string | null; locked: boolean } | null> {
   const target = await comparablePath(path);
-  const listing = await git(sourcePath, ["worktree", "list", "--porcelain"]);
+  const entries = await listGitWorktreesWithHead(sourcePath);
 
-  for (const block of listing.split("\n\n")) {
-    const lines = block.split("\n");
-
-    const listed = lines
-      .find((line) => line.startsWith("worktree "))
-      ?.slice("worktree ".length);
-
-    if (listed === undefined || (await comparablePath(listed)) !== target) {
+  for (const entry of entries) {
+    if ((await comparablePath(entry.path)) !== target) {
       continue;
     }
 
     return {
-      head:
-        lines.find((line) => line.startsWith("HEAD "))?.slice("HEAD ".length) ??
-        null,
-      locked: lines.some(
-        (line) => line === "locked" || line.startsWith("locked "),
-      ),
+      head: entry.head,
+      locked: entry.locked,
     };
   }
 

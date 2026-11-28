@@ -4,6 +4,10 @@ import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
 import { z } from "zod";
 import { bridgeErrorDataSchema, type ProviderRecoveryHint } from "../errors.js";
+import {
+  bridgeRequestEnvelopeSchema,
+  type BridgeJsonRpcResponse,
+} from "./bridge-tool-calls.js";
 import type { ProviderRequestCommandPlan } from "./contracts.js";
 
 export type JsonRpcObject = Record<string, unknown>;
@@ -407,4 +411,161 @@ export function sendProviderResponseEncodeErrorIfKnown(
   });
 
   return true;
+}
+
+export interface BridgeCommandDiscriminatedUnion<
+  TCommand extends { method: string },
+> {
+  readonly options: readonly {
+    readonly shape: { readonly method: { readonly value: string } };
+  }[];
+  safeParse(input: unknown): z.ZodSafeParseResult<TCommand>;
+}
+
+export type DecodedBridgeCommandRequest<TCommand extends { method: string }> =
+  | { kind: "request"; request: TCommand & { id: string | number } }
+  | { kind: "unknown-method"; id: string | number; method: string }
+  | {
+      kind: "invalid-params";
+      id: string | number;
+      method: string;
+      issues: string;
+    }
+  | { kind: "ignored" };
+
+function formatBridgeCommandZodIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => {
+      const issuePath = issue.path.join(".");
+
+      return issuePath ? `${issuePath}: ${issue.message}` : issue.message;
+    })
+    .join("; ");
+}
+
+export function createBridgeCommandDecoder<
+  TCommand extends { method: string },
+>(
+  schema: BridgeCommandDiscriminatedUnion<TCommand>,
+): (raw: unknown) => DecodedBridgeCommandRequest<TCommand> {
+  const knownMethods = new Set<string>(
+    schema.options.map((option) => option.shape.method.value),
+  );
+
+  return (raw: unknown): DecodedBridgeCommandRequest<TCommand> => {
+    const envelope = bridgeRequestEnvelopeSchema.safeParse(raw);
+
+    if (!envelope.success) {
+      return { kind: "ignored" };
+    }
+
+    const { id, method } = envelope.data;
+
+    if (!knownMethods.has(method)) {
+      return {
+        kind: "unknown-method",
+        id,
+        method,
+      };
+    }
+
+    const command = schema.safeParse({
+      method,
+      params: envelope.data.params ?? {},
+    });
+
+    if (!command.success) {
+      return {
+        kind: "invalid-params",
+        id,
+        method,
+        issues: formatBridgeCommandZodIssues(command.error),
+      };
+    }
+
+    return {
+      kind: "request",
+      request: { ...command.data, id },
+    };
+  };
+}
+
+export interface BridgeRuntimeRequestMessage {
+  jsonrpc: "2.0";
+  id: number;
+  method: string;
+  params: Record<string, unknown>;
+}
+
+export interface BridgeRuntimeRequestBroker {
+  sendRequest(
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown>;
+  handleResponse(response: BridgeJsonRpcResponse): boolean;
+  rejectAll(error: Error): void;
+}
+
+export function createBridgeRuntimeRequestBroker(args: {
+  send: (message: BridgeRuntimeRequestMessage) => void;
+}): BridgeRuntimeRequestBroker {
+  const pending = new Map<
+    number,
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+    }
+  >();
+
+  let requestIdCounter = 0;
+
+  return {
+    sendRequest(
+      method: string,
+      params: Record<string, unknown>,
+    ): Promise<unknown> {
+      requestIdCounter += 1;
+      const requestId = requestIdCounter;
+
+      const responsePromise = new Promise<unknown>((resolve, reject) => {
+        pending.set(requestId, { resolve, reject });
+      });
+
+      args.send({ jsonrpc: "2.0", id: requestId, method, params });
+
+      return responsePromise;
+    },
+    handleResponse(response: BridgeJsonRpcResponse): boolean {
+      if (typeof response.id !== "number") {
+        return false;
+      }
+
+      const entry = pending.get(response.id);
+
+      if (entry === undefined) {
+        return false;
+      }
+
+      pending.delete(response.id);
+
+      if ("error" in response) {
+        entry.reject(
+          new Error(response.error.message ?? "Runtime request failed"),
+        );
+
+        return true;
+      }
+
+      entry.resolve(response.result);
+
+      return true;
+    },
+    rejectAll(error: Error): void {
+      for (const entry of pending.values()) {
+        entry.reject(error);
+      }
+
+      pending.clear();
+    },
+  };
 }

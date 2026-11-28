@@ -26,6 +26,8 @@ import type {
   HostDaemonSettledCommandType,
 } from "./commands.js";
 import {
+  HOST_DAEMON_ONLINE_RPC_COMMAND_TYPES,
+  HOST_DAEMON_SETTLED_COMMAND_TYPES,
   hostDaemonConnectTunnelIdentitySchema,
   hostDaemonOnlineRpcResultSchemaByType,
   hostDaemonCommandResultSchemaByType,
@@ -495,114 +497,34 @@ function commandRpcResponseSuccessSchemaFor<
   });
 }
 
+type HostDaemonOnlineRpcResponseSuccessVariantSchema =
+  | {
+      [TType in HostDaemonOnlineRpcCommandType]: ReturnType<
+        typeof onlineRpcResponseSuccessSchemaFor<TType>
+      >;
+    }[HostDaemonOnlineRpcCommandType]
+  | {
+      [TType in HostDaemonSettledCommandType]: ReturnType<
+        typeof commandRpcResponseSuccessSchemaFor<TType>
+      >;
+    }[HostDaemonSettledCommandType];
+
+const hostDaemonOnlineRpcResponseSuccessVariants = [
+  ...HOST_DAEMON_ONLINE_RPC_COMMAND_TYPES.map((commandType) =>
+    onlineRpcResponseSuccessSchemaFor(commandType),
+  ),
+  ...HOST_DAEMON_SETTLED_COMMAND_TYPES.map((commandType) =>
+    commandRpcResponseSuccessSchemaFor(commandType),
+  ),
+] as [
+  HostDaemonOnlineRpcResponseSuccessVariantSchema,
+  HostDaemonOnlineRpcResponseSuccessVariantSchema,
+  ...HostDaemonOnlineRpcResponseSuccessVariantSchema[],
+];
+
 const hostDaemonOnlineRpcResponseSuccessSchema = z.discriminatedUnion(
   "commandType",
-  [
-    onlineRpcResponseSuccessSchemaFor("host.preview.status"),
-    onlineRpcResponseSuccessSchemaFor("host.preview.ensure"),
-    onlineRpcResponseSuccessSchemaFor("terminal.foreground"),
-    onlineRpcResponseSuccessSchemaFor("preview.http"),
-    onlineRpcResponseSuccessSchemaFor("preview.socket.open"),
-    onlineRpcResponseSuccessSchemaFor("preview.socket.read"),
-    onlineRpcResponseSuccessSchemaFor("preview.socket.write"),
-    onlineRpcResponseSuccessSchemaFor("preview.socket.close"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.list_instances"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.profile_renderer"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.list_tabs"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.create_tab"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.reveal_tab"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.close_tab"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.capture_tab"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.acquire_control"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.open_connection"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.release_control"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.list_import_sources"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.import_cookies"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.cookie_sync_status"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.cookie_sync_configure"),
-    onlineRpcResponseSuccessSchemaFor("desktop.browser.cookie_sync_run"),
-    onlineRpcResponseSuccessSchemaFor("host.list_files"),
-    onlineRpcResponseSuccessSchemaFor("host.list_paths"),
-    onlineRpcResponseSuccessSchemaFor("host.mkdir"),
-    onlineRpcResponseSuccessSchemaFor("host.move_path"),
-    onlineRpcResponseSuccessSchemaFor("host.delete_thread_storage"),
-    onlineRpcResponseSuccessSchemaFor("host.remove_path"),
-    onlineRpcResponseSuccessSchemaFor("host.browse_directory"),
-    onlineRpcResponseSuccessSchemaFor("host.paths_exist"),
-    onlineRpcResponseSuccessSchemaFor("host.rtk_status"),
-    onlineRpcResponseSuccessSchemaFor("host.detect_provider_clis"),
-    onlineRpcResponseSuccessSchemaFor("host.agent_processes.terminate"),
-    onlineRpcResponseSuccessSchemaFor("host.prepare_workspace_identity_v1"),
-    onlineRpcResponseSuccessSchemaFor("project.inspect"),
-    onlineRpcResponseSuccessSchemaFor("project.clone_default_path"),
-    onlineRpcResponseSuccessSchemaFor("host.pick_folder"),
-    onlineRpcResponseSuccessSchemaFor("environment.hook.run"),
-    onlineRpcResponseSuccessSchemaFor("environment.hook.cancel"),
-    onlineRpcResponseSuccessSchemaFor("plugin.host.call"),
-    onlineRpcResponseSuccessSchemaFor("plugin.host.cancel"),
-    onlineRpcResponseSuccessSchemaFor("plugin.host.dispose"),
-    onlineRpcResponseSuccessSchemaFor("connect-tunnel.ensure-identity"),
-    onlineRpcResponseSuccessSchemaFor("host.list_commands"),
-    onlineRpcResponseSuccessSchemaFor("host.list_command_metadata"),
-    onlineRpcResponseSuccessSchemaFor("host.read_workspace_agent_context"),
-    onlineRpcResponseSuccessSchemaFor("host.list_skills"),
-    onlineRpcResponseSuccessSchemaFor("host.delete_skill"),
-    onlineRpcResponseSuccessSchemaFor("host.write_skill"),
-    onlineRpcResponseSuccessSchemaFor("host.install_global_skills"),
-    onlineRpcResponseSuccessSchemaFor("host.global_skills_status"),
-    onlineRpcResponseSuccessSchemaFor("host.housekeeping.status"),
-    onlineRpcResponseSuccessSchemaFor("host.list_branch_options"),
-    onlineRpcResponseSuccessSchemaFor("host.inspect_git_source"),
-    onlineRpcResponseSuccessSchemaFor("host.read_file"),
-    onlineRpcResponseSuccessSchemaFor("host.read_file_chunk"),
-    onlineRpcResponseSuccessSchemaFor("host.read_file_relative"),
-    onlineRpcResponseSuccessSchemaFor("host.write_file"),
-    onlineRpcResponseSuccessSchemaFor("claude-profile/manage"),
-    onlineRpcResponseSuccessSchemaFor("provider.list_models"),
-    onlineRpcResponseSuccessSchemaFor("provider.health"),
-    onlineRpcResponseSuccessSchemaFor("provider.installation.status"),
-    onlineRpcResponseSuccessSchemaFor("provider.installation.run"),
-    onlineRpcResponseSuccessSchemaFor("provider.installation.start"),
-    onlineRpcResponseSuccessSchemaFor("provider.installation.get"),
-    onlineRpcResponseSuccessSchemaFor("runtime_update.acquire"),
-    onlineRpcResponseSuccessSchemaFor("runtime_update.release"),
-    onlineRpcResponseSuccessSchemaFor("provider.usage"),
-    onlineRpcResponseSuccessSchemaFor("host.discover_repos"),
-    onlineRpcResponseSuccessSchemaFor("workspace.status"),
-    onlineRpcResponseSuccessSchemaFor("workspace.diff"),
-    onlineRpcResponseSuccessSchemaFor("workspace.diffFiles"),
-    onlineRpcResponseSuccessSchemaFor("workspace.diffPatch"),
-    onlineRpcResponseSuccessSchemaFor("workspace.gitActivity"),
-    onlineRpcResponseSuccessSchemaFor("workspace.pull_request"),
-    onlineRpcResponseSuccessSchemaFor("server_move.inspect"),
-    onlineRpcResponseSuccessSchemaFor("server_move.probe"),
-    onlineRpcResponseSuccessSchemaFor("server_access.inspect_direct_probe"),
-    onlineRpcResponseSuccessSchemaFor("server_access.probe_direct"),
-    onlineRpcResponseSuccessSchemaFor("server_access.prove_current_primary"),
-    onlineRpcResponseSuccessSchemaFor("server_access.release_direct_probe"),
-    onlineRpcResponseSuccessSchemaFor("server_move.prepare"),
-    onlineRpcResponseSuccessSchemaFor("server_move.activate"),
-    onlineRpcResponseSuccessSchemaFor("server_move.abort"),
-    onlineRpcResponseSuccessSchemaFor("server_move.delete_old_copy"),
-    commandRpcResponseSuccessSchemaFor("thread.rewind.discard"),
-    commandRpcResponseSuccessSchemaFor("thread.rewind.prepare"),
-    commandRpcResponseSuccessSchemaFor("thread.start"),
-    commandRpcResponseSuccessSchemaFor("turn.submit"),
-    commandRpcResponseSuccessSchemaFor("thread.stop"),
-    commandRpcResponseSuccessSchemaFor("thread.storage.delete"),
-    commandRpcResponseSuccessSchemaFor("thread.goal.clear"),
-    commandRpcResponseSuccessSchemaFor("thread.speed.set"),
-    commandRpcResponseSuccessSchemaFor("thread.plan.cancel"),
-    commandRpcResponseSuccessSchemaFor("thread.rename"),
-    commandRpcResponseSuccessSchemaFor("thread.archive"),
-    commandRpcResponseSuccessSchemaFor("thread.unarchive"),
-    commandRpcResponseSuccessSchemaFor("interactive.resolve"),
-    commandRpcResponseSuccessSchemaFor("environment.attach"),
-    commandRpcResponseSuccessSchemaFor("project.clone"),
-    commandRpcResponseSuccessSchemaFor("environment.attach.cancel"),
-    commandRpcResponseSuccessSchemaFor("workspace.commit"),
-    commandRpcResponseSuccessSchemaFor("workspace.pull_request_action"),
-  ],
+  hostDaemonOnlineRpcResponseSuccessVariants,
 );
 
 const hostDaemonOnlineRpcResponseFailureSchema = z

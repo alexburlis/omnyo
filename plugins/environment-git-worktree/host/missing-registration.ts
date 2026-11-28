@@ -8,7 +8,7 @@ import { withWorktreeMetadataLock } from "omnyo-environment-provider-host/locks"
 import { verifyInParallel } from "omnyo-environment-provider-host/worktree-local-state";
 import {
   findWorktreeEntry,
-  parseWorktreeListPorcelain,
+  listGitWorktrees,
 } from "./worktree-list.js";
 
 export type MissingRegistrationInput = {
@@ -194,12 +194,7 @@ async function verifyMissingRegistration(
 
   await requireMissing(registration);
 
-  if (
-    findWorktreeEntry(
-      parseWorktreeListPorcelain(await git("worktree", "list", "--porcelain")),
-      input.path,
-    )
-  ) {
+  if (findWorktreeEntry(await listGitWorktrees(input.sourcePath), input.path)) {
     throw new Error(
       "Git still registers this path. Use normal worktree cleanup.",
     );

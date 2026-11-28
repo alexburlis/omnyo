@@ -19,6 +19,7 @@ import {
   type HostWatcher,
 } from "@omnyo/host-watcher";
 import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
+import { CatalogWatchOwner } from "./catalog-watch-owner.js";
 import { discoverProviderCommands } from "./command-discovery.js";
 import { resolveDeclaredScanRoots } from "./command-handlers/list-commands.js";
 import { listSharedSkills } from "./command-handlers/list-skills.js";
@@ -31,18 +32,8 @@ type Metadata = HostDaemonOnlineRpcResult<"host.list_command_metadata">;
 export class CommandMetadataCatalog {
   private readonly cache: CatalogCache<Metadata>;
 
-  constructor(watcher: HostWatcher, onChange: () => void);
-  constructor(options: CatalogObservationOptions);
-  constructor(
-    source: HostWatcher | CatalogObservationOptions,
-    onChange?: () => void,
-  ) {
-    if ("mode" in source) this.cache = new CatalogCache(source);
-    else {
-      if (!onChange)
-        throw new Error("Command catalog requires a change handler");
-      this.cache = new CatalogCache(source, onChange);
-    }
+  constructor(options?: CatalogObservationOptions) {
+    this.cache = new CatalogCache(options ?? { mode: "observation-only" });
   }
 
   invalidate(): void {
@@ -218,5 +209,48 @@ export class CommandMetadataCatalog {
     }
 
     return skills;
+  }
+}
+
+export class WatchedCommandMetadataCatalog {
+  private readonly catalog = new CommandMetadataCatalog({
+    mode: "observation-only",
+  });
+  private readonly watches: CatalogWatchOwner;
+
+  constructor(
+    watcher: HostWatcher,
+    onChange: (scopes: CatalogCacheScope[]) => void,
+  ) {
+    this.watches = new CatalogWatchOwner(
+      watcher,
+      () => {
+        this.catalog.invalidate();
+      },
+      onChange,
+    );
+  }
+
+  invalidate(): void {
+    this.catalog.invalidate();
+  }
+
+  list(command: CommandOf<"host.list_command_metadata">): Promise<Metadata> {
+    return this.watches.read(
+      { cwd: command.cwd, providerId: command.providerId },
+      () => this.catalog.listSnapshot(command),
+    );
+  }
+
+  async retain(scopes: readonly CatalogCacheScope[]): Promise<void> {
+    await Promise.all([
+      this.watches.retain(scopes),
+      this.catalog.retain(scopes),
+    ]);
+  }
+
+  async dispose(): Promise<void> {
+    await this.watches.dispose();
+    await this.catalog.dispose();
   }
 }

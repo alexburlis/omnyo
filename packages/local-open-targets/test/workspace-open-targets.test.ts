@@ -245,7 +245,7 @@ describe("workspace open targets", () => {
       const first = await listWorkspaceOpenTargetsWithRuntime(runtime);
       const scanned = bundleLookups();
 
-      expect(scanned).toBeGreaterThan(0);
+      expect(scanned).toBe(1);
 
       vi.advanceTimersByTime(4 * 60 * 1000);
       await expect(

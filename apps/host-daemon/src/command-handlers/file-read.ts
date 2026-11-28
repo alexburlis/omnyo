@@ -25,6 +25,8 @@ const IMAGE_FILE_SIZE_LIMIT_BYTES = 10 * 1024 * 1024;
 
 export const NON_IMAGE_FILE_SIZE_LIMIT_BYTES = 25 * 1024 * 1024;
 
+const RELATIVE_FILE_SIZE_LIMIT_BYTES = 100 * 1024 * 1024;
+
 type FileContentEncoding = "base64" | "utf8";
 
 interface ReadFileForTransportMetadata {
@@ -299,8 +301,7 @@ export async function readFileFromGitRef(
 
   if (
     relativePath === "" ||
-    relativePath.startsWith("..") ||
-    path.isAbsolute(relativePath)
+    !isPathWithinDirectory(args.rootPath, args.resolvedPath)
   ) {
     throw new CommandDispatchError(
       "invalid_path",
@@ -369,6 +370,13 @@ export async function readFileForTransport(
     );
   }
 
+  if (!stat.isFile()) {
+    throw new CommandDispatchError(
+      "invalid_path",
+      "Path is not a regular file",
+    );
+  }
+
   const mimeType = mimeTypes.lookup(args.resultPath) || undefined;
   const fileSizeLimitBytes = getFileSizeLimitBytes(mimeType);
 
@@ -425,6 +433,23 @@ export async function readRootRelativeFileForTransport(
 
   const readablePath = await resolveReadablePath(readArgs);
 
+  if (args.dotfiles === "deny") {
+    const realRootPath = await resolveRootPathOrThrowMissingPath({
+      resultPath: relativePath.resultPath,
+      rootPath,
+    });
+
+    const realRelativePath = path.relative(realRootPath, readablePath);
+
+    const realSegments = realRelativePath
+      .split(/[\\/]+/u)
+      .filter((segment) => segment.length > 0);
+
+    if (realSegments.some((segment) => segment.startsWith("."))) {
+      throw createMissingTargetError(relativePath.resultPath);
+    }
+  }
+
   const stat = await fs
     .stat(readablePath)
     .catch((error: unknown) => throwMissingTargetOrRethrow(readArgs, error));
@@ -436,7 +461,21 @@ export async function readRootRelativeFileForTransport(
     );
   }
 
+  if (!stat.isFile()) {
+    throw new CommandDispatchError(
+      "invalid_path",
+      "Path is not a regular file",
+    );
+  }
+
   const mimeType = mimeTypes.lookup(relativePath.resultPath) || undefined;
+
+  if (stat.size > RELATIVE_FILE_SIZE_LIMIT_BYTES) {
+    throw new CommandDispatchError(
+      "file_too_large",
+      `File size ${stat.size} bytes exceeds the ${Math.floor(RELATIVE_FILE_SIZE_LIMIT_BYTES / (1024 * 1024))} MB limit`,
+    );
+  }
 
   const fileContents = await fs
     .readFile(readablePath)

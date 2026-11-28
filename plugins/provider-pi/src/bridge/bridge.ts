@@ -13,11 +13,11 @@ import {
   THREAD_DELTA_GRAMMAR_V3,
   THREAD_DELTA_NOTIFICATION_METHOD,
   buildShellEnvOverrides,
-  bridgeRequestEnvelopeSchema,
   createBridgeIo,
   createBridgeLineHandler,
   createPendingToolCallTracker,
   decodeBridgeJsonRpcResponse,
+  experimental_createBridgeCommandDecoder,
   experimental_defineProviderBridge,
   initializeParamsSchema,
   providerInstallationRunParamsSchema,
@@ -128,59 +128,8 @@ const piCommandSchema = z.discriminatedUnion("method", [
 
 type PiCommand = z.infer<typeof piCommandSchema>;
 
-const piCommandMethodValues = piCommandSchema.options.map(
-  (option) => option.shape.method.value,
-);
-
-type DecodedPiBridgeRequest =
-  | { kind: "request"; request: PiCommand & { id: string | number } }
-  | { kind: "unknown-method"; id: string | number; method: string }
-  | {
-      kind: "invalid-params";
-      id: string | number;
-      method: string;
-      issues: string;
-    }
-  | { kind: "ignored" };
-
-function decodePiJsonRpcRequest(raw: unknown): DecodedPiBridgeRequest {
-  const envelope = bridgeRequestEnvelopeSchema.safeParse(raw);
-
-  if (!envelope.success) {
-    return { kind: "ignored" };
-  }
-
-  const command = piCommandSchema.safeParse({
-    method: envelope.data.method,
-    params: envelope.data.params ?? {},
-  });
-
-  if (command.success) {
-    return {
-      kind: "request",
-      request: { ...command.data, id: envelope.data.id },
-    };
-  }
-
-  if (
-    !(piCommandMethodValues as readonly string[]).includes(envelope.data.method)
-  ) {
-    return {
-      kind: "unknown-method",
-      id: envelope.data.id,
-      method: envelope.data.method,
-    };
-  }
-
-  return {
-    kind: "invalid-params",
-    id: envelope.data.id,
-    method: envelope.data.method,
-    issues: command.error.issues
-      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-      .join("; "),
-  };
-}
+const decodePiJsonRpcRequest =
+  experimental_createBridgeCommandDecoder(piCommandSchema);
 
 interface BridgeEventNotification {
   jsonrpc: "2.0";
@@ -1394,6 +1343,22 @@ export async function experimental_closeAllForTests(): Promise<void> {
   }
 }
 
+let shuttingDown = false;
+
+function shutdownBridge(message: string): void {
+  if (shuttingDown) {
+    return;
+  }
+
+  shuttingDown = true;
+  void closeThreadSessionsGracefully(message)
+    .catch(() => undefined)
+    .then(() => closeAllPiCatalogs().catch(() => undefined))
+    .finally(() => {
+      process.exit(0);
+    });
+}
+
 export const experimental_providerBridge = experimental_defineProviderBridge({
   handleLine,
   start: (context) => {
@@ -1403,19 +1368,12 @@ export const experimental_providerBridge = experimental_defineProviderBridge({
     mkdirSync(scratchDir, { recursive: true });
   },
   onClose: () => {
-    void closeThreadSessionsGracefully(
-      "Pi bridge shutting down while tool call was pending",
-    ).finally(() => {
-      void closeAllPiCatalogs();
-      process.exit(0);
-    });
+    shutdownBridge("Pi bridge shutting down while tool call was pending");
   },
   onSigterm: () => {
-    void closeThreadSessionsGracefully(
-      "Pi bridge terminated while tool call was pending",
-    ).finally(() => {
-      void closeAllPiCatalogs();
-      process.exit(0);
-    });
+    shutdownBridge("Pi bridge terminated while tool call was pending");
+  },
+  onSigint: () => {
+    shutdownBridge("Pi bridge interrupted while tool call was pending");
   },
 });

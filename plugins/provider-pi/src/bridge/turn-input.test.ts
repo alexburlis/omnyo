@@ -1,4 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -90,6 +95,25 @@ it.each(["URL", "unreadable local"] as const)(
     }
   },
 );
+
+it("falls back to a text note for oversized local images", () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "omnyo-pi-oversized-image-"));
+
+  try {
+    const oversizedPath = join(workspaceDir, "huge.png");
+    writeFileSync(oversizedPath, "");
+    truncateSync(oversizedPath, 11 * 1024 * 1024);
+
+    expect(
+      extractPiPromptInput([{ type: "localImage", path: oversizedPath }]),
+    ).toEqual({
+      text: `[Attached image: ${oversizedPath}]`,
+      images: [],
+    });
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
+});
 
 it("invokes a selected skill through Pi's native command", () => {
   expect(

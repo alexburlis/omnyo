@@ -207,4 +207,50 @@ describe("preview segment prefetch forwarding", () => {
     });
     expect(f.received[0]?.segment).toBe("/_tree");
   });
+
+  it("preserves response-size limit error details instead of masking them", async () => {
+    const server = createServer((_request, response) => {
+      response.setHeader("Content-Type", "application/octet-stream");
+      response.end(Buffer.alloc(17 * 1024 * 1024));
+    });
+
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+
+    if (address === null || typeof address === "string") {
+      throw new Error("Fixture did not listen");
+    }
+
+    const transport = new PreviewHostTransport({
+      validateRun: async () => undefined,
+      getTarget: async () => ({
+        hostname: "127.0.0.1",
+        port: address.port,
+        protocol: "http:",
+      }),
+    });
+
+    cleanup.push(async () => {
+      transport.dispose();
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    });
+
+    await expect(
+      transport.http({
+        type: "preview.http",
+        previewId: "prv_big",
+        runId: "run_big",
+        accessId: "acc_big",
+        path: "/huge",
+        method: "GET",
+        headers: [],
+        bodyBase64: "",
+      }),
+    ).rejects.toThrow("Preview response is too large");
+  });
 });

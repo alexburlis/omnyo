@@ -1047,6 +1047,8 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "a profiled thread resumes through its saved native account; absence keeps the ordinary provider authentication path.",
   "hostDaemonOnlineRpcCommandSchema.claudeProfileBinding":
     "a model catalog request selects a native Claude account only when the caller has a profile binding; absence uses ordinary provider authentication.",
+  "hostDaemonOnlineRpcCommandSchema.selectedModel":
+    "provider.list_models passes selectedModel only when discovering capabilities for a caller's chosen model; absence lists models without probing a specific selection.",
   "hostDaemonOnlineRpcCommandSchema.request.adoptExisting":
     "profile creation sets true only to adopt the current native sign-in; absence creates a separate native configuration.",
   "hostDaemonInteractiveRequestSchema.eventsThrough":
