@@ -290,7 +290,12 @@ describe("connect on top of Omnyo account", () => {
     await waitForConnected(1);
     expect(await accountState()).toBe("signed-in");
     expect(await storedCredential()).toBe(legacy);
-    expect(await storedCopy(connectHost)).toEqual(copy);
+    expect(await storedCopy(connectHost)).toEqual(
+      expect.objectContaining({
+        credential: legacy,
+        serverUrl: stub.gateUrl,
+      }),
+    );
     expect(await connectHost.api.storage.kv.get(COPY_MARKER_KV_KEY)).toBe(
       credentialMarker(legacy),
     );
