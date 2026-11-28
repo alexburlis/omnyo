@@ -39,6 +39,8 @@ vi.mock("@omnyo/sdk/node", async () => {
           realTransport.readJson(responsePromise.then(toResponse)),
         readVoid: (responsePromise: MockTransportPromise) =>
           realTransport.readVoid(responsePromise.then(toResponse)),
+        resolve: (responsePromise: MockTransportPromise) =>
+          realTransport.resolve(responsePromise.then(toResponse)),
       },
     });
   });
