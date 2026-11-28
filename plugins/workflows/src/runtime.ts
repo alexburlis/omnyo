@@ -1,14 +1,22 @@
 import SINGLEFILE_RELEASE_SYNC from "@jitl/quickjs-singlefile-cjs-release-sync";
 import {
   newQuickJSWASMModuleFromVariant,
+  type DisposableResult,
   type QuickJSContext,
   type QuickJSDeferredPromise,
   type QuickJSHandle,
   type QuickJSRuntime,
+  type QuickJSWASMModule,
 } from "quickjs-emscripten-core";
-import { assertJsonValue } from "./json-value.js";
+import {
+  assertJsonValue,
+  FORBIDDEN_JSON_KEYS,
+  VALUE_LIMITS,
+  type JsonStructureLimits,
+} from "./json-value.js";
 import type {
   ExecuteWorkflowScriptArgs,
+  JsonObject,
   JsonValue,
   WorkflowAgentOptions,
   WorkflowBudgetSnapshot,
@@ -34,7 +42,57 @@ const LIMIT_MAXIMUMS: WorkflowRuntimeLimits = {
   maxConcurrentAgents: 64,
 };
 
-const quickJsModule = newQuickJSWASMModuleFromVariant(SINGLEFILE_RELEASE_SYNC);
+const MAX_PHASE_BYTES = 16 * 1024;
+
+interface ManagedQuickJsModule {
+  module: QuickJSWASMModule;
+  poisoned: boolean;
+}
+
+let currentModuleEntry: {
+  promise: Promise<ManagedQuickJsModule>;
+} | null = null;
+
+async function acquireQuickJsModule(): Promise<ManagedQuickJsModule> {
+  if (currentModuleEntry !== null) {
+    const existing = await currentModuleEntry.promise;
+
+    if (!existing.poisoned) {
+      return existing;
+    }
+  }
+
+  const entry = {
+    promise: newQuickJSWASMModuleFromVariant(SINGLEFILE_RELEASE_SYNC).then(
+      (module): ManagedQuickJsModule => ({ module, poisoned: false }),
+    ),
+  };
+
+  currentModuleEntry = entry;
+
+  return entry.promise;
+}
+
+function retireQuickJsModule(managed: ManagedQuickJsModule): void {
+  managed.poisoned = true;
+  const active = currentModuleEntry;
+
+  if (active !== null) {
+    void active.promise.then((resolved) => {
+      if (resolved === managed && currentModuleEntry === active) {
+        currentModuleEntry = null;
+      }
+    });
+  }
+}
+
+function isRuntimeUnsafeToFreeError(value: unknown): boolean {
+  if (value instanceof Error && value.name === "InternalError") {
+    return true;
+  }
+
+  return /out of memory|interrupted|internal error/i.test(errorMessage(value));
+}
 
 function errorMessage(value: unknown): string {
   return value instanceof Error ? value.message : String(value);
@@ -42,6 +100,164 @@ function errorMessage(value: unknown): string {
 
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
+}
+
+function disposeIfAlive(handle: { alive: boolean; dispose(): void } | null | undefined): void {
+  if (handle?.alive) {
+    handle.dispose();
+  }
+}
+
+interface VmIntrinsics {
+  objectCtor: QuickJSHandle;
+  objectProto: QuickJSHandle;
+  arrayCtor: QuickJSHandle;
+  arrayProto: QuickJSHandle;
+  isArray: QuickJSHandle;
+  getPrototypeOf: QuickJSHandle;
+  getOwnPropertyNames: QuickJSHandle;
+  getOwnPropertySymbols: QuickJSHandle;
+  getOwnPropertyDescriptor: QuickJSHandle;
+  promiseCtor: QuickJSHandle;
+  promiseResolve: QuickJSHandle;
+  promiseThen: QuickJSHandle;
+  dispose(): void;
+}
+
+function captureIntrinsics(vm: QuickJSContext): VmIntrinsics {
+  const handles: QuickJSHandle[] = [];
+
+  const track = (handle: QuickJSHandle): QuickJSHandle => {
+    handles.push(handle);
+
+    return handle;
+  };
+
+  try {
+    const objectCtor = track(vm.getProp(vm.global, "Object"));
+    const objectProto = track(vm.getProp(objectCtor, "prototype"));
+    const arrayCtor = track(vm.getProp(vm.global, "Array"));
+    const arrayProto = track(vm.getProp(arrayCtor, "prototype"));
+    const isArray = track(vm.getProp(arrayCtor, "isArray"));
+    const getPrototypeOf = track(vm.getProp(objectCtor, "getPrototypeOf"));
+
+    const getOwnPropertyNames = track(
+      vm.getProp(objectCtor, "getOwnPropertyNames"),
+    );
+
+    const getOwnPropertySymbols = track(
+      vm.getProp(objectCtor, "getOwnPropertySymbols"),
+    );
+
+    const getOwnPropertyDescriptor = track(
+      vm.getProp(objectCtor, "getOwnPropertyDescriptor"),
+    );
+
+    const promiseCtor = track(vm.getProp(vm.global, "Promise"));
+    const promiseResolve = track(vm.getProp(promiseCtor, "resolve"));
+    const promiseProto = track(vm.getProp(promiseCtor, "prototype"));
+    const promiseThen = track(vm.getProp(promiseProto, "then"));
+
+    return {
+      objectCtor,
+      objectProto,
+      arrayCtor,
+      arrayProto,
+      isArray,
+      getPrototypeOf,
+      getOwnPropertyNames,
+      getOwnPropertySymbols,
+      getOwnPropertyDescriptor,
+      promiseCtor,
+      promiseResolve,
+      promiseThen,
+      dispose() {
+        for (let index = handles.length - 1; index >= 0; index -= 1) {
+          disposeIfAlive(handles[index]);
+        }
+      },
+    };
+  } catch (error) {
+    for (let index = handles.length - 1; index >= 0; index -= 1) {
+      disposeIfAlive(handles[index]);
+    }
+
+    throw error;
+  }
+}
+
+function extractVmError(
+  vm: QuickJSContext,
+  runtime: QuickJSRuntime,
+  limits: Readonly<WorkflowRuntimeLimits>,
+  restoreInterrupt: () => void,
+  errorHandle: QuickJSHandle,
+): Error {
+  runtime.setMemoryLimit(-1);
+  runtime.setInterruptHandler(() => false);
+
+  try {
+    let message = "Workflow script failed";
+    let name = "Error";
+    const type = vm.typeof(errorHandle);
+
+    if (type === "string") {
+      message = vm.getString(errorHandle);
+    } else if (type === "object" && !vm.sameValue(errorHandle, vm.null)) {
+      const msgHandle = vm.getProp(errorHandle, "message");
+
+      try {
+        if (vm.typeof(msgHandle) === "string") {
+          message = vm.getString(msgHandle);
+        }
+      } finally {
+        disposeIfAlive(msgHandle);
+      }
+
+      const nameHandle = vm.getProp(errorHandle, "name");
+
+      try {
+        if (vm.typeof(nameHandle) === "string") {
+          name = vm.getString(nameHandle);
+        }
+      } finally {
+        disposeIfAlive(nameHandle);
+      }
+    } else {
+      const rendered = vm.getString(errorHandle);
+
+      if (rendered !== "") message = rendered;
+    }
+
+    const error = new Error(message);
+    error.name = name;
+
+    return error;
+  } catch {
+    return new Error("Workflow runtime error");
+  } finally {
+    disposeIfAlive(errorHandle);
+    runtime.setMemoryLimit(limits.memoryLimitBytes);
+    restoreInterrupt();
+  }
+}
+
+function callIntrinsic(
+  vm: QuickJSContext,
+  runtime: QuickJSRuntime,
+  limits: Readonly<WorkflowRuntimeLimits>,
+  restoreInterrupt: () => void,
+  fn: QuickJSHandle,
+  thisVal: QuickJSHandle,
+  ...args: QuickJSHandle[]
+): QuickJSHandle {
+  const result = vm.callFunction(fn, thisVal, ...args);
+
+  if (result.error) {
+    throw extractVmError(vm, runtime, limits, restoreInterrupt, result.error);
+  }
+
+  return result.value;
 }
 
 function parseWorkflowReference(value: JsonValue): WorkflowReference {
@@ -158,33 +374,459 @@ function jsonToHandle(vm: QuickJSContext, value: JsonValue): QuickJSHandle {
   if (Array.isArray(value)) {
     const array = vm.newArray();
 
-    for (let index = 0; index < value.length; index += 1) {
-      const child = jsonToHandle(vm, value[index]!);
-      vm.setProp(array, index, child);
-      child.dispose();
-    }
+    try {
+      for (let index = 0; index < value.length; index += 1) {
+        const child = jsonToHandle(vm, value[index]!);
 
-    return array;
+        try {
+          vm.setProp(array, index, child);
+        } finally {
+          disposeIfAlive(child);
+        }
+      }
+
+      return array;
+    } catch (error) {
+      disposeIfAlive(array);
+      throw error;
+    }
   }
 
   const object = vm.newObject();
 
-  for (const [key, childValue] of Object.entries(value)) {
-    const child = jsonToHandle(vm, childValue);
-    vm.setProp(object, key, child);
-    child.dispose();
-  }
+  try {
+    for (const [key, childValue] of Object.entries(value)) {
+      const child = jsonToHandle(vm, childValue);
 
-  return object;
+      try {
+        vm.setProp(object, key, child);
+      } finally {
+        disposeIfAlive(child);
+      }
+    }
+
+    return object;
+  } catch (error) {
+    disposeIfAlive(object);
+    throw error;
+  }
 }
 
-function dumpJson(
+function dumpBoundedJson(
   vm: QuickJSContext,
+  runtime: QuickJSRuntime,
+  limits: Readonly<WorkflowRuntimeLimits>,
+  restoreInterrupt: () => void,
+  intrinsics: VmIntrinsics,
   handle: QuickJSHandle,
-  path: string,
+  rootPath: string,
+  isTimedOut: () => boolean,
+  jsonLimits: JsonStructureLimits = VALUE_LIMITS,
 ): JsonValue {
-  const value: unknown = vm.dump(handle);
-  assertJsonValue(value, path);
+  let nodes = 0;
+  let bytes = 0;
+  const ancestors: QuickJSHandle[] = [];
+
+  const accountBytes = (added: number) => {
+    bytes += added;
+
+    if (bytes > jsonLimits.bytes) {
+      throw new Error(
+        `${rootPath} exceeds the ${jsonLimits.bytes} byte limit`,
+      );
+    }
+  };
+
+  const visit = (
+    current: QuickJSHandle,
+    depth: number,
+    path: string,
+  ): JsonValue => {
+    if (isTimedOut()) {
+      throw new Error("Workflow script interrupted");
+    }
+
+    nodes += 1;
+
+    if (nodes > jsonLimits.nodes) {
+      throw new Error(
+        `${rootPath} exceeds the ${jsonLimits.nodes} node limit`,
+      );
+    }
+
+    if (depth > jsonLimits.depth) {
+      throw new Error(
+        `${rootPath} exceeds the maximum depth of ${jsonLimits.depth}`,
+      );
+    }
+
+    const type = vm.typeof(current);
+
+    if (type === "boolean") {
+      const value = vm.sameValue(current, vm.true);
+      accountBytes(value ? 4 : 5);
+
+      return value;
+    }
+
+    if (type === "number") {
+      const value = vm.getNumber(current);
+
+      if (!Number.isFinite(value)) {
+        throw new Error(`${path} contains a non-finite number`);
+      }
+
+      accountBytes(String(value).length);
+
+      return value;
+    }
+
+    if (type === "string") {
+      const value = vm.getString(current);
+      accountBytes(Buffer.byteLength(value, "utf8") + 2);
+
+      return value;
+    }
+
+    if (type !== "object") {
+      throw new Error(`${path} is not JSON-compatible (${type})`);
+    }
+
+    if (vm.sameValue(current, vm.null)) {
+      accountBytes(4);
+
+      return null;
+    }
+
+    if (ancestors.some((ancestor) => vm.sameValue(ancestor, current))) {
+      throw new Error(`${path} contains a cyclic value (cycle)`);
+    }
+
+    ancestors.push(current);
+
+    try {
+      const isArrayHandle = callIntrinsic(
+        vm,
+        runtime,
+        limits,
+        restoreInterrupt,
+        intrinsics.isArray,
+        intrinsics.arrayCtor,
+        current,
+      );
+
+      let isArr = false;
+
+      try {
+        isArr = vm.sameValue(isArrayHandle, vm.true);
+      } finally {
+        disposeIfAlive(isArrayHandle);
+      }
+
+      const protoHandle = callIntrinsic(
+        vm,
+        runtime,
+        limits,
+        restoreInterrupt,
+        intrinsics.getPrototypeOf,
+        intrinsics.objectCtor,
+        current,
+      );
+
+      try {
+        if (isArr) {
+          if (!vm.sameValue(protoHandle, intrinsics.arrayProto)) {
+            throw new Error(
+              `${path} must use the standard Array prototype (unsafe prototype)`,
+            );
+          }
+        } else if (
+          !vm.sameValue(protoHandle, intrinsics.objectProto) &&
+          !vm.sameValue(protoHandle, vm.null)
+        ) {
+          throw new Error(
+            `${path} must contain only plain objects and arrays (unsafe prototype)`,
+          );
+        }
+      } finally {
+        disposeIfAlive(protoHandle);
+      }
+
+      const symbolsHandle = callIntrinsic(
+        vm,
+        runtime,
+        limits,
+        restoreInterrupt,
+        intrinsics.getOwnPropertySymbols,
+        intrinsics.objectCtor,
+        current,
+      );
+
+      try {
+        const symLenHandle = vm.getProp(symbolsHandle, "length");
+
+        try {
+          if (vm.getNumber(symLenHandle) > 0) {
+            throw new Error(`${path} contains a symbol property`);
+          }
+        } finally {
+          disposeIfAlive(symLenHandle);
+        }
+      } finally {
+        disposeIfAlive(symbolsHandle);
+      }
+
+      const namesHandle = callIntrinsic(
+        vm,
+        runtime,
+        limits,
+        restoreInterrupt,
+        intrinsics.getOwnPropertyNames,
+        intrinsics.objectCtor,
+        current,
+      );
+
+      const keys: string[] = [];
+
+      try {
+        const namesLenHandle = vm.getProp(namesHandle, "length");
+        let namesLen = 0;
+
+        try {
+          namesLen = vm.getNumber(namesLenHandle);
+        } finally {
+          disposeIfAlive(namesLenHandle);
+        }
+
+        if (nodes + namesLen > jsonLimits.nodes + 1) {
+          throw new Error(
+            `${rootPath} exceeds the ${jsonLimits.nodes} node limit`,
+          );
+        }
+
+        for (let index = 0; index < namesLen; index += 1) {
+          const keyHandle = vm.getProp(namesHandle, index);
+
+          try {
+            keys.push(vm.getString(keyHandle));
+          } finally {
+            disposeIfAlive(keyHandle);
+          }
+        }
+      } finally {
+        disposeIfAlive(namesHandle);
+      }
+
+      if (isArr) {
+        const lenHandle = vm.getProp(current, "length");
+        let length = 0;
+
+        try {
+          length = vm.getNumber(lenHandle);
+        } finally {
+          disposeIfAlive(lenHandle);
+        }
+
+        if (length > jsonLimits.nodes) {
+          throw new Error(
+            `${rootPath} exceeds the ${jsonLimits.nodes} node limit`,
+          );
+        }
+
+        for (const key of keys) {
+          if (key === "length") continue;
+          const index = Number(key);
+
+          if (
+            !Number.isSafeInteger(index) ||
+            index < 0 ||
+            String(index) !== key ||
+            index >= length
+          ) {
+            throw new Error(
+              `${path} contains non-index array property ${JSON.stringify(key)}`,
+            );
+          }
+        }
+
+        accountBytes(2);
+        const result: JsonValue[] = [];
+
+        for (let index = 0; index < length; index += 1) {
+          const keyHandle = vm.newString(String(index));
+          let descriptor: QuickJSHandle | null = null;
+
+          try {
+            descriptor = callIntrinsic(
+              vm,
+              runtime,
+              limits,
+              restoreInterrupt,
+              intrinsics.getOwnPropertyDescriptor,
+              intrinsics.objectCtor,
+              current,
+              keyHandle,
+            );
+          } finally {
+            disposeIfAlive(keyHandle);
+          }
+
+          try {
+            if (vm.typeof(descriptor) === "undefined") {
+              throw new Error(`${path} contains a sparse array`);
+            }
+
+            const getHandle = vm.getProp(descriptor, "get");
+            const setHandle = vm.getProp(descriptor, "set");
+            const enumHandle = vm.getProp(descriptor, "enumerable");
+
+            try {
+              if (
+                vm.typeof(getHandle) !== "undefined" ||
+                vm.typeof(setHandle) !== "undefined"
+              ) {
+                throw new Error(`${path}[${index}] must be a data property`);
+              }
+
+              if (!vm.sameValue(enumHandle, vm.true)) {
+                throw new Error(`${path}[${index}] must be enumerable`);
+              }
+            } finally {
+              disposeIfAlive(getHandle);
+              disposeIfAlive(setHandle);
+              disposeIfAlive(enumHandle);
+            }
+
+            const valueHandle = vm.getProp(descriptor, "value");
+
+            try {
+              if (index > 0) accountBytes(1);
+              result.push(visit(valueHandle, depth + 1, `${path}[${index}]`));
+            } finally {
+              disposeIfAlive(valueHandle);
+            }
+          } finally {
+            disposeIfAlive(descriptor);
+          }
+        }
+
+        return result;
+      }
+
+      accountBytes(2);
+      const result: JsonObject = {};
+
+      for (let index = 0; index < keys.length; index += 1) {
+        const key = keys[index]!;
+
+        if (FORBIDDEN_JSON_KEYS.has(key)) {
+          throw new Error(
+            `${path} contains forbidden key ${JSON.stringify(key)}`,
+          );
+        }
+
+        const keyHandle = vm.newString(key);
+        let descriptor: QuickJSHandle | null = null;
+
+        try {
+          descriptor = callIntrinsic(
+            vm,
+            runtime,
+            limits,
+            restoreInterrupt,
+            intrinsics.getOwnPropertyDescriptor,
+            intrinsics.objectCtor,
+            current,
+            keyHandle,
+          );
+        } finally {
+          disposeIfAlive(keyHandle);
+        }
+
+        try {
+          const getHandle = vm.getProp(descriptor, "get");
+          const setHandle = vm.getProp(descriptor, "set");
+          const enumHandle = vm.getProp(descriptor, "enumerable");
+
+          try {
+            if (
+              vm.typeof(getHandle) !== "undefined" ||
+              vm.typeof(setHandle) !== "undefined"
+            ) {
+              throw new Error(`${path}.${key} must be a data property`);
+            }
+
+            if (!vm.sameValue(enumHandle, vm.true)) {
+              throw new Error(`${path}.${key} must be enumerable`);
+            }
+          } finally {
+            disposeIfAlive(getHandle);
+            disposeIfAlive(setHandle);
+            disposeIfAlive(enumHandle);
+          }
+
+          accountBytes(
+            Buffer.byteLength(key, "utf8") + 3 + (index > 0 ? 1 : 0),
+          );
+
+          const valueHandle = vm.getProp(descriptor, "value");
+
+          try {
+            result[key] = visit(valueHandle, depth + 1, `${path}.${key}`);
+          } finally {
+            disposeIfAlive(valueHandle);
+          }
+        } finally {
+          disposeIfAlive(descriptor);
+        }
+      }
+
+      return result;
+    } finally {
+      ancestors.pop();
+    }
+  };
+
+  return visit(handle, 0, rootPath);
+}
+
+function dumpBoundedString(
+  vm: QuickJSContext,
+  handle: QuickJSHandle | undefined,
+  label: string,
+  maxBytes: number,
+  requireString: boolean,
+): string {
+  if (handle === undefined) {
+    if (requireString) {
+      throw new Error(`${label} must be a non-empty string`);
+    }
+
+    return "";
+  }
+
+  const type = vm.typeof(handle);
+
+  if (requireString && type !== "string") {
+    throw new Error(`${label} must be a non-empty string`);
+  }
+
+  const value =
+    type === "string"
+      ? vm.getString(handle)
+      : type === "number"
+        ? String(vm.getNumber(handle))
+        : type === "boolean"
+          ? String(vm.sameValue(handle, vm.true))
+          : type === "undefined"
+            ? "undefined"
+            : vm.sameValue(handle, vm.null)
+              ? "null"
+              : vm.getString(handle);
+
+  if (Buffer.byteLength(value, "utf8") > maxBytes) {
+    throw new Error(`${label} exceeds the ${maxBytes} byte limit`);
+  }
 
   return value;
 }
@@ -195,8 +837,12 @@ function installJsonGlobal(
   value: JsonValue,
 ): void {
   const handle = jsonToHandle(vm, value);
-  vm.setProp(vm.global, name, handle);
-  handle.dispose();
+
+  try {
+    vm.setProp(vm.global, name, handle);
+  } finally {
+    disposeIfAlive(handle);
+  }
 }
 
 interface ScheduledAgentCall {
@@ -312,8 +958,13 @@ interface PendingHostCall {
 function createHostCallBridge(
   vm: QuickJSContext,
   runtime: QuickJSRuntime,
+  limits: Readonly<WorkflowRuntimeLimits>,
+  restoreInterrupt: () => void,
   enterVm: () => void,
+  isTimedOut: () => boolean,
   signal: AbortSignal | undefined,
+  onFatalError: (error: unknown) => void,
+  isHalted: () => boolean,
 ): {
   isClosed(): boolean;
   rejectImmediately(message: string): QuickJSHandle;
@@ -326,36 +977,92 @@ function createHostCallBridge(
   const pending = new Set<PendingHostCall>();
   let closed = false;
 
+  const drainPendingJobs = (): void => {
+    if (isHalted()) return;
+    enterVm();
+    const jobResult = runtime.executePendingJobs();
+
+    if (jobResult.error) {
+      onFatalError(
+        extractVmError(vm, runtime, limits, restoreInterrupt, jobResult.error),
+      );
+
+      return;
+    }
+
+    if (!isHalted() && isTimedOut()) {
+      onFatalError(
+        new Error(
+          isAborted(signal) ? "Workflow cancelled" : "Workflow script interrupted",
+        ),
+      );
+    }
+  };
+
   const finish = (
     call: PendingHostCall,
     settlement: { value: JsonValue } | { error: unknown },
   ) => {
-    if (closed || !pending.delete(call)) return;
+    if (closed || isHalted() || !pending.delete(call)) return;
+    enterVm();
 
-    if ("value" in settlement) {
-      const handle = jsonToHandle(vm, settlement.value);
-      call.deferred.resolve(handle);
-      handle.dispose();
-    } else {
-      const handle = vm.newError(errorMessage(settlement.error));
-      call.deferred.reject(handle);
-      handle.dispose();
+    try {
+      if ("value" in settlement) {
+        const handle = jsonToHandle(vm, settlement.value);
+
+        try {
+          call.deferred.resolve(handle);
+        } finally {
+          disposeIfAlive(handle);
+        }
+      } else {
+        const handle = vm.newError(errorMessage(settlement.error));
+
+        try {
+          call.deferred.reject(handle);
+        } finally {
+          disposeIfAlive(handle);
+        }
+      }
+    } catch (error) {
+      disposeIfAlive(call.deferred);
+      onFatalError(error);
+
+      return;
     }
 
-    call.deferred.dispose();
-    enterVm();
-    vm.unwrapResult(runtime.executePendingJobs());
+    disposeIfAlive(call.deferred);
+
+    try {
+      drainPendingJobs();
+    } catch (error) {
+      onFatalError(error);
+    }
   };
 
   const rejectImmediately = (message: string): QuickJSHandle => {
     const deferred = vm.newPromise();
-    const promise = deferred.handle.dup();
-    const error = vm.newError(message);
-    deferred.reject(error);
-    error.dispose();
-    deferred.dispose();
 
-    return promise;
+    try {
+      const promise = deferred.handle.dup();
+
+      try {
+        const error = vm.newError(message);
+
+        try {
+          deferred.reject(error);
+        } finally {
+          disposeIfAlive(error);
+        }
+
+        return promise;
+      } catch (err) {
+        disposeIfAlive(promise);
+        throw err;
+      }
+    } finally {
+      disposeIfAlive(deferred);
+    }
   };
 
   const launch = (
@@ -376,7 +1083,13 @@ function createHostCallBridge(
         },
         (error) => finish(call, { error }),
       )
-      .catch((error) => finish(call, { error }));
+      .catch((error) => {
+        if (pending.has(call)) {
+          finish(call, { error });
+        } else {
+          onFatalError(error);
+        }
+      });
 
     return call.deferred.handle;
   };
@@ -389,24 +1102,39 @@ function createHostCallBridge(
     for (const call of pending) {
       call.controller.abort(reason);
 
-      if (reason !== undefined && call.deferred.alive) {
-        const error = vm.newError(reason);
-        call.deferred.reject(error);
-        error.dispose();
+      if (reason !== undefined && !isHalted() && call.deferred.alive) {
+        try {
+          const error = vm.newError(reason);
+
+          try {
+            call.deferred.reject(error);
+          } finally {
+            disposeIfAlive(error);
+          }
+        } catch (error) {
+          onFatalError(error);
+        }
       }
 
-      call.deferred.dispose();
+      disposeIfAlive(call.deferred);
     }
 
     pending.clear();
 
-    if (reason !== undefined) {
-      enterVm();
-      vm.unwrapResult(runtime.executePendingJobs());
+    if (reason !== undefined && !isHalted()) {
+      try {
+        drainPendingJobs();
+      } catch (error) {
+        onFatalError(error);
+      }
     }
   };
 
-  const abort = () => close("Workflow cancelled");
+  const abort = () => {
+    close("Workflow cancelled");
+    onFatalError(new Error("Workflow cancelled"));
+  };
+
   signal?.addEventListener("abort", abort, { once: true });
 
   if (signal?.aborted === true) abort();
@@ -417,26 +1145,56 @@ function createHostCallBridge(
 function installAgentFunction(
   vm: QuickJSContext,
   runtime: QuickJSRuntime,
+  limits: Readonly<WorkflowRuntimeLimits>,
+  restoreInterrupt: () => void,
+  intrinsics: VmIntrinsics,
   capabilities: ExecuteWorkflowScriptArgs["capabilities"],
   scheduler: SharedWorkflowScheduler,
   enterVm: () => void,
+  isTimedOut: () => boolean,
   signal: AbortSignal | undefined,
   currentPhase: () => string | null,
+  onFatalError: (error: unknown) => void,
+  isHalted: () => boolean,
 ): { close(reason?: string): void } {
-  const bridge = createHostCallBridge(vm, runtime, enterVm, signal);
+  const bridge = createHostCallBridge(
+    vm,
+    runtime,
+    limits,
+    restoreInterrupt,
+    enterVm,
+    isTimedOut,
+    signal,
+    onFatalError,
+    isHalted,
+  );
 
   const fn = vm.newFunction("agent", (...handles) => {
     if (bridge.isClosed()) {
       return bridge.rejectImmediately("Workflow is no longer running");
     }
 
-    const promptValue = handles[0] ? vm.dump(handles[0]) : "";
-
-    const prompt =
-      typeof promptValue === "string" ? promptValue : String(promptValue);
+    const prompt = dumpBoundedString(
+      vm,
+      handles[0],
+      "agent prompt",
+      VALUE_LIMITS.bytes,
+      false,
+    );
 
     const parsedOptions = parseAgentOptions(
-      handles[1] ? dumpJson(vm, handles[1], "agent options") : undefined,
+      handles[1] !== undefined && vm.typeof(handles[1]) !== "undefined"
+        ? dumpBoundedJson(
+            vm,
+            runtime,
+            limits,
+            restoreInterrupt,
+            intrinsics,
+            handles[1],
+            "agent options",
+            isTimedOut,
+          )
+        : undefined,
     );
 
     const options: WorkflowAgentOptions = {
@@ -452,8 +1210,11 @@ function installAgentFunction(
     );
   });
 
-  vm.setProp(vm.global, "agent", fn);
-  fn.dispose();
+  try {
+    vm.setProp(vm.global, "agent", fn);
+  } finally {
+    disposeIfAlive(fn);
+  }
 
   return { close: bridge.close };
 }
@@ -461,14 +1222,29 @@ function installAgentFunction(
 function installWorkflowFunction(
   vm: QuickJSContext,
   runtime: QuickJSRuntime,
-  capabilities: ExecuteWorkflowScriptArgs["capabilities"],
   limits: Readonly<WorkflowRuntimeLimits>,
+  restoreInterrupt: () => void,
+  intrinsics: VmIntrinsics,
+  capabilities: ExecuteWorkflowScriptArgs["capabilities"],
   scheduler: SharedWorkflowScheduler,
   depth: 0 | 1,
   enterVm: () => void,
+  isTimedOut: () => boolean,
   signal: AbortSignal | undefined,
+  onFatalError: (error: unknown) => void,
+  isHalted: () => boolean,
 ): { close(reason?: string): void } {
-  const bridge = createHostCallBridge(vm, runtime, enterVm, signal);
+  const bridge = createHostCallBridge(
+    vm,
+    runtime,
+    limits,
+    restoreInterrupt,
+    enterVm,
+    isTimedOut,
+    signal,
+    onFatalError,
+    isHalted,
+  );
 
   const fn = vm.newFunction("__omnyoWorkflow", (...handles) => {
     if (bridge.isClosed()) {
@@ -487,15 +1263,35 @@ function installWorkflowFunction(
       );
     }
 
-    const referenceValue = handles[0]
-      ? dumpJson(vm, handles[0], "workflow reference")
-      : null;
+    const referenceValue =
+      handles[0] !== undefined && vm.typeof(handles[0]) !== "undefined"
+        ? dumpBoundedJson(
+            vm,
+            runtime,
+            limits,
+            restoreInterrupt,
+            intrinsics,
+            handles[0],
+            "workflow reference",
+            isTimedOut,
+          )
+        : null;
 
     const reference = parseWorkflowReference(referenceValue);
 
-    const childArgs = handles[1]
-      ? dumpJson(vm, handles[1], "workflow args")
-      : null;
+    const childArgs =
+      handles[1] !== undefined && vm.typeof(handles[1]) !== "undefined"
+        ? dumpBoundedJson(
+            vm,
+            runtime,
+            limits,
+            restoreInterrupt,
+            intrinsics,
+            handles[1],
+            "workflow args",
+            isTimedOut,
+          )
+        : null;
 
     return bridge.launch("nested workflow result", (callSignal) =>
       Promise.resolve().then(() =>
@@ -509,8 +1305,11 @@ function installWorkflowFunction(
     );
   });
 
-  vm.setProp(vm.global, "__omnyoWorkflow", fn);
-  fn.dispose();
+  try {
+    vm.setProp(vm.global, "__omnyoWorkflow", fn);
+  } finally {
+    disposeIfAlive(fn);
+  }
 
   return { close: bridge.close };
 }
@@ -526,8 +1325,11 @@ function installHostVoidFunction(
     return vm.undefined;
   });
 
-  vm.setProp(vm.global, name, fn);
-  fn.dispose();
+  try {
+    vm.setProp(vm.global, name, fn);
+  } finally {
+    disposeIfAlive(fn);
+  }
 }
 
 const HARDENING_SOURCE = `
@@ -560,8 +1362,35 @@ const DSL_SOURCE = `
 (() => {
   const readBudget = globalThis.__omnyoWorkflowBudget;
   const callWorkflow = globalThis.__omnyoWorkflow;
+  const reportFatal = globalThis.__omnyoReportFatal;
   delete globalThis.__omnyoWorkflowBudget;
   delete globalThis.__omnyoWorkflow;
+  delete globalThis.__omnyoReportFatal;
+  const origThen = Promise.prototype.then;
+  const wrapReaction = (fn) =>
+    typeof fn === "function"
+      ? function (...reactionArgs) {
+          try {
+            return fn.apply(this, reactionArgs);
+          } catch (error) {
+            if (error instanceof InternalError) {
+              reportFatal(error);
+            }
+            throw error;
+          }
+        }
+      : fn;
+  Object.defineProperty(Promise.prototype, "then", {
+    value: function then(onFulfilled, onRejected) {
+      return origThen.call(
+        this,
+        wrapReaction(onFulfilled),
+        wrapReaction(onRejected),
+      );
+    },
+    configurable: true,
+    writable: true,
+  });
   const maximumCollectionSize = 4096;
   const validateWorkflowReference = (reference) => {
     if (typeof reference === "string") {
@@ -685,59 +1514,163 @@ export async function executeWorkflowScript({
   }
 
   if (isAborted(signal)) throw new Error("Workflow cancelled");
-  const QuickJS = await quickJsModule;
-  const runtime = QuickJS.newRuntime();
+  const managedModule = await acquireQuickJsModule();
+  const runtime = managedModule.module.newRuntime();
   runtime.setMemoryLimit(limits.memoryLimitBytes);
   runtime.setMaxStackSize(limits.maxStackBytes);
   let deadline = Number.POSITIVE_INFINITY;
+
+  const isTimedOut = () => signal?.aborted === true || Date.now() > deadline;
+
+  const restoreInterrupt = () => {
+    runtime.setInterruptHandler(isTimedOut);
+  };
 
   const enterVm = () => {
     deadline = Date.now() + limits.synchronousDeadlineMs;
   };
 
-  runtime.setInterruptHandler(
-    () => signal?.aborted === true || Date.now() > deadline,
-  );
+  restoreInterrupt();
   const vm = runtime.newContext();
+  const intrinsics = captureIntrinsics(vm);
   let agentBridge: { close(reason?: string): void } | undefined;
-  let workflowBridge: { close: (reason?: string) => void } | undefined;
+  let workflowBridge: { close(reason?: string): void } | undefined;
   let currentPhase: string | null = null;
+  let disposing = false;
+  let halted = false;
+  let runtimeUnsafeToFree = false;
+
+  const settlementBox: {
+    current: { ok: boolean; handle: QuickJSHandle } | null;
+  } = { current: null };
+
+  let rejectFatal!: (error: unknown) => void;
+
+  const fatalPromise = new Promise<never>((_resolve, reject) => {
+    rejectFatal = reject;
+  });
+
+  fatalPromise.catch(() => {});
+
+  const failRuntime = (error: unknown): void => {
+    if (isRuntimeUnsafeToFreeError(error) || isTimedOut()) {
+      runtimeUnsafeToFree = true;
+    }
+
+    if (halted) return;
+    halted = true;
+    workflowBridge?.close();
+    agentBridge?.close();
+    rejectFatal(error);
+  };
+
+  const unwrapVm = (
+    result: DisposableResult<QuickJSHandle, QuickJSHandle>,
+  ): QuickJSHandle => {
+    if (result.error) {
+      const error = extractVmError(
+        vm,
+        runtime,
+        limits,
+        restoreInterrupt,
+        result.error,
+      );
+
+      if (isRuntimeUnsafeToFreeError(error) || isTimedOut()) {
+        runtimeUnsafeToFree = true;
+      }
+
+      throw error;
+    }
+
+    return result.value;
+  };
 
   try {
     installJsonGlobal(vm, "args", args);
+
+    const reportFatalFunction = vm.newFunction(
+      "__omnyoReportFatal",
+      (errorHandle) => {
+        const error =
+          errorHandle !== undefined
+            ? extractVmError(
+                vm,
+                runtime,
+                limits,
+                restoreInterrupt,
+                errorHandle.dup(),
+              )
+            : new Error("Workflow runtime error");
+
+        failRuntime(error);
+
+        return vm.undefined;
+      },
+    );
+
+    try {
+      vm.setProp(vm.global, "__omnyoReportFatal", reportFatalFunction);
+    } finally {
+      disposeIfAlive(reportFatalFunction);
+    }
+
     agentBridge = installAgentFunction(
       vm,
       runtime,
+      limits,
+      restoreInterrupt,
+      intrinsics,
       capabilities,
       scheduler,
       enterVm,
+      isTimedOut,
       signal,
       () => currentPhase,
+      failRuntime,
+      () => halted,
     );
 
     const budgetFunction = vm.newFunction("__omnyoWorkflowBudget", () =>
       jsonToHandle(vm, scheduler.budget()),
     );
 
-    vm.setProp(vm.global, "__omnyoWorkflowBudget", budgetFunction);
-    budgetFunction.dispose();
+    try {
+      vm.setProp(vm.global, "__omnyoWorkflowBudget", budgetFunction);
+    } finally {
+      disposeIfAlive(budgetFunction);
+    }
+
     workflowBridge = installWorkflowFunction(
       vm,
       runtime,
-      capabilities,
       limits,
+      restoreInterrupt,
+      intrinsics,
+      capabilities,
       scheduler,
       depth,
       enterVm,
+      isTimedOut,
       signal,
+      failRuntime,
+      () => halted,
     );
     installHostVoidFunction(vm, "log", (handles) => {
-      capabilities.log(handles[0] ? vm.getString(handles[0]) : "");
+      capabilities.log(
+        dumpBoundedString(vm, handles[0], "log message", VALUE_LIMITS.bytes, false),
+      );
     });
     installHostVoidFunction(vm, "phase", (handles) => {
-      const value = handles[0] ? vm.dump(handles[0]) : undefined;
+      const value = dumpBoundedString(
+        vm,
+        handles[0],
+        "phase title",
+        MAX_PHASE_BYTES,
+        true,
+      );
 
-      if (typeof value !== "string" || value.trim() === "") {
+      if (value.trim() === "") {
         throw new Error("phase title must be a non-empty string");
       }
 
@@ -746,38 +1679,169 @@ export async function executeWorkflowScript({
     });
 
     enterVm();
-    vm.unwrapResult(vm.evalCode(DSL_SOURCE)).dispose();
+    disposeIfAlive(unwrapVm(vm.evalCode(DSL_SOURCE)));
     enterVm();
-    vm.unwrapResult(vm.evalCode(HARDENING_SOURCE)).dispose();
+    disposeIfAlive(unwrapVm(vm.evalCode(HARDENING_SOURCE)));
     enterVm();
-    const evaluated = vm.evalCode(`(async () => {\n${body}\n})()`);
-    const promise = vm.unwrapResult(evaluated);
+    const promise = unwrapVm(vm.evalCode(`(async () => {\n${body}\n})()`));
 
     try {
-      const nativeSettlement = vm.resolvePromise(promise);
-      enterVm();
-      vm.unwrapResult(runtime.executePendingJobs());
-      const settled = await nativeSettlement;
-      const value = vm.unwrapResult(settled);
+      const resolvedPromise = callIntrinsic(
+        vm,
+        runtime,
+        limits,
+        restoreInterrupt,
+        intrinsics.promiseResolve,
+        intrinsics.promiseCtor,
+        promise,
+      );
+
+      let settleNative!: (result: {
+        ok: boolean;
+        handle: QuickJSHandle;
+      }) => void;
+
+      const nativeSettlement = new Promise<{
+        ok: boolean;
+        handle: QuickJSHandle;
+      }>((resolve) => {
+        settleNative = resolve;
+      });
 
       try {
-        return dumpJson(vm, value, "workflow result");
+        const onResolve = vm.newFunction("resolve", (value) => {
+          if (disposing) return;
+          const dup = value ? value.dup() : vm.undefined;
+          const result = { ok: true, handle: dup };
+          settlementBox.current = result;
+          settleNative(result);
+        });
+
+        const onReject = vm.newFunction("reject", (error) => {
+          if (disposing) return;
+          const dup = error ? error.dup() : vm.undefined;
+          const result = { ok: false, handle: dup };
+          settlementBox.current = result;
+          settleNative(result);
+        });
+
+        try {
+          const chained = callIntrinsic(
+            vm,
+            runtime,
+            limits,
+            restoreInterrupt,
+            intrinsics.promiseThen,
+            resolvedPromise,
+            onResolve,
+            onReject,
+          );
+
+          disposeIfAlive(chained);
+        } finally {
+          disposeIfAlive(onResolve);
+          disposeIfAlive(onReject);
+        }
       } finally {
-        value.dispose();
+        disposeIfAlive(resolvedPromise);
+      }
+
+      enterVm();
+      const initialJobs = runtime.executePendingJobs();
+
+      if (initialJobs.error) {
+        const error = extractVmError(
+          vm,
+          runtime,
+          limits,
+          restoreInterrupt,
+          initialJobs.error,
+        );
+
+        if (isRuntimeUnsafeToFreeError(error) || isTimedOut()) {
+          runtimeUnsafeToFree = true;
+        }
+
+        throw error;
+      }
+
+      if (!halted && isTimedOut()) {
+        runtimeUnsafeToFree = true;
+        throw new Error(
+          isAborted(signal) ? "Workflow cancelled" : "Workflow script interrupted",
+        );
+      }
+
+      const settled = await Promise.race([nativeSettlement, fatalPromise]);
+      settlementBox.current = null;
+
+      if (!settled.ok) {
+        const error = extractVmError(
+          vm,
+          runtime,
+          limits,
+          restoreInterrupt,
+          settled.handle,
+        );
+
+        if (isRuntimeUnsafeToFreeError(error) || isTimedOut()) {
+          runtimeUnsafeToFree = true;
+        }
+
+        throw error;
+      }
+
+      const value = settled.handle;
+
+      try {
+        enterVm();
+
+        return dumpBoundedJson(
+          vm,
+          runtime,
+          limits,
+          restoreInterrupt,
+          intrinsics,
+          value,
+          "workflow result",
+          isTimedOut,
+        );
+      } finally {
+        disposeIfAlive(value);
       }
     } finally {
-      promise.dispose();
+      disposeIfAlive(promise);
     }
   } catch (error) {
+    if (isRuntimeUnsafeToFreeError(error) || isTimedOut()) {
+      runtimeUnsafeToFree = true;
+    }
+
     if (isAborted(signal)) {
       throw new Error("Workflow cancelled");
     }
 
     throw error;
   } finally {
+    disposing = true;
+    halted = true;
+    runtime.setMemoryLimit(-1);
+    runtime.removeInterruptHandler();
     workflowBridge?.close();
     agentBridge?.close();
+    disposeIfAlive(settlementBox.current?.handle);
+    settlementBox.current = null;
+    intrinsics.dispose();
     vm.dispose();
-    runtime.dispose();
+
+    if (runtimeUnsafeToFree) {
+      retireQuickJsModule(managedModule);
+    } else {
+      try {
+        runtime.dispose();
+      } catch {
+        retireQuickJsModule(managedModule);
+      }
+    }
   }
 }

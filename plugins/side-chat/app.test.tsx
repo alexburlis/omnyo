@@ -81,130 +81,160 @@ describe("parsePanelParams", () => {
 });
 
 describe("reply-in-side-chat message action", () => {
-  it("creates the fork then opens the panel tab pointing at it", async () => {
-    const fetchMock = stubRpcFetch((method) => {
-      expect(method).toBe("createSideChat");
-
-      return { threadId: "thr_fork" };
+  it("creates the fork using the runtime plugin id then opens the panel tab pointing at it", async () => {
+    const disposer = await app.contentScripts[0]!.mount({
+      pluginId: "forked-side-chat",
+      generation: 1,
+      signal: new AbortController().signal,
     });
 
-    const openPanel = vi.fn(() => true);
+    try {
+      const fetchMock = stubRpcFetch((method) => {
+        expect(method).toBe("createSideChat");
 
-    await app.messageActions[0]!.run({
-      threadId: "thr_src",
-      message: {
-        id: "msg_1",
+        return { threadId: "thr_fork" };
+      });
+
+      const openPanel = vi.fn(() => true);
+
+      await app.messageActions[0]!.run({
         threadId: "thr_src",
-        role: "assistant",
-        text: "whole message text",
-        sourceSeqEnd: 42,
-        experimental_messageSeq: 42,
-      },
-      openPanel,
-      composer: null,
-    });
+        message: {
+          id: "msg_1",
+          threadId: "thr_src",
+          role: "assistant",
+          text: "whole message text",
+          sourceSeqEnd: 42,
+          experimental_messageSeq: 42,
+        },
+        openPanel,
+        composer: null,
+      });
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/plugins/side-chat/rpc/createSideChat",
-      expect.objectContaining({ method: "POST" }),
-    );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/plugins/forked-side-chat/rpc/createSideChat",
+        expect.objectContaining({ method: "POST" }),
+      );
 
-    const body = JSON.parse(
-      String((fetchMock.mock.calls[0]?.[1] as RequestInit).body),
-    );
+      const body = JSON.parse(
+        String((fetchMock.mock.calls[0]?.[1] as RequestInit).body),
+      );
 
-    expect(body).toEqual({
-      sourceThreadId: "thr_src",
-      sourceSeqEnd: 42,
-      anchorText: "whole message text",
-    });
-    expect(openPanel).toHaveBeenCalledWith({
-      actionId: "side-chat",
-      title: "Side chat",
-      params: {
-        threadId: "thr_fork",
+      expect(body).toEqual({
         sourceThreadId: "thr_src",
-        sourceMessageText: "whole message text",
         sourceSeqEnd: 42,
-      },
-    });
+        anchorText: "whole message text",
+      });
+      expect(openPanel).toHaveBeenCalledWith({
+        actionId: "side-chat",
+        title: "Side chat",
+        params: {
+          threadId: "thr_fork",
+          sourceThreadId: "thr_src",
+          sourceMessageText: "whole message text",
+          sourceSeqEnd: 42,
+        },
+      });
+    } finally {
+      await disposer?.();
+    }
   });
 
   it("single-flights a double invocation while the first fork RPC is pending", async () => {
-    let resolveRpc!: (value: unknown) => void;
-
-    const deferred = new Promise((resolve) => {
-      resolveRpc = resolve;
+    const disposer = await app.contentScripts[0]!.mount({
+      pluginId: "side-chat",
+      generation: 1,
+      signal: new AbortController().signal,
     });
 
-    const fetchMock = vi.fn(async () => {
-      await deferred;
+    try {
+      let resolveRpc!: (value: unknown) => void;
 
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ ok: true, result: { threadId: "thr_fork" } }),
-      } as unknown as Response;
-    });
+      const deferred = new Promise((resolve) => {
+        resolveRpc = resolve;
+      });
 
-    vi.stubGlobal("fetch", fetchMock);
-    const openPanel = vi.fn(() => true);
+      const fetchMock = vi.fn(async () => {
+        await deferred;
 
-    const context = {
-      threadId: "thr_src",
-      message: {
-        id: "msg_1",
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, result: { threadId: "thr_fork" } }),
+        } as unknown as Response;
+      });
+
+      vi.stubGlobal("fetch", fetchMock);
+      const openPanel = vi.fn(() => true);
+
+      const context = {
         threadId: "thr_src",
-        role: "assistant" as const,
-        text: "whole message text",
-        sourceSeqEnd: 42,
-        experimental_messageSeq: 42,
-      },
-      openPanel,
-      composer: null,
-    };
+        message: {
+          id: "msg_1",
+          threadId: "thr_src",
+          role: "assistant" as const,
+          text: "whole message text",
+          sourceSeqEnd: 42,
+          experimental_messageSeq: 42,
+        },
+        openPanel,
+        composer: null,
+      };
 
-    const first = app.messageActions[0]!.run(context);
-    const second = app.messageActions[0]!.run(context);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+      const first = app.messageActions[0]!.run(context);
+      const second = app.messageActions[0]!.run(context);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    resolveRpc(undefined);
-    await Promise.all([first, second]);
+      resolveRpc(undefined);
+      await Promise.all([first, second]);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(openPanel).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(openPanel).toHaveBeenCalledTimes(1);
 
-    await app.messageActions[0]!.run(context);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+      await app.messageActions[0]!.run(context);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      await disposer?.();
+    }
   });
 
   it("anchors on the selection when invoked from the selection menu", async () => {
-    stubRpcFetch(() => ({ threadId: "thr_fork" }));
-    const openPanel = vi.fn(() => true);
-
-    await app.messageActions[0]!.run({
-      threadId: "thr_src",
-      message: {
-        id: "msg_1",
-        threadId: "thr_src",
-        role: "assistant",
-        text: "whole message text",
-        sourceSeqEnd: 42,
-        experimental_messageSeq: 42,
-      },
-      selectedText: "just this part",
-      openPanel,
-      composer: null,
+    const disposer = await app.contentScripts[0]!.mount({
+      pluginId: "side-chat",
+      generation: 1,
+      signal: new AbortController().signal,
     });
 
-    expect(openPanel).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Side chat",
-        params: expect.objectContaining({
-          sourceMessageText: "just this part",
+    try {
+      stubRpcFetch(() => ({ threadId: "thr_fork" }));
+      const openPanel = vi.fn(() => true);
+
+      await app.messageActions[0]!.run({
+        threadId: "thr_src",
+        message: {
+          id: "msg_1",
+          threadId: "thr_src",
+          role: "assistant",
+          text: "whole message text",
+          sourceSeqEnd: 42,
+          experimental_messageSeq: 42,
+        },
+        selectedText: "just this part",
+        openPanel,
+        composer: null,
+      });
+
+      expect(openPanel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Side chat",
+          params: expect.objectContaining({
+            sourceMessageText: "just this part",
+          }),
         }),
-      }),
-    );
+      );
+    } finally {
+      await disposer?.();
+    }
   });
 });
 

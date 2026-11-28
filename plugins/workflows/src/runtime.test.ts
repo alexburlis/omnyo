@@ -949,4 +949,132 @@ describe("workflow QuickJS runtime", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(fireAndForgetAborted).toBe(true);
   });
+
+  it("fails immediately on detached post-await interrupt without hanging", async () => {
+    let secondAborted = false;
+
+    const execution = executeWorkflowScript({
+      args: null,
+      body: `
+        agent("a").then(() => { while (true) {} });
+        return await agent("b");
+      `,
+      limits: { synchronousDeadlineMs: 40 },
+      capabilities: {
+        agent: (prompt, _options, signal) => {
+          if (prompt === "a") return Promise.resolve("ok");
+
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener(
+              "abort",
+              () => {
+                secondAborted = true;
+                reject(new Error("aborted"));
+              },
+              { once: true },
+            );
+          });
+        },
+        log: vi.fn(),
+        phase: vi.fn(),
+      },
+    });
+
+    await expect(execution).rejects.toThrow(/interrupted/i);
+    expect(secondAborted).toBe(true);
+  });
+
+  it("handles post-await OOM and post-await interrupt cleanly without QuickJS JS_FreeRuntime abort and preserves subsequent runs", async () => {
+    await expect(
+      executeWorkflowScript({
+        args: null,
+        body: `
+          await agent("hi");
+          const chunks = [];
+          while (true) chunks.push("x".repeat(262144));
+        `,
+        limits: {
+          memoryLimitBytes: 1 * 1024 * 1024,
+          synchronousDeadlineMs: 10_000,
+        },
+        capabilities: {
+          agent: async () => "ok",
+          log: vi.fn(),
+          phase: vi.fn(),
+        },
+      }),
+    ).rejects.toThrow(/out of memory/i);
+
+    await expect(
+      executeWorkflowScript({
+        args: null,
+        body: `
+          agent("a").then(() => {
+            const chunks = [];
+            while (true) chunks.push("y".repeat(262144));
+          });
+          return await agent("b");
+        `,
+        limits: {
+          memoryLimitBytes: 1 * 1024 * 1024,
+          synchronousDeadlineMs: 10_000,
+        },
+        capabilities: {
+          agent: (prompt, _options, signal) => {
+            if (prompt === "a") return Promise.resolve("ok");
+
+            return new Promise((_resolve, reject) => {
+              signal.addEventListener("abort", () => reject(new Error("aborted")), {
+                once: true,
+              });
+            });
+          },
+          log: vi.fn(),
+          phase: vi.fn(),
+        },
+      }),
+    ).rejects.toThrow(/out of memory/i);
+
+    await expect(
+      executeWorkflowScript({
+        args: null,
+        body: `
+          await agent("hi");
+          while (true) {}
+        `,
+        limits: { synchronousDeadlineMs: 25 },
+        capabilities: {
+          agent: async () => "ok",
+          log: vi.fn(),
+          phase: vi.fn(),
+        },
+      }),
+    ).rejects.toThrow(/interrupted/i);
+
+    const healthy = await executeWorkflowScript({
+      args: { ok: true },
+      body: `return { afterOom: await agent("ping"), args };`,
+      capabilities: {
+        agent: async (prompt) => `${prompt}:pong`,
+        log: vi.fn(),
+        phase: vi.fn(),
+      },
+    });
+
+    expect(healthy).toEqual({ afterOom: "ping:pong", args: { ok: true } });
+  });
+
+  it("bounds workflow result extraction against oversized guest allocations", async () => {
+    await expect(
+      executeWorkflowScript({
+        args: null,
+        body: `return "z".repeat(1024 * 1024 + 64);`,
+        capabilities: {
+          agent: async () => null,
+          log: vi.fn(),
+          phase: vi.fn(),
+        },
+      }),
+    ).rejects.toThrow(/byte limit/);
+  });
 });

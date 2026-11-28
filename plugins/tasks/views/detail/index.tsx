@@ -18,7 +18,7 @@ import {
   createDescriptionSaver,
   type DescriptionSaver,
 } from "./description-save.js";
-import { StatusIcon } from "./meta.js";
+import { StatusIcon } from "../../shared/icons.js";
 import {
   InlineProperties,
   PropertiesRail,

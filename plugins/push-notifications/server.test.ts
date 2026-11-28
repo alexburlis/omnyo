@@ -16,7 +16,12 @@ import {
   type NotificationLevel,
 } from "./preferences.js";
 import { createPushNotificationsPlugin } from "./server.js";
-import type { ExpoPushMessage, PushSenderFetch } from "./sender.js";
+import {
+  expoPushUrlSchema,
+  isAllowedExpoPushUrl,
+  type ExpoPushMessage,
+  type PushSenderFetch,
+} from "./sender.js";
 
 type ThreadResponse = PluginThreadEventPayloads["thread.idle"]["thread"];
 
@@ -38,9 +43,9 @@ type ChangedListener = (event: {
 
 const COALESCE_MS = 10;
 
-const EXPO_URL = "http://expo.test/push";
+const EXPO_URL = "https://exp.host/--/api/v2/push/send";
 
-const EXPO_RECEIPTS_URL = "http://expo.test/getReceipts";
+const EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts";
 
 interface FakeExpo {
   fetch: PushSenderFetch;
@@ -61,6 +66,7 @@ function createFakeExpo(): FakeExpo {
   const fetch: PushSenderFetch = async (url, init) => {
     urls.push(url);
     expect(init.dispatcher).toBeInstanceOf(EnvHttpProxyAgent);
+    expect(init.redirect).toBe("error");
 
     if (url === EXPO_RECEIPTS_URL) {
       const { ids } = JSON.parse(init.body) as { ids: string[] };
@@ -1100,11 +1106,13 @@ describe("push sender", () => {
         lastAssistantText: "Done: the timer race is fixed.\nMore details.",
       });
       await host.harness.behavior.setSettings({
-        expoPushUrl: "http://expo.test/changed",
+        expoPushUrl: "https://staging.exp.host/--/api/v2/push/send",
       });
 
       await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.urls).toEqual(["http://expo.test/changed"]);
+      expect(host.expo.urls).toEqual([
+        "https://staging.exp.host/--/api/v2/push/send",
+      ]);
       expect(host.expo.requests[0]).toHaveLength(2);
       expect(host.expo.requests[0]?.[0]).toMatchObject({
         title: "Fix the flaky test",
@@ -3693,6 +3701,43 @@ describe("phone only when away", () => {
         lastAssistantText: "Desktop off.",
       });
       await vi.waitFor(() => expect(host.expo.requests).toHaveLength(4));
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("rejects non-HTTPS or non-exp.host push relay URLs", async () => {
+    expect(isAllowedExpoPushUrl("https://exp.host/--/api/v2/push/send")).toBe(
+      true,
+    );
+    expect(
+      isAllowedExpoPushUrl("https://staging.exp.host/--/api/v2/push/send"),
+    ).toBe(true);
+
+    for (const invalidUrl of [
+      "http://exp.host/--/api/v2/push/send",
+      "https://evil.example/--/api/v2/push/send",
+      "https://notexp.host/--/api/v2/push/send",
+      "https://user:pass@exp.host/--/api/v2/push/send",
+      "https://169.254.169.254/latest/meta-data",
+      "https://127.0.0.1:8080/push",
+    ]) {
+      expect(isAllowedExpoPushUrl(invalidUrl)).toBe(false);
+      expect(expoPushUrlSchema.safeParse(invalidUrl).success).toBe(false);
+    }
+
+    const host = await setup();
+
+    try {
+      await host.addSubscription();
+
+      const result = await host.harness.behavior.runCli([
+        "config",
+        "--relay-url",
+        "https://evil.example/push",
+      ]);
+
+      expect(result.exitCode).not.toBe(0);
     } finally {
       await host.cleanup();
     }

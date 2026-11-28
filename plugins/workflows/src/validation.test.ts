@@ -114,6 +114,17 @@ describe("safe workflow JSON Schema subset", () => {
     expect(() => assertValidJsonSchema(inherited as never, "schema")).toThrow(
       "unsafe prototype",
     );
+
+    for (const forbidden of ["__proto__", "constructor", "prototype"]) {
+      const poisoned = Object.create(null) as Record<string, unknown>;
+      Object.defineProperty(poisoned, forbidden, {
+        enumerable: true,
+        value: { type: "string" },
+      });
+      expect(() => assertValidJsonSchema(poisoned as never, "schema")).toThrow(
+        "forbidden key",
+      );
+    }
   });
 });
 

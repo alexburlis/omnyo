@@ -36,6 +36,7 @@ import {
   managedMountInspection,
   type ManagedMountInspection,
 } from "./managed-mount-inspection.js";
+import { atomicWrite as atomicWriteFile, syncDirectory } from "./fs-atomic.js";
 
 const identitySchema = z
   .object({ dev: z.string(), ino: z.string(), volumeId: z.string().optional() })
@@ -313,32 +314,8 @@ export function createManagedHost(options: ManagedHostOptions) {
       : null;
   }
 
-  async function syncDirectory(target: string) {
-    if (process.platform === "win32") return;
-
-    const directory = await fs.open(target, "r");
-
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
-  }
-
-  async function atomicWrite(target: string, value: unknown) {
-    await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-    const temporary = `${target}.${randomUUID()}.tmp`;
-    const handle = await fs.open(temporary, "wx", 0o600);
-
-    try {
-      await handle.writeFile(JSON.stringify(value));
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-
-    await fs.rename(temporary, target);
-    await syncDirectory(path.dirname(target));
+  function atomicWrite(target: string, value: unknown) {
+    return atomicWriteFile(target, value, { dirMode: 0o700 });
   }
 
   async function directoryIdentity(target: string) {

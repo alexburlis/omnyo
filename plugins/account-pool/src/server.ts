@@ -171,8 +171,16 @@ export function createAccountPoolPlugin(
     const telemetry = new PoolTelemetry(db, now);
     const quotas = new QuotaStore(db, (quota) => telemetry.observeQuota(quota));
     api.rpc.register(telemetryRpcContract, {
-      "experimental_telemetry.v1.report": ({ accountId }) =>
-        telemetry.report(accountId),
+      "experimental_telemetry.v1.report": ({ accountId }, context) => {
+        if (
+          context.experimental_caller.kind !== "client" &&
+          (context.experimental_caller.kind !== "plugin" ||
+            context.experimental_caller.pluginId !== "omnyo--account-usage")
+        )
+          throw new Error("Telemetry caller is not authorized");
+
+        return telemetry.report(accountId);
+      },
     });
 
     const transport =

@@ -378,6 +378,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "tiptap-markdown-extensions",
+      "type": "registry:lib"
+    },
+    {
       "name": "toggle",
       "type": "registry:ui"
     },

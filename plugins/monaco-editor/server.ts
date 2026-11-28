@@ -1,7 +1,11 @@
 import path from "node:path";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
+import {
+  defineRpcContract,
+  type ExperimentalPluginRpcHandlerContext,
+  type PluginApi,
+} from "@omnyo/plugin-sdk";
 import { z } from "zod";
 
 const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
@@ -74,6 +78,33 @@ export const rpcContract = defineRpcContract({
 
 function hostPathApi(hostPath: string): path.PlatformPath {
   return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(hostPath) ? path.win32 : path.posix;
+}
+
+function requireClient(context: ExperimentalPluginRpcHandlerContext): void {
+  if (context.experimental_caller.kind !== "client") {
+    throw new Error("Monaco editor caller is not authorized");
+  }
+}
+
+function hasTraversalSegment(rawPath: string): boolean {
+  return rawPath.split(/[\\/]/u).some((segment) => segment === "..");
+}
+
+function assertContainedPath(
+  pathApi: path.PlatformPath,
+  rootPath: string,
+  targetPath: string,
+): void {
+  const relative = pathApi.relative(rootPath, targetPath);
+
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${pathApi.sep}`) ||
+    pathApi.isAbsolute(relative)
+  ) {
+    throw new Error("Host file path must stay within the environment root");
+  }
 }
 
 function isBundleStale(moduleDir: string, bundleDir: string): boolean {
@@ -153,10 +184,9 @@ export default async function plugin(api: PluginApi) {
     return assetLease;
   }
 
-  async function resolveTarget(
+  async function resolveRoot(
     source: z.infer<typeof sourceSchema>,
-    filePath: string,
-  ): Promise<{ path: string; rootPath: string; hostId?: string }> {
+  ): Promise<{ rootPath: string; hostId?: string }> {
     if (source.kind === "thread-storage") {
       if (source.threadId === null) {
         throw new Error("This thread-storage file has no thread");
@@ -168,11 +198,7 @@ export default async function plugin(api: PluginApi) {
         },
       );
 
-      return {
-        path: hostPathApi(storageRootPath).join(storageRootPath, filePath),
-        rootPath: storageRootPath,
-        hostId,
-      };
+      return { rootPath: storageRootPath, hostId };
     }
 
     if (source.environmentId === null && source.kind === "workspace") {
@@ -197,11 +223,7 @@ export default async function plugin(api: PluginApi) {
         throw new Error("This project has no matching source checkout");
       }
 
-      return {
-        path: hostPathApi(checkout.path).join(checkout.path, filePath),
-        rootPath: checkout.path,
-        hostId: checkout.hostId,
-      };
+      return { rootPath: checkout.path, hostId: checkout.hostId };
     }
 
     if (source.environmentId === null) {
@@ -212,24 +234,47 @@ export default async function plugin(api: PluginApi) {
       environmentId: source.environmentId,
     });
 
-    if (source.kind === "host") {
-      const api = path.win32.isAbsolute(filePath) ? path.win32 : path.posix;
-
-      return {
-        path: filePath,
-        rootPath: api.dirname(filePath),
-        ...(environment.hostId ? { hostId: environment.hostId } : {}),
-      };
-    }
-
     if (!environment.path) {
       throw new Error("This environment has no workspace path");
     }
 
     return {
-      path: hostPathApi(environment.path).join(environment.path, filePath),
       rootPath: environment.path,
       ...(environment.hostId ? { hostId: environment.hostId } : {}),
+    };
+  }
+
+  async function resolveTarget(
+    source: z.infer<typeof sourceSchema>,
+    filePath: string,
+  ): Promise<{ path: string; rootPath: string; hostId?: string }> {
+    if (filePath.includes("\0")) {
+      throw new Error("Invalid file path");
+    }
+
+    const root = await resolveRoot(source);
+    const pathApi = hostPathApi(root.rootPath);
+
+    if (source.kind === "host") {
+      if (!pathApi.isAbsolute(filePath) || hasTraversalSegment(filePath)) {
+        throw new Error("Host file path must be a canonical absolute path");
+      }
+
+      const normalizedRoot = pathApi.resolve(root.rootPath);
+      const normalizedTarget = pathApi.resolve(filePath);
+      assertContainedPath(pathApi, normalizedRoot, normalizedTarget);
+
+      return {
+        path: normalizedTarget,
+        rootPath: normalizedRoot,
+        ...(root.hostId !== undefined ? { hostId: root.hostId } : {}),
+      };
+    }
+
+    return {
+      path: pathApi.join(root.rootPath, filePath),
+      rootPath: root.rootPath,
+      ...(root.hostId !== undefined ? { hostId: root.hostId } : {}),
     };
   }
 
@@ -240,9 +285,14 @@ export default async function plugin(api: PluginApi) {
   }
 
   api.rpc.register(rpcContract, {
-    assets: () => assets(),
+    assets: (_input, context) => {
+      requireClient(context);
 
-    async read({ path: filePath, source }) {
+      return assets();
+    },
+
+    async read({ path: filePath, source }, context) {
+      requireClient(context);
       const target = await resolveTarget(source, filePath);
       const file = await api.sdk.files.read(target);
 
@@ -269,20 +319,21 @@ export default async function plugin(api: PluginApi) {
       };
     },
 
-    async tree({ source }) {
-      const target = await resolveTarget(source, ".");
+    async tree({ source }, context) {
+      requireClient(context);
+      const root = await resolveRoot(source);
 
       const result = await api.sdk.files.listPaths({
-        path: target.rootPath,
+        path: root.rootPath,
         includeFiles: true,
         includeDirectories: true,
         includeHidden: true,
         limit: MAX_TREE_ENTRIES,
-        ...(target.hostId !== undefined ? { hostId: target.hostId } : {}),
+        ...(root.hostId !== undefined ? { hostId: root.hostId } : {}),
       });
 
       return {
-        root: target.rootPath,
+        root: root.rootPath,
         entries: result.paths.map((entry) => ({
           path: entry.path,
           kind: entry.kind,
@@ -291,7 +342,13 @@ export default async function plugin(api: PluginApi) {
       };
     },
 
-    async write({ path: filePath, source, content, expectedSha256 }) {
+    async write({ path: filePath, source, content, expectedSha256 }, context) {
+      requireClient(context);
+
+      if (source.kind === "host" && expectedSha256 === null) {
+        throw new Error("Host file writes require expectedSha256");
+      }
+
       const target = await resolveTarget(source, filePath);
 
       const result = await api.sdk.files.write({

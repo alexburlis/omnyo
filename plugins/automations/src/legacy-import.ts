@@ -1,5 +1,5 @@
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import type { Db } from "./data.js";
@@ -12,7 +12,11 @@ import {
   agentEnvironmentSchema,
   automationScriptInterpreterSchema,
 } from "./rpc-types.js";
-import { automationScriptDir } from "./script-files.js";
+import {
+  automationScriptDir,
+  ensureContained,
+  scriptsRoot,
+} from "./script-files.js";
 
 const LEGACY_IMPORT_DONE_KEY = "legacy-import-done";
 
@@ -186,6 +190,54 @@ function validateTriggerConfig(
   }
 }
 
+function isSingleSafePathSegment(segment: string): boolean {
+  return (
+    segment.length > 0 &&
+    segment !== "." &&
+    segment !== ".." &&
+    !segment.includes("/") &&
+    !segment.includes("\\") &&
+    !segment.includes("\0")
+  );
+}
+
+function resolveLegacyScriptTarget(
+  pluginDataDir: string,
+  automationId: string,
+  fileName: string,
+): { dir: string; filePath: string } {
+  if (!isSingleSafePathSegment(automationId)) {
+    throw new Error(
+      `Legacy import script automation id escapes scripts root: ${automationId}`,
+    );
+  }
+
+  if (!isSingleSafePathSegment(fileName)) {
+    throw new Error(
+      `Legacy import script fileName escapes automation script directory: ${fileName}`,
+    );
+  }
+
+  const root = resolve(scriptsRoot(pluginDataDir));
+  const dir = ensureContained(root, automationScriptDir(pluginDataDir, automationId));
+
+  if (dir === null || dir === root) {
+    throw new Error(
+      `Legacy import script directory escapes scripts root: ${automationId}`,
+    );
+  }
+
+  const filePath = ensureContained(dir, join(dir, fileName));
+
+  if (filePath === null || filePath === dir) {
+    throw new Error(
+      `Legacy import script file escapes automation script directory: ${fileName}`,
+    );
+  }
+
+  return { dir, filePath };
+}
+
 export async function ingestLegacyImport(args: {
   api: LegacyImportApi;
   db: Db;
@@ -203,6 +255,17 @@ export async function ingestLegacyImport(args: {
 
   const payload = legacyImportFileSchema.parse(
     JSON.parse(await readFile(importPath, "utf8")),
+  );
+
+  const scriptTargets = Object.entries(payload.scripts).map(
+    ([automationId, script]) => ({
+      ...resolveLegacyScriptTarget(
+        args.pluginDataDir,
+        automationId,
+        script.fileName,
+      ),
+      content: script.content,
+    }),
   );
 
   args.db.transaction(() => {
@@ -248,10 +311,9 @@ export async function ingestLegacyImport(args: {
     }
   })();
 
-  for (const [automationId, script] of Object.entries(payload.scripts)) {
-    const dir = automationScriptDir(args.pluginDataDir, automationId);
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, script.fileName), script.content, {
+  for (const script of scriptTargets) {
+    await mkdir(script.dir, { recursive: true });
+    await writeFile(script.filePath, script.content, {
       mode: 0o700,
     });
   }

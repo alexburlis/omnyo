@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "omnyoPluginSdk": ">=0.4.3 >=0.6.44"
+    "omnyoPluginSdk": ">=0.6.44"
   },
   "omnyo": {
     "name": "Content Script Example",

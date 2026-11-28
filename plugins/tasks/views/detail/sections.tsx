@@ -1,7 +1,7 @@
 import { useState, type ReactNode, type Ref } from "react";
 import type { Task } from "../../shared/contract.js";
 import { STATUS_LABELS } from "../list/lib.js";
-import { StatusIcon } from "./meta.js";
+import { StatusIcon } from "../../shared/icons.js";
 import { Button } from "@/components/ui/button";
 import { INSET_FOCUS_RING_CLASS } from "@/components/ui/focus-ring";
 import { Icon } from "@/components/ui/icon";

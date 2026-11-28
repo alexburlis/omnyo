@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import Ajv from "ajv";
+import Ajv, { type ValidateFunction } from "ajv";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -8,6 +8,12 @@ import {
   reusableSuccessfulResult,
   type WorkflowPlacement,
 } from "./cache.js";
+import {
+  assertBoundedJson,
+  canonicalizeJson,
+  SCHEMA_LIMITS,
+  VALUE_LIMITS,
+} from "./json-value.js";
 import {
   abandonOriginNotifications,
   hasWorker,
@@ -99,9 +105,11 @@ const WORKER_PROMPT_VERSION = "workflow-worker-prompt-v1";
 
 const RESULT_PROTOCOL_VERSION = "workflow-result-protocol-v1";
 
-const SCHEMA_LIMITS = { bytes: 64 * 1024, nodes: 4_096, depth: 64 };
+const MAX_COMPILED_VALIDATORS = 256;
 
-const VALUE_LIMITS = { bytes: 1024 * 1024, nodes: 100_000, depth: 128 };
+const sharedAjv = new Ajv({ strict: false, allErrors: true });
+
+const compiledValidatorCache = new Map<string, ValidateFunction>();
 
 const NOTIFICATION_RETRY_BASE_MS = 1_000;
 
@@ -202,104 +210,28 @@ function normalizeWholeOutputJsonFence(text: string): string {
   return fenced?.[1] ?? trimmed;
 }
 
-function assertBoundedJson(
-  value: unknown,
-  path: string,
-  limits: { bytes: number; nodes: number; depth: number },
-): void {
-  const ancestors = new Set<object>();
-  let nodes = 0;
+function getCompiledValidator(schema: JsonSchema): ValidateFunction {
+  const key = canonicalizeJson(schema);
+  const cached = compiledValidatorCache.get(key);
 
-  function visit(current: unknown, depth: number): void {
-    nodes += 1;
+  if (cached !== undefined) {
+    compiledValidatorCache.delete(key);
+    compiledValidatorCache.set(key, cached);
 
-    if (nodes > limits.nodes) {
-      throw new Error(`${path} exceeds the ${limits.nodes} node limit`);
-    }
-
-    if (depth > limits.depth) {
-      throw new Error(`${path} exceeds the maximum depth of ${limits.depth}`);
-    }
-
-    if (
-      current === null ||
-      typeof current === "string" ||
-      typeof current === "boolean"
-    ) {
-      return;
-    }
-
-    if (typeof current === "number") {
-      if (!Number.isFinite(current)) {
-        throw new Error(`${path} contains a non-finite number`);
-      }
-
-      return;
-    }
-
-    if (typeof current !== "object") {
-      throw new Error(`${path} contains a non-JSON value`);
-    }
-
-    if (ancestors.has(current)) {
-      throw new Error(`${path} contains a cyclic value`);
-    }
-
-    ancestors.add(current);
-
-    try {
-      if (Array.isArray(current)) {
-        const keys = Object.keys(current);
-
-        if (
-          keys.length !== current.length ||
-          keys.some((key, index) => key !== String(index))
-        ) {
-          throw new Error(`${path} contains a sparse or decorated array`);
-        }
-
-        for (const item of current) visit(item, depth + 1);
-
-        return;
-      }
-
-      const prototype = Object.getPrototypeOf(current);
-
-      if (prototype !== Object.prototype && prototype !== null) {
-        throw new Error(`${path} contains an object with an unsafe prototype`);
-      }
-
-      for (const key of Reflect.ownKeys(current)) {
-        if (typeof key !== "string") {
-          throw new Error(`${path} contains a symbol-keyed property`);
-        }
-
-        const descriptor = Object.getOwnPropertyDescriptor(current, key);
-
-        if (
-          descriptor === undefined ||
-          !descriptor.enumerable ||
-          !("value" in descriptor)
-        ) {
-          throw new Error(`${path} contains an unsafe property`);
-        }
-
-        visit(descriptor.value, depth + 1);
-      }
-    } finally {
-      ancestors.delete(current);
-    }
+    return cached;
   }
 
-  visit(value, 0);
-  const serialized = JSON.stringify(value);
+  const compiled = sharedAjv.compile(schema);
 
-  if (serialized === undefined) throw new Error(`${path} is not JSON`);
-  const bytes = Buffer.byteLength(serialized, "utf8");
+  if (compiledValidatorCache.size >= MAX_COMPILED_VALIDATORS) {
+    const oldest = compiledValidatorCache.keys().next();
 
-  if (bytes > limits.bytes) {
-    throw new Error(`${path} exceeds the ${limits.bytes} byte limit`);
+    if (!oldest.done) compiledValidatorCache.delete(oldest.value);
   }
+
+  compiledValidatorCache.set(key, compiled);
+
+  return compiled;
 }
 
 function validateValue(
@@ -309,14 +241,13 @@ function validateValue(
   try {
     assertBoundedJson(schema, "JSON Schema", SCHEMA_LIMITS);
     assertBoundedJson(value, "JSON value", VALUE_LIMITS);
-    const ajv = new Ajv({ strict: false, allErrors: true });
-    const validate = ajv.compile(schema);
+    const validate = getCompiledValidator(schema);
 
     if (validate(value)) return { valid: true };
 
     return {
       valid: false,
-      error: ajv.errorsText(validate.errors, {
+      error: sharedAjv.errorsText(validate.errors, {
         separator: "; ",
         dataVar: "value",
       }),

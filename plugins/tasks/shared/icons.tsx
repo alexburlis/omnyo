@@ -1,4 +1,4 @@
-import type { TaskPriority, TaskStatus } from "../../shared/contract.js";
+import type { TaskPriority, TaskStatus } from "./contract.js";
 import { cn } from "@/lib/utils";
 
 const STATUS_CLASS: Record<TaskStatus, string> = {

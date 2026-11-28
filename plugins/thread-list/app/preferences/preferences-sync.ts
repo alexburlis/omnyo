@@ -23,321 +23,16 @@ export function preferencesMirrorStorageKey(pluginId: string): string {
   return `omnyo.${pluginId}.preferences.v1`;
 }
 
-const mirrorPayloadSchemaV1 = z.record(z.string(), z.unknown());
+const mirrorPayloadSchema = z.record(z.string(), z.unknown());
 
-const mirrorImportReceiptSchemaV1 = z
-  .object({
-    schema: z.literal(1),
-    phase: z.enum(["prepared", "imported"]),
-    legacyKey: z.string(),
-    canonicalKey: z.string(),
-    originalRaw: z.string(),
-    acknowledged: z.record(z.string(), z.unknown()),
-    serverValues: z.record(z.string(), z.unknown()),
-  })
-  .strict();
-
-type MirrorImportReceiptV1 = z.infer<typeof mirrorImportReceiptSchemaV1>;
-
-function isPreferenceKeyV1(key: string): key is PreferenceKey {
-  return PREFERENCE_KEYS.some((known) => known === key);
-}
-
-function parseMirrorPayloadV1(raw: string): Record<string, unknown> {
+function parseMirrorPayload(raw: string): Record<string, unknown> {
   try {
-    return mirrorPayloadSchemaV1.parse(JSON.parse(raw));
+    return mirrorPayloadSchema.parse(JSON.parse(raw));
   } catch {
     throw new Error(
       "Saved sidebar preferences are invalid. The original bytes were preserved.",
     );
   }
-}
-
-function parseMirrorReceiptV1(raw: string): MirrorImportReceiptV1 {
-  try {
-    const receipt = mirrorImportReceiptSchemaV1.parse(JSON.parse(raw));
-    parseMirrorPayloadV1(receipt.originalRaw);
-
-    for (const record of [receipt.acknowledged, receipt.serverValues]) {
-      for (const [key, value] of Object.entries(record)) {
-        if (
-          !isPreferenceKeyV1(key) ||
-          !parsePreferenceValue(key, value).success
-        )
-          throw new Error("Invalid preference acknowledgement");
-      }
-    }
-
-    return receipt;
-  } catch {
-    throw new Error(
-      "Saved sidebar preference import receipt is invalid. All copies were preserved.",
-    );
-  }
-}
-
-function persistMirrorReceiptV1(
-  storage: Storage,
-  key: string,
-  previous: string | null,
-  receipt: MirrorImportReceiptV1,
-): string {
-  if (storage.getItem(key) !== previous)
-    throw new Error(
-      "Saved sidebar preference import receipt changed. All copies were preserved.",
-    );
-  const serialized = JSON.stringify(receipt);
-
-  if (serialized !== previous) storage.setItem(key, serialized);
-
-  if (storage.getItem(key) !== serialized)
-    throw new Error("Sidebar preference import receipt could not be verified.");
-
-  return serialized;
-}
-
-function importLegacyPreferencesMirrorV1(
-  storage: Storage,
-  pluginId: string,
-): {
-  raw: string | null;
-  receipt: MirrorImportReceiptV1 | null;
-  receiptRaw: string | null;
-  receiptKey: string;
-} {
-  const canonicalKey = preferencesMirrorStorageKey(pluginId);
-  const legacyKey = `bb.${pluginId}.preferences.v1`;
-  const receiptKey = `omnyo.${pluginId}.preferences-import.v1`;
-  const legacy = storage.getItem(legacyKey);
-  let canonical = storage.getItem(canonicalKey);
-  let receiptRaw = storage.getItem(receiptKey);
-
-  if (legacy !== null) parseMirrorPayloadV1(legacy);
-
-  if (canonical !== null) parseMirrorPayloadV1(canonical);
-
-  if (legacy === null && receiptRaw === null)
-    return { raw: canonical, receipt: null, receiptRaw, receiptKey };
-  let receipt: MirrorImportReceiptV1;
-
-  if (receiptRaw === null) {
-    if (canonical !== null)
-      throw new Error(
-        "Saved sidebar preferences conflict. Both copies were preserved.",
-      );
-
-    if (legacy === null)
-      return { raw: canonical, receipt: null, receiptRaw, receiptKey };
-    receipt = {
-      schema: 1,
-      phase: "prepared",
-      legacyKey,
-      canonicalKey,
-      originalRaw: legacy,
-      acknowledged: {},
-      serverValues: {},
-    };
-    receiptRaw = persistMirrorReceiptV1(storage, receiptKey, null, receipt);
-  } else {
-    receipt = parseMirrorReceiptV1(receiptRaw);
-
-    if (
-      receipt.legacyKey !== legacyKey ||
-      receipt.canonicalKey !== canonicalKey
-    )
-      throw new Error(
-        "Saved sidebar preference import receipt conflicts with this plugin.",
-      );
-  }
-
-  if (receipt.phase === "imported") {
-    if (legacy !== null || canonical === null)
-      throw new Error(
-        "Saved sidebar preferences conflict with the completed import. All copies were preserved.",
-      );
-
-    return { raw: canonical, receipt, receiptRaw, receiptKey };
-  }
-
-  const raw = receipt.originalRaw;
-
-  if (
-    (legacy !== null && legacy !== raw) ||
-    (canonical !== null && canonical !== raw) ||
-    (legacy === null && canonical === null)
-  )
-    throw new Error(
-      "Saved sidebar preferences changed during import. All copies were preserved.",
-    );
-
-  if (
-    storage.getItem(legacyKey) !== legacy ||
-    storage.getItem(canonicalKey) !== canonical ||
-    storage.getItem(receiptKey) !== receiptRaw
-  )
-    throw new Error(
-      "Saved sidebar preferences changed during import. All copies were preserved.",
-    );
-
-  if (canonical === null) storage.setItem(canonicalKey, raw);
-
-  if (storage.getItem(canonicalKey) !== raw)
-    throw new Error("Saved sidebar preference copy could not be verified.");
-
-  if (storage.getItem(legacyKey) !== legacy)
-    throw new Error(
-      "Saved sidebar preferences changed during import. All copies were preserved.",
-    );
-
-  if (legacy !== null) storage.removeItem(legacyKey);
-
-  if (
-    storage.getItem(legacyKey) !== null ||
-    storage.getItem(canonicalKey) !== raw
-  )
-    throw new Error(
-      "Saved sidebar preference import cleanup could not be verified.",
-    );
-  receipt = { ...receipt, phase: "imported" };
-  receiptRaw = persistMirrorReceiptV1(storage, receiptKey, receiptRaw, receipt);
-  canonical = raw;
-
-  return { raw: canonical, receipt, receiptRaw, receiptKey };
-}
-
-function mirrorConflictsV1(receipt: MirrorImportReceiptV1): PreferenceKey[] {
-  const original = parseMirrorPayloadV1(receipt.originalRaw);
-
-  return PREFERENCE_KEYS.filter((key) => {
-    if (
-      !Object.hasOwn(original, key) ||
-      Object.hasOwn(receipt.acknowledged, key)
-    )
-      return false;
-    const imported = parseStoredPreferenceValue(key, original[key]);
-    const server = parsePreferenceValue(key, receipt.serverValues[key]);
-
-    return (
-      imported.success &&
-      server.success &&
-      JSON.stringify(imported.value) !== JSON.stringify(server.value)
-    );
-  });
-}
-
-function mirrorConflictErrorV1(
-  conflicts: readonly PreferenceKey[],
-): Error | null {
-  return conflicts.length === 0
-    ? null
-    : new Error(
-        `Saved sidebar preferences conflict for ${conflicts.join(", ")}. Original and server values were preserved. Use omnyo plugin rpc call ${state.pluginId} setPreference --input-file FILE with the chosen JSON key/value, then Reload the thread list.`,
-      );
-}
-
-function reconcileMirrorAuthorityV1(
-  storage: Storage | null,
-  values: Partial<PreferenceValues>,
-  acknowledgedKey: PreferenceKey | null,
-): PreferenceKey[] {
-  if (storage === null || state.pluginId === null) return [];
-  const imported = importLegacyPreferencesMirrorV1(storage, state.pluginId);
-
-  if (imported.receipt === null) return [];
-  const original = parseMirrorPayloadV1(imported.receipt.originalRaw);
-
-  const receipt = {
-    ...imported.receipt,
-    acknowledged: { ...imported.receipt.acknowledged },
-    serverValues: { ...imported.receipt.serverValues },
-  };
-
-  if (acknowledgedKey === null) {
-    for (const key of PREFERENCE_KEYS) {
-      if (
-        Object.hasOwn(original, key) &&
-        parseStoredPreferenceValue(key, original[key]).success &&
-        !Object.hasOwn(values, key)
-      )
-        throw new Error(
-          `Current sidebar preference ${key} is invalid or missing. Imported values were preserved.`,
-        );
-    }
-  }
-
-  for (const key of PREFERENCE_KEYS) {
-    if (!Object.hasOwn(values, key)) continue;
-    const server = parsePreferenceValue(key, values[key]);
-
-    if (!server.success)
-      throw new Error(
-        "Current sidebar preferences are invalid. Imported values were preserved.",
-      );
-    receipt.serverValues[key] = server.value;
-
-    if (!Object.hasOwn(original, key)) continue;
-
-    if (key === acknowledgedKey) {
-      receipt.acknowledged[key] = server.value;
-      continue;
-    }
-
-    if (Object.hasOwn(receipt.acknowledged, key)) continue;
-    const previous = parseStoredPreferenceValue(key, original[key]);
-
-    if (
-      key === acknowledgedKey ||
-      (previous.success &&
-        JSON.stringify(previous.value) === JSON.stringify(server.value))
-    )
-      receipt.acknowledged[key] = server.value;
-  }
-
-  const conflicts = mirrorConflictsV1(receipt);
-
-  const serialized = persistMirrorReceiptV1(
-    storage,
-    imported.receiptKey,
-    imported.receiptRaw,
-    receipt,
-  );
-
-  const unresolved = Object.keys(original).some(
-    (key) =>
-      !isPreferenceKeyV1(key) || !Object.hasOwn(receipt.acknowledged, key),
-  );
-
-  if (!unresolved && conflicts.length === 0) {
-    if (storage.getItem(imported.receiptKey) !== serialized)
-      throw new Error(
-        "Sidebar preference import receipt changed before cleanup.",
-      );
-    storage.removeItem(imported.receiptKey);
-
-    if (storage.getItem(imported.receiptKey) !== null)
-      throw new Error(
-        "Sidebar preference import receipt cleanup could not be verified.",
-      );
-  }
-
-  return conflicts;
-}
-
-function setMirrorConflictV1(conflicts: readonly PreferenceKey[]): void {
-  const error = mirrorConflictErrorV1(conflicts);
-
-  if (error !== null) {
-    reportPreferencesSyncError(error);
-
-    return;
-  }
-
-  activeStore().set(state.errorAtom, null);
-
-  if (state.hasServerSnapshot) activeStore().set(state.readyAtom, true);
-
-  if (state.pluginId !== null)
-    toast.dismiss(`${state.pluginId}:preferences-import-v1`);
 }
 
 export interface PreferencesRpc {
@@ -449,9 +144,8 @@ export function reportPreferencesSyncError(error: unknown): void {
 
   if (state.pluginId !== null)
     toast.error("Sidebar preferences need attention", {
-      id: `${state.pluginId}:preferences-import-v1`,
+      id: `${state.pluginId}:preferences-sync`,
       description: failure.message,
-      duration: Infinity,
     });
 }
 
@@ -461,11 +155,13 @@ export function clearPreferencesSyncError(): void {
 }
 
 function readMirror(storage: Storage | null): Partial<PreferenceValues> | null {
-  if (storage === null || state.pluginId === null) return null;
-  const imported = importLegacyPreferencesMirrorV1(storage, state.pluginId);
+  const storageKey = mirrorStorageKey();
 
-  if (imported.raw === null) return null;
-  const parsed = parseMirrorPayloadV1(imported.raw);
+  if (storage === null || storageKey === null) return null;
+  const raw = storage.getItem(storageKey);
+
+  if (raw === null) return null;
+  const parsed = parseMirrorPayload(raw);
   const values: Partial<PreferenceValues> = {};
 
   for (const key of PREFERENCE_KEYS) {
@@ -487,35 +183,18 @@ function writeMirror(
 ): void {
   const storageKey = mirrorStorageKey();
 
-  if (storage === null || storageKey === null || state.pluginId === null)
-    return;
-  const imported = importLegacyPreferencesMirrorV1(storage, state.pluginId);
-
-  const snapshot =
-    imported.raw === null ? {} : parseMirrorPayloadV1(imported.raw);
-
-  const original =
-    imported.receipt === null
-      ? null
-      : parseMirrorPayloadV1(imported.receipt.originalRaw);
-
+  if (storage === null || storageKey === null) return;
+  const raw = storage.getItem(storageKey);
+  const snapshot = raw === null ? {} : parseMirrorPayload(raw);
   const store = activeStore();
 
   for (const key of PREFERENCE_KEYS) {
-    if (!changedKeys.includes(key)) {
-      if (
-        original !== null &&
-        Object.hasOwn(original, key) &&
-        !Object.hasOwn(imported.receipt?.acknowledged ?? {}, key)
-      )
-        continue;
-
-      if (
-        snapshot[key] !== undefined &&
-        !parseStoredPreferenceValue(key, snapshot[key]).success
-      )
-        continue;
-    }
+    if (
+      !changedKeys.includes(key) &&
+      snapshot[key] !== undefined &&
+      !parseStoredPreferenceValue(key, snapshot[key]).success
+    )
+      continue;
 
     snapshot[key] = store.get(valueAtomFor(key));
   }
@@ -596,14 +275,6 @@ export async function hydratePreferences(rpc: PreferencesRpc): Promise<void> {
 
   state.hasServerSnapshot = true;
   state.serverValues = values;
-  const conflicts = reconcileMirrorAuthorityV1(mirrorStorage(), values, null);
-  const conflict = mirrorConflictErrorV1(conflicts);
-
-  if (conflict !== null) {
-    setMirrorConflictV1(conflicts);
-    throw conflict;
-  }
-
   applyValues({ ...defaultPreferences(), ...values });
 
   try {
@@ -617,7 +288,7 @@ export async function hydratePreferences(rpc: PreferencesRpc): Promise<void> {
   activeStore().set(state.readyAtom, true);
 
   if (state.pluginId !== null)
-    toast.dismiss(`${state.pluginId}:preferences-import-v1`);
+    toast.dismiss(`${state.pluginId}:preferences-sync`);
 }
 
 export function applyRemotePreferenceSignal(payload: unknown): void {
@@ -633,14 +304,8 @@ export function applyRemotePreferenceSignal(payload: unknown): void {
     if (!result.success) return;
     const values = { [key]: result.value } as Partial<PreferenceValues>;
     state.serverValues = { ...state.serverValues, ...values };
-    const conflicts = reconcileMirrorAuthorityV1(mirrorStorage(), values, key);
-    applyValues(
-      conflicts.length === 0 && state.hasServerSnapshot
-        ? state.serverValues
-        : values,
-    );
+    applyValues(state.hasServerSnapshot ? state.serverValues : values);
     writeMirror(mirrorStorage(), [key]);
-    setMirrorConflictV1(conflicts);
   } catch (error: unknown) {
     reportPreferencesSyncError(error);
     throw error;
@@ -687,16 +352,8 @@ function flushWrite(key: PreferenceKey): void {
       const values = { [key]: actual.value } as Partial<PreferenceValues>;
       state.serverValues = { ...state.serverValues, ...values };
 
-      const conflicts = reconcileMirrorAuthorityV1(
-        mirrorStorage(),
-        values,
-        key,
-      );
-
-      if (conflicts.length === 0 && state.hasServerSnapshot)
-        applyValues(state.serverValues);
+      if (state.hasServerSnapshot) applyValues(state.serverValues);
       writeMirror(mirrorStorage(), [key]);
-      setMirrorConflictV1(conflicts);
     })
     .catch((error: unknown) => {
       reportPreferencesSyncError(error);

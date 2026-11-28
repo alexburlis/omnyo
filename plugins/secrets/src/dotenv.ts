@@ -12,7 +12,7 @@ function assignmentPattern(name: string): RegExp {
 const ANY_ASSIGNMENT_PATTERN =
   /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.*)$/u;
 
-function hasClosingQuote(value: string, quote: "'" | '"'): boolean {
+function hasClosingQuote(value: string, quote: "'" | '"' | "`"): boolean {
   let escaped = false;
 
   for (let index = 1; index < value.length; index += 1) {
@@ -39,7 +39,10 @@ function assertNoMultilineQuotedAssignments(content: string): void {
     const value = ANY_ASSIGNMENT_PATTERN.exec(line)?.[1] ?? "";
     const quote = value[0];
 
-    if ((quote === "'" || quote === '"') && !hasClosingQuote(value, quote)) {
+    if (
+      (quote === "'" || quote === '"' || quote === "`") &&
+      !hasClosingQuote(value, quote)
+    ) {
       throw new Error(
         "Dotenv files with multiline quoted values cannot be reconciled safely.",
       );
@@ -67,16 +70,28 @@ export function assertNoDuplicateAssignments(
 }
 
 function encodeValue(value: string): string {
+  if (value.includes("\n") || value.includes("\r")) {
+    throw new Error(
+      "A secret value cannot be represented safely in a single dotenv assignment.",
+    );
+  }
+
   if (!value.includes("'")) {
     return `'${value}'`;
   }
 
-  if (!value.includes('"') && !/\\[nr]/u.test(value)) {
+  if (
+    !value.includes('"') &&
+    !/\\[nr]/u.test(value) &&
+    !value.endsWith("\\") &&
+    !value.includes("$") &&
+    !value.includes("`")
+  ) {
     return `"${value}"`;
   }
 
-  if (value === value.trim() && !value.includes("#")) {
-    return value;
+  if (!value.includes("`")) {
+    return `\`${value}\``;
   }
 
   throw new Error(
@@ -85,7 +100,7 @@ function encodeValue(value: string): string {
 }
 
 function trailingComment(rest: string): string {
-  let quote: "'" | '"' | null = null;
+  let quote: "'" | '"' | "`" | null = null;
   let escaped = false;
 
   for (let index = 0; index < rest.length; index += 1) {
@@ -101,7 +116,7 @@ function trailingComment(rest: string): string {
       continue;
     }
 
-    if (character === "'" || character === '"') {
+    if (character === "'" || character === '"' || character === "`") {
       quote = quote === character ? null : (quote ?? character);
       continue;
     }

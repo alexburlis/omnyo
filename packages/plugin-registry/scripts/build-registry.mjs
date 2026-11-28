@@ -19,6 +19,8 @@ const config = JSON.parse(
 
 const pluginFlavors = config.pluginFlavors ?? {};
 
+const pluginLibItems = config.pluginLibItems ?? {};
+
 function resolveLocal(specifier, importerRel) {
   let base;
 
@@ -131,6 +133,18 @@ for (const name of config.uiItems) {
   queue.push(relPath);
 }
 
+for (const relPath of Object.keys(pluginLibItems)) {
+  const sourcePath = path.join(packageRoot, pluginLibItems[relPath]);
+
+  if (!existsSync(sourcePath)) {
+    throw new Error(
+      `pluginLibItem "${relPath}" has no source at packages/plugin-registry/${pluginLibItems[relPath]}`,
+    );
+  }
+
+  queue.push(relPath);
+}
+
 const seen = new Set();
 
 const itemMeta = new Map();
@@ -151,7 +165,7 @@ while (queue.length > 0) {
 
   fileByItem.set(itemName, relPath);
 
-  const flavor = pluginFlavors[relPath];
+  const flavor = pluginFlavors[relPath] ?? pluginLibItems[relPath];
 
   const content = await readFile(
     flavor === undefined
