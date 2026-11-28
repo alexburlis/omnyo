@@ -81,12 +81,38 @@ export interface AcpSessionParams {
   dynamicTools?: readonly DynamicTool[];
 }
 
-function sanitizeAcpSkillDescription(description: string): string {
-  const sanitized = description
-    .replace(/[\r\n]+/gu, " ")
-    .replace(/\s+/gu, " ")
-    .replace(/[<>]/gu, "")
-    .trim();
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function spellOutSkillSlashCommand(
+  description: string,
+  skillName: string,
+): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(skillName)) {
+    return description;
+  }
+
+  const pattern = new RegExp(
+    `(^|[\\s(\\[{\`"':*,])\\/${escapeRegExp(skillName)}(?=$|[\\s)\\]}\`"';*,!?]|\\.(?:$|[\\s)\\]}\`"';*,!?]))`,
+    "gu",
+  );
+
+  return description.replace(pattern, `$1the Omnyo skill "${skillName}"`);
+}
+
+function sanitizeAcpSkillDescription(
+  description: string,
+  skillName: string,
+): string {
+  const sanitized = spellOutSkillSlashCommand(
+    description
+      .replace(/[\r\n]+/gu, " ")
+      .replace(/\s+/gu, " ")
+      .replace(/[<>]/gu, "")
+      .trim(),
+    skillName,
+  );
 
   return sanitized.length > 0 ? sanitized : "(description unavailable)";
 }
@@ -106,7 +132,7 @@ function buildAcpSkillsInstructions(
         "SKILL.md",
       );
 
-      return `- ${skill.name}: ${sanitizeAcpSkillDescription(skill.description)} (SKILL.md: ${skillFilePath})`;
+      return `- ${skill.name}: ${sanitizeAcpSkillDescription(skill.description, skill.name)} (SKILL.md: ${skillFilePath})`;
     });
   });
 

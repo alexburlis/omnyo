@@ -89,9 +89,11 @@ import {
   compactionOutcomeForEndTurn,
   grokContextUsageFromPromptResult,
   grokContextWindowSizeFromSessionModels,
+  isAntigravityCapacityBanner,
   resolveAcpDialect,
   type AcpDialect,
 } from "../dialect.js";
+import { isOmnyoBridgeToolPermission } from "./omnyo-bridge-permission.js";
 import type { AcpMaintenanceDialect } from "@omnyo/provider-bridge-protocol/acp/provider-maintenance";
 import { describeAcpSignIn } from "../auth-guidance.js";
 import { planAcpElicitation } from "../elicitation.js";
@@ -2179,6 +2181,21 @@ function handlePermissionRequest(
     return;
   }
 
+  const dynamicToolNames = (session.construction.dynamicTools ?? []).map(
+    (tool) => tool.name,
+  );
+
+  if (
+    isOmnyoBridgeToolPermission({
+      toolCall,
+      toolNames: dynamicToolNames,
+    })
+  ) {
+    respondPermission(pending, "allow_once");
+
+    return;
+  }
+
   if (session.activePromptKind === null) {
     openAgentTurn(session);
   }
@@ -3121,11 +3138,32 @@ function openAgentTurn(session: AcpThreadSession): void {
   armAgentTurnQuietTimer(session);
 }
 
+function failAntigravityCapacityTurn(session: AcpThreadSession): boolean {
+  const text = session.model.currentAgentText(2048);
+
+  if (text === undefined || !isAntigravityCapacityBanner(text)) {
+    return false;
+  }
+
+  emitSessionError(session, text.trim());
+  setActivePromptKind(session, null);
+
+  return true;
+}
+
 function finishAgentTurn(
   session: AcpThreadSession,
   stopReason: "end_turn" | "cancelled",
 ): void {
   if (session.activePromptKind !== "agent") {
+    return;
+  }
+
+  if (
+    stopReason === "end_turn" &&
+    session.dialect.id === "antigravity" &&
+    failAntigravityCapacityTurn(session)
+  ) {
     return;
   }
 
@@ -3674,6 +3712,26 @@ function runTurn(
           details:
             "The agent reported no error and sent nothing back. If this keeps happening, check that the agent runs and is signed in on the machine that hosts the thread.",
         });
+      }
+
+      if (
+        stopReason === "end_turn" &&
+        !session.stopping &&
+        !session.cancelRequested &&
+        session.dialect.id === "antigravity"
+      ) {
+        if (failAntigravityCapacityTurn(session)) {
+          return;
+        }
+
+        if (session.model.hasUnfinishedToolCalls("execute")) {
+          session.promptWorkOpen = false;
+          session.model.promptSettled({ stopReason });
+          setActivePromptKind(session, "agent");
+          armAgentTurnQuietTimer(session);
+
+          return;
+        }
       }
 
       finishTurn(session, stopReason);

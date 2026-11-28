@@ -1090,9 +1090,8 @@ export async function createHostDaemonApp(
     getDirectAccessActivity: () => ({
       commands: router.getDirectAccessActivityCount(),
       runtimes: runtimeManager.getDirectAccessActivityCount(),
-      terminals:
-        terminalManager.getDirectAccessActivityCount() +
-        managedPreviews.activityCount(),
+      terminals: terminalManager.getDirectAccessActivityCount(),
+      previews: managedPreviews.activityCount(),
       pluginHosts: pluginHostManager.getDirectAccessActivityCount(),
       interactions:
         interactiveRequestRegistry.getDirectAccessActivityCount() +
@@ -1101,9 +1100,8 @@ export async function createHostDaemonApp(
     getRuntimeUpdateActivity: ({ ownerId, scope }) => ({
       commands: router.getDirectAccessActivityCount(),
       runtimes: runtimeManager.getRuntimeUpdateActivityCount(scope),
-      terminals:
-        terminalManager.getDirectAccessActivityCount() +
-        managedPreviews.activityCount(),
+      terminals: terminalManager.getDirectAccessActivityCount(),
+      previews: managedPreviews.activityCount(),
       pluginHosts: pluginHostManager.getRuntimeUpdateActivityCount(),
       interactions:
         interactiveRequestRegistry.getDirectAccessActivityCount() +

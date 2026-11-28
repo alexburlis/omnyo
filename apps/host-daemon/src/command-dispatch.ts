@@ -636,12 +636,16 @@ function runtimeUpdateBusyMessage(
     ...(status.activity === null
       ? ["activity unknown"]
       : Object.entries(status.activity).flatMap(([kind, count]) => {
+          if (count === undefined) return [];
+
           if (!Number.isSafeInteger(count) || count < 0)
             return [`${kind} invalid`];
 
           if (
             scope === "provider" &&
-            (kind === "terminals" || kind === "pluginHosts")
+            (kind === "terminals" ||
+              kind === "previews" ||
+              kind === "pluginHosts")
           )
             return [];
           const busy = kind === "commands" ? count - ownCommands : count;

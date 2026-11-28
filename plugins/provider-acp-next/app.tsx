@@ -41,16 +41,67 @@ function matchesQuery(agent: RegistryAgent, query: string): boolean {
   );
 }
 
+function safeHttpsUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+
+  try {
+    const parsed = new URL(raw);
+
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function agentNote(agent: RegistryAgent): string | null {
   if (agent.status === "built-in") {
-    return "Omnyo already ships this agent as a provider.";
+    const builtIn = agent.builtIn;
+
+    if (builtIn === undefined || builtIn === null) {
+      return "Omnyo already ships this agent as a provider.";
+    }
+
+    const parts = [
+      `Built into Omnyo as ${builtIn.displayName} (runs ${builtIn.command}).`,
+      builtIn.autoDiscovered
+        ? "Appears automatically in the thread composer once installed."
+        : "Available automatically in the thread composer.",
+    ];
+
+    if (builtIn.signInCommand !== null) {
+      parts.push(`Sign in with ${builtIn.signInCommand}.`);
+    }
+
+    parts.push("No Custom agents entry needed.");
+
+    return parts.join(" ");
   }
 
   if (agent.status === "manual-install") {
+    const binary = agent.binaryHint;
+
+    if (binary !== undefined && binary !== null) {
+      const binaryCmd = [binary.command, ...binary.args].join(" ");
+
+      return `Ships as a downloadable binary (${binaryCmd}). Install it on the host, then add an entry under Custom agents.`;
+    }
+
     return "Ships only as a downloadable binary. Install it yourself, then add it under Custom agents with its command.";
   }
 
   return agent.command === null ? null : `Runs ${agent.command}`;
+}
+
+function agentDocsUrl(agent: RegistryAgent): string | null {
+  if (agent.status === "built-in") {
+    return safeHttpsUrl(agent.builtIn?.installUrl ?? agent.website);
+  }
+
+  if (agent.status === "manual-install") {
+    return safeHttpsUrl(agent.website ?? agent.repository);
+  }
+
+  return null;
 }
 
 function RegistryNotice({
@@ -158,9 +209,11 @@ function AcpRegistrySettings() {
             Agent registry
           </h3>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            Agents from the official ACP registry. Adding one makes it a
-            provider in the thread composer; it runs through npx or uvx on the
-            machine that hosts the thread.
+            Built-in agents (Antigravity, Cursor, opencode, omp, Grok Build, and
+            Hermes) activate automatically once their CLI is installed on a
+            machine. Add more agents from the official ACP registry below; added
+            registry agents run through npx or uvx on the machine hosting the
+            thread.
           </p>
         </div>
         <Button
@@ -236,6 +289,7 @@ function AcpRegistrySettings() {
             {agents.map((agent) => {
               const badge = STATUS_BADGES[agent.status];
               const note = agentNote(agent);
+              const docsUrl = agentDocsUrl(agent);
 
               const canAdd =
                 agent.status === "available" ||
@@ -276,6 +330,19 @@ function AcpRegistrySettings() {
                     {note === null ? null : (
                       <p className="mt-1 break-words text-xs leading-relaxed text-subtle-foreground">
                         {note}
+                        {docsUrl === null ? null : (
+                          <>
+                            {" "}
+                            <a
+                              href={docsUrl}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              className="underline underline-offset-2 hover:text-foreground"
+                            >
+                              Install guide
+                            </a>
+                          </>
+                        )}
                       </p>
                     )}
                   </div>

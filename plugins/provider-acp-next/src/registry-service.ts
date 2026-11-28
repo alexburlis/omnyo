@@ -14,6 +14,7 @@ import {
   settingWithoutAgent,
   type AcpRegistryAgent,
   type AcpRegistryAgentView,
+  type AcpRegistryBuiltInHint,
 } from "./registry.js";
 
 const REGISTRY_CACHE_KEY = "registry";
@@ -26,6 +27,20 @@ const JSON_OPTION = {
   type: "boolean",
   description: "Emit machine-readable JSON",
 } as const;
+
+const registryBinaryHintSchema = z.object({
+  command: z.string(),
+  args: z.array(z.string()),
+});
+
+const registryBuiltInHintSchema = z.object({
+  providerId: z.string(),
+  displayName: z.string(),
+  command: z.string(),
+  signInCommand: z.string().nullable(),
+  installUrl: z.string().nullable(),
+  autoDiscovered: z.boolean(),
+});
 
 const registryAgentSchema = z.object({
   id: z.string(),
@@ -45,6 +60,7 @@ const registryAgentSchema = z.object({
     })
     .nullable(),
   binaryPlatforms: z.array(z.string()),
+  binaryHint: registryBinaryHintSchema.nullable().optional(),
 });
 
 const registryAgentViewSchema = registryAgentSchema.extend({
@@ -58,6 +74,7 @@ const registryAgentViewSchema = registryAgentSchema.extend({
   ]),
   command: z.string().nullable(),
   icon: z.string().nullable(),
+  builtIn: registryBuiltInHintSchema.nullable().optional(),
 });
 
 const registryViewSchema = z.object({
@@ -95,6 +112,7 @@ interface AcpRegistryServiceDeps {
   readCustomAgents(): Promise<string>;
   writeCustomAgents(value: string): Promise<void>;
   reservedProviderIds: ReadonlySet<string>;
+  builtInHints?: ReadonlyMap<string, AcpRegistryBuiltInHint>;
 }
 
 function errorMessage(error: unknown): string {
@@ -202,6 +220,9 @@ export function registerAcpRegistry(deps: AcpRegistryServiceDeps): void {
         agents: loaded.agents,
         settingValue: await deps.readCustomAgents(),
         reservedProviderIds: deps.reservedProviderIds,
+        ...(deps.builtInHints === undefined
+          ? {}
+          : { builtInHints: deps.builtInHints }),
       }),
     };
   }

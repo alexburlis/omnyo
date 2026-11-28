@@ -5,11 +5,20 @@ description: "Configure or troubleshoot ACP agent discovery, custom models, skil
 
 # ACP providers
 
-Known agents can be discovered automatically when their CLI is installed on the
-host: `opencode`, `omp`, `grok`, and `hermes` appear as `acp-opencode`, `acp-omp`,
-`acp-grok`, and `acp-hermes-agent`. Inspect the target host's catalog with
-`omnyo provider list` and `omnyo provider models <provider-id>` using its environment
-or machine selector.
+Known agents are discovered automatically when their CLI is installed on the
+host: `agy` (Google Antigravity), `opencode`, `omp`, `grok`, and `hermes` appear
+automatically as `acp-antigravity`, `acp-opencode`, `acp-omp`, `acp-grok`, and
+`acp-hermes-agent` without adding a `Custom agents` entry. Inspect the target
+host's catalog with `omnyo provider list` and `omnyo provider models <provider-id>`
+using its environment or machine selector.
+
+Google Antigravity (`acp-antigravity`) runs `agy acp` (with
+`--dangerously-skip-permissions` in full mode) and discovers `agy` on `PATH` or
+at `~/.local/bin/agy`. Sign in with `agy acp --login`. Antigravity model quotas
+(5-hour and weekly limits across Gemini and Claude/GPT model groups) appear
+automatically in Provider usage and `omnyo settings usage --machine <id> --json`
+via `agy -p /usage --output-format json`. Custom Antigravity wrappers can opt in
+with `dialect: "antigravity"` and `providerUsage: true`.
 
 Listing models reads the agent's current configuration. When you select a
 model whose reasoning levels are unknown, Omnyo queries that model and then

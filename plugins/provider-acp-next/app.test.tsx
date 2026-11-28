@@ -161,4 +161,54 @@ describe("ACP agent registry settings", () => {
       ),
     );
   });
+
+  it("explains automatic setup for built-in agents like Antigravity and binary commands for manual installs", async () => {
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          listRegistry: () =>
+            registry([
+              agent("antigravity-acp", "Google Antigravity", "built-in", {
+                launch: null,
+                command: null,
+                builtIn: {
+                  providerId: "acp-antigravity",
+                  displayName: "Antigravity",
+                  command: "agy acp",
+                  signInCommand: "agy acp --login",
+                  installUrl: "https://antigravity.google/docs/getting-started",
+                  autoDiscovered: true,
+                },
+              }),
+              agent("native", "Native Only", "manual-install", {
+                launch: null,
+                command: null,
+                website: "https://example.test/native",
+                binaryHint: { command: "./native-acp", args: ["--stdio"] },
+              }),
+            ]),
+        },
+      },
+    );
+
+    await waitFor(() =>
+      expect(slot.getByText("Google Antigravity")).toBeTruthy(),
+    );
+
+    expect(
+      slot.getByText(
+        /Built into Omnyo as Antigravity \(runs agy acp\).*agy acp --login.*No Custom agents entry needed\./,
+      ),
+    ).toBeTruthy();
+    expect(
+      slot.getByText(
+        /Ships as a downloadable binary \(\.\/native-acp --stdio\)\./,
+      ),
+    ).toBeTruthy();
+    expect(slot.getAllByRole("link", { name: "Install guide" })).toHaveLength(
+      2,
+    );
+  });
 });

@@ -500,12 +500,24 @@ export const OPENCODE_ACP_DIALECT: AcpDialect = {
   normalizeCommandEvent: normalizeOpenCodeCommandEvent,
 };
 
+const ANTIGRAVITY_CAPACITY_BANNER_PATTERN =
+  /^(?:⚠\s*)?Our servers are experiencing high traffic right now,\s*please try again in a minute\.\s*\(UNAVAILABLE\s*\(code 503\):\s*No capacity available for model [^\r\n)]+\)$/u;
+
+export function isAntigravityCapacityBanner(text: string): boolean {
+  return ANTIGRAVITY_CAPACITY_BANNER_PATTERN.test(text.trim());
+}
+
+export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
+  id: "antigravity",
+};
+
 const BUILT_IN_DIALECTS: readonly AcpDialect[] = [
   GENERIC_ACP_DIALECT,
   CURSOR_ACP_DIALECT,
   GROK_ACP_DIALECT,
   OMP_ACP_DIALECT,
   OPENCODE_ACP_DIALECT,
+  ANTIGRAVITY_ACP_DIALECT,
 ];
 
 const DIALECTS_BY_ID = new Map<string, AcpDialect>(
@@ -527,6 +539,8 @@ export function registerAcpDialect(dialect: AcpDialect): void {
 }
 
 const DIALECT_IDS_BY_COMMAND: Readonly<Record<string, string>> = {
+  agy: ANTIGRAVITY_ACP_DIALECT.id,
+  "agy.exe": ANTIGRAVITY_ACP_DIALECT.id,
   "cursor-agent": CURSOR_ACP_DIALECT.id,
   grok: GROK_ACP_DIALECT.id,
   omp: OMP_ACP_DIALECT.id,

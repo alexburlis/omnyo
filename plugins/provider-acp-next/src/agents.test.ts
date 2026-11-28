@@ -394,6 +394,8 @@ describe("acpProviderDeclaration", () => {
       dark: "#F5F5F5",
     });
     expect(antigravity.experimental_visibility).toBe("installed");
+    expect(antigravity.maintenance?.usage).toBe(true);
+    expect(antigravity.maintenance?.installation).toBe(true);
     expect(antigravity.capabilities.supportsManualCompaction).toBe(true);
     expect(antigravity.capabilities.fork).toBe("none");
     expect(antigravity.capabilities.reasoningLevels).toEqual([
@@ -401,9 +403,11 @@ describe("acpProviderDeclaration", () => {
       "medium",
       "high",
       "xhigh",
+      "max",
     ]);
     expect(antigravity.experimental_resolvesNativeRoots).toBe(true);
     expect(antigravity.experimental_bridgeOptions).toMatchObject({
+      acpDialect: "antigravity",
       acpLaunchSpec: {
         displayName: "Antigravity",
         command: "agy",
@@ -412,7 +416,7 @@ describe("acpProviderDeclaration", () => {
         permissionCli: { full: ["--dangerously-skip-permissions"] },
         nativeReasoning: {
           configId: "thought_level",
-          supportedLevels: ["low", "medium", "high", "xhigh"],
+          supportedLevels: ["low", "medium", "high", "xhigh", "max"],
           defaultLevel: "high",
         },
       },

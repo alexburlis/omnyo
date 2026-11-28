@@ -917,10 +917,9 @@ describe("private coordinator updates", () => {
     await vi.waitFor(() =>
       expect(setDraining.mock.calls).toEqual([[true], [false]]),
     );
-    expect(
-      (await service.getStatus({ forceRefresh: false }))
-        .newTurnsPausedForUpdate,
-    ).toBe(false);
+    const busyStatus = await service.getStatus({ forceRefresh: false });
+    expect(busyStatus.newTurnsPausedForUpdate).toBe(false);
+    expect(busyStatus.idleWaitReason).toBe("Worker is busy");
     service.dispose();
   });
 

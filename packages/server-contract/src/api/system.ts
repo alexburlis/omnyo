@@ -669,6 +669,7 @@ export const systemAppUpdateStatusSchema = z.object({
   available: systemAppUpdateAvailableSchema.nullable(),
   blocked: systemAppUpdateBlockedSchema.nullable(),
   current: systemAppUpdateRevisionSchema,
+  idleWaitReason: z.string().nullable().optional(),
   installsWhenIdle: z.boolean(),
   lastResult: systemAppUpdateResultSchema.nullable(),
   newTurnsPausedForUpdate: z.boolean(),

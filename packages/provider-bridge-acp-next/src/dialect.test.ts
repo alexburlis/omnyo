@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ANTIGRAVITY_ACP_DIALECT,
   CURSOR_ACP_DIALECT,
   GENERIC_ACP_DIALECT,
   GROK_ACP_DIALECT,
@@ -7,6 +8,7 @@ import {
   OPENCODE_ACP_DIALECT,
   grokContextUsageFromPromptResult,
   grokContextWindowSizeFromSessionModels,
+  isAntigravityCapacityBanner,
   registerAcpDialect,
   resolveAcpDialect,
 } from "./dialect.js";
@@ -384,5 +386,29 @@ describe("grok session context _meta", () => {
     expect(
       grokContextUsageFromPromptResult({ stopReason: "end_turn" }),
     ).toBeUndefined();
+  });
+});
+
+describe("antigravity dialect", () => {
+  it("resolves agy commands and explicit antigravity dialect", () => {
+    expect(resolveAcpDialect({ command: "/Users/developer/.local/bin/agy" })).toBe(
+      ANTIGRAVITY_ACP_DIALECT,
+    );
+    expect(
+      resolveAcpDialect({ dialectId: "antigravity", command: "wrapper" }),
+    ).toBe(ANTIGRAVITY_ACP_DIALECT);
+  });
+
+  it("matches complete Antigravity 503 capacity banners only", () => {
+    expect(
+      isAntigravityCapacityBanner(
+        "⚠ Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model gemini-4-neon-high on the server)",
+      ),
+    ).toBe(true);
+    expect(
+      isAntigravityCapacityBanner(
+        "⚠ Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model gemini-4-neon-high on the server) is an example warning.",
+      ),
+    ).toBe(false);
   });
 });

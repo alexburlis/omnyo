@@ -2747,4 +2747,41 @@ describe("UpdatesSettingsSection", () => {
       }),
     ).toBeNull();
   });
+
+  it("shows the worker blocker reason when an idle-only update is waiting for idle", async () => {
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
+      makeAppUpdateStatus({
+        support: { kind: "supported", mode: "private" },
+        available: {
+          channel: "private",
+          commit: "abc1234",
+          commitCount: null,
+          subjects: [],
+          version: "1.0.198",
+          activation: "idle-only",
+        },
+        activity: {
+          code: null,
+          output: [],
+          phase: "preparing",
+          startedAt: "2026-11-28T03:13:50.140Z",
+          step: "Waiting for idle",
+          targetVersion: "1.0.198",
+        },
+        installsWhenIdle: true,
+        idleWaitReason: "Worker activity prevents a runtime update: previews 1",
+        runningThreadCount: 0,
+      }),
+    );
+
+    renderSection();
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          "Worker activity prevents a runtime update: previews 1. Use Update now to restart immediately.",
+        ),
+      ).toBeDefined(),
+    );
+  });
 });

@@ -93,6 +93,7 @@ interface PendingPrivateUpdate {
   stopsRunningChatsAt: number;
   targetVersion: string;
   holdOwnerId: string | null;
+  idleWaitReason: string | null;
   recoveryMessage: string | null;
   cancelled: boolean;
   cancelAcknowledged: boolean;
@@ -292,7 +293,14 @@ export function createAppUpdateService(
 
     const interrupting = confirmedInterruptingThreads;
 
-    if (!interrupting && runningThreadCount !== 0) return;
+    if (!interrupting && runningThreadCount !== 0) {
+      if (current.idleWaitReason !== null) {
+        current.idleWaitReason = null;
+        args.notifyChanged();
+      }
+
+      return;
+    }
 
     const releaseHold = async (): Promise<void> => {
       if (current.holdOwnerId === null) return;
@@ -370,18 +378,22 @@ export function createAppUpdateService(
           if (!args.acquireRestartHold)
             throw new Error("Worker update admission is unavailable");
           await args.acquireRestartHold(ownerId, []);
+          current.idleWaitReason = null;
         } catch (error) {
           if (
             error instanceof ApiError &&
             error.body.code === "runtime_update_busy"
           ) {
             current.holdOwnerId = null;
+            current.idleWaitReason = error.body.message.trim() || null;
 
             return null;
           }
 
           throw error;
         }
+      } else {
+        current.idleWaitReason = null;
       }
 
       if (
@@ -777,6 +789,13 @@ export function createAppUpdateService(
         status?.lastResult === null || status?.lastResult === undefined
           ? null
           : toPublicResult(status.lastResult),
+      idleWaitReason:
+        pending !== null &&
+        !pending.readyRestartRequested &&
+        !pending.cancelled &&
+        !confirmedInterruptingThreads
+          ? pending.idleWaitReason
+          : null,
       installsWhenIdle:
         pending !== null &&
         !pending.readyRestartRequested &&
@@ -907,6 +926,7 @@ export function createAppUpdateService(
       stopsRunningChatsAt: appliedAt + PRIVATE_IDLE_WAIT_MS,
       targetVersion: read.manifest.version,
       holdOwnerId: null,
+      idleWaitReason: null,
       recoveryMessage: null,
       cancelled: false,
       cancelAcknowledged: false,

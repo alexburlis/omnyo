@@ -14,7 +14,7 @@ import {
 } from "./src/known-agents.js";
 
 const CUSTOM_AGENTS_SETTING_DESCRIPTION =
-  "A JSON array of ACP agents to add. Each entry needs id, displayName and command; see the guide for the optional fields.";
+  'Optional JSON array for extra ACP agents. Built-in agents (Antigravity, Cursor, opencode, omp, Grok Build, Hermes) activate automatically once their CLI is installed. Example: [{"id":"my-agent","displayName":"My Agent","command":"my-agent","args":["acp"]}].';
 
 const PROBEABLE_ACP_AGENTS = KNOWN_ACP_AGENTS.filter(
   (agent) => (agent.fork ?? "none") !== "none",
@@ -22,10 +22,51 @@ const PROBEABLE_ACP_AGENTS = KNOWN_ACP_AGENTS.filter(
 
 const HOST_POLL_INTERVAL_MS = 5_000;
 
-const REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS = [
-  "acp-grok-build",
-  "acp-antigravity-acp",
-];
+const REGISTRY_PROVIDER_ID_ALIASES: Readonly<Record<string, string>> = {
+  "acp-grok-build": "acp-grok",
+  "acp-antigravity-acp": "acp-antigravity",
+};
+
+const REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS = Object.keys(
+  REGISTRY_PROVIDER_ID_ALIASES,
+);
+
+function buildBuiltInHints() {
+  const hints = new Map<
+    string,
+    {
+      providerId: string;
+      displayName: string;
+      command: string;
+      signInCommand: string | null;
+      installUrl: string | null;
+      autoDiscovered: boolean;
+    }
+  >();
+
+  for (const agent of KNOWN_ACP_AGENTS) {
+    hints.set(agent.id, {
+      providerId: agent.id,
+      displayName: agent.displayName,
+      command: [agent.launch.command, ...agent.launch.args].join(" "),
+      signInCommand: agent.signInCommand ?? null,
+      installUrl: agent.installUrl ?? null,
+      autoDiscovered: agent.visibility === "installed",
+    });
+  }
+
+  for (const [aliasId, targetId] of Object.entries(
+    REGISTRY_PROVIDER_ID_ALIASES,
+  )) {
+    const target = hints.get(targetId);
+
+    if (target !== undefined) {
+      hints.set(aliasId, target);
+    }
+  }
+
+  return hints;
+}
 
 async function sleepUntilAbort(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {
@@ -94,6 +135,7 @@ export default async function acpProvidersPlugin(
       ...KNOWN_ACP_AGENTS.map((agent) => agent.id),
       ...REGISTRY_PROVIDER_IDS_OF_SHIPPED_AGENTS,
     ]),
+    builtInHints: buildBuiltInHints(),
   });
 
   const registered = new Map<string, { key: string; dispose(): void }>();

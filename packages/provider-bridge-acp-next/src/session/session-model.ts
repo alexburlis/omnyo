@@ -63,7 +63,8 @@ export interface AcpSessionModel {
   actionRequested(key: string): AcpSessionEvent[];
   actionResolved(key: string): AcpSessionEvent[];
   agentWorkSettled(stopReason: string): AcpSessionEvent[];
-  hasUnfinishedToolCalls(): boolean;
+  currentAgentText(maxLength?: number): string | undefined;
+  hasUnfinishedToolCalls(kind?: string): boolean;
   closeUnfinishedToolCalls(status: string): AcpSessionEvent[];
 }
 
@@ -860,9 +861,31 @@ export function createAcpSessionModel(
       return deriveWork({ stopReason, error: null });
     },
 
-    hasUnfinishedToolCalls() {
+    currentAgentText(maxLength = 2048) {
+      if (currentMessage === null || currentMessage.role !== "agent") {
+        return undefined;
+      }
+
+      let combined = "";
+
+      for (const block of currentMessage.content) {
+        if (block.type !== "text") continue;
+        combined += block.text;
+
+        if (combined.length > maxLength) {
+          return undefined;
+        }
+      }
+
+      return combined.length > 0 ? combined : undefined;
+    },
+
+    hasUnfinishedToolCalls(kind?: string) {
       for (const toolCall of toolCalls.values()) {
-        if (!isTerminalToolCallStatus(toolCall.status)) {
+        if (
+          !isTerminalToolCallStatus(toolCall.status) &&
+          (kind === undefined || toolCall.kind === kind)
+        ) {
           return true;
         }
       }

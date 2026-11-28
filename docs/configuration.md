@@ -1280,12 +1280,14 @@ await sdk.system.uiPreferences.set({
 
 ## Custom ACP Agents
 
-Known ACP agents appear when their CLI is installed on the host. Omnyo exposes
-`acp-opencode` when `opencode` is on PATH and can be launched as `opencode acp`,
-`acp-omp` when `omp` (oh-my-pi) is on PATH, `acp-grok` when Grok Build's `grok`
-CLI is on PATH and can be launched as `grok agent stdio`, and
-`acp-hermes-agent` when Hermes' `hermes` CLI is on PATH. `acp-cursor` is always
-listed.
+Known ACP agents appear automatically when their CLI is installed on the host.
+Omnyo exposes `acp-antigravity` when Google Antigravity's `agy` CLI is installed
+(on `PATH` or at `~/.local/bin/agy`, launched as `agy acp`), `acp-opencode` when
+`opencode` is on PATH and can be launched as `opencode acp`, `acp-omp` when
+`omp` (oh-my-pi) is on PATH, `acp-grok` when Grok Build's `grok` CLI is on PATH
+and can be launched as `grok agent stdio`, and `acp-hermes-agent` when Hermes'
+`hermes` CLI is on PATH. `acp-cursor` is always listed. No `customAgents` entry
+is needed for built-in agents.
 
 ACP Providers is the built-in ACP plugin. Its plugin ID is
 `omnyo--provider-acp-next`. Enable it in Settings → Plugins or with
@@ -1313,11 +1315,11 @@ omnyo plugin config omnyo--provider-acp-next set customAgents '[
 Each entry needs `id` (lowercase letters, digits and dashes), `displayName`,
 and `command`. Omnyo derives the provider id `acp-<id>`; it never changes once a
 thread has used it. An id Omnyo always lists (`cursor`) is reserved; an id Omnyo
-lists only where the agent is installed (`opencode`, `omp`, `grok`,
-`hermes-agent`) is not, so an entry with that id REPLACES the shipped agent.
-A replacing entry keeps the shipped agent's `nativeSkillRoots` unless it sets
-its own, and Omnyo still lists the roots that agent's host config names (its
-config directory, compat trees, configured paths, plugins) either way.
+lists only where the agent is installed (`antigravity`, `opencode`, `omp`,
+`grok`, `hermes-agent`) is not, so an entry with that id REPLACES the shipped
+agent. A replacing entry keeps the shipped agent's `nativeSkillRoots` unless it
+sets its own, and Omnyo still lists the roots that agent's host config names
+(its config directory, compat trees, configured paths, plugins) either way.
 Optional fields: `args`, `env`, `cwd`, `modelCli` (CLI model listing and
 selection), `reasoningCli` (launch-time reasoning flags), `nativeReasoning`
 (ACP `session/set_config_option` reasoning), `nativeSkillRoots` (native skills
@@ -1326,8 +1328,9 @@ entry is a path or `{"path": ..., "recursive": true, "ancestors": true}` for
 an agent that nests skills or reads them from every ancestor directory),
 `permissionCli` (permission-mode launch flags), `supportsManualCompaction`
 (only if the agent accepts an explicit compaction request — Omnyo hides
-`/compact` otherwise), and `dialect` (the vendor side channels Omnyo reads for
-the agent: `cursor`, `opencode`, `omp`, or `grok`).
+`/compact` otherwise), `providerUsage` (expose host usage quotas), and
+`dialect` (the vendor side channels Omnyo reads for the agent: `antigravity`,
+`cursor`, `opencode`, `omp`, or `grok`).
 
 The change applies immediately: the plugin re-registers its providers when the
 setting changes, with no restart and no `config refresh`.

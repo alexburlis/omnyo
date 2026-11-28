@@ -362,6 +362,16 @@ function printAppUpdateStatus(status: SystemAppUpdateStatus): void {
       `Updating to ${status.activity.targetVersion}: ${status.activity.step}`,
     );
 
+    if (status.idleWaitReason) {
+      console.log(`Waiting on: ${status.idleWaitReason}`);
+    }
+
+    if (status.installsWhenIdle) {
+      console.log(
+        "Run omnyo updates app apply --yes to update now, or omnyo updates app cancel to stop.",
+      );
+    }
+
     if (status.activity.code) {
       console.log(
         `[${status.activity.code}] ${status.activity.output.join("\n")}`,

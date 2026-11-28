@@ -206,9 +206,12 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     signInCommand: "agy acp --login",
     installUrl: "https://antigravity.google/docs/getting-started",
     visibility: "installed",
+    dialect: "antigravity",
+    providerUsage: true,
+    providerInstallation: true,
     supportsManualCompaction: true,
     fork: "none",
-    reasoningLevels: ["low", "medium", "high", "xhigh"],
+    reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
     launch: {
       displayName: "Antigravity",
       command: "agy",
@@ -219,7 +222,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
       },
       nativeReasoning: {
         configId: "thought_level",
-        supportedLevels: ["low", "medium", "high", "xhigh"],
+        supportedLevels: ["low", "medium", "high", "xhigh", "max"],
         defaultLevel: "high",
       },
       nativeSkillRoots: {

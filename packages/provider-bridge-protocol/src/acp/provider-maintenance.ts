@@ -20,6 +20,7 @@ import {
   resolveExecutablePath,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { z } from "zod";
+import { readAntigravityUsage } from "./antigravity-usage.js";
 import { readOpenCodeGoUsage } from "./opencode-usage.js";
 
 const execFileAsync = promisify(execFile);
@@ -184,9 +185,46 @@ function healthResult(args: {
   };
 }
 
+async function resolveAcpCommandPath(
+  command: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string | null> {
+  if (command === null) return null;
+
+  const direct = await resolveExecutablePath(command);
+
+  if (direct !== null) return direct;
+
+  if (command === "agy" || command === "agy.exe") {
+    const home =
+      process.platform === "win32"
+        ? env.USERPROFILE?.trim() || os.homedir()
+        : env.HOME?.trim() || os.homedir();
+
+    const fallback = path.join(
+      home,
+      ".local",
+      "bin",
+      process.platform === "win32" ? "agy.exe" : "agy",
+    );
+
+    try {
+      await fs.access(fallback);
+
+      return fallback;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
 export async function getAcpProviderHealth(args: {
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
+  dialectId?: string;
+  env?: NodeJS.ProcessEnv;
 }): Promise<ProviderHealthResult> {
   const maintenance = args.maintenance;
 
@@ -198,18 +236,32 @@ export async function getAcpProviderHealth(args: {
     });
   }
 
-  if ((await resolveExecutablePath(args.command)) === null) {
+  const resolvedCommand = await resolveAcpCommandPath(args.command, args.env);
+
+  if (resolvedCommand === null) {
     return healthResult({ maintenance, status: "not_installed" });
   }
 
-  const version = await readCliVersion(args.command);
+  const version = await readCliVersion(resolvedCommand);
 
   if (maintenance === undefined) {
-    return healthResult({
+    const result = healthResult({
       maintenance,
       status: "ready",
       installedVersion: version,
     });
+
+    if (args.dialectId === "antigravity" && result.supported) {
+      return {
+        supported: true,
+        health: {
+          ...result.health,
+          loginCommand: "agy acp --login",
+        },
+      };
+    }
+
+    return result;
   }
 
   try {
@@ -234,17 +286,21 @@ export async function getAcpProviderHealth(args: {
 export async function getAcpProviderInstallationStatus(args: {
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
+  dialectId?: string;
+  env?: NodeJS.ProcessEnv;
 }): Promise<ProviderInstallationStatus> {
   const executableName = args.command ?? "";
 
-  const resolvedExecutable =
-    args.command === null ? null : await resolveExecutablePath(args.command);
+  const resolvedExecutable = await resolveAcpCommandPath(
+    args.command,
+    args.env,
+  );
 
   const installed = resolvedExecutable !== null;
 
   const currentVersion =
-    installed && args.command !== null
-      ? await readCliVersion(args.command)
+    installed && resolvedExecutable !== null
+      ? await readCliVersion(resolvedExecutable)
       : null;
 
   const installAction =
@@ -425,17 +481,31 @@ export async function getAcpProviderUsage(args: {
   dialectId: string;
   env: NodeJS.ProcessEnv;
 }): Promise<ProviderUsageResult> {
+  const resolvedExecutable = await resolveAcpCommandPath(
+    args.command,
+    args.env,
+  );
+
   const readUsage =
     args.dialectId === "opencode"
       ? () => readOpenCodeGoUsage(args.env)
-      : args.maintenance?.readUsage;
+      : args.dialectId === "antigravity"
+        ? resolvedExecutable === null
+          ? undefined
+          : () =>
+              readAntigravityUsage({
+                command: resolvedExecutable,
+                env: args.env,
+              })
+        : args.maintenance?.readUsage;
+
+  if (args.dialectId === "antigravity" && resolvedExecutable === null) {
+    return { supported: true, usage: { status: "not_installed" } };
+  }
 
   if (readUsage === undefined) return { supported: false };
 
-  if (
-    args.command === null ||
-    (await resolveExecutablePath(args.command)) === null
-  ) {
+  if (args.command === null || resolvedExecutable === null) {
     return { supported: true, usage: { status: "not_installed" } };
   }
 

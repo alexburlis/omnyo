@@ -847,6 +847,12 @@ function InAppUpdateRow({
 
   if (waitingForIdle && status.blocked === null) {
     const count = status.runningThreadCount;
+    const rawIdleWaitReason = status.idleWaitReason?.trim() ?? "";
+
+    const idleWaitDetail =
+      rawIdleWaitReason.length === 0
+        ? undefined
+        : `${rawIdleWaitReason.replace(/\.+$/u, "")}. Use Update now to restart immediately.`;
 
     return row(
       name,
@@ -868,6 +874,7 @@ function InAppUpdateRow({
           ? `Installs once ${String(count)} running chat${count === 1 ? " finishes" : "s finish"}, or at ${formatStopsRunningChatsAt(activity)}`
           : "Waiting for idle"}
       </RowStateCaption>,
+      idleWaitDetail,
     );
   }
 

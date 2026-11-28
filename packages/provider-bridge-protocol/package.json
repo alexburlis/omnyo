@@ -59,6 +59,11 @@
       "types": "./src/acp/opencode-usage.ts",
       "default": "./src/acp/opencode-usage.ts"
     },
+    "./acp/antigravity-usage": {
+      "source": "./src/acp/antigravity-usage.ts",
+      "types": "./src/acp/antigravity-usage.ts",
+      "default": "./src/acp/antigravity-usage.ts"
+    },
     "./acp/provider-maintenance": {
       "source": "./src/acp/provider-maintenance.ts",
       "types": "./src/acp/provider-maintenance.ts",

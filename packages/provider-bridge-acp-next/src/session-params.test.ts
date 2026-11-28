@@ -484,6 +484,40 @@ describe("buildAcpSessionParams skill instructions", () => {
     });
   });
 
+  it("spells out slash commands that name an Omnyo skill in skill descriptions", () => {
+    expect(
+      paramsWithOptions({
+        skillRoots: [
+          {
+            id: "global-skills:ghi789:acp",
+            skillDirectoryRootPath:
+              "/tmp/omnyo/runtime/global-skills/ghi789/skills",
+            skills: [
+              {
+                name: "learn",
+                description:
+                  '/learn a session. Use when the user invokes /learn or $learn, **/learn**, "/learn", `/learn` or Commands:/learn.',
+              },
+              {
+                name: "notes",
+                description:
+                  "Not /notes-x, /plugin:notes, /notes:x/y, /review or /tmp. Reads /notes.md, /tmp/notes/a.md, ~/notes, ./notes, and https://example.com/notes.",
+              },
+            ],
+          },
+        ],
+      }),
+    ).toMatchObject({
+      instructions: [
+        SKILLS_PREAMBLE,
+        "",
+        "Available Omnyo skills:",
+        `- learn: the Omnyo skill "learn" a session. Use when the user invokes the Omnyo skill "learn" or $learn, **the Omnyo skill "learn"**, "the Omnyo skill "learn"", \`the Omnyo skill "learn"\` or Commands:the Omnyo skill "learn". (SKILL.md: ${path.normalize("/tmp/omnyo/runtime/global-skills/ghi789/skills/learn/SKILL.md")})`,
+        `- notes: Not /notes-x, /plugin:notes, /notes:x/y, /review or /tmp. Reads /notes.md, /tmp/notes/a.md, ~/notes, ./notes, and https://example.com/notes. (SKILL.md: ${path.normalize("/tmp/omnyo/runtime/global-skills/ghi789/skills/notes/SKILL.md")})`,
+      ].join("\n"),
+    });
+  });
+
   it("omits the instructions key entirely when there is nothing to say", () => {
     expect(paramsWithOptions({})).not.toHaveProperty("instructions");
   });

@@ -192,6 +192,7 @@ interface WorkerActivity {
   commands: number;
   runtimes: number;
   terminals: number;
+  previews?: number;
   pluginHosts: number;
   interactions: number;
 }
@@ -405,13 +406,17 @@ export class ServerMoveService {
     if (activity === null) blockers.push("activity_unknown");
     else {
       for (const [kind, count] of Object.entries(activity)) {
+        if (count === undefined) continue;
+
         if (
           !Number.isSafeInteger(count) ||
           count < 0 ||
           (count !== 0 &&
             !(
               scope === "provider" &&
-              (kind === "terminals" || kind === "pluginHosts")
+              (kind === "terminals" ||
+                kind === "previews" ||
+                kind === "pluginHosts")
             ))
         )
           blockers.push(kind);
@@ -467,13 +472,16 @@ export class ServerMoveService {
       counts === null ||
       Object.entries(counts).some(
         ([kind, count]) =>
-          !Number.isSafeInteger(count) ||
-          count < 0 ||
-          (!(
-            scope === "provider" &&
-            (kind === "terminals" || kind === "pluginHosts")
-          ) &&
-            count !== (kind === "commands" ? ownCommands : 0)),
+          count !== undefined &&
+          (!Number.isSafeInteger(count) ||
+            count < 0 ||
+            (!(
+              scope === "provider" &&
+              (kind === "terminals" ||
+                kind === "previews" ||
+                kind === "pluginHosts")
+            ) &&
+              count !== (kind === "commands" ? ownCommands : 0))),
       )
     ) {
       this.runtimeUpdateHeld = wasHeld;

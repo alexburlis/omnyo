@@ -111,6 +111,11 @@ export interface AcpRegistryLaunch {
   env: Record<string, string>;
 }
 
+export interface AcpRegistryBinaryHint {
+  command: string;
+  args: string[];
+}
+
 export interface AcpRegistryAgent {
   id: string;
   name: string;
@@ -122,6 +127,16 @@ export interface AcpRegistryAgent {
   license: string | null;
   launch: AcpRegistryLaunch | null;
   binaryPlatforms: string[];
+  binaryHint?: AcpRegistryBinaryHint | null;
+}
+
+export interface AcpRegistryBuiltInHint {
+  providerId: string;
+  displayName: string;
+  command: string;
+  signInCommand: string | null;
+  installUrl: string | null;
+  autoDiscovered: boolean;
 }
 
 export interface AcpRegistryCustomEntry {
@@ -130,6 +145,54 @@ export interface AcpRegistryCustomEntry {
   command: string;
   args: string[];
   env: Record<string, string>;
+}
+
+const binaryDistributionEntrySchema = z
+  .object({
+    cmd: z.string().min(1).optional(),
+    args: z.array(z.string()).optional(),
+  })
+  .passthrough();
+
+function currentRegistryPlatformKey(): string {
+  const osKey =
+    process.platform === "win32"
+      ? "windows"
+      : process.platform === "darwin"
+        ? "darwin"
+        : "linux";
+
+  const archKey = process.arch === "arm64" ? "aarch64" : "x86_64";
+
+  return `${osKey}-${archKey}`;
+}
+
+function extractBinaryHint(
+  binary: Record<string, unknown> | undefined,
+): AcpRegistryBinaryHint | null {
+  if (binary === undefined) {
+    return null;
+  }
+
+  const keys = Object.keys(binary).sort();
+  const preferredKey = currentRegistryPlatformKey();
+
+  const orderedKeys = keys.includes(preferredKey)
+    ? [preferredKey, ...keys.filter((key) => key !== preferredKey)]
+    : keys;
+
+  for (const key of orderedKeys) {
+    const parsed = binaryDistributionEntrySchema.safeParse(binary[key]);
+
+    if (parsed.success && parsed.data.cmd !== undefined) {
+      return {
+        command: parsed.data.cmd,
+        args: [...(parsed.data.args ?? [])],
+      };
+    }
+  }
+
+  return null;
 }
 
 export function parseAcpRegistry(value: unknown): {
@@ -183,6 +246,7 @@ export function parseAcpRegistry(value: unknown): {
               env: { ...packaged.source.env },
             },
       binaryPlatforms: Object.keys(binary ?? {}).sort(),
+      binaryHint: extractBinaryHint(binary),
     });
   }
 
@@ -248,6 +312,7 @@ export interface AcpRegistryAgentView extends AcpRegistryAgent {
   status: AcpRegistryAgentStatus;
   command: string | null;
   icon: string | null;
+  builtIn?: AcpRegistryBuiltInHint | null;
 }
 
 function parseSettingEntries(settingValue: string): unknown[] {
@@ -298,6 +363,7 @@ export function describeRegistryAgents(args: {
   agents: readonly AcpRegistryAgent[];
   settingValue: string;
   reservedProviderIds: ReadonlySet<string>;
+  builtInHints?: ReadonlyMap<string, AcpRegistryBuiltInHint>;
 }): AcpRegistryAgentView[] {
   const configuredById = new Map<string, object>();
 
@@ -312,6 +378,7 @@ export function describeRegistryAgents(args: {
   return args.agents.map((agent) => {
     const providerId = formatCustomAcpProviderId(agent.id);
     const custom = registryAgentCustomEntry(agent);
+    const builtIn = args.builtInHints?.get(providerId) ?? null;
 
     const command =
       custom === null ? null : [custom.command, ...custom.args].join(" ");
@@ -340,6 +407,7 @@ export function describeRegistryAgents(args: {
       status,
       command,
       icon: registryAgentIcon(agent.id) ?? null,
+      ...(builtIn === null ? {} : { builtIn }),
     };
   });
 }
