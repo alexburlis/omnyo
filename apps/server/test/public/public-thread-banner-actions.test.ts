@@ -1,4 +1,8 @@
-import { getLastStoredProviderThreadId, getThread, listEvents } from "@omnyo/db";
+import {
+  getLastStoredProviderThreadId,
+  getThread,
+  listEvents,
+} from "@omnyo/db";
 import {
   encodeClientTurnRequestIdNumber,
   threadScope,

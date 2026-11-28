@@ -11,8 +11,7 @@ export function usePluginCollectionParams() {
   const rawSort = searchParams.get("sort");
 
   const requestedSort: PluginBrowseSort | null =
-    rawSort === "name" || rawSort === "recently-added" ? rawSort
-      : null;
+    rawSort === "name" || rawSort === "recently-added" ? rawSort : null;
 
   const rawDirection = searchParams.get("direction");
 

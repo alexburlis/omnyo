@@ -1,7 +1,4 @@
-import type {
-  ThreadListEntry,
-  ThreadListIndicatorState,
-} from "@omnyo/domain";
+import type { ThreadListEntry, ThreadListIndicatorState } from "@omnyo/domain";
 
 export {
   resolveThreadListIndicator,

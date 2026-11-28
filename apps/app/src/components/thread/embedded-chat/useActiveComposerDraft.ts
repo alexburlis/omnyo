@@ -5,7 +5,10 @@ import {
   type PromptDraftScope,
 } from "@/hooks/usePromptDraftStorage";
 import { promptDraftToInput } from "@omnyo/client-core";
-import type { PromptDraftAttachment, PromptDraftState } from "@omnyo/client-core";
+import type {
+  PromptDraftAttachment,
+  PromptDraftState,
+} from "@omnyo/client-core";
 import type { PromptInput } from "@omnyo/domain";
 
 export interface InlineComposerDraftSession {

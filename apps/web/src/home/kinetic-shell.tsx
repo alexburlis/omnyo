@@ -262,14 +262,7 @@ export function KineticShell({
       productMorph,
       themed,
     });
-  }, [
-    reduced,
-    labels,
-    onProductProgress,
-    productStage,
-    productMorph,
-    themed,
-  ]);
+  }, [reduced, labels, onProductProgress, productStage, productMorph, themed]);
 
   return (
     <div

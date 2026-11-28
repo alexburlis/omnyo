@@ -566,12 +566,15 @@ describe("omnyo-plugin-memory", () => {
     });
 
     const rogue = {
-      experimental_caller: { kind: "plugin", pluginId: "other-plugin" } as const,
+      experimental_caller: {
+        kind: "plugin",
+        pluginId: "other-plugin",
+      } as const,
     };
 
-    await expect(host.harness.callRpc("listMemories", null, rogue)).rejects.toThrow(
-      /not authorized/,
-    );
+    await expect(
+      host.harness.callRpc("listMemories", null, rogue),
+    ).rejects.toThrow(/not authorized/);
     await expect(
       host.harness.callRpc(
         "updateMemory",

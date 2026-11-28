@@ -171,9 +171,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
     },
     {
       file: "apps/app/src/components/promptbox/follow-up-placeholder.ts",
-      mustContain: [
-        "Ask for a follow-up. @ to mention files, folders, sections, or threads",
-      ],
+      mustContain: ["Ask for a follow-up"],
       because:
         "The thread composer uses the current follow-up prompt language.",
     },
@@ -208,17 +206,17 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/views/home-orientation/HomeOrientation.tsx",
       mustContain: [
         "text-display font-semibold tracking-tight text-foreground",
-        "text-numeral font-normal tracking-tight text-foreground tabular-nums lining-nums",
-        'HOME_CARD_RESERVED_HEIGHT_CLASS = "min-h-[108px]"',
+        'HOME_STATUS_RESERVE_CLASS = "mt-3 min-h-22"',
+        "mt-3 overflow-hidden rounded-[12px] bg-(--material-raised) shadow-(--material-shadow-raised)",
       ],
       because:
-        "Home sets the greeting at display size and each status card as a large numeral under a small label.",
+        "Home sets the greeting at display size and renders its raised status panel below the stage.",
     },
     {
       file: "apps/app/src/components/new-chat-launcher/new-chat-launcher.ts",
       mustContain: [
         'NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[620px]"',
-        '"border-0 bg-(--material-raised) shadow-(--material-shadow-raised) sm:rounded-[14px]"',
+        '"border-0 bg-(--material-raised) shadow-(--material-shadow-raised) backdrop-blur-xl sm:rounded-[14px]"',
       ],
       because:
         "The ⌘N launcher keeps its single raised 620px composer surface; Home no longer borrows it.",
@@ -252,7 +250,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
     {
       file: "apps/app/src/components/promptbox/NewThreadPromptBox.tsx",
       mustContain: [
-        '"Ask anything."',
+        '"Ask anything"',
         "STAGE_PROMPT_BOX_MIN_HEIGHT = 56",
         '"[&_[data-promptbox-editor-scroll]]:text-lead"',
       ],

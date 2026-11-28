@@ -131,11 +131,7 @@
                 (newValue !== null && !pair[2].test(newValue)))
             )
               throw new Error("Invalid saved preference");
-            if (
-              oldValue !== null &&
-              newValue !== null &&
-              oldValue !== newValue
-            )
+            if (oldValue !== null && newValue !== null && oldValue !== newValue)
               throw new Error("Saved preference conflict");
             if (oldValue !== null)
               preferenceCopies.push([pair[0], pair[1], oldValue, newValue]);
@@ -195,8 +191,7 @@
         try {
           theme = localStorage.getItem("omnyo.theme");
         } catch {}
-        var darkTheme =
-          theme === "dark" || (theme !== "light" && mq.matches);
+        var darkTheme = theme === "dark" || (theme !== "light" && mq.matches);
         document.getElementById("theme-color").content = darkTheme
           ? "#0f1116"
           : "#ffffff";

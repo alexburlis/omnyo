@@ -80,7 +80,9 @@ describe("text measure", () => {
 
   it("handles wide characters and long inputs linearly without quadratic blowup", () => {
     const repeated = "alpha ".repeat(5_000);
-    expect(truncateToWidthAtWordBoundary(repeated, 20)).toBe("alpha alpha alpha");
+    expect(truncateToWidthAtWordBoundary(repeated, 20)).toBe(
+      "alpha alpha alpha",
+    );
     expect(truncateToWidthAtWordBoundary("修复 bug extra", 8)).toBe("修复 bug");
   });
 });

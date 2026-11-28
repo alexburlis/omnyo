@@ -54,10 +54,7 @@ async function rethrowCoded<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-function assertClientCaller(
-  caller: { kind: string },
-  method: string,
-): void {
+function assertClientCaller(caller: { kind: string }, method: string): void {
   if (caller.kind !== "client") {
     throw new Error(`omnyo-account/${method} can only be called by a client`);
   }

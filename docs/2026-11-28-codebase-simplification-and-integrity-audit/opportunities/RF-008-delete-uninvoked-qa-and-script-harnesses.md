@@ -7,13 +7,13 @@
   - **Phase 1 — `verified removable` (zero decision gates)**:
     - Root `changelog-metadata.ts` (79L) & `changelog-parser.ts` (106L) = **185L** + 6 stale `inputs` lines in `turbo.json:57-58,77-78,536-537`.
     - 3 zero-caller one-off benchmark/watcher scripts = **706L**: `scripts/benchmark-command-metadata.ts` (134L), `scripts/benchmark-command-search.mjs` (173L), `scripts/verify-command-metadata-watchers.mjs` (399L).
-    - 2 unreferenced root assets (**122 KB**): `assets/blacksmith-ci.png` (6.7 KB) & `assets/app-screenshot.png` (115 KB). *(Retain `assets/omnyo-logo*` and `assets/omnyo/mark.svg` — used via `assets/omnyo/exports.json`.)*
+    - 2 unreferenced root assets (**122 KB**): `assets/blacksmith-ci.png` (6.7 KB) & `assets/app-screenshot.png` (115 KB). _(Retain `assets/omnyo-logo*` and `assets/omnyo/mark.svg` — used via `assets/omnyo/exports.json`.)_
     - 5 dead/subsumed `pnpm.overrides` in root `package.json` (`fflate@0.4.8`, `seroval@1.5.4`, `vite@>=8.0.0 <9.0.0`, shadowed `drizzle-orm@0.38.4`, shadowed `seroval@1.5.4`) + stale config paths (`.oxlintrc.json:124` `provider-bridge-acp`, `.oxfmtrc.json:28-30` `docs/evidence/**`).
   - **Phase 2 — `conditional` (manual/external automation verification required)**:
     - **12 uninvoked `tests/qa/*` subdirs (41 files / 11,750L)**: `asset-loading`, `chat-scroll`, `chat-ux`, `composer-predictions`, `failed-state`, `inline-mobile`, `instant-chat-history`, `latency-simplification`, `loading-simplification`, `private-native`, `question-submission`, `worker-update-checkpoint`. Confirm none are retained as ad-hoc manual runbooks. **MUST RETAIN** `tests/qa/plugin-loading/` (679L) and `tests/qa/sidebar-rail/` (772L) — actively imported by `apps/server/test/performance/frontend-loading.test.ts:246,265,327`!
     - **`packages/scripts` `harness-efficiency` (4 files / 1,703L)**: `src/lib/harness-efficiency.ts` (1,074L), `src/commands/report-harness-efficiency.ts` (31L), `test/harness-efficiency.test.ts` (390L), `test/fixtures/harness-efficiency/accounting.json` (208L) + build entry in `packages/scripts/package.json:22`. Confirm offline CLI report tool is no longer invoked manually.
     - **`scripts/claude-question-savings.{mjs,test.mjs}` (2 files / 1,461L)**: **CRITICAL V4 CATCH** — lines `31-36` and `971-982` explicitly support `OMNYO_AUTOMATION_ID` on `host_0000000002` (`/Users/developer/projects/fastloop`). Confirm that external Omnyo automation is paused/deleted before removing!
-    - *(Optional conditional)*: `scripts/performance.{mjs,test.mjs}` (245L — cites deleted `docs/performance-scorecard.md`).
+    - _(Optional conditional)_: `scripts/performance.{mjs,test.mjs}` (245L — cites deleted `docs/performance-scorecard.md`).
 - **Evidence Confidence**: **High** (exact line counts and cross-repo reference checks verified by Lane 8 and Red-Team Verifier V4).
 
 ## 2. Context & Evidence
@@ -63,7 +63,7 @@
 - `pnpm --filter @omnyo/scripts build && pnpm --filter @omnyo/scripts typecheck && pnpm --filter @omnyo/scripts test`
 - `pnpm --filter @omnyo/server test -- test/performance/frontend-loading.test.ts` (confirms `tests/qa/{plugin-loading,sidebar-rail}` still work)
 - `pnpm --filter @omnyo/app test -- src/omnyo-base-assets.test.ts` (confirms brand assets intact)
-- `pnpm --filter @omnyo/qa typecheck` *(note: `tests/qa/test/runbook-contract.test.ts` currently fails on `HEAD` due to missing `qa/*.md` — tracked separately in [`ISS-005`](../incidental-findings.md#iss-005--missing-public-ci-pnpm-lint-skipping-55106-workspace-packages-8-orphaned-script-suites-and-2-broken-workspace-test-suites))*
+- `pnpm --filter @omnyo/qa typecheck` _(note: `tests/qa/test/runbook-contract.test.ts` currently fails on `HEAD` due to missing `qa/*.md` — tracked separately in [`ISS-005`](../incidental-findings.md#iss-005--missing-public-ci-pnpm-lint-skipping-55106-workspace-packages-8-orphaned-script-suites-and-2-broken-workspace-test-suites))_
 - `pnpm format:check`
 
 ## 7. Rollback & Stop Conditions

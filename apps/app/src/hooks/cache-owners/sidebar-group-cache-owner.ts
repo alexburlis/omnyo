@@ -2,6 +2,7 @@ import type { Host, ThreadListEntry, ThreadWithRuntime } from "@omnyo/domain";
 import type {
   ProjectResponse,
   SidebarBootstrapResponse,
+  ThreadGroupResponse,
   ThreadSectionResponse,
 } from "@omnyo/server-contract";
 import type { QueryClient } from "@tanstack/react-query";
@@ -258,4 +259,15 @@ export function applySidebarSectionCreateResult({
         : sidebar,
   );
   void queryClient.invalidateQueries({ queryKey: sidebarNavigationQueryKey() });
+}
+
+export function updateCachedThreadGroups(
+  queryClient: QueryClient,
+  update: (groups: ThreadGroupResponse[]) => ThreadGroupResponse[],
+): void {
+  queryClient.setQueryData<SidebarBootstrapResponse>(
+    sidebarNavigationQueryKey(),
+    (current) =>
+      current ? { ...current, groups: update(current.groups) } : current,
+  );
 }

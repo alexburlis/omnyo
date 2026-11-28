@@ -15,9 +15,7 @@ import {
   serverCredentialFromHeaders,
 } from "../src/index.js";
 
-const MIGRATIONS_DIR = fileURLToPath(
-  new URL("../migrations", import.meta.url),
-);
+const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
 
 function connectDbMigrationFiles(): string[] {
   return readdirSync(MIGRATIONS_DIR)

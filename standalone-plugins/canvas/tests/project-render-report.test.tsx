@@ -37,11 +37,11 @@ beforeEach(() => {
   );
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(700);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.closest("[hidden]") ? new DOMRect() : new DOMRect(20, 30, 640, 180);
-  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return this.closest("[hidden]") ? new DOMRect() : new DOMRect(20, 30, 640, 180);
+    },
+  );
 });
 
 afterEach(() => {

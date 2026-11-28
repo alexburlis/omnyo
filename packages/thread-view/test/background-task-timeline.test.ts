@@ -4,7 +4,10 @@ import type {
   ThreadEventBackgroundTaskItem,
   WorkflowProgressSnapshot,
 } from "@omnyo/domain";
-import type { TimelineRow, TimelineWorkflowWorkRow } from "@omnyo/server-contract";
+import type {
+  TimelineRow,
+  TimelineWorkflowWorkRow,
+} from "@omnyo/server-contract";
 import { describe, expect, it } from "vitest";
 import {
   buildThreadTimelineFromEvents,

@@ -258,7 +258,8 @@ function resolveHtmlEmbedTarget(
   if (trimmed.length === 0 || trimmed.startsWith("//")) {
     return {
       kind: "blocked",
-      reason: "Blocked embed URL: only local vault HTML or HTTPS embeds are allowed.",
+      reason:
+        "Blocked embed URL: only local vault HTML or HTTPS embeds are allowed.",
     };
   }
 
@@ -282,7 +283,8 @@ function resolveHtmlEmbedTarget(
 
     return {
       kind: "blocked",
-      reason: "Blocked embed URL: only local vault HTML or HTTPS embeds are allowed.",
+      reason:
+        "Blocked embed URL: only local vault HTML or HTTPS embeds are allowed.",
     };
   }
 

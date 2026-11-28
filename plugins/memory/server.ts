@@ -866,7 +866,9 @@ export default async function plugin(api: PluginApi) {
   ]);
   const store = new MemoryStore(db);
 
-  const requireClient = (context: ExperimentalPluginRpcHandlerContext): void => {
+  const requireClient = (
+    context: ExperimentalPluginRpcHandlerContext,
+  ): void => {
     if (context.experimental_caller.kind !== "client") {
       throw new Error("Memory RPC caller is not authorized");
     }

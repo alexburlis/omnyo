@@ -5,26 +5,13 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    "lib": [
-      "ES2023",
-      "DOM"
-    ],
-    "types": [
-      "node"
-    ],
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
     "noEmit": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "noUncheckedIndexedAccess": true,
     "noUncheckedSideEffectImports": false
   },
-  "include": [
-    "server.ts",
-    "host.ts",
-    "app.tsx",
-    "src",
-    "tests",
-    "scripts",
-    "vitest.config.ts"
-  ]
+  "include": ["server.ts", "host.ts", "app.tsx", "src", "tests", "scripts", "vitest.config.ts"]
 }

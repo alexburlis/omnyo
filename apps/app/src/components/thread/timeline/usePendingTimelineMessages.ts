@@ -9,8 +9,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   threadQueryKey,
   threadQueuedMessagesQueryKey,
-  threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
+import { invalidateThreadTimelineAfterDelivery } from "@/hooks/cache-owners/outbox-thread-state-cache-owner";
 import {
   type PendingSentMessage,
   getPendingSentMessages,
@@ -97,17 +97,7 @@ export function usePendingTimelineMessages(threadId: string) {
     if (!missing) {
       setRetained(submissions);
     } else {
-      void queryClient
-        .invalidateQueries(
-          { queryKey: threadQueuedMessagesQueryKey(threadId) },
-          { throwOnError: true },
-        )
-        .then(() =>
-          queryClient.invalidateQueries(
-            { queryKey: threadTimelineQueryKey(threadId) },
-            { throwOnError: true },
-          ),
-        )
+      void invalidateThreadTimelineAfterDelivery(queryClient, threadId)
         .then(() => {
           if (current) setRetained(submissions);
         })

@@ -672,12 +672,7 @@
     "category": "Agent workflows",
     "publisher": "cloudflare/skills",
     "license": "Apache-2.0",
-    "keywords": [
-      "debug",
-      "cloudflare",
-      "package",
-      "review"
-    ],
+    "keywords": ["debug", "cloudflare", "package", "review"],
     "source": "github",
     "sourceUrl": "https://github.com/cloudflare/skills/blob/5108325ecceabc899c761e07aa617b09c02445ee/skills/agents-sdk/SKILL.md",
     "revision": "5108325ecceabc899c761e07aa617b09c02445ee",
@@ -1215,13 +1210,7 @@
     "category": "Agent workflows",
     "publisher": "mattpocock/skills",
     "license": "MIT",
-    "keywords": [
-      "editing",
-      "modifying",
-      "claude",
-      "documents",
-      "creating"
-    ],
+    "keywords": ["editing", "modifying", "claude", "documents", "creating"],
     "source": "github",
     "sourceUrl": "https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/skills/productivity/writing-for-agents/SKILL.md",
     "revision": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
@@ -2851,14 +2840,7 @@
     "category": "Coding & architecture",
     "publisher": "github/awesome-copilot",
     "license": "MIT",
-    "keywords": [
-      "relevant",
-      "making",
-      "all",
-      "changes",
-      "before",
-      "generate"
-    ],
+    "keywords": ["relevant", "making", "all", "changes", "before", "generate"],
     "source": "github",
     "sourceUrl": "https://github.com/github/awesome-copilot/blob/f10fdb8b2660ce85c98f220b2f1ca24653768a5c/skills/context-map/SKILL.md",
     "revision": "f10fdb8b2660ce85c98f220b2f1ca24653768a5c",
@@ -3327,12 +3309,7 @@
     "category": "Coding & architecture",
     "publisher": "github/awesome-copilot",
     "license": "MIT",
-    "keywords": [
-      "specification",
-      "ready",
-      "production",
-      "generate"
-    ],
+    "keywords": ["specification", "ready", "production", "generate"],
     "source": "github",
     "sourceUrl": "https://github.com/github/awesome-copilot/blob/f10fdb8b2660ce85c98f220b2f1ca24653768a5c/skills/openapi-to-application-code/SKILL.md",
     "revision": "f10fdb8b2660ce85c98f220b2f1ca24653768a5c",
@@ -3454,10 +3431,7 @@
     "category": "Coding & architecture",
     "publisher": "mattpocock/skills",
     "license": "MIT",
-    "keywords": [
-      "body",
-      "writing"
-    ],
+    "keywords": ["body", "writing"],
     "source": "github",
     "sourceUrl": "https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/skills/engineering/pr/SKILL.md",
     "revision": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
@@ -3579,12 +3553,7 @@
     "category": "Coding & architecture",
     "publisher": "mattpocock/skills",
     "license": "MIT",
-    "keywords": [
-      "retrospective",
-      "conduct",
-      "coding",
-      "session"
-    ],
+    "keywords": ["retrospective", "conduct", "coding", "session"],
     "source": "github",
     "sourceUrl": "https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/skills/engineering/retro/SKILL.md",
     "revision": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
@@ -3596,11 +3565,7 @@
     "category": "Coding & architecture",
     "publisher": "github/awesome-copilot",
     "license": "MIT",
-    "keywords": [
-      "according",
-      "defined",
-      "instructions"
-    ],
+    "keywords": ["according", "defined", "instructions"],
     "source": "github",
     "sourceUrl": "https://github.com/github/awesome-copilot/blob/f10fdb8b2660ce85c98f220b2f1ca24653768a5c/skills/review-and-refactor/SKILL.md",
     "revision": "f10fdb8b2660ce85c98f220b2f1ca24653768a5c",
@@ -3986,13 +3951,7 @@
     "category": "Design & UI",
     "publisher": "google-labs-code/stitch-skills",
     "license": "Apache-2.0",
-    "keywords": [
-      "semantic",
-      "synthesize",
-      "stitch",
-      "analyze",
-      "system"
-    ],
+    "keywords": ["semantic", "synthesize", "stitch", "analyze", "system"],
     "source": "github",
     "sourceUrl": "https://github.com/google-labs-code/stitch-skills/blob/62fdcd679747aca0792e5dd6591b10ddfad56825/plugins/stitch-utilities/skills/design-md/SKILL.md",
     "revision": "62fdcd679747aca0792e5dd6591b10ddfad56825",
@@ -6568,13 +6527,7 @@
     "category": "Product & teamwork",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "gmail",
-      "entry",
-      "convert",
-      "message",
-      "google"
-    ],
+    "keywords": ["gmail", "entry", "convert", "message", "google"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/gws-workflow-email-to-task/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -6606,13 +6559,7 @@
     "category": "Product & teamwork",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "today",
-      "summary",
-      "meetings",
-      "open",
-      "google"
-    ],
+    "keywords": ["today", "summary", "meetings", "open", "google"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/gws-workflow-standup-report/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -6840,14 +6787,7 @@
     "category": "Product & teamwork",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "respond",
-      "escalate",
-      "tickets",
-      "track",
-      "manage",
-      "issues"
-    ],
+    "keywords": ["respond", "escalate", "tickets", "track", "manage", "issues"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/persona-customer-support/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -6878,14 +6818,7 @@
     "category": "Product & teamwork",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "comms",
-      "calls",
-      "schedule",
-      "deals",
-      "track",
-      "manage"
-    ],
+    "keywords": ["comms", "calls", "schedule", "deals", "track", "manage"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/persona-sales-ops/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -6897,12 +6830,7 @@
     "category": "Product & teamwork",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "standups",
-      "coordinate",
-      "communicate",
-      "run"
-    ],
+    "keywords": ["standups", "coordinate", "communicate", "run"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/persona-team-lead/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -7046,12 +6974,7 @@
     "category": "Product & teamwork",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "recipients",
-      "share",
-      "message",
-      "google"
-    ],
+    "keywords": ["recipients", "share", "message", "google"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/recipe-email-drive-link/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -8095,11 +8018,7 @@
     "category": "Research & data",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "spreadsheet",
-      "values",
-      "google"
-    ],
+    "keywords": ["spreadsheet", "values", "google"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/gws-sheets-read/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -8484,13 +8403,7 @@
     "category": "Research & data",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "formatted",
-      "docs",
-      "read",
-      "data",
-      "google"
-    ],
+    "keywords": ["formatted", "docs", "read", "data", "google"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/recipe-generate-report-from-sheet/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -9667,10 +9580,7 @@
     "category": "Testing & security",
     "publisher": "github/awesome-copilot",
     "license": "MIT",
-    "keywords": [
-      "exploration",
-      "mcp"
-    ],
+    "keywords": ["exploration", "mcp"],
     "source": "github",
     "sourceUrl": "https://github.com/github/awesome-copilot/blob/f10fdb8b2660ce85c98f220b2f1ca24653768a5c/skills/playwright-explore-website/SKILL.md",
     "revision": "f10fdb8b2660ce85c98f220b2f1ca24653768a5c",
@@ -9682,10 +9592,7 @@
     "category": "Testing & security",
     "publisher": "github/awesome-copilot",
     "license": "MIT",
-    "keywords": [
-      "scenario",
-      "mcp"
-    ],
+    "keywords": ["scenario", "mcp"],
     "source": "github",
     "sourceUrl": "https://github.com/github/awesome-copilot/blob/f10fdb8b2660ce85c98f220b2f1ca24653768a5c/skills/playwright-generate-test/SKILL.md",
     "revision": "f10fdb8b2660ce85c98f220b2f1ca24653768a5c",
@@ -10632,12 +10539,7 @@
     "category": "Writing & documents",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "append",
-      "text",
-      "document",
-      "google"
-    ],
+    "keywords": ["append", "text", "document", "google"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/gws-docs-write/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -10649,12 +10551,7 @@
     "category": "Writing & documents",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "presentations",
-      "read",
-      "write",
-      "google"
-    ],
+    "keywords": ["presentations", "read", "write", "google"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/gws-slides/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -10925,14 +10822,7 @@
     "category": "Writing & documents",
     "publisher": "googleworkspace/cli",
     "license": "Apache-2.0",
-    "keywords": [
-      "archival",
-      "gmail",
-      "body",
-      "reference",
-      "message",
-      "google"
-    ],
+    "keywords": ["archival", "gmail", "body", "reference", "message", "google"],
     "source": "github",
     "sourceUrl": "https://github.com/googleworkspace/cli/blob/cd3697e07eb520056dcf142d0c7439bbb9ba32e9/skills/recipe-save-email-to-doc/SKILL.md",
     "revision": "cd3697e07eb520056dcf142d0c7439bbb9ba32e9",
@@ -11010,11 +10900,7 @@
     "category": "Writing & documents",
     "publisher": "github/awesome-copilot",
     "license": "MIT",
-    "keywords": [
-      "specified",
-      "section",
-      "table"
-    ],
+    "keywords": ["specified", "section", "table"],
     "source": "github",
     "sourceUrl": "https://github.com/github/awesome-copilot/blob/f10fdb8b2660ce85c98f220b2f1ca24653768a5c/skills/update-markdown-file-index/SKILL.md",
     "revision": "f10fdb8b2660ce85c98f220b2f1ca24653768a5c",
@@ -11136,13 +11022,7 @@
     "category": "Writing & documents",
     "publisher": "github/awesome-copilot",
     "license": "MIT",
-    "keywords": [
-      "arguments",
-      "styles",
-      "passed",
-      "prompt",
-      "document"
-    ],
+    "keywords": ["arguments", "styles", "passed", "prompt", "document"],
     "source": "github",
     "sourceUrl": "https://github.com/github/awesome-copilot/blob/f10fdb8b2660ce85c98f220b2f1ca24653768a5c/skills/write-coding-standards-from-file/SKILL.md",
     "revision": "f10fdb8b2660ce85c98f220b2f1ca24653768a5c",
@@ -11176,13 +11056,7 @@
     "category": "Writing & documents",
     "publisher": "mattpocock/skills",
     "license": "MIT",
-    "keywords": [
-      "mine",
-      "yet",
-      "explore",
-      "raw",
-      "structure"
-    ],
+    "keywords": ["mine", "yet", "explore", "raw", "structure"],
     "source": "github",
     "sourceUrl": "https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/skills/in-progress/writing-fragments/SKILL.md",
     "revision": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
@@ -11194,13 +11068,7 @@
     "category": "Writing & documents",
     "publisher": "mattpocock/skills",
     "license": "MIT",
-    "keywords": [
-      "article",
-      "exploit",
-      "paragraph",
-      "raw",
-      "material"
-    ],
+    "keywords": ["article", "exploit", "paragraph", "raw", "material"],
     "source": "github",
     "sourceUrl": "https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/skills/in-progress/writing-shape/SKILL.md",
     "revision": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",

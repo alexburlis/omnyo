@@ -112,9 +112,7 @@ function isRecognizedAdoptedProfile(
   const parsed = adoptedProfileSchema.parse(raw);
 
   if (parsed.applicationName !== applicationName)
-    throw new Error(
-      "Desktop profile belongs to another application identity",
-    );
+    throw new Error("Desktop profile belongs to another application identity");
 
   return true;
 }

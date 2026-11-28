@@ -52,7 +52,9 @@ function trimEnvValue(value: string | undefined): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-export function resolveOmnyoAppVersion(args: ResolveOmnyoAppVersionArgs): string {
+export function resolveOmnyoAppVersion(
+  args: ResolveOmnyoAppVersionArgs,
+): string {
   const envValue = trimEnvValue(args.env.OMNYO_APP_VERSION);
 
   if (envValue !== undefined) {

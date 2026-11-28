@@ -6,10 +6,7 @@ import {
   server,
   type TunnelConnectedLookup,
 } from "@omnyo/connect-db";
-import {
-  type DeviceIdentity,
-  deviceBelongsToServer,
-} from "../gate/resolve.js";
+import { type DeviceIdentity, deviceBelongsToServer } from "../gate/resolve.js";
 
 export interface AccountServerListing {
   handle: string;

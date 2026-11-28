@@ -44,10 +44,7 @@ export function registerServerChoiceIpc({
   ipcMain.on(OMNYO_DESKTOP_SELECT_SERVER_CHANNEL, (event, payload: unknown) => {
     const parsed = omnyoDesktopServerChoiceSchema.shape.id.safeParse(payload);
 
-    if (
-      !isTrustedApplicationIpcSender(event, senderOptions) ||
-      !parsed.success
-    )
+    if (!isTrustedApplicationIpcSender(event, senderOptions) || !parsed.success)
       return;
 
     if (!list().some((choice) => choice.id === parsed.data && !choice.active))

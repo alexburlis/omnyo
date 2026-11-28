@@ -43,12 +43,12 @@ const ROW_ACTION_CLASS =
   "size-6 rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground";
 
 const ROW_ACTIONS_REVEAL_CLASS = cn(
-  "absolute top-2.5 right-2.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/notification:opacity-100 group-has-[:focus-visible]/notification:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:-mt-0.5 [@media(hover:none)]:shrink-0",
+  "absolute top-2.5 right-2.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/notification:opacity-100 notification-focus-visible:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:-mt-0.5 [@media(hover:none)]:shrink-0",
   HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
 );
 
 const ROW_TIME_HIDE_CLASS =
-  "transition-opacity group-hover/notification:opacity-0 group-has-[:focus-visible]/notification:opacity-0 [@media(hover:none)]:opacity-100";
+  "transition-opacity group-hover/notification:opacity-0 notification-focus-visible:opacity-0 [@media(hover:none)]:opacity-100";
 
 const TONE_BADGE_CLASS: Record<AppToastTone, string> = {
   error: "bg-destructive/10 text-destructive-text",

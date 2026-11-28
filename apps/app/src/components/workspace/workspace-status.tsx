@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@omnyo/shared-ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@omnyo/shared-ui/tooltip";
 import { assertNever } from "@omnyo/core-ui";
 import type { WorkspaceStatus } from "@omnyo/domain";
 import type { WorkspaceResolutionFailure } from "@omnyo/host-daemon-contract";

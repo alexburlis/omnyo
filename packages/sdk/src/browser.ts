@@ -49,7 +49,11 @@ export { OmnyoHttpError, OmnyoRequestTimeoutError } from "./response.js";
 
 export type { OmnyoHttpErrorArgs } from "./response.js";
 
-export { createOmnyoSdk, createBuiltinPlanCommandTextInput, createHttpTransport };
+export {
+  createOmnyoSdk,
+  createBuiltinPlanCommandTextInput,
+  createHttpTransport,
+};
 
 export type { OmnyoSdk, OmnyoSdkAreas, OmnyoSdkContext, OmnyoSdkTransport };
 

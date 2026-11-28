@@ -1,4 +1,7 @@
-import type { ThreadTimelineResponse, TimelineRow } from "@omnyo/server-contract";
+import type {
+  ThreadTimelineResponse,
+  TimelineRow,
+} from "@omnyo/server-contract";
 import { sliceUtf16HeadAndTail } from "@omnyo/text-utils";
 import { mapTimelineResponseRows } from "./timeline-output-truncation.js";
 

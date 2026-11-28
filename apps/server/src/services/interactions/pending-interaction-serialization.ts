@@ -1,4 +1,7 @@
-import { pendingInteractionSchema, type PendingInteraction } from "@omnyo/domain";
+import {
+  pendingInteractionSchema,
+  type PendingInteraction,
+} from "@omnyo/domain";
 import type { PendingInteractionRow } from "@omnyo/db";
 import { ApiError } from "../../errors.js";
 

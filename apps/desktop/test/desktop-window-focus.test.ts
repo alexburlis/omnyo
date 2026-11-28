@@ -56,10 +56,7 @@ beforeEach(() => {
   });
 });
 
-function request(
-  id: number,
-  options?: { url?: string; subframe?: boolean },
-) {
+function request(id: number, options?: { url?: string; subframe?: boolean }) {
   const mainFrame = { url: options?.url ?? "https://app.omnyo.test/thread/1" };
 
   mock.listeners.get(OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL)?.({

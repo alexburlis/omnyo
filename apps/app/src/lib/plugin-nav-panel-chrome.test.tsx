@@ -40,6 +40,7 @@ const TASKS = {
   path: "tasks",
   title: "Tasks",
   icon: "ListTodo",
+  sidebarEntry: false,
 };
 
 const DOCS = {
@@ -48,6 +49,7 @@ const DOCS = {
   path: "docs",
   title: "Docs",
   icon: "Book",
+  sidebarEntry: false,
 };
 
 afterEach(() => {

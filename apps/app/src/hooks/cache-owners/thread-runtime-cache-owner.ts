@@ -1265,7 +1265,12 @@ export async function beginSendThreadMessageTransaction({
     threadStatus: previousThread?.status ?? null,
   });
 
-  beginPendingComposerStatus(queryClient, request.id, optimisticRow.id, "active");
+  beginPendingComposerStatus(
+    queryClient,
+    request.id,
+    optimisticRow.id,
+    "active",
+  );
 
   const listRollback = applyOptimisticAcceptedTurnListState({
     queryClient,

@@ -7,6 +7,7 @@ import {
   type BootPartName,
 } from "@omnyo/server-contract";
 import { startBootCache } from "@/hooks/cache-owners/boot-cache-owner";
+import { clearPluginResourceQueries } from "@/hooks/cache-owners/plugin-cache-owner";
 import { fetchWithAppSurface } from "./app-surface";
 import {
   installBootReads,
@@ -102,7 +103,7 @@ export async function startAppBootCache(
     requestBoot,
     clearLastKnownCaches: () => {
       clearLastKnownCaches();
-      queryClient.removeQueries({ queryKey: ["plugin-resource"] });
+      clearPluginResourceQueries(queryClient);
     },
     install: (reads) => {
       installBootReads(reads);

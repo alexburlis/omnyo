@@ -198,12 +198,7 @@ export async function materializeMarketplace(args: {
   warn?: (message: string) => void;
 }): Promise<MaterializedMarketplace> {
   if (args.source.kind === "https") {
-    return materializeHttps(
-      args.source,
-      args.cached,
-      args.fetch,
-      args.warn,
-    );
+    return materializeHttps(args.source, args.cached, args.fetch, args.warn);
   }
 
   if (args.source.kind === "path") {

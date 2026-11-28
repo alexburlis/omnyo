@@ -10,7 +10,10 @@ const describeProcessGroups =
 
 describeProcessGroups("managed process cleanup", () => {
   it("waits for descendants after the process-group leader exits", async () => {
-    const tempRoot = await mkdtemp(join(tmpdir(), "omnyo-managed-process-test-"));
+    const tempRoot = await mkdtemp(
+      join(tmpdir(), "omnyo-managed-process-test-"),
+    );
+
     const markerPath = join(tempRoot, "descendant-finished");
 
     const descendantScript = [

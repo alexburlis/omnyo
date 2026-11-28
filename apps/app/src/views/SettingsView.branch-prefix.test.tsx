@@ -7,13 +7,64 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { defaultAppSettings, type AppSettings } from "@omnyo/domain";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GeneralSettingsSection,
   PrivacySettingsSection,
 } from "@/components/settings/GeneralSettingsPage";
+import { sdk } from "@/lib/sdk";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 
-afterEach(cleanup);
+vi.mock("@/lib/sdk", () => ({
+  sdk: {
+    system: {
+      experimental_usageStatus: vi.fn(),
+      experimental_usageConsent: vi.fn(),
+      experimental_usagePreview: vi.fn(),
+      experimental_eraseUsageAnalytics: vi.fn(),
+    },
+  },
+}));
+
+const INITIAL_USAGE_STATUS = {
+  count: {
+    choice: "granted",
+    effective: true,
+    reason: "granted",
+    noticeRequired: false,
+    attemptedWeek: null,
+  },
+  product: {
+    choice: "unset",
+    effective: false,
+    reason: "consent-required",
+    erasure: "none",
+    rawRetentionDays: 30,
+  },
+} as const;
+
+beforeEach(() => {
+  vi.mocked(sdk.system.experimental_usageStatus).mockResolvedValue(
+    INITIAL_USAGE_STATUS,
+  );
+  vi.mocked(sdk.system.experimental_usageConsent).mockResolvedValue({
+    status: {
+      ...INITIAL_USAGE_STATUS,
+      count: {
+        ...INITIAL_USAGE_STATUS.count,
+        choice: "declined",
+        effective: false,
+        reason: "declined",
+      },
+    },
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.clearAllMocks();
+});
 
 function renderSection({
   desktopBrowserAvailable = false,
@@ -34,6 +85,8 @@ function renderSection({
     managedBranchPrefix: "omnyo/",
     ...overrides,
   };
+
+  const { wrapper } = createQueryClientTestHarness();
 
   return render(
     <>
@@ -56,6 +109,7 @@ function renderSection({
         onSettingsChange={onSettingsChange}
       />
     </>,
+    { wrapper },
   );
 }
 
@@ -135,24 +189,25 @@ describe("localhost link rewrite setting", () => {
   });
 });
 
-it("shows the saved telemetry preference and allows opting out", () => {
-  const onChange = vi.fn();
-  renderSection({ onSettingsChange: onChange });
+it("shows the saved telemetry preference and allows opting out", async () => {
+  renderSection();
 
-  const toggle = screen.getByRole("switch", {
-    name: "Share anonymous usage data",
+  const toggle = await screen.findByRole("switch", {
+    name: "Weekly activity count",
   });
 
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(toggle);
-  expect(onChange).toHaveBeenCalledWith({ telemetryEnabled: false });
-  cleanup();
-  renderSection({ telemetryEnabled: false });
-  expect(
-    screen
-      .getByRole("switch", { name: "Share anonymous usage data" })
-      .getAttribute("aria-checked"),
-  ).toBe("false");
+  await waitFor(() =>
+    expect(sdk.system.experimental_usageConsent).toHaveBeenCalledWith({
+      purpose: "count",
+      choice: "declined",
+      source: "settings",
+    }),
+  );
+  await waitFor(() =>
+    expect(toggle.getAttribute("aria-checked")).toBe("false"),
+  );
 });
 
 it("shows the saved crash reports preference and allows opting out", () => {

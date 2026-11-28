@@ -201,8 +201,10 @@ describe("ThreadInboxReason compact waits", () => {
       screen.getByRole("link", { name: "Question panel" }).getAttribute("href"),
     ).toBe("/projects/source-project/threads/thr_panel");
     expect(
-      screen.getByText("Loop result").closest("li")?.querySelector("time")
-        ?.dateTime,
+      screen
+        .getByText("Loop result")
+        .closest('[role="listitem"]')
+        ?.querySelector("time")?.dateTime,
     ).toBe(new Date(1800000000000).toISOString());
     mocks.actOnInbox.mockResolvedValue({ moveId: "move", entry: null });
     fireEvent.click(

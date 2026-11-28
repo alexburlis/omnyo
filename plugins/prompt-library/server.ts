@@ -69,7 +69,9 @@ function isTrustedSkillsPathSource(
     return false;
   }
 
-  const segments = rawPath.split(/[/\\]+/u).filter((segment) => segment.length > 0);
+  const segments = rawPath
+    .split(/[/\\]+/u)
+    .filter((segment) => segment.length > 0);
 
   if (segments.some((segment) => segment === "." || segment === "..")) {
     return false;
@@ -135,15 +137,17 @@ export default function promptLibraryPlugin(api: PluginApi): void {
         method: "importLegacyPrompts",
         input: {
           sourceId: "omnyo--prompt-library",
-          prompts: store.list().map(({ id, prompt, createdAt, lastUsedAt }) => ({
-            id,
-            prompt: {
-              text: prompt.text,
-              mentions: prompt.mentions.map((mention) => ({ ...mention })),
-            },
-            createdAt,
-            lastUsedAt,
-          })),
+          prompts: store
+            .list()
+            .map(({ id, prompt, createdAt, lastUsedAt }) => ({
+              id,
+              prompt: {
+                text: prompt.text,
+                mentions: prompt.mentions.map((mention) => ({ ...mention })),
+              },
+              createdAt,
+              lastUsedAt,
+            })),
         },
         outputSchema: skillsPromptImportResultSchema,
       });

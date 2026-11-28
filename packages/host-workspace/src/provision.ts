@@ -1,4 +1,7 @@
-import type { ProvisioningTranscriptEntry, WorkspaceStatus } from "@omnyo/domain";
+import type {
+  ProvisioningTranscriptEntry,
+  WorkspaceStatus,
+} from "@omnyo/domain";
 import { pathExists } from "@omnyo/process-utils";
 import type {
   CommitOptions,

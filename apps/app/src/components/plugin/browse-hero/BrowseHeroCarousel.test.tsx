@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CREATE_PLUGIN_PROMPT } from "@omnyo/client-core";
 import {
@@ -77,7 +83,7 @@ describe("BrowseHeroCarousel", () => {
     ).toBe("true");
   });
 
-  it("opens blank-seeded and closes through the openRequest channel", () => {
+  it("opens blank-seeded and closes through the openRequest channel", async () => {
     const { rerender } = render(
       <BrowseHeroCarousel autoplay={false} openRequest={null} />,
     );
@@ -100,7 +106,9 @@ describe("BrowseHeroCarousel", () => {
         openRequest={{ nonce: 2, close: true }}
       />,
     );
-    expect(screen.queryByTestId("real-composer")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByTestId("real-composer")).toBeNull(),
+    );
     expect(screen.getAllByRole("tab")).toHaveLength(BROWSE_ARCHETYPES.length);
   });
 

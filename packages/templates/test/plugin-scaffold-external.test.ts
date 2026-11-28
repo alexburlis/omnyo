@@ -499,7 +499,9 @@ describe("external plugin scaffold types", () => {
       targetDir: backendDir,
       packageName: "omnyo-plugin-external-backend",
       appVersion: "0.9.0",
-      sdkArtifact: await resolvePrivateSdkArtifact({ sourceUrl: import.meta.url }),
+      sdkArtifact: await resolvePrivateSdkArtifact({
+        sourceUrl: import.meta.url,
+      }),
     });
     await useInstalledNodeModules(backendDir);
     await writeFile(join(backendDir, "server.test.ts"), BACKEND_TEST);
@@ -551,7 +553,9 @@ describe("external plugin scaffold types", () => {
       );
 
       const omnyoImports = [
-        ...declarations.matchAll(/from ['"](@(?:omnyo|get-bb|bb)\/[^'"]+)['"]/gu),
+        ...declarations.matchAll(
+          /from ['"](@(?:omnyo|get-bb|bb)\/[^'"]+)['"]/gu,
+        ),
       ].map((match) => match[1]);
 
       expect(new Set(omnyoImports)).toEqual(new Set(["@omnyo/plugin-sdk"]));
@@ -566,7 +570,9 @@ describe("external plugin scaffold types", () => {
       "dist/testing/app.js",
     ]) {
       const runtime = await readFile(join(installedSdk, runtimePath), "utf8");
-      expect(runtime).not.toMatch(/from ['"]@(?:omnyo|bb)\/(?!plugin-sdk(?:['"/]))/u);
+      expect(runtime).not.toMatch(
+        /from ['"]@(?:omnyo|bb)\/(?!plugin-sdk(?:['"/]))/u,
+      );
     }
 
     await expect(access(join(installedSdk, "src"))).rejects.toThrow();
@@ -588,7 +594,9 @@ describe("external plugin scaffold types", () => {
       targetDir: frontendDir,
       packageName: "omnyo-plugin-external-frontend",
       appVersion: "0.9.0",
-      sdkArtifact: await resolvePrivateSdkArtifact({ sourceUrl: import.meta.url }),
+      sdkArtifact: await resolvePrivateSdkArtifact({
+        sourceUrl: import.meta.url,
+      }),
     });
     await useInstalledNodeModules(frontendDir);
     await writeFile(join(frontendDir, "app.test.tsx"), FRONTEND_TEST);

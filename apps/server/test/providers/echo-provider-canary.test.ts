@@ -682,11 +682,7 @@ describe("echo-provider canary: plugin install → server command → runtime �
 
     expect(
       command.injectedSkillSources.map((source) => source.name).sort(),
-    ).toEqual([
-      "omnyo-cli",
-      "omnyo-plugin-authoring",
-      "skill-creator",
-    ]);
+    ).toEqual(["omnyo-cli", "omnyo-plugin-authoring", "skill-creator"]);
     expect(command.instructions).toContain("omnyo status");
 
     const skillDirectoryRootPath = join(guideRoot, "skills");

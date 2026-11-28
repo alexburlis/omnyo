@@ -16,7 +16,10 @@ import {
   type PluginNavPanelSlot,
 } from "@/lib/plugin-slots";
 import { getPluginPanelRoutePath, NEEDS_YOU_PANEL } from "@/lib/route-paths";
-import type { SidebarScope } from "@/components/sidebar/sidebarScope";
+import {
+  useSidebarScope,
+  type SidebarScope,
+} from "@/components/sidebar/sidebarScope";
 import { PluginIcon } from "./PluginIcon";
 import { PluginSlotMount } from "./PluginSlotMount";
 
@@ -163,7 +166,7 @@ function SidebarEntryStatusRow({
   return <SidebarEntryRow entry={entry} to={to} status={status} />;
 }
 
-export const PluginSidebarEntry = memo(function PluginSidebarEntry({
+function ResolvedPluginSidebarEntry({
   scope,
 }: {
   scope: SidebarScope["kind"];
@@ -212,4 +215,22 @@ export const PluginSidebarEntry = memo(function PluginSidebarEntry({
       </PluginSlotMount>
     </div>
   );
+}
+
+function ScopedPluginSidebarEntry() {
+  const sidebarScope = useSidebarScope();
+
+  return <ResolvedPluginSidebarEntry scope={sidebarScope.kind} />;
+}
+
+export const PluginSidebarEntry = memo(function PluginSidebarEntry({
+  scope,
+}: {
+  scope?: SidebarScope["kind"];
+} = {}) {
+  if (scope === undefined) {
+    return <ScopedPluginSidebarEntry />;
+  }
+
+  return <ResolvedPluginSidebarEntry scope={scope} />;
 });

@@ -54,7 +54,8 @@ export type OmnyoSdkRealtimeSocket = OmnyoRealtimeSocket;
 
 export type OmnyoSdkRealtimeSocketFactory = OmnyoRealtimeSocketFactory;
 
-export type OmnyoSdkRealtimeSocketMessageEvent = OmnyoRealtimeSocketMessageEvent;
+export type OmnyoSdkRealtimeSocketMessageEvent =
+  OmnyoRealtimeSocketMessageEvent;
 
 export type OmnyoSdkStatusArea = CoreSdk["status"];
 
@@ -70,7 +71,8 @@ export type ThreadIdArgs = ThreadStatusArgs;
 
 export type OmnyoHttpErrorConstructor = typeof OmnyoHttpError;
 
-export type OmnyoRequestTimeoutErrorConstructor = typeof OmnyoRequestTimeoutError;
+export type OmnyoRequestTimeoutErrorConstructor =
+  typeof OmnyoRequestTimeoutError;
 
 export type ThreadWaitTimeoutErrorConstructor = typeof ThreadWaitTimeoutError;
 

@@ -75,9 +75,9 @@ sendAt?, reason? })`.
 ## Continue now or change model
 
 Use `--now` to attempt a scheduled retry immediately under normal admission
-  rules. Use `--model <model>` to select another model from the same provider;
-  it reuses the existing retry and preserves the failed request's permission
-  mode. Claimed retries cannot be replaced. The SDK accepts
-  `{ threadId, now?: boolean, model?: string }`. Continuation state includes
-  `retryAt`, `retryAttempt`, `canRetryNow`, `model`, and a concise `failureLabel`;
-  `cause` retains diagnostics separately from the recovery instruction.
+rules. Use `--model <model>` to select another model from the same provider;
+it reuses the existing retry and preserves the failed request's permission
+mode. Claimed retries cannot be replaced. The SDK accepts
+`{ threadId, now?: boolean, model?: string }`. Continuation state includes
+`retryAt`, `retryAttempt`, `canRetryNow`, `model`, and a concise `failureLabel`;
+`cause` retains diagnostics separately from the recovery instruction.

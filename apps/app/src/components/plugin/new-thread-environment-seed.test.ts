@@ -304,7 +304,10 @@ describe("providerArgsAsWorkspace", () => {
     },
     {
       name: "an existing worktree",
-      workspace: { type: "unmanaged", path: "/Users/developer/projects/omnyo-wt" },
+      workspace: {
+        type: "unmanaged",
+        path: "/Users/developer/projects/omnyo-wt",
+      },
     },
     {
       name: "the checkout switched to a branch",
@@ -372,7 +375,10 @@ describe("providerArgsAsWorkspace", () => {
         type: "provider",
         environmentProviderId: "git-worktree",
         machine: { type: "existing", hostId: "host_1" },
-        inputs: { kind: "existing", path: "/Users/developer/projects/omnyo-wt" },
+        inputs: {
+          kind: "existing",
+          path: "/Users/developer/projects/omnyo-wt",
+        },
       },
     },
     {
@@ -381,7 +387,10 @@ describe("providerArgsAsWorkspace", () => {
         type: "provider",
         environmentProviderId: "project-checkout",
         machine: { type: "existing", hostId: "host_1" },
-        inputs: { path: "/Users/developer/projects/omnyo-wt", image: "node:22" },
+        inputs: {
+          path: "/Users/developer/projects/omnyo-wt",
+          image: "node:22",
+        },
       },
     },
     {

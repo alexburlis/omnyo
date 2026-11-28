@@ -616,7 +616,7 @@ export function PluginsView({ detailKey }: { detailKey?: string } = {}) {
 
         return {
           contentFillsRegion: true,
-          label: entry?.displayName ?? plugin?.name ?? id,
+          label: plugin?.name ?? entry?.displayName ?? id,
           leadingVisual: (
             <PluginIcon
               pluginId={plugin?.id ?? entry?.pluginId ?? id}

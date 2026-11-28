@@ -1,5 +1,9 @@
 import { desc, eq, max } from "drizzle-orm";
-import { threadMoves, threadOwnerInputs, type DbQueryConnection } from "@omnyo/db";
+import {
+  threadMoves,
+  threadOwnerInputs,
+  type DbQueryConnection,
+} from "@omnyo/db";
 import { inboxRootOf } from "./family.js";
 
 export function lastOwnerTouchAt(

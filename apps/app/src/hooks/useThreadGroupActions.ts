@@ -11,6 +11,7 @@ import {
   findSidebarNavigationThreadPlaceholder,
   getCachedSidebarNavigationThreads,
 } from "@/hooks/cache-owners/query-cache";
+import { updateCachedThreadGroups } from "@/hooks/cache-owners/sidebar-group-cache-owner";
 import {
   applyThreadMetadataBatchResult,
   beginThreadMetadataBatchTransaction,
@@ -40,11 +41,7 @@ function updateCachedGroups(
   queryClient: QueryClient,
   update: (groups: ThreadGroupResponse[]) => ThreadGroupResponse[],
 ): void {
-  queryClient.setQueryData<SidebarBootstrapResponse>(
-    sidebarNavigationQueryKey(),
-    (current) =>
-      current ? { ...current, groups: update(current.groups) } : current,
-  );
+  updateCachedThreadGroups(queryClient, update);
 }
 
 function groupableChats(

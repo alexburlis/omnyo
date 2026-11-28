@@ -797,7 +797,7 @@ describe("ThreadTimelineRows actions", () => {
     expect(container.textContent).toContain("Streaming assistant response.");
     expect(markup).toContain('aria-label="Copy message"');
     expect(markup).not.toContain('aria-label="Message actions"');
-    expect(markup).toContain("group-has-[:focus-visible]/message:opacity-100");
+    expect(markup).toContain("message-focus-visible:opacity-100");
     expect(markup).not.toContain("hover:none");
   });
 

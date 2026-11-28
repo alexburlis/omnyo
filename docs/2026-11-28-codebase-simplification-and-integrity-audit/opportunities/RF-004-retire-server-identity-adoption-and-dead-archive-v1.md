@@ -14,6 +14,7 @@
 ### Phase 1 Exact `verified removable` Boundary (835L prod src + tests)
 
 Red-team verification established the exact transitive dead closure vs must-retain internal helpers in `packages/server-archive/src/`:
+
 1. **`packages/server-archive/src/legacy-runtime-archive-v1.ts` (165L + 120L test)**: Zero production callers anywhere in the repo (only re-exported in `src/index.ts:24-26` and tested in `test/legacy-runtime-archive-v1.test.ts`).
 2. **`packages/server-archive/src/legacy-runtime-identity-v1.ts` (49L)** + **dead legacy V1 functions in `packages/server-archive/src/runtime-identity.ts` (115L)**:
    - `legacy-runtime-identity-v1.ts` is imported ONLY by dead functions in `runtime-identity.ts` (`installedLegacyRuntimeRootsV1` L154–210, `legacyInputV1` branches L328–352, `verifyInstalledLegacyRuntimeIdentityV1` L434–459, `readInstalledLegacyRuntimeIdentityV1` L460–490 — **zero production callers anywhere**) and dead fence helpers in `omnyo-state-root.ts:399,586`. Must delete all of them together.

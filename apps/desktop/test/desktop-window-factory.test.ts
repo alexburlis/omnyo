@@ -623,7 +623,10 @@ describe("desktop window factory", () => {
     expect(emitFrameNavigate("file:///etc/passwd", true)).toBe(true);
     expect(emitFrameNavigate("javascript:alert(1)", true)).toBe(true);
     expect(
-      emitFrameNavigate("data:text/html;charset=utf-8,%3Cscript%3E%3C%2Fscript%3E", true),
+      emitFrameNavigate(
+        "data:text/html;charset=utf-8,%3Cscript%3E%3C%2Fscript%3E",
+        true,
+      ),
     ).toBe(true);
 
     expect(openedExternalUrls).toEqual([
@@ -633,7 +636,9 @@ describe("desktop window factory", () => {
   });
 
   it("allows main-process local views while blocking arbitrary renderer data URLs", async () => {
-    const localLoadingUrl = "data:text/html;charset=utf-8,%3Cmain%3Eloading%3C%2Fmain%3E";
+    const localLoadingUrl =
+      "data:text/html;charset=utf-8,%3Cmain%3Eloading%3C%2Fmain%3E";
+
     const { createdWindows, factory } = await createFactoryHarness();
 
     await factory.createWindow({
@@ -656,7 +661,10 @@ describe("desktop window factory", () => {
     });
     expect(allowedPrevented).toBe(false);
     expect(
-      factory.isAllowedLocalViewUrl(browserWindow.webContents.id, localLoadingUrl),
+      factory.isAllowedLocalViewUrl(
+        browserWindow.webContents.id,
+        localLoadingUrl,
+      ),
     ).toBe(true);
 
     let untrustedPrevented = false;

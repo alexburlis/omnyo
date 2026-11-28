@@ -3,7 +3,11 @@ import { validateDirectServerUrl } from "./direct-url";
 
 describe("validateDirectServerUrl", () => {
   it("accepts https to any host without a warning", () => {
-    expect(validateDirectServerUrl("https://device-348a629f.example-tailnet.ts.net/")).toEqual({
+    expect(
+      validateDirectServerUrl(
+        "https://device-348a629f.example-tailnet.ts.net/",
+      ),
+    ).toEqual({
       ok: true,
       serverUrl: "https://device-348a629f.example-tailnet.ts.net",
       warning: null,
@@ -39,12 +43,12 @@ describe("validateDirectServerUrl", () => {
   });
 
   it("rejects http to a domain name (ATS blocks it; users need the https URL)", () => {
-    expect(validateDirectServerUrl("http://device-348a629f.example-tailnet.ts.net")).toMatchObject(
-      {
-        ok: false,
-        code: "http-domain",
-      },
-    );
+    expect(
+      validateDirectServerUrl("http://device-348a629f.example-tailnet.ts.net"),
+    ).toMatchObject({
+      ok: false,
+      code: "http-domain",
+    });
   });
 
   it("rejects non-http schemes and schemeless input", () => {

@@ -16,7 +16,7 @@
     "name": "Chat Import",
     "description": "Import recent Codex CLI and Claude Code chats so you can continue them in Omnyo.",
     "branding": {
-      "icon": "MessagesSquare"
+      "icon": "MessageSquare"
     },
     "server": "./src/server.ts",
     "app": "./app.tsx",

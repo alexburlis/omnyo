@@ -82,7 +82,11 @@ function walkPlainJson(value: unknown, options: WalkOptions): string {
         throw new Error(`${currentPath} contains a non-finite number`);
       }
 
-      return canonicalize ? (Object.is(current, -0) ? "0" : String(current)) : "";
+      return canonicalize
+        ? Object.is(current, -0)
+          ? "0"
+          : String(current)
+        : "";
     }
 
     if (typeof current !== "object") {
@@ -213,7 +217,8 @@ function walkPlainJson(value: unknown, options: WalkOptions): string {
   if (limits !== undefined) {
     const serialized = canonicalize ? output : JSON.stringify(value);
 
-    if (serialized === undefined) throw new Error(`${options.path} is not JSON`);
+    if (serialized === undefined)
+      throw new Error(`${options.path} is not JSON`);
     const bytes = Buffer.byteLength(serialized, "utf8");
 
     if (bytes > limits.bytes) {

@@ -142,3 +142,7 @@ export function applyPluginUpdateJob(args: {
     },
   );
 }
+
+export function clearPluginResourceQueries(queryClient: QueryClient): void {
+  queryClient.removeQueries({ queryKey: ["plugin-resource"] });
+}

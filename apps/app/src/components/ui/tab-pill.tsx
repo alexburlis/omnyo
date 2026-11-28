@@ -4,7 +4,11 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import type { ReactNode } from "react";
 import { CONTEXT_SELECTION_SURFACE_CLASS } from "@omnyo/shared-ui/context-selection";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@omnyo/shared-ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@omnyo/shared-ui/tooltip";
 
 const TAB_PILL_DEFAULT_LABEL_MAX_WIDTH_CLASS = "max-w-[180px]";
 

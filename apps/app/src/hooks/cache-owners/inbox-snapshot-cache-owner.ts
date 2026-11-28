@@ -244,3 +244,16 @@ export function subscribeInboxSnapshot(
     registry.listeners.delete(listener);
   };
 }
+
+export function invalidateInboxChatWaits(
+  queryClient: QueryClient,
+  threadIds: readonly string[],
+): Promise<void[]> {
+  return Promise.all(
+    [...new Set(threadIds)].map((sourceId) =>
+      queryClient.invalidateQueries({
+        queryKey: ["inbox", "chat-waits", sourceId],
+      }),
+    ),
+  );
+}

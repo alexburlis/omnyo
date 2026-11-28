@@ -113,7 +113,10 @@ export function consumeGateCode(
     .delete(verification)
     .where(
       and(
-        eq(verification.identifier, `${IDENTIFIER_PREFIX}${sha256HexSync(code)}`),
+        eq(
+          verification.identifier,
+          `${IDENTIFIER_PREFIX}${sha256HexSync(code)}`,
+        ),
         gt(verification.expiresAt, new Date(now)),
       ),
     )

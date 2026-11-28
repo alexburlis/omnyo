@@ -500,12 +500,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "PluginThreadPanelProps",
           "PluginThreadPanelActionContext",
         ],
-        firstParty: [
-          "Docs",
-          "Side Chat",
-          "Tasks",
-          "Workflow scripts",
-        ],
+        firstParty: ["Docs", "Side Chat", "Tasks", "Workflow scripts"],
       },
       {
         id: "file-opener",

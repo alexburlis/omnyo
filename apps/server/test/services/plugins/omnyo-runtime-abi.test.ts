@@ -27,23 +27,53 @@ function legacyRuntimeScriptV1(): string {
 }
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
+  );
 });
 
-it.each(["server", "app", "host"] as const)("refuses same-version pre-ABI %s artifacts before execution", (artifact) => {
-  const preAbi = { ...canonical, sdkPackage: undefined, runtimeAbi: undefined };
+it.each(["server", "app", "host"] as const)(
+  "refuses same-version pre-ABI %s artifacts before execution",
+  (artifact) => {
+    const preAbi = {
+      ...canonical,
+      sdkPackage: undefined,
+      runtimeAbi: undefined,
+    };
 
-  expect(parsePluginAppBundleMeta(JSON.stringify(preAbi))).not.toBeNull();
-  expect(validatePluginArtifactMeta({ artifact, raw: JSON.stringify(preAbi), pluginId: "fixture", pluginVersion: "1.0.0" })).toMatch(/runtime ABI.*rebuild/);
-  expect(validatePluginArtifactMeta({ artifact, raw: JSON.stringify(canonical), pluginId: "fixture", pluginVersion: "1.0.0" })).toBeNull();
-});
+    expect(parsePluginAppBundleMeta(JSON.stringify(preAbi))).not.toBeNull();
+    expect(
+      validatePluginArtifactMeta({
+        artifact,
+        raw: JSON.stringify(preAbi),
+        pluginId: "fixture",
+        pluginVersion: "1.0.0",
+      }),
+    ).toMatch(/runtime ABI.*rebuild/);
+    expect(
+      validatePluginArtifactMeta({
+        artifact,
+        raw: JSON.stringify(canonical),
+        pluginId: "fixture",
+        pluginVersion: "1.0.0",
+      }),
+    ).toBeNull();
+  },
+);
 
 it.each([
   { sdkPackage: "@get-bb/plugin-sdk" },
   { runtimeAbi: 0 },
   { runtimeAbi: 2 },
 ])("refuses an incompatible SDK runtime identity %j", (identity) => {
-  expect(validatePluginArtifactMeta({ artifact: "app", raw: JSON.stringify({ ...canonical, ...identity }), pluginId: "fixture", pluginVersion: "1.0.0" })).toMatch(/runtime ABI.*rebuild/);
+  expect(
+    validatePluginArtifactMeta({
+      artifact: "app",
+      raw: JSON.stringify({ ...canonical, ...identity }),
+      pluginId: "fixture",
+      pluginVersion: "1.0.0",
+    }),
+  ).toMatch(/runtime ABI.*rebuild/);
 });
 
 it("does not expose legacy frontend bytes as loadable assets", async () => {
@@ -58,8 +88,14 @@ it("does not expose legacy frontend bytes as loadable assets", async () => {
 
   expect(legacy.state.bundle?.compatible).toBe(false);
   expect(legacy.assets).toBeNull();
-  await writeFile(join(root, "dist", "app.js"), 'export const marker = "canonical-runtime";');
-  await writeFile(join(root, "dist", "app.meta.json"), JSON.stringify({ ...preAbi, sdkPackage, runtimeAbi }));
+  await writeFile(
+    join(root, "dist", "app.js"),
+    'export const marker = "canonical-runtime";',
+  );
+  await writeFile(
+    join(root, "dist", "app.meta.json"),
+    JSON.stringify({ ...preAbi, sdkPackage, runtimeAbi }),
+  );
   const current = await loadPluginAppBundle("fixture", root);
 
   expect(current.state.bundle?.compatible).toBe(true);

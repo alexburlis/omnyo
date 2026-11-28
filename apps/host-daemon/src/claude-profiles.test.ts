@@ -312,8 +312,8 @@ describe("isSupportedClaudeCodeVersion", () => {
         allowUnverified: true,
       }),
     ).toBe(true);
-    expect(
-      isSupportedClaudeCodeVersion("   ", { allowUnverified: true }),
-    ).toBe(false);
+    expect(isSupportedClaudeCodeVersion("   ", { allowUnverified: true })).toBe(
+      false,
+    );
   });
 });

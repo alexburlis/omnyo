@@ -30,7 +30,10 @@ import {
   makeHost,
   makeThread as makeThreadFixture,
 } from "@omnyo/test-helpers/domain-fixtures";
-import { makeWorkspaceMergeBase, makeWorkspaceStatus } from "@omnyo/test-helpers";
+import {
+  makeWorkspaceMergeBase,
+  makeWorkspaceStatus,
+} from "@omnyo/test-helpers";
 import {
   EnvironmentProvisioningFailureRow,
   EnvironmentRow,

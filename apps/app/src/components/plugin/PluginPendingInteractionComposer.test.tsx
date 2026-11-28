@@ -183,71 +183,83 @@ describe("PluginPendingInteractionComposer", () => {
   });
 
   it("preserves drafts and pauses keyboard listeners while collapsed", () => {
-    const onShortcut = vi.fn();
+    vi.useFakeTimers();
 
-    function QuestionRenderer() {
-      const [answer, setAnswer] = useState("");
-      useEffect(() => {
-        window.addEventListener("keydown", onShortcut);
+    try {
+      const onShortcut = vi.fn();
 
-        return () => window.removeEventListener("keydown", onShortcut);
-      }, []);
+      function QuestionRenderer() {
+        const [answer, setAnswer] = useState("");
+        useEffect(() => {
+          window.addEventListener("keydown", onShortcut);
 
-      return (
-        <input
-          aria-label="Answer"
-          value={answer}
-          onChange={(event) => setAnswer(event.target.value)}
-        />
+          return () => window.removeEventListener("keydown", onShortcut);
+        }, []);
+
+        return (
+          <input
+            aria-label="Answer"
+            value={answer}
+            onChange={(event) => setAnswer(event.target.value)}
+          />
+        );
+      }
+
+      setPluginSlotRegistrations(
+        "secrets",
+        registrations([{ id: "secret-request", component: QuestionRenderer }]),
       );
+      renderComposer(
+        <PluginPendingInteractionComposer
+          collapsedByDefault={false}
+          interaction={interaction}
+          request={{
+            pluginId: "secrets",
+            rendererId: "secret-request",
+            title: interaction.payload.title,
+            data: interaction.payload.data,
+          }}
+          origin="plugin"
+        />,
+      );
+      fireEvent.change(screen.getByRole("textbox", { name: "Answer" }), {
+        target: { value: "Keep my draft" },
+      });
+      fireEvent.keyDown(window, { key: "1" });
+      expect(onShortcut).toHaveBeenCalledTimes(1);
+      const toggle = screen.getByRole("button", { name: "Hide details" });
+      toggle.focus();
+      fireEvent.click(toggle);
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Show details" }),
+      );
+      fireEvent.keyDown(window, { key: "2" });
+      expect(onShortcut).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+      expect(screen.getByRole("textbox").getAttribute("value")).toBe(
+        "Keep my draft",
+      );
+      fireEvent.keyDown(window, { key: "3" });
+      expect(onShortcut).toHaveBeenCalledTimes(2);
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Show details" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+      expect(screen.getByRole("textbox").getAttribute("value")).toBe(
+        "Keep my draft",
+      );
+    } finally {
+      vi.useRealTimers();
     }
-
-    setPluginSlotRegistrations(
-      "secrets",
-      registrations([{ id: "secret-request", component: QuestionRenderer }]),
-    );
-    renderComposer(
-      <PluginPendingInteractionComposer
-        collapsedByDefault={false}
-        interaction={interaction}
-        request={{
-          pluginId: "secrets",
-          rendererId: "secret-request",
-          title: interaction.payload.title,
-          data: interaction.payload.data,
-        }}
-        origin="plugin"
-      />,
-    );
-    fireEvent.change(screen.getByRole("textbox", { name: "Answer" }), {
-      target: { value: "Keep my draft" },
-    });
-    fireEvent.keyDown(window, { key: "1" });
-    expect(onShortcut).toHaveBeenCalledTimes(1);
-    const toggle = screen.getByRole("button", { name: "Hide details" });
-    toggle.focus();
-    fireEvent.click(toggle);
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Show details" }),
-    );
-    fireEvent.keyDown(window, { key: "2" });
-    expect(onShortcut).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
-    expect(screen.getByRole("textbox").getAttribute("value")).toBe(
-      "Keep my draft",
-    );
-    fireEvent.keyDown(window, { key: "3" });
-    expect(onShortcut).toHaveBeenCalledTimes(2);
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Show details" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
-    expect(screen.getByRole("textbox").getAttribute("value")).toBe(
-      "Keep my draft",
-    );
   });
 
   it("opens a new interaction with a fresh form after the previous one was collapsed", () => {
@@ -338,7 +350,7 @@ describe("PluginPendingInteractionComposer", () => {
     expect(screen.getByText("2", { selector: "kbd" })).toBeDefined();
     fireEvent.keyDown(window, { key: "2" });
     expect(
-      screen.getByRole("button", { name: "Deny" }).getAttribute("aria-pressed"),
+      screen.getByRole("radio", { name: "Deny" }).getAttribute("aria-checked"),
     ).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
     await vi.waitFor(() =>

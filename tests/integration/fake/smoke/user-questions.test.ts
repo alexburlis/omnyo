@@ -2,7 +2,10 @@ import {
   isUserQuestionPendingInteraction,
   type PendingInteractionResolution,
 } from "@omnyo/domain";
-import type { TimelineQuestionWorkRow, TimelineRow } from "@omnyo/server-contract";
+import type {
+  TimelineQuestionWorkRow,
+  TimelineRow,
+} from "@omnyo/server-contract";
 import { describe, expect, it } from "vitest";
 import {
   getThreadOutput,

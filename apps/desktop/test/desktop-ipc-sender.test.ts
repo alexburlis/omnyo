@@ -108,7 +108,9 @@ describe("desktop IPC sender verification", () => {
   });
 
   it("permits explicitly matched local view URLs only when opted in", () => {
-    const localUrl = "data:text/html;charset=utf-8,%3Cmain%3Eloading%3C%2Fmain%3E";
+    const localUrl =
+      "data:text/html;charset=utf-8,%3Cmain%3Eloading%3C%2Fmain%3E";
+
     const event = createEvent({ url: localUrl });
 
     expect(() =>

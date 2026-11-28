@@ -63,7 +63,9 @@ describe("script path containment", () => {
         await expect(
           ingestLegacyImport({ api: fake.api, db, pluginDataDir: dataDir }),
         ).rejects.toThrow(/escapes/i);
-        await expect(readFile(join(dataDir, "escape.sh"), "utf8")).rejects.toThrow();
+        await expect(
+          readFile(join(dataDir, "escape.sh"), "utf8"),
+        ).rejects.toThrow();
       } finally {
         await rm(dataDir, { recursive: true, force: true });
       }

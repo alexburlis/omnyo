@@ -147,7 +147,7 @@ export const MessageColumnWidthContext =
 const ACTION_BUTTON_CLASS = `inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground ${CONTROL_HOVER_TRANSITION} hover:text-foreground disabled:pointer-events-none disabled:[&_[data-icon-root]]:opacity-40`;
 
 const HOVER_REVEAL_CLASS =
-  "opacity-0 transition-[color,opacity] duration-(--motion-duration-fast) group-hover/message:opacity-100 group-has-[:focus-visible]/message:opacity-100";
+  "opacity-0 transition-[color,opacity] duration-(--motion-duration-fast) group-hover/message:opacity-100 message-focus-visible:opacity-100";
 
 const ACTION_TOOLTIP_SIDE = "bottom";
 
@@ -172,7 +172,7 @@ const STEP_ROW_ALIGN_CLASS = "z-20 left-auto right-0 ml-0";
 const STEP_ROW_BACKDROP_INSET_PX = 16;
 
 const STEP_ROW_BACKDROP_CLASS =
-  "pl-4 [--message-action-backdrop:var(--background)] in-data-[surface-tone=sidebar]:[--message-action-backdrop:var(--sidebar)] group-hover/message:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)] group-has-[:focus-visible]/message:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)] data-[menu-open]:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)]";
+  "pl-4 [--message-action-backdrop:var(--background)] in-data-[surface-tone=sidebar]:[--message-action-backdrop:var(--sidebar)] group-hover/message:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)] message-focus-visible:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)] data-[menu-open]:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)]";
 
 export const PROSE_COLUMN_INSET_CLASS = "px-2";
 

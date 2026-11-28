@@ -63,8 +63,8 @@ describe("Android network security config", () => {
     expect(() =>
       plugin.buildAndroidNetworkSecurityConfigXml(["bad<host>"]),
     ).toThrow(/Invalid Android cleartext host/u);
-    expect(() =>
-      plugin.buildAndroidNetworkSecurityConfigXml(["a..b"]),
-    ).toThrow(/Invalid Android cleartext host/u);
+    expect(() => plugin.buildAndroidNetworkSecurityConfigXml(["a..b"])).toThrow(
+      /Invalid Android cleartext host/u,
+    );
   });
 });

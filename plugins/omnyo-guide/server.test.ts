@@ -72,10 +72,7 @@ it("keeps the introduction and skill switches independent across reloads", async
       pluginAuthoring: false,
     });
     expect(instructions()).toBeNull();
-    expect(await skills()).toEqual([
-      "omnyo-cli",
-      "skill-creator",
-    ]);
+    expect(await skills()).toEqual(["omnyo-cli", "skill-creator"]);
     await harness.behavior.setSettings({ skills: false });
     expect(await skills()).toEqual([]);
     await harness.lifecycle.reload(plugin);
@@ -83,10 +80,7 @@ it("keeps the introduction and skill switches independent across reloads", async
     expect(await skills()).toEqual([]);
     await harness.behavior.setSettings({ introduction: true, skills: true });
     expect(instructions()).toContain("omnyo status");
-    expect(await skills()).toEqual([
-      "omnyo-cli",
-      "skill-creator",
-    ]);
+    expect(await skills()).toEqual(["omnyo-cli", "skill-creator"]);
   } finally {
     await harness.lifecycle.dispose();
   }

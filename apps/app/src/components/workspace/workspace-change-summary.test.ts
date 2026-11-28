@@ -1,4 +1,7 @@
-import type { WorkspaceCommitSummary, WorkspaceFileStatus } from "@omnyo/domain";
+import type {
+  WorkspaceCommitSummary,
+  WorkspaceFileStatus,
+} from "@omnyo/domain";
 import {
   makeWorkspaceMergeBase,
   makeWorkspaceStatus,

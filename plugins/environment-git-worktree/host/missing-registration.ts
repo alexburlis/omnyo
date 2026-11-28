@@ -6,10 +6,7 @@ import { experimental_inspectDirectoryProcesses } from "@omnyo/plugin-sdk/host";
 import { getGitCommonDir, runGit } from "omnyo-environment-provider-host/git";
 import { withWorktreeMetadataLock } from "omnyo-environment-provider-host/locks";
 import { verifyInParallel } from "omnyo-environment-provider-host/worktree-local-state";
-import {
-  findWorktreeEntry,
-  listGitWorktrees,
-} from "./worktree-list.js";
+import { findWorktreeEntry, listGitWorktrees } from "./worktree-list.js";
 
 export type MissingRegistrationInput = {
   sourcePath: string;

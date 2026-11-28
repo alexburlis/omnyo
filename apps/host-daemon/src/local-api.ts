@@ -165,10 +165,7 @@ function isSelfEvidentLocalHostname(hostname: string): boolean {
 function parseHostHeaderHostname(hostHeader: string): string | null {
   const trimmed = hostHeader.trim();
 
-  if (
-    trimmed.length === 0 ||
-    /[\s/@\\]/u.test(trimmed)
-  ) {
+  if (trimmed.length === 0 || /[\s/@\\]/u.test(trimmed)) {
     return null;
   }
 
@@ -206,8 +203,7 @@ function isAllowedRequestHost(
   }
 
   return (
-    isSelfEvidentLocalHostname(hostname) ||
-    hostname === bindHost.toLowerCase()
+    isSelfEvidentLocalHostname(hostname) || hostname === bindHost.toLowerCase()
   );
 }
 
@@ -479,7 +475,9 @@ export async function startLocalApiServer(
         (fetchSite === "cross-site" && c.req.header("origin") === undefined)
       ) {
         return c.json(
-          { error: "Cross-site request to local open-in-target is not allowed" },
+          {
+            error: "Cross-site request to local open-in-target is not allowed",
+          },
           403,
         );
       }
@@ -490,10 +488,7 @@ export async function startLocalApiServer(
         contentType !== "application/json" &&
         !contentType.startsWith("application/json;")
       ) {
-        return c.json(
-          { error: "Content-Type must be application/json" },
-          415,
-        );
+        return c.json({ error: "Content-Type must be application/json" }, 415);
       }
 
       const authorization = c.req.header("authorization");
@@ -501,7 +496,10 @@ export async function startLocalApiServer(
       if (
         authorization !== undefined &&
         options.management !== undefined &&
-        !hasValidManagementBearerToken(authorization, options.management.hostKey)
+        !hasValidManagementBearerToken(
+          authorization,
+          options.management.hostKey,
+        )
       ) {
         return c.json({ error: "Worker authentication required" }, 401);
       }

@@ -245,9 +245,7 @@ describe("applyThreadLifecycleEvent", () => {
 
         expect(outcome.thread.status).toBe(testCase.target);
         expect(outcome.thread.updatedAt).toBe(now);
-        expect(outcome.thread.latestAttentionAt).toBe(
-          thread.latestAttentionAt,
-        );
+        expect(outcome.thread.latestAttentionAt).toBe(thread.latestAttentionAt);
       }
     } finally {
       vi.useRealTimers();

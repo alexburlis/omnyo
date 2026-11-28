@@ -16,7 +16,13 @@ export interface GitCheckoutFixture {
 export async function git(cwd: string, ...args: string[]): Promise<string> {
   const { stdout } = await execFileAsync(
     "git",
-    ["-c", "user.name=omnyo test", "-c", "user.email=test@example.com", ...args],
+    [
+      "-c",
+      "user.name=omnyo test",
+      "-c",
+      "user.email=test@example.com",
+      ...args,
+    ],
     { cwd, encoding: "utf8" },
   );
 

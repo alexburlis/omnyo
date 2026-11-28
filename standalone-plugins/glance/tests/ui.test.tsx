@@ -1089,9 +1089,7 @@ describe("Glance user journeys", () => {
     fireEvent.click(screen.getByText("The preview renders", { exact: false }));
     expect(screen.getByText("Event 42 · completed · Exit 0")).toBeTruthy();
     expect(screen.getByText("Not linked")).toBeTruthy();
-    expect(
-      screen.getByText("[Preview \\[desktop\\]](</Users/me/Preview One.html>)"),
-    ).toBeTruthy();
+    expect(screen.getByText("[Preview \\[desktop\\]](</Users/me/Preview One.html>)")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Since you last looked" }).textContent).toContain(
       "Delivery",
     );

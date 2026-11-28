@@ -219,7 +219,11 @@ function resolveLegacyScriptTarget(
   }
 
   const root = resolve(scriptsRoot(pluginDataDir));
-  const dir = ensureContained(root, automationScriptDir(pluginDataDir, automationId));
+
+  const dir = ensureContained(
+    root,
+    automationScriptDir(pluginDataDir, automationId),
+  );
 
   if (dir === null || dir === root) {
     throw new Error(

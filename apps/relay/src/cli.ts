@@ -131,15 +131,11 @@ async function revokeShare(
 
       if (!row) return fail(io, "revoke-workflow-share", "Share not found");
       const journal = createRevocationJournal(revocationJournalPath(path));
-      await revokeWorkflowShare(
-        database.db,
-        (entry) => journal.append(entry),
-        {
-          id,
-          userId: row.user_id,
-          now: Date.now(),
-        },
-      );
+      await revokeWorkflowShare(database.db, (entry) => journal.append(entry), {
+        id,
+        userId: row.user_id,
+        now: Date.now(),
+      });
       io.stdout("Workflow share revoked. Downloaded copies are unaffected.\n");
 
       return 0;

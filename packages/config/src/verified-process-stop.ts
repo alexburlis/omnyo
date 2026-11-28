@@ -1,4 +1,7 @@
-import { readProcessIdentity, type ProcessIdentity } from "@omnyo/process-utils";
+import {
+  readProcessIdentity,
+  type ProcessIdentity,
+} from "@omnyo/process-utils";
 
 const POLL_INTERVAL_MS = 100;
 

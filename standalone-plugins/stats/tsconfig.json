@@ -5,30 +5,15 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    "lib": [
-      "ES2023",
-      "DOM"
-    ],
-    "types": [
-      "node"
-    ],
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
     "paths": {
-      "@/*": [
-        "./*"
-      ]
+      "@/*": ["./*"]
     },
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
     "noUncheckedSideEffectImports": false
   },
-  "include": [
-    "server.ts",
-    "app.tsx",
-    "components",
-    "lib",
-    "hooks",
-    "contract.ts",
-    "tests"
-  ]
+  "include": ["server.ts", "app.tsx", "components", "lib", "hooks", "contract.ts", "tests"]
 }

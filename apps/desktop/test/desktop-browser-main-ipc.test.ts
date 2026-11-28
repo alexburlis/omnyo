@@ -327,7 +327,9 @@ function sendBrowserIpc(args: SendBrowserIpcArgs): void {
     {
       sender: args.sender,
       senderFrame:
-        args.senderFrame === undefined ? args.sender.mainFrame : args.senderFrame,
+        args.senderFrame === undefined
+          ? args.sender.mainFrame
+          : args.senderFrame,
     },
     args.payload,
   );

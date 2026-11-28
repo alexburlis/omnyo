@@ -1,5 +1,8 @@
 import { archiveThread, markThreadDeleted } from "@omnyo/db";
-import { GENERATED_ID_ALPHABET, GENERATED_ID_SUFFIX_LENGTH } from "@omnyo/domain";
+import {
+  GENERATED_ID_ALPHABET,
+  GENERATED_ID_SUFFIX_LENGTH,
+} from "@omnyo/domain";
 import { resolveThreadMentionsResponseSchema } from "@omnyo/server-contract";
 import { describe, expect, it } from "vitest";
 import { readJson } from "../helpers/json.js";

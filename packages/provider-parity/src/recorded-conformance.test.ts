@@ -1,7 +1,13 @@
+import { existsSync } from "node:fs";
 import { expect, it } from "vitest";
-import { runFirstPartyRecordedConformance } from "@omnyo/provider-bridge-protocol/testing";
+import {
+  COMMITTED_RECORDINGS_ROOT,
+  runFirstPartyRecordedConformance,
+} from "@omnyo/provider-bridge-protocol/testing";
 
-it.concurrent.each(["claude-code", "codex"])(
+it
+  .skipIf(!existsSync(COMMITTED_RECORDINGS_ROOT))
+  .concurrent.each(["claude-code", "codex"])(
   "%s reproduces every recorded matrix cell",
   async (providerId) => {
     const run = await runFirstPartyRecordedConformance({

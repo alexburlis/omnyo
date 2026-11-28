@@ -40,7 +40,9 @@ describe("repoNameSchema path traversal and option hardening (ISS-012)", () => {
   });
 
   it("filters traversal and leading-hyphen entries out of extraRepos", () => {
-    const parsed = parseExtraRepos("alexburlis/omnyo ../user owner/.. -bad/repo owner/-flag ok/app");
+    const parsed = parseExtraRepos(
+      "alexburlis/omnyo ../user owner/.. -bad/repo owner/-flag ok/app",
+    );
 
     expect(parsed.repos).toEqual(["alexburlis/omnyo", "ok/app"]);
     expect(parsed.ignored).toEqual(["../user", "owner/..", "-bad/repo", "owner/-flag"]);

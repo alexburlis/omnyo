@@ -25,10 +25,10 @@
 
 ## 3. Proposed End State & Preservation Argument
 
-1. Extract pure DB-read -> projection -> redaction -> response-shaping helpers (shared by `timeline-worker.ts`, `timeline-page-builder.ts`, and `routes/threads/data.ts`), keeping `worker_threads` structured-clone transport at the worker boundary only. *(Coordinate with `ISS-034` to align `{ invalidJsonText: "withhold" }` cleanly.)*
+1. Extract pure DB-read -> projection -> redaction -> response-shaping helpers (shared by `timeline-worker.ts`, `timeline-page-builder.ts`, and `routes/threads/data.ts`), keeping `worker_threads` structured-clone transport at the worker boundary only. _(Coordinate with `ISS-034` to align `{ invalidJsonText: "withhold" }` cleanly.)_
 2. Extract `createSingleRunnerJobQueue<TJob, TInput>()` in `apps/server/src/services/plugins/single-runner-job-queue.ts` and share `respondWithInstallJob` between `routes/plugin-install-jobs.ts` and `routes/plugins.ts`.
 3. Extract a cohesive `createBackgroundWorkSupervisor(deps)` helper inside `apps/server/src/start-server.ts` with one `startAll()` and one `stopAll()` called uniformly by initial boot, maintenance suspend/resume, and shutdown (and declare `sweepDeps` before `appUpdate` callbacks).
-4. Deduplicate the redundant 10-field cache key suffix in `routes/threads/data.ts:453-467` (keeping every distinct input field represented exactly once in the cache key!) and move `buildThreadConversationOutline` into `apps/server/test/` test helpers. *(Keep the two 8 MB LRU caches `timelineCache` and `timelineLatestRowsCache` separate unless a dedicated benchmark proves merging preserves tail-append hit rates.)*
+4. Deduplicate the redundant 10-field cache key suffix in `routes/threads/data.ts:453-467` (keeping every distinct input field represented exactly once in the cache key!) and move `buildThreadConversationOutline` into `apps/server/test/` test helpers. _(Keep the two 8 MB LRU caches `timelineCache` and `timelineLatestRowsCache` separate unless a dedicated benchmark proves merging preserves tail-append hit rates.)_
 
 **Preservation Argument**: Wire JSON payloads, cache invalidation keys, worker-thread isolation, job HTTP status codes, and server lifecycle ordering remain 100% preserved while eliminating real drift between prod and tests.
 

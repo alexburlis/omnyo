@@ -5,29 +5,15 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    "lib": [
-      "ES2022",
-      "DOM"
-    ],
-    "types": [
-      "node"
-    ],
+    "lib": ["ES2022", "DOM"],
+    "types": ["node"],
     "paths": {
-      "@/*": [
-        "./*"
-      ]
+      "@/*": ["./*"]
     },
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
     "noUncheckedSideEffectImports": false
   },
-  "include": [
-    "*.ts",
-    "*.tsx",
-    "tests",
-    "components/ui/button.tsx",
-    "components/ui/icon.tsx",
-    "lib"
-  ]
+  "include": ["*.ts", "*.tsx", "tests", "components/ui/button.tsx", "components/ui/icon.tsx", "lib"]
 }

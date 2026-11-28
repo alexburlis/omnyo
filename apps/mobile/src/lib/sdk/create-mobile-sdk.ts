@@ -1,4 +1,7 @@
-import { createBrowserOmnyoSdk, type BrowserOmnyoSdk } from "@omnyo/sdk/browser";
+import {
+  createBrowserOmnyoSdk,
+  type BrowserOmnyoSdk,
+} from "@omnyo/sdk/browser";
 import type { ServerProfile } from "../profiles/profile";
 import {
   createMobileRealtime,

@@ -704,7 +704,9 @@ describe("PluginCollectionToolbar", () => {
     expect(screen.getByLabelText("Parameters").textContent).toContain(
       "direction=asc",
     );
-    expect(screen.queryByRole("menuitemradio", { name: "Installs" })).toBeNull();
+    expect(
+      screen.queryByRole("menuitemradio", { name: "Installs" }),
+    ).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "Clear sort" }));
     expect(screen.getByLabelText("Parameters").textContent).toBe(
       "query=Memory&category=security&source=user",

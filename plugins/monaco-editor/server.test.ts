@@ -126,7 +126,10 @@ describe("caller authorization and host containment", () => {
     const { harness, read, write, listPaths } = await setup();
 
     const rogue = {
-      experimental_caller: { kind: "plugin", pluginId: "other-plugin" } as const,
+      experimental_caller: {
+        kind: "plugin",
+        pluginId: "other-plugin",
+      } as const,
     };
 
     await expect(harness.callRpc("assets", null, rogue)).rejects.toThrow(
@@ -135,9 +138,9 @@ describe("caller authorization and host containment", () => {
     await expect(
       harness.callRpc("read", { source, path: "notes/document.txt" }, rogue),
     ).rejects.toThrow(/not authorized/);
-    await expect(
-      harness.callRpc("tree", { source }, rogue),
-    ).rejects.toThrow(/not authorized/);
+    await expect(harness.callRpc("tree", { source }, rogue)).rejects.toThrow(
+      /not authorized/,
+    );
     await expect(
       harness.callRpc(
         "write",

@@ -19,9 +19,7 @@ const RUNTIME_PAYLOAD_TESTS = new Set([
 let selectedArgs = args;
 
 if (!selectedArgs.length) {
-  const hasRuntimePayload = await access(
-    resolve(root, "generated/runtime-payload.js"),
-  )
+  const hasRuntimePayload = await access(resolve(root, "generated/runtime-payload.js"))
     .then(() => true)
     .catch(() => false);
 

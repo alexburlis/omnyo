@@ -95,7 +95,10 @@ export function assertSafeGitRefArgument(
 }
 
 export function isPathInsideRoot(root: string, candidate: string): boolean {
-  const relativePath = path.relative(path.resolve(root), path.resolve(candidate));
+  const relativePath = path.relative(
+    path.resolve(root),
+    path.resolve(candidate),
+  );
 
   return (
     relativePath === "" ||
@@ -555,8 +558,9 @@ export function createGitQueries(
       .map((line) => line.split("\0"));
 
     const originHeadBranch = parseOriginHeadBranchName(
-      records.find(([refname]) => refname === "refs/remotes/origin/HEAD")?.[2] ??
-        "",
+      records.find(
+        ([refname]) => refname === "refs/remotes/origin/HEAD",
+      )?.[2] ?? "",
     );
 
     if (originHeadBranch !== undefined) {

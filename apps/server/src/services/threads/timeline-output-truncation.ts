@@ -1,4 +1,7 @@
-import type { ThreadTimelineResponse, TimelineRow } from "@omnyo/server-contract";
+import type {
+  ThreadTimelineResponse,
+  TimelineRow,
+} from "@omnyo/server-contract";
 
 export const DEFAULT_MAX_INLINE_OUTPUT_CHARS = 32_000;
 

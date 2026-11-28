@@ -17,13 +17,14 @@
   - The remaining 2 standalone plugins (`standalone-plugins/chime` and `standalone-plugins/workdesk`) have neither `.oxlintrc.json` nor `tools/oxlint/anti-slop` and define no `lint` script.
 - **Byte-for-byte parity**: `diff -rq` excluding provenance/metadata files proves **zero byte differences in any `.ts` rule or vendor source file** across all 24 copies and root `tools/oxlint/anti-slop/`. Differences are strictly 9 fragmented provenance filenames (`LICENSE`, `UPSTREAM.md`, `package.json`, `pristine-manifest.json`, `SOURCE-SHA256.txt`, `PRISTINE.json`, `UPSTREAM.sha256`, `PRISTINE.sha256`, `source-snapshot.json`, `upstream-pristine.tar.gz`).
 - **Critical Counterevidence (Why `conditional`)**:
-  - `standalone-plugins/README.md:3-6` states: *"Each folder here is an Omnyo plugin that builds on its own, outside the pnpm workspace... and runs its own lint, format, typecheck and tests."*
+  - `standalone-plugins/README.md:3-6` states: _"Each folder here is an Omnyo plugin that builds on its own, outside the pnpm workspace... and runs its own lint, format, typecheck and tests."_
   - All 24 `.oxlintrc.json` files specify `"specifier": "./tools/oxlint/anti-slop/index.ts"`. Simply repointing them to `"../../tools/oxlint/anti-slop/index.ts"` works inside this monorepo, **but breaks standalone `pnpm lint` if a plugin directory is copied out of the monorepo**.
   - `anti-slop` is strictly a dev-time linter — `package-runtime.mjs` never copies `tools/` into built plugin runtime bundles.
 
 ## 3. Proposed End State & Preservation Argument
 
 Choose one of two explicit owner options:
+
 - **Option A (In-Repo Monorepo Reference — Fastest)**: Update `standalone-plugins/README.md` to document that standalone plugins share root `tools/oxlint/anti-slop/` while hosted in this monorepo (and re-vendor via `install-anti-slop` only if exported standalone), repoint all 24 (and optionally add `.oxlintrc.json` to `chime` & `workdesk`) to `"../../tools/oxlint/anti-slop/index.ts"`, and delete all 24 `standalone-plugins/*/tools/oxlint/anti-slop/` trees.
 - **Option B (Published/Shared Dev Package — Preserves Out-of-Repo Standalone Lint)**: Publish `anti-slop` (or a thin internal/npm dev package) and reference it via `devDependencies` in each standalone plugin's `package.json` + `.oxlintrc.json`, deleting all 24 vendored source trees while keeping out-of-repo `pnpm lint` 100% intact.
 

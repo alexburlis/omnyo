@@ -162,7 +162,6 @@ describe("plugin catalog queries", () => {
           installed: false,
           conflictingInstallSource: null,
           installedByDefault: false,
-          installs: null,
           compatible: false,
           incompatibleReason: "requires Omnyo >= 0.15",
         },

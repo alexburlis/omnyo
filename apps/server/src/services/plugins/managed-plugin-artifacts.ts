@@ -423,9 +423,9 @@ export function createManagedPluginArtifacts(
         return directEntry.integrity;
       }
 
-      const targetRoot = await realpath(npmPackageRoot(prefix, packageName)).catch(
-        () => resolve(npmPackageRoot(prefix, packageName)),
-      );
+      const targetRoot = await realpath(
+        npmPackageRoot(prefix, packageName),
+      ).catch(() => resolve(npmPackageRoot(prefix, packageName)));
 
       const suffix = `/${directKey}`;
 
@@ -441,7 +441,10 @@ export function createManagedPluginArtifacts(
           continue;
         }
 
-        const candidateRoots = [resolve(prefix, key), resolve(process.cwd(), key)];
+        const candidateRoots = [
+          resolve(prefix, key),
+          resolve(process.cwd(), key),
+        ];
 
         for (const candidateRoot of candidateRoots) {
           const resolvedCandidate = await realpath(candidateRoot).catch(

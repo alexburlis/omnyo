@@ -206,7 +206,11 @@ describe("runSourceShim", () => {
           ...state,
           pending: setup.pending,
         }));
-        writeRepoFile(setup.checkout, "packages/omnyo-app/package.json", "{}\n");
+        writeRepoFile(
+          setup.checkout,
+          "packages/omnyo-app/package.json",
+          "{}\n",
+        );
 
         return { code: APP_UPDATE_RESTART_EXIT_CODE, signal: null };
       },

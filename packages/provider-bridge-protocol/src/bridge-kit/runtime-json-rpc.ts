@@ -443,9 +443,7 @@ function formatBridgeCommandZodIssues(error: z.ZodError): string {
     .join("; ");
 }
 
-export function createBridgeCommandDecoder<
-  TCommand extends { method: string },
->(
+export function createBridgeCommandDecoder<TCommand extends { method: string }>(
   schema: BridgeCommandDiscriminatedUnion<TCommand>,
 ): (raw: unknown) => DecodedBridgeCommandRequest<TCommand> {
   const knownMethods = new Set<string>(

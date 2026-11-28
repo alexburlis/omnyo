@@ -51,7 +51,10 @@ export function resolveBuiltinSkillsRootPath(): string {
         "../../../../../plugins/omnyo-guide/skills",
       ),
     )
-      ? path.resolve(builtinSkillsModuleDir, "../../../../../plugins/omnyo-guide")
+      ? path.resolve(
+          builtinSkillsModuleDir,
+          "../../../../../plugins/omnyo-guide",
+        )
       : builtinSkillsModuleDir,
   });
 }

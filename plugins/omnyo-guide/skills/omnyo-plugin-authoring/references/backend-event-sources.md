@@ -71,17 +71,17 @@ export default async function plugin(api: PluginApi) {
 
 ## Declaration
 
-| Field       | Rule                                                                                                                                                                   |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Field       | Rule                                                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `family`    | 2 to 32 lowercase letters, digits or dashes, starting with a letter. Unique across plugins; `host-reconnect`, `coordinator-version` and `automation-run` belong to Omnyo. |
 | `label`     | What fires, at most 80 characters. `omnyo wait sources` shows it.                                                                                                         |
-| `keyFormat` | The key shape, starting with `<family>:`, at most 120 characters.                                                                                                      |
-| `examples`  | One to five complete keys. Each must pass `validate`; registration throws otherwise.                                                                                   |
-| `approval`  | `none`, or `owner` when watching a key runs something on the owner's behalf, such as a command or a request to an arbitrary URL.                                       |
+| `keyFormat` | The key shape, starting with `<family>:`, at most 120 characters.                                                                                                         |
+| `examples`  | One to five complete keys. Each must pass `validate`; registration throws otherwise.                                                                                      |
+| `approval`  | `none`, or `owner` when watching a key runs something on the owner's behalf, such as a command or a request to an arbitrary URL.                                          |
 | `validate`  | Returns why a target is malformed, or `null`. It runs synchronously inside `omnyo wait`, so keep it pure and cheap: shape only, no I/O.                                   |
 | `describe`  | The Waiting row text for one target. Omnyo clips it to 60 characters.                                                                                                     |
-| `poll`      | `{ everyMs, check }`, or `null` for a push source. `everyMs` is at least 60 000.                                                                                       |
-| `proof`     | A read-only access check that returns what it proved, such as "gh is signed in to github.com", or `null` when the source needs no access.                              |
+| `poll`      | `{ everyMs, check }`, or `null` for a push source. `everyMs` is at least 60 000.                                                                                          |
+| `proof`     | A read-only access check that returns what it proved, such as "gh is signed in to github.com", or `null` when the source needs no access.                                 |
 
 Registration throws for an invalid declaration or a family another plugin
 registered. Families disappear when the plugin is disabled or reloads; register

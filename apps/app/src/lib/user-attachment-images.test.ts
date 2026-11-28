@@ -129,7 +129,7 @@ describe("sent attachment image sources", () => {
     ],
     [
       "C:\\Users\\Developer\\Pictures\\shot.png",
-      "/api/v1/threads/thread-1/host-files/C%3A/Users/developer/Pictures/shot.png",
+      "/api/v1/threads/thread-1/host-files/C%3A/Users/Developer/Pictures/shot.png",
     ],
     [
       "/Users/developer/Pictures/100% done.png",

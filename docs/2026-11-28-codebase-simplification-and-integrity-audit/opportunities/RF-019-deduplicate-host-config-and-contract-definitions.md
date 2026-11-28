@@ -16,7 +16,7 @@
      2. `packages/omnyo-app/scripts/build-host-artifact.mjs:50-61` (`daemonFiles`)
      3. `packages/omnyo-app/src/launcher.ts:2371-2422` (`requiredHostArtifactPaths`)
      4. `packages/omnyo-app/package.json:45-55` (`files`)
-   - *(Pairs directly with [`RF-009`](RF-009-delete-parcel-watcher-subprocess-and-catalog-watch-mode.md) removing the 9th bundle!)*
+   - _(Pairs directly with [`RF-009`](RF-009-delete-parcel-watcher-subprocess-and-catalog-watch-mode.md) removing the 9th bundle!)_
 3. **2× Drifted Machine Service-File Discovery (`@omnyo/config` vs `apps/host-daemon`)**:
    - `packages/config/src/machine-service.ts` (182L) and `apps/host-daemon/src/server-move/service-definition.ts` (539L) duplicate LaunchAgent plist, systemd user unit, and `<dataDir>/systemd` scanning, `app.omnyo.host-daemon.` / `omnyo-host-daemon-` naming, XML/systemd unescaping, and `OMNYO_DATA_DIR` matching.
    - **Active Drift ([`ISS-035`](../incidental-findings.md#iss-035--remaining-verified-p2-functional-portability-and-performance-bugs))**: `machine-service.ts:51-75` uses naive regexes lacking numeric XML entity decoding and multi-assignment systemd `Environment=` parsing, and filters `<dataDir>/systemd` by `omnyo-host-daemon-` whereas `service-definition.ts:112-115` accepts any `.service`.

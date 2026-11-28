@@ -3,7 +3,10 @@ import {
   createRealtimeSocketAdapter,
   wrapStandardWebsocket,
 } from "./realtime-client.js";
-import type { OmnyoRealtimeSocket, OmnyoRealtimeSocketFactory } from "./transport.js";
+import type {
+  OmnyoRealtimeSocket,
+  OmnyoRealtimeSocketFactory,
+} from "./transport.js";
 
 function decodeWsMessageData(data: RawData): string {
   if (typeof data === "string") {
