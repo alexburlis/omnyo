@@ -45,11 +45,6 @@
     "icon": "Code"
   },
   {
-    "id": "github",
-    "name": "GitHub",
-    "icon": "Github"
-  },
-  {
     "id": "omnyo--git",
     "name": "Git",
     "icon": "GitBranch"

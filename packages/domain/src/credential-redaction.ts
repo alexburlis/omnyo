@@ -72,7 +72,6 @@ function normalizeFieldName(name: string): string {
 
 function isTokenCounterField(normalized: string): boolean {
   return (
-    normalized === "TOKENS" ||
     normalized.endsWith("_TOKENS") ||
     /^(?:TOKEN_USAGE|TOKENS_USAGE|TOKEN_COUNTS?|TOKENS_USED|TOKEN_LIMITS?|TOKEN_BUDGETS?|TOKEN_WINDOW)$/.test(
       normalized,
@@ -83,7 +82,7 @@ function isTokenCounterField(normalized: string): boolean {
 function isNumericCounterField(name: string): boolean {
   const normalized = normalizeFieldName(name);
 
-  if (isTokenCounterField(normalized)) return true;
+  if (normalized === "TOKENS" || isTokenCounterField(normalized)) return true;
 
   return /(?:^|_)(?:USAGE|COUNTS?|TOTALS?|LIMITS?|BUDGETS?|SIZES?|LENGTHS?|WINDOW|MS|SECONDS|BYTES|CHARS)(?:_|$)/.test(
     normalized,
