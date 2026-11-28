@@ -10,9 +10,6 @@
   "asar": true,
   "asarUnpack": [
     "dist/omnyo-app-bridge.mjs",
-    "dist/desktop-profile-adoption-v1.cjs",
-    "dist/desktop-protected-store-*",
-    "dist/desktop-keychain-ui-fence-v1.node",
     "node_modules/**"
   ],
   "directories": {

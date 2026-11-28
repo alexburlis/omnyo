@@ -1,5 +1,6 @@
+import { createNodeOmnyoSdk } from "@omnyo/sdk";
 import { z } from "zod";
-import WebSocket from "ws";
+import { createDesktopRealtimeSocketFactory } from "./desktop-realtime-socket.js";
 
 const notificationSchema = z.object({
   id: z.string().min(1).max(200),
@@ -41,12 +42,6 @@ const threadReadSchema = z.object({
   metadata: z.object({
     listEntry: z.object({ lastReadAt: z.number() }),
   }),
-});
-
-const pluginChangeSchema = z.object({
-  type: z.literal("changed"),
-  entity: z.literal("system"),
-  changes: z.array(z.string()),
 });
 
 class DesktopNotificationsUnavailableError extends Error {}
@@ -225,13 +220,7 @@ export function startDesktopNotifications(
   },
 ) {
   const delivery = createDesktopNotificationDelivery(args);
-  const realtimeUrl = new URL("/ws", args.serverUrl);
-  realtimeUrl.protocol = realtimeUrl.protocol === "https:" ? "wss:" : "ws:";
   let stopped = false;
-  let socket: WebSocket | null = null;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  let heartbeatDeadline: ReturnType<typeof setTimeout> | null = null;
   let refreshing: Promise<Set<string>> | null = null;
   let refreshRequested = false;
   let presenceSupported = true;
@@ -314,16 +303,6 @@ export function startDesktopNotifications(
     return refreshing;
   }
 
-  function requestRefresh(): void {
-    void refresh().catch((error: unknown) => {
-      if (stopped) return;
-      args.onError(error);
-
-      if (error instanceof DesktopNotificationsUnavailableError) return;
-      socket?.close();
-    });
-  }
-
   function reportPresence(presence: DesktopPresence = args.readPresence()) {
     if (stopped || !presenceSupported) return;
 
@@ -346,98 +325,84 @@ export function startDesktopNotifications(
       });
   }
 
-  function clearHeartbeat(): void {
-    if (heartbeatTimer !== null) clearInterval(heartbeatTimer);
+  let socketController: ReturnType<
+    typeof createDesktopRealtimeSocketFactory
+  > | null = null;
 
-    if (heartbeatDeadline !== null) clearTimeout(heartbeatDeadline);
-    heartbeatTimer = null;
-    heartbeatDeadline = null;
+  function requestRefresh(): void {
+    void refresh().catch((error: unknown) => {
+      if (stopped) return;
+      args.onError(error);
+
+      if (error instanceof DesktopNotificationsUnavailableError) return;
+      socketController?.closeActiveSocket();
+    });
   }
 
-  function reconnect(): void {
-    clearHeartbeat();
-
-    if (stopped || reconnectTimer !== null) return;
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      void connect();
-    }, 1_000);
-  }
-
-  async function connect(): Promise<void> {
-    try {
-      const cookie = await args.getCookie();
-
+  socketController = createDesktopRealtimeSocketFactory({
+    origin: new URL(args.serverUrl).origin,
+    handshakeTimeoutMs: 10_000,
+    getCookie: args.getCookie,
+    heartbeatIntervalMs: 30_000,
+    heartbeatTimeoutMs: 10_000,
+    onHeartbeatTick: () => reportPresence(),
+    onMessage(rawText) {
       if (stopped) return;
 
-      const next = new WebSocket(realtimeUrl, {
-        headers: { origin: new URL(args.serverUrl).origin, cookie },
-        handshakeTimeout: 10_000,
-      });
+      try {
+        const message: unknown = JSON.parse(rawText);
 
-      socket = next;
-      next.on("open", () => {
-        presenceSupported = true;
-        next.send(
-          JSON.stringify({
-            type: "subscribe",
-            target: { kind: "thread-list" },
-          }),
-        );
-        requestRefresh();
-        reportPresence();
-        heartbeatTimer = setInterval(() => {
-          reportPresence();
+        const signal = notificationSignalSchema.safeParse(message);
 
-          if (heartbeatDeadline !== null || next.readyState !== WebSocket.OPEN)
-            return;
-          next.send(JSON.stringify({ type: "ping" }));
-          heartbeatDeadline = setTimeout(() => next.close(), 10_000);
-        }, 30_000);
-      });
-      next.on("message", (data) => {
-        if (stopped) return;
+        const threadRead = threadReadSchema.safeParse(message);
 
-        if (heartbeatDeadline !== null) clearTimeout(heartbeatDeadline);
-        heartbeatDeadline = null;
+        if (
+          threadRead.success &&
+          threadRead.data.changes.includes("read-state-changed")
+        )
+          delivery.withdrawThread(threadRead.data.id);
 
-        try {
-          const message: unknown = JSON.parse(data.toString());
-
-          const signal = notificationSignalSchema.safeParse(message);
-
-          const pluginChange = pluginChangeSchema.safeParse(message);
-
-          const threadRead = threadReadSchema.safeParse(message);
-
-          if (
-            threadRead.success &&
-            threadRead.data.changes.includes("read-state-changed")
-          )
-            delivery.withdrawThread(threadRead.data.id);
-
-          if (
-            signal.success ||
-            (pluginChange.success &&
-              pluginChange.data.changes.includes("plugins-changed"))
-          )
-            requestRefresh();
-        } catch {
-          args.onError(new Error("Invalid notification socket message"));
-        }
-      });
-      next.on("close", reconnect);
-      next.on("error", (error) => {
-        if (!stopped) args.onError(error);
-        next.close();
-      });
-    } catch (error) {
+        if (signal.success) requestRefresh();
+      } catch {
+        args.onError(new Error("Invalid notification socket message"));
+      }
+    },
+    onError(error) {
       if (!stopped) args.onError(error);
-      reconnect();
-    }
-  }
+    },
+  });
 
-  void connect();
+  const sdk = createNodeOmnyoSdk({
+    baseUrl: args.serverUrl,
+    fetch: args.fetchImpl,
+    websocket: socketController.websocket,
+  });
+
+  const unsubscribeConnection = sdk.subscribe({
+    event: "realtime:connection",
+    callback(event) {
+      if (stopped || event.state !== "connected") return;
+      presenceSupported = true;
+      requestRefresh();
+      reportPresence();
+    },
+  });
+
+  const unsubscribeThreads = sdk.subscribe({
+    event: "thread:changed",
+    callback() {},
+  });
+
+  const unsubscribeSystem = sdk.subscribe({
+    event: "system:changed",
+    callback(event) {
+      if (stopped) return;
+
+      if (event.changes.includes("plugins-changed")) {
+        requestRefresh();
+      }
+    },
+  });
 
   return {
     refresh: requestRefresh,
@@ -447,10 +412,10 @@ export function startDesktopNotifications(
     },
     stop(): void {
       stopped = true;
-      clearHeartbeat();
-
-      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
-      socket?.close();
+      unsubscribeSystem();
+      unsubscribeThreads();
+      unsubscribeConnection();
+      socketController?.closeActiveSocket();
       delivery.stop();
     },
   };

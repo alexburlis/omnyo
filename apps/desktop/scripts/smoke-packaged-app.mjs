@@ -58,30 +58,6 @@ function writeNotFound(response) {
   response.end(JSON.stringify({ message: "not found" }));
 }
 
-function createDesktopVersionFeed(platform, version) {
-  return {
-    schemaVersion: 1,
-
-    channel: releaseChannel,
-    platform,
-    version,
-    releaseDate: new Date(0).toISOString(),
-    releaseName: `Omnyo desktop ${version}`,
-    releaseNotes: null,
-    minimumSystemVersion: null,
-    files: [
-      {
-        url: "https://example.invalid/omnyo.zip",
-        sha512: "smoke",
-        size: 0,
-      },
-    ],
-    path: "omnyo.zip",
-    sha512: "smoke",
-    stagingPercentage: null,
-  };
-}
-
 function renderSmokePage(expectedDesktopPlatform, expectedDesktopVersion) {
   return `<!doctype html>
 <meta charset="utf-8">
@@ -167,18 +143,6 @@ async function startSmokeServer({
         primaryHostPlatform: null,
         voiceTranscriptionEnabled: false,
       });
-
-      return;
-    }
-
-    if (request.url === "/desktop-version.json") {
-      writeJson(
-        response,
-        createDesktopVersionFeed(
-          expectedDesktopPlatform,
-          expectedDesktopVersion,
-        ),
-      );
 
       return;
     }
@@ -355,7 +319,6 @@ async function smokePackagedApp() {
     expectedDesktopVersion: desktopVersion,
   });
 
-  const serverUrl = `http://127.0.0.1:${smokeServer.port}`;
   const stdout = [];
   const stderr = [];
 
@@ -365,7 +328,6 @@ async function smokePackagedApp() {
 
     OMNYO_DESKTOP_ATTACH_WITHOUT_PROMPT: "1",
     OMNYO_DESKTOP_OPEN_DEVTOOLS: "0",
-    OMNYO_DESKTOP_VERSION_FEED_URL: `${serverUrl}/desktop-version.json`,
     OMNYO_SERVER_PORT: String(smokeServer.port),
   };
 

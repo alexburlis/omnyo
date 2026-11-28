@@ -184,3 +184,39 @@ test("the public app uses only its marked fresh profile and rejects private prof
     "preserve",
   );
 });
+
+test("recognizes previously adopted Omnyo Private profile directories on disk", async () => {
+  const root = await fixture();
+  const adoptedPath = join(root, "Omnyo Private");
+  await mkdir(adoptedPath, { mode: 0o700 });
+  await writeFile(
+    join(adoptedPath, "product-profile-v1.json"),
+    JSON.stringify({
+      version: 1,
+      kind: "adopted",
+      applicationName: "Omnyo Private",
+      jobDir: "/previous-job",
+      bindingSha256: "a".repeat(64),
+    }) + "\n",
+    { mode: 0o600 },
+  );
+  await writeFile(join(adoptedPath, "existing-state"), "kept");
+
+  expect(
+    prepareDesktopProfilePathV1({
+      appDataPath: root,
+      applicationName: "Omnyo Private",
+      explicitUserDataPath: null,
+    }),
+  ).toBe(adoptedPath);
+  expect(await readFile(join(adoptedPath, "existing-state"), "utf8")).toBe(
+    "kept",
+  );
+  expect(() =>
+    prepareDesktopProfilePathV1({
+      appDataPath: root,
+      applicationName: "Omnyo Private Nightly",
+      explicitUserDataPath: adoptedPath,
+    }),
+  ).toThrow("another application identity");
+});

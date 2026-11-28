@@ -117,7 +117,6 @@ export function RootNavigator() {
           name="connect/index"
           options={{ title: "Omnyo connect", ...MODAL_SCREEN_OPTIONS }}
         />
-        <Stack.Screen name="dev/webview-spike" options={hiddenHeader} />
         <Stack.Screen name="e2e/reset" options={hiddenHeader} />
       </Stack>
     </NavigationThemeProvider>

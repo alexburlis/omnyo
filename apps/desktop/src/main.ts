@@ -19,14 +19,6 @@ import {
   createDesktopReleaseConfig,
   resolveDesktopBuildPlatform,
 } from "../scripts/desktop-release-channel.mjs";
-import {
-  desktopProfileStorageNameV1,
-  desktopProfileOriginWindowUrlV1Sync,
-  desktopProfileOriginWindowV1Sync,
-  acceptDesktopProfileOriginWindowV1,
-  desktopProfileAdmittedOriginMappingV1Sync,
-} from "./desktop-profile-adoption-v1.js";
-import { initializeDesktopProfileStorageV1 } from "./desktop-profile-storage-v1.js";
 import { profileDesktopRenderer } from "./desktop-renderer-profile.js";
 import { registerServerChoiceIpc } from "./server-choice-ipc.js";
 import { randomUUID } from "node:crypto";
@@ -95,11 +87,16 @@ import {
   type OmnyoDesktopInfo,
   type OmnyoDesktopWindowState,
 } from "@omnyo/desktop-contract";
-import {
-  serverMessageLenientSchema,
-  type ClientMessage,
-} from "@omnyo/server-contract";
+import { createNodeOmnyoSdk } from "@omnyo/sdk";
 import { z } from "zod";
+import {
+  assertTrustedApplicationIpcSender,
+  assertTrustedDedicatedWindowIpcSender,
+  isTrustedApplicationIpcSender,
+  parseHttpOrigin,
+  type TrustedApplicationIpcSenderOptions,
+} from "./desktop-ipc-sender.js";
+import { createDesktopRealtimeSocketFactory } from "./desktop-realtime-socket.js";
 import {
   desktopNotificationGroupId,
   startDesktopNotifications,
@@ -247,7 +244,6 @@ import {
   resolveDesktopUpdateSupport,
   type DesktopAutoUpdateFeedConfig,
 } from "./desktop-update-provider.js";
-import type { DesktopUpdateService } from "./desktop-update-scheduler.js";
 import {
   createDesktopAutoUpdateService,
   createElectronAutoUpdaterAdapter,
@@ -474,8 +470,6 @@ let currentAppKeybindings: AppKeybindings = [];
 
 let currentApplicationMenuAccelerators = DEFAULT_APPLICATION_MENU_ACCELERATORS;
 
-let desktopUpdateService: DesktopUpdateService | null = null;
-
 let desktopAutoUpdateService: DesktopAutoUpdateService | null = null;
 
 let shellPathReady: Promise<void> = Promise.resolve();
@@ -496,6 +490,8 @@ let logViewerTailer: LogTailer | null = null;
 
 let logViewerWindow: BrowserWindow | null = null;
 
+let logViewerWindowUrl: string | null = null;
+
 let systemConfigSync: SystemConfigSync | null = null;
 
 let systemConfigRefreshToken = 0;
@@ -503,6 +499,36 @@ let systemConfigRefreshToken = 0;
 let refreshRemoteSystemConfig: (() => void) | null = null;
 
 const applicationWindowWebContentsIds = new Set<number>();
+
+function getAllowedApplicationOrigin(): string | null {
+  return parseHttpOrigin(currentWindowUrl);
+}
+
+function isAllowedApplicationLocalViewUrl(url: string): boolean {
+  if (!url.startsWith("data:")) return false;
+
+  if (url === currentWindowUrl) return true;
+
+  for (const id of applicationWindowWebContentsIds) {
+    if (desktopWindowFactory?.isAllowedLocalViewUrl(id, url) === true) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+const applicationIpcSenderOptions: TrustedApplicationIpcSenderOptions = {
+  applicationWindowWebContentsIds,
+  getAllowedAppOrigin: getAllowedApplicationOrigin,
+};
+
+const bootstrapApplicationIpcSenderOptions: TrustedApplicationIpcSenderOptions =
+  {
+    applicationWindowWebContentsIds,
+    getAllowedAppOrigin: getAllowedApplicationOrigin,
+    allowLocalViewUrl: isAllowedApplicationLocalViewUrl,
+  };
 
 const applicationWindowNavigationGenerations = new Map<number, number>();
 
@@ -707,7 +733,7 @@ async function showAboutDialog(): Promise<void> {
 function getCurrentDesktopInfo(): OmnyoDesktopInfo | null {
   const info = mergeDesktopUpdateInfo({
     autoInfo: desktopAutoUpdateService?.getInfo() ?? null,
-    feedInfo: desktopUpdateService?.getInfo() ?? null,
+    feedInfo: null,
   });
 
   if (info === null) {
@@ -790,6 +816,13 @@ function sendDesktopInfoChanged(): void {
   }
 
   for (const browserWindow of BrowserWindow.getAllWindows()) {
+    if (
+      browserWindow.isDestroyed() ||
+      browserWindow.webContents.isDestroyed()
+    ) {
+      continue;
+    }
+
     if (applicationWindowWebContentsIds.has(browserWindow.webContents.id)) {
       sendToApplicationRenderer(
         browserWindow,
@@ -1183,16 +1216,6 @@ function formatApiUrl(serverUrl: string): string {
   return url.toString();
 }
 
-function formatRealtimeUrl(serverUrl: string): string {
-  const url = new URL(serverUrl);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.pathname = "/ws";
-  url.search = "";
-  url.hash = "";
-
-  return url.toString();
-}
-
 async function fetchSystemConfig(args: SystemConfigRequestArgs) {
   const response = await args.fetchImpl(formatApiUrl(args.serverUrl));
 
@@ -1208,87 +1231,34 @@ async function fetchSystemConfig(args: SystemConfigRequestArgs) {
 }
 
 function createSystemConfigSync(serverUrl: string): SystemConfigSync {
-  const realtimeUrl = formatRealtimeUrl(serverUrl);
+  const socketController = createDesktopRealtimeSocketFactory();
 
-  const subscribeMessage: ClientMessage = {
-    type: "subscribe",
-    target: { kind: "system" },
-  };
+  const sdk = createNodeOmnyoSdk({
+    baseUrl: serverUrl,
+    websocket: socketController.websocket,
+  });
 
-  let reconnectTimer: NodeJS.Timeout | null = null;
-  let socket: WebSocket | null = null;
-  let stopped = false;
-
-  function clearReconnectTimer(): void {
-    if (reconnectTimer === null) {
-      return;
-    }
-
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
-
-  function scheduleReconnect(): void {
-    if (stopped || reconnectTimer !== null) {
-      return;
-    }
-
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      connect();
-    }, 1_000);
-  }
-
-  function handleMessage(event: MessageEvent): void {
-    if (typeof event.data !== "string") {
-      return;
-    }
-
-    try {
-      const parsed = serverMessageLenientSchema.safeParse(
-        JSON.parse(event.data),
-      );
-
-      if (!parsed.success) {
-        return;
-      }
-
-      if (
-        parsed.data.entity === "system" &&
-        parsed.data.changes.includes("config-changed")
-      ) {
+  const unsubscribeConnection = sdk.subscribe({
+    event: "realtime:connection",
+    callback(event) {
+      if (event.state === "connected") {
         void refreshSystemConfig({ fetchImpl: fetch, serverUrl });
       }
-    } catch {
-      return;
-    }
-  }
+    },
+  });
 
-  function connect(): void {
-    if (stopped) {
-      return;
-    }
-
-    socket = new WebSocket(realtimeUrl);
-    socket.addEventListener("open", () => {
-      socket?.send(JSON.stringify(subscribeMessage));
+  const unsubscribeConfig = sdk.subscribe({
+    event: "system:config-changed",
+    callback() {
       void refreshSystemConfig({ fetchImpl: fetch, serverUrl });
-    });
-    socket.addEventListener("message", handleMessage);
-    socket.addEventListener("close", scheduleReconnect);
-    socket.addEventListener("error", () => {
-      socket?.close();
-    });
-  }
-
-  connect();
+    },
+  });
 
   return {
     stop(): void {
-      stopped = true;
-      clearReconnectTimer();
-      socket?.close();
-      socket = null;
+      unsubscribeConfig();
+      unsubscribeConnection();
+      socketController.closeActiveSocket();
     },
   };
 }
@@ -2498,6 +2468,7 @@ function closeServerDaemonLogsWindow(): void {
 
   const browserWindow = logViewerWindow;
   logViewerWindow = null;
+  logViewerWindowUrl = null;
 
   if (browserWindow !== null && !browserWindow.isDestroyed()) {
     browserWindow.close();
@@ -2522,17 +2493,30 @@ async function handleOpenLogsFolder(): Promise<LogViewerOpenLogsFolderResult> {
 }
 
 function installLogViewerIpcHandlers(): void {
+  const logViewerSenderOptions = {
+    getWindowWebContentsId: () =>
+      logViewerWindow !== null && !logViewerWindow.isDestroyed()
+        ? logViewerWindow.webContents.id
+        : null,
+    getAllowedUrl: () => logViewerWindowUrl,
+    errorMessage: "Log viewer actions are limited to the log viewer window",
+  };
+
   ipcMain.handle(
     LOG_VIEWER_COPY_CHANNEL,
-    (_event, request: LogViewerCopyRequest) => {
+    (event, request: LogViewerCopyRequest) => {
+      assertTrustedDedicatedWindowIpcSender(event, logViewerSenderOptions);
+
       return clipboard.writeText(
         logViewerCopyRequestSchema.parse(request).text,
       );
     },
   );
-  ipcMain.handle(LOG_VIEWER_OPEN_LOGS_FOLDER_CHANNEL, () =>
-    handleOpenLogsFolder(),
-  );
+  ipcMain.handle(LOG_VIEWER_OPEN_LOGS_FOLDER_CHANNEL, (event) => {
+    assertTrustedDedicatedWindowIpcSender(event, logViewerSenderOptions);
+
+    return handleOpenLogsFolder();
+  });
 }
 
 async function loadLogViewerWindow(
@@ -2577,9 +2561,27 @@ async function loadLogViewerWindow(
     },
   });
 
+  const viewUrl = createLogViewerViewUrl({ logDir: args.logDir });
+
   logViewerLineBuffer = lineBuffer;
   logViewerTailer = tailer;
   logViewerWindow = browserWindow;
+  logViewerWindowUrl = viewUrl;
+
+  browserWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  browserWindow.webContents.on("will-frame-navigate", (event) => {
+    if (event.isMainFrame && event.url !== viewUrl) {
+      event.preventDefault();
+    }
+  });
+  browserWindow.webContents.on(
+    "will-redirect",
+    (event, url, _isInPlace, isMainFrame) => {
+      if (isMainFrame && url !== viewUrl) {
+        event.preventDefault();
+      }
+    },
+  );
 
   browserWindow.once("ready-to-show", () => {
     browserWindow.show();
@@ -2592,6 +2594,7 @@ async function loadLogViewerWindow(
 
     if (logViewerWindow === browserWindow) {
       logViewerWindow = null;
+      logViewerWindowUrl = null;
     }
 
     if (logViewerLineBuffer === lineBuffer) {
@@ -2601,7 +2604,7 @@ async function loadLogViewerWindow(
     lineBuffer.stop();
   });
 
-  await browserWindow.loadURL(createLogViewerViewUrl({ logDir: args.logDir }));
+  await browserWindow.loadURL(viewUrl);
   sendLogViewerSnapshot({
     browserWindow,
     lines: lineBuffer.lines(),
@@ -2796,7 +2799,6 @@ async function finishQuit(): Promise<void> {
   desktopBrowserBroker?.dispose();
   stopSystemConfigSync();
   connectSessionRenewal?.stop();
-  desktopUpdateService?.stop();
   desktopAutoUpdateService?.stop();
   desktopBrowserViewManager?.destroyAll();
   desktopFindViewManager?.destroyAll();
@@ -2807,14 +2809,15 @@ async function finishQuit(): Promise<void> {
 function registerDesktopUpdateIpc(): void {
   registerServerChoiceIpc({
     applicationWindowWebContentsIds,
+    getAllowedAppOrigin: getAllowedApplicationOrigin,
     onListRequested: () => connectServerSync?.onListRequested(),
     list: listServerChoices,
     select: setActiveServerTarget,
     onError: (error) =>
       desktopLogger.error(`Could not switch server: ${String(error)}`),
   });
-  registerDesktopWindowFocusIpc(applicationWindowWebContentsIds);
-  registerDesktopClipboardIpc(applicationWindowWebContentsIds);
+  registerDesktopWindowFocusIpc(applicationIpcSenderOptions);
+  registerDesktopClipboardIpc(applicationIpcSenderOptions);
   registerDesktopNativeFilesIpc({
     applicationWindowWebContentsIds,
     getApplicationNavigation(webContentsId) {
@@ -2836,6 +2839,10 @@ function registerDesktopUpdateIpc(): void {
     },
   });
   ipcMain.on(OMNYO_DESKTOP_ZOOM_COMMAND_CHANNEL, (event, payload: unknown) => {
+    if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
+      return;
+    }
+
     const parsed = omnyoDesktopZoomCommandSchema.safeParse(payload);
 
     if (parsed.success) {
@@ -2845,32 +2852,46 @@ function registerDesktopUpdateIpc(): void {
       );
     }
   });
-  ipcMain.handle(OMNYO_DESKTOP_GET_INFO_CHANNEL, () => {
+  ipcMain.handle(OMNYO_DESKTOP_GET_INFO_CHANNEL, (event) => {
+    assertTrustedApplicationIpcSender(
+      event,
+      bootstrapApplicationIpcSenderOptions,
+    );
+
     return getCurrentDesktopInfo();
   });
   ipcMain.handle(OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL, (event) => {
+    assertTrustedApplicationIpcSender(
+      event,
+      bootstrapApplicationIpcSenderOptions,
+    );
+
     return getSenderDesktopWindowState(event);
   });
-  ipcMain.handle(OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL, async () => {
-    await openServerDaemonLogs();
-  });
-  ipcMain.handle(OMNYO_DESKTOP_OPEN_DATA_DIRECTORY_CHANNEL, async () => {
+  ipcMain.handle(
+    OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL,
+    async (event) => {
+      assertTrustedApplicationIpcSender(event, applicationIpcSenderOptions);
+      await openServerDaemonLogs();
+    },
+  );
+  ipcMain.handle(OMNYO_DESKTOP_OPEN_DATA_DIRECTORY_CHANNEL, async (event) => {
+    assertTrustedApplicationIpcSender(event, applicationIpcSenderOptions);
     await openDataDirectory();
   });
-  ipcMain.handle(OMNYO_DESKTOP_CHECK_FOR_UPDATES_CHANNEL, async () => {
-    await Promise.all([
-      desktopUpdateService?.checkForUpdates() ?? Promise.resolve(null),
-      desktopAutoUpdateService?.checkForUpdates() ?? Promise.resolve(null),
-    ]);
+  ipcMain.handle(OMNYO_DESKTOP_CHECK_FOR_UPDATES_CHANNEL, async (event) => {
+    assertTrustedApplicationIpcSender(event, applicationIpcSenderOptions);
+    await (desktopAutoUpdateService?.checkForUpdates() ??
+      Promise.resolve(null));
 
     return getCurrentDesktopInfo();
   });
   ipcMain.handle(OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL, async (event) => {
-    if (
-      !applicationWindowWebContentsIds.has(event.sender.id) ||
-      event.senderFrame !== event.sender.mainFrame
-    )
-      throw new Error("Private update installation is unavailable");
+    assertTrustedApplicationIpcSender(event, {
+      ...applicationIpcSenderOptions,
+      frameErrorMessage: "Private update installation is unavailable",
+      originErrorMessage: "Private update installation is unavailable",
+    });
 
     if (privateUpdateInstaller === null)
       throw new Error("Private update installation is unavailable");
@@ -2888,8 +2909,7 @@ function registerDesktopUpdateIpc(): void {
     OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
     (event, enabled: unknown, directionalCommands: unknown) => {
       if (
-        !applicationWindowWebContentsIds.has(event.sender.id) ||
-        event.senderFrame !== event.sender.mainFrame ||
+        !isTrustedApplicationIpcSender(event, applicationIpcSenderOptions) ||
         typeof enabled !== "boolean"
       ) {
         return;
@@ -2916,7 +2936,11 @@ function registerDesktopUpdateIpc(): void {
       }
     },
   );
-  ipcMain.on(OMNYO_DESKTOP_SET_THEME_CHANNEL, (_event, payload: unknown) => {
+  ipcMain.on(OMNYO_DESKTOP_SET_THEME_CHANNEL, (event, payload: unknown) => {
+    if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
+      return;
+    }
+
     const parsed = omnyoDesktopThemeSchema.safeParse(payload);
 
     if (!parsed.success) {
@@ -2935,6 +2959,7 @@ function registerDesktopUpdateIpc(): void {
       page === null ||
       !page.actions.includes(action.data) ||
       !applicationWindowWebContentsIds.has(event.sender.id) ||
+      event.sender.isDestroyed() ||
       event.senderFrame !== event.sender.mainFrame ||
       event.senderFrame?.url !== page.url
     ) {
@@ -2944,7 +2969,11 @@ function registerDesktopUpdateIpc(): void {
     void runStartupAction(action.data, resolveApplicationWindow(event.sender));
   });
 
-  ipcMain.on(OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL, (_event, payload) => {
+  ipcMain.on(OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL, (event, payload) => {
+    if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
+      return;
+    }
+
     const parsed = openThreadResponseSchema.safeParse(payload);
 
     if (parsed.success) {
@@ -2954,6 +2983,15 @@ function registerDesktopUpdateIpc(): void {
     }
   });
   ipcMain.on(OMNYO_DESKTOP_CLOSE_WINDOW_RESPONSE_CHANNEL, (event, payload) => {
+    if (
+      !isTrustedApplicationIpcSender(
+        event,
+        bootstrapApplicationIpcSenderOptions,
+      )
+    ) {
+      return;
+    }
+
     const pending = pendingCloseWindowRequests.get(event.sender.id);
 
     if (pending !== undefined) {
@@ -2967,7 +3005,11 @@ function registerDesktopUpdateIpc(): void {
   });
   ipcMain.on(
     OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
-    (_event, payload: unknown) => {
+    (event, payload: unknown) => {
+      if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
+        return;
+      }
+
       const url = resolveDesktopExternalUrl(payload);
 
       if (url !== null) {
@@ -3369,7 +3411,6 @@ async function runDesktopApp(): Promise<void> {
     : applicationName;
 
   let profilePath: string;
-  let profileStorageName: string;
 
   try {
     if (app.isReady())
@@ -3386,11 +3427,7 @@ async function runDesktopApp(): Promise<void> {
     if (DESKTOP_RELEASE_CHANNEL === "public-beta")
       Object.assign(process.env, createPublicBetaEnvironment(profilePath));
     app.setPath("userData", profilePath);
-    profileStorageName =
-      applicationName === "Omnyo"
-        ? applicationName
-        : desktopProfileStorageNameV1(profilePath, applicationName);
-    app.setName(profileStorageName);
+    app.setName(displayName);
   } catch (error) {
     process.stderr.write(
       `Desktop profile startup refused: ${error instanceof Error ? error.message : "profile ownership is uncertain"}\n`,
@@ -3429,8 +3466,7 @@ async function runDesktopApp(): Promise<void> {
     if (
       !omnyoAppLoaded ||
       workflowImportServerUrl === null ||
-      !applicationWindowWebContentsIds.has(event.sender.id) ||
-      event.senderFrame !== event.sender.mainFrame ||
+      !isTrustedApplicationIpcSender(event, applicationIpcSenderOptions) ||
       event.sender.getURL() !==
         workflowImportDestination(workflowImportServerUrl)
     )
@@ -3454,10 +3490,7 @@ async function runDesktopApp(): Promise<void> {
   ipcMain.handle(
     DESKTOP_NOTIFICATION_DELIVER_CHANNEL,
     async (event, id: unknown) => {
-      if (
-        !applicationWindowWebContentsIds.has(event.sender.id) ||
-        event.senderFrame !== event.sender.mainFrame
-      )
+      if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions))
         return false;
       const parsed = z.string().min(1).max(200).safeParse(id);
 
@@ -3481,7 +3514,6 @@ async function runDesktopApp(): Promise<void> {
   });
   app.on("did-become-active", () => {
     desktopNotifications?.refresh();
-    void desktopUpdateService?.checkAfterActive();
     void desktopAutoUpdateService?.checkAfterActive();
     refreshRemoteSystemConfig?.();
     connectSessionRenewal?.renewIfDue();
@@ -3512,17 +3544,6 @@ async function runDesktopApp(): Promise<void> {
 
   await app.whenReady();
   watchDesktopPresence();
-  await initializeDesktopProfileStorageV1({
-    storageName: profileStorageName,
-    applicationName: displayName,
-    encryption: safeStorage,
-    async initializeCookies() {
-      await session.fromPartition("persist:omnyo-browser").cookies.get({});
-    },
-    setDisplayName(value) {
-      app.setName(value);
-    },
-  });
 
   const paths = createDesktopPathContext();
 
@@ -3609,6 +3630,7 @@ async function runDesktopApp(): Promise<void> {
     const dock = app.dock;
     registerDesktopAttentionIpc({
       applicationWindowWebContentsIds,
+      getAllowedAppOrigin: getAllowedApplicationOrigin,
       onChange: (active) => dock.setBadge(active ? "•" : ""),
     });
   }
@@ -3953,10 +3975,7 @@ async function runDesktopApp(): Promise<void> {
   ipcMain.on(
     OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
     (event, payload: unknown) => {
-      if (
-        !applicationWindowWebContentsIds.has(event.sender.id) ||
-        event.senderFrame !== event.sender.mainFrame
-      ) {
+      if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
         return;
       }
 
@@ -3971,10 +3990,7 @@ async function runDesktopApp(): Promise<void> {
     },
   );
   ipcMain.on(OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL, (event) => {
-    if (
-      !applicationWindowWebContentsIds.has(event.sender.id) ||
-      event.senderFrame !== event.sender.mainFrame
-    ) {
+    if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
       return;
     }
 
@@ -4022,7 +4038,10 @@ async function runDesktopApp(): Promise<void> {
       });
     },
   });
-  registerDesktopBrowserIpc(desktopBrowserViewManager);
+  registerDesktopBrowserIpc(
+    desktopBrowserViewManager,
+    applicationIpcSenderOptions,
+  );
 
   const browserImportService = createBrowserImportService({
     shellPathReady,
@@ -4066,7 +4085,8 @@ async function runDesktopApp(): Promise<void> {
   ipcMain.handle(
     OMNYO_DESKTOP_BROWSER_LIST_IMPORT_SOURCES_CHANNEL,
     async (event) => {
-      if (!applicationWindowWebContentsIds.has(event.sender.id)) return null;
+      if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions))
+        return null;
 
       return browserImportService.listImportSources();
     },
@@ -4079,7 +4099,7 @@ async function runDesktopApp(): Promise<void> {
 
       if (
         !parsed.success ||
-        !applicationWindowWebContentsIds.has(event.sender.id)
+        !isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)
       )
         return null;
       const manager = desktopBrowserViewManager;
@@ -4099,7 +4119,7 @@ async function runDesktopApp(): Promise<void> {
     OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
     (event) => {
       if (
-        !applicationWindowWebContentsIds.has(event.sender.id) ||
+        !isTrustedApplicationIpcSender(event, applicationIpcSenderOptions) ||
         process.platform !== "darwin"
       )
         return;
@@ -4109,7 +4129,7 @@ async function runDesktopApp(): Promise<void> {
     },
   );
   ipcMain.handle(OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL, (event) => {
-    return applicationWindowWebContentsIds.has(event.sender.id)
+    return isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)
       ? (desktopBrowserBroker?.getTarget(event.sender.id) ?? null)
       : null;
   });
@@ -4119,7 +4139,7 @@ async function runDesktopApp(): Promise<void> {
       const parsed = omnyoDesktopBrowserTabRefSchema.safeParse(payload);
 
       return parsed.success &&
-        applicationWindowWebContentsIds.has(event.sender.id)
+        isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)
         ? (desktopBrowserBroker?.getControl(
             event.sender.id,
             parsed.data.tabId,
@@ -4134,7 +4154,7 @@ async function runDesktopApp(): Promise<void> {
 
       if (
         parsed.success &&
-        applicationWindowWebContentsIds.has(event.sender.id)
+        isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)
       )
         desktopBrowserBroker?.takeOver(event.sender.id, parsed.data.tabId);
     },
@@ -4153,10 +4173,6 @@ async function runDesktopApp(): Promise<void> {
       return currentRuntime?.serverUrl ?? builtinServerUrl;
     },
   });
-
-  if (desktopUpdateSupport.versionCheck) {
-    desktopUpdateService?.start();
-  }
 
   if (desktopUpdateSupport.autoUpdate) {
     desktopAutoUpdateService.start();
@@ -4179,109 +4195,7 @@ async function runDesktopApp(): Promise<void> {
   existingServerDialogPreloadPath = resolvedExistingServerDialogPreloadPath;
   desktopWindowFactory = createDesktopWindowFactory({
     browserWindowCreator,
-    onNavigation({ stateKey, url, webContentsId }) {
-      if (applicationName === "Omnyo") return;
-      void (async () => {
-        const selected = desktopProfileOriginWindowV1Sync({
-          profilePath,
-          applicationName,
-          stateKey,
-        });
-
-        if (selected !== null && !selected.admitted) {
-          if (
-            new URL(url).origin !== selected.ticket.toOrigin ||
-            new URL(url).pathname === "/origin-adoption-v1.html"
-          )
-            return;
-          const contents = electronWebContents.fromId(webContentsId);
-
-          if (
-            contents === undefined ||
-            contents.isDestroyed() ||
-            contents.getURL() !== url
-          )
-            throw new Error(
-              "Native origin window changed before its admission receipt",
-            );
-          const receiptKey = `omnyo.origin-transfer.v1:native-window:${selected.ticket.id}`;
-
-          const controllerReceipt: unknown = await contents.executeJavaScript(
-            `JSON.parse(sessionStorage.getItem(${JSON.stringify(receiptKey)}))`,
-          );
-
-          const response = await contents.session.fetch(
-            selected.ticket.toOrigin +
-              "/api/v1/server/maintenance/origin-adoption-v1/check",
-            {
-              method: "POST",
-              credentials: "include",
-              headers: {
-                "content-type": "application/json",
-                origin: selected.ticket.toOrigin,
-              },
-              body: JSON.stringify({
-                ticket: selected.ticket,
-                action: "check",
-                payloadSha256: null,
-              }),
-            },
-          );
-
-          if (!response.ok)
-            throw new Error(
-              "Native origin window server admission was refused",
-            );
-          const serverReceipt: unknown = await response.json();
-
-          if (contents.isDestroyed() || contents.getURL() !== url)
-            throw new Error(
-              "Native origin window changed during server admission",
-            );
-          await acceptDesktopProfileOriginWindowV1({
-            profilePath,
-            applicationName,
-            stateKey,
-            controllerReceipt,
-            serverReceipt,
-          });
-        }
-
-        const mapping = desktopProfileAdmittedOriginMappingV1Sync({
-          profilePath,
-          applicationName,
-        });
-
-        if (mapping !== null && serverTargetStore !== null) {
-          await serverTargetStore.adoptOriginV1(mapping);
-
-          if (currentWindowUrl !== null) {
-            const target = new URL(currentWindowUrl);
-
-            if (target.origin === mapping.fromOrigin)
-              currentWindowUrl =
-                mapping.toOrigin +
-                target.pathname +
-                target.search +
-                target.hash;
-          }
-        }
-      })().catch(() =>
-        desktopLogger.warn(
-          "Saved native window admission remains pending; retry while the maintenance owner is held.",
-        ),
-      );
-    },
-    resolveInitialUrl({ stateKey, initialUrl }) {
-      if (applicationName === "Omnyo") return initialUrl;
-
-      return desktopProfileOriginWindowUrlV1Sync({
-        profilePath: app.getPath("userData"),
-        applicationName,
-        stateKey,
-        initialUrl,
-      });
-    },
+    getAllowedAppOrigin: getAllowedApplicationOrigin,
     createWindowStateKey() {
       return `window-${randomUUID()}`;
     },

@@ -2,13 +2,7 @@ import {
   migrateLegacyPrivateServerUrl,
   migrateLegacyRelayServerUrl,
 } from "@omnyo/connect-client";
-import {
-  adoptLegacyProfilesV1,
-  canonicalProfileIndexKey,
-  canonicalProfilePrefix,
-  parseProfileIndex,
-  type ProfileIndex,
-} from "./legacy-profile-storage-v1";
+import { z } from "zod";
 import {
   serverProfileSchema,
   type NewServerProfile,
@@ -21,9 +15,34 @@ import {
   type SecureStorageLike,
 } from "./secure-storage";
 
-export const PROFILE_INDEX_STORAGE_KEY = canonicalProfileIndexKey;
+export const PROFILE_INDEX_STORAGE_KEY = "omnyo.profiles.index";
 
-const PROFILE_STORAGE_KEY_PREFIX = canonicalProfilePrefix;
+const PROFILE_STORAGE_KEY_PREFIX = "omnyo.profile.";
+
+const profileIndexSchema = z
+  .object({
+    ids: z.array(z.string().min(1)),
+    activeProfileId: z.string().min(1).nullable(),
+  })
+  .strict()
+  .refine(
+    (index) =>
+      new Set(index.ids).size === index.ids.length &&
+      (index.activeProfileId === null ||
+        index.ids.includes(index.activeProfileId)),
+  );
+
+type ProfileIndex = z.infer<typeof profileIndexSchema>;
+
+function parseProfileIndex(raw: string): ProfileIndex {
+  try {
+    return profileIndexSchema.parse(JSON.parse(raw));
+  } catch {
+    throw new Error(
+      "Saved server profile index is invalid; no profiles were replaced.",
+    );
+  }
+}
 
 export function profileStorageKey(profileId: string): string {
   return `${PROFILE_STORAGE_KEY_PREFIX}${profileId}`;
@@ -134,7 +153,7 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
 
   async function doLoad(): Promise<ProfileStoreState> {
     setState({ ...state, status: "loading" });
-    const savedIndex = await adoptLegacyProfilesV1(storage);
+    const savedIndex = await storage.getItem(PROFILE_INDEX_STORAGE_KEY);
     const index = parseIndex(savedIndex);
 
     const profiles: ServerProfile[] = [];

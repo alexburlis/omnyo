@@ -570,7 +570,6 @@ async function measure() {
         OMNYO_DATA_DIR: dataDir,
         OMNYO_SERVER_PORT: String(port),
         OMNYO_DESKTOP_OPEN_DEVTOOLS: "0",
-        OMNYO_DESKTOP_VERSION_FEED_URL: `${serverUrl}/desktop-version.json`,
       });
       const spawnedAtEpochMs = Date.now();
       const observation = { index, generation, apiFailure, spawnedAtEpochMs };

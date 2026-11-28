@@ -156,7 +156,7 @@ describe("matchProfileForWebLink", () => {
 
 describe("isDeveloperRoutePath", () => {
   it("recognises the route groups a release bundle does not ship", () => {
-    expect(isDeveloperRoutePath("/dev/webview-spike")).toBe(true);
+    expect(isDeveloperRoutePath("/dev/tools")).toBe(true);
     expect(isDeveloperRoutePath("/e2e/reset?wipe=1")).toBe(true);
     expect(isDeveloperRoutePath("/webview")).toBe(false);
     expect(isDeveloperRoutePath("/development")).toBe(false);

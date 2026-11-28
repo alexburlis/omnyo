@@ -287,14 +287,13 @@ on each publish, so a single publisher is what keeps one platform from deleting
 another's binaries. Each platform has its own update feed file inside the same release
 tag:
 
-| Platform | Artifacts              | electron-updater metadata | Version feed                   |
-| -------- | ---------------------- | ------------------------- | ------------------------------ |
-| macOS    | `.zip` (arm64)         | `latest-mac.yml`          | `desktop-version.json`         |
-| Linux    | `.AppImage` (x64)      | `latest-linux.yml`        | `desktop-version-linux.json`   |
-| Windows  | `.exe` installer (x64) | `latest.yml`              | `desktop-version-windows.json` |
+| Platform | Artifacts              | electron-updater metadata |
+| -------- | ---------------------- | ------------------------- |
+| macOS    | `.zip` (arm64)         | `latest-mac.yml`          |
+| Linux    | `.AppImage` (x64)      | `latest-linux.yml`        |
+| Windows  | `.exe` installer (x64) | `latest.yml`              |
 
-macOS keeps the unsuffixed feed name because released macOS builds already
-request it. Linux artifacts are unsigned, and the Windows installer is unsigned
+Linux artifacts are unsigned, and the Windows installer is unsigned
 unless the Windows certificate secrets are configured; only the macOS binaries
 wait on the Apple signing secrets.
 
@@ -329,9 +328,6 @@ The nightly desktop is a separate installation:
 - app/update release: `desktop-nightly`
 - Windows install directory: `%LOCALAPPDATA%\Programs\omnyo-private-nightly`
 - update metadata: `nightly-mac.yml`, `nightly-linux.yml`, and `nightly.yml`
-  (Windows)
-- version feeds: `desktop-version.json` (macOS),
-  `desktop-version-linux.json` (Linux), and `desktop-version-windows.json`
   (Windows)
 - icon: `assets/icon-nightly.icns` and `assets/icon-nightly.png`
 
@@ -401,23 +397,20 @@ GitHub Actions secrets:
 Once those secrets are present, the next `Build Desktop` workflow run with
 `publish=true` and `release_channel=stable` signs the `.app`, notarizes it, and
 publishes the signed `.dmg` / `.zip` assets to `desktop-latest`. If no required
-signing secrets are configured, the workflow still builds unsigned artifacts, but
-the release job publishes only `desktop-version.json` and withholds unsigned
-binaries from `desktop-latest`. If only some required signing secrets are set,
+signing secrets are configured, the workflow still builds unsigned artifacts,
+withholding unsigned binaries from `desktop-latest`. If only some required signing secrets are set,
 the workflow fails before packaging so a misconfigured release cannot silently
 produce unsigned or signed-but-not-notarized artifacts.
 
 ## Auto-update
 
-The renderer update toast keeps using `desktop-version.json` as the lightweight
-feature surface. The installer path uses `electron-updater` against the same
-`desktop-latest` release asset directory and reads `latest-mac.yml`. These
-checks run in parallel on launch and every minute while enabled. App activation
-also checks when the previous attempt was at least one minute earlier. The
-JSON feed can show "update available" even when CI has published metadata only,
-while the Electron updater only flips the toast to "ready to install" after a
-signed update has actually downloaded. Local dev builds skip Electron auto-update
-unless `OMNYO_DESKTOP_AUTO_UPDATE=1` is set.
+The installer path uses `electron-updater` against the configured update feed
+(`public-beta-mac.yml` for public macOS builds, or `latest-mac.yml` / `latest.yml`
+for private builds). Checks run on launch and on the configured interval while
+enabled. App activation also checks when the previous attempt was at least one
+minute earlier. The toast flips to "ready to install" after a verified update
+has downloaded. Local dev builds skip Electron auto-update unless
+`OMNYO_DESKTOP_AUTO_UPDATE=1` is set.
 
 Upstream `bb Nightly` follows the equivalent isolated `desktop-nightly` release and
 `nightly-mac.yml`; it never reads or moves the stable feed. The scheduled

@@ -2,43 +2,63 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { crc32 } from "node:zlib";
+import { crc32, deflateRawSync } from "node:zlib";
 import { createPackage } from "@electron/asar";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   inspectDownloadedPrivateWindowsUpdate,
   inspectInstalledPrivateWindowsUpdate,
+  verifyWindowsAuthenticodeSignature,
 } from "../src/private-windows-update-artifact.js";
 
 const hash = (bytes: Buffer | string) =>
   createHash("sha256").update(bytes).digest("hex");
 
-function zip(entries: { path: string; bytes: Buffer }[]) {
+function zip(
+  entries: {
+    path: string;
+    bytes: Buffer;
+    deflated?: boolean;
+    declaredUncompressedSize?: number;
+  }[],
+) {
   const locals: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
 
   for (const entry of entries) {
     const name = Buffer.from(entry.path);
+
+    const compressed = entry.deflated
+      ? deflateRawSync(entry.bytes)
+      : entry.bytes;
+
+    const method = entry.deflated ? 8 : 0;
+
+    const uncompressedSize =
+      entry.declaredUncompressedSize ?? entry.bytes.length;
+
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(method, 8);
     local.writeUInt32LE(crc32(entry.bytes), 14);
-    local.writeUInt32LE(entry.bytes.length, 18);
-    local.writeUInt32LE(entry.bytes.length, 22);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(uncompressedSize, 22);
     local.writeUInt16LE(name.length, 26);
     const header = Buffer.alloc(46);
     header.writeUInt32LE(0x02014b50, 0);
     header.writeUInt16LE(20, 4);
     header.writeUInt16LE(20, 6);
+    header.writeUInt16LE(method, 10);
     header.writeUInt32LE(crc32(entry.bytes), 16);
-    header.writeUInt32LE(entry.bytes.length, 20);
-    header.writeUInt32LE(entry.bytes.length, 24);
+    header.writeUInt32LE(compressed.length, 20);
+    header.writeUInt32LE(uncompressedSize, 24);
     header.writeUInt16LE(name.length, 28);
     header.writeUInt32LE(offset, 42);
-    locals.push(local, name, entry.bytes);
+    locals.push(local, name, compressed);
     central.push(header, name);
-    offset += local.length + name.length + entry.bytes.length;
+    offset += local.length + name.length + compressed.length;
   }
 
   const directory = Buffer.concat(central);
@@ -281,4 +301,148 @@ describe("private Windows NSIS payload boundary", () => {
       }
     },
   );
+
+  it("rejects an executable entry whose inflated stream exceeds its declared uncompressed size", async () => {
+    const root = await mkdtemp(join(tmpdir(), "omnyo-windows-zipbomb-"));
+
+    try {
+      const { entries, release } = await fixture(root);
+
+      const inflatedExecutable = Buffer.alloc(64 * 1024, 0x41);
+
+      const metadataEntry = entries.find(
+        (entry) => entry.path === "resources/private-update-identity.json",
+      );
+
+      if (!metadataEntry) throw new Error("Missing metadata entry");
+
+      const updatedMetadata = {
+        ...JSON.parse(metadataEntry.bytes.toString("utf8")),
+        executableSha256: hash(inflatedExecutable),
+      };
+
+      const forgedEntries = entries.map((entry) => {
+        if (entry.path === "Omnyo.exe") {
+          return {
+            path: entry.path,
+            bytes: inflatedExecutable,
+            deflated: true,
+            declaredUncompressedSize: 16,
+          };
+        }
+
+        if (entry.path === "resources/private-update-identity.json") {
+          return {
+            path: entry.path,
+            bytes: Buffer.from(JSON.stringify(updatedMetadata)),
+          };
+        }
+
+        return entry;
+      });
+
+      const bytes = Buffer.concat([
+        Buffer.from("MZ inert NSIS header"),
+        zip(forgedEntries),
+        Buffer.from("inert NSIS footer"),
+      ]);
+
+      const file = join(root, "zipbomb.exe");
+      await writeFile(file, bytes);
+
+      await expect(
+        inspectDownloadedPrivateWindowsUpdate({
+          file,
+          release: {
+            ...release,
+            files: [
+              {
+                url: "zipbomb.exe",
+                size: bytes.length,
+                sha512: createHash("sha512").update(bytes).digest("base64"),
+              },
+            ],
+            omnyoPrivate: {
+              ...release.omnyoPrivate,
+              executableSha256: updatedMetadata.executableSha256,
+            },
+          },
+          currentVersion: "0.46.2+private.3",
+          expectedAppId: "dev.omnyo.private",
+          expectedProtocolVersion: 235,
+          verifyAuthenticodeSignature: async () => {},
+        }),
+      ).rejects.toThrow("Private Windows update artifact is invalid");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces Authenticode verification when supplied and validates PowerShell output", async () => {
+    const root = await mkdtemp(join(tmpdir(), "omnyo-windows-authcode-"));
+
+    try {
+      const { file, release } = await fixture(root);
+      const verifier = vi.fn(async () => {});
+
+      await expect(
+        inspectDownloadedPrivateWindowsUpdate({
+          file,
+          release,
+          currentVersion: "0.46.2+private.3",
+          expectedAppId: "dev.omnyo.private",
+          expectedProtocolVersion: 235,
+          verifyAuthenticodeSignature: verifier,
+        }),
+      ).resolves.toMatchObject({ runtimeVersion: "0.46.3+private.1" });
+      expect(verifier).toHaveBeenCalledWith(file);
+
+      await expect(
+        inspectDownloadedPrivateWindowsUpdate({
+          file,
+          release,
+          currentVersion: "0.46.2+private.3",
+          expectedAppId: "dev.omnyo.private",
+          expectedProtocolVersion: 235,
+          verifyAuthenticodeSignature: async () => {
+            throw new Error("unsigned");
+          },
+        }),
+      ).rejects.toThrow("Private Windows update artifact is invalid");
+
+      await expect(
+        verifyWindowsAuthenticodeSignature(file, {
+          execFileImpl: async (_cmd, _args, options) => {
+            expect(options.env.OMNYO_UPDATE_FILE_PATH).toBe(file);
+
+            return {
+              stdout: JSON.stringify({
+                Status: "Valid",
+                Thumbprint: "ABCDEF123456",
+              }),
+              stderr: "",
+            };
+          },
+        }),
+      ).resolves.toBeUndefined();
+
+      for (const payload of [
+        { Status: "NotSigned", Thumbprint: null },
+        { Status: "HashMismatch", Thumbprint: "ABCDEF123456" },
+        { Status: "Valid", Thumbprint: null },
+        { Status: "Valid", Thumbprint: "" },
+      ]) {
+        await expect(
+          verifyWindowsAuthenticodeSignature(file, {
+            execFileImpl: async () => ({
+              stdout: JSON.stringify(payload),
+              stderr: "",
+            }),
+          }),
+        ).rejects.toThrow();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

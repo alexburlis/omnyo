@@ -31,8 +31,14 @@ import { registerDesktopBrowserIpc } from "../src/desktop-browser-main-ipc.js";
 import type { DesktopBrowserViewManager } from "../src/desktop-browser-view.js";
 
 const electronMock = vi.hoisted(() => {
+  interface FakeFrame {
+    url: string;
+  }
+
   interface FakeWebContents {
     id: number;
+    mainFrame: FakeFrame;
+    isDestroyed(): boolean;
   }
 
   interface FakeBrowserWindow {
@@ -41,6 +47,7 @@ const electronMock = vi.hoisted(() => {
 
   interface FakeIpcEvent {
     sender: FakeWebContents;
+    senderFrame: FakeFrame | null;
   }
 
   type FakeIpcListener = (event: FakeIpcEvent, payload: unknown) => void;
@@ -101,8 +108,14 @@ type HostFocusCall = Parameters<DesktopBrowserViewManager["setHostFocus"]>[0];
 
 type EvaluateCall = Parameters<DesktopBrowserViewManager["evaluate"]>[0];
 
+interface FakeFrame {
+  url: string;
+}
+
 interface FakeWebContents {
   id: number;
+  mainFrame: FakeFrame;
+  isDestroyed(): boolean;
 }
 
 interface FakeBrowserWindow {
@@ -118,6 +131,7 @@ interface SendBrowserIpcArgs {
   channel: string;
   payload: unknown;
   sender: FakeWebContents;
+  senderFrame?: FakeFrame | null;
 }
 
 class RecordingDesktopBrowserViewManager implements DesktopBrowserViewManager {
@@ -246,26 +260,56 @@ class RecordingDesktopBrowserViewManager implements DesktopBrowserViewManager {
   }
 }
 
+const APP_ORIGIN = "http://127.0.0.1:38886";
+
+const registeredWebContentsIds = new Set<number>();
+
 let nextWebContentsId = 1;
 
 beforeEach(() => {
   electronMock.handlers.clear();
   electronMock.listeners.clear();
   electronMock.windowsBySender.clear();
+  registeredWebContentsIds.clear();
   nextWebContentsId = 1;
 });
 
-function createTrustedRenderer(label: string): FakeRenderer {
-  const sender = { id: nextWebContentsId };
+function createSenderOptions() {
+  return {
+    applicationWindowWebContentsIds: registeredWebContentsIds,
+    getAllowedAppOrigin: () => APP_ORIGIN,
+  };
+}
+
+function createTrustedRenderer(
+  label: string,
+  url = `${APP_ORIGIN}/threads/1`,
+): FakeRenderer {
+  const mainFrame = { url };
+
+  const sender: FakeWebContents = {
+    id: nextWebContentsId,
+    mainFrame,
+    isDestroyed: () => false,
+  };
+
   nextWebContentsId += 1;
+  registeredWebContentsIds.add(sender.id);
   const hostWindow = { label };
   electronMock.windowsBySender.set(sender, hostWindow);
 
   return { hostWindow, sender };
 }
 
-function createUntrustedSender(): FakeWebContents {
-  const sender = { id: nextWebContentsId };
+function createUntrustedSender(
+  url = `${APP_ORIGIN}/threads/1`,
+): FakeWebContents {
+  const sender: FakeWebContents = {
+    id: nextWebContentsId,
+    mainFrame: { url },
+    isDestroyed: () => false,
+  };
+
   nextWebContentsId += 1;
 
   return sender;
@@ -279,7 +323,14 @@ function sendBrowserIpc(args: SendBrowserIpcArgs): void {
     throw new Error(`Expected listener for ${args.channel}.`);
   }
 
-  listener({ sender: args.sender }, args.payload);
+  listener(
+    {
+      sender: args.sender,
+      senderFrame:
+        args.senderFrame === undefined ? args.sender.mainFrame : args.senderFrame,
+    },
+    args.payload,
+  );
 }
 
 function oversizedBrowserUrl(): string {
@@ -287,9 +338,9 @@ function oversizedBrowserUrl(): string {
 }
 
 describe("registerDesktopBrowserIpc", () => {
-  it("evaluates page expressions only for valid requests from BrowserWindow-owned senders", async () => {
+  it("evaluates page expressions only for valid requests from trusted main-frame Omnyo senders", async () => {
     const manager = new RecordingDesktopBrowserViewManager();
-    registerDesktopBrowserIpc(manager);
+    registerDesktopBrowserIpc(manager, createSenderOptions());
     const renderer = createTrustedRenderer("main-window");
 
     const handler = electronMock.handlers.get(
@@ -307,31 +358,75 @@ describe("registerDesktopBrowserIpc", () => {
       channel: "agent-annotations",
     };
 
+    const untrusted = createUntrustedSender();
     await expect(
-      handler({ sender: createUntrustedSender() }, request),
+      handler({ sender: untrusted, senderFrame: untrusted.mainFrame }, request),
     ).resolves.toEqual({
       ok: false,
       error: "Browser host window is not available",
     });
+
     await expect(
-      handler({ sender: renderer.sender }, { ...request, world: "worker" }),
+      handler(
+        {
+          sender: renderer.sender,
+          senderFrame: { url: renderer.sender.mainFrame.url },
+        },
+        request,
+      ),
+    ).resolves.toEqual({
+      ok: false,
+      error: "Browser host window is not available",
+    });
+
+    const foreignOriginRenderer = createTrustedRenderer(
+      "foreign-origin-window",
+      "https://evil.example/page",
+    );
+
+    await expect(
+      handler(
+        {
+          sender: foreignOriginRenderer.sender,
+          senderFrame: foreignOriginRenderer.sender.mainFrame,
+        },
+        request,
+      ),
+    ).resolves.toEqual({
+      ok: false,
+      error: "Browser host window is not available",
+    });
+
+    await expect(
+      handler(
+        { sender: renderer.sender, senderFrame: renderer.sender.mainFrame },
+        { ...request, world: "worker" },
+      ),
     ).resolves.toEqual({
       ok: false,
       error: "Invalid browser page evaluation request",
     });
     await expect(
-      handler({ sender: renderer.sender }, request),
+      handler(
+        { sender: renderer.sender, senderFrame: renderer.sender.mainFrame },
+        request,
+      ),
     ).resolves.toEqual({ ok: true, value: "evaluated" });
     expect(manager.evaluateCalls).toEqual([
       { hostWindow: renderer.hostWindow, request },
     ]);
   });
 
-  it("dispatches valid browser commands only from BrowserWindow-owned senders", () => {
+  it("dispatches valid browser commands only from trusted main-frame Omnyo senders", () => {
     const manager = new RecordingDesktopBrowserViewManager();
-    registerDesktopBrowserIpc(manager);
+    registerDesktopBrowserIpc(manager, createSenderOptions());
     const renderer = createTrustedRenderer("main-window");
     const untrustedSender = createUntrustedSender();
+
+    const wrongOriginRenderer = createTrustedRenderer(
+      "wrong-origin",
+      "https://evil.example/",
+    );
 
     const attachRequest: OmnyoDesktopBrowserAttachRequest = {
       threadId: "thread-1",
@@ -355,6 +450,17 @@ describe("registerDesktopBrowserIpc", () => {
       channel: OMNYO_DESKTOP_BROWSER_ATTACH_CHANNEL,
       payload: attachRequest,
       sender: untrustedSender,
+    });
+    sendBrowserIpc({
+      channel: OMNYO_DESKTOP_BROWSER_ATTACH_CHANNEL,
+      payload: attachRequest,
+      sender: renderer.sender,
+      senderFrame: { url: renderer.sender.mainFrame.url },
+    });
+    sendBrowserIpc({
+      channel: OMNYO_DESKTOP_BROWSER_ATTACH_CHANNEL,
+      payload: attachRequest,
+      sender: wrongOriginRenderer.sender,
     });
     sendBrowserIpc({
       channel: OMNYO_DESKTOP_BROWSER_NAVIGATE_CHANNEL,
@@ -407,7 +513,7 @@ describe("registerDesktopBrowserIpc", () => {
 
   it("dispatches validated find-in-page requests and rejects malformed ones", () => {
     const manager = new RecordingDesktopBrowserViewManager();
-    registerDesktopBrowserIpc(manager);
+    registerDesktopBrowserIpc(manager, createSenderOptions());
     const renderer = createTrustedRenderer("main-window");
     const untrustedSender = createUntrustedSender();
 
@@ -468,7 +574,7 @@ describe("registerDesktopBrowserIpc", () => {
 
   it("rejects malformed attach and navigate payloads before manager dispatch", () => {
     const manager = new RecordingDesktopBrowserViewManager();
-    registerDesktopBrowserIpc(manager);
+    registerDesktopBrowserIpc(manager, createSenderOptions());
     const renderer = createTrustedRenderer("main-window");
 
     const validAttachRequest: OmnyoDesktopBrowserAttachRequest = {
@@ -510,7 +616,7 @@ describe("registerDesktopBrowserIpc", () => {
 
   it("rejects malformed bounds, visibility, and tab-command payloads", () => {
     const manager = new RecordingDesktopBrowserViewManager();
-    registerDesktopBrowserIpc(manager);
+    registerDesktopBrowserIpc(manager, createSenderOptions());
     const renderer = createTrustedRenderer("main-window");
 
     const boundsRequest: OmnyoDesktopBrowserSetBoundsRequest = {

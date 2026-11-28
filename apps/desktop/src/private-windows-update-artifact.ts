@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { Open } from "unzipper";
 import { z } from "zod";
 import { RELEASE_VERSION_PATTERN } from "@omnyo/config/release-version";
@@ -25,11 +27,81 @@ import {
 } from "./private-update-config.js";
 import type { PrivateUpdateArtifact } from "./private-update-install.js";
 
+const execFileAsync = promisify(execFile);
+
+const MAX_EXECUTABLE_BYTES = 512 * 1024 ** 2;
+
+const AUTHENTICODE_TIMEOUT_MS = 30_000;
+
 const RUNTIME_PACKAGE_PATH = [
   "app.asar.unpacked",
   "node_modules",
   "omnyo-app",
 ] as const;
+
+const authenticodeResultSchema = z.object({
+  Status: z.union([z.string(), z.number()]),
+  Thumbprint: z.string().min(1).nullable().optional(),
+});
+
+export type WindowsAuthenticodeExecutor = (
+  file: string,
+  args: readonly string[],
+  options: {
+    env: NodeJS.ProcessEnv;
+    maxBuffer: number;
+    timeout: number;
+    windowsHide: boolean;
+  },
+) => Promise<{ stdout: string; stderr: string }>;
+
+export async function verifyWindowsAuthenticodeSignature(
+  filePath: string,
+  deps?: { execFileImpl?: WindowsAuthenticodeExecutor },
+): Promise<void> {
+  const run =
+    deps?.execFileImpl ??
+    (async (file, args, options) => {
+      const result = await execFileAsync(file, [...args], options);
+
+      return {
+        stdout: String(result.stdout),
+        stderr: String(result.stderr),
+      };
+    });
+
+  const { stdout } = await run(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-Command",
+      "$sig = Get-AuthenticodeSignature -LiteralPath $env:OMNYO_UPDATE_FILE_PATH; [pscustomobject]@{ Status = [string]$sig.Status; Thumbprint = if ($sig.SignerCertificate) { [string]$sig.SignerCertificate.Thumbprint } else { $null } } | ConvertTo-Json -Compress",
+    ],
+    {
+      env: {
+        ...process.env,
+        OMNYO_UPDATE_FILE_PATH: filePath,
+      },
+      maxBuffer: 64 * 1024,
+      timeout: AUTHENTICODE_TIMEOUT_MS,
+      windowsHide: true,
+    },
+  );
+
+  const parsed = authenticodeResultSchema.parse(JSON.parse(stdout.trim()));
+
+  if (
+    parsed.Status !== "Valid" ||
+    parsed.Thumbprint === null ||
+    parsed.Thumbprint === undefined ||
+    parsed.Thumbprint.trim().length === 0
+  ) {
+    throw new Error("Windows Authenticode signature is not valid");
+  }
+}
 
 const identitySchema = z
   .object({
@@ -144,6 +216,7 @@ export async function inspectDownloadedPrivateWindowsUpdate(args: {
   currentVersion: string;
   expectedAppId: string;
   expectedProtocolVersion: number;
+  verifyAuthenticodeSignature?: (filePath: string) => Promise<void>;
 }): Promise<PrivateUpdateArtifact> {
   const scratch = await mkdtemp(
     join(tmpdir(), "omnyo-private-windows-update-"),
@@ -160,6 +233,13 @@ export async function inspectDownloadedPrivateWindowsUpdate(args: {
       args.release.omnyoPrivate.teamId !== ""
     )
       throw new Error();
+
+    if (args.verifyAuthenticodeSignature !== undefined) {
+      await args.verifyAuthenticodeSignature(args.file);
+    } else if (process.platform === "win32") {
+      await verifyWindowsAuthenticodeSignature(args.file);
+    }
+
     const archive = await embeddedArchive(args.file);
     const entries = new Map(archive.files.map((entry) => [entry.path, entry]));
 
@@ -236,13 +316,30 @@ export async function inspectDownloadedPrivateWindowsUpdate(args: {
       throw new Error();
     const executable = entries.get(metadata.executable);
 
-    if (!executable || executable.uncompressedSize > 512 * 1024 ** 2)
+    if (
+      !executable ||
+      executable.uncompressedSize > MAX_EXECUTABLE_BYTES ||
+      Math.floor(executable.externalFileAttributes / 65536 / 4096) === 10
+    )
       throw new Error();
     const executableHash = createHash("sha256");
+    let executableBytes = 0;
 
-    for await (const chunk of executable.stream()) executableHash.update(chunk);
+    for await (const chunk of executable.stream()) {
+      executableBytes += chunk.length;
 
-    if (executableHash.digest("hex") !== metadata.executableSha256)
+      if (
+        executableBytes > executable.uncompressedSize ||
+        executableBytes > MAX_EXECUTABLE_BYTES
+      )
+        throw new Error();
+      executableHash.update(chunk);
+    }
+
+    if (
+      executableBytes !== executable.uncompressedSize ||
+      executableHash.digest("hex") !== metadata.executableSha256
+    )
       throw new Error();
     const files: { path: string; sha256: string }[] = [];
     let total = 0;

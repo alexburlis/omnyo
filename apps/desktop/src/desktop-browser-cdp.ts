@@ -116,6 +116,11 @@ const cookieReadMethods = new Set([
   "Storage.getCookies",
 ]);
 
+const blockedDownloadMethods = new Set([
+  "Page.setDownloadBehavior",
+  "Browser.setDownloadBehavior",
+]);
+
 const cookieRedactedDomains = new Set(["Network", "Fetch"]);
 
 const cookieMaterialKeys = new Set([
@@ -619,6 +624,12 @@ function createConnection(
     if (command.sessionId !== undefined) {
       if (!session)
         throw new Error("Session is not available to this connection");
+    }
+
+    if (blockedDownloadMethods.has(method)) {
+      throw new Error(
+        "Configuring browser download behavior is not available to automation sessions",
+      );
     }
 
     if (session?.kind === "page") {

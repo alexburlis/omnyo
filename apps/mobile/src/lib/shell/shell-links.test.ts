@@ -35,17 +35,19 @@ describe("resolveShellIncomingLink", () => {
   });
 
   it("hides developer routes in a release bundle", () => {
+    expect(resolveShellIncomingLink("omnyo://e2e/reset", context)).toEqual({
+      kind: "navigate",
+      path: "/",
+      profileId: null,
+    });
     expect(
-      resolveShellIncomingLink("omnyo://dev/webview-spike", context),
-    ).toEqual({ kind: "navigate", path: "/", profileId: null });
-    expect(
-      resolveShellIncomingLink("omnyo://dev/webview-spike", {
+      resolveShellIncomingLink("omnyo://e2e/reset", {
         ...context,
         developerRoutesEnabled: true,
       }),
     ).toEqual({
       kind: "navigate",
-      path: "/dev/webview-spike",
+      path: "/e2e/reset",
       profileId: null,
     });
   });

@@ -68,7 +68,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "./plugins/with-preferences-records-v1",
+      "./plugins/with-android-network-security-config",
       "./plugins/with-selection-accent",
       "./plugins/with-push-consent",
       "expo-router",
@@ -106,9 +106,6 @@
         {
           "ios": {
             "enableSceneSupport": true
-          },
-          "android": {
-            "usesCleartextTraffic": true
           }
         }
       ]
