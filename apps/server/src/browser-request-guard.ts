@@ -234,26 +234,3 @@ export function browserRequestProblem(
 
   return null;
 }
-
-export function originAdoptionRequestUrlV1(
-  context: BrowserRequestContext,
-): string | null {
-  const request = new URL(context.req.url);
-  const host = context.req.header("host") ?? request.host;
-
-  const protocol =
-    context.req.header("x-forwarded-proto") ?? request.protocol.slice(0, -1);
-
-  if (
-    protocol !== "https" ||
-    ![
-      "legacy.example.com",
-      "legacy.example.com:443",
-      "app.omnyohq.com",
-      "app.omnyohq.com:443",
-    ].includes(host)
-  )
-    return null;
-
-  return `https://${host}${request.pathname}`;
-}

@@ -1,23 +1,16 @@
-import { randomUUID } from "node:crypto";
 import type {
   InstalledPlugin,
   PluginInstallJob,
   PluginInstallJobTarget,
 } from "@omnyo/server-contract";
 import { runCancellableInstall } from "./install-cancellation.js";
-
-const FINISHED_JOB_RETENTION_MS = 10 * 60_000;
+import { createSingleRunnerJobQueue } from "./single-runner-job-queue.js";
 
 type ActiveState = "queued" | "running" | "cancelling";
 
-interface JobEntry {
-  job: PluginInstallJob;
-  key: string;
+interface InstallJobExtra {
   run: () => Promise<InstalledPlugin>;
   controller: AbortController;
-  finishedAt: number | null;
-  settled: Promise<PluginInstallJob>;
-  settle: (job: PluginInstallJob) => void;
 }
 
 export interface PluginInstallJobs {
@@ -52,55 +45,28 @@ export function createPluginInstallJobs(deps: {
   notifyChanged: () => void;
   now?: () => number;
 }): PluginInstallJobs {
-  const now = deps.now ?? Date.now;
-  const entries = new Map<string, JobEntry>();
-  let current: JobEntry | null = null;
+  const queue = createSingleRunnerJobQueue<PluginInstallJob, InstallJobExtra>({
+    notifyChanged: deps.notifyChanged,
+    now: deps.now,
+    isQueued: (job) => job.state === "queued",
+    isActive,
+    execute(entry, update) {
+      const base = {
+        id: entry.job.id,
+        target: entry.job.target,
+        displayName: entry.job.displayName,
+      };
 
-  function pruneFinished(): void {
-    const cutoff = now() - FINISHED_JOB_RETENTION_MS;
+      update({ ...base, state: "running" });
 
-    for (const [id, entry] of entries) {
-      if (entry.finishedAt !== null && entry.finishedAt <= cutoff) {
-        entries.delete(id);
-      }
-    }
-  }
-
-  function update(entry: JobEntry, job: PluginInstallJob): void {
-    entry.job = job;
-
-    if (!isActive(job)) {
-      entry.finishedAt = now();
-      entry.settle(job);
-    }
-
-    deps.notifyChanged();
-  }
-
-  function pump(): void {
-    if (current !== null) return;
-
-    const next = [...entries.values()].find(
-      (entry) => entry.job.state === "queued",
-    );
-
-    if (next === undefined) return;
-    current = next;
-
-    const base = {
-      id: next.job.id,
-      target: next.job.target,
-      displayName: next.job.displayName,
-    };
-
-    update(next, { ...base, state: "running" });
-    void runCancellableInstall(next.controller.signal, next.run)
-      .then(
-        (plugin) => update(next, { ...base, state: "succeeded", plugin }),
+      return runCancellableInstall(
+        entry.extra.controller.signal,
+        entry.extra.run,
+      ).then(
+        (plugin) => update({ ...base, state: "succeeded", plugin }),
         (error: unknown) =>
           update(
-            next,
-            next.controller.signal.aborted
+            entry.extra.controller.signal.aborted
               ? { ...base, state: "cancelled" }
               : {
                   ...base,
@@ -108,75 +74,38 @@ export function createPluginInstallJobs(deps: {
                   error: error instanceof Error ? error.message : String(error),
                 },
           ),
-      )
-      .finally(() => {
-        current = null;
-        pump();
-      });
-  }
+      );
+    },
+  });
 
   return {
     start({ target, displayName, run }) {
-      pruneFinished();
-      const key = targetKey(target);
-
-      const duplicate = [...entries.values()].find(
-        (entry) => entry.key === key && isActive(entry.job),
-      );
-
-      if (duplicate !== undefined) return duplicate.job;
-      let settle: (job: PluginInstallJob) => void = () => {};
-
-      const settled = new Promise<PluginInstallJob>((resolve) => {
-        settle = resolve;
+      return queue.enqueue({
+        key: targetKey(target),
+        createJob: (id) => ({ id, target, displayName, state: "queued" }),
+        extra: { run, controller: new AbortController() },
       });
-
-      const entry: JobEntry = {
-        job: { id: randomUUID(), target, displayName, state: "queued" },
-        key,
-        run,
-        controller: new AbortController(),
-        finishedAt: null,
-        settled,
-        settle,
-      };
-
-      entries.set(entry.job.id, entry);
-      deps.notifyChanged();
-      pump();
-
-      return entry.job;
     },
-    settled(id) {
-      return entries.get(id)?.settled;
-    },
-    get(id) {
-      pruneFinished();
-
-      return entries.get(id)?.job;
-    },
-    list() {
-      pruneFinished();
-
-      return [...entries.values()].map((entry) => entry.job);
-    },
+    settled: (id) => queue.settled(id),
+    get: (id) => queue.get(id),
+    list: () => queue.list(),
     cancel(id) {
-      const entry = entries.get(id);
+      const entry = queue.getEntry(id);
 
       if (entry === undefined) return undefined;
       const { job } = entry;
 
       if (job.state === "queued") {
-        entry.controller.abort();
-        update(entry, {
+        entry.extra.controller.abort();
+        queue.updateEntry(entry, {
           id: job.id,
           target: job.target,
           displayName: job.displayName,
           state: "cancelled",
         });
       } else if (job.state === "running") {
-        entry.controller.abort();
-        update(entry, { ...job, state: "cancelling" });
+        entry.extra.controller.abort();
+        queue.updateEntry(entry, { ...job, state: "cancelling" });
       }
 
       return entry.job;

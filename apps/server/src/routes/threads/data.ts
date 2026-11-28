@@ -2,9 +2,12 @@ import {
   buildThreadTimelinePage,
   buildThreadConversationOutlinePage,
   invalidateThreadHistoryBuilders,
+  loadThreadConversationBody,
   loadThreadEventListBody,
+  loadThreadMessageBody,
   loadTimelineTurnSummaryDetails,
 } from "../../services/threads/timeline-page-builder.js";
+import { shapeThreadEventListResponse } from "../../services/threads/timeline-response-shaping.js";
 import {
   purgeHistoryCacheThread,
   touchHistoryCache,
@@ -62,8 +65,6 @@ import {
 import {
   buildThreadConversationOutlineProjectionKey,
   resolveConversationHistorySequenceStart,
-  getThreadMessage,
-  buildThreadConversationPage,
   getThreadTimelineSnapshot,
   threadTimelineBuildIdentity,
   type BuildThreadTimelineOptions,
@@ -75,17 +76,13 @@ import type {
   ThreadTimelinePageRequest,
 } from "../../services/threads/timeline-pagination.js";
 import { createSlowThreadTimelineBuildLogger } from "../../services/threads/timeline-build-log.js";
-import {
-  buildThreadTimelineParamsKey,
-  createThreadTimelineCache,
-} from "../../services/threads/timeline-cache.js";
+import { createThreadTimelineCache } from "../../services/threads/timeline-cache.js";
 import { createTimelineLatestRowsCache } from "../../services/threads/timeline-latest-rows-cache.js";
 import { DEFAULT_MAX_INLINE_OUTPUT_CHARS } from "../../services/threads/timeline-output-truncation.js";
 import { computeTimelineRowDelta } from "@omnyo/server-contract";
 import {
   findThreadEvent,
   getLastThreadOutput,
-  listThreadEventRows,
 } from "../../services/threads/thread-data.js";
 import {
   redactThreadHistory,
@@ -450,21 +447,12 @@ export function registerThreadDataRoutes(
         options,
       );
 
-      return `${TIMELINE_PROJECTION_FORMAT_VERSION}:${options.eventBudget}:${snapshot.historyEpoch}:${identity}:${buildThreadTimelineParamsKey(
-        {
-          threadId: current.id,
-          status: snapshot.status,
-          environmentId: current.environmentId,
-          providerDisplayName: options.providerDisplayName,
-          page,
-          includeNestedRows,
-          deferContent,
-          summaryOnly,
-          includeClearedContextHistory: options.includeClearedContextHistory,
-          includeDiagnosticOperations: options.includeDiagnosticOperations,
-          completedTurnDisplay: options.completedTurnDisplay,
-        },
-      )}:${getThreadHistoryState(deps.db, current.id).rewriteEpoch}`;
+      const pageKey =
+        page.kind === "older"
+          ? `older:${page.segmentLimit}:${page.beforeCursor.anchorSeq}:${page.beforeCursor.anchorId}`
+          : `latest:${page.segmentLimit}`;
+
+      return `${TIMELINE_PROJECTION_FORMAT_VERSION}:${options.eventBudget}:${snapshot.historyEpoch}:${identity}:${pageKey}:${getThreadHistoryState(deps.db, current.id).rewriteEpoch}`;
     };
 
     let selected:
@@ -623,7 +611,7 @@ export function registerThreadDataRoutes(
     );
   });
 
-  get(routes.conversation, (context, query) => {
+  get(routes.conversation, async (context, query) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
     const options = resolveConversationRowsOptions(thread);
     const afterSeq = parseOptionalInteger(query.afterSeq, "afterSeq") ?? 0;
@@ -637,23 +625,25 @@ export function registerThreadDataRoutes(
       );
     }
 
-    return context.json(
-      redactThreadHistory(
-        deps.db,
-        thread.id,
-        buildThreadConversationPage(deps.db, thread, {
-          ...options,
-          maxSeq: Math.min(options.maxSeq, throughSeq ?? options.maxSeq),
-          afterSeq,
-          limit: parseBoundedPositiveOptionalInteger({
-            defaultValue: 20,
-            max: 100,
-            name: "limit",
-            value: query.limit,
-          }),
+    const built = await loadThreadConversationBody(deps.db, {
+      threadId: thread.id,
+      signal: context.req.raw.signal,
+      options: {
+        ...options,
+        maxSeq: Math.min(options.maxSeq, throughSeq ?? options.maxSeq),
+        afterSeq,
+        limit: parseBoundedPositiveOptionalInteger({
+          defaultValue: 20,
+          max: 100,
+          name: "limit",
+          value: query.limit,
         }),
-      ),
-    );
+      },
+    });
+
+    return context.body(built.body, 200, {
+      "Content-Type": "application/json; charset=UTF-8",
+    });
   });
 
   get(routes.conversationOutline, async (context, query) => {
@@ -713,7 +703,7 @@ export function registerThreadDataRoutes(
     );
   });
 
-  get(routes.message, (context, query) => {
+  get(routes.message, async (context, query) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
     const seq = context.req.param("seq");
 
@@ -725,18 +715,20 @@ export function registerThreadDataRoutes(
       );
     }
 
-    return context.json(
-      redactThreadHistory(
-        deps.db,
-        thread.id,
-        getThreadMessage(deps.db, thread, {
-          ...resolveConversationRowsOptions(thread),
-          seq: parseInteger(seq, "seq"),
-          before: parseOptionalInteger(query.before, "before") ?? 0,
-          after: parseOptionalInteger(query.after, "after") ?? 0,
-        }),
-      ),
-    );
+    const built = await loadThreadMessageBody(deps.db, {
+      threadId: thread.id,
+      signal: context.req.raw.signal,
+      options: {
+        ...resolveConversationRowsOptions(thread),
+        seq: parseInteger(seq, "seq"),
+        before: parseOptionalInteger(query.before, "before") ?? 0,
+        after: parseOptionalInteger(query.after, "after") ?? 0,
+      },
+    });
+
+    return context.body(built.body, 200, {
+      "Content-Type": "application/json; charset=UTF-8",
+    });
   });
 
   get(routes.timelineTurnSummaryDetails, async (context, query) => {
@@ -844,14 +836,7 @@ export function registerThreadDataRoutes(
 
     if (options.limit === 1)
       return context.json(
-        redactThreadHistory(
-          deps.db,
-          threadId,
-          listThreadEventRows(deps.db, { threadId, ...options }).map(
-            redactThreadHistoryEvent,
-          ),
-          { invalidJsonText: "withhold" },
-        ),
+        shapeThreadEventListResponse(deps.db, threadId, options),
       );
 
     const built = await loadThreadEventListBody(deps.db, {

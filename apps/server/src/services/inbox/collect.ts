@@ -30,7 +30,7 @@ import { listFamilyThreads, type InboxThreadRow } from "./family.js";
 import { readTurnProgress } from "./turn-progress.js";
 import {
   getLatestMove,
-  latestEndedTurnMark,
+  listLatestEndedTurnMarks,
   listExpiredAgentEventWaits,
   listActiveProducers,
   listConditions,
@@ -86,8 +86,13 @@ function listInboxRoots(
     .all();
 }
 
+interface FailureRetryMetadata {
+  sendAt: number | null;
+  attempt: number | null;
+}
+
 function failureFacts(
-  db: DbConnection,
+  retryByMessageId: ReadonlyMap<string, FailureRetryMetadata>,
   failure: FailureRow,
   queuedCount: number,
   scheduledCount: number,
@@ -95,14 +100,7 @@ function failureFacts(
   const retry =
     failure.retryQueuedMessageId === null
       ? undefined
-      : db
-          .select({
-            sendAt: queuedThreadMessages.sendAt,
-            attempt: queuedThreadMessages.retryAttempt,
-          })
-          .from(queuedThreadMessages)
-          .where(eq(queuedThreadMessages.id, failure.retryQueuedMessageId))
-          .get();
+      : retryByMessageId.get(failure.retryQueuedMessageId);
 
   return {
     id: failure.id,
@@ -238,6 +236,31 @@ export function collectInboxEntries(
 
   const failures = listOpenFailures(db, memberIds);
 
+  const retryQueuedMessageIds = [
+    ...new Set(
+      failures.flatMap((failure) =>
+        failure.retryQueuedMessageId === null
+          ? []
+          : [failure.retryQueuedMessageId],
+      ),
+    ),
+  ];
+
+  const retryByMessageId = new Map<string, FailureRetryMetadata>(
+    retryQueuedMessageIds.length === 0
+      ? []
+      : db
+          .select({
+            id: queuedThreadMessages.id,
+            sendAt: queuedThreadMessages.sendAt,
+            attempt: queuedThreadMessages.retryAttempt,
+          })
+          .from(queuedThreadMessages)
+          .where(inArray(queuedThreadMessages.id, retryQueuedMessageIds))
+          .all()
+          .map((row) => [row.id, { sendAt: row.sendAt, attempt: row.attempt }]),
+  );
+
   const runningInputs = listOwnerInputs(db, {
     threadIds: memberIds,
     states: ["running"],
@@ -281,7 +304,13 @@ export function collectInboxEntries(
           ),
         )
         .all()) {
-    const parsed: unknown = JSON.parse(row.metadata);
+    let parsed: unknown;
+
+    try {
+      parsed = JSON.parse(row.metadata);
+    } catch {
+      continue;
+    }
 
     if (
       typeof parsed === "object" &&
@@ -322,20 +351,6 @@ export function collectInboxEntries(
   >();
 
   const ownerStallReceiptIds = new Set<string>();
-  const stoppedSources = new Map<string, boolean>();
-
-  const sourceStopped = (sourceId: string): boolean => {
-    const known = stoppedSources.get(sourceId);
-
-    if (known !== undefined) return known;
-
-    const stopped =
-      latestEndedTurnMark(db, sourceId)?.endedOutcome === "stopped";
-
-    stoppedSources.set(sourceId, stopped);
-
-    return stopped;
-  };
 
   const callbackSourceIds = new Set([
     ...roots.map((root) => root.id),
@@ -344,9 +359,30 @@ export function collectInboxEntries(
     ),
   ]);
 
-  for (const row of listPendingChatConditionsForSources(db, [
+  const pendingChatConditions = listPendingChatConditionsForSources(db, [
     ...callbackSourceIds,
-  ])) {
+  ]);
+
+  const agentStallSourceIds = [
+    ...new Set(
+      pendingChatConditions.flatMap((row) =>
+        row.condition.target !== null &&
+        row.condition.state === "pending" &&
+        row.condition.stallReceiptId !== null &&
+        (row.wait.status === "live" || row.wait.status === "evaluating") &&
+        row.wait.createdBy === "agent"
+          ? [row.condition.target]
+          : [],
+      ),
+    ),
+  ];
+
+  const latestEndedTurnMarksBySource = listLatestEndedTurnMarks(
+    db,
+    agentStallSourceIds,
+  );
+
+  for (const row of pendingChatConditions) {
     const source = row.condition.target;
 
     if (source === null) continue;
@@ -355,7 +391,8 @@ export function collectInboxEntries(
       row.condition.state === "pending" &&
       row.condition.stallReceiptId !== null &&
       (row.wait.status === "live" || row.wait.status === "evaluating") &&
-      (row.wait.createdBy !== "agent" || sourceStopped(source))
+      (row.wait.createdBy !== "agent" ||
+        latestEndedTurnMarksBySource.get(source)?.endedOutcome === "stopped")
     )
       ownerStallReceiptIds.add(row.condition.stallReceiptId);
 
@@ -470,7 +507,7 @@ export function collectInboxEntries(
           failure === undefined
             ? null
             : failureFacts(
-                db,
+                retryByMessageId,
                 failure,
                 ownerQueued.length - scheduled,
                 scheduled,

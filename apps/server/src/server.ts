@@ -25,7 +25,6 @@ import {
   createServerMaintenance,
 } from "./services/maintenance/server-maintenance.js";
 import { registerServerMaintenanceRoutes } from "./routes/server-maintenance.js";
-import { originAdoptionControlPathV1 } from "./services/maintenance/origin-adoption-v1.js";
 import { createPluginUpdateJobs } from "./services/plugins/plugin-update-jobs.js";
 import { registerPluginUpdateJobRoutes } from "./routes/plugin-update-jobs.js";
 import { recheckEnvironmentProvisioning } from "./services/threads/thread-environment-providers.js";
@@ -45,8 +44,7 @@ import {
 } from "./install-machine-asset.js";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, stat, lstat } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { readFile, stat } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { extname, join, resolve, sep } from "node:path";
 import { Hono } from "hono";
@@ -154,7 +152,6 @@ import {
   allowedAppOrigins,
   browserRequestProblem,
   requestHostProblem,
-  originAdoptionRequestUrlV1,
 } from "./browser-request-guard.js";
 import {
   callPluginHostRpc,
@@ -387,149 +384,6 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   ".webp": "image/webp",
   ".map": "application/json",
 };
-
-const originBundleRootV1 = fileURLToPath(
-  new URL("./assets/origin-adoption-v1/", import.meta.url),
-);
-
-const originBundleManifestSchemaV1 = z
-  .object({
-    version: z.literal(1),
-    files: z
-      .array(
-        z
-          .object({
-            path: z.string(),
-            file: z
-              .string()
-              .regex(
-                /^(?:origin-adoption-v1\.html|assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,}\.js)$/u,
-              ),
-            sha256: z.string().regex(/^[a-f0-9]{64}$/u),
-            bytes: z
-              .number()
-              .int()
-              .positive()
-              .max(2 * 1024 * 1024),
-          })
-          .strict(),
-      )
-      .min(2)
-      .max(16),
-  })
-  .strict();
-
-async function originBundleManifestV1(directory: string) {
-  const manifestPath = join(directory, "manifest.json");
-
-  const [rootInfo, assetsInfo, manifestInfo] = await Promise.all([
-    lstat(directory),
-    lstat(join(directory, "assets")),
-    lstat(manifestPath),
-  ]);
-
-  if (
-    !rootInfo.isDirectory() ||
-    rootInfo.isSymbolicLink() ||
-    !assetsInfo.isDirectory() ||
-    assetsInfo.isSymbolicLink() ||
-    !manifestInfo.isFile() ||
-    manifestInfo.isSymbolicLink() ||
-    manifestInfo.size > 16384
-  )
-    throw new Error("Neutral origin bundle filesystem owner changed");
-
-  const manifest = originBundleManifestSchemaV1.parse(
-    JSON.parse(await readFile(manifestPath, "utf8")),
-  );
-
-  if (
-    new Set(manifest.files.map((value) => value.path)).size !==
-      manifest.files.length ||
-    manifest.files.filter((value) => value.file === "origin-adoption-v1.html")
-      .length !== 1 ||
-    manifest.files.some(
-      (value) =>
-        value.path !==
-        (value.file === "origin-adoption-v1.html"
-          ? "/" + value.file
-          : "/origin-adoption-v1/" + value.file),
-    )
-  )
-    throw new Error(
-      "Neutral origin bundle manifest does not match its finite owner",
-    );
-
-  return manifest;
-}
-
-export function registerOriginAdoptionStaticRoutesV1(
-  app: Hono,
-  owner: ServerMaintenance["originAdoption"],
-  directory = originBundleRootV1,
-) {
-  const serve = async (
-    context: Parameters<typeof originAdoptionRequestUrlV1>[0],
-  ) => {
-    const url = originAdoptionRequestUrlV1(context);
-
-    if (
-      url === null ||
-      !(await owner.permitsRequest(
-        url,
-        context.req.method,
-        context.req.header("origin"),
-      ))
-    )
-      throw new ApiError(
-        403,
-        "origin_adoption_origin",
-        "The selected held origin transfer is unavailable",
-      );
-    const target = new URL(url);
-    const manifest = await originBundleManifestV1(directory);
-
-    const selected = manifest.files.find(
-      (value) => value.path === target.pathname,
-    );
-
-    if (selected === undefined)
-      throw new ApiError(
-        404,
-        "not_found",
-        "The origin transfer asset is unlisted",
-      );
-    const path = join(directory, selected.file);
-    const info = await lstat(path);
-    const bytes = await readFile(path);
-
-    if (
-      !info.isFile() ||
-      info.isSymbolicLink() ||
-      info.size !== selected.bytes ||
-      bytes.length !== selected.bytes ||
-      createHash("sha256").update(bytes).digest("hex") !== selected.sha256
-    )
-      throw new ApiError(
-        409,
-        "origin_adoption_asset",
-        "The selected origin transfer asset changed",
-      );
-
-    return new Response(bytes, {
-      headers: {
-        "content-type": selected.file.endsWith(".html")
-          ? "text/html; charset=utf-8"
-          : "text/javascript; charset=utf-8",
-        "cache-control": "no-store",
-        "x-content-type-options": "nosniff",
-      },
-    });
-  };
-
-  app.get("/origin-adoption-v1.html", serve);
-  app.get("/origin-adoption-v1/*", serve);
-}
 
 export function registerStaticAppRoutes(
   app: Hono,
@@ -860,17 +714,7 @@ export function createApp(
     const problem = requestHostProblem(context, deps);
 
     if (problem !== null) {
-      const migrationUrl = originAdoptionRequestUrlV1(context);
-
-      if (
-        migrationUrl === null ||
-        !(await maintenance.originAdoption.permitsRequest(
-          migrationUrl,
-          context.req.method,
-          context.req.header("origin"),
-        ))
-      )
-        throw new ApiError(problem.status, "forbidden_host", problem.error);
+      throw new ApiError(problem.status, "forbidden_host", problem.error);
     }
 
     return next();
@@ -1405,14 +1249,7 @@ export function createApp(
     serverMove.restore(serverMoveOptions.restoredRun);
   }
 
-  const maintenance = createServerMaintenance(deps, pluginService, {
-    originAdoptionAssets: async () =>
-      (await originBundleManifestV1(originBundleRootV1)).files.map(
-        (value) => value.path,
-      ),
-  });
-
-  registerOriginAdoptionStaticRoutesV1(app, maintenance.originAdoption);
+  const maintenance = createServerMaintenance(deps, pluginService);
 
   if (
     pendingServerMove !== null ||
@@ -1507,25 +1344,7 @@ export function createApp(
     const problem = browserRequestProblem(context, deps);
 
     if (problem !== null) {
-      const migrationUrl = originAdoptionRequestUrlV1(context);
-
-      const migrationControl =
-        context.req.method === "POST" &&
-        context.req.path === originAdoptionControlPathV1 &&
-        context.req
-          .header("content-type")
-          ?.split(";", 1)[0]
-          ?.trim()
-          .toLowerCase() === "application/json" &&
-        migrationUrl !== null &&
-        (await maintenance.originAdoption.permitsRequest(
-          migrationUrl,
-          context.req.method,
-          context.req.header("origin"),
-        ));
-
-      if (!migrationControl)
-        throw new ApiError(problem.status, "forbidden_origin", problem.error);
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
     }
 
     return runWithActorContext();

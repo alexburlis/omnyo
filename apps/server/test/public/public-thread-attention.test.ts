@@ -4,7 +4,8 @@ import {
   listEvents,
   listQueuedThreadMessages,
   listThreadQuestions,
-  readThreadAttention,
+  readThreadAttentionFacts,
+  summarizeThreadAttention,
   threadQuestions,
   threads,
 } from "@omnyo/db";
@@ -213,7 +214,9 @@ describe("native thread attention", () => {
 
       expect(stale.status).toBe(409);
       expect(
-        readThreadAttention(harness.db, [thread.id]).get(thread.id),
+        summarizeThreadAttention(
+          readThreadAttentionFacts(harness.db, [thread.id]),
+        ).get(thread.id),
       ).toMatchObject({ requiredCount: 2, optionalCount: 1 });
 
       const answers = {
@@ -245,7 +248,9 @@ describe("native thread attention", () => {
       expect(resolved[0]?.queuedMessageId).toBeTruthy();
       expect(resolved[1]?.queuedMessageId).toBe(resolved[0]?.queuedMessageId);
       expect(
-        readThreadAttention(harness.db, [thread.id]).get(thread.id),
+        summarizeThreadAttention(
+          readThreadAttentionFacts(harness.db, [thread.id]),
+        ).get(thread.id),
       ).toMatchObject({ kind: "none", requiredCount: 0, optionalCount: 0 });
 
       const submitted = listQueuedThreadCommands(
@@ -296,7 +301,9 @@ describe("native thread attention", () => {
           threadAttentionResultSchema.parse(withdrawn.body).questions,
         ).toMatchObject([{ id: row.id, state: "withdrawn" }]);
         expect(
-          readThreadAttention(harness.db, [thread.id]).get(thread.id),
+          summarizeThreadAttention(
+            readThreadAttentionFacts(harness.db, [thread.id]),
+          ).get(thread.id),
         ).toMatchObject({ kind: "none", requiredCount: 0, optionalCount: 0 });
         expect(
           (
@@ -328,7 +335,9 @@ describe("native thread attention", () => {
       expect(opened.status).toBe(200);
       const records = threadAttentionResultSchema.parse(opened.body).questions;
       expect(
-        readThreadAttention(harness.db, [thread.id]).get(thread.id),
+        summarizeThreadAttention(
+          readThreadAttentionFacts(harness.db, [thread.id]),
+        ).get(thread.id),
       ).toMatchObject({
         kind: "required-answer",
         requiredCount: 1,
@@ -367,7 +376,9 @@ describe("native thread attention", () => {
         ).status,
       ).toBe(200);
       expect(
-        readThreadAttention(harness.db, [thread.id]).get(thread.id)?.kind,
+        summarizeThreadAttention(
+          readThreadAttentionFacts(harness.db, [thread.id]),
+        ).get(thread.id)?.kind,
       ).toBe("optional-input");
       expect(listQueuedThreadMessages(harness.db, thread.id)).toHaveLength(0);
     });
@@ -472,7 +483,9 @@ describe("child chat questions", () => {
       });
       expect(storedQuestions(harness, launched.id)).toEqual([]);
       expect(
-        readThreadAttention(harness.db, [launched.id]).get(launched.id),
+        summarizeThreadAttention(
+          readThreadAttentionFacts(harness.db, [launched.id]),
+        ).get(launched.id),
       ).toMatchObject({ kind: "none", requiredCount: 0, optionalCount: 0 });
 
       const [submit] = listQueuedThreadCommands(
@@ -535,7 +548,9 @@ describe("child chat questions", () => {
       });
       expect(storedQuestions(harness, child.id)).toEqual([]);
       expect(
-        readThreadAttention(harness.db, [child.id]).get(child.id),
+        summarizeThreadAttention(
+          readThreadAttentionFacts(harness.db, [child.id]),
+        ).get(child.id),
       ).toMatchObject({ kind: "none", requiredCount: 0, optionalCount: 0 });
       expect(
         listQueuedThreadCommands(harness, "turn.submit", child.id),

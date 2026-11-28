@@ -81,7 +81,7 @@ function npmIntent(
 }
 
 describe("npm update candidate selection", () => {
-  it("projects finite V1 registry engines into only canonical candidate fields", async () => {
+  it("parses canonical registry engines and preserves neutral engines", async () => {
     const run = createNpmResolverRun({
       fetch: async () =>
         new Response(
@@ -89,7 +89,11 @@ describe("npm update candidate selection", () => {
             versions: {
               "1.0.0": {
                 version: "1.0.0",
-                engines: { bb: ">=1", bbPluginSdk: `^${PLUGIN_SDK_VERSION}` },
+                engines: {
+                  omnyo: ">=1",
+                  omnyoPluginSdk: `^${PLUGIN_SDK_VERSION}`,
+                  node: ">=22",
+                },
               },
             },
           }),
@@ -100,52 +104,6 @@ describe("npm update candidate selection", () => {
     expect(candidate.versions["1.0.0"]?.engines).toEqual({
       omnyo: ">=1",
       omnyoPluginSdk: `^${PLUGIN_SDK_VERSION}`,
-    });
-  });
-
-  it.each(["omnyo", "omnyoPluginSdk"])(
-    "refuses conflicting V1 registry engine %s",
-    async (key) => {
-      const legacy = key === "omnyo" ? "bb" : "bbPluginSdk";
-
-      const run = createNpmResolverRun({
-        fetch: async () =>
-          new Response(
-            JSON.stringify({
-              versions: {
-                "1.0.0": {
-                  version: "1.0.0",
-                  engines: { [key]: ">=1", [legacy]: ">=2" },
-                },
-              },
-            }),
-          ),
-      });
-
-      await expect(run.getPackument(npmIntent("", "default"))).rejects.toThrow(
-        "conflicting legacy and canonical engine requirements",
-      );
-    },
-  );
-
-  it("keeps equal V1 registry requirements canonical and preserves neutral engines", async () => {
-    const run = createNpmResolverRun({
-      fetch: async () =>
-        new Response(
-          JSON.stringify({
-            versions: {
-              "1.0.0": {
-                version: "1.0.0",
-                engines: { bb: ">=1", omnyo: ">=1", node: ">=22" },
-              },
-            },
-          }),
-        ),
-    });
-
-    const candidate = await run.getPackument(npmIntent("", "default"));
-    expect(candidate.versions["1.0.0"]?.engines).toEqual({
-      omnyo: ">=1",
       node: ">=22",
     });
   });

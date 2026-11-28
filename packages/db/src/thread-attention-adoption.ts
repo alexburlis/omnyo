@@ -1,16 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { getThread } from "./data/threads.js";
 import {
   threadQuestions,
-  threadCallbacks,
+  threadWaits,
+  threadWaitConditions,
   threadAttentionImports,
   pluginSettings,
 } from "./schema.js";
-import type { DbConnection } from "./connection.js";
+import type { DbConnection, DbTransaction } from "./connection.js";
 import {
+  INBOX_DEFAULT_WAIT_MS,
+  INBOX_FOR_TEXT_MAX,
   threadQuestionInputSchema,
   legacyAttentionDecisionSchema as legacyDecisionSchema,
   legacyAttentionOptionsSchema as legacyOptions,
@@ -19,6 +23,111 @@ import {
   legacyAttentionExternalSchema as legacyExternal,
   type ThreadQuestion,
 } from "@omnyo/domain";
+
+function insertAdoptedCallbackWait(
+  tx: DbTransaction,
+  args: {
+    id: string;
+    threadId: string;
+    sourceThreadId: string | null;
+    sourceTitle: string;
+    reason: string;
+    createdAt: number;
+    afterSeq: number;
+    matchText: string;
+    now: number;
+  },
+): void {
+  const key = `callback:${args.sourceThreadId ?? args.id}`;
+
+  const latest = tx
+    .select({
+      generation: threadWaits.generation,
+      status: threadWaits.status,
+    })
+    .from(threadWaits)
+    .where(
+      and(eq(threadWaits.threadId, args.threadId), eq(threadWaits.key, key)),
+    )
+    .orderBy(desc(threadWaits.generation))
+    .limit(1)
+    .get();
+
+  if (latest !== undefined && latest.status !== "closed") return;
+
+  const waitId = `wait_${randomUUID()}`;
+  const kind = args.sourceThreadId === null ? "event" : "chat";
+
+  tx.insert(threadWaits)
+    .values({
+      id: waitId,
+      threadId: args.threadId,
+      key,
+      generation: (latest?.generation ?? 0) + 1,
+      kind,
+      status: "live",
+      readiness: "all",
+      createdBy: "agent",
+      automationId: null,
+      ownerAccepted: false,
+      forText: args.reason.slice(0, INBOX_FOR_TEXT_MAX),
+      resumeText: null,
+      marker: args.matchText,
+      deadline: args.now + INBOX_DEFAULT_WAIT_MS,
+      chainStartAt: args.now,
+      nextCheckAt: null,
+      checkIntervalMs: null,
+      checkCount: 0,
+      reminderAt: null,
+      reminderReceiptId: null,
+      questionId: null,
+      questionRevision: null,
+      coversReceiptIds: "[]",
+      proposalKind: null,
+      proposalReceiptId: null,
+      afterWaitId: null,
+      dispatchKey: null,
+      dispatchQueuedMessageId: null,
+      dispatchRequestId: null,
+      closedReason: null,
+      createdAt: args.createdAt,
+      updatedAt: args.now,
+      closedAt: null,
+    })
+    .run();
+
+  tx.insert(threadWaitConditions)
+    .values(
+      args.sourceThreadId === null
+        ? {
+            waitId,
+            conditionKey: `event:legacy-${args.id}`,
+            kind: "event",
+            target: `legacy:${args.id}`,
+            label: args.sourceTitle,
+            state: "pending",
+            afterSeq: null,
+            result: null,
+            metAt: null,
+            stallWokenAt: null,
+            stallReceiptId: null,
+          }
+        : {
+            waitId,
+            conditionKey: `chat:${args.sourceThreadId}`,
+            kind: "chat",
+            target: args.sourceThreadId,
+            label: args.sourceTitle,
+            state: "pending",
+            afterSeq: args.afterSeq,
+            result: null,
+            metAt: null,
+            stallWokenAt: null,
+            stallReceiptId: null,
+          },
+    )
+    .run();
+}
 
 export function adoptLegacyThreadAttention(
   db: DbConnection,
@@ -186,15 +295,18 @@ export function adoptLegacyThreadAttention(
         }
 
         if (legacy !== null && pluginId === "needs-you") {
+          const now = Date.now();
+
           if (tableExists("callback_waits")) {
             for (const wait of legacyCallback
               .array()
               .parse(legacy.prepare("SELECT * FROM callback_waits").all())) {
               if (getThread(db, wait.threadId) === null) continue;
-              tx.insert(threadCallbacks)
-                .values({ ...wait, sourceTitle: wait.sourceThreadId })
-                .onConflictDoNothing()
-                .run();
+              insertAdoptedCallbackWait(tx, {
+                ...wait,
+                sourceTitle: wait.sourceThreadId,
+                now,
+              });
               changed.add(wait.threadId);
             }
           }
@@ -204,15 +316,13 @@ export function adoptLegacyThreadAttention(
               .array()
               .parse(legacy.prepare("SELECT * FROM external_waits").all())) {
               if (getThread(db, wait.threadId) === null) continue;
-              tx.insert(threadCallbacks)
-                .values({
-                  ...wait,
-                  sourceThreadId: null,
-                  afterSeq: 0,
-                  matchText: `[unverified:${wait.id}]`,
-                })
-                .onConflictDoNothing()
-                .run();
+              insertAdoptedCallbackWait(tx, {
+                ...wait,
+                sourceThreadId: null,
+                afterSeq: 0,
+                matchText: `[unverified:${wait.id}]`,
+                now,
+              });
               changed.add(wait.threadId);
             }
           }

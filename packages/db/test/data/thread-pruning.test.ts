@@ -33,7 +33,7 @@ import {
   listThreadTurnInterruptionEventStates,
 } from "../../src/data/events.js";
 import { advanceLiveEventPruning } from "../../src/data/resolved-item-pruning.js";
-import { getThreadEventRewriteGeneration } from "../../src/data/event-rewrite-generation.js";
+import { getThreadHistoryState } from "../../src/data/timeline-history-epoch.js";
 import { THREAD_CONTEXT_CLEAR_OPERATION, turnScope } from "@omnyo/domain";
 import { createMigratedConnection } from "../helpers/migrated-connection.js";
 
@@ -397,19 +397,28 @@ describe("thread pruning", () => {
       f.db.run(
         sql`CREATE TRIGGER fail_live_advance BEFORE UPDATE ON thread_pruning_cursors BEGIN SELECT RAISE(ABORT, 'live advance failed'); END`,
       );
-      const generation = getThreadEventRewriteGeneration(f.thread.id);
+
+      const rewriteEpoch = getThreadHistoryState(
+        f.db,
+        f.thread.id,
+      ).rewriteEpoch;
+
       expect(() =>
         advanceThreadPruning(f.db, { threadId: f.thread.id }),
       ).toThrow("live advance failed");
       expect(f.db.$client.pragma("busy_timeout", { simple: true })).toBe(5000);
       expect(sequences(f)).toEqual([1, 2]);
       expect(f.db.select().from(threadPruningCursors).all()).toEqual([]);
-      expect(getThreadEventRewriteGeneration(f.thread.id)).toBe(generation);
+      expect(getThreadHistoryState(f.db, f.thread.id).rewriteEpoch).toBe(
+        rewriteEpoch,
+      );
       f.db.run(sql`DROP TRIGGER fail_live_advance`);
       expect(
         advanceThreadPruning(f.db, { threadId: f.thread.id }).removed,
       ).toBe(1);
-      expect(getThreadEventRewriteGeneration(f.thread.id)).toBe(generation + 1);
+      expect(getThreadHistoryState(f.db, f.thread.id).rewriteEpoch).not.toBe(
+        rewriteEpoch,
+      );
     } finally {
       f.db.$client.close();
     }
@@ -695,7 +704,12 @@ describe("thread pruning", () => {
         .run();
       seed(f, 2);
       const before = f.db.select().from(threadPruningCursors).all();
-      const generation = getThreadEventRewriteGeneration(f.thread.id);
+
+      const rewriteEpoch = getThreadHistoryState(
+        f.db,
+        f.thread.id,
+      ).rewriteEpoch;
+
       f.db.run(
         sql`CREATE TRIGGER fail_pruning BEFORE UPDATE ON thread_pruning_cursors BEGIN SELECT RAISE(ABORT, 'injected failure'); END`,
       );
@@ -704,10 +718,14 @@ describe("thread pruning", () => {
       );
       expect(sequences(f)).toEqual([1, 2]);
       expect(f.db.select().from(threadPruningCursors).all()).toEqual(before);
-      expect(getThreadEventRewriteGeneration(f.thread.id)).toBe(generation);
+      expect(getThreadHistoryState(f.db, f.thread.id).rewriteEpoch).toBe(
+        rewriteEpoch,
+      );
       f.db.run(sql`DROP TRIGGER fail_pruning`);
       expect(advanceThreadPruning(f.db, "rate-limits").removed).toBe(1);
-      expect(getThreadEventRewriteGeneration(f.thread.id)).toBe(generation + 1);
+      expect(getThreadHistoryState(f.db, f.thread.id).rewriteEpoch).not.toBe(
+        rewriteEpoch,
+      );
     } finally {
       f.db.$client.close();
     }

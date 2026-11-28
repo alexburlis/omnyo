@@ -123,7 +123,7 @@ describe("plugin-declared icons", () => {
     expect(icon.headers.get("content-type")).toBe("image/svg+xml");
     expect(icon.headers.get("x-content-type-options")).toBe("nosniff");
     expect(icon.headers.get("content-security-policy")).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'",
+      "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
     );
     expect(icon.headers.get("cache-control")).toBe(
       "public, max-age=31536000, immutable",
@@ -378,7 +378,7 @@ describe("plugin-declared icons", () => {
     expect(logo.headers.get("content-type")).toBe("image/svg+xml");
     expect(logo.headers.get("x-content-type-options")).toBe("nosniff");
     expect(logo.headers.get("content-security-policy")).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'",
+      "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
     );
     expect(logo.headers.get("cache-control")).toBe("no-store");
     expect(await logo.text()).toBe(SVG);

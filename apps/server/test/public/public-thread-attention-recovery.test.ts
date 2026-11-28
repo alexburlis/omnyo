@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   listQueuedThreadMessages,
-  readThreadAttention,
+  readThreadAttentionFacts,
+  summarizeThreadAttention,
 } from "@omnyo/db";
 import {
   threadAttentionResultSchema,
@@ -85,7 +86,9 @@ describe("native thread attention", () => {
 
       expect(queued).toHaveLength(1);
       expect(
-        readThreadAttention(harness.db, [thread.id]).get(thread.id)?.kind,
+        summarizeThreadAttention(
+          readThreadAttentionFacts(harness.db, [thread.id]),
+        ).get(thread.id)?.kind,
       ).toBe("none");
 
       const history = await harness.app.request(
@@ -142,8 +145,9 @@ describe("native thread attention", () => {
         ).status,
       ).toBe(500);
       expect(
-        readThreadAttention(harness.db, [thread.id]).get(thread.id)
-          ?.optionalCount,
+        summarizeThreadAttention(
+          readThreadAttentionFacts(harness.db, [thread.id]),
+        ).get(thread.id)?.optionalCount,
       ).toBe(1);
       expect(listQueuedThreadMessages(harness.db, thread.id)).toHaveLength(0);
     });

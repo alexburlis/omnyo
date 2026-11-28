@@ -1104,14 +1104,17 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     callerSignal?: AbortSignal,
   ): Promise<PluginInvocationOutcome<T>> {
     const id = instance.pluginId;
-    const row = getInstalledPlugin(deps.db, id);
 
-    if (row !== undefined && frameworkHeld(row)) {
-      return {
-        ok: false,
-        error: "Plugin work is held for server maintenance",
-        cause: new Error("Plugin admission held"),
-      };
+    if (isServerMoveFrozen(deps.db)) {
+      const row = getInstalledPlugin(deps.db, id);
+
+      if (row !== undefined && frameworkHeld(row)) {
+        return {
+          ok: false,
+          error: "Plugin work is held for server maintenance",
+          cause: new Error("Plugin admission held"),
+        };
+      }
     }
 
     const released = instance.released.signal;
@@ -1580,11 +1583,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       return undefined;
     const artifact = getPluginArtifact(deps.db, row.activeArtifactId);
 
-    if (
-      !row.activeArtifactId.startsWith("identity_v1_") &&
-      artifact?.sourceKind !== "path"
-    )
-      return undefined;
+    if (artifact?.sourceKind !== "path") return undefined;
 
     if (
       artifact === undefined ||

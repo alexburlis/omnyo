@@ -27,7 +27,6 @@ import {
 import type { ProjectCommandWorkspace as CommandWorkspace } from "../projects/project-workspace.js";
 import { resolveServerOwnedSkillCatalogEntries } from "./injected-skills.js";
 import { resolveSkillCatalog } from "./skill-catalog.js";
-import { legacyPluginSkillIdentityV1 } from "./legacy-plugin-skill-identity-v1.js";
 import { readRegistrySkillProvenance } from "./registry-skill-provenance.js";
 import { hostPathDirname, resolveSharedSkills } from "./shared-skills.js";
 import {
@@ -236,14 +235,11 @@ function listPluginSkills(deps: AppDeps): SkillSummary[] {
 
       if (rootPath === undefined) return null;
 
-      const identity = legacyPluginSkillIdentityV1(
-        provenance.pluginId,
-        runtimeSource.name,
-        runtimeSource.entryPath,
-      );
-
       return {
-        id: skillId(identity.identitySeed, identity.logicalPath),
+        id: skillId(
+          `plugin:${provenance.pluginId}`,
+          `${runtimeSource.name}/${runtimeSource.entryPath}`,
+        ),
         name: runtimeSource.name,
         description: runtimeSource.description,
         provider: null,

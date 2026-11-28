@@ -62,6 +62,8 @@ export async function runThreadPruningSweep(
   let removedBytes = 0;
   let maxAdvanceMs = 0;
   let reason = "budget";
+  let sweepError: unknown = null;
+  let hasSweepError = false;
 
   const batchSizes =
     batchSizesByConnection.get(deps.db) ??
@@ -127,30 +129,39 @@ export async function runThreadPruningSweep(
       reason = "cycle-complete";
   } catch (error) {
     reason = "failed";
-    throw error;
-  } finally {
-    try {
-      await purgeCompactedThreadHistories(
-        deps,
-        compactedThreadIds,
-        "Pruned history cache cleanup failed",
-      );
-    } catch (error) {
-      reason = "failed";
-      throw error;
-    } finally {
-      deps.logger.debug(
-        {
-          advances,
-          removed,
-          scanned,
-          removedBytes,
-          maxAdvanceMs,
-          reason,
-          elapsedMs: performance.now() - startedAt,
-        },
-        "Thread pruning sweep finished",
-      );
+    sweepError = error;
+    hasSweepError = true;
+  }
+
+  try {
+    await purgeCompactedThreadHistories(
+      deps,
+      compactedThreadIds,
+      "Pruned history cache cleanup failed",
+    );
+  } catch (error) {
+    reason = "failed";
+
+    if (!hasSweepError) {
+      sweepError = error;
+      hasSweepError = true;
     }
+  } finally {
+    deps.logger.debug(
+      {
+        advances,
+        removed,
+        scanned,
+        removedBytes,
+        maxAdvanceMs,
+        reason,
+        elapsedMs: performance.now() - startedAt,
+      },
+      "Thread pruning sweep finished",
+    );
+  }
+
+  if (hasSweepError) {
+    throw sweepError;
   }
 }

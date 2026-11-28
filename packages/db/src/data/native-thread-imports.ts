@@ -96,31 +96,6 @@ export function getNativeThreadImport(
   );
 }
 
-export function getNativeThreadImportBySource(
-  db: DbQueryConnection,
-  key: NativeThreadImportSourceKey,
-): NativeThreadImportRow | null {
-  return (
-    db
-      .select(getNativeThreadImportColumns())
-      .from(nativeThreadImports)
-      .innerJoin(threads, eq(threads.id, nativeThreadImports.threadId))
-      .where(and(sourceKeyWhere(key), isNull(threads.deletedAt)))
-      .get() ?? null
-  );
-}
-
-function getNativeThreadImportColumns() {
-  return {
-    threadId: nativeThreadImports.threadId,
-    hostId: nativeThreadImports.hostId,
-    providerId: nativeThreadImports.providerId,
-    sourceProviderThreadId: nativeThreadImports.sourceProviderThreadId,
-    sourcePath: nativeThreadImports.sourcePath,
-    importedAt: nativeThreadImports.importedAt,
-  };
-}
-
 function listIdentityClaims(
   db: DbQueryConnection,
   args: {

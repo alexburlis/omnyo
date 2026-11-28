@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { threadScope, turnScope } from "@omnyo/domain";
 import type { DbConnection } from "../../src/connection.js";
-import { getThreadEventRewriteGeneration } from "../../src/data/event-rewrite-generation.js";
+import { getThreadHistoryState } from "../../src/data/timeline-history-epoch.js";
 import {
   appendDaemonEventsInTransaction,
   deleteThreadEventSuffixInTransaction,
@@ -68,13 +68,16 @@ function pruneThreadEvents(
 }
 
 function expectGenerationBump(
+  db: DbConnection,
   threadId: string,
   bumped: boolean,
   mutate: () => void,
 ): void {
-  const before = getThreadEventRewriteGeneration(threadId);
+  const before = getThreadHistoryState(db, threadId).rewriteEpoch;
   mutate();
-  expect(getThreadEventRewriteGeneration(threadId) !== before).toBe(bumped);
+  expect(getThreadHistoryState(db, threadId).rewriteEpoch !== before).toBe(
+    bumped,
+  );
 }
 
 function row(
@@ -248,27 +251,29 @@ describe("thread event rewrite generation", () => {
       message(otherThreadId, 1),
     ]);
 
-    expectGenerationBump(threadId, false, () => {
+    expectGenerationBump(db, threadId, false, () => {
       expect(testCase.noop(db, threadId)).toBe(0);
     });
     insertEvents(db, noopNotifier, testCase.between?.(threadId) ?? []);
-    const otherBefore = getThreadEventRewriteGeneration(otherThreadId);
-    expectGenerationBump(threadId, true, () => {
+    const otherBefore = getThreadHistoryState(db, otherThreadId).rewriteEpoch;
+    expectGenerationBump(db, threadId, true, () => {
       expect(testCase.rewrite(db, threadId)).toBeGreaterThan(0);
     });
-    expect(getThreadEventRewriteGeneration(otherThreadId)).toBe(otherBefore);
+    expect(getThreadHistoryState(db, otherThreadId).rewriteEpoch).toBe(
+      otherBefore,
+    );
   });
 
   it("changes when a completed output is migrated and not when the scanned output fits", () => {
     const fits = setup();
-    expectGenerationBump(fits.threadId, false, () => {
+    expectGenerationBump(fits.db, fits.threadId, false, () => {
       expect(insertCommandOutput(fits.db, fits.threadId, "small")).toBe(
         "scanned",
       );
     });
 
     const oversized = setup();
-    expectGenerationBump(oversized.threadId, true, () => {
+    expectGenerationBump(oversized.db, oversized.threadId, true, () => {
       expect(
         insertCommandOutput(
           oversized.db,
@@ -281,7 +286,7 @@ describe("thread event rewrite generation", () => {
 
   it("does not change for daemon appends, increasing inserts or ignored duplicates", () => {
     const { db, threadId } = setup();
-    expectGenerationBump(threadId, false, () => {
+    expectGenerationBump(db, threadId, false, () => {
       insertEvents(db, noopNotifier, [
         message(threadId, 1),
         message(threadId, 2),
@@ -316,9 +321,9 @@ describe("thread event rewrite generation", () => {
       message(threadId, 2),
       message(threadId, 4),
     ]);
-    const otherBefore = getThreadEventRewriteGeneration(otherThreadId);
+    const otherBefore = getThreadHistoryState(db, otherThreadId).rewriteEpoch;
 
-    expectGenerationBump(threadId, true, () => {
+    expectGenerationBump(db, threadId, true, () => {
       expect(
         insertEvents(db, noopNotifier, [
           message(otherThreadId, 1),
@@ -326,6 +331,8 @@ describe("thread event rewrite generation", () => {
         ]).insertedCount,
       ).toBe(2);
     });
-    expect(getThreadEventRewriteGeneration(otherThreadId)).toBe(otherBefore);
+    expect(getThreadHistoryState(db, otherThreadId).rewriteEpoch).toBe(
+      otherBefore,
+    );
   });
 });

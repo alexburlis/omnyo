@@ -123,6 +123,31 @@ export const eventsBuildOptionsSchema = z.object({
 
 export type EventsBuildOptions = z.infer<typeof eventsBuildOptionsSchema>;
 
+export const conversationBuildOptionsSchema = z.object({
+  completedTurnDisplay: completedTurnDisplaySchema,
+  includeClearedContextHistory: z.boolean(),
+  providerDisplayName: z.string().optional(),
+  maxSeq: z.number().int().nonnegative(),
+  afterSeq: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+});
+
+export type ConversationBuildOptions = z.infer<
+  typeof conversationBuildOptionsSchema
+>;
+
+export const messageBuildOptionsSchema = z.object({
+  completedTurnDisplay: completedTurnDisplaySchema,
+  includeClearedContextHistory: z.boolean(),
+  providerDisplayName: z.string().optional(),
+  maxSeq: z.number().int().nonnegative(),
+  seq: z.number().int().nonnegative(),
+  before: z.number().int().nonnegative(),
+  after: z.number().int().nonnegative(),
+});
+
+export type MessageBuildOptions = z.infer<typeof messageBuildOptionsSchema>;
+
 export const timelineWorkerRequestSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("timeline"),
@@ -147,6 +172,18 @@ export const timelineWorkerRequestSchema = z.discriminatedUnion("kind", [
     id: z.string(),
     threadId: z.string(),
     options: eventsBuildOptionsSchema,
+  }),
+  z.object({
+    kind: z.literal("conversation"),
+    id: z.string(),
+    threadId: z.string(),
+    options: conversationBuildOptionsSchema,
+  }),
+  z.object({
+    kind: z.literal("message"),
+    id: z.string(),
+    threadId: z.string(),
+    options: messageBuildOptionsSchema,
   }),
   z.object({
     kind: z.literal("search"),
@@ -283,6 +320,16 @@ export const timelineWorkerMessageSchema = z.discriminatedUnion("type", [
     result: eventsWorkerResultSchema,
   }),
   z.object({
+    type: z.literal("conversation-result"),
+    id: z.string(),
+    result: turnDetailsWorkerResultSchema,
+  }),
+  z.object({
+    type: z.literal("message-result"),
+    id: z.string(),
+    result: turnDetailsWorkerResultSchema,
+  }),
+  z.object({
     type: z.literal("error"),
     id: z.string(),
     status: z.union([
@@ -291,6 +338,7 @@ export const timelineWorkerMessageSchema = z.discriminatedUnion("type", [
       z.literal(413),
       z.literal(503),
     ]),
+    code: z.string().optional(),
     message: z.string().optional(),
     projectionFailure: z
       .object({

@@ -22,7 +22,7 @@ import {
   usageOnboardingStepSchema,
 } from "@omnyo/domain";
 import {
-  providerHealthSchema as providerHealthSchema,
+  providerHealthSchema,
   providerUsageSchema,
 } from "@omnyo/provider-bridge-protocol/provider-maintenance";
 import { hostPlatformSchema } from "@omnyo/host-daemon-contract/local";

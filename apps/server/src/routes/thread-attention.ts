@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import {
-  threadCallbacks,
   threads,
   listCallbackWaiterIds,
   listThreadQuestions,
@@ -20,7 +19,6 @@ import { requirePublicThread } from "../services/lib/entity-lookup.js";
 import {
   executeAttentionCommand,
   notifyThreadAttentionChanged,
-  reconcileThreadCallbacks,
   threadAttentionSnapshot,
 } from "../services/interactions/thread-attention.js";
 import { inboxActorFromHeaders } from "../services/inbox/actor.js";
@@ -38,7 +36,6 @@ export function registerThreadAttentionRoutes(app: Hono, deps: AppDeps): void {
   );
   get(publicApiRoutes.attention.thread, (context) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
-    reconcileThreadCallbacks(deps, thread.id);
 
     return context.json({
       questions: listThreadQuestions(deps.db, thread.id, true),
@@ -61,7 +58,6 @@ export function registerThreadAttentionRoutes(app: Hono, deps: AppDeps): void {
     context.json({ imported: adoptLegacyAttention(deps, payload.pluginId) }),
   );
   forwardCallbackSourceChanges(deps);
-  reconcileThreadCallbacks(deps);
 }
 
 const CALLBACK_STATE_CHANGES: ReadonlySet<ThreadChangeKind> = new Set([
@@ -94,15 +90,6 @@ function forwardCallbackSourceChanges(deps: AppDeps): void {
     notifying = true;
 
     try {
-      if (
-        deps.db
-          .select({ id: threadCallbacks.id })
-          .from(threadCallbacks)
-          .where(eq(threadCallbacks.threadId, id))
-          .get() !== undefined
-      )
-        reconcileThreadCallbacks(deps, id);
-
       if (
         !changes.some((change) => CALLBACK_STATE_CHANGES.has(change)) &&
         metadata?.backgroundActivityChanged !== true

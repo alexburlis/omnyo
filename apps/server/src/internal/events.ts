@@ -444,7 +444,7 @@ function resolveProviderIdentifiers(event: HostDaemonEventEnvelope["event"]): {
 
 function toStoredEvent(args: ToStoredEventArgs): AppendDaemonEventInput {
   const envelope = args.envelope;
-  const { scope, type, threadId, ...data } = envelope.event;
+  const { scope, type, threadId: _threadId, ...data } = envelope.event;
 
   return {
     threadId: envelope.threadId,

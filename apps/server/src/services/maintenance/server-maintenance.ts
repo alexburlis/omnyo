@@ -1,4 +1,3 @@
-import { createOriginAdoptionV1 } from "./origin-adoption-v1.js";
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import {
@@ -22,7 +21,6 @@ import {
   readServerImportFile,
   readServerMovedFile,
   writeMaintenanceHold,
-  assertIdentityAdoptionHoldCanReleaseV1,
 } from "@omnyo/server-archive";
 import type {
   AcquireUpdateHold,
@@ -58,11 +56,7 @@ import {
   setMaintenanceFrozen,
 } from "../server-move/freeze-state.js";
 
-export function createServerMaintenance(
-  deps: AppDeps,
-  plugins: PluginService,
-  options: { originAdoptionAssets?(): Promise<readonly string[]> } = {},
-) {
+export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
   const runtimeId = randomUUID();
   let hold = readMaintenanceHold(deps.config.dataDir);
   let resumeFramework: (() => Promise<void>) | null = null;
@@ -178,14 +172,7 @@ export function createServerMaintenance(
     };
   }
 
-  const originAdoption = createOriginAdoptionV1({
-    dataDir: deps.config.dataDir,
-    status,
-    assetPaths: options.originAdoptionAssets,
-  });
-
   return {
-    originAdoption,
     getRuntimeId,
     isHeld: () => isMaintenanceFrozen(deps.db),
     status,
@@ -522,19 +509,7 @@ export function createServerMaintenance(
 
         if (hold.phase === "released") return { released: true, id: input.id };
 
-        if (hold.identityAdoption !== undefined) {
-          try {
-            assertIdentityAdoptionHoldCanReleaseV1(deps.config.dataDir, hold);
-          } catch (error) {
-            throw new ApiError(
-              409,
-              "maintenance_conflict",
-              error instanceof Error
-                ? error.message
-                : "Identity adoption authority is not confirmed",
-            );
-          }
-        } else if (hold.kind === "migration") {
+        if (hold.kind === "migration") {
           const last = await readLastServerMoveFile(deps.config.dataDir);
 
           if (

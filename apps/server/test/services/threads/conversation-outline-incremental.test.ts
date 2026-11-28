@@ -16,10 +16,8 @@ import {
   captureConversationOutlineCheckpoint,
   restoreConversationOutlineCheckpoint,
 } from "../../../src/services/threads/conversation-outline-cache.js";
-import {
-  buildThreadConversationOutline,
-  loadThreadConversationOutline,
-} from "../../../src/services/threads/timeline.js";
+import { loadThreadConversationOutline } from "../../../src/services/threads/timeline.js";
+import { buildThreadConversationOutline } from "../../helpers/conversation-outline-oracle.js";
 import {
   appendRows,
   countSelectedEventRows,
