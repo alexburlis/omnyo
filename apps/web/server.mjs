@@ -52,22 +52,32 @@ const compressibleTypes =
 
 const MIN_COMPRESSED_BYTES = 1024;
 
+const securityHeaders = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "x-frame-options": "DENY",
+};
+
 const compressBrotli = promisify(brotliCompress);
 
 const compressGzip = promisify(gzip);
 
 const compressedFiles = new Map();
 
-function acceptedEncoding(request) {
+function acceptedEncodings(request) {
   const header = String(request.headers["accept-encoding"] ?? "").toLowerCase();
 
-  const offered = new Set(
+  return new Set(
     header
       .split(",")
       .map((part) => part.trim())
-      .filter((part) => !/;\s*q=0(?:\.0*)?$/.test(part))
+      .filter((part) => part.length > 0 && !/;\s*q=0(?:\.0*)?$/.test(part))
       .map((part) => part.split(";")[0].trim()),
   );
+}
+
+function acceptedEncoding(request) {
+  const offered = acceptedEncodings(request);
 
   if (offered.has("br")) return "br";
 
@@ -136,7 +146,7 @@ async function sendStatic(request, response, { file, size }, pathname) {
     "cache-control": pathname.startsWith("/assets/")
       ? "public, max-age=31536000, immutable"
       : "public, max-age=3600",
-    "x-content-type-options": "nosniff",
+    ...securityHeaders,
   });
 
   if (request.method === "HEAD") {
@@ -194,21 +204,29 @@ async function sendWeb(request, response, result) {
 
   if (cookies.length > 0) headers["set-cookie"] = cookies;
 
-  const compress =
+  for (const [name, value] of Object.entries(securityHeaders)) {
+    headers[name] ??= value;
+  }
+
+  const compressible =
     result.body !== null &&
     request.method !== "HEAD" &&
     result.status !== 204 &&
     result.status !== 304 &&
     !result.headers.has("content-encoding") &&
-    compressibleTypes.test(result.headers.get("content-type") ?? "") &&
-    acceptedEncoding(request) !== null;
+    compressibleTypes.test(result.headers.get("content-type") ?? "");
+
+  const compress = compressible && acceptedEncodings(request).has("gzip");
+
+  if (compressible && !/\baccept-encoding\b/i.test(headers.vary ?? "")) {
+    headers.vary = headers.vary
+      ? `${headers.vary}, accept-encoding`
+      : "accept-encoding";
+  }
 
   if (compress) {
     delete headers["content-length"];
     headers["content-encoding"] = "gzip";
-    headers.vary = headers.vary
-      ? `${headers.vary}, accept-encoding`
-      : "accept-encoding";
   }
 
   response.writeHead(result.status, result.statusText, headers);
@@ -233,25 +251,26 @@ async function sendWeb(request, response, result) {
 }
 
 async function handle(request, response) {
-  const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
-
-  if (request.method === "GET" || request.method === "HEAD") {
-    const file = pathname === "/" ? null : await staticFile(pathname);
-
-    if (file !== null) {
-      await sendStatic(request, response, file, pathname);
-
-      return;
-    }
-  }
-
   const url = requestUrl(request);
 
   if (url === null) {
-    response.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+    response.writeHead(400, {
+      "content-type": "text/plain; charset=utf-8",
+      ...securityHeaders,
+    });
     response.end("Bad Request");
 
     return;
+  }
+
+  if (request.method === "GET" || request.method === "HEAD") {
+    const file = url.pathname === "/" ? null : await staticFile(url.pathname);
+
+    if (file !== null) {
+      await sendStatic(request, response, file, url.pathname);
+
+      return;
+    }
   }
 
   await sendWeb(request, response, await site.fetch(webRequest(request, url)));
@@ -262,7 +281,10 @@ const server = createServer((request, response) => {
     console.error(error);
 
     if (!response.headersSent) {
-      response.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+      response.writeHead(500, {
+        "content-type": "text/plain; charset=utf-8",
+        ...securityHeaders,
+      });
       response.end("Internal Server Error");
     } else {
       response.destroy(error);

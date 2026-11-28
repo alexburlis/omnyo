@@ -1,5 +1,4 @@
-import { subscribeTheme } from "../../lib/theme";
-import { ACTS } from "./content";
+import { subscribeTheme } from "../lib/theme";
 import {
   type DiscTrack,
   clamp01,
@@ -28,6 +27,17 @@ import {
   toneFg,
   toneFgUnit,
 } from "./tones";
+
+const ACTS = [
+  "00 Intro",
+  "01 Scattered",
+  "02 Gathered",
+  "03 Side by side",
+  "04 Build, then review",
+  "05 Also in Omnyo",
+  "06 Yours",
+  "07 One place",
+] as const;
 
 const MAX_DPR = 2;
 

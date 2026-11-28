@@ -1,4 +1,4 @@
-import "../../lab/app-mock/app-mock.css";
+import "../../components/app-mock/app-mock.css";
 import "./styles.css";
 
 import {

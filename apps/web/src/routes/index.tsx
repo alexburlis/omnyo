@@ -2,8 +2,8 @@ import bricolageWoff2 from "@fontsource-variable/bricolage-grotesque/files/brico
 import geistWoff2 from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import { createFileRoute } from "@tanstack/react-router";
 
-import { QUESTIONS } from "../lab/combined-a-v2/content";
-import LandingPage from "../lab/combined-a-v2/page";
+import { QUESTIONS } from "../home/content";
+import LandingPage from "../home/page";
 import { getPublicMacDownload } from "../landing/mac-download";
 import { pageMeta } from "../landing/page-head";
 import { SITE_URL } from "../landing/site";

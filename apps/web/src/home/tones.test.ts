@@ -24,11 +24,11 @@ function declaredTones(source: string, selector: string) {
 
 describe("readTones", () => {
   it("parses the light and dark tones the homepage declares", () => {
-    const light = readTones(declaredTones(css("./styles.css"), ".lab-open-5"));
+    const light = readTones(declaredTones(css("./shell.css"), ".lab-open-5"));
 
     const dark = readTones(
       declaredTones(
-        css("../combined-a-v2/styles.css"),
+        css("./styles.css"),
         ".dark .lab-open-5.lab-combined-kinetic.lab-combined-a-v2",
       ),
     );

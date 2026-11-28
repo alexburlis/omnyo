@@ -24,6 +24,7 @@ describe("public workflow landing", () => {
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<img");
     expect(html).toContain(`omnyo://workflows/import/${ID}`);
+    expect(html).toContain("Omnyo 1.0.143 or later");
     expect(html).toContain("<title>Shared workflow — Omnyo</title>");
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
