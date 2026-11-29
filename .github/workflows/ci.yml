@@ -17,7 +17,7 @@ jobs:
   checks:
     name: Checks (ubuntu-latest, Node 22.x)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,6 +30,14 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
+
+      - name: Cache Turbo
+        uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-checks-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            turbo-checks-${{ runner.os }}-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -44,10 +52,16 @@ jobs:
         run: pnpm format:check
 
       - name: Lint
-        run: pnpm lint
+        run: pnpm exec oxlint --config .oxlintrc.json . && pnpm exec turbo run lint --concurrency=2 --log-order=stream --output-logs=new-only --summarize
 
       - name: Typecheck
-        run: pnpm typecheck
+        run: |
+          echo "Runner: $(nproc) CPUs, $(free -h | awk '/^Mem:/ {print $2}') RAM"
+          pnpm exec turbo run typecheck --concurrency=2 --log-order=stream --output-logs=new-only --summarize
 
       - name: Root script tests
         run: pnpm test:scripts
+
+      - name: Prune Turbo cache
+        if: always()
+        run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --keep-run-summaries .turbo/runs
