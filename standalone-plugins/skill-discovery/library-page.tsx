@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { z } from "zod";
 import {
+  experimental_Icon as Icon,
   experimental_useAppNavigate,
   experimental_FileLink as FileLink,
   experimental_usePluginId,
@@ -11,7 +12,6 @@ import {
   useSdk,
 } from "@omnyo/plugin-sdk/app";
 import type { PluginNavPanelProps } from "@omnyo/plugin-sdk/app";
-import { Icon } from "@/components/ui/icon";
 import { buildCatalogue, filterCatalogue } from "./catalogue";
 import { SkillDraft, type DraftPart, type DraftProvider } from "./library-draft";
 import { operationSchema, sourceLocatorSchema, targetSchema } from "./library-contract";

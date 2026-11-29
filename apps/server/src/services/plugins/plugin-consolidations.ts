@@ -33,11 +33,13 @@ export function consolidatedPluginOwner(
 
 export function needsPromptLibraryAdoption(
   id: string,
-  version: string,
+  version: string | undefined,
 ): boolean {
   return (
     id === PROMPT_LIBRARY_ID ||
-    (id === SKILLS_ID && semver.satisfies(version, SKILLS_WITH_PROMPT_LIBRARY))
+    (id === SKILLS_ID &&
+      version !== undefined &&
+      semver.satisfies(version, SKILLS_WITH_PROMPT_LIBRARY))
   );
 }
 

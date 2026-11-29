@@ -8,12 +8,10 @@
     "jsx": "react-jsx",
     "lib": ["ES2022", "DOM"],
     "types": ["node"],
-    "paths": {
-      "@/*": ["./*"]
-    },
+    "paths": {},
     "noEmit": true,
     "skipLibCheck": true,
     "noUncheckedSideEffectImports": false
   },
-  "include": ["*.ts", "*.tsx", "components", "lib", "hooks"]
+  "include": ["*.ts", "*.tsx"]
 }

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { Markdown, useRpc } from "@omnyo/plugin-sdk/app";
-import { Icon } from "./components/ui/icon";
+import { experimental_Icon as Icon, Markdown, useRpc } from "@omnyo/plugin-sdk/app";
 import type { PromptRow, promptLibraryRpcContract } from "./prompt-contract";
 
 export function PromptHistoryBrowser({

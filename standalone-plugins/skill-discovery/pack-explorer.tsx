@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { UrlLink, useRpc } from "@omnyo/plugin-sdk/app";
-import { Icon } from "@/components/ui/icon";
+import { experimental_Icon as Icon, UrlLink, useRpc } from "@omnyo/plugin-sdk/app";
 import type { Collection, Workspace } from "./library-contract";
 import type { libraryRpc } from "./library-rpc";
 import { packDigestSchema, packSlugSchema, skillPackSchema } from "./pack";

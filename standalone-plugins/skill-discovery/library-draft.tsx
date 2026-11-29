@@ -1,11 +1,11 @@
 import { useState } from "react";
 import {
+  experimental_Icon as Icon,
   experimental_NewThreadComposer as NewThreadComposer,
   experimental_useAppNavigate,
   useSdk,
 } from "@omnyo/plugin-sdk/app";
 import type { NewThreadRequest } from "@omnyo/plugin-sdk/app";
-import { Icon } from "@/components/ui/icon";
 import type { SourceLocator } from "./library-contract";
 import type { SkillWorkspaceState } from "./use-skill-workspace";
 

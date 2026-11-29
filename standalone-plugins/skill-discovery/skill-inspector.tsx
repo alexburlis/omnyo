@@ -1,6 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { Markdown, useSdk } from "@omnyo/plugin-sdk/app";
-import { Icon } from "@/components/ui/icon";
+import { experimental_Icon as Icon, Markdown, useSdk } from "@omnyo/plugin-sdk/app";
 import { canEditSource, type InstalledSource, type SkillWorkspace } from "./library-view";
 
 type Content = { content: string; revision: string };

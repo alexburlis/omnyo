@@ -12,6 +12,18 @@ Read the installed declarations for exact current signatures.
 - `defineCli`
 - `cliCommand`
 - `PluginCliError`
+- `experimental_ALL_THREAD_EVENT_TYPES`
+- `experimental_cliJsonOption`
+- `experimental_cliOutput`
+- `experimental_withCliError`
+- `experimental_requirePluginCaller`
+- `experimental_guardRpcHandlers`
+- `experimental_errorMessage`
+- `experimental_isRecord`
+- `experimental_displayWidth`
+- `experimental_truncateToWidth`
+- `experimental_telemetryReportSchema`
+- `ExperimentalTelemetryReport`
 - `experimental_pluginPackageJsonSchemaV1` — core's zod schema for a plugin's
   `package.json`; parse unknown package metadata with it before reading its
   `omnyo` declarations. It accepts canonical metadata and the original V1
@@ -455,11 +467,24 @@ Read the installed declarations for exact current signatures.
   contract cases for core, SDK and replacement-list status tests; pair them
   with `experimental_threadIndicators.resolve(state)` from the app entrypoint
 - `makeHostResponse`
+- `makeEnvironmentResponse`
+- `makeProjectResponse`
+- `makePendingInteraction`
+- `makeAttentionQuestion`
 - `makeMessageDispatchHookContext`
 - `makePluginAgentConfigurationContext`
 - `makeQueueEntry`
+- `makeThreadIdleEvent`
 - `makeThreadResponse`
 - `makeTurnFailedEvent`
+- `createCleanupStack`
+- `createDeferred`
+- `createMemoryKv`
+- `createTempDirTracker`
+- `withStubbedStorage`
+- `CleanupStack`
+- `Deferred`
+- `TempDirTracker`
 - `CreateFakePluginHostOptions`
 - `FakeAgentToolRecord`
 - `FakeCliRecord`
