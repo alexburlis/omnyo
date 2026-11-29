@@ -251,6 +251,7 @@
 }
 
 .fv-inbox-keys .fv-ik-toast {
+  position: absolute;
   left: 1.1em;
   width: 21.5em;
   bottom: 0.9em;
@@ -643,5 +644,13 @@
   100% {
     opacity: 0;
     transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-inbox-keys *,
+  .fv-inbox-keys *::before,
+  .fv-inbox-keys *::after {
+    animation: none !important;
   }
 }

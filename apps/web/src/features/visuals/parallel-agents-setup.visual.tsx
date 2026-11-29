@@ -1,11 +1,12 @@
-import "./parallel-agents-setup.css";
-import { FvCheck } from "./primitives";
-
 export const label =
   "A new worktree being prepared: Omnyo fetches main, creates the worktree, copies .env files listed in .worktreeinclude, streams the output of .omnyo-env-setup.sh, then starts the agent.";
 
 function Check() {
-  return <FvCheck />;
+  return (
+    <svg viewBox="0 0 16 16">
+      <path d="m3.5 8.4 2.9 2.9 6.1-6.6" />
+    </svg>
+  );
 }
 
 const STEPS = [

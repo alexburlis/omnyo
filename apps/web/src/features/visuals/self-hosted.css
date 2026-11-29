@@ -147,6 +147,12 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .fv-self-hosted-run .fv-dot {
+    animation: none;
+  }
+}
+
 @container (max-width: 300px) {
   .fv-self-hosted {
     padding: 1em 1.4em;

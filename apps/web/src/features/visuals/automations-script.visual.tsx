@@ -1,6 +1,3 @@
-import "./automations-script.css";
-import { FvCheckCircle } from "./primitives";
-
 export const label =
   "A script automation in Omnyo: a three-line shell script checks harbor-ledger for outdated packages every Monday. Quiet weeks are recorded as Skipped with empty output, and when a run finds outdated packages its output is kept in the Runs list.";
 
@@ -34,7 +31,10 @@ export function Visual() {
               <svg viewBox="0 0 16 16" className="is-spin">
                 <path d="M8 2.2a5.8 5.8 0 1 1-5.8 5.8" />
               </svg>
-              <FvCheckCircle className="is-ok" />
+              <svg viewBox="0 0 16 16" className="is-ok">
+                <circle cx="8" cy="8" r="6.2" />
+                <path d="m5.4 8.2 1.8 1.8 3.5-3.7" />
+              </svg>
             </span>
             <b>Nov 16, 8:00 AM</b>
             <span className="fv-automations-script-swap">

@@ -145,7 +145,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .fv-automations-script .fv-automations-script-runs {
-    animation: fv-fade-window var(--as-loop) linear infinite;
+    animation: fv-automations-script-list var(--as-loop) linear infinite;
   }
 
   .fv-automations-script .fv-automations-script-runs li:not(.is-new) {
@@ -153,7 +153,8 @@
   }
 
   .fv-automations-script .fv-automations-script-runs li.is-new {
-    animation: fv-slide-down-sm var(--as-loop) var(--fv-swap) infinite;
+    animation: fv-automations-script-arrive var(--as-loop) var(--fv-swap)
+      infinite;
   }
 
   .fv-automations-script .fv-automations-script-out {
@@ -164,7 +165,7 @@
   .fv-automations-script .fv-automations-script-icon .is-spin {
     animation:
       fv-automations-script-before var(--as-loop) linear infinite,
-      fv-spin 0.9s linear infinite;
+      fv-automations-script-spin 0.9s linear infinite;
   }
 
   .fv-automations-script .fv-automations-script-swap > .is-before {
@@ -174,6 +175,22 @@
   .fv-automations-script .fv-automations-script-icon .is-ok,
   .fv-automations-script .fv-automations-script-swap > .is-after {
     animation: fv-automations-script-after var(--as-loop) linear infinite;
+  }
+}
+
+@keyframes fv-automations-script-list {
+  0% {
+    opacity: 0;
+  }
+
+  4%,
+  94% {
+    opacity: 1;
+  }
+
+  98%,
+  100% {
+    opacity: 0;
   }
 }
 
@@ -190,6 +207,20 @@
 
   70%,
   100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes fv-automations-script-arrive {
+  0%,
+  14% {
+    opacity: 0;
+    transform: translateY(-0.6em);
+  }
+
+  22%,
+  100% {
+    opacity: 1;
     transform: translateY(0);
   }
 }
@@ -229,6 +260,12 @@
   62%,
   100% {
     opacity: 1;
+  }
+}
+
+@keyframes fv-automations-script-spin {
+  to {
+    transform: rotate(1turn);
   }
 }
 

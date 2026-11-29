@@ -6,9 +6,14 @@
 }
 
 .fv-chat-import-handoff .fv-ch-bar {
+  display: flex;
+  align-items: center;
   gap: 0.5em;
   height: 2.6em;
   padding: 0 1.2em;
+  border-bottom: 1px solid var(--fv-seam);
+  background: var(--fv-chrome);
+  white-space: nowrap;
 }
 
 .fv-chat-import-handoff .fv-ch-bar b {
@@ -22,14 +27,19 @@
 }
 
 .fv-chat-import-handoff .fv-ch-thread {
+  display: flex;
+  flex-direction: column;
   gap: 0.5em;
   padding: 0.9em 1.8em 0;
   font-size: 0.82em;
 }
 
 .fv-chat-import-handoff .fv-ch-you {
+  align-self: flex-end;
   max-width: 82%;
   padding: 0.45em 0.9em;
+  border-radius: 1em;
+  background: var(--fv-select);
   line-height: 1.4;
 }
 
@@ -98,7 +108,7 @@
 }
 
 .fv-chat-import-handoff .fv-ch-tool:nth-of-type(2) {
-  animation-name: fv-step-10;
+  animation-name: fv-ch-in-0;
 }
 
 .fv-chat-import-handoff .fv-ch-tool:nth-of-type(3) {
@@ -106,7 +116,7 @@
 }
 
 .fv-chat-import-handoff .fv-ch-card {
-  animation-name: fv-step-28;
+  animation-name: fv-ch-in-2;
 }
 
 .fv-chat-import-handoff .fv-ch-card li:nth-child(1) {
@@ -129,6 +139,26 @@
   animation-name: fv-ch-in-7;
 }
 
+@keyframes fv-ch-in-0 {
+  0%,
+  10% {
+    opacity: 0;
+    transform: translateY(0.5em);
+  }
+
+  15%,
+  93% {
+    opacity: 1;
+    transform: none;
+  }
+
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
 @keyframes fv-ch-in-1 {
   0%,
   18% {
@@ -137,6 +167,26 @@
   }
 
   23%,
+  93% {
+    opacity: 1;
+    transform: none;
+  }
+
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@keyframes fv-ch-in-2 {
+  0%,
+  28% {
+    opacity: 0;
+    transform: translateY(0.5em);
+  }
+
+  33%,
   93% {
     opacity: 1;
     transform: none;
@@ -246,5 +296,13 @@
   100% {
     opacity: 0;
     transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-chat-import-handoff *,
+  .fv-chat-import-handoff *::before,
+  .fv-chat-import-handoff *::after {
+    animation: none !important;
   }
 }

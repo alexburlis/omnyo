@@ -1,5 +1,3 @@
-import "./keyboard-answer.css";
-
 export const label =
   "An agent's question in an Omnyo chat with three numbered options for the CSV export's date format. Pressing the 2 key picks Keep locale, Submit answer sends it, and the answer appears in the chat as your reply.";
 
@@ -16,10 +14,10 @@ export function Visual() {
         <p className="fv-keyboard-answer-agent">
           The export writes invoice dates. I need one decision first.
         </p>
-        <p className="fv-you fv-keyboard-answer-you">Keep locale</p>
+        <p className="fv-keyboard-answer-you">Keep locale</p>
       </div>
       <div className="fv-keyboard-answer-bottom">
-        <div className="fv-composer fv-keyboard-answer-composer">
+        <div className="fv-keyboard-answer-composer">
           <span className="fv-dim">Ask for follow-up changes</span>
           <i />
         </div>

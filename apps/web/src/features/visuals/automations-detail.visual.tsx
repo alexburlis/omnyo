@@ -1,6 +1,3 @@
-import "./automations-detail.css";
-import { FvCheckCircle } from "./primitives";
-
 export const label =
   "An automation's page in Omnyo: Weekday issue triage runs at 09:00 AM, Monday through Friday, with its prompt above a Runs list where today's run appears, runs and succeeds, and the next run moves to Monday.";
 
@@ -11,7 +8,12 @@ const RUNS = [
 ] as const;
 
 function Check() {
-  return <FvCheckCircle className="is-ok" />;
+  return (
+    <svg viewBox="0 0 16 16" className="is-ok">
+      <circle cx="8" cy="8" r="6.2" />
+      <path d="m5.4 8.2 1.8 1.8 3.5-3.7" />
+    </svg>
+  );
 }
 
 export function Visual() {

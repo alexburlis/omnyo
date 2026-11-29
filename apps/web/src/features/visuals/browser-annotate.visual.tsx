@@ -1,5 +1,3 @@
-import "./browser-annotate.css";
-
 export const label =
   "Annotate elements in Omnyo's browser: with annotating on, you hover the Export CSV button of a local invoices page, click it, write Make this the primary button and choose Add to prompt. The note lands in the chat composer as 1. button.export-csv.";
 
@@ -12,7 +10,7 @@ const ROWS = [
 export function Visual() {
   return (
     <div className="fv fv-browser-annotate" aria-hidden="true">
-      <header className="fv-bar fv-browser-annotate-bar">
+      <header className="fv-browser-annotate-bar">
         <span className="fv-browser-annotate-nav">
           <svg viewBox="0 0 16 16">
             <path d="M10 3.5 5.5 8l4.5 4.5" />
@@ -65,14 +63,11 @@ export function Visual() {
             <span className="is-primary">Add to prompt</span>
           </footer>
         </div>
-        <svg
-          viewBox="0 0 16 16"
-          className="fv-cursor fv-browser-annotate-cursor"
-        >
+        <svg viewBox="0 0 16 16" className="fv-browser-annotate-cursor">
           <path d="M3 2v11l3-2.6 2 4.4 2-1-2-4.2h4z" />
         </svg>
       </div>
-      <div className="fv-composer fv-browser-annotate-composer">
+      <div className="fv-browser-annotate-composer">
         <span className="fv-browser-annotate-chip">1. button.export-csv</span>
         <span className="fv-browser-annotate-placeholder">
           Ask for follow-up changes

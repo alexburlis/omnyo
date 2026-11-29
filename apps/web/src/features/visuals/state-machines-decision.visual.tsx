@@ -1,6 +1,3 @@
-import "./state-machines-decision.css";
-import { FvCheckCircle } from "./primitives";
-
 export const label =
   "A State Machines decision waiting under Needs you: Merge the date parser fix? You choose Ask for changes, which leads back to Fix the failing check, type the required reason and press Confirm.";
 
@@ -51,7 +48,10 @@ export function Visual() {
         </footer>
       </article>
       <p className="fv-state-machines-decision-done">
-        <FvCheckCircle />
+        <svg viewBox="0 0 16 16">
+          <circle cx="8" cy="8" r="6.2" />
+          <path d="m5.4 8.2 1.8 1.8 3.5-3.7" />
+        </svg>
         Answer recorded. Fix the failing check starts attempt 1.
       </p>
     </div>

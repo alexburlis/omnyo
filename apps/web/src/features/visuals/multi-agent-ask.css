@@ -179,7 +179,7 @@
 }
 
 .fv-multi-agent-ask .fv-ma-ok {
-  animation-name: fv-rise-late;
+  animation-name: fv-ma-ok;
 }
 
 .fv-multi-agent-ask .fv-ma-fly.is-q {
@@ -297,7 +297,32 @@
   }
 }
 
+@keyframes fv-ma-ok {
+  0%,
+  68% {
+    opacity: 0;
+    transform: translateY(0.6em);
+  }
+
+  74%,
+  94% {
+    opacity: 1;
+    transform: none;
+  }
+
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .fv-multi-agent-ask *,
+  .fv-multi-agent-ask *::before,
+  .fv-multi-agent-ask *::after {
+    animation: none !important;
+  }
+
   .fv-multi-agent-ask .fv-ma-fly {
     display: none;
   }

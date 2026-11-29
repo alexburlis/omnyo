@@ -1,5 +1,3 @@
-import "./voice.css";
-import { FvPathIcon as Glyph } from "./primitives";
 import type { CSSProperties } from "react";
 
 export const label =
@@ -47,6 +45,14 @@ const MIC =
 
 const SEND = "M12 19V5M5.5 11.5 12 5l6.5 6.5";
 
+function Glyph({ d, className }: { d: string; className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
 function Track({ className }: { className: string }) {
   return (
     <svg
@@ -63,7 +69,7 @@ function Track({ className }: { className: string }) {
 export function Visual() {
   return (
     <div className="fv fv-voice" aria-hidden="true">
-      <div className="fv-thread fv-voice-thread">
+      <div className="fv-voice-thread">
         <div className="fv-voice-log">
           <p className="fv-voice-user">
             Add a CSV export to the invoices page.
@@ -87,7 +93,7 @@ export function Visual() {
           </p>
           <p className="fv-voice-user fv-voice-sent">{ANSWER}</p>
         </div>
-        <div className="fv-composer fv-voice-composer">
+        <div className="fv-voice-composer">
           <p className="fv-voice-draft">
             <span className="fv-voice-placeholder">Ask for a follow-up</span>
             <span className="fv-voice-words">
@@ -122,7 +128,7 @@ export function Visual() {
                 <Glyph d={SEND} />
               </span>
             </div>
-            <div className="fv-bar fv-voice-bar">
+            <div className="fv-voice-bar">
               <Glyph d="M12 5v14M5 12h14" />
               <span className="fv-voice-model">
                 <Glyph

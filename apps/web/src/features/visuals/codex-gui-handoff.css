@@ -26,9 +26,14 @@
 }
 
 .fv-codex-gui-handoff .fv-xh-bar {
+  display: flex;
+  align-items: center;
   gap: 0.5em;
   height: 2.7em;
   padding: 0 1.2em;
+  border-bottom: 1px solid var(--fv-seam);
+  background: var(--fv-chrome);
+  white-space: nowrap;
 }
 
 .fv-codex-gui-handoff .fv-xh-bar b {
@@ -57,9 +62,15 @@
 }
 
 .fv-codex-gui-handoff .fv-xh-thread {
+  display: flex;
+  flex-direction: column;
   gap: 0.6em;
   padding: 1.3em 2.2em 0;
   font-size: 0.92em;
+}
+
+.fv-codex-gui-handoff .fv-xh-say {
+  color: var(--fv-soft);
 }
 
 .fv-codex-gui-handoff .fv-xh-tools {
@@ -71,10 +82,13 @@
   left: 1.2em;
   right: 1.2em;
   bottom: 0.9em;
+  display: flex;
   flex-direction: column;
   gap: 0.6em;
   padding: 0.75em 0.85em;
   border: 1px solid var(--fv-seam);
+  border-radius: 1em;
+  background: var(--fv-raise);
   font-size: 0.92em;
 }
 
@@ -124,10 +138,15 @@
 }
 
 .fv-codex-gui-handoff .fv-xh-cursor {
+  position: absolute;
   top: 0;
   left: 0;
   width: 1.3em;
   height: 1.6em;
+  fill: var(--fv-ink);
+  stroke: var(--fv-canvas);
+  stroke-width: 1.2;
+  opacity: 0;
   filter: drop-shadow(0 0.15em 0.25em rgb(0 0 0 / 0.6));
 }
 
@@ -308,5 +327,13 @@
   100% {
     opacity: 1;
     transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-codex-gui-handoff *,
+  .fv-codex-gui-handoff *::before,
+  .fv-codex-gui-handoff *::after {
+    animation: none !important;
   }
 }

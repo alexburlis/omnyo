@@ -394,3 +394,11 @@
     opacity: 0;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-goals-and-waits-loop *,
+  .fv-goals-and-waits-loop *::before,
+  .fv-goals-and-waits-loop *::after {
+    animation: none !important;
+  }
+}

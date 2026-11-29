@@ -1,5 +1,3 @@
-import "./parallel-agents-cleanup.css";
-
 export const label =
   "After a chat is archived, its worktree waits five minutes, Omnyo stops the dev server and watcher still running inside it and removes the folder, while the feat/csv-export branch and its three commits stay.";
 
@@ -18,7 +16,7 @@ const COMMITS = [
 export function Visual() {
   return (
     <div className="fv fv-parallel-agents-cleanup" aria-hidden="true">
-      <p className="fv-toast fv-pc-toast">
+      <p className="fv-pc-toast">
         <b>Archived · Add CSV export</b>
         <span className="fv-pc-timer">
           <i />

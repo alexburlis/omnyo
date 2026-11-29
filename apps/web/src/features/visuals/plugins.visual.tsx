@@ -1,6 +1,3 @@
-import "./plugins.css";
-import { FvPathIcon as Glyph } from "./primitives";
-
 export const label =
   "Omnyo's Installed plugins page. Glance is switched on, then Omnyo Customizer starts picking: the outline follows the pointer to the Category button, a click opens Change this part of Omnyo with the button attached, and the change is typed in for an agent.";
 
@@ -37,6 +34,14 @@ const PLUGINS = [
 const CARET = "m6 9 6 6 6-6";
 
 const POINTER = "M5 2.5v17l4.6-4.2 2.8 6.3 2.9-1.3-2.7-6.1h6.2Z";
+
+function Glyph({ d, className }: { d: string; className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
 
 export function Visual() {
   return (
@@ -131,7 +136,7 @@ export function Visual() {
           </p>
           <p className="fv-plugins-askbar">
             <Glyph d="M12 5v14M5 12h14" />
-            <span className="fv-send fv-plugins-send">
+            <span className="fv-plugins-send">
               <Glyph d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
             </span>
           </p>

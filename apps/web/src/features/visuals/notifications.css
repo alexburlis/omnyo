@@ -312,11 +312,18 @@
 }
 
 .fv-notifications .fv-notices-cursor {
+  position: absolute;
   top: 48%;
   left: 52%;
   width: 1.05em;
   height: 1.3em;
+  fill: var(--fv-ink);
+  stroke: var(--fv-canvas);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
   filter: drop-shadow(0 0.15em 0.25em rgb(0 0 0 / 0.5));
+  opacity: 0;
+  pointer-events: none;
 }
 
 .fv-notifications .fv-notices-choices span {
@@ -615,6 +622,14 @@
   98%,
   100% {
     opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-notifications *,
+  .fv-notifications *::before,
+  .fv-notifications *::after {
+    animation: none !important;
   }
 }
 

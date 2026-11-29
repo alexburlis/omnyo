@@ -300,11 +300,14 @@
 }
 
 .fv-storage-toast {
+  position: absolute;
   right: 1.1em;
   bottom: 1.1em;
+  display: flex;
   align-items: flex-start;
   gap: 0.6em;
   padding: 0.75em 1em 0.8em 0.8em;
+  border: 1px solid var(--fv-hair);
   border-radius: 0.65em;
   background: color-mix(in oklch, var(--fv-ink) 7%, var(--fv-canvas));
   box-shadow: 0 1em 2em -0.6em var(--fv-storage-lift);
@@ -349,7 +352,7 @@
 .fv-storage .fv-storage-spin {
   animation:
     fv-storage-busy var(--fv-loop) ease infinite var(--fv-play),
-    fv-spin 0.9s linear infinite var(--fv-play);
+    fv-storage-turn 0.9s linear infinite var(--fv-play);
 }
 
 .fv-storage-label {
@@ -421,6 +424,12 @@
   }
 }
 
+@keyframes fv-storage-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+
 @keyframes fv-storage-label {
   0%,
   12.5% {
@@ -485,6 +494,13 @@
   100% {
     opacity: 0;
     transform: translateY(0.6em);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-storage *,
+  .fv-storage *::before {
+    animation: none !important;
   }
 }
 

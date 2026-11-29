@@ -1,5 +1,3 @@
-import "./canvas-inline.css";
-
 export const label =
   "An agent's reply in an Omnyo chat built from native blocks: a bold answer, a status table of checks, a row of metrics, a progress bar for the release checklist and a file card for the sample export, each appearing as the reply streams in.";
 
@@ -18,7 +16,7 @@ const METRICS = [
 export function Visual() {
   return (
     <div className="fv fv-canvas-inline" aria-hidden="true">
-      <p className="fv-you fv-canvas-inline-you">Is CSV export ready?</p>
+      <p className="fv-canvas-inline-you">Is CSV export ready?</p>
       <div className="fv-canvas-inline-reply">
         <p className="fv-canvas-inline-answer">
           <b>Yes, CSV export is ready for review.</b> One known limit below.

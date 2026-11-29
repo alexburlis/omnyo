@@ -1,5 +1,3 @@
-import "./dev-servers-restart.css";
-
 export const label =
   "Restarting a dev server from an Omnyo chat: above the composer, localhost:5174/invoices is Stopped on studio-mac. You press Restart, it shows Starting…, then Running with an Open button, and a Started localhost:5174/invoices step appears in the chat.";
 
@@ -11,7 +9,7 @@ export function Visual() {
           Added an Export CSV button to the invoices table. Open it from the
           invoices dev server.
         </p>
-        <p className="fv-you fv-dev-servers-restart-you">
+        <p className="fv-dev-servers-restart-you">
           The invoices page is down again
         </p>
         <p className="fv-dev-servers-restart-step">
@@ -53,14 +51,11 @@ export function Visual() {
           </li>
         </ul>
       </div>
-      <div className="fv-composer fv-dev-servers-restart-composer">
+      <div className="fv-dev-servers-restart-composer">
         <span className="fv-dim">Ask for follow-up changes</span>
         <i />
       </div>
-      <svg
-        viewBox="0 0 16 16"
-        className="fv-cursor fv-dev-servers-restart-cursor"
-      >
+      <svg viewBox="0 0 16 16" className="fv-dev-servers-restart-cursor">
         <path d="M3 2v11l3-2.6 2 4.4 2-1-2-4.2h4z" />
       </svg>
     </div>

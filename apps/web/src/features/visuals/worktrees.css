@@ -127,7 +127,9 @@
 
 .fv-worktrees-composer {
   padding: 0.95em 0.8em 0.6em;
+  border: 1px solid var(--fv-hair);
   border-radius: 1.1em;
+  background: var(--fv-raise);
 }
 
 .fv-worktrees .fv-worktrees-draft {
@@ -146,9 +148,12 @@
 }
 
 .fv-worktrees-bar {
+  display: flex;
+  align-items: center;
   gap: 0.3em;
   color: var(--fv-soft);
   font-size: 0.88em;
+  white-space: nowrap;
 }
 
 .fv-worktrees-bar > svg:first-child {
@@ -207,9 +212,12 @@
 .fv-worktrees-send {
   position: relative;
   isolation: isolate;
+  display: grid;
+  place-items: center;
   width: 2.2em;
   height: 2.2em;
   margin-left: 0.35em;
+  border-radius: 50%;
   background: var(--fv-select);
   color: var(--fv-ink);
 }
@@ -702,6 +710,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fv-worktrees *,
+  .fv-worktrees *::before {
+    animation: none !important;
+  }
+
   .fv-worktrees .is-fresh,
   .fv-worktrees-count > span:last-child {
     display: none;

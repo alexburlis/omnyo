@@ -171,10 +171,14 @@
 }
 
 .fv-goals-and-waits-approve .fv-ga-toast {
+  position: absolute;
   top: calc(0.7em / 0.8);
   right: calc(1.3em / 0.8);
+  display: flex;
+  align-items: center;
   gap: 1.2em;
   padding: 0.3em 0.9em;
+  border: 1px solid var(--fv-hair);
   border-radius: 0.7em;
   background: var(--fv-select);
   font-size: 0.8em;
@@ -188,10 +192,15 @@
 }
 
 .fv-goals-and-waits-approve .fv-ga-cursor {
+  position: absolute;
   top: 0;
   left: 0;
   width: 1.3em;
   height: 1.6em;
+  fill: var(--fv-ink);
+  stroke: var(--fv-canvas);
+  stroke-width: 1.2;
+  opacity: 0;
   filter: drop-shadow(0 0.15em 0.25em rgb(0 0 0 / 0.6));
 }
 
@@ -380,5 +389,13 @@
   100% {
     opacity: 0;
     transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-goals-and-waits-approve *,
+  .fv-goals-and-waits-approve *::before,
+  .fv-goals-and-waits-approve *::after {
+    animation: none !important;
   }
 }

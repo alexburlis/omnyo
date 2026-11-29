@@ -1,12 +1,10 @@
-import "./usage-tracking-retry.css";
-
 export const label =
   "A chat paused by a Claude usage limit. Above the composer a queued card reads Continue this turn, Rate limited, retrying at 14:05, attempt 1, with Send now. The clock reaches 14:05, the card sends itself, and the chat goes from Paused back to Working and finishes the tests.";
 
 export function Visual() {
   return (
     <div className="fv fv-usage-tracking-retry" aria-hidden="true">
-      <header className="fv-bar fv-utr-bar">
+      <header className="fv-utr-bar">
         <b>Date parser tests</b>
         <span className="fv-dim">atlas-notes</span>
         <span className="fv-utr-state">
@@ -26,7 +24,7 @@ export function Visual() {
         </span>
       </header>
       <div className="fv-utr-log">
-        <p className="fv-you fv-utr-you">Add tests for European date formats</p>
+        <p className="fv-utr-you">Add tests for European date formats</p>
         <p className="fv-soft">
           Added 4 cases to parseDate.test.ts. Running them now.
         </p>
@@ -58,7 +56,7 @@ export function Visual() {
             <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
           </svg>
         </div>
-        <div className="fv-composer fv-utr-composer">
+        <div className="fv-utr-composer">
           <span className="fv-dim">Ask for follow-up changes</span>
           <i />
         </div>

@@ -189,6 +189,7 @@
 }
 
 .fv-plugins-themes .fv-pt-you {
+  align-self: flex-end;
   padding: 0.35em 0.8em;
   border-radius: 0.8em;
   background: color-mix(in oklch, var(--pt-ink) 12%, var(--pt-canvas));
@@ -296,6 +297,14 @@
 
   100% {
     opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-plugins-themes *,
+  .fv-plugins-themes *::before,
+  .fv-plugins-themes *::after {
+    animation: none !important;
   }
 }
 

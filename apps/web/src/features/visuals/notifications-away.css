@@ -341,3 +341,11 @@
     opacity: 0;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-notifications-away *,
+  .fv-notifications-away *::before,
+  .fv-notifications-away *::after {
+    animation: none !important;
+  }
+}

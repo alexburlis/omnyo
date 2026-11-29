@@ -2,14 +2,43 @@
   --xp-loop: 8s;
   --xp-col: 2.55em;
   --xp-row: 1.9em;
+
+  font-size: max(7px, 3cqw);
+  background: var(--fv-canvas);
+}
+
+.fv-codex-gui-picker .fv-xp-thread {
+  position: absolute;
+  top: 1.2em;
+  left: 2em;
+  right: 2em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7em;
+  font-size: 0.9em;
+}
+
+.fv-codex-gui-picker .fv-xp-you {
+  align-self: flex-end;
+  padding: 0.35em 0.9em;
+  border-radius: 1em;
+  background: var(--fv-select);
+}
+
+.fv-codex-gui-picker .fv-xp-say {
+  color: var(--fv-soft);
 }
 
 .fv-codex-gui-picker .fv-xp-pop {
+  position: absolute;
   left: 1.6em;
   bottom: 5.4em;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
   gap: 0.5em;
   padding: 0.7em 0.8em 0.6em;
+  background: var(--fv-chrome);
   box-shadow: 0 1.4em 2.8em -1em var(--fv-shade);
 }
 
@@ -123,6 +152,47 @@
   background: var(--fv-info);
 }
 
+.fv-codex-gui-picker .fv-xp-composer {
+  position: absolute;
+  left: 1.2em;
+  right: 1.2em;
+  bottom: 0.9em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  padding: 0.7em 0.8em;
+  border: 1px solid var(--fv-seam);
+  border-radius: 1em;
+  background: var(--fv-raise);
+}
+
+.fv-codex-gui-picker .fv-xp-placeholder {
+  font-size: 0.9em;
+  color: var(--fv-dim);
+}
+
+.fv-codex-gui-picker .fv-xp-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.fv-codex-gui-picker .fv-xp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.2em 0.65em;
+  border-radius: 0.55em;
+  background: var(--fv-select);
+  font-size: 0.8em;
+  white-space: nowrap;
+}
+
+.fv-codex-gui-picker .fv-xp-chip.is-mode {
+  background: transparent;
+  color: var(--fv-soft);
+}
+
 .fv-codex-gui-picker .fv-xp-swap,
 .fv-codex-gui-picker .fv-xp-tier {
   display: inline-grid;
@@ -160,6 +230,26 @@
   color: var(--fv-attn-text);
 }
 
+.fv-codex-gui-picker .fv-xp-send {
+  display: grid;
+  place-items: center;
+  width: 1.8em;
+  height: 1.8em;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--fv-ink);
+}
+
+.fv-codex-gui-picker .fv-xp-send svg {
+  width: 1em;
+  height: 1em;
+  fill: none;
+  stroke: var(--fv-canvas);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .fv-codex-gui-picker
   :where(
     .fv-xp-pop,
@@ -171,6 +261,10 @@
     .fv-xp-bolt
   ) {
   animation: var(--xp-loop) var(--fv-swap) infinite both;
+}
+
+.fv-codex-gui-picker .fv-xp-pop {
+  animation-name: fv-xp-pop;
 }
 
 .fv-codex-gui-picker .fv-xp-pick {
@@ -203,6 +297,25 @@
 
 .fv-codex-gui-picker .fv-xp-bolt {
   animation-name: fv-xp-bolt;
+}
+
+@keyframes fv-xp-pop {
+  0%,
+  44% {
+    opacity: 1;
+    transform: none;
+  }
+
+  50%,
+  94% {
+    opacity: 0;
+    transform: translateY(0.6em) scale(0.97);
+  }
+
+  100% {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 @keyframes fv-xp-pick {
@@ -359,6 +472,14 @@
   97%,
   100% {
     opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-codex-gui-picker *,
+  .fv-codex-gui-picker *::before,
+  .fv-codex-gui-picker *::after {
+    animation: none !important;
   }
 }
 

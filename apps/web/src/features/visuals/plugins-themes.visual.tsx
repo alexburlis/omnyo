@@ -1,4 +1,3 @@
-import "./plugins-themes.css";
 import type { CSSProperties } from "react";
 
 export const label =
@@ -99,7 +98,7 @@ function Preview({ palette, index }: { palette: Palette; index: number }) {
         <p>Review: Add CSV export</p>
       </div>
       <div className="fv-pt-main">
-        <p className="fv-you fv-pt-you">Add a CSV export to invoices</p>
+        <p className="fv-pt-you">Add a CSV export to invoices</p>
         <p className="fv-pt-agent">Added exportCsv() and 6 tests.</p>
         <p className="fv-pt-diff">
           <span className="is-add">+ export function exportCsv(rows)</span>

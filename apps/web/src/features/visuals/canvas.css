@@ -79,6 +79,9 @@
 
 .fv-canvas-composer {
   padding: 0.6em 0.65em 0.5em;
+  border: 1px solid var(--fv-hair);
+  border-radius: 1em;
+  background: var(--fv-raise);
 }
 
 .fv-canvas .fv-canvas-composer > p:first-child {
@@ -88,6 +91,8 @@
 }
 
 .fv-canvas .fv-canvas-bar {
+  display: flex;
+  align-items: center;
   gap: 0.6em;
   color: var(--fv-soft);
 }
@@ -1051,5 +1056,12 @@
   95%,
   100% {
     opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-canvas *,
+  .fv-canvas *::after {
+    animation: none !important;
   }
 }

@@ -1,5 +1,3 @@
-import "./glance.css";
-
 export const label =
   "A chat's Glance card updating as the agent works: Toward moves from 3 of 4 date formats passing to all 4 passing, then the status turns from Working to Done with a green result.";
 
@@ -30,7 +28,7 @@ function Check() {
 export function Visual() {
   return (
     <div className="fv fv-glance" aria-hidden="true">
-      <header className="fv-bar fv-glance-bar">
+      <header className="fv-glance-bar">
         <span className="fv-glance-title">
           <b>Add CSV export</b>
           <small>harbor-ledger · feat/csv-export · Codex</small>
@@ -70,7 +68,7 @@ export function Visual() {
         <p className="fv-glance-tools">
           Ran 1 command <em>1 failed</em> · 4.8s
         </p>
-        <div className="fv-composer fv-glance-composer">
+        <div className="fv-glance-composer">
           <span>Ask for a follow-up</span>
           <i />
         </div>

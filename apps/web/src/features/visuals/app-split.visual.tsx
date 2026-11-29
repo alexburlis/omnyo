@@ -1,4 +1,3 @@
-import "./app.css";
 import { AppMock } from "../../components/app-mock/app-mock";
 
 export const label =

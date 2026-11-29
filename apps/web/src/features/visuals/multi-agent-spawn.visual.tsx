@@ -1,18 +1,15 @@
-import "./multi-agent-spawn.css";
-import { FvCheckCircle } from "./primitives";
-
 export const label =
   "A Claude Code chat starts a Codex review with omnyo thread spawn. The review appears under Child threads, the parent steers it with omnyo thread tell, and the review reports back when it finishes.";
 
 export function Visual() {
   return (
     <div className="fv fv-multi-agent-spawn" aria-hidden="true">
-      <header className="fv-bar fv-ms-bar">
+      <header className="fv-ms-bar">
         <b>Add CSV export</b>
         <small>harbor-ledger · Claude Code</small>
       </header>
-      <div className="fv-thread fv-ms-thread">
-        <p className="fv-say fv-ms-say">
+      <div className="fv-ms-thread">
+        <p className="fv-ms-say">
           The export works. I will ask Codex to review the branch.
         </p>
         <p className="fv-ms-cmd is-spawn">
@@ -29,7 +26,7 @@ export function Visual() {
             too&quot;
           </span>
         </p>
-        <p className="fv-say fv-ms-say is-back">
+        <p className="fv-ms-say is-back">
           Review finished: 1 serious finding in the date column. Fixing it now.
         </p>
       </div>
@@ -54,7 +51,10 @@ export function Visual() {
           <div className="fv-ms-child">
             <span className="fv-ms-state">
               <i className="fv-ms-spin" />
-              <FvCheckCircle size={24} className="fv-ms-done" />
+              <svg className="fv-ms-done" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9" />
+                <path d="m8 12.3 2.7 2.7L16 9.6" />
+              </svg>
             </span>
             <span>
               <b>Review: Add CSV export</b> <small>Codex · GPT-5.6 Sol</small>

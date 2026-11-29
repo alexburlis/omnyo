@@ -1,6 +1,3 @@
-import "./inbox.css";
-import { FvCheckCircle } from "./primitives";
-
 export const label =
   "The Omnyo Inbox: chats from every project sorted into Needs you, Ready to archive, Running and Waiting, with a question to answer and a finished chat to archive.";
 
@@ -43,7 +40,10 @@ export function Visual() {
           Ready to archive <span>1</span>
         </h4>
         <div className="fv-inbox-card">
-          <FvCheckCircle size={24} className="fv-inbox-check" />
+          <svg className="fv-inbox-check" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="m8 12.3 2.7 2.7L16 9.6" />
+          </svg>
           <b>Add CSV export</b>
           <span className="fv-inbox-archive">Archive</span>
         </div>

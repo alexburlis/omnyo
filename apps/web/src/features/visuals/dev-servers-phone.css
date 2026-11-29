@@ -157,8 +157,10 @@
 }
 
 .fv-dev-servers-phone .fv-dev-servers-phone-you {
+  align-self: flex-end;
   padding: 0.4em 0.8em;
   border-radius: 0.9em;
+  background: var(--fv-select);
   color: var(--fv-ink);
 }
 

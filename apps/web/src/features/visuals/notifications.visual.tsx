@@ -1,6 +1,3 @@
-import "./notifications.css";
-import { FvCheck, FvCursor } from "./primitives";
-
 export const label =
   "Omnyo notice cards sliding in beside the sidebar: Review: Add CSV export asks which date format to use, the recommended answer is tapped and the card confirms Sent before the next waiting chat slides in.";
 
@@ -120,12 +117,16 @@ export function Visual() {
               <p className="fv-notices-choices">
                 <span className="is-primary">
                   {notice.choices[0]} <small>★</small>
-                  <FvCursor className="fv-cursor fv-notices-cursor" />
+                  <svg className="fv-notices-cursor" viewBox="0 0 16 20">
+                    <path d="M2 1.5v14.2l3.6-3.4 2.3 5.4 2.4-1-2.3-5.3h5z" />
+                  </svg>
                 </span>
                 <span>{notice.choices[1]}</span>
               </p>
               <p className="fv-notices-sent">
-                <FvCheck />
+                <svg viewBox="0 0 16 16">
+                  <path d="m3.5 8.4 2.9 2.9 6.1-6.6" />
+                </svg>
                 Sent “{notice.choices[0]}”
               </p>
             </div>

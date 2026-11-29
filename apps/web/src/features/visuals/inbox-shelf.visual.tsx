@@ -1,6 +1,3 @@
-import "./inbox-shelf.css";
-import { FvCheckCircle } from "./primitives";
-
 export const label =
   "Shift+E in the Inbox opens Archive 3 chats, listing the finished chats with their results. Archive clears them in one go, an Undo toast appears, and the folded Shelf keeps its two parked chats.";
 
@@ -11,7 +8,12 @@ const READY = [
 ] as const;
 
 function Check() {
-  return <FvCheckCircle size={24} />;
+  return (
+    <svg viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" />
+      <path d="m8 12.3 2.7 2.7L16 9.6" />
+    </svg>
+  );
 }
 
 export function Visual() {
@@ -72,7 +74,7 @@ export function Visual() {
           </p>
         </div>
       </div>
-      <div className="fv-toast fv-is-toast">
+      <div className="fv-is-toast">
         <b>Archived 3 chats</b>
         <em>Undo</em>
       </div>

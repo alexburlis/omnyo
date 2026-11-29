@@ -71,11 +71,14 @@
 }
 
 .fv-voice-phone .fv-voice-phone-composer {
+  display: flex;
   align-items: flex-end;
   gap: 0.5em;
   margin: 0 0.6em 1.4em;
   padding: 0.5em 0.5em 0.5em 0.8em;
+  border: 1px solid var(--fv-hair);
   border-radius: 1.2em;
+  background: var(--fv-raise);
 }
 
 .fv-voice-phone .fv-voice-phone-draft {

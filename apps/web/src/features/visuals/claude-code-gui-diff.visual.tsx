@@ -1,5 +1,3 @@
-import "./claude-code-gui-diff.css";
-
 export const label =
   "The diff side panel for a Claude Code chat: typing the filter !*.test.ts hides the test file, then the view switches from stacked to split to compare the old and new export code side by side.";
 
@@ -57,7 +55,7 @@ function Line({
 export function Visual() {
   return (
     <div className="fv fv-claude-code-gui-diff" aria-hidden="true">
-      <header className="fv-bar fv-cd-bar">
+      <header className="fv-cd-bar">
         <b>Changes</b>
         <span className="fv-cd-count">
           <span className="is-a">3 files</span>

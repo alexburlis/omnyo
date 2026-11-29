@@ -25,9 +25,14 @@
 .fv-integrations-pr .fv-ipr-bar {
   position: absolute;
   inset: 0 0 auto;
+  display: flex;
+  align-items: center;
   gap: 0.7em;
   height: 3.4em;
   padding: 0 1.4em;
+  border-bottom: 1px solid var(--fv-seam);
+  background: var(--fv-chrome);
+  white-space: nowrap;
 }
 
 .fv-integrations-pr .fv-ipr-title {
@@ -124,6 +129,7 @@
   align-self: flex-start;
   padding: 0.5em 0.9em;
   border-radius: 0.9em;
+  background: var(--fv-select);
 }
 
 .fv-integrations-pr .fv-ipr-panel {
@@ -300,11 +306,17 @@
 }
 
 .fv-integrations-pr .fv-ipr-cursor {
+  position: absolute;
   top: 16.6em;
   right: 2.6em;
   width: 1.3em;
   height: 1.6em;
+  fill: var(--fv-ink);
+  stroke: var(--fv-canvas);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
   filter: drop-shadow(0 0.15em 0.3em rgb(0 0 0 / 0.5));
+  opacity: 0;
   animation: fv-ipr-cursor var(--ipr-loop) cubic-bezier(0.45, 0, 0.2, 1)
     infinite both;
 }
@@ -491,12 +503,22 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fv-integrations-pr *,
+  .fv-integrations-pr *::before,
+  .fv-integrations-pr *::after {
+    animation: none !important;
+  }
+
   .fv-integrations-pr .fv-ipr-state.is-run {
     opacity: 0;
   }
 
   .fv-integrations-pr .fv-ipr-state.is-ready {
     opacity: 1;
+  }
+
+  .fv-integrations-pr .fv-ipr-cursor {
+    opacity: 0;
   }
 }
 

@@ -54,10 +54,15 @@
 }
 
 .fv-performance-switch .fv-psw-cursor {
+  position: absolute;
   top: 0;
   left: 7.5em;
   width: 1.25em;
   height: 1.55em;
+  fill: var(--fv-ink);
+  stroke: var(--fv-canvas);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
   filter: drop-shadow(0 0.15em 0.3em rgb(0 0 0 / 0.5));
   animation: fv-psw-cursor var(--psw-loop) cubic-bezier(0.45, 0, 0.2, 1)
     infinite both;
@@ -99,8 +104,10 @@
 }
 
 .fv-performance-switch .fv-psw-you {
+  align-self: flex-end;
   padding: 0.45em 0.95em;
   border-radius: 0.9em;
+  background: var(--fv-select);
   white-space: nowrap;
 }
 
@@ -316,6 +323,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fv-performance-switch *,
+  .fv-performance-switch *::before,
+  .fv-performance-switch *::after {
+    animation: none !important;
+  }
+
   .fv-performance-switch .fv-psw-cursor {
     display: none;
   }

@@ -1,5 +1,3 @@
-import "./keyboard.css";
-
 export const label =
   "Omnyo's quick palette filtering as arch is typed: the Threads commands narrow to Archive thread and Search threads, Enter archives the chat, it leaves the sidebar and a Thread archived toast offers Undo.";
 
@@ -85,9 +83,9 @@ export function Visual() {
           </div>
         </aside>
         <div className="fv-keys-main">
-          <div className="fv-composer fv-keys-composer" />
+          <div className="fv-keys-composer" />
         </div>
-        <div className="fv-toast fv-keys-toast">
+        <div className="fv-keys-toast">
           <svg viewBox="0 0 16 16">
             <circle cx="8" cy="8" r="6.2" />
             <path d="m5.4 8.2 1.8 1.8 3.4-3.6" />

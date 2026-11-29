@@ -237,6 +237,7 @@
 }
 
 .fv-github .fv-github-cursor {
+  position: absolute;
   z-index: 2;
   top: 50%;
   left: 50%;
@@ -247,6 +248,8 @@
   stroke: oklch(0.2 0.01 260);
   stroke-width: 1.3;
   filter: drop-shadow(0 0.15em 0.25em rgb(0 0 0 / 0.5));
+  opacity: 0;
+  pointer-events: none;
 }
 
 .fv-github-item + .fv-github-item {
@@ -792,6 +795,14 @@
   100% {
     opacity: 0;
     transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-github *,
+  .fv-github *::before,
+  .fv-github *::after {
+    animation: none !important;
   }
 }
 

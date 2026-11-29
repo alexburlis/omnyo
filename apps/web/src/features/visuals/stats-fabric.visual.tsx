@@ -1,5 +1,3 @@
-import "./stats-fabric.css";
-import { FvCursor } from "./primitives";
 import type { CSSProperties } from "react";
 
 export const label =
@@ -162,10 +160,9 @@ export function Visual() {
               <Bar segments={row.all} layer="all" row={index} />
               <Bar segments={row.picked} layer="picked" row={index} />
               {row.title === "Machines" ? (
-                <FvCursor
-                  className="fv-cursor fv-sf-cursor"
-                  path="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z"
-                />
+                <svg className="fv-sf-cursor" viewBox="0 0 16 20">
+                  <path d="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z" />
+                </svg>
               ) : null}
             </div>
             <div className="fv-sf-swap">

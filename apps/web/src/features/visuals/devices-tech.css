@@ -970,6 +970,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fv-dt *,
+  .fv-dt *::before,
+  .fv-dt *::after {
+    animation: none !important;
+  }
+
   .fv-dt .dt-b,
   .fv-dj :is(.dj-on-2, .dj-on-3, .dj-on-4) {
     opacity: 0;

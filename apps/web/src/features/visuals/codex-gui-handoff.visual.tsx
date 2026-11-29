@@ -1,11 +1,14 @@
-import "./codex-gui-handoff.css";
-import { FvCodexMark, FvCursor } from "./primitives";
-
 export const label =
   "A Codex chat's favorites bar offers Opus 5.5 as a New chat chip. Clicking it hands the work to a new Claude Code chat, which opens with a Continued from banner linking back to the Codex chat.";
 
 function Codex() {
-  return <FvCodexMark className="fv-xh-mark" />;
+  return (
+    <svg className="fv-xh-mark" viewBox="0 0 16 16">
+      <ellipse cx="8" cy="8" rx="3.5" ry="6.3" />
+      <ellipse cx="8" cy="8" rx="3.5" ry="6.3" transform="rotate(60 8 8)" />
+      <ellipse cx="8" cy="8" rx="3.5" ry="6.3" transform="rotate(120 8 8)" />
+    </svg>
+  );
 }
 
 function Claude() {
@@ -21,13 +24,13 @@ export function Visual() {
     <div className="fv fv-codex-gui-handoff" aria-hidden="true">
       <div className="fv-xh-track">
         <section className="fv-xh-pane">
-          <header className="fv-bar fv-xh-bar">
+          <header className="fv-xh-bar">
             <Codex />
             <b>Fix date parser</b>
             <small>harbor-ledger · Codex</small>
           </header>
-          <div className="fv-thread fv-xh-thread">
-            <p className="fv-say fv-xh-say">
+          <div className="fv-xh-thread">
+            <p className="fv-xh-say">
               Three of four date formats pass. European dates still fail in
               parseDate.
             </p>
@@ -35,7 +38,7 @@ export function Visual() {
               Ran pnpm test date-parser · 1 failed
             </p>
           </div>
-          <div className="fv-composer fv-xh-composer">
+          <div className="fv-xh-composer">
             <span className="fv-dim">Ask for a follow-up</span>
             <div className="fv-xh-favs">
               <span className="fv-xh-chip is-on">
@@ -49,16 +52,18 @@ export function Visual() {
               </span>
             </div>
           </div>
-          <FvCursor className="fv-cursor fv-xh-cursor" />
+          <svg className="fv-xh-cursor" viewBox="0 0 16 20">
+            <path d="M2 1.5v14.2l3.6-3.4 2.3 5.4 2.4-1-2.3-5.3h5z" />
+          </svg>
         </section>
         <section className="fv-xh-pane is-next">
-          <header className="fv-bar fv-xh-bar">
+          <header className="fv-xh-bar">
             <Claude />
             <b>Fix date parser</b>
             <small>harbor-ledger · Claude Code</small>
           </header>
-          <div className="fv-thread fv-xh-thread">
-            <p className="fv-say fv-xh-say is-in">
+          <div className="fv-xh-thread">
+            <p className="fv-xh-say is-in">
               Picking up from the Codex chat: European dates fail because
               parseDate assumes month first.
             </p>
@@ -66,7 +71,7 @@ export function Visual() {
               Reading src/date-parser.ts
             </p>
           </div>
-          <div className="fv-composer fv-xh-composer">
+          <div className="fv-xh-composer">
             <p className="fv-xh-banner">
               <svg viewBox="0 0 16 16">
                 <path d="M3 4v3.5A2.5 2.5 0 0 0 5.5 10H13M10 7l3 3-3 3" />

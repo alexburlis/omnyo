@@ -475,3 +475,11 @@
     transform: none;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-parallel-agents-queue *,
+  .fv-parallel-agents-queue *::before,
+  .fv-parallel-agents-queue *::after {
+    animation: none !important;
+  }
+}

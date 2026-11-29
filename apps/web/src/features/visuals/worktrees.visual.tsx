@@ -1,6 +1,3 @@
-import "./worktrees.css";
-import { FvPathIcon as Glyph } from "./primitives";
-
 export const label =
   "Omnyo's new chat box with the Start in menu open. New worktree from main is picked and the chat is sent: it appears under Running in the sidebar, and its new worktree joins the list beside the worktrees of the other running chats, each on its own branch.";
 
@@ -26,6 +23,14 @@ const FOLDER_GIT =
   "M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2h8A1.5 1.5 0 0 1 20.5 9v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5ZM10 10.5v5.5M15 11.5c0 2.5-2.5 3-5 3";
 
 const CHECK = "M20 6 9 17l-5-5";
+
+function Glyph({ d, className }: { d: string; className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
 
 export function Visual() {
   return (
@@ -64,14 +69,14 @@ export function Visual() {
         </div>
       </aside>
       <main className="fv-worktrees-main">
-        <div className="fv-composer fv-worktrees-composer">
+        <div className="fv-worktrees-composer">
           <p className="fv-worktrees-draft">
             <span>Cover European date formats in the parser tests.</span>
             <span className="fv-worktrees-placeholder">
               Start a conversation
             </span>
           </p>
-          <div className="fv-bar fv-worktrees-bar">
+          <div className="fv-worktrees-bar">
             <Glyph d="M12 5v14M5 12h14" />
             <span className="fv-worktrees-chip">
               <Glyph
@@ -93,7 +98,7 @@ export function Visual() {
               className="fv-worktrees-mic"
               d="M12 3.5a3 3 0 0 0-3 3v4.5a3 3 0 0 0 6 0V6.5a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3"
             />
-            <span className="fv-send fv-worktrees-send">
+            <span className="fv-worktrees-send">
               <Glyph d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
             </span>
           </div>

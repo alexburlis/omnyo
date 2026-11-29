@@ -371,6 +371,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fv-storage-cleanup-processes *,
+  .fv-storage-cleanup-processes *::before,
+  .fv-storage-cleanup-processes *::after {
+    animation: none !important;
+  }
+
   .fv-storage-cleanup-processes .fv-scp-stops {
     display: none;
   }

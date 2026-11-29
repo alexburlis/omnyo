@@ -17,9 +17,12 @@
   top: 0;
   left: 0;
   right: 0;
+  display: flex;
+  align-items: center;
   gap: 0.8em;
   height: 2.6em;
   padding: 0 1em;
+  border-bottom: 1px solid var(--fv-seam);
 }
 
 .fv-claude-code-gui-diff .fv-cd-bar b {
@@ -472,5 +475,13 @@
   100% {
     opacity: 0;
     transform: translateX(4%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-claude-code-gui-diff *,
+  .fv-claude-code-gui-diff *::before,
+  .fv-claude-code-gui-diff *::after {
+    animation: none !important;
   }
 }

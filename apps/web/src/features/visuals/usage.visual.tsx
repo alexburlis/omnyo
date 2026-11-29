@@ -1,6 +1,3 @@
-import "./usage.css";
-import { FvCodexMark } from "./primitives";
-
 export const label =
   "The Account usage popover, opened from the usage rings in Omnyo's bottom bar: the Codex studio account runs down to its limit, and the next ready account, spare, starts serving while the chat keeps running.";
 
@@ -75,7 +72,13 @@ function Mark({ id }: { id: Group["id"] }) {
     );
   }
 
-  return <FvCodexMark className="fv-usage-mark fv-usage-mark--codex" />;
+  return (
+    <svg className="fv-usage-mark fv-usage-mark--codex" viewBox="0 0 16 16">
+      <ellipse cx="8" cy="8" rx="3.5" ry="6.3" />
+      <ellipse cx="8" cy="8" rx="3.5" ry="6.3" transform="rotate(60 8 8)" />
+      <ellipse cx="8" cy="8" rx="3.5" ry="6.3" transform="rotate(120 8 8)" />
+    </svg>
+  );
 }
 
 function Meter({ account }: { account: Account }) {
@@ -139,13 +142,13 @@ export function Visual() {
           <p className="fv-usage-tools fv-usage-running">
             Running pnpm test invoices
           </p>
-          <div className="fv-composer fv-usage-composer">
+          <div className="fv-usage-composer">
             <span>Ask for a follow-up</span>
             <i />
           </div>
         </div>
       </div>
-      <footer className="fv-bar fv-usage-bar">
+      <footer className="fv-usage-bar">
         <span className="fv-usage-activity">
           <i className="fv-dot fv-dot--ok" />
           <b>3</b> running
@@ -169,7 +172,7 @@ export function Visual() {
           </svg>
         </span>
       </footer>
-      <section className="fv-pop fv-usage-pop">
+      <section className="fv-usage-pop">
         <header className="fv-usage-head">
           <b>Account usage</b>
           <span>updated just now</span>

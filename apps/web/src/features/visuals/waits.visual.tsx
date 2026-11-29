@@ -1,6 +1,3 @@
-import "./waits.css";
-import { FvSendArrow } from "./primitives";
-
 export const label =
   "A chat with the goal All date parser tests pass waiting for another chat, Review: Add CSV export. When that review finishes the wait ends, the tests run again and the goal check moves from 3 of 12 to 4 of 12.";
 
@@ -16,7 +13,7 @@ function Check() {
 export function Visual() {
   return (
     <div className="fv fv-waits" aria-hidden="true">
-      <header className="fv-bar fv-waits-bar">
+      <header className="fv-waits-bar">
         <span className="fv-waits-title">
           <b>Date parser tests</b>
           <small>harbor-ledger · fix/date-parser · Codex</small>
@@ -38,9 +35,9 @@ export function Visual() {
         </span>
       </header>
       <div className="fv-waits-main">
-        <div className="fv-thread fv-waits-thread">
+        <div className="fv-waits-thread">
           <p className="fv-waits-user">Make the date parser tests pass.</p>
-          <p className="fv-say fv-waits-say">
+          <p className="fv-waits-say">
             7 of 9 tests pass. The last two depend on the CSV export change, so
             I will rerun them once that review finishes.
           </p>
@@ -68,7 +65,7 @@ export function Visual() {
               </span>
             </p>
           </div>
-          <div className="fv-composer fv-waits-composer">
+          <div className="fv-waits-composer">
             <span>Ask for a follow-up</span>
             <span className="fv-waits-tools-row">
               <svg viewBox="0 0 24 24">
@@ -79,7 +76,9 @@ export function Visual() {
                 <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
               </svg>
               <i>
-                <FvSendArrow />
+                <svg viewBox="0 0 24 24">
+                  <path d="M12 19V5M6 11l6-6 6 6" />
+                </svg>
               </i>
             </span>
           </div>

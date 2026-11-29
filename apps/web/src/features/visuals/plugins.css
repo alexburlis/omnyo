@@ -405,8 +405,11 @@
 }
 
 .fv-plugins-send {
+  display: grid;
+  place-items: center;
   width: 1.9em;
   height: 1.9em;
+  border-radius: 50%;
   background: var(--fv-plugins-primary);
   color: var(--fv-plugins-on-primary);
 }
@@ -504,7 +507,7 @@
 }
 
 .fv-plugins-cover b {
-  animation: fv-blink 1s steps(1) infinite var(--fv-play);
+  animation: fv-plugins-blink 1s steps(1) infinite var(--fv-play);
 }
 
 .fv-plugins-send {
@@ -768,6 +771,12 @@
   }
 }
 
+@keyframes fv-plugins-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
 @keyframes fv-plugins-send {
   0%,
   77.5% {
@@ -781,6 +790,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fv-plugins *,
+  .fv-plugins *::before {
+    animation: none !important;
+  }
+
   .fv-plugins-scrim,
   .fv-plugins-dialog {
     display: none;

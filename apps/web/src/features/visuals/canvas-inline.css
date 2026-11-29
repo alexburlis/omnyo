@@ -11,7 +11,10 @@
 }
 
 .fv-canvas-inline .fv-canvas-inline-you {
+  align-self: flex-end;
   padding: 0.45em 1em;
+  border-radius: 1em;
+  background: var(--fv-select);
   white-space: nowrap;
 }
 

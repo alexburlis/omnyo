@@ -129,11 +129,15 @@
 }
 
 .fv-glance-changed .fv-gc-toast {
+  position: absolute;
   left: 1.4em;
   right: 1.4em;
   bottom: 0.9em;
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   padding: 0.65em 0.9em;
+  border: 1px solid var(--fv-hair);
   border-radius: 1em;
   background: var(--fv-select);
   font-size: 0.86em;
@@ -147,10 +151,15 @@
 }
 
 .fv-glance-changed .fv-gc-cursor {
+  position: absolute;
   top: 0;
   left: 0;
   width: 1.3em;
   height: 1.6em;
+  fill: var(--fv-ink);
+  stroke: var(--fv-canvas);
+  stroke-width: 1.2;
+  opacity: 0;
   filter: drop-shadow(0 0.15em 0.25em rgb(0 0 0 / 0.6));
 }
 
@@ -318,5 +327,13 @@
 
   100% {
     opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-glance-changed *,
+  .fv-glance-changed *::before,
+  .fv-glance-changed *::after {
+    animation: none !important;
   }
 }

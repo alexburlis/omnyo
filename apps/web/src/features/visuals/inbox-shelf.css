@@ -171,11 +171,15 @@
 }
 
 .fv-inbox-shelf .fv-is-toast {
+  position: absolute;
   left: 1.3em;
   right: 1.3em;
   bottom: 0.9em;
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   padding: 0.5em 0.9em;
+  border: 1px solid var(--fv-hair);
   border-radius: 0.7em;
   background: var(--fv-select);
   font-size: 0.84em;
@@ -363,5 +367,13 @@
   100% {
     opacity: 0;
     transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-inbox-shelf *,
+  .fv-inbox-shelf *::before,
+  .fv-inbox-shelf *::after {
+    animation: none !important;
   }
 }
