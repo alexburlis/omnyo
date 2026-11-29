@@ -214,6 +214,31 @@ describe("Chime backend", () => {
   });
 });
 
+function completedTurnEvents(threadId: string, status: "completed" | "failed" = "completed") {
+  return [
+    {
+      id: "event-1",
+      threadId,
+      seq: 99,
+      createdAt: Date.now(),
+      scope: { kind: "turn" as const, turnId: "turn-1" },
+      type: "turn/completed",
+      data: { status, providerThreadId: "provider-thread-1" },
+    },
+  ];
+}
+
+function completedThreadsSdk(getThread: () => ReturnType<typeof makeThreadResponse>) {
+  return {
+    get: async () => getThread(),
+    interactions: { list: async () => [] },
+    events: {
+      list: async (args: { types?: readonly string[] }) =>
+        args.types?.includes("thread/goal/updated") ? [] : completedTurnEvents(getThread().id),
+    },
+  };
+}
+
 function sidebarSdk(readThread: () => ReturnType<typeof makeThreadResponse>) {
   return {
     projects: {
@@ -284,19 +309,7 @@ describe("completion delivery", () => {
           interactions: { list: async () => [] },
           events: {
             list: async (args) =>
-              args.types?.includes("thread/goal/updated")
-                ? []
-                : [
-                    {
-                      id: "event-1",
-                      threadId: idle.id,
-                      seq: 99,
-                      createdAt: Date.now(),
-                      scope: { kind: "turn", turnId: "turn-1" },
-                      type: "turn/completed",
-                      data: { status: "completed", providerThreadId: "provider-thread-1" },
-                    },
-                  ],
+              args.types?.includes("thread/goal/updated") ? [] : completedTurnEvents(idle.id),
           },
         },
       },
@@ -386,11 +399,7 @@ describe("completion delivery", () => {
                 ];
               if (scenario === "newer turn")
                 return [
-                  {
-                    ...base,
-                    type: "turn/completed",
-                    data: { status: "completed", providerThreadId: "provider-thread-1" },
-                  },
+                  ...completedTurnEvents(thread.id),
                   {
                     ...base,
                     id: "event-2",
@@ -399,16 +408,8 @@ describe("completion delivery", () => {
                     data: { providerThreadId: "provider-thread-1" },
                   },
                 ];
-              return [
-                {
-                  ...base,
-                  type: "turn/completed",
-                  data: {
-                    status: scenario === "failed turn" ? "failed" : "completed",
-                    providerThreadId: "provider-thread-1",
-                  },
-                },
-              ];
+
+              return completedTurnEvents(thread.id, scenario === "failed turn" ? "failed" : "completed");
             },
           },
         },
@@ -438,26 +439,7 @@ describe("completion delivery", () => {
       sdk: {
         subscribe: () => () => {},
         ...sidebarSdk(() => thread),
-        threads: {
-          get: async () => thread,
-          interactions: { list: async () => [] },
-          events: {
-            list: async (args) =>
-              args.types?.includes("thread/goal/updated")
-                ? []
-                : [
-                    {
-                      id: "event-1",
-                      threadId: thread.id,
-                      seq: 99,
-                      createdAt: Date.now(),
-                      scope: { kind: "turn", turnId: "turn-1" },
-                      type: "turn/completed",
-                      data: { status: "completed", providerThreadId: "provider-thread-1" },
-                    },
-                  ],
-          },
-        },
+        threads: completedThreadsSdk(() => thread),
       },
     });
     await plugin(api);
@@ -604,26 +586,7 @@ describe("sidebar completion agreement", () => {
             throw new Error("unexpected RPC");
           },
         },
-        threads: {
-          get: async () => thread,
-          interactions: { list: async () => [] },
-          events: {
-            list: async (args) =>
-              args.types?.includes("thread/goal/updated")
-                ? []
-                : [
-                    {
-                      id: "event-1",
-                      threadId: thread.id,
-                      seq: 99,
-                      createdAt: Date.now(),
-                      scope: { kind: "turn", turnId: "turn-1" },
-                      type: "turn/completed",
-                      data: { status: "completed", providerThreadId: "provider-thread-1" },
-                    },
-                  ],
-          },
-        },
+        threads: completedThreadsSdk(() => thread),
       },
     });
     await plugin(api);
@@ -684,26 +647,7 @@ describe("completion after remaining work", () => {
             return result as never;
           },
         },
-        threads: {
-          get: async () => thread,
-          interactions: { list: async () => [] },
-          events: {
-            list: async (args) =>
-              args.types?.includes("thread/goal/updated")
-                ? []
-                : [
-                    {
-                      id: "event-1",
-                      threadId: thread.id,
-                      seq: 99,
-                      createdAt: Date.now(),
-                      scope: { kind: "turn", turnId: "turn-1" },
-                      type: "turn/completed",
-                      data: { status: "completed", providerThreadId: "provider-thread-1" },
-                    },
-                  ],
-          },
-        },
+        threads: completedThreadsSdk(() => thread),
       },
     });
     await plugin(api);

@@ -857,7 +857,12 @@ export class CanvasService {
     return { revision, archived: [...ids] };
   }
 
-  private moveRaw(threadId: string, id: string, position: { x: number; y: number } | null) {
+  private updateNodeRaw(
+    threadId: string,
+    id: string,
+    sql: string,
+    ...params: Array<number | null>
+  ) {
     this.requireCanvas(threadId);
     this.requireNode(threadId, id);
 
@@ -865,8 +870,8 @@ export class CanvasService {
       const next = this.bump(threadId);
 
       this.database()
-        .prepare("UPDATE nodes SET x = ?, y = ? WHERE thread_id = ? AND id = ?")
-        .run(position?.x ?? null, position?.y ?? null, threadId, id);
+        .prepare(sql)
+        .run(...params, threadId, id);
 
       return next;
     })();
@@ -874,21 +879,23 @@ export class CanvasService {
     return { revision };
   }
 
+  private moveRaw(threadId: string, id: string, position: { x: number; y: number } | null) {
+    return this.updateNodeRaw(
+      threadId,
+      id,
+      "UPDATE nodes SET x = ?, y = ? WHERE thread_id = ? AND id = ?",
+      position?.x ?? null,
+      position?.y ?? null,
+    );
+  }
+
   private pinRaw(threadId: string, id: string, pinned: boolean) {
-    this.requireCanvas(threadId);
-    this.requireNode(threadId, id);
-
-    const revision = this.database().transaction(() => {
-      const next = this.bump(threadId);
-
-      this.database()
-        .prepare("UPDATE nodes SET pinned = ? WHERE thread_id = ? AND id = ?")
-        .run(pinned ? 1 : 0, threadId, id);
-
-      return next;
-    })();
-
-    return { revision };
+    return this.updateNodeRaw(
+      threadId,
+      id,
+      "UPDATE nodes SET pinned = ? WHERE thread_id = ? AND id = ?",
+      pinned ? 1 : 0,
+    );
   }
 
   private composeRaw(

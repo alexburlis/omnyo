@@ -13,6 +13,9 @@
     "noUnusedLocals": false,
     "resolveJsonModule": true,
     "paths": {
+      "@/components/ui/hooks/use-media-query": [
+        "../../packages/shared-ui/src/components/ui/hooks/use-media-query.ts"
+      ],
       "@/*": ["./src/*"],
       "@omnyo/plugin-sdk/app": ["./src/plugin-guide/plugin-sdk-app.ts"]
     }

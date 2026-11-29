@@ -864,7 +864,7 @@ export class StateMachineService {
       for (const trigger of state.triggers)
         if (trigger.kind === "event") eventTypes.add(trigger.eventType);
 
-    for (const eventType of eventTypes)
+    const openSubscription = (eventType: string, everyMs: number | null = null) =>
       this.saveSubscription({
         subscriptionId: id("sub"),
         instanceId: instance.instanceId,
@@ -873,8 +873,8 @@ export class StateMachineService {
         epoch: 1,
         openedAt: this.clock(),
         settled: 0,
-        nextDue: null,
-        everyMs: null,
+        nextDue: everyMs === null ? null : this.clock() + everyMs,
+        everyMs,
         observation: null,
         observationHash: null,
         observedAt: null,
@@ -883,26 +883,11 @@ export class StateMachineService {
         pendingEvent: null,
       });
 
+    for (const eventType of eventTypes) openSubscription(eventType);
+
     if (state.kind === "wait")
       for (const trigger of state.triggers)
-        if (trigger.kind === "check")
-          this.saveSubscription({
-            subscriptionId: id("sub"),
-            instanceId: instance.instanceId,
-            entryId: instance.entryId,
-            eventType: "timer",
-            epoch: 1,
-            openedAt: this.clock(),
-            settled: 0,
-            nextDue: this.clock() + trigger.everyMs,
-            everyMs: trigger.everyMs,
-            observation: null,
-            observationHash: null,
-            observedAt: null,
-            observationCount: 0,
-            sourceVersion: null,
-            pendingEvent: null,
-          });
+        if (trigger.kind === "check") openSubscription("timer", trigger.everyMs);
   }
   private attention(
     instance: Instance,
@@ -1082,13 +1067,7 @@ export class StateMachineService {
           fail("VALIDATION_FAILED", "The event payload does not match this subscription filter.");
       }
 
-      const pending = countRowSchema.parse(
-        this.query(
-          "SELECT COUNT(*) AS count FROM sm_inbox WHERE instance_id=? AND status='pending'",
-        ).get(instance.instanceId),
-      ).count;
-
-      if (pending >= limits.pendingEvents)
+      if (this.pendingEventCount(instance.instanceId) >= limits.pendingEvents)
         fail("BACKPRESSURE", "The accepted event queue is full.");
 
       const event = this.enqueue(
@@ -1126,13 +1105,7 @@ export class StateMachineService {
     dedupKey: string | null = null,
     payloadHash = hash({ type, payload }),
   ): InboxEvent {
-    if (
-      countRowSchema.parse(
-        this.query(
-          "SELECT COUNT(*) AS count FROM sm_inbox WHERE instance_id=? AND status='pending'",
-        ).get(instance.instanceId),
-      ).count >= limits.pendingEvents
-    )
+    if (this.pendingEventCount(instance.instanceId) >= limits.pendingEvents)
       fail("BACKPRESSURE", "The accepted event queue is full.");
     instance.sequence++;
 
@@ -1586,11 +1559,7 @@ export class StateMachineService {
       latestVersionNumber: latest,
       asOf: this.clock(),
       summary: this.state(instance).title,
-      pendingResultCount: countRowSchema.parse(
-        this.query(
-          "SELECT COUNT(*) AS count FROM sm_inbox WHERE instance_id=? AND status='pending'",
-        ).get(instance.instanceId),
-      ).count,
+      pendingResultCount: this.pendingEventCount(instance.instanceId),
       context: Object.entries(context).map(([path, value]) => ({
         path,
         value,
@@ -1684,6 +1653,19 @@ export class StateMachineService {
 
     return matches.map((item) => this.inspectInstance({ instanceId: item.id }));
   }
+  private historyPageQuery(input: { after?: number; before?: number; limit?: number }) {
+    if (input.after !== undefined && input.before !== undefined)
+      fail("VALIDATION_FAILED", "Choose before or after, not both.");
+    const descending = input.after === undefined;
+
+    return {
+      descending,
+      order: descending ? "DESC" : "ASC",
+      op: descending ? "<" : ">",
+      cursor: descending ? (input.before ?? Number.MAX_SAFE_INTEGER) : (input.after ?? 0),
+      limit: Math.min(100, Math.max(1, input.limit ?? 100)),
+    };
+  }
   listHistory(
     input: {
       instanceId: string;
@@ -1696,24 +1678,15 @@ export class StateMachineService {
   ) {
     this.instance(input.instanceId);
 
-    if (input.after !== undefined && input.before !== undefined)
-      fail("VALIDATION_FAILED", "Choose before or after, not both.");
-    const descending = input.after === undefined;
-
-    const parameters: (string | number)[] = [
-      input.instanceId,
-      descending ? (input.before ?? Number.MAX_SAFE_INTEGER) : (input.after ?? 0),
-    ];
-
+    const page = this.historyPageQuery(input);
     const kinds = input.kinds?.slice(0, 32) ?? [];
-    parameters.push(...kinds, Math.min(100, Math.max(1, input.limit ?? 100)));
 
     const matches = z
       .array(historyRowSchema)
       .parse(
         this.query(
-          `SELECT sequence,kind,created_at,document FROM sm_history WHERE instance_id=? AND sequence${descending ? "<" : ">"}? ${kinds.length ? `AND kind IN (${kinds.map(() => "?").join(",")})` : ""} ORDER BY sequence ${descending ? "DESC" : "ASC"} LIMIT ?`,
-        ).all(...parameters),
+          `SELECT sequence,kind,created_at,document FROM sm_history WHERE instance_id=? AND sequence${page.op}? ${kinds.length ? `AND kind IN (${kinds.map(() => "?").join(",")})` : ""} ORDER BY sequence ${page.order} LIMIT ?`,
+        ).all(input.instanceId, page.cursor, ...kinds, page.limit),
       );
 
     return {
@@ -1745,22 +1718,17 @@ export class StateMachineService {
   ) {
     this.instance(input.instanceId);
 
-    if (input.after !== undefined && input.before !== undefined)
-      fail("VALIDATION_FAILED", "Choose before or after, not both.");
-    const descending = input.after === undefined;
+    const page = this.historyPageQuery(input);
 
-    const parameters: (string | number)[] = [
-      input.instanceId,
-      descending ? (input.before ?? Number.MAX_SAFE_INTEGER) : (input.after ?? 0),
-    ];
+    const parameters: (string | number)[] = [input.instanceId, page.cursor];
 
     if (input.stateId) parameters.push(input.stateId);
-    parameters.push(Math.min(100, Math.max(1, input.limit ?? 100)));
+    parameters.push(page.limit);
 
     const entries = rows(
       entrySchema,
       this.query(
-        `SELECT document FROM sm_entries WHERE instance_id=? AND sequence${descending ? "<" : ">"}? ${input.stateId ? "AND state_id=?" : ""} ORDER BY sequence ${descending ? "DESC" : "ASC"} LIMIT ?`,
+        `SELECT document FROM sm_entries WHERE instance_id=? AND sequence${page.op}? ${input.stateId ? "AND state_id=?" : ""} ORDER BY sequence ${page.order} LIMIT ?`,
       ).all(...parameters),
     );
 
@@ -1999,14 +1967,7 @@ export class StateMachineService {
       return true;
     }
 
-    if (
-      countRowSchema.parse(
-        this.query(
-          "SELECT COUNT(*) AS count FROM sm_inbox WHERE instance_id=? AND status='pending'",
-        ).get(instance.instanceId),
-      ).count >= limits.pendingEvents
-    )
-      return false;
+    if (this.pendingEventCount(instance.instanceId) >= limits.pendingEvents) return false;
     this.query(
       "DELETE FROM sm_inbox WHERE subscription_id=? AND epoch=0 AND status!='pending'",
     ).run(subscription.subscriptionId);
@@ -2029,23 +1990,13 @@ export class StateMachineService {
       if (subscription.nextDue === null || subscription.nextDue > this.clock()) continue;
 
       if (subscription.pendingEvent) {
-        this.tx(() => {
-          const instance = this.instance(original.instanceId);
-
-          if (instance.entryId !== original.entryId || instance.lifecycle !== "running") return;
-
-          const current = this.subscriptions(instance.instanceId, instance.entryId).find(
-            (item) => item.subscriptionId === subscription.subscriptionId,
-          );
-
-          if (!current?.pendingEvent) return;
+        this.withActiveSubscription(original, subscription.subscriptionId, (instance, current) => {
+          if (!current.pendingEvent) return;
 
           if (this.enqueueInternal(instance, current, current.pendingEvent)) {
             current.pendingEvent = null;
             current.nextDue = this.clock() + (current.everyMs ?? 300000);
           } else current.nextDue = this.clock() + 1000;
-          this.saveSubscription(current);
-          this.saveInstance(instance);
         });
         continue;
       }
@@ -2092,16 +2043,7 @@ export class StateMachineService {
         continue;
       }
 
-      this.tx(() => {
-        const instance = this.instance(original.instanceId);
-
-        if (instance.entryId !== original.entryId || instance.lifecycle !== "running") return;
-
-        const current = this.subscriptions(instance.instanceId, instance.entryId).find(
-          (item) => item.subscriptionId === subscription.subscriptionId,
-        );
-
-        if (!current) return;
+      this.withActiveSubscription(original, subscription.subscriptionId, (instance, current) => {
         current.nextDue = this.clock() + (current.everyMs ?? 300000);
         current.observedAt = this.clock();
         current.observationCount++;
@@ -2145,11 +2087,31 @@ export class StateMachineService {
           current.pendingEvent = event;
           current.nextDue = this.clock() + 1000;
         }
-
-        this.saveSubscription(current);
-        this.saveInstance(instance);
       });
     }
+  }
+  private withActiveSubscription(
+    original: Instance,
+    subscriptionId: string,
+    fn: (
+      instance: Instance,
+      current: ReturnType<StateMachineService["subscriptions"]>[number],
+    ) => void,
+  ): void {
+    this.tx(() => {
+      const instance = this.instance(original.instanceId);
+
+      if (instance.entryId !== original.entryId || instance.lifecycle !== "running") return;
+
+      const current = this.subscriptions(instance.instanceId, instance.entryId).find(
+        (item) => item.subscriptionId === subscriptionId,
+      );
+
+      if (!current) return;
+      fn(instance, current);
+      this.saveSubscription(current);
+      this.saveInstance(instance);
+    });
   }
   private reduce(instance: Instance): void {
     let microsteps = 0;
@@ -2955,6 +2917,14 @@ export class StateMachineService {
       this.saveSubscription(subscription);
     }
   }
+  private pendingEventCount(instanceId: string): number {
+    return countRowSchema.parse(
+      this.query(
+        "SELECT COUNT(*) AS count FROM sm_inbox WHERE instance_id=? AND status='pending'",
+      ).get(instanceId),
+    ).count;
+  }
+
   private compact(instance: Instance): void {
     const cutoffRow = this.query(
       "SELECT sequence FROM sm_history WHERE instance_id=? ORDER BY sequence DESC LIMIT 1 OFFSET ?",

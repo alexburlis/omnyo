@@ -182,6 +182,21 @@ async function setup(t: TestContext, storedGoal: Goal = goal()) {
   };
 }
 
+type TestFixture = Awaited<ReturnType<typeof setup>>;
+
+function assertEffects(
+  f: TestFixture,
+  expected: { sent?: string[]; spawned?: string[]; deleted?: string[]; started?: string[] },
+) {
+  if (expected.started !== undefined) assert.deepEqual(f.state.started, expected.started);
+
+  if (expected.spawned !== undefined) assert.deepEqual(f.state.spawned, expected.spawned);
+
+  if (expected.sent !== undefined) assert.deepEqual(f.state.sent, expected.sent);
+
+  if (expected.deleted !== undefined) assert.deepEqual(f.state.deleted, expected.deleted);
+}
+
 test("only visible chats receive default goal guidance", async (t) => {
   const host = createFakePluginHost({ pluginId: "pursue", agentSkillIds: ["pursue"] });
   t.after(() => host.harness.lifecycle.dispose());
@@ -209,9 +224,7 @@ test("startup consumes an existing completed judge once without spawning or dele
   assert.equal((await f.stored()).evaluation, undefined);
   await f.reload();
   await f.start();
-  assert.deepEqual(f.state.sent, [ownerId]);
-  assert.deepEqual(f.state.spawned, []);
-  assert.deepEqual(f.state.deleted, []);
+  assertEffects(f, { sent: [ownerId], spawned: [], deleted: [] });
 });
 
 test("concurrent startup preserves both goals and continues each existing judge once", async (t) => {
@@ -245,12 +258,22 @@ test("concurrent startup preserves both goals and continues each existing judge 
   await f.reload();
   await f.start();
   assert.equal(f.state.sent.length, 2);
-  assert.deepEqual(f.state.spawned, []);
-  assert.deepEqual(f.state.deleted, []);
+  assertEffects(f, { spawned: [], deleted: [] });
 });
 
-test("a clear racing with the persisted send intent cannot resurrect the goal or send its continuation", async (t) => {
-  const f = await setup(t, { ...goal(), evaluation: pending() });
+async function assertUncertainStop(
+  f: TestFixture,
+  expectedSent: string[] = [],
+) {
+  await f.start();
+  assert.equal((await f.stored()).status, "stopped");
+  assert.match((await f.stored()).lastVerdict, /uncertain/i);
+  await f.reload();
+  await f.start();
+  assertEffects(f, { sent: expectedSent });
+}
+
+async function holdSendingWrite(f: Awaited<ReturnType<typeof setup>>) {
   const storage = f.host.api.storage.kv;
   const originalSet = storage.set.bind(storage);
   let release!: () => void;
@@ -259,7 +282,8 @@ test("a clear racing with the persisted send intent cannot resurrect the goal or
     release = resolve;
   });
 
-  let intentReached = false;
+  const state = { intentReached: false, release };
+
   storage.set = async (key, value) => {
     const parsed = goalMapSchema.safeParse(value);
 
@@ -268,59 +292,43 @@ test("a clear racing with the persisted send intent cannot resurrect the goal or
       parsed.success &&
       parsed.data[ownerId]?.evaluation?.phase === "sending"
     ) {
-      intentReached = true;
+      state.intentReached = true;
       await heldWrite;
     }
 
     await originalSet(key, value);
   };
 
+  return state;
+}
+
+test("a clear racing with the persisted send intent cannot resurrect the goal or send its continuation", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  const held = await holdSendingWrite(f);
+
   try {
     await f.start();
-    assert.equal(intentReached, true);
+    assert.equal(held.intentReached, true);
 
     const clearing = f.host.harness.behavior.callRpc("pursue_clear_goal", {
       threadId: ownerId,
     });
 
     await flush();
-    release();
+    held.release();
     await clearing;
     await flush();
     assert.equal(await f.stored(), undefined);
     assert.deepEqual(f.state.sent, []);
     assert.deepEqual(f.state.spawned, []);
   } finally {
-    release();
+    held.release();
   }
 });
 
 test("disposal waits for a blocked goal write before reload exposes its persisted binding", async (t) => {
   const f = await setup(t, { ...goal(), evaluation: pending() });
-  const storage = f.host.api.storage.kv;
-  const originalSet = storage.set.bind(storage);
-  let release!: () => void;
-
-  const heldWrite = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-
-  let intentReached = false;
-  storage.set = async (key, value) => {
-    const parsed = goalMapSchema.safeParse(value);
-
-    if (
-      key === "goals" &&
-      parsed.success &&
-      parsed.data[ownerId]?.evaluation?.phase === "sending"
-    ) {
-      intentReached = true;
-      await heldWrite;
-    }
-
-    await originalSet(key, value);
-  };
-
+  const held = await holdSendingWrite(f);
   const service = await f.start();
   let reloaded = false;
 
@@ -329,10 +337,10 @@ test("disposal waits for a blocked goal write before reload exposes its persiste
   });
 
   try {
-    assert.equal(intentReached, true);
+    assert.equal(held.intentReached, true);
     await flush();
     assert.equal(reloaded, false, "disposal must wait for the accepted goal write");
-    release();
+    held.release();
     await reloading;
     await service.done;
     const saved = await f.stored();
@@ -342,7 +350,7 @@ test("disposal waits for a blocked goal write before reload exposes its persiste
     assert.deepEqual(f.state.sent, []);
     assert.deepEqual(f.state.spawned, []);
   } finally {
-    release();
+    held.release();
     await reloading;
     await service.done;
   }
@@ -442,9 +450,7 @@ for (const action of ["edit", "clear"] as const) {
       assert.equal(stored.evaluation, undefined);
     }
 
-    assert.deepEqual(f.state.sent, []);
-    assert.deepEqual(f.state.spawned, [judgeId]);
-    assert.deepEqual(f.state.deleted, []);
+    assertEffects(f, { sent: [], spawned: [judgeId], deleted: [] });
   });
 }
 
@@ -490,14 +496,8 @@ for (const phase of ["spawning", "sending"] as const) {
       evaluation: pending(phase),
     });
 
-    await f.start();
-    assert.equal((await f.stored()).status, "stopped");
-    assert.match((await f.stored()).lastVerdict, /uncertain/i);
-    await f.reload();
-    await f.start();
-    assert.deepEqual(f.state.sent, []);
-    assert.deepEqual(f.state.spawned, []);
-    assert.deepEqual(f.state.deleted, []);
+    await assertUncertainStop(f);
+    assertEffects(f, { spawned: [], deleted: [] });
   });
 }
 
@@ -506,12 +506,7 @@ for (const reason of ["One check remains.", "The provider outcome uncertain."]) 
     const f = await setup(t, { ...goal(), evaluation: pending() });
     f.state.output = async () => `UNMET: ${reason}`;
     f.state.sendError = true;
-    await f.start();
-    assert.equal((await f.stored()).status, "stopped");
-    assert.match((await f.stored()).lastVerdict, /uncertain/i);
-    await f.reload();
-    await f.start();
-    assert.deepEqual(f.state.sent, [ownerId]);
+    await assertUncertainStop(f, [ownerId]);
     assert.equal((await f.stored()).iterations, 1);
   });
 }
@@ -523,9 +518,7 @@ test("an existing MET judge clears the goal without sending or deleting its hist
   assert.equal(await f.stored(), undefined);
   await f.reload();
   await f.start();
-  assert.deepEqual(f.state.sent, []);
-  assert.deepEqual(f.state.spawned, []);
-  assert.deepEqual(f.state.deleted, []);
+  assertEffects(f, { sent: [], spawned: [], deleted: [] });
 });
 
 test("each verdict reaches Omnyo's producer before pursue acts on it", async (t) => {

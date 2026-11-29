@@ -75,23 +75,35 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function cardRpc(
+  overrides: Pick<PluginRpcTestHandlers<GlanceRpcContract>, "card.read" | "card.diff"> &
+    Partial<Pick<PluginRpcTestHandlers<GlanceRpcContract>, "card.get">>,
+): PluginRpcTestHandlers<GlanceRpcContract> {
+  return {
+    "servers.remember": () => ({ active: [], recent: null }),
+    "servers.read": () => ({ active: [], recent: null }),
+    "servers.restart": () => ({ active: [], recent: null }),
+    "card.read": overrides["card.read"],
+    "card.diff": overrides["card.diff"],
+    "card.get":
+      overrides["card.get"] ??
+      (() => {
+        throw new Error("The card display must not wait for a captured cursor");
+      }),
+    "card.markSeen": () => ({ ok: true }),
+    "cards.index": () => ({ cards: [] }),
+  };
+}
+
 describe("Glance current card reads", () => {
   it("shares the early route read with a composer mounted while that read is pending", async () => {
     const pending = deferred<{ view: ReturnType<typeof card>; conversationSeq: number }>();
     const get = vi.fn(() => pending.promise);
 
-    const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-      "servers.remember": () => ({ active: [], recent: null }),
-      "servers.read": () => ({ active: [], recent: null }),
-      "servers.restart": () => ({ active: [], recent: null }),
-      "card.get": () => {
-        throw new Error("The card display must not wait for a captured cursor");
-      },
+    const rpc = cardRpc({
       "card.read": get,
       "card.diff": () => diff(9),
-      "card.markSeen": () => ({ ok: true }),
-      "cards.index": () => ({ cards: [] }),
-    };
+    });
 
     renderSlot({ component: CurrentCard }, { threadId: "early-route" }, { rpc });
     renderSlot({ component: CurrentCard }, { threadId: "early-route" }, { rpc });
@@ -106,18 +118,10 @@ describe("Glance current card reads", () => {
   it("shows the current card before optional diff finishes and exposes a diff failure", async () => {
     const changes = deferred<CardDiff>();
 
-    const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-      "servers.remember": () => ({ active: [], recent: null }),
-      "servers.read": () => ({ active: [], recent: null }),
-      "servers.restart": () => ({ active: [], recent: null }),
-      "card.get": () => {
-        throw new Error("The card display must not wait for a captured cursor");
-      },
+    const rpc = cardRpc({
       "card.read": () => ({ view: card(1), conversationSeq: 1 }),
       "card.diff": () => changes.promise,
-      "card.markSeen": () => ({ ok: true }),
-      "cards.index": () => ({ cards: [] }),
-    };
+    });
 
     renderSlot({ component: CurrentCard }, { threadId: "thread-1" }, { rpc });
 
@@ -136,18 +140,10 @@ describe("Glance current card reads", () => {
     const fresh = deferred<{ view: ReturnType<typeof card>; conversationSeq: number }>();
     let reads = 0;
 
-    const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-      "servers.remember": () => ({ active: [], recent: null }),
-      "servers.read": () => ({ active: [], recent: null }),
-      "servers.restart": () => ({ active: [], recent: null }),
-      "card.get": () => {
-        throw new Error("The card display must not wait for a captured cursor");
-      },
+    const rpc = cardRpc({
       "card.read": () => (++reads === 1 ? { view: card(8), conversationSeq: 8 } : fresh.promise),
       "card.diff": () => diff(8),
-      "card.markSeen": () => ({ ok: true }),
-      "cards.index": () => ({ cards: [] }),
-    };
+    });
 
     const first = renderSlot({ component: CurrentCard }, { threadId: "revisit" }, { rpc });
     await waitFor(() => expect(screen.getByLabelText("Card").textContent).toBe("Outcome 8"));
@@ -163,18 +159,10 @@ describe("Glance current card reads", () => {
     const fresh = deferred<{ view: ReturnType<typeof card>; conversationSeq: number }>();
     let reads = 0;
 
-    const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-      "servers.remember": () => ({ active: [], recent: null }),
-      "servers.read": () => ({ active: [], recent: null }),
-      "servers.restart": () => ({ active: [], recent: null }),
-      "card.get": () => {
-        throw new Error("The card display must not wait for a captured cursor");
-      },
+    const rpc = cardRpc({
       "card.read": () => (++reads === 1 ? { view: card(4), conversationSeq: 4 } : fresh.promise),
       "card.diff": () => diff(4),
-      "card.markSeen": () => ({ ok: true }),
-      "cards.index": () => ({ cards: [] }),
-    };
+    });
 
     const slot = renderSlot({ component: CurrentCard }, { threadId: "revalidate" }, { rpc });
     await waitFor(() => expect(screen.getByLabelText("Current").textContent).toBe("true"));
@@ -191,22 +179,14 @@ describe("Glance current card reads", () => {
     const older = deferred<{ view: ReturnType<typeof card>; conversationSeq: number }>();
     let requests = 0;
 
-    const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-      "servers.remember": () => ({ active: [], recent: null }),
-      "servers.read": () => ({ active: [], recent: null }),
-      "servers.restart": () => ({ active: [], recent: null }),
-      "card.get": () => {
-        throw new Error("The card display must not wait for a captured cursor");
-      },
+    const rpc = cardRpc({
       "card.read": () => {
         requests += 1;
 
         return requests === 1 ? older.promise : { view: card(requests), conversationSeq: requests };
       },
       "card.diff": () => diff(requests),
-      "card.markSeen": () => ({ ok: true }),
-      "cards.index": () => ({ cards: [] }),
-    };
+    });
 
     const slot = renderSlot({ component: CurrentCard }, { threadId: "thread-1" }, { rpc });
 
@@ -257,18 +237,13 @@ function bootstrapRpc(
 ) {
   const reads = vi.fn(read);
 
-  const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
-    "servers.remember": () => ({ active: [], recent: null }),
-    "servers.read": () => ({ active: [], recent: null }),
-    "servers.restart": () => ({ active: [], recent: null }),
+  const rpc = cardRpc({
     "card.read": reads,
     "card.get": () => {
       throw new Error("Unexpected cursor read");
     },
     "card.diff": () => diff(revision),
-    "card.markSeen": () => ({ ok: true }),
-    "cards.index": () => ({ cards: [] }),
-  };
+  });
 
   return { reads, rpc };
 }

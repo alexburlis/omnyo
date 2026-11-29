@@ -13,12 +13,12 @@ import type {
 } from "../contract";
 import { formatBytes, formatDuration, formatProcessCount } from "../lib/format";
 import { PANEL_PATH } from "../lib/names";
-import { Button } from "./ui/button";
-import { EmptyStateBlock } from "./ui/empty-state";
-import { FOCUS_RING_CLASS } from "./ui/focus-ring";
-import { Icon } from "./ui/icon";
-import { CollapsibleSection } from "./ui/section-header";
-import { StatusBadge, StatusList, StatusRow, type StatusTone } from "./ui/status-row";
+import { Button } from "@omnyo/shared-ui/button";
+import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
+import { StatusBadge, StatusList, StatusRow, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { useLeftRunning } from "./use-left-running";
 
 const RECENT_STOPS_SHOWN = 8;

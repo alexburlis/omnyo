@@ -287,22 +287,36 @@ test("legacy Apple bindings cannot be admitted or resumed", async () => {
   expect(runner.calls).toHaveLength(0);
 });
 
-test("exhausted candidate budget reports partial and cannot export", async () => {
-  const { service } = setup(model());
-  service.import({ ...input, flow: { ...weeklyContentFeed, maxCandidates: 7 } });
-  const graph = service.lookup(lookup)!.graph;
+function importAndAdmit(
+  service: ReturnType<typeof setup>["service"],
+  flow: Parameters<ReturnType<typeof setup>["service"]["import"]>[0]["flow"] = input.flow,
+  assets = input.assets,
+) {
+  const graph = service.import({ ...input, assets, flow });
+
   service.admit({
     projectId: input.projectId,
     importId: input.importId,
     graphId: graph.graphId,
-    graphVersion: 1,
+    graphVersion: graph.graphVersion,
     executionDigest: input.executionDigest,
     occurrenceKey: lookup.occurrenceKey,
     bindingRevision: 1,
     binding: { hostId: "host", providerId: "codex", model: "fixture" },
-    assets: input.assets,
+    assets,
   });
-  const partial = await service.execute(lookup, new AbortController().signal);
+
+  return graph;
+}
+
+function execLookup(service: ReturnType<typeof setup>["service"]) {
+  return service.execute(lookup, new AbortController().signal);
+}
+
+test("exhausted candidate budget reports partial and cannot export", async () => {
+  const { service } = setup(model());
+  importAndAdmit(service, { ...weeklyContentFeed, maxCandidates: 7 });
+  const partial = await execLookup(service);
   expect(partial.status).toBe("partial");
   expect(partial.error).toBe("Candidate budget exhausted: 6/7 drafts accepted");
   expect(() => service.export(lookup)).toThrow("complete");
@@ -369,29 +383,14 @@ test("prompt response reconciliation resumes without replaying the model request
     },
   });
 
-  const graph = service.import({
-    ...input,
-    flow: { kind: "prompt", prompt: "Write only supplied text" },
-  });
-
-  service.admit({
-    projectId: input.projectId,
-    importId: input.importId,
-    graphId: graph.graphId,
-    graphVersion: 1,
-    executionDigest: input.executionDigest,
-    occurrenceKey: lookup.occurrenceKey,
-    bindingRevision: 1,
-    binding: { hostId: "host", providerId: "codex", model: "fixture" },
-    assets: input.assets,
-  });
-  await expect(service.execute(lookup, new AbortController().signal)).rejects.toThrow("lost");
+  importAndAdmit(service, { kind: "prompt", prompt: "Write only supplied text" });
+  await expect(execLookup(service)).rejects.toThrow("lost");
   const requestId = service.lookup(lookup)!.run!.pending!.requestId;
   expect(() =>
     service.reconcileRun({ ...lookup, requestId: "foreign", response: "Draft" }),
   ).toThrow("identity");
   service.reconcileRun({ ...lookup, requestId, response: "Recovered draft" });
-  const done = await service.execute(lookup, new AbortController().signal);
+  const done = await execLookup(service);
   expect(done.outputs).toEqual(["Recovered draft"]);
   expect(done.status).toBe("complete");
   expect(calls).toBe(1);
@@ -412,9 +411,7 @@ test("unavailable capability refuses before reserving a model request", async ()
   });
 
   admit(service);
-  await expect(service.execute(lookup, new AbortController().signal)).rejects.toThrow(
-    "Unsupported transport",
-  );
+  await expect(execLookup(service)).rejects.toThrow("Unsupported transport");
   expect(service.lookup(lookup)?.run?.pending).toBeNull();
   expect(calls).toBe(0);
 });
@@ -427,19 +424,8 @@ test("trusted calendar start and timezone stay separate from the week identity",
     inputs: { ...input.assets.inputs, calendarStart: "2026-11-26", timezone: "America/Toronto" },
   };
 
-  const graph = service.import({ ...input, assets });
-  service.admit({
-    projectId: input.projectId,
-    importId: input.importId,
-    graphId: graph.graphId,
-    graphVersion: graph.graphVersion,
-    executionDigest: input.executionDigest,
-    occurrenceKey: lookup.occurrenceKey,
-    bindingRevision: 1,
-    binding: { hostId: "host", providerId: "codex", model: "fixture" },
-    assets,
-  });
-  const done = await service.execute(lookup, new AbortController().signal);
+  importAndAdmit(service, input.flow, assets);
+  const done = await execLookup(service);
   expect(done.occurrenceKey).toBe("week:2026-11-23");
   expect(done.accepted[0]?.date).toBe("2026-11-26");
   expect(done.accepted[6]?.date).toBe("2026-12-02");
@@ -526,22 +512,7 @@ test("one bounded rewrite is independently reviewed and resumes from its stored 
     },
   });
 
-  const graph = service.import({
-    ...input,
-    flow: { ...weeklyContentFeed, targetCount: 1, maxCandidates: 1 },
-  });
-
-  service.admit({
-    projectId: input.projectId,
-    importId: input.importId,
-    graphId: graph.graphId,
-    graphVersion: 1,
-    executionDigest: input.executionDigest,
-    occurrenceKey: lookup.occurrenceKey,
-    bindingRevision: 1,
-    binding: { hostId: "host", providerId: "codex", model: "fixture" },
-    assets: input.assets,
-  });
+  importAndAdmit(service, { ...weeklyContentFeed, targetCount: 1, maxCandidates: 1 });
   await expect(service.execute(lookup, abort.signal)).rejects.toThrow();
   expect(requests).toHaveLength(3);
 
@@ -595,23 +566,8 @@ test("a second revision request ends the candidate and later drafts receive acce
     },
   });
 
-  const graph = service.import({
-    ...input,
-    flow: { ...weeklyContentFeed, targetCount: 2, maxCandidates: 3 },
-  });
-
-  service.admit({
-    projectId: input.projectId,
-    importId: input.importId,
-    graphId: graph.graphId,
-    graphVersion: 1,
-    executionDigest: input.executionDigest,
-    occurrenceKey: lookup.occurrenceKey,
-    bindingRevision: 1,
-    binding: { hostId: "host", providerId: "codex", model: "fixture" },
-    assets: input.assets,
-  });
-  const done = await service.execute(lookup, new AbortController().signal);
+  importAndAdmit(service, { ...weeklyContentFeed, targetCount: 2, maxCandidates: 3 });
+  const done = await execLookup(service);
   expect(done.status).toBe("complete");
   expect(done.accepted.map((item) => item.draft.candidateId)).toEqual([
     "candidate-2",

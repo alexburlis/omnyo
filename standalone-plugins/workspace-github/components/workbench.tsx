@@ -25,7 +25,7 @@ import {
   PR_PAGE,
   SYNC_INTERVAL_MINUTES,
 } from "../limits.js";
-import { cn } from "../lib/utils.js";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Age,
   Avatar,
@@ -39,7 +39,7 @@ import {
   StateGlyph,
 } from "./glyphs.js";
 import { StateChangeDialog } from "./item-actions.js";
-import { Button } from "./ui/button.js";
+import { Button } from "@omnyo/shared-ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -47,15 +47,15 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "./ui/dropdown-menu.js";
+} from "@omnyo/shared-ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "./ui/dialog.js";
-import { Icon } from "./ui/icon.js";
+} from "@omnyo/shared-ui/dialog";
+import { Icon } from "@omnyo/shared-ui/icon";
 
 export const workViews = [
   { id: "launchpad", label: "Launchpad", icon: "Layers" },

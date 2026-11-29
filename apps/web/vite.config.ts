@@ -13,6 +13,12 @@ export default defineConfig(({ command }) => ({
       "@omnyo/plugin-sdk/app": fileURLToPath(
         new URL("./src/plugin-guide/plugin-sdk-app.ts", import.meta.url),
       ),
+      "@/components/ui/hooks/use-media-query": fileURLToPath(
+        new URL(
+          "../../packages/shared-ui/src/components/ui/hooks/use-media-query.ts",
+          import.meta.url,
+        ),
+      ),
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
     dedupe: [

@@ -179,7 +179,7 @@
 }
 
 .fv-glance-phases .fv-gp-chip .is-work {
-  animation-name: fv-gp-work;
+  animation-name: fv-gp-lane;
 }
 
 .fv-glance-phases .fv-gp-chip .is-done {
@@ -309,22 +309,6 @@
   }
 }
 
-@keyframes fv-gp-work {
-  0%,
-  72% {
-    opacity: 1;
-  }
-
-  75%,
-  97% {
-    opacity: 0;
-  }
-
-  100% {
-    opacity: 1;
-  }
-}
-
 @keyframes fv-gp-done {
   0%,
   72% {
@@ -342,22 +326,6 @@
   100% {
     opacity: 0;
     transform: none;
-  }
-}
-
-@keyframes fv-gp-bar2 {
-  0%,
-  25% {
-    opacity: 0;
-  }
-
-  28%,
-  95% {
-    opacity: 1;
-  }
-
-  100% {
-    opacity: 0;
   }
 }
 
@@ -390,14 +358,6 @@
 
   100% {
     opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-glance-phases *,
-  .fv-glance-phases *::before,
-  .fv-glance-phases *::after {
-    animation: none !important;
   }
 }
 

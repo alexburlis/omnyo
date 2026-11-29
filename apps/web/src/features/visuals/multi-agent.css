@@ -161,9 +161,3 @@
     stroke-dashoffset: -0.65;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-multi-agent-wires .is-message {
-    animation: none;
-  }
-}

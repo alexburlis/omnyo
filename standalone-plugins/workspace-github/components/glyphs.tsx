@@ -1,8 +1,8 @@
 import type { Item } from "../app-logic.js";
 import { absoluteTime } from "../data.js";
 import { compactAge, diffBarWidths, laneIndex, repoName } from "../launchpad.js";
-import { cn } from "../lib/utils.js";
-import { Icon } from "./ui/icon.js";
+import { cn } from "@omnyo/shared-ui/lib/utils";
+import { Icon } from "@omnyo/shared-ui/icon";
 
 type StateKind = "issue" | "pr";
 

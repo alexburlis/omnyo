@@ -505,20 +505,6 @@
   color: var(--heading);
 }
 
-.ph-row-working {
-  background-image: linear-gradient(
-    90deg,
-    color-mix(in oklab, var(--accent) 12%, transparent),
-    transparent 60%
-  );
-  box-shadow: inset calc(2 * var(--pt)) 0 0
-    color-mix(in oklab, var(--accent) 60%, transparent);
-}
-
-.ph-row-working .ph-row-line {
-  opacity: 0.74;
-}
-
 .ph-row-kid {
   font-size: calc(14 * var(--pt));
 }

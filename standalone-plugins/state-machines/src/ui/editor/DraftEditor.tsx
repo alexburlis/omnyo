@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useIsCompactViewport } from "../../../components/omnyo/components/ui/hooks/use-compact-viewport.js";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import type { DraftView, EditorDraft, StateKind } from "../data/contract.js";
 import { useDraft, useEnvironments, useMachines } from "../data/hooks.js";
 import { Canvas } from "../graph/Canvas.js";
@@ -285,16 +285,16 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
         )
       }
       titleExtra={
-        <span className="stm-row stm-row--tight">
+        <span className="flex flex-wrap items-center gap-1">
           <Pill tone="info" icon="Edit">
             Draft
           </Pill>
-          <span className="stm-text-sm stm-text-muted">
+          <span className="m-0 text-sm text-muted-foreground">
             {editor.baseVersionNumber === null
               ? "Not published yet"
               : `Based on v${editor.baseVersionNumber}`}
           </span>
-          <span className="stm-text-sm stm-text-muted" aria-hidden="true">
+          <span className="m-0 text-sm text-muted-foreground" aria-hidden="true">
             ·
           </span>
           <span className={`stm-save stm-save--${editor.saveStatus}`} role="status">
@@ -383,7 +383,7 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
               title="Some changes couldn't be reapplied."
               actions={<Button onClick={() => setReapplyFailed(null)}>Done</Button>}
             >
-              <ul className="stm-list">
+              <ul className="m-0 pl-4 flex flex-col gap-1">
                 {reapplyFailed.map((label, index) => (
                   <li key={`${label}:${index}`}>Couldn't reapply: {label}</li>
                 ))}
@@ -393,10 +393,14 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
         </>
       }
     >
-      <div className="stm-workspace">
-        <div className="stm-workspace-main">
-          <div className="stm-row stm-view-switch-row">
-            <div className="stm-toggle-group stm-view-switch" role="group" aria-label="View">
+      <div className="relative flex gap-4 flex-1 min-h-0">
+        <div className="flex flex-col gap-3 flex-1 min-w-0 min-h-0 overflow-auto">
+          <div className="flex flex-wrap items-center gap-2 stm-view-switch-row">
+            <div
+              className="inline-flex gap-0.5 p-0.5 rounded-lg bg-surface-recessed stm-view-switch"
+              role="group"
+              aria-label="View"
+            >
               <button
                 type="button"
                 className="stm-toggle"
@@ -510,7 +514,7 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
           </>
         }
       >
-        <p className="stm-text-sm">
+        <p className="m-0 text-sm">
           Your {editor.state.pending.length} unsaved change
           {editor.state.pending.length === 1 ? "" : "s"} will be discarded.
         </p>
@@ -543,7 +547,7 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
           </>
         }
       >
-        <p className="stm-text-sm">You can undo this.</p>
+        <p className="m-0 text-sm">You can undo this.</p>
       </Dialog>
     </Page>
   );
@@ -603,7 +607,7 @@ function InspectorBody({
           onReorder={(id, direction) => editor.dispatch(reorderTransitionOperation(id, direction))}
           titleRef={titleRef}
         />
-        <div className="stm-inspector-footer">
+        <div className="pt-3 border-t border-border-hairline">
           <Button
             variant="destructive"
             icon="Trash2"

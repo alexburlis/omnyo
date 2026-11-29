@@ -40,7 +40,7 @@ export function VersionList({ machineId }: { machineId: string }) {
       title={machine?.name ?? "Versions"}
       tabs={<MachineTabs machineId={machineId} active="versions" />}
     >
-      <p className="stm-text-sm stm-text-muted stm-lede">
+      <p className="m-0 text-sm text-muted-foreground max-w-[72ch]">
         Each publish saves an unchangeable version. Instances keep the version they started with.
       </p>
       {versions.error === null ? null : (
@@ -84,7 +84,7 @@ export function VersionList({ machineId }: { machineId: string }) {
                     v{version.number} {index === 0 ? <Chip tone="success">Latest</Chip> : null}
                   </button>
                 </td>
-                <td className="stm-text-muted">
+                <td className="text-muted-foreground">
                   <TimeAgo at={version.publishedAt} now={now} />
                 </td>
                 <td className="stm-hide-compact">{version.note}</td>
@@ -237,13 +237,13 @@ export function VersionScreen({
       title={`v${version.data.number}`}
       tabs={<MachineTabs machineId={machineId} active="versions" />}
       titleExtra={
-        <span className="stm-text-sm stm-text-muted">
+        <span className="m-0 text-sm text-muted-foreground">
           published {new Date(version.data.publishedAt).toLocaleDateString()}
         </span>
       }
       actions={
         <>
-          <label className="stm-sr-only" htmlFor="stm-compare">
+          <label className="sr-only" htmlFor="stm-compare">
             Compare with
           </label>
           <select
@@ -275,17 +275,17 @@ export function VersionScreen({
       }
       banner={
         removed.length > 0 ? (
-          <p className="stm-text-sm stm-diff-removed-list">
+          <p className="m-0 text-sm text-[var(--diff-removed)]">
             Removed since the compared version: {removed.join(", ")}
           </p>
         ) : undefined
       }
     >
       {version.data.note.length > 0 ? (
-        <p className="stm-text-sm stm-text-muted stm-lede">{version.data.note}</p>
+        <p className="m-0 text-sm text-muted-foreground max-w-[72ch]">{version.data.note}</p>
       ) : null}
-      <div className="stm-workspace">
-        <div className="stm-workspace-main">
+      <div className="relative flex gap-4 flex-1 min-h-0">
+        <div className="flex flex-col gap-3 flex-1 min-w-0 min-h-0 overflow-auto">
           <Canvas
             definition={definition}
             mode="readonly"
@@ -353,7 +353,7 @@ export function VersionScreen({
           </>
         }
       >
-        <p className="stm-text-sm">Current draft changes are lost.</p>
+        <p className="m-0 text-sm">Current draft changes are lost.</p>
         {copyError === null ? null : <ErrorAlert error={copyError} />}
       </Dialog>
     </Page>

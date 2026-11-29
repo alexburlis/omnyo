@@ -374,14 +374,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fv-storage-cleanup-worktree *,
-  .fv-storage-cleanup-worktree *::before,
-  .fv-storage-cleanup-worktree *::after {
-    animation: none !important;
-  }
-}
-
 @container (max-width: 520px) {
   .fv-storage-cleanup-worktree {
     grid-template-columns: minmax(0, 1fr);

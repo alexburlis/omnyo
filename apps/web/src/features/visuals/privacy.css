@@ -136,12 +136,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fv-privacy-link::before {
-    animation: none;
-  }
-}
-
 @container (max-width: 300px) {
   .fv-privacy > .fv-eyebrow,
   .fv-privacy-sub {

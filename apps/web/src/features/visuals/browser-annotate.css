@@ -20,13 +20,10 @@
 }
 
 .fv-browser-annotate .fv-browser-annotate-bar {
-  display: flex;
   flex: none;
-  align-items: center;
   gap: 0.8em;
   height: 2.9em;
   padding: 0 1em;
-  white-space: nowrap;
 }
 
 .fv-browser-annotate .fv-browser-annotate-nav {
@@ -245,7 +242,6 @@
 }
 
 .fv-browser-annotate .fv-browser-annotate-cursor {
-  position: absolute;
   top: 2.7em;
   left: calc(100% - 5.2em);
   width: 1.5em;
@@ -254,18 +250,15 @@
   stroke: #fff;
   stroke-width: 1.1;
   filter: drop-shadow(0 0.1em 0.2em rgb(0 0 0 / 0.35));
-  opacity: 0;
 }
 
 .fv-browser-annotate .fv-browser-annotate-composer {
-  display: flex;
   flex: none;
   align-items: center;
   gap: 0.7em;
   height: 3.3em;
   margin: 0 0.6em 0.6em;
   padding: 0 1em;
-  border: 1px solid var(--fv-hair);
   border-top: 0;
   border-radius: 0 0 0.9em 0.9em;
   background: var(--fv-canvas);

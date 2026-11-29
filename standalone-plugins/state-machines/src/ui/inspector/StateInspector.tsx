@@ -74,10 +74,10 @@ export function StateInspector(props: StateInspectorProps) {
   const [idDraft, setIdDraft] = useState<string | null>(null);
 
   return (
-    <div className="stm-inspector-content">
+    <div className="flex flex-col gap-3 pb-6">
       <header className="stm-inspector-header">
-        <p className="stm-text-xs stm-text-muted">{KIND_LABEL[state.kind]} state</p>
-        <h2 className="stm-h2">{state.title}</h2>
+        <p className="text-xs text-muted-foreground">{KIND_LABEL[state.kind]} state</p>
+        <h2 className="m-0 text-sm font-semibold">{state.title}</h2>
       </header>
       <Section title="Identity">
         <CommitInput
@@ -131,9 +131,9 @@ export function StateInspector(props: StateInspectorProps) {
             }
           />
         )}
-        <div className="stm-row stm-row--tight">
+        <div className="flex flex-wrap items-center gap-1">
           {props.isInitial ? (
-            <span className="stm-text-sm stm-text-muted">This is the initial state.</span>
+            <span className="m-0 text-sm text-muted-foreground">This is the initial state.</span>
           ) : (
             <Button disabled={!editable} onClick={() => dispatch(setInitialOperation(state.id))}>
               Make initial
@@ -195,13 +195,13 @@ export function StateInspector(props: StateInspectorProps) {
       ) : null}
       <Section title="Transitions out">
         {props.outgoing.length === 0 ? (
-          <p className="stm-text-sm stm-text-muted">None yet.</p>
+          <p className="m-0 text-sm text-muted-foreground">None yet.</p>
         ) : null}
-        <ol className="stm-transition-list">
+        <ol className="list-none m-0 p-0 flex flex-col gap-1">
           {[...props.outgoing]
             .sort((a, b) => a.priority - b.priority)
             .map((edge, index, list) => (
-              <li key={edge.id} className="stm-transition-row">
+              <li key={edge.id} className="flex items-center justify-between gap-2">
                 <button
                   type="button"
                   className="stm-link"
@@ -211,22 +211,12 @@ export function StateInspector(props: StateInspectorProps) {
                   {edge.to === null ? "no target" : (props.stateTitles.get(edge.to) ?? edge.to)}
                 </button>
                 {editable ? (
-                  <span className="stm-row stm-row--tight">
-                    <Button
-                      variant="ghost"
-                      icon="ArrowUp"
-                      ariaLabel="Move up"
-                      disabled={index === 0}
-                      onClick={() => props.onReorder(edge.id, -1)}
-                    />
-                    <Button
-                      variant="ghost"
-                      icon="ArrowDown"
-                      ariaLabel="Move down"
-                      disabled={index === list.length - 1}
-                      onClick={() => props.onReorder(edge.id, 1)}
-                    />
-                  </span>
+                  <ReorderButtons
+                    label="edge"
+                    isFirst={index === 0}
+                    isLast={index === list.length - 1}
+                    onMove={(delta) => props.onReorder(edge.id, delta)}
+                  />
                 ) : null}
               </li>
             ))}
@@ -238,8 +228,10 @@ export function StateInspector(props: StateInspectorProps) {
         ) : null}
       </Section>
       <Section title="Transitions in" defaultOpen={false}>
-        {props.incoming.length === 0 ? <p className="stm-text-sm stm-text-muted">None.</p> : null}
-        <ul className="stm-transition-list">
+        {props.incoming.length === 0 ? (
+          <p className="m-0 text-sm text-muted-foreground">None.</p>
+        ) : null}
+        <ul className="list-none m-0 p-0 flex flex-col gap-1">
           {props.incoming.map((edge) => (
             <li key={edge.id}>
               <button
@@ -325,7 +317,7 @@ function AgentSection(props: StateInspectorProps & { state: AgentDraftState; pat
           update("Change permission mode", (action) => ({ ...action, permissionMode }))
         }
       />
-      <p className="stm-field-hint">
+      <p className="m-0 text-xs text-muted-foreground">
         Each run starts a new thread. The step succeeds only when the agent submits a result. A
         finished turn without a result routes as “no result”.
       </p>
@@ -359,12 +351,12 @@ function OutcomesEditor({
 
   return (
     <div className={`stm-field${error ? " stm-field--error" : ""}`}>
-      <span className="stm-field-label">Result outcomes</span>
-      <ul className="stm-list">
+      <span className="text-xs font-medium text-muted-foreground p-0">Result outcomes</span>
+      <ul className="m-0 pl-4 flex flex-col gap-1">
         {outcomes.map((outcome) => (
-          <li key={outcome.name} className="stm-row stm-row--tight">
-            <code className="stm-mono">{outcome.name}</code>
-            <span className="stm-text-muted stm-text-xs">
+          <li key={outcome.name} className="flex flex-wrap items-center gap-1">
+            <code className="font-mono">{outcome.name}</code>
+            <span className="text-muted-foreground text-xs">
               {outcome.fields.length === 0
                 ? "no fields"
                 : outcome.fields
@@ -385,9 +377,9 @@ function OutcomesEditor({
         ))}
       </ul>
       {editable ? (
-        <div className="stm-row stm-row--tight">
+        <div className="flex flex-wrap items-center gap-1">
           <input
-            className="stm-input stm-mono"
+            className="stm-input font-mono"
             aria-label="New outcome name"
             placeholder="pr-opened"
             value={name}
@@ -405,9 +397,11 @@ function OutcomesEditor({
         </div>
       ) : null}
       {error ? (
-        <p className="stm-field-error">{error}</p>
+        <p className="m-0 text-xs text-destructive-text">{error}</p>
       ) : (
-        <p className="stm-field-hint">Each outcome becomes a trigger, e.g. “result: pr-opened”.</p>
+        <p className="m-0 text-xs text-muted-foreground">
+          Each outcome becomes a trigger, e.g. “result: pr-opened”.
+        </p>
       )}
     </div>
   );
@@ -452,8 +446,8 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
         }
       />
       <div className="stm-field">
-        <span className="stm-field-label">Arguments</span>
-        <ol className="stm-argv">
+        <span className="text-xs font-medium text-muted-foreground p-0">Arguments</span>
+        <ol className="list-none m-0 p-0 flex flex-col gap-1">
           {args.map((part, index) => (
             <ArgumentRow
               key={index}
@@ -511,7 +505,7 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
             Argument
           </Button>
         ) : null}
-        <p className="stm-field-hint">No shell. Arguments are passed as-is.</p>
+        <p className="m-0 text-xs text-muted-foreground">No shell. Arguments are passed as-is.</p>
       </div>
       <CommitInput
         label="Working directory"
@@ -552,17 +546,17 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
         }}
       />
       <div className="stm-field">
-        <span className="stm-field-label">Output</span>
-        <p className="stm-text-sm">Up to 1 MiB; the step stops at the cap.</p>
+        <span className="text-xs font-medium text-muted-foreground p-0">Output</span>
+        <p className="m-0 text-sm">Up to 1 MiB; the step stops at the cap.</p>
       </div>
       <div className="stm-field">
-        <span className="stm-field-label">Retry safety</span>
-        <p className="stm-text-sm">
+        <span className="text-xs font-medium text-muted-foreground p-0">Retry safety</span>
+        <p className="m-0 text-sm">
           {state.action.retrySafety === "never"
             ? "Never retried automatically after it may have started."
             : "Adapter-verified safe to retry."}
         </p>
-        <p className="stm-field-hint">Set by the command adapter, not here.</p>
+        <p className="m-0 text-xs text-muted-foreground">Set by the command adapter, not here.</p>
       </div>
     </Section>
   );
@@ -610,7 +604,7 @@ function ArgumentRow({
       </select>
       {"literal" in part ? (
         <input
-          className="stm-input stm-mono"
+          className="stm-input font-mono"
           aria-label="Argument text"
           value={text}
           disabled={!editable}
@@ -619,7 +613,7 @@ function ArgumentRow({
         />
       ) : (
         <select
-          className="stm-input stm-mono"
+          className="stm-input font-mono"
           aria-label="Context value"
           value={part.contextPath}
           disabled={!editable}
@@ -633,25 +627,51 @@ function ArgumentRow({
         </select>
       )}
       {editable ? (
-        <span className="stm-row stm-row--tight">
-          <Button
-            variant="ghost"
-            icon="ArrowUp"
-            ariaLabel="Move argument up"
-            disabled={isFirst}
-            onClick={() => onMove(-1)}
-          />
-          <Button
-            variant="ghost"
-            icon="ArrowDown"
-            ariaLabel="Move argument down"
-            disabled={isLast}
-            onClick={() => onMove(1)}
-          />
-          <Button variant="ghost" icon="CircleX" ariaLabel="Remove argument" onClick={onRemove} />
-        </span>
+        <ReorderButtons
+          label="argument"
+          isFirst={isFirst}
+          isLast={isLast}
+          onMove={onMove}
+          onRemove={onRemove}
+        />
       ) : null}
     </li>
+  );
+}
+
+function ReorderButtons({
+  label,
+  isFirst,
+  isLast,
+  onMove,
+  onRemove,
+}: {
+  label: string;
+  isFirst: boolean;
+  isLast: boolean;
+  onMove: (delta: -1 | 1) => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <Button
+        variant="ghost"
+        icon="ArrowUp"
+        ariaLabel={label === "edge" ? "Move up" : `Move ${label} up`}
+        disabled={isFirst}
+        onClick={() => onMove(-1)}
+      />
+      <Button
+        variant="ghost"
+        icon="ArrowDown"
+        ariaLabel={label === "edge" ? "Move down" : `Move ${label} down`}
+        disabled={isLast}
+        onClick={() => onMove(1)}
+      />
+      {onRemove ? (
+        <Button variant="ghost" icon="CircleX" ariaLabel={`Remove ${label}`} onClick={onRemove} />
+      ) : null}
+    </span>
   );
 }
 
@@ -688,7 +708,7 @@ function ActionPolicy(
             update("Change attempts", (current) => ({ ...current, maxAttempts: Number(value) }))
           }
         />
-        <p className="stm-field-hint">
+        <p className="m-0 text-xs text-muted-foreground">
           Retries back off 5s, then 30s. Only rejections before the step started retry; after it may
           have started, only adapter-verified safe steps retry. Unknown outcomes always go to a
           person.
@@ -745,13 +765,13 @@ function ActionPolicy(
         />
         {state.effect === "external-write" ? (
           props.standingAuthority !== null ? (
-            <p className="stm-authority-line">
+            <p className="flex items-center gap-1.5 m-0 text-sm">
               <Icon name="SecurityCheck" aria-hidden /> Covered by existing standing authority:{" "}
-              <code className="stm-mono">{props.standingAuthority.reference}</code> · scope{" "}
+              <code className="font-mono">{props.standingAuthority.reference}</code> · scope{" "}
               {props.standingAuthority.scope}
             </p>
           ) : (
-            <blockquote className="stm-notice">
+            <blockquote className="m-0 px-3 py-2 border-l-2 border-attention bg-surface-attention rounded-r-md text-sm">
               Steps that change external services need an approval Omnyo can verify came from you.
               That isn't available yet, so this step will stop and ask for authority
               (AUTHORITY_REQUIRED).
@@ -785,10 +805,10 @@ function WaitSection({
 
   return (
     <Section title="Wakes on">
-      <ul className="stm-list">
+      <ul className="m-0 pl-4 flex flex-col gap-1">
         {state.triggers.map((trigger, index) => (
-          <li key={index} className="stm-row stm-row--tight">
-            <span className="stm-text-sm">
+          <li key={index} className="flex flex-wrap items-center gap-1">
+            <span className="m-0 text-sm">
               {trigger.kind === "event"
                 ? `Event ${trigger.eventType}`
                 : `Check every ${Math.round(trigger.everyMs / 60_000)}m`}
@@ -810,13 +830,15 @@ function WaitSection({
         ))}
       </ul>
       {problemFor(problems, `${path}/triggers`) === null ? null : (
-        <p className="stm-field-error">{problemFor(problems, `${path}/triggers`)}</p>
+        <p className="m-0 text-xs text-destructive-text">
+          {problemFor(problems, `${path}/triggers`)}
+        </p>
       )}
       {editable ? (
         <>
-          <div className="stm-row stm-row--tight">
+          <div className="flex flex-wrap items-center gap-1">
             <input
-              className="stm-input stm-mono"
+              className="stm-input font-mono"
               aria-label="Event type"
               placeholder="source.new-sha"
               value={eventType}
@@ -866,7 +888,7 @@ function WaitSection({
           )}
         </>
       ) : null}
-      <p className="stm-field-hint">
+      <p className="m-0 text-xs text-muted-foreground">
         Person actions (such as “Request promotion”) come from the instance's event catalog and only
         enter a manual gate; they authorize nothing.
       </p>
@@ -911,12 +933,12 @@ function ManualSection({
         }
       />
       <div className="stm-field">
-        <span className="stm-field-label">Decisions</span>
-        <ul className="stm-list">
+        <span className="text-xs font-medium text-muted-foreground p-0">Decisions</span>
+        <ul className="m-0 pl-4 flex flex-col gap-1">
           {state.decisions.map((decision) => (
-            <li key={decision.id} className="stm-decision-edit">
-              <span className="stm-text-sm stm-text-strong">{decision.label}</span>
-              <code className="stm-mono stm-text-xs">decision.{decision.id}</code>
+            <li key={decision.id} className="flex flex-wrap items-center gap-1.5">
+              <span className="m-0 text-sm font-medium">{decision.label}</span>
+              <code className="font-mono text-xs">decision.{decision.id}</code>
               <label className="stm-check">
                 <input
                   type="checkbox"
@@ -947,10 +969,12 @@ function ManualSection({
           ))}
         </ul>
         {problemFor(problems, `${path}/decisions`) === null ? null : (
-          <p className="stm-field-error">{problemFor(problems, `${path}/decisions`)}</p>
+          <p className="m-0 text-xs text-destructive-text">
+            {problemFor(problems, `${path}/decisions`)}
+          </p>
         )}
         {editable ? (
-          <div className="stm-row stm-row--tight">
+          <div className="flex flex-wrap items-center gap-1">
             <input
               className="stm-input"
               aria-label="New decision label"
@@ -978,7 +1002,7 @@ function ManualSection({
             </Button>
           </div>
         ) : null}
-        <p className="stm-field-hint">
+        <p className="m-0 text-xs text-muted-foreground">
           Decisions record operator intent. They never approve external changes.
         </p>
       </div>
@@ -1010,7 +1034,7 @@ function ManualSection({
           </>
         }
       >
-        <p className="stm-text-sm">
+        <p className="m-0 text-sm">
           Transitions that use this decision keep their trigger and will show a problem until you
           change them.
         </p>

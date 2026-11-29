@@ -177,6 +177,27 @@ function fixture(retainedRead?: RoutingTransport["retainedRead"]) {
   return { router, threads, environments, hosts, inspection, calls, reads, runs, sessions };
 }
 
+type Fixture = ReturnType<typeof fixture>;
+
+function submitNative(f: Fixture, payload: JsonPayload = submit) {
+  return f.router.dispatch({ caller: native, selectors: {}, method: "submit", payload, signal });
+}
+
+function dispatchNative(
+  f: Fixture,
+  method: Parameters<Fixture["router"]["dispatch"]>[0]["method"],
+  payload: JsonPayload,
+  threadId = "thread-a",
+) {
+  return f.router.dispatch({
+    caller: { kind: "native_tool", context: { threadId, projectId: "project-a" } },
+    selectors: {},
+    method,
+    payload,
+    signal,
+  });
+}
+
 it("resolves the actual selected thread environment path on its actual host", async () => {
   const f = fixture();
   await f.router.dispatch({
@@ -226,13 +247,7 @@ it("native tool context ignores caller-supplied thread, project and host overrid
 for (const method of ["result", "events", "artifact", "cancel"] as const)
   it(`rejects a foreign native tool ${method} despite a spoofed owner thread selector`, async () => {
     const f = fixture();
-    await f.router.dispatch({
-      caller: native,
-      selectors: {},
-      method: "submit",
-      payload: submit,
-      signal,
-    });
+    await submitNative(f);
     const before = f.calls.filter((call) => call.method !== "inspectWorkspace").length;
     await expect(
       f.router.dispatch({
@@ -248,13 +263,7 @@ for (const method of ["result", "events", "artifact", "cancel"] as const)
 
 it("owner UI may select a thread but its run must match the selected context", async () => {
   const f = fixture();
-  await f.router.dispatch({
-    caller: native,
-    selectors: {},
-    method: "submit",
-    payload: submit,
-    signal,
-  });
+  await submitNative(f);
   await expect(
     f.router.dispatch({
       caller: { kind: "owner", surface: "ui" },
@@ -390,13 +399,7 @@ for (const [name, update, code] of [
 ] as const)
   it(`refuses session reuse after ${name} changes`, async () => {
     const f = fixture();
-    await f.router.dispatch({
-      caller: native,
-      selectors: {},
-      method: "submit",
-      payload: submit,
-      signal,
-    });
+    await submitNative(f);
     update(f);
 
     const reuse: JsonPayload = {
@@ -413,58 +416,26 @@ for (const [name, update, code] of [
       },
     };
 
-    await expect(
-      f.router.dispatch({
-        caller: native,
-        selectors: {},
-        method: "submit",
-        payload: reuse,
-        signal,
-      }),
-    ).rejects.toThrow(code);
+    await expect(submitNative(f, reuse)).rejects.toThrow(code);
     expect(f.calls.filter((call) => call.method === "submit")).toHaveLength(1);
   });
 
 it("does not overwrite another thread ownership if a host returns an already owned handle", async () => {
   const f = fixture();
-  await f.router.dispatch({
-    caller: native,
-    selectors: {},
-    method: "submit",
-    payload: submit,
-    signal,
-  });
-  await expect(
-    f.router.dispatch({
-      caller: { kind: "native_tool", context: { threadId: "thread-b", projectId: "project-a" } },
-      selectors: {},
-      method: "submit",
-      payload: submit,
-      signal,
-    }),
-  ).rejects.toThrow("FOREIGN_THREAD_RUN");
+  await submitNative(f);
+  await expect(dispatchNative(f, "submit", submit, "thread-b")).rejects.toThrow(
+    "FOREIGN_THREAD_RUN",
+  );
   expect(f.runs.get("run-a")?.binding.threadId).toBe("thread-a");
 });
 
 it("requires the bound session for an explicit previous run", async () => {
   const f = fixture();
-  await f.router.dispatch({
-    caller: native,
-    selectors: {},
-    method: "submit",
-    payload: submit,
-    signal,
-  });
+  await submitNative(f);
   await expect(
-    f.router.dispatch({
-      caller: native,
-      selectors: {},
-      method: "submit",
-      payload: {
-        requestId: "request-b",
-        submission: { kind: "verify", request: { previousRunId: "run-a", requirements } },
-      },
-      signal,
+    submitNative(f, {
+      requestId: "request-b",
+      submission: { kind: "verify", request: { previousRunId: "run-a", requirements } },
     }),
   ).rejects.toThrow("SESSION_REQUIRED_FOR_REUSE");
 });
@@ -472,15 +443,9 @@ it("requires the bound session for an explicit previous run", async () => {
 it("validates required scope before runtime submission", async () => {
   const f = fixture();
   await expect(
-    f.router.dispatch({
-      caller: native,
-      selectors: {},
-      method: "submit",
-      payload: {
-        requestId: "request-a",
-        submission: { kind: "verify", request: { requirements: [] } },
-      },
-      signal,
+    submitNative(f, {
+      requestId: "request-a",
+      submission: { kind: "verify", request: { requirements: [] } },
     }),
   ).rejects.toThrow();
   expect(f.calls.some((call) => call.method === "submit")).toBe(false);
@@ -536,36 +501,18 @@ it("reads a retained owned result only through the original connected host after
     };
   });
 
-  await f.router.dispatch({
-    caller: native,
-    selectors: {},
-    method: "submit",
-    payload: submit,
-    signal,
-  });
+  await submitNative(f);
   f.calls.length = 0;
 
-  const result = await f.router.dispatch({
-    caller: native,
-    selectors: {},
-    method: "result",
-    payload: { runId: "run-a" },
-    signal,
-  });
+  const result = await dispatchNative(f, "result", { runId: "run-a" });
 
   expect(result).toMatchObject({ result: { verdict: "FAILED" } });
   expect(calls).toEqual(["host-a:/host/worktree-a:result"]);
   expect(f.calls).toEqual([]);
   f.environments.get("environment-a")!.hostId = "host-b";
-  await expect(
-    f.router.dispatch({
-      caller: native,
-      selectors: {},
-      method: "result",
-      payload: { runId: "run-a" },
-      signal,
-    }),
-  ).rejects.toThrow("HOST_CONTEXT_CHANGED");
+  await expect(dispatchNative(f, "result", { runId: "run-a" })).rejects.toThrow(
+    "HOST_CONTEXT_CHANGED",
+  );
   expect(calls).toHaveLength(1);
 });
 
@@ -574,22 +521,10 @@ it("propagates archive refusal without live coordinator fallback", async () => {
     throw new Error("ARCHIVE_COORDINATOR_ACTIVE");
   });
 
-  await f.router.dispatch({
-    caller: native,
-    selectors: {},
-    method: "submit",
-    payload: submit,
-    signal,
-  });
+  await submitNative(f);
   f.calls.length = 0;
   await expect(
-    f.router.dispatch({
-      caller: native,
-      selectors: {},
-      method: "artifact",
-      payload: { runId: "run-a", evidenceId: "report" },
-      signal,
-    }),
+    dispatchNative(f, "artifact", { runId: "run-a", evidenceId: "report" }),
   ).rejects.toThrow("ARCHIVE_COORDINATOR_ACTIVE");
   expect(f.calls).toEqual([]);
 });

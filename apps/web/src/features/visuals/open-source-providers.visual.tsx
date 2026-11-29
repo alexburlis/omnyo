@@ -1,3 +1,6 @@
+import "./open-source-providers.css";
+import { FvCursor } from "./primitives";
+
 export const label =
   "Omnyo's provider plugins: Claude Code Provider and Codex Provider are on, Pi Provider and ACP Providers are off. ACP Providers is switched on, and the new chat's agent menu gains Cursor and opencode beside Claude Code and Codex.";
 
@@ -54,9 +57,10 @@ export function Visual() {
             </li>
           ))}
         </ul>
-        <svg className="fv-osp-cursor" viewBox="0 0 16 20">
-          <path d="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z" />
-        </svg>
+        <FvCursor
+          className="fv-cursor fv-osp-cursor"
+          path="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z"
+        />
       </section>
       <section className="fv-osp-new">
         <p className="fv-eyebrow">New chat</p>
@@ -78,7 +82,7 @@ export function Visual() {
             </p>
           ))}
         </div>
-        <div className="fv-osp-composer">
+        <div className="fv-composer fv-osp-composer">
           <span className="fv-dim">Add a CSV export</span>
           <span className="fv-osp-pill">Claude Code</span>
         </div>

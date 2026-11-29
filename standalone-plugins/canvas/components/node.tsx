@@ -228,8 +228,10 @@ export function NodeCard({
             title={`${toneLabels[node.tone]} tone`}
           />
         )}
-        <span className="cnv-kind">{kindLabels[node.kind]}</span>
-        <span className="cnv-toolbar-spacer" />
+        <span className="text-2xs font-semibold tracking-[0.05em] uppercase text-subtle-foreground">
+          {kindLabels[node.kind]}
+        </span>
+        <span className="flex-1" />
         {node.pinned ? (
           <span className="cnv-muted" role="img" aria-label="Pinned" title="Pinned">
             📌
@@ -543,7 +545,9 @@ function FileContent({ node, workspace }: { node: CanvasNode; workspace: NodeWor
   return (
     <>
       <div className="cnv-file">
-        <span className="cnv-file-icon">{extension.toUpperCase()}</span>
+        <span className="grid place-items-center w-8 h-[38px] flex-none border border-border rounded-[5px] bg-surface-recessed text-muted-foreground text-2xs font-bold">
+          {extension.toUpperCase()}
+        </span>
         <div style={{ minWidth: 0 }}>
           {href.startsWith("https://") ? (
             <UrlLink href={href}>{name}</UrlLink>
@@ -596,7 +600,9 @@ function DecisionContent({ node, actions }: { node: CanvasNode; actions: NodeAct
         >
           <span>{sent === option ? `✓ ${option}` : option}</span>
           {option === node.recommended ? (
-            <span className="cnv-option-note">Recommended</span>
+            <span className="flex-none whitespace-nowrap text-muted-foreground text-2xs font-bold">
+              Recommended
+            </span>
           ) : null}
         </button>
       ))}
@@ -648,7 +654,11 @@ function CodeContent({ body, language }: { body: string; language: string | null
             <div
               key={index}
               className={
-                row.startsWith("+") ? "cnv-diff-add" : row.startsWith("-") ? "cnv-diff-remove" : ""
+                row.startsWith("+")
+                  ? "text-success"
+                  : row.startsWith("-")
+                    ? "text-destructive-text"
+                    : ""
               }
             >
               {row || " "}

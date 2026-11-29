@@ -25,11 +25,8 @@
 }
 
 .fv-plugins-dev .fv-pd-term-bar {
-  display: flex;
-  align-items: center;
   gap: 0.35em;
   padding: 0.55em 0.8em;
-  border-bottom: 1px solid var(--fv-seam);
   font-size: 0.8em;
   color: var(--fv-dim);
 }
@@ -363,14 +360,6 @@
   98%,
   100% {
     opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-plugins-dev *,
-  .fv-plugins-dev *::before,
-  .fv-plugins-dev *::after {
-    animation: none !important;
   }
 }
 

@@ -4,9 +4,9 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { formatBytes, formatProcessCount } from "../lib/format";
 import { PANEL_PATH } from "../lib/names";
-import { Button } from "./ui/button";
-import { FOCUS_RING_CLASS } from "./ui/focus-ring";
-import { Icon } from "./ui/icon";
+import { Button } from "@omnyo/shared-ui/button";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { useLeftRunning, workloadRows } from "./use-left-running";
 
 const OPTIONS = { refreshOnOpen: false, withHistory: false };

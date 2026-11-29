@@ -5,9 +5,9 @@ import type { Item } from "../app-logic.js";
 import { errorText } from "../data.js";
 import { itemKey, repoName } from "../launchpad.js";
 import type { githubRpcContract } from "../server.js";
-import { cn } from "../lib/utils.js";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { StateGlyph } from "./glyphs.js";
-import { Button } from "./ui/button.js";
+import { Button } from "@omnyo/shared-ui/button";
 import {
   Dialog,
   DialogContent,
@@ -15,9 +15,15 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "./ui/dialog.js";
-import { Icon } from "./ui/icon.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select.js";
+} from "@omnyo/shared-ui/dialog";
+import { Icon } from "@omnyo/shared-ui/icon";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@omnyo/shared-ui/select";
 
 type MergeMethod = PluginRpcResult<
   (typeof githubRpcContract)["itemActions"]

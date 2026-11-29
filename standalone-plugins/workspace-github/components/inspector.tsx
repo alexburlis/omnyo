@@ -28,7 +28,7 @@ import {
   type ThreadLink,
 } from "../data.js";
 import type { githubRpcContract } from "../server.js";
-import { cn } from "../lib/utils.js";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Avatar,
   CountChip,
@@ -40,8 +40,8 @@ import {
   StateGlyph,
 } from "./glyphs.js";
 import { ItemActions } from "./item-actions.js";
-import { Button } from "./ui/button.js";
-import { DelayedLoading } from "./ui/delayed-loading.js";
+import { Button } from "@omnyo/shared-ui/button";
+import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -49,10 +49,10 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
-} from "./ui/dropdown-menu.js";
-import { Icon } from "./ui/icon.js";
-import { Skeleton } from "./ui/skeleton.js";
-import { Textarea } from "./ui/textarea.js";
+} from "@omnyo/shared-ui/dropdown-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { Skeleton } from "@omnyo/shared-ui/skeleton";
+import { Textarea } from "@omnyo/shared-ui/textarea";
 
 export type InspectorLayout = "pane" | "page" | "thread";
 
@@ -363,20 +363,7 @@ function InspectorHeader({
 
   return (
     <header className="px-4 pb-3 pt-3.5">
-      {navigation.onBack === undefined ? null : (
-        <Button
-          size="sm"
-          variant="ghost"
-          className={cn(
-            "-ml-2 mb-1.5 h-7 gap-1 px-2 text-xs text-muted-foreground",
-            navigation.layout === "pane" && "@[60rem]/wgh:hidden",
-          )}
-          onClick={navigation.onBack}
-        >
-          <Icon name="ArrowLeft" aria-hidden="true" className="size-3.5" />
-          {navigation.backLabel ?? "Back"}
-        </Button>
-      )}
+      <InspectorBackButton navigation={navigation} className="mb-1.5" />
       <div className="grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5">
         <StateGlyph kind={kind} state={state} draft={draft} className="mt-0.5" />
         <h2
@@ -484,23 +471,36 @@ function AgentLinks({ links }: { links: ThreadLink[] | undefined }) {
   );
 }
 
+function InspectorBackButton({
+  navigation,
+  className,
+}: {
+  navigation: InspectorNavigation;
+  className?: string;
+}) {
+  if (navigation.onBack === undefined) return null;
+
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className={cn(
+        "-ml-2 h-7 w-fit gap-1 px-2 text-xs text-muted-foreground",
+        className,
+        navigation.layout === "pane" && "@[60rem]/wgh:hidden",
+      )}
+      onClick={navigation.onBack}
+    >
+      <Icon name="ArrowLeft" aria-hidden="true" className="size-3.5" />
+      {navigation.backLabel ?? "Back"}
+    </Button>
+  );
+}
+
 function InspectorSkeleton({ navigation }: { navigation: InspectorNavigation }) {
   return (
     <div className="flex flex-col gap-3 p-4">
-      {navigation.onBack === undefined ? null : (
-        <Button
-          size="sm"
-          variant="ghost"
-          className={cn(
-            "-ml-2 h-7 w-fit gap-1 px-2 text-xs text-muted-foreground",
-            navigation.layout === "pane" && "@[60rem]/wgh:hidden",
-          )}
-          onClick={navigation.onBack}
-        >
-          <Icon name="ArrowLeft" aria-hidden="true" className="size-3.5" />
-          {navigation.backLabel ?? "Back"}
-        </Button>
-      )}
+      <InspectorBackButton navigation={navigation} />
       <DelayedLoading>
         <div className="flex flex-col gap-3">
           <Skeleton className="h-5 w-3/4" />
@@ -532,20 +532,7 @@ function InspectorError({
 
   return (
     <div className="flex flex-col gap-3 p-4">
-      {navigation.onBack === undefined ? null : (
-        <Button
-          size="sm"
-          variant="ghost"
-          className={cn(
-            "-ml-2 h-7 w-fit gap-1 px-2 text-xs text-muted-foreground",
-            navigation.layout === "pane" && "@[60rem]/wgh:hidden",
-          )}
-          onClick={navigation.onBack}
-        >
-          <Icon name="ArrowLeft" aria-hidden="true" className="size-3.5" />
-          {navigation.backLabel ?? "Back"}
-        </Button>
-      )}
+      <InspectorBackButton navigation={navigation} />
       <div role="alert" className="wgh-verdict px-3 py-2.5" data-tone="blocked">
         <p className="text-sm font-semibold text-foreground">
           Couldn’t load #{number} from {repo}

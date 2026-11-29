@@ -21,7 +21,7 @@ import {
   type Summary,
   type rpcContract,
 } from "./contract";
-import { Button } from "./components/ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 import { StatsSummary } from "./components/stats-summary";
 import { StatsOverview } from "./components/stats-overview";
 import { StatsSpeed } from "./components/stats-speed";
@@ -407,7 +407,7 @@ function StatsPanel({ subPath }: StatsPanelProps) {
             Coverage & storage
           </Button>
         </nav>
-        <div className="stats-notice" aria-live="polite">
+        <div className="h-6 overflow-hidden -my-2 text-xs" aria-live="polite">
           {(error || liveError || report?.health.error) && (
             <p role="alert" className="line-clamp-2 text-sm text-destructive">
               {error ?? liveError ?? report?.health.error}
@@ -597,7 +597,7 @@ function StatsPanel({ subPath }: StatsPanelProps) {
             </Button>
           </div>
         </div>
-        <p className="stats-footer-note">
+        <p className="text-[10px] leading-normal text-muted-foreground">
           Page exports contain the selected range, filters and current breakdown page. Unknown
           attribution stays separate.
         </p>

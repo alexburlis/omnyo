@@ -102,9 +102,9 @@ export function NewMachine() {
       ]}
       title="New machine"
     >
-      <form className="stm-form" onSubmit={(event) => void submit(event)}>
+      <form className="flex flex-col gap-4 max-w-[560px]" onSubmit={(event) => void submit(event)}>
         <fieldset className="stm-choice-cards">
-          <legend className="stm-field-label">Start from</legend>
+          <legend className="text-xs font-medium text-muted-foreground p-0">Start from</legend>
           {TEMPLATES.map((option) => (
             <label
               key={option.value}
@@ -117,8 +117,8 @@ export function NewMachine() {
                 checked={template === option.value}
                 onChange={() => setTemplate(option.value)}
               />
-              <span className="stm-text-strong">{option.title}</span>
-              <span className="stm-text-muted">{option.body}</span>
+              <span className="font-medium">{option.title}</span>
+              <span className="text-muted-foreground">{option.body}</span>
             </label>
           ))}
         </fieldset>
@@ -163,7 +163,7 @@ export function NewMachine() {
           />
         </Field>
         {error === null ? null : <ErrorAlert error={error} subject="project" />}
-        <div className="stm-row">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="submit"
             variant="primary"

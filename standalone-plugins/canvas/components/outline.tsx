@@ -88,7 +88,7 @@ export function Outline({
 
         return (
           <section key={section} aria-label={section}>
-            <h3 className="cnv-outline-section">
+            <h3 className="flex justify-between mt-3.5 mx-0.5 mb-1.5 text-muted-foreground text-xs font-bold tracking-[0.04em] uppercase">
               <span>{section}</span>
               <span>{nodes.length}</span>
             </h3>

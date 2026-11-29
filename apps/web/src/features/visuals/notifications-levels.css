@@ -319,12 +319,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fv-notifications-levels *,
-  .fv-notifications-levels *::before,
-  .fv-notifications-levels *::after {
-    animation: none !important;
-  }
-
   .fv-notifications-levels :is(.fv-nl-menu, .fv-nl-sub) {
     display: none;
   }

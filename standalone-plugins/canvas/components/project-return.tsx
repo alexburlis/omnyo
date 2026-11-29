@@ -100,7 +100,7 @@ export function ReturnBoard({
           )}
         </>
       )}
-      <div className="cnv-project-form-actions">
+      <div className="flex justify-end gap-1.5 mt-1">
         <button type="button" className="cnv-project-quiet-button" onClick={onClose}>
           Cancel
         </button>

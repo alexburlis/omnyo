@@ -134,9 +134,7 @@ async function uncertain(store: SqlitePort): Promise<string> {
   return store.sent[0]?.text ?? "";
 }
 
-it("persists queued and sending checkpoints in real SQLite before the single SDK send", async () => {
-  const store = port();
-  const owner = box(store);
+function pauseOnSending(store: ReturnType<typeof port>) {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   store.beforeSave = async (entry) => {
@@ -145,6 +143,21 @@ it("persists queued and sending checkpoints in real SQLite before the single SDK
       await release.promise;
     }
   };
+
+  return { entered, release };
+}
+
+function holdSend(store: ReturnType<typeof port>) {
+  const acknowledgement = Promise.withResolvers<boolean>();
+  store.sendHandler = () => acknowledgement.promise;
+
+  return acknowledgement;
+}
+
+it("persists queued and sending checkpoints in real SQLite before the single SDK send", async () => {
+  const store = port();
+  const owner = box(store);
+  const { entered, release } = pauseOnSending(store);
 
   await owner.enqueue(input);
   const draining = owner.drain();
@@ -212,14 +225,7 @@ it("Stop with no outbox entry survives reload before a terminal producer enqueue
 
 it("Stop races a pending sending-record write without allowing a later SDK send", async () => {
   const store = port();
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  store.beforeSave = async (entry) => {
-    if (entry.state === "sending") {
-      entered.resolve();
-      await release.promise;
-    }
-  };
+  const { entered, release } = pauseOnSending(store);
 
   const owner = box(store);
   await owner.enqueue(input);
@@ -240,8 +246,7 @@ it("Stop races a pending sending-record write without allowing a later SDK send"
 
 it("Stop retains uncertainty for an already dispatched send even after a late acknowledgement", async () => {
   const store = port();
-  const acknowledgement = Promise.withResolvers<boolean>();
-  store.sendHandler = () => acknowledgement.promise;
+  const acknowledgement = holdSend(store);
   const owner = box(store);
   await owner.enqueue(input);
   const draining = owner.drain();
@@ -277,8 +282,7 @@ for (const failure of ["false", "throw"] as const)
 
 it("close interrupts a nonresponsive send wait while a late SDK acknowledgement cannot trigger another callback", async () => {
   const store = port();
-  const acknowledgement = Promise.withResolvers<boolean>();
-  store.sendHandler = () => acknowledgement.promise;
+  const acknowledgement = holdSend(store);
   const owner = box(store);
   await owner.enqueue(input);
   const draining = owner.drain();

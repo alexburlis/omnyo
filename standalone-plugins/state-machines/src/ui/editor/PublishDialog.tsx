@@ -106,15 +106,15 @@ export function PublishDialog({
       {error === null ? null : <ErrorAlert error={error} />}
       {validation !== null && errors.length > 0 ? (
         <>
-          <h3 className="stm-h3">Fix these before publishing</h3>
-          <ul className="stm-problem-list">
+          <h3 className="m-0 text-sm font-medium">Fix these before publishing</h3>
+          <ul className="list-none m-0 p-0 flex flex-col gap-1.5">
             {errors.map((problem) => (
               <li
                 key={`${problem.code}:${problem.path}`}
                 className="stm-problem stm-problem--error"
               >
                 {problem.message}{" "}
-                <span className="stm-mono stm-text-xs stm-text-muted">{problem.path}</span>
+                <span className="font-mono text-xs text-muted-foreground">{problem.path}</span>
               </li>
             ))}
           </ul>
@@ -124,19 +124,19 @@ export function PublishDialog({
         <>
           <ChangeSummaryList summary={validation.changeSummary} />
           {externalWriteSteps.length > 0 ? (
-            <p className="stm-text-sm">
+            <p className="m-0 text-sm">
               {externalWriteSteps.join(", ")} change{externalWriteSteps.length === 1 ? "s" : ""}{" "}
               external services. Without an exact existing standing authority,{" "}
               {externalWriteSteps.length === 1 ? "it" : "they"} will stop and ask for authority when
               reached.
             </p>
           ) : null}
-          <p className="stm-text-sm">
+          <p className="m-0 text-sm">
             Running instances stay on their current version. New instances use v
             {validation.nextVersionNumber}.
           </p>
           <div className="stm-field">
-            <label className="stm-field-label" htmlFor={noteId}>
+            <label className="text-xs font-medium text-muted-foreground p-0" htmlFor={noteId}>
               Release note (optional)
             </label>
             <textarea

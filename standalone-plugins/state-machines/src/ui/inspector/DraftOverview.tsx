@@ -45,30 +45,33 @@ export function DraftOverview({
   const others = problems.filter((problem) => problem.severity !== "error");
 
   return (
-    <div className="stm-inspector-content">
+    <div className="flex flex-col gap-3 pb-6">
       <header className="stm-inspector-header">
-        <p className="stm-text-xs stm-text-muted">Draft</p>
-        <h2 className="stm-h2">{draft.name}</h2>
+        <p className="text-xs text-muted-foreground">Draft</p>
+        <h2 className="m-0 text-sm font-semibold">{draft.name}</h2>
       </header>
-      <section className="stm-inspector-section" aria-labelledby="stm-draft-howto">
-        <h3 id="stm-draft-howto" className="stm-h3">
+      <section
+        className="flex flex-col gap-2 pt-3 border-t border-border-hairline"
+        aria-labelledby="stm-draft-howto"
+      >
+        <h3 id="stm-draft-howto" className="m-0 text-sm font-medium">
           How editing works
         </h3>
-        <ul className="stm-list stm-text-sm">
+        <ul className="m-0 pl-4 flex flex-col gap-1 m-0 text-sm">
           <li>Select a state or arrow to edit it here.</li>
           <li>Add states from the toolbar; drag from a state's edge to connect it.</li>
           <li>Changes save automatically to this draft. Running instances don't change.</li>
           <li>Publish turns the draft into a new version you can start.</li>
         </ul>
       </section>
-      <section className="stm-inspector-section">
-        <h3 className="stm-h3">Problems</h3>
+      <section className="flex flex-col gap-2 pt-3 border-t border-border-hairline">
+        <h3 className="m-0 text-sm font-medium">Problems</h3>
         {problems.length === 0 ? (
-          <p className="stm-text-sm stm-text-muted">
+          <p className="m-0 text-sm text-muted-foreground">
             {draft.states.length === 0 ? "Add a state to begin." : "No problems. Ready to publish."}
           </p>
         ) : null}
-        <ul className="stm-problem-list">
+        <ul className="list-none m-0 p-0 flex flex-col gap-1.5">
           {[...errors, ...others].map((problem) => {
             const target = selectionForProblem(problem, draft);
 
@@ -86,22 +89,22 @@ export function DraftOverview({
                   {problem.message}
                 </button>
                 {target === null ? (
-                  <span className="stm-text-xs stm-text-muted stm-mono">{problem.path}</span>
+                  <span className="text-xs text-muted-foreground font-mono">{problem.path}</span>
                 ) : null}
               </li>
             );
           })}
         </ul>
         {errors.length > 0 ? (
-          <p className="stm-text-sm">Errors block publishing. Warnings don't.</p>
+          <p className="m-0 text-sm">Errors block publishing. Warnings don't.</p>
         ) : null}
       </section>
-      <section className="stm-inspector-section">
-        <h3 className="stm-h3">
+      <section className="flex flex-col gap-2 pt-3 border-t border-border-hairline">
+        <h3 className="m-0 text-sm font-medium">
           Changes {baseVersion === null ? "(not published yet)" : `since v${baseVersion}`}
         </h3>
         {changeSummary === null ? (
-          <p className="stm-text-sm stm-text-muted">Save to compare.</p>
+          <p className="m-0 text-sm text-muted-foreground">Save to compare.</p>
         ) : (
           <ChangeSummaryList summary={changeSummary} />
         )}
@@ -125,13 +128,13 @@ export function ChangeSummaryList({ summary }: { summary: ChangeSummary }) {
 
   const visible = rows.filter(([, items]) => items.length > 0);
 
-  if (visible.length === 0) return <p className="stm-text-sm stm-text-muted">No changes.</p>;
+  if (visible.length === 0) return <p className="m-0 text-sm text-muted-foreground">No changes.</p>;
 
   return (
-    <dl className="stm-kv">
+    <dl className="flex flex-col gap-1 m-0">
       {visible.map(([label, items]) => (
         <div key={label} className="stm-kv-row">
-          <dt className="stm-text-muted">{label}</dt>
+          <dt className="text-muted-foreground">{label}</dt>
           <dd>{items.join("; ")}</dd>
         </div>
       ))}

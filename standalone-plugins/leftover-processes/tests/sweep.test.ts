@@ -213,6 +213,36 @@ async function settleBaseline(owner: Owner): Promise<void> {
   vi.setSystemTime(Date.now() + SWEEP_GAP);
 }
 
+function setupWorld(
+  options: {
+    processes?: ObservedProcess[] | ScanResult | Error;
+    thread?: ThreadRecord | Error;
+    work?: ReturnType<typeof settledWork> | Error;
+    settings?: { autoStop?: boolean; idleHours?: number };
+    configure?: (world: World) => void;
+  } = {},
+) {
+  const world = createWorld();
+
+  if (options.processes !== undefined) world.scans.set("host_mac", options.processes);
+
+  if (options.thread !== undefined) world.threads.set("thr_one", options.thread);
+
+  if (options.work !== undefined) world.work.set("thr_one", options.work);
+  options.configure?.(world);
+
+  return { world, owner: track(load(world, options.settings)) };
+}
+
+async function sweepAfterNotice(options: Parameters<typeof setupWorld>[0] = {}) {
+  const ctx = setupWorld(options);
+  vi.setSystemTime(AFTER_NOTICE);
+  await settleBaseline(ctx.owner);
+  await scheduled(ctx.owner);
+
+  return ctx;
+}
+
 let owners: Owner[] = [];
 
 function track(owner: Owner): Owner {
@@ -235,13 +265,8 @@ afterEach(async () => {
 
 describe("stopping an idle chat's leftovers", () => {
   it("holds a process it has no CPU baseline for, then stops it on the next sweep", async () => {
-    const world = createWorld();
     const leftover = workload({ pid: 11 });
-
-    world.scans.set("host_mac", [leftover]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({ processes: [leftover], thread: {} });
 
     vi.setSystemTime(AFTER_NOTICE);
     await scheduled(owner);
@@ -279,54 +304,37 @@ describe("stopping an idle chat's leftovers", () => {
   });
 
   it("never offers an agent or helper for stopping", async () => {
-    const world = createWorld();
     const agent = workload({ pid: 20, role: "agent", memorySource: "rss" });
     const helper = workload({ pid: 21, ppid: 20, role: "helper", memorySource: "rss" });
     const tool = workload({ pid: 22, ppid: 20 });
-
-    world.scans.set("host_mac", [agent, helper, tool]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world } = await sweepAfterNotice({ processes: [agent, helper, tool], thread: {} });
 
     expect(world.stops.flatMap((stop) => stop.identities)).toEqual([identity(tool)]);
   });
 
   it("stops the deepest processes first", async () => {
-    const world = createWorld();
     const parent = workload({ pid: 30 });
     const child = workload({ pid: 31, ppid: 30 });
     const grandchild = workload({ pid: 32, ppid: 31 });
 
-    world.scans.set("host_mac", [parent, child, grandchild]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world } = await sweepAfterNotice({
+      processes: [parent, child, grandchild],
+      thread: {},
+    });
 
     expect(world.stops[0]?.identities.map((target) => target.pid)).toEqual([32, 31, 30]);
   });
 
   it("records a failed stop and keeps showing the process", async () => {
-    const world = createWorld();
     const leftover = workload({ pid: 40 });
 
-    world.scans.set("host_mac", [leftover]);
-    world.threads.set("thr_one", {});
-    world.stopResponse = new Error("worker went away");
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { owner } = await sweepAfterNotice({
+      processes: [leftover],
+      thread: {},
+      configure: (world) => {
+        world.stopResponse = new Error("worker went away");
+      },
+    });
 
     expect((await history(owner))[0]).toMatchObject({ outcome: "failed", reason: "idle" });
 
@@ -340,12 +348,10 @@ describe("stopping an idle chat's leftovers", () => {
 
 describe("what defers a stop", () => {
   it("holds everything for the notice period and reports when it ends", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 50 })]);
-    world.threads.set("thr_one", { updatedAt: INSTALLED - 100 * HOUR });
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({
+      processes: [workload({ pid: 50 })],
+      thread: { updatedAt: INSTALLED - 100 * HOUR },
+    });
 
     vi.setSystemTime(INSTALLED + HOUR);
     await settleBaseline(owner);
@@ -365,12 +371,7 @@ describe("what defers a stop", () => {
   });
 
   it("keeps installedAt across a reload, so the notice period does not restart", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 51 })]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { world, owner } = await setupWorld({ processes: [workload({ pid: 51 })], thread: {} });
 
     vi.setSystemTime(AFTER_NOTICE);
 
@@ -384,14 +385,9 @@ describe("what defers a stop", () => {
   });
 
   it("keeps a process the user kept, covers its descendants, then forgets a gone process", async () => {
-    const world = createWorld();
     const parent = workload({ pid: 60 });
     const child = workload({ pid: 61, ppid: 60 });
-
-    world.scans.set("host_mac", [parent, child]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({ processes: [parent, child], thread: {} });
 
     vi.setSystemTime(AFTER_NOTICE);
     await settleBaseline(owner);
@@ -426,13 +422,8 @@ describe("what defers a stop", () => {
   });
 
   it("lets go of a process after unkeep", async () => {
-    const world = createWorld();
     const leftover = workload({ pid: 62 });
-
-    world.scans.set("host_mac", [leftover]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({ processes: [leftover], thread: {} });
 
     vi.setSystemTime(AFTER_NOTICE);
     await settleBaseline(owner);
@@ -447,13 +438,8 @@ describe("what defers a stop", () => {
   });
 
   it("refuses to keep an unknown process or an agent", async () => {
-    const world = createWorld();
     const agent = workload({ pid: 63, role: "agent" });
-
-    world.scans.set("host_mac", [agent]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { owner } = setupWorld({ processes: [agent], thread: {} });
 
     await settleBaseline(owner);
 
@@ -468,30 +454,19 @@ describe("what defers a stop", () => {
   });
 
   it("honors a launch request to keep running", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 64, keepRequested: true })]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world, owner } = await sweepAfterNotice({
+      processes: [workload({ pid: 64, keepRequested: true })],
+      thread: {},
+    });
 
     expect(world.stops).toEqual([]);
     expect(rows(await list(owner))[0]?.disposition).toEqual({ kind: "kept", reason: "launch-env" });
   });
 
   it("defers a busy chat thread-wide, then stops it once it settles", async () => {
-    const world = createWorld();
     const parent = workload({ pid: 70, cpuSeconds: 100 });
     const child = workload({ pid: 71, ppid: 70, cpuSeconds: 100 });
-
-    world.scans.set("host_mac", [parent, child]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({ processes: [parent, child], thread: {} });
 
     vi.setSystemTime(AFTER_NOTICE);
     await settleBaseline(owner);
@@ -508,16 +483,10 @@ describe("what defers a stop", () => {
   });
 
   it("treats a chat that is running as in use", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 72 })]);
-    world.threads.set("thr_one", { status: "active" });
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world, owner } = await sweepAfterNotice({
+      processes: [workload({ pid: 72 })],
+      thread: { status: "active" },
+    });
 
     expect(world.stops).toEqual([]);
     expect(rows(await list(owner))).toEqual([]);
@@ -532,34 +501,22 @@ describe("what defers a stop", () => {
   });
 
   it("waits while the chat has open work", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 73 })]);
-    world.threads.set("thr_one", {});
-    world.work.set("thr_one", settledWork({ waits: [{ id: "w" }] }));
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world, owner } = await sweepAfterNotice({
+      processes: [workload({ pid: 73 })],
+      thread: {},
+      work: settledWork({ waits: [{ id: "w" }] }),
+    });
 
     expect(world.stops).toEqual([]);
     expect(rows(await list(owner))[0]?.nextStep).toBe("Waiting on open work");
   });
 
   it("treats an unreadable work summary as open work and reports it", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 74 })]);
-    world.threads.set("thr_one", {});
-    world.work.set("thr_one", httpError(503, "invalid_request"));
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world, owner } = await sweepAfterNotice({
+      processes: [workload({ pid: 74 })],
+      thread: {},
+      work: httpError(503, "invalid_request"),
+    });
 
     expect(world.stops).toEqual([]);
 
@@ -571,32 +528,21 @@ describe("what defers a stop", () => {
   });
 
   it("does not stop on a transport failure reading the chat", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 75 })]);
-    world.threads.set("thr_one", httpError(500, "internal"));
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world, owner } = await sweepAfterNotice({
+      processes: [workload({ pid: 75 })],
+      thread: httpError(500, "internal"),
+    });
 
     expect(world.stops).toEqual([]);
     expect((await list(owner)).hosts[0]?.failures[0]).toContain("Could not read chat thr_one");
   });
 
   it("never stops with autoStop off, and says so", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 76 })]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world, { autoStop: false }));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world, owner } = await sweepAfterNotice({
+      processes: [workload({ pid: 76 })],
+      thread: {},
+      settings: { autoStop: false },
+    });
 
     expect(world.stops).toEqual([]);
 
@@ -607,16 +553,11 @@ describe("what defers a stop", () => {
   });
 
   it("uses the idleHours setting", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 77 })]);
-    world.threads.set("thr_one", { updatedAt: AFTER_NOTICE - HOUR });
-
-    const owner = track(load(world, { idleHours: 2 }));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world, owner } = await sweepAfterNotice({
+      processes: [workload({ pid: 77 })],
+      thread: { updatedAt: AFTER_NOTICE - HOUR },
+      settings: { idleHours: 2 },
+    });
 
     expect(world.stops).toEqual([]);
     expect(rows(await list(owner))[0]?.nextStep).toBe("Stops in 55 min");
@@ -631,12 +572,10 @@ describe("what defers a stop", () => {
 
 describe("archived and deleted chats", () => {
   it("covers the undo window, then stops 60 s after the archive", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 80 })]);
-    world.threads.set("thr_one", { archivedAt: AFTER_NOTICE });
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({
+      processes: [workload({ pid: 80 })],
+      thread: { archivedAt: AFTER_NOTICE },
+    });
 
     vi.setSystemTime(AFTER_NOTICE);
     await scheduled(owner);
@@ -652,15 +591,9 @@ describe("archived and deleted chats", () => {
   });
 
   it("stops the leftovers of a chat the server cannot find", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 81, threadId: "thr_gone" })]);
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { owner } = await sweepAfterNotice({
+      processes: [workload({ pid: 81, threadId: "thr_gone" })],
+    });
 
     expect((await history(owner))[0]).toMatchObject({
       reason: "deleted",
@@ -669,12 +602,10 @@ describe("archived and deleted chats", () => {
   });
 
   it("remembers the title of a chat deleted between sweeps", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 82 })]);
-    world.threads.set("thr_one", { title: "Speech server", status: "active" });
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({
+      processes: [workload({ pid: 82 })],
+      thread: { title: "Speech server", status: "active" },
+    });
 
     vi.setSystemTime(AFTER_NOTICE);
     await settleBaseline(owner);
@@ -687,23 +618,19 @@ describe("archived and deleted chats", () => {
 
 describe("machines", () => {
   it("records a host failure and still sweeps the others", async () => {
-    const world = createWorld();
     const healthy = workload({ pid: 90 });
 
-    world.hosts = [
-      { id: "host_air", name: "Air", status: "connected" },
-      { id: "host_mac", name: "Mac", status: "connected" },
-    ];
-
-    world.scans.set("host_air", new Error("worker unreachable"));
-    world.scans.set("host_mac", [healthy]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { world, owner } = await sweepAfterNotice({
+      processes: [healthy],
+      thread: {},
+      configure: (w) => {
+        w.hosts = [
+          { id: "host_air", name: "Air", status: "connected" },
+          { id: "host_mac", name: "Mac", status: "connected" },
+        ];
+        w.scans.set("host_air", new Error("worker unreachable"));
+      },
+    });
 
     expect(world.stops).toEqual([
       { hostId: "host_mac", identities: [identity(healthy)], graceMs: 10_000 },
@@ -720,11 +647,9 @@ describe("machines", () => {
   });
 
   it("reports an unsupported machine without treating it as a failure", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", { supported: false, reason: "Process tracking is only on macOS." });
-
-    const owner = track(load(world));
+    const { owner } = setupWorld({
+      processes: { supported: false, reason: "Process tracking is only on macOS." },
+    });
 
     await scheduled(owner);
 
@@ -739,12 +664,7 @@ describe("machines", () => {
   });
 
   it("skips a disconnected machine and drops its stale numbers", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 91 })]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({ processes: [workload({ pid: 91 })], thread: {} });
 
     await scheduled(owner);
 
@@ -760,8 +680,7 @@ describe("machines", () => {
   });
 
   it("reports when the machines cannot be listed", async () => {
-    const world = createWorld();
-    const owner = track(load(world));
+    const { owner } = setupWorld();
 
     owner.harness.sdk.stub("hosts.list", async () => {
       throw new Error("server busy");
@@ -775,17 +694,14 @@ describe("machines", () => {
   });
 
   it("shows a labelled rss reading and a memory failure", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", {
-      supported: true,
-      processes: [workload({ pid: 92, memorySource: "rss" })],
-      memoryFailure: "top timed out",
+    const { owner } = setupWorld({
+      processes: {
+        supported: true,
+        processes: [workload({ pid: 92, memorySource: "rss" })],
+        memoryFailure: "top timed out",
+      },
+      thread: {},
     });
-
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
 
     await scheduled(owner);
 
@@ -798,18 +714,18 @@ describe("machines", () => {
 
 describe("the sweep guard", () => {
   it("skips a scheduled sweep while another is running", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 95 })]);
-    world.threads.set("thr_one", {});
-
     let open = () => {};
 
-    world.gate = new Promise<void>((resolve) => {
-      open = resolve;
+    const { world, owner } = setupWorld({
+      processes: [workload({ pid: 95 })],
+      thread: {},
+      configure: (w) => {
+        w.gate = new Promise<void>((resolve) => {
+          open = resolve;
+        });
+      },
     });
 
-    const owner = track(load(world));
     const first = scheduled(owner);
 
     await vi.waitFor(() => expect(world.scanCalls).toBe(1));
@@ -828,15 +744,16 @@ describe("the sweep guard", () => {
 
 describe("list", () => {
   it("refreshes only when asked and filters by machine and chat", async () => {
-    const world = createWorld();
     const first = workload({ pid: 100, threadId: "thr_one", memoryBytes: GIB });
     const second = workload({ pid: 101, threadId: "thr_two", memoryBytes: 3 * GIB });
 
-    world.scans.set("host_mac", [first, second]);
-    world.threads.set("thr_one", { title: "One" });
-    world.threads.set("thr_two", { title: "Two" });
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({
+      processes: [first, second],
+      thread: { title: "One" },
+      configure: (w) => {
+        w.threads.set("thr_two", { title: "Two" });
+      },
+    });
 
     expect((await list(owner)).hosts).toEqual([]);
     expect(world.scanCalls).toBe(0);
@@ -860,13 +777,8 @@ describe("list", () => {
   });
 
   it("does not move the CPU baseline when a list refreshes", async () => {
-    const world = createWorld();
     const leftover = workload({ pid: 102, cpuSeconds: 100 });
-
-    world.scans.set("host_mac", [leftover]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({ processes: [leftover], thread: {} });
 
     vi.setSystemTime(AFTER_NOTICE);
     await settleBaseline(owner);
@@ -880,7 +792,7 @@ describe("list", () => {
   });
 
   it("fails visibly when refreshing a machine that is not connected", async () => {
-    const owner = track(load(createWorld()));
+    const { owner } = setupWorld();
 
     await expect(list(owner, { refresh: true, hostId: "host_other" })).rejects.toThrow(
       "is not connected",
@@ -890,14 +802,9 @@ describe("list", () => {
 
 describe("manual stop", () => {
   it("is allowed during the notice period and stops what the process started", async () => {
-    const world = createWorld();
     const parent = workload({ pid: 110 });
     const child = workload({ pid: 111, ppid: 110 });
-
-    world.scans.set("host_mac", [parent, child]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({ processes: [parent, child], thread: {} });
 
     const response = await owner.harness.behavior.callRpc("stop", {
       hostId: "host_mac",
@@ -917,14 +824,9 @@ describe("manual stop", () => {
   });
 
   it("refuses an agent, a helper and a stale identity without signalling them", async () => {
-    const world = createWorld();
     const agent = workload({ pid: 120, role: "agent" });
     const helper = workload({ pid: 121, ppid: 120, role: "helper" });
-
-    world.scans.set("host_mac", [agent, helper]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({ processes: [agent, helper], thread: {} });
 
     const response = rpcContract.stop.output.parse(
       await owner.harness.behavior.callRpc("stop", {
@@ -943,11 +845,7 @@ describe("manual stop", () => {
   });
 
   it("fails visibly when the machine cannot be scanned", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", new Error("worker unreachable"));
-
-    const owner = track(load(world));
+    const { owner } = setupWorld({ processes: new Error("worker unreachable") });
 
     await expect(
       owner.harness.behavior.callRpc("stop", {
@@ -960,15 +858,16 @@ describe("manual stop", () => {
 
 describe("sweep now", () => {
   it("ignores the timer and notice period for one chat only", async () => {
-    const world = createWorld();
     const mine = workload({ pid: 140, threadId: "thr_mine" });
     const other = workload({ pid: 141, threadId: "thr_other" });
 
-    world.scans.set("host_mac", [mine, other]);
-    world.threads.set("thr_mine", { updatedAt: INSTALLED });
-    world.threads.set("thr_other", { updatedAt: INSTALLED });
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({
+      processes: [mine, other],
+      configure: (w) => {
+        w.threads.set("thr_mine", { updatedAt: INSTALLED });
+        w.threads.set("thr_other", { updatedAt: INSTALLED });
+      },
+    });
 
     await settleBaseline(owner);
     expect(world.stops).toEqual([]);
@@ -980,15 +879,16 @@ describe("sweep now", () => {
   });
 
   it("still respects kept and busy", async () => {
-    const world = createWorld();
     const kept = workload({ pid: 142, threadId: "thr_kept" });
     const busy = workload({ pid: 143, threadId: "thr_busy" });
 
-    world.scans.set("host_mac", [kept, busy]);
-    world.threads.set("thr_kept", { updatedAt: INSTALLED });
-    world.threads.set("thr_busy", { updatedAt: INSTALLED });
-
-    const owner = track(load(world));
+    const { world, owner } = setupWorld({
+      processes: [kept, busy],
+      configure: (w) => {
+        w.threads.set("thr_kept", { updatedAt: INSTALLED });
+        w.threads.set("thr_busy", { updatedAt: INSTALLED });
+      },
+    });
 
     await settleBaseline(owner);
 
@@ -1006,18 +906,17 @@ describe("sweep now", () => {
   });
 
   it("refuses to run without a chat", async () => {
-    const owner = track(load(createWorld()));
+    const { owner } = setupWorld();
 
     await expect(sweepRpc(owner, { now: true })).rejects.toThrow("needs a chat");
   });
 
   it("does not bypass autoStop off", async () => {
-    const world = createWorld();
-
-    world.scans.set("host_mac", [workload({ pid: 144 })]);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world, { autoStop: false }));
+    const { world, owner } = setupWorld({
+      processes: [workload({ pid: 144 })],
+      thread: {},
+      settings: { autoStop: false },
+    });
 
     await settleBaseline(owner);
     await sweepRpc(owner, { threadId: "thr_one", now: true });
@@ -1028,17 +927,8 @@ describe("sweep now", () => {
 
 describe("history", () => {
   it("keeps the newest 200 entries", async () => {
-    const world = createWorld();
     const many = Array.from({ length: 205 }, (_, index) => workload({ pid: 1000 + index }));
-
-    world.scans.set("host_mac", many);
-    world.threads.set("thr_one", {});
-
-    const owner = track(load(world));
-
-    vi.setSystemTime(AFTER_NOTICE);
-    await settleBaseline(owner);
-    await scheduled(owner);
+    const { owner } = await sweepAfterNotice({ processes: many, thread: {} });
 
     const entries = await history(owner);
 

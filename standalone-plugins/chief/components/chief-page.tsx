@@ -4,7 +4,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -16,6 +15,10 @@ import {
   useRpc,
   type PluginNavPanelProps,
 } from "@omnyo/plugin-sdk/app";
+import { Button } from "@omnyo/shared-ui/button";
+import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
+import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   CHIEF_PLUGIN_ID,
   type DeckCardView,
@@ -52,8 +55,6 @@ import { ChiefDiamond } from "./icon.tsx";
 import { SuggestionsOffer } from "./offer.tsx";
 import { RulesTab } from "./rules.tsx";
 import { DeckStack } from "./stack.tsx";
-import { Button } from "./ui/button.tsx";
-import { cn } from "./ui/utils.ts";
 import { useCardOperations } from "./use-card-operations.ts";
 import { useDeckActions, type FailedAnswer } from "./use-deck-actions.ts";
 import { errorText } from "./use-loaded.ts";
@@ -63,10 +64,6 @@ const SETTINGS_HREF = `/settings/plugins/${CHIEF_PLUGIN_ID}`;
 const READING_WIDTH = "mx-auto w-full max-w-[640px]";
 
 const WIDE_MIN_PX = 760;
-
-const SKELETON_DELAY_MS = 250;
-
-const COARSE_POINTER = "(pointer: coarse)";
 
 function useRpcAction(onDone: () => void) {
   const [busy, setBusy] = useState(false);
@@ -106,34 +103,6 @@ function useWide(ref: RefObject<HTMLElement | null>): boolean {
   return wide;
 }
 
-function subscribeCoarse(onChange: () => void): () => void {
-  const media = window.matchMedia(COARSE_POINTER);
-
-  media.addEventListener("change", onChange);
-
-  return () => media.removeEventListener("change", onChange);
-}
-
-function useCoarsePointer(): boolean {
-  return useSyncExternalStore(
-    subscribeCoarse,
-    () => window.matchMedia(COARSE_POINTER).matches,
-    () => false,
-  );
-}
-
-function useDelayed(ms: number): boolean {
-  const [shown, setShown] = useState(false);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setShown(true), ms);
-
-    return () => window.clearTimeout(timer);
-  }, [ms]);
-
-  return shown;
-}
-
 function Centered({
   title,
   icon,
@@ -166,23 +135,21 @@ function LoadError({ onRetry }: { onRetry: () => void }) {
 }
 
 function ListSkeleton() {
-  const shown = useDelayed(SKELETON_DELAY_MS);
-
-  if (!shown) return <div aria-busy aria-label="Loading" />;
-
   return (
-    <div aria-busy aria-label="Loading" className="flex flex-col gap-1 p-2">
-      {[0, 1, 2].map((row) => (
-        <div key={row} className="flex gap-2.5 rounded-md px-3 py-2.5">
-          <div className="mt-1.5 size-2 shrink-0 rounded-full bg-muted" />
-          <div className="flex flex-1 flex-col gap-1.5">
-            <div className="h-3 w-1/2 rounded bg-muted" />
-            <div className="h-2.5 w-5/6 rounded bg-muted" />
-            <div className="h-2.5 w-1/3 rounded bg-muted" />
+    <DelayedLoading>
+      <div aria-busy aria-label="Loading" className="flex flex-col gap-1 p-2">
+        {[0, 1, 2].map((row) => (
+          <div key={row} className="flex gap-2.5 rounded-md px-3 py-2.5">
+            <div className="mt-1.5 size-2 shrink-0 rounded-full bg-muted" />
+            <div className="flex flex-1 flex-col gap-1.5">
+              <div className="h-3 w-1/2 rounded bg-muted" />
+              <div className="h-2.5 w-5/6 rounded bg-muted" />
+              <div className="h-2.5 w-1/3 rounded bg-muted" />
+            </div>
           </div>
-        </div>
-      ))}
-    </div>
+        ))}
+      </div>
+    </DelayedLoading>
   );
 }
 
@@ -676,7 +643,7 @@ function DeckTab({
   const rpc = useRpc<typeof rpcContract>();
   const actions = useDeckActions(refresh);
   const operations = useCardOperations(actions);
-  const coarse = useCoarsePointer();
+  const coarse = usePointerCoarse();
   const [hintDone, setHintDone] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const detail = useRef<HTMLDivElement>(null);

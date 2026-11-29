@@ -259,6 +259,78 @@ function tidy(state: TidyState): PluginSdkTestFakes {
   };
 }
 
+type GlanceRpc = PluginRpcTestHandlers<GlanceRpcContract>;
+
+type SlotExtra = Omit<NonNullable<Parameters<typeof renderSlot>[2]>, "rpc">;
+
+function renderInline(rpc: GlanceRpc, extra: SlotExtra = {}, threadId = "thr_one") {
+  return renderSlot(
+    inlineCard(),
+    {},
+    { rpc, composer: { scope: { kind: "thread", threadId } }, ...extra },
+  );
+}
+
+function renderCard(
+  rpc: GlanceRpc,
+  live: PluginSidebarThread | PluginSidebarThread[],
+  extra: SlotExtra = {},
+  threadId = Array.isArray(live) ? (live[0]?.id ?? "thr_one") : live.id,
+) {
+  return renderSlot(
+    { component: GlanceCard },
+    { threadId },
+    { rpc, sidebarThreads: { threads: Array.isArray(live) ? live : [live] }, ...extra },
+  );
+}
+
+function renderOverview(
+  rpc: GlanceRpc,
+  threads: PluginSidebarThread | PluginSidebarThread[] = thread("thr_one"),
+  extra: SlotExtra = {},
+) {
+  return renderSlot(
+    page(),
+    { subPath: "" },
+    { rpc, sidebarThreads: { threads: Array.isArray(threads) ? threads : [threads] }, ...extra },
+  );
+}
+
+function renderPlacement(
+  placement: ExperimentalThreadCompanionPlacement,
+  rpc: GlanceRpc,
+  extra: SlotExtra = {},
+) {
+  return renderSlot(companion(), companionProps(placement), { rpc, ...extra });
+}
+
+async function withSubtitleObserver(
+  run: (
+    subtitles: Array<string | null>,
+    overlay: NonNullable<CapturedPluginApp["appOverlays"][0]>,
+  ) => Promise<void>,
+) {
+  const script = app.contentScripts[0];
+  const overlay = app.appOverlays[0];
+
+  if (script === undefined || overlay === undefined) throw new Error("Subtitle lifecycle missing");
+  const subtitles: Array<string | null> = [];
+
+  const dispose = await script.mount({
+    pluginId: "glance",
+    generation: 1,
+    signal: new AbortController().signal,
+    experimental_setThreadRowSubtitle: (_threadId: string, subtitle: { text: string } | null) =>
+      subtitles.push(subtitle?.text ?? null),
+  });
+
+  try {
+    await run(subtitles, overlay);
+  } finally {
+    if (dispose !== undefined) await dispose();
+  }
+}
+
 function page() {
   const registration = app.navPanels[0];
 
@@ -386,18 +458,11 @@ describe("Glance user journeys", () => {
     const { rpc } = completedFixture();
     const archive = vi.fn(async () => {});
 
-    const slot = renderSlot(
-      { component: GlanceCard },
-      { threadId: "thr_one" },
-      {
-        pluginId: "glance",
-        rpc,
-        sdk: completionSdk(),
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-        sidebarThreads: { threads: [thread("thr_one"), thread("thr_next")] },
-        threadActions: coreArchive(archive),
-      },
-    );
+    const slot = renderCard(rpc, [thread("thr_one"), thread("thr_next")], {
+      sdk: completionSdk(),
+      composer: { scope: { kind: "thread", threadId: "thr_one" } },
+      threadActions: coreArchive(archive),
+    });
 
     const button = await screen.findByRole("button", { name: "Archive" });
 
@@ -457,17 +522,10 @@ describe("Glance user journeys", () => {
     const owner = tidyApp({ threadIds: ["thr_one"], revision: 2 });
     const live = thread("thr_one");
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      {
-        pluginId: "glance",
-        rpc,
-        sdk: tidy({ ids: [], fails: true }),
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-        sidebarThreads: { threads: [live] },
-      },
-    );
+    const slot = renderInline(rpc, {
+      sdk: tidy({ ids: [], fails: true }),
+      sidebarThreads: { threads: [live] },
+    });
 
     try {
       await screen.findByText("Completed result delivered");
@@ -489,17 +547,11 @@ describe("Glance user journeys", () => {
 
     if (data.view === null) throw new Error("Completed fixture is missing");
     data.view = { ...data.view, staleSince: view.updatedAt };
-    renderSlot(
-      inlineCard(),
-      {},
-      {
-        pluginId: "glance",
-        rpc,
-        sdk: completionSdk(),
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-        sidebarThreads: { threads: [thread("thr_one")] },
-      },
-    );
+    renderInline(rpc, {
+      pluginId: "glance",
+      sdk: completionSdk(),
+      sidebarThreads: { threads: [thread("thr_one")] },
+    });
     await screen.findByText("Completed result delivered");
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
     fireEvent.click(cardToggle());
@@ -549,15 +601,7 @@ describe("Glance user journeys", () => {
         },
       ];
 
-      const composer = renderSlot(
-        inlineCard(),
-        {},
-        {
-          rpc,
-          composer: { scope: { kind: "thread", threadId: "thr_one" } },
-          sidebarThreads: { threads: [live] },
-        },
-      );
+      const composer = renderInline(rpc, { sidebarThreads: { threads: [live] } });
 
       await waitFor(() =>
         expect(
@@ -571,39 +615,18 @@ describe("Glance user journeys", () => {
       expect(within(composer.container).queryByText("Sam selects the release scope")).toBeNull();
       expect(within(composer.container).queryByText("Sam approves the old report")).toBeNull();
 
-      const overview = renderSlot(
-        page(),
-        { subPath: "" },
-        { rpc, sidebarThreads: { threads: [live] } },
-      );
+      const overview = renderOverview(rpc, live);
 
       await within(overview.container).findByRole("region", { name: "Waiting" });
       expect(within(overview.container).queryByRole("region", { name: "Blocked" })).toBeNull();
       expect(within(overview.container).queryByRole("region", { name: "Needs you" })).toBeNull();
 
-      const script = app.contentScripts[0];
-      const overlay = app.appOverlays[0];
-
-      if (script === undefined || overlay === undefined)
-        throw new Error("Subtitle lifecycle missing");
-      const subtitles: Array<string | null> = [];
-
-      const dispose = await script.mount({
-        pluginId: "glance",
-        generation: 1,
-        signal: new AbortController().signal,
-        experimental_setThreadRowSubtitle: (_threadId: string, subtitle: { text: string } | null) =>
-          subtitles.push(subtitle?.text ?? null),
-      });
-
-      try {
+      await withSubtitleObserver(async (subtitles, overlay) => {
         renderSlot(overlay, {}, { rpc, sidebarThreads: { threads: [live] } });
         await waitFor(() =>
           expect(subtitles.at(-1)).toBe("Waiting: The agent is waiting to continue"),
         );
-      } finally {
-        if (dispose !== undefined) await dispose();
-      }
+      });
     },
   );
 
@@ -631,11 +654,7 @@ describe("Glance user journeys", () => {
         },
       };
 
-      const slot = renderSlot(
-        { component: GlanceCard },
-        { threadId: "thr_one" },
-        { rpc, sidebarThreads: { threads: [live] } },
-      );
+      const slot = renderCard(rpc, live);
 
       await waitFor(() => expect(cardToggle().textContent).toContain("Working"));
       live.runtimeStatus = "idle";
@@ -667,11 +686,7 @@ describe("Glance user journeys", () => {
     const live = thread("thr_one");
     live.queuedWork = "waiting";
 
-    const slot = renderSlot(
-      { component: GlanceCard },
-      { threadId: "thr_one" },
-      { rpc, sidebarThreads: { threads: [live] } },
-    );
+    const slot = renderCard(rpc, live);
 
     await waitFor(() => expect(cardToggle().textContent).toContain("Waiting"));
     const reads = slot.inspection.rpcCalls.length;
@@ -700,11 +715,7 @@ describe("Glance user journeys", () => {
       callback: null,
     };
 
-    const slot = renderSlot(
-      { component: GlanceCard },
-      { threadId: "thr_one" },
-      { rpc, sidebarThreads: { threads: [live] } },
-    );
+    const slot = renderCard(rpc, live);
 
     await waitFor(() => expect(cardToggle().textContent).toContain("Needs you"));
     const reads = slot.inspection.rpcCalls.length;
@@ -754,11 +765,9 @@ describe("Glance user journeys", () => {
   it("keeps attention status without a second decision form or composer writes", async () => {
     const { rpc } = fixtures();
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" }, text: "Existing draft" } },
-    );
+    const slot = renderInline(rpc, {
+      composer: { scope: { kind: "thread", threadId: "thr_one" }, text: "Existing draft" },
+    });
 
     await screen.findAllByText("Ready to review the preview");
     expect(screen.queryByRole("region", { name: "Your decision" })).toBeNull();
@@ -774,11 +783,7 @@ describe("Glance user journeys", () => {
   it("hides a stale needs-you banner and restores a freshly updated status", async () => {
     const { data, rpc, view } = fixtures();
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" } } },
-    );
+    const slot = renderInline(rpc);
 
     await screen.findAllByText("Ready to review the preview");
     data.view = { ...view, staleSince: Date.now() };
@@ -795,7 +800,7 @@ describe("Glance user journeys", () => {
   it("keeps a stale card in the overview without claiming a native answer is required", async () => {
     const { data, rpc, entry } = fixtures();
     data.cards = [{ ...entry, stale: true }];
-    renderSlot(page(), { subPath: "" }, { rpc, sidebarThreads: { threads: [thread("thr_one")] } });
+    renderOverview(rpc);
     await screen.findByRole("region", { name: "Idle" });
     expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
   });
@@ -817,11 +822,7 @@ describe("Glance user journeys", () => {
     );
     await act(async () => {});
 
-    const composer = renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "early-chat" } } },
-    );
+    const composer = renderInline(rpc, {}, "early-chat");
 
     expect(screen.getAllByText("Ready to review the preview").length).toBeGreaterThan(0);
     expect(screen.queryByText("Loading Glance…")).toBeNull();
@@ -990,17 +991,12 @@ describe("Glance user journeys", () => {
     const owner = tidyApp({ threadIds: [view.threadId], revision: 1 });
 
     try {
-      const slot = renderSlot(
-        inlineCard(),
-        {},
-        {
-          pluginId: "glance",
-          rpc,
-          sdk: { projects: { attachments: { read } } },
-          composer: { scope: { kind: "thread", threadId: view.threadId }, text: "Existing draft" },
-          sidebarThreads: { threads: [thread(view.threadId)] },
-        },
-      );
+      const slot = renderInline(rpc, {
+        pluginId: "glance",
+        sdk: { projects: { attachments: { read } } },
+        composer: { scope: { kind: "thread", threadId: view.threadId }, text: "Existing draft" },
+        sidebarThreads: { threads: [thread(view.threadId)] },
+      });
 
       const draft = structuredClone(slot.composer.draft);
 
@@ -1051,15 +1047,10 @@ describe("Glance user journeys", () => {
       { field: "facts", label: "Delivery", before: "Prepared", after: "Pending" },
     );
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      {
-        pluginId: "glance",
-        rpc,
-        composer: { scope: { kind: "thread", threadId: "thr_one" }, text: "Existing draft" },
-      },
-    );
+    const slot = renderInline(rpc, {
+      pluginId: "glance",
+      composer: { scope: { kind: "thread", threadId: "thr_one" }, text: "Existing draft" },
+    });
 
     await screen.findAllByText("Ready to review the preview");
     expect(screen.getAllByText("Ready to review the preview").length).toBeGreaterThan(0);
@@ -1118,11 +1109,7 @@ describe("Glance user journeys", () => {
       }),
     };
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" } } },
-    );
+    const slot = renderInline(rpc);
 
     await screen.findByText("Checks complete");
     expect(screen.queryByText("Passed")).toBeNull();
@@ -1149,15 +1136,7 @@ describe("Glance user journeys", () => {
       ...view,
       card: cardSchema.parse({ status: "done", phase: "done", headline: "Checks complete" }),
     };
-    renderSlot(
-      inlineCard(),
-      {},
-      {
-        rpc,
-        sdk: { plugins: { callRpc } },
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-      },
-    );
+    renderInline(rpc, { sdk: { plugins: { callRpc } } });
     await screen.findByText("Checks complete");
     fireEvent.click(cardToggle());
     await waitFor(() => expect(callRpc).toHaveBeenCalled());
@@ -1210,11 +1189,7 @@ describe("Glance user journeys", () => {
       const live = thread("thr_one");
       live.activity.goals = 1;
       live.activity.planMode = 1;
-      renderSlot(
-        { component: GlanceCard },
-        { threadId: live.id },
-        { rpc, sidebarThreads: { threads: [live] } },
-      );
+      renderCard(rpc, live);
       await waitFor(() => expect(cardToggle().textContent).toContain("Idle"));
       fireEvent.click(cardToggle());
       openDetails();
@@ -1231,38 +1206,18 @@ describe("Glance user journeys", () => {
     ];
     const live = thread("thr_one");
 
-    const overview = renderSlot(
-      page(),
-      { subPath: "" },
-      { rpc, sidebarThreads: { threads: [live] } },
-    );
+    const overview = renderOverview(rpc, live);
 
     await within(overview.container).findByRole("region", { name: "Idle" });
     fireEvent.click(within(overview.container).getByRole("button", { name: "Cards" }));
     const report = within(overview.container).getByRole("region", { name: "Last reported" });
     expect(within(report).getByText("Checking the preview")).toBeTruthy();
     expect(within(report).getByText("Verify the result")).toBeTruthy();
-    const script = app.contentScripts[0];
-    const overlay = app.appOverlays[0];
 
-    if (script === undefined || overlay === undefined)
-      throw new Error("Subtitle lifecycle missing");
-    const subtitles: Array<string | null> = [];
-
-    const dispose = await script.mount({
-      pluginId: "glance",
-      generation: 1,
-      signal: new AbortController().signal,
-      experimental_setThreadRowSubtitle: (_threadId: string, subtitle: { text: string } | null) =>
-        subtitles.push(subtitle?.text ?? null),
-    });
-
-    try {
+    await withSubtitleObserver(async (subtitles, overlay) => {
       renderSlot(overlay, {}, { rpc, sidebarThreads: { threads: [live] } });
       await waitFor(() => expect(subtitles.at(-1)).toBe("The agent is idle"));
-    } finally {
-      if (dispose !== undefined) await dispose();
-    }
+    });
   });
 
   it("keeps routine updates compact, remembers an explicit expansion, and shows blockers immediately", async () => {
@@ -1278,11 +1233,7 @@ describe("Glance user journeys", () => {
       }),
     };
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" } } },
-    );
+    const slot = renderInline(rpc);
 
     await screen.findByText("Current activity is unavailable");
     expect(cardToggle().getAttribute("aria-expanded")).toBe("false");
@@ -1324,15 +1275,7 @@ describe("Glance user journeys", () => {
     const raw = '{"revision":2,"open":true,"future":{"order":[2,1]}}';
     sessionStorage.setItem("omnyo:glance:expansion:thr_one", raw);
     sessionStorage.setItem("bb:glance:expansion:thr_one", "{bad");
-    renderSlot(
-      inlineCard(),
-      {},
-      {
-        pluginId: "glance",
-        rpc,
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-      },
-    );
+    renderInline(rpc, { pluginId: "glance" });
     await screen.findByText("Current activity is unavailable");
     expect(cardToggle().getAttribute("aria-expanded")).toBe("true");
     expect(sessionStorage.getItem("omnyo:glance:expansion:thr_one")).toBe(raw);
@@ -1413,11 +1356,7 @@ describe("Glance user journeys", () => {
       }),
     };
 
-    renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" } } },
-    );
+    renderInline(rpc);
 
     await screen.findByText("Private .52 installed · all targets");
     expect(screen.queryByText("Private .52 is installed on every requested target")).toBeNull();
@@ -1548,20 +1487,15 @@ describe("Glance user journeys", () => {
     data.cards.push({ ...entry, threadId: "thr_turn", status: "done", phase: "done", next: null });
     data.cards.push({ ...entry, threadId: "thr_asks", status: "done", phase: "done", next: null });
 
-    renderSlot(
-      page(),
-      { subPath: "" },
-      {
-        rpc,
-        sdk: tidy({ ids: ["thr_turn", "thr_asks"], fails: false }),
-        sidebarThreads: {
-          threads: [
-            { ...thread("thr_turn"), status: "active", runtimeStatus: "active" },
-            { ...thread("thr_asks"), hasPendingInteraction: true },
-          ],
-        },
+    renderOverview(rpc, [thread("thr_turn"), thread("thr_asks")], {
+      sdk: tidy({ ids: ["thr_turn", "thr_asks"], fails: false }),
+      sidebarThreads: {
+        threads: [
+          { ...thread("thr_turn"), status: "active", runtimeStatus: "active" },
+          { ...thread("thr_asks"), hasPendingInteraction: true },
+        ],
       },
-    );
+    });
 
     const group = (threadId: string) =>
       document
@@ -1595,16 +1529,14 @@ describe("Glance user journeys", () => {
     const tidyClient = tidyApp({ threadIds: [], revision: 7 });
 
     try {
-      const slot = renderSlot(
-        inlineCard(),
-        {},
+      const slot = renderInline(
+        rpc,
         {
           pluginId: "glance",
-          rpc,
           sdk: tidy({ ids: [], fails: true }),
-          composer: { scope: { kind: "thread", threadId: "thr_live" } },
           sidebarThreads: { threads: [thread("thr_live")] },
         },
+        "thr_live",
       );
 
       await screen.findByText("Not marked ready to archive yet");
@@ -1639,17 +1571,7 @@ describe("Glance user journeys", () => {
       },
     };
 
-    renderSlot(
-      inlineCard(),
-      {},
-      {
-        pluginId: "glance",
-        rpc,
-        sdk,
-        sidebarThreads: { threads: [thread("thr_one")] },
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-      },
-    );
+    renderInline(rpc, { sdk, sidebarThreads: { threads: [thread("thr_one")] } });
 
     await screen.findAllByText("Completed result delivered");
     fireEvent.click(cardToggle());
@@ -1689,11 +1611,7 @@ describe("Glance user journeys", () => {
       ],
     };
 
-    renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" } } },
-    );
+    renderInline(rpc);
 
     await screen.findByText("Checkout works on iPhone again");
     expect(screen.getByText("Chat moved on")).toBeTruthy();
@@ -1718,11 +1636,7 @@ describe("Glance user journeys", () => {
     data.view = null;
     data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" } } },
-    );
+    const slot = renderInline(rpc);
 
     await waitFor(() => expect(slot.inspection.rpcCalls.length).toBe(2));
     expect(slot.container.textContent).toBe("");
@@ -1733,17 +1647,11 @@ describe("Glance user journeys", () => {
     data.view = null;
     data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      {
-        rpc,
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-        experimental_threadWork: {
-          thr_one: serverWork("waiting", "The release job is still running.", ["Release job"]),
-        },
+    const slot = renderInline(rpc, {
+      experimental_threadWork: {
+        thr_one: serverWork("waiting", "The release job is still running.", ["Release job"]),
       },
-    );
+    });
 
     const strip = await slot.findByRole("region", { name: "Chat status" });
     expect(strip.textContent).toContain("Waiting");
@@ -1767,15 +1675,9 @@ describe("Glance user journeys", () => {
     live.runtimeStatus = "error";
     const reason = "The last agent run failed and needs recovery.";
 
-    renderSlot(
-      { component: GlanceCard },
-      { threadId: live.id },
-      {
-        rpc,
-        sidebarThreads: { threads: [live] },
-        experimental_threadWork: { thr_one: serverWork("blocked", reason, ["Sam"]) },
-      },
-    );
+    renderCard(rpc, live, {
+      experimental_threadWork: { thr_one: serverWork("blocked", reason, ["Sam"]) },
+    });
 
     await waitFor(() => expect(cardToggle().textContent).toContain("Blocked"));
     expect(cardToggle().textContent).not.toContain("Failed");
@@ -1798,17 +1700,11 @@ describe("Glance user journeys", () => {
       }),
     };
 
-    renderSlot(
-      { component: GlanceCard },
-      { threadId: "thr_one" },
-      {
-        rpc,
-        sidebarThreads: { threads: [thread("thr_one")] },
-        experimental_threadWork: {
-          thr_one: serverWork("working", "The agent is working.", ["Agent"]),
-        },
+    renderCard(rpc, thread("thr_one"), {
+      experimental_threadWork: {
+        thr_one: serverWork("working", "The agent is working.", ["Agent"]),
       },
-    );
+    });
 
     await waitFor(() => expect(cardToggle().textContent).toContain("Working"));
     expect(cardToggle().textContent).toContain("Launcher logic is built and tested");
@@ -1839,11 +1735,7 @@ describe("Glance user journeys", () => {
     const { data, rpc } = fixtures();
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" } } },
-    );
+    const slot = renderInline(rpc);
 
     await screen.findAllByText("Ready to review the preview");
     vi.useFakeTimers();
@@ -1870,11 +1762,7 @@ describe("Glance user journeys", () => {
   it("refreshes on realtime and reconnect while retaining the visit's diff after read state changes", async () => {
     const { data, rpc, view } = fixtures();
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" } } },
-    );
+    const slot = renderInline(rpc);
 
     await screen.findAllByText("Ready to review the preview");
     openDetails();
@@ -1909,15 +1797,7 @@ describe("Glance user journeys", () => {
     data.diff = { ...data.diff, revision: 20 };
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      {
-        pluginId: "glance",
-        rpc,
-        composer: { scope: { kind: "thread", threadId: "thr_one" } },
-      },
-    );
+    const slot = renderInline(rpc);
 
     await screen.findAllByText("Ready to review the preview");
     vi.useFakeTimers();
@@ -1949,11 +1829,7 @@ describe("Glance user journeys", () => {
   it("does not attach an earlier revision's diff to a mismatched fresh card", async () => {
     const { data, rpc, view } = fixtures();
 
-    const slot = renderSlot(
-      inlineCard(),
-      {},
-      { rpc, composer: { scope: { kind: "thread", threadId: "thr_one" } } },
-    );
+    const slot = renderInline(rpc);
 
     await screen.findAllByText("Ready to review the preview");
     openDetails();
@@ -1985,20 +1861,16 @@ describe("Glance user journeys", () => {
       next: null,
     });
 
-    const slot = renderSlot(
-      page(),
-      { subPath: "" },
+    const slot = renderOverview(
+      rpc,
+      [
+        { ...thread("thr_one"), hasPendingInteraction: true },
+        thread("thr_blocked"),
+        thread("thr_done"),
+        thread("thr_empty"),
+      ],
       {
-        rpc,
         sdk: tidy({ ids: ["thr_done"], fails: false }),
-        sidebarThreads: {
-          threads: [
-            { ...thread("thr_one"), hasPendingInteraction: true },
-            thread("thr_blocked"),
-            thread("thr_done"),
-            thread("thr_empty"),
-          ],
-        },
         sidebarRowStatuses: { thr_done: foreignRowStatus },
       },
     );
@@ -2391,8 +2263,7 @@ describe("Glance user journeys", () => {
     const { rpc } = fixtures();
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
 
-    const slot = renderSlot(companion(), companionProps("aside"), {
-      rpc,
+    const slot = renderPlacement("aside", rpc, {
       sidebarThreads: { threads: [thread("thr_one")] },
     });
 
@@ -2433,9 +2304,8 @@ describe("Glance user journeys", () => {
   it("shows a finished chat's result in green in the side card and leaves archive to the composer", async () => {
     const { rpc } = completedFixture();
 
-    renderSlot(companion(), companionProps("aside"), {
+    renderPlacement("aside", rpc, {
       pluginId: "glance",
-      rpc,
       sdk: completionSdk(),
       sidebarThreads: { threads: [thread("thr_one"), thread("thr_next")] },
     });
@@ -2475,10 +2345,7 @@ describe("Glance user journeys", () => {
         runtimeStatus: saved.status === "working" ? "active" : "idle",
       };
 
-      const slot = renderSlot(companion(), companionProps("toolbar"), {
-        rpc,
-        sidebarThreads: { threads: [live] },
-      });
+      const slot = renderPlacement("toolbar", rpc, { sidebarThreads: { threads: [live] } });
 
       const pill = await screen.findByRole("button", { name: "Chat card" });
       await waitFor(() => expect(pill.querySelector(`.${dot}`)).not.toBeNull());
@@ -2497,7 +2364,7 @@ describe("Glance user journeys", () => {
   it("puts a one-line pill in the title bar and opens the same card below it", async () => {
     const { rpc } = fixtures();
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-    const slot = renderSlot(companion(), companionProps("toolbar"), { rpc });
+    const slot = renderPlacement("toolbar", rpc);
 
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Chat card" }).textContent).toContain(
@@ -2555,10 +2422,7 @@ describe("Glance user journeys", () => {
       },
     ];
 
-    renderSlot(companion(), companionProps("toolbar"), {
-      rpc,
-      experimental_threadWork: { thr_one: work },
-    });
+    renderPlacement("toolbar", rpc, { experimental_threadWork: { thr_one: work } });
 
     const pill = await screen.findByRole("button", { name: "Chat card" });
     expect(pill.textContent).toContain("Finishing the Omnyo update");
@@ -2592,10 +2456,7 @@ describe("Glance user journeys", () => {
       },
     ];
 
-    renderSlot(companion(), companionProps("toolbar"), {
-      rpc,
-      experimental_threadWork: { thr_one: work },
-    });
+    renderPlacement("toolbar", rpc, { experimental_threadWork: { thr_one: work } });
 
     const pill = await screen.findByRole("button", { name: "Chat card" });
     expect(pill.textContent).toContain("The release job is still running.");
@@ -2635,7 +2496,7 @@ describe("Glance user journeys", () => {
       },
     };
 
-    renderSlot(companion(), companionProps("toolbar"), { rpc, sdk });
+    renderPlacement("toolbar", rpc, { sdk });
 
     const pill = await screen.findByRole("button", { name: "Chat card" });
     await waitFor(() => expect(pill.querySelector("[data-glance-loop]")?.textContent).toBe("3h"));
@@ -2766,9 +2627,8 @@ describe("shared Inbox companion status", () => {
           const work = serverWork("open", "No completion assessment is available.");
           const live = { ...thread("thr_one"), experimental_work: work };
           const reason = "Review the prepared candidate";
-          renderSlot(companion(), companionProps(placement), {
+          renderPlacement(placement, rpc, {
             pluginId: "glance",
-            rpc,
             sidebarThreads: { threads: [live] },
             experimental_threadWork: { thr_one: work },
             inboxSnapshot: {
@@ -2803,9 +2663,8 @@ describe("shared Inbox archive readiness", () => {
         const live = { ...thread("thr_one"), experimental_work: work };
         const snapshot = statusSnapshot("finished", "Candidate review finished");
         snapshot.inbox[0]!.archiveReady = archiveReady;
-        renderSlot(companion(), companionProps("inline"), {
+        renderPlacement("inline", rpc, {
           pluginId: "glance",
-          rpc,
           sdk: tidy({ ids: ["thr_one"], fails: false }),
           sidebarThreads: { threads: [live] },
           experimental_threadWork: { thr_one: work },

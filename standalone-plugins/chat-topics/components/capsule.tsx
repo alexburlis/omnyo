@@ -74,7 +74,7 @@ function dismiss(state: PanelState): PanelState {
 function Fold({ children }: { children: ReactNode }) {
   return (
     <span className="ctl-fold">
-      <span className="ctl-fold-inner">{children}</span>
+      <span className="flex relative items-center gap-2 w-max h-[22px]">{children}</span>
     </span>
   );
 }
@@ -359,7 +359,7 @@ export function LiveCapsule({
         {alert === null ? null : (
           <Fold>
             <span className="ctl-alert-face">
-              <span className="ctl-done" aria-hidden>
+              <span className="inline-flex text-success" aria-hidden>
                 <StateDot kind={DOT_OF_STATE[alert.state]} label={null} />
               </span>
               <ProjectIcon projectId={alert.projectId} className="ctl-face" />
@@ -380,7 +380,7 @@ export function LiveCapsule({
                   <Icon name="Spinner" className="size-3" />
                 </span>
               )}
-              <span className="ctl-count">{running.length}</span>
+              <span className="font-semibold">{running.length}</span>
               {full ? <span className="ctl-label">running</span> : null}
             </span>
           </Fold>
@@ -389,7 +389,7 @@ export function LiveCapsule({
           <Fold>
             <span className="ctl-need" data-island-need="" data-separated={running.length > 0}>
               <span className="ctl-need-dot" aria-hidden />
-              <span className="ctl-need-count">{needing.length}</span>
+              <span className="font-semibold">{needing.length}</span>
               <span className="ctl-label">{needing.length === 1 ? "needs you" : "need you"}</span>
             </span>
           </Fold>
@@ -427,10 +427,10 @@ export function LiveCapsule({
                   {projectCount === 1 ? "" : "s"}
                 </span>
               </div>
-              <div className="ctl-panel-body">
+              <div className="flex flex-col gap-2 overflow-auto [scrollbar-width:none]">
                 {needing.length === 0 ? null : (
                   <div className="ctl-group" data-need-group="">
-                    <div className="ctl-group-head">
+                    <div className="flex items-center gap-1.5 mt-0.5 mx-1 mb-[3px] text-[11px] font-bold text-[color-mix(in_oklab,white_66%,transparent)]">
                       <StateDot kind="need" label={null} />
                       Needs you · {needing.length}
                     </div>
@@ -451,7 +451,7 @@ export function LiveCapsule({
                   .sort((a, b) => b[1].length - a[1].length)
                   .map(([projectId, list]) => (
                     <div key={projectId} className="ctl-group">
-                      <div className="ctl-group-head">
+                      <div className="flex items-center gap-1.5 mt-0.5 mx-1 mb-[3px] text-[11px] font-bold text-[color-mix(in_oklab,white_66%,transparent)]">
                         <ProjectIcon projectId={projectId} className="ctl-face" />
                         {projectNames.get(projectId) ?? "Project"} · {list.length}
                       </div>
@@ -499,7 +499,7 @@ function LiveRow({ node, thread, phaseCard, now, need, onOpen }: LiveRowProps) {
       data-need-row={need ? "" : undefined}
       onClick={(event) => openFromClick(event, (split) => onOpen(node, split))}
     >
-      <span className="ctl-row-glyph" aria-hidden>
+      <span className="inline-flex text-[var(--pr-merged,var(--muted-foreground))]" aria-hidden>
         {need ? (
           <StateDot kind="need" label={null} />
         ) : (
@@ -509,13 +509,19 @@ function LiveRow({ node, thread, phaseCard, now, need, onOpen }: LiveRowProps) {
       {reason === null ? (
         <span className="ctl-row-title">{thread.displayTitle}</span>
       ) : (
-        <span className="ctl-row-text">
+        <span className="flex flex-1 flex-col gap-px min-w-0">
           <span className="ctl-row-title">{thread.displayTitle}</span>
           <span className="ctl-row-reason">{reason}</span>
         </span>
       )}
-      {phase === null ? null : <span className="ctl-row-phase">{PHASE_LABEL[phase]}</span>}
-      <span className="ctl-row-age">{age(now, node.attentionAt)}</span>
+      {phase === null ? null : (
+        <span className="px-1.5 py-0.5 rounded-md text-[11px] bg-[color-mix(in_oklab,white_8%,transparent)] text-[color-mix(in_oklab,white_70%,transparent)]">
+          {PHASE_LABEL[phase]}
+        </span>
+      )}
+      <span className="text-[11px] tabular-nums text-[color-mix(in_oklab,white_55%,transparent)]">
+        {age(now, node.attentionAt)}
+      </span>
     </a>
   );
 }

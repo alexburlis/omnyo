@@ -22,8 +22,6 @@
 .fv-voice-thread {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
   justify-content: flex-end;
   gap: 0.85em;
   padding: 1.2em 1.5em 1.1em;
@@ -84,9 +82,7 @@
   position: relative;
   margin-top: 0.2em;
   padding: 0.85em 0.75em 0.55em;
-  border: 1px solid var(--fv-hair);
   border-radius: 1.1em;
-  background: var(--fv-raise);
 }
 
 .fv-voice .fv-voice-draft {
@@ -126,15 +122,12 @@
 
 .fv-voice-rec,
 .fv-voice-bar {
-  display: flex;
-  align-items: center;
   gap: 0.55em;
   min-width: 0;
 }
 
 .fv-voice-bar {
   color: var(--fv-soft);
-  white-space: nowrap;
   opacity: 0;
 }
 
@@ -334,7 +327,7 @@
 .fv-voice .fv-voice-spin {
   animation:
     fv-voice-spinner var(--fv-loop) linear infinite var(--fv-play),
-    fv-voice-turn 0.9s linear infinite var(--fv-play);
+    fv-spin 0.9s linear infinite var(--fv-play);
 }
 
 .fv-voice-rec {
@@ -544,12 +537,6 @@
   }
 }
 
-@keyframes fv-voice-turn {
-  to {
-    rotate: 360deg;
-  }
-}
-
 @keyframes fv-voice-rec {
   0%,
   51.25% {
@@ -711,11 +698,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fv-voice *,
-  .fv-voice *::before {
-    animation: none !important;
-  }
-
   .fv-voice .fv-voice-sent {
     display: none;
   }

@@ -120,10 +120,6 @@
   transition: transform 0.3s var(--ease);
 }
 
-.wf-get:hover .get-arrow--down {
-  transform: translateY(2px);
-}
-
 .wf-share {
   min-width: 10em;
   padding: 0 22px 0 18px;

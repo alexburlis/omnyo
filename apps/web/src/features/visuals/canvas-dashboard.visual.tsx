@@ -1,3 +1,5 @@
+import "./canvas-dashboard.css";
+
 export const label =
   "The harbor-ledger project canvas: an Overview section with a weekly signups metric and a pageviews chart fed by PostHog, and a table of top Search Console queries. The PostHog source refreshes, the metric ticks up and the chart gains a new day, while the Release section is locked for agents.";
 
@@ -25,7 +27,7 @@ const QUERIES = [
 export function Visual() {
   return (
     <div className="fv fv-canvas-dashboard" aria-hidden="true">
-      <header className="fv-canvas-dashboard-bar">
+      <header className="fv-bar fv-canvas-dashboard-bar">
         <b>harbor-ledger</b>
         <span className="fv-canvas-dashboard-tab is-on">Overview</span>
         <span className="fv-canvas-dashboard-tab">

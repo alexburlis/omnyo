@@ -20,10 +20,10 @@ import {
   toneClasses,
 } from "./shared";
 import { ProjectImagePreview } from "./project-image";
-import { Button, buttonClass } from "./ui/button";
-import { StatusBadge, type StatusTone } from "./ui/status-row";
+import { Button, buttonVariants } from "@omnyo/shared-ui/button";
+import { StatusBadge, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { readGlanceExpansion, writeGlanceExpansion } from "../lib/expansion-storage";
-import { useCompactViewport } from "./viewport";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 interface ChangeListProps {
   diff: CardDiff;
@@ -398,7 +398,9 @@ export function CardAlert({ error, seenError, refresh, className }: CardAlertPro
     >
       <Icon name="AlertCircle" className="size-3.5 shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1">{error ?? "Glance could not save your read position."}</span>
-      <Button onClick={refresh}>Retry</Button>
+      <Button variant="soft" size="xs" onClick={refresh}>
+        Retry
+      </Button>
     </div>
   );
 }
@@ -454,7 +456,7 @@ export function NotReadyButton({
         }}
         className={
           quiet
-            ? buttonClass("ghost", "xs")
+            ? buttonVariants({ variant: "ghost", size: "xs" })
             : "inline-flex min-h-7 shrink-0 cursor-pointer items-center rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
         }
       >
@@ -512,7 +514,7 @@ export function ArchiveButton({
       }}
       className={
         quiet
-          ? buttonClass("soft", "xs")
+          ? buttonVariants({ variant: "soft", size: "xs" })
           : "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60"
       }
     >
@@ -581,7 +583,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
   const readyId = useId();
   const phaseId = useId();
   const freshnessId = useId();
-  const compact = useCompactViewport();
+  const compact = useIsCompactViewport();
 
   if (card.kind === "hidden") return null;
 
@@ -595,7 +597,9 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
       >
         <Icon name="AlertCircle" className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="min-w-0 flex-1">{card.error}</span>
-        <Button onClick={refresh}>Retry</Button>
+        <Button variant="soft" size="xs" onClick={refresh}>
+          Retry
+        </Button>
       </div>
     );
 

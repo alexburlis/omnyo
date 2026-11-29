@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { getThread, sendTextMessage } from "../../helpers/api.js";
-import {
-  waitForHostConnected,
-  waitForHostDisconnected,
-  waitForThreadStatus,
-} from "../../helpers/assertions.js";
+import { getThread } from "../../helpers/api.js";
+import { waitForHostDisconnected } from "../../helpers/assertions.js";
 import { withHarness } from "../../helpers/harness.js";
 import {
   applyThreadLifecycleEvent,
@@ -12,10 +8,10 @@ import {
 } from "@omnyo/db";
 import {
   createRecoveryThread,
-  RECOVERY_TEST_TIMEOUT_MS,
   HOST_OFFLINE_TIMEOUT_MS,
-  RECOVERY_TIMEOUT_MS,
-  TURN_TIMEOUT_MS,
+  RECOVERY_TEST_TIMEOUT_MS,
+  restartAndWaitConnected,
+  sendAndWaitIdle,
 } from "./shared.js";
 
 describe.sequential("fake provider idle-error reconciliation integration", () => {
@@ -28,15 +24,7 @@ describe.sequential("fake provider idle-error reconciliation integration", () =>
           "Reconciliation Idle Error",
         );
 
-        await sendTextMessage(harness.api, thread.id, {
-          text: "reconciliation baseline",
-        });
-        await waitForThreadStatus(
-          harness.api,
-          thread.id,
-          "idle",
-          TURN_TIMEOUT_MS,
-        );
+        await sendAndWaitIdle(harness, thread.id, "reconciliation baseline");
 
         await harness.shutdownDaemon("reconciliation-stop");
         await waitForHostDisconnected(
@@ -45,21 +33,16 @@ describe.sequential("fake provider idle-error reconciliation integration", () =>
           HOST_OFFLINE_TIMEOUT_MS,
         );
 
-        requireThreadLifecycleEventApplied(
-          applyThreadLifecycleEvent(harness.db, harness.hub, {
-            event: { type: "run.started" },
-            threadId: thread.id,
-          }),
-        );
-        requireThreadLifecycleEventApplied(
-          applyThreadLifecycleEvent(harness.db, harness.hub, {
-            event: { type: "run.failed" },
-            threadId: thread.id,
-          }),
-        );
+        for (const type of ["run.started", "run.failed"] as const) {
+          requireThreadLifecycleEventApplied(
+            applyThreadLifecycleEvent(harness.db, harness.hub, {
+              event: { type },
+              threadId: thread.id,
+            }),
+          );
+        }
 
-        await harness.startDaemon();
-        await waitForHostConnected(harness.api, RECOVERY_TIMEOUT_MS);
+        await restartAndWaitConnected(harness, "graceful");
 
         const afterReconnect = await getThread(harness.api, thread.id);
         expect(afterReconnect.status).toBe("error");

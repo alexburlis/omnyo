@@ -75,14 +75,14 @@ export function MachinePage({ machineId }: { machineId: string }) {
       crumbs={crumbs}
       title={machine.name}
       titleExtra={
-        <span className="stm-row stm-row--tight">
+        <span className="flex flex-wrap items-center gap-1">
           {machine.latestVersionNumber === null ? (
             <Chip>Not published</Chip>
           ) : (
             <Chip tone="success">Published v{machine.latestVersionNumber}</Chip>
           )}
           {machine.draftChangeCount > 0 && published ? (
-            <button type="button" className="stm-link stm-text-sm" onClick={openDraft}>
+            <button type="button" className="stm-link m-0 text-sm" onClick={openDraft}>
               {machine.draftChangeCount} unpublished change
               {machine.draftChangeCount === 1 ? "" : "s"}
             </button>
@@ -103,17 +103,17 @@ export function MachinePage({ machineId }: { machineId: string }) {
       tabs={<MachineTabs machineId={machineId} active="overview" />}
     >
       {machine.description.length > 0 ? (
-        <p className="stm-text-sm stm-text-muted stm-lede">{machine.description}</p>
+        <p className="m-0 text-sm text-muted-foreground max-w-[72ch]">{machine.description}</p>
       ) : null}
       {(attention.data ?? []).length > 0 ? (
-        <section className="stm-stack" aria-label="Needs you">
+        <section className="flex flex-col gap-3" aria-label="Needs you">
           {(attention.data ?? []).map((item) => (
             <AttentionCard key={item.attentionId} item={item} />
           ))}
         </section>
       ) : null}
       <section className="stm-overview-runs" aria-labelledby="stm-overview-runs">
-        <h2 id="stm-overview-runs" className="stm-h3 stm-text-muted">
+        <h2 id="stm-overview-runs" className="m-0 text-sm font-medium text-muted-foreground">
           Instances
         </h2>
         {instances.error === null ? null : (
@@ -123,7 +123,7 @@ export function MachinePage({ machineId }: { machineId: string }) {
           <Skeleton rows={1} height={40} />
         ) : null}
         {instances.data !== undefined && all.length === 0 ? (
-          <p className="stm-text-sm stm-text-muted">
+          <p className="m-0 text-sm text-muted-foreground">
             {published
               ? `None yet. Start one to run v${machine.latestVersionNumber ?? ""}.`
               : "Publish the draft before starting an instance."}
@@ -150,20 +150,20 @@ export function MachinePage({ machineId }: { machineId: string }) {
       </section>
       <section className="stm-overview-map" aria-label={published ? "Graph" : "Get started"}>
         {!published ? (
-          <div className="stm-card">
-            <h2 className="stm-h2">Get started</h2>
-            <ol className="stm-steps">
+          <div className="flex flex-col gap-2 p-4 rounded-[10px] border border-border bg-card min-w-0">
+            <h2 className="m-0 text-sm font-semibold">Get started</h2>
+            <ol className="m-0 pl-5 flex flex-col gap-2 text-sm">
               <li>
-                <span className="stm-text-strong">Build the steps.</span> Add states and connect
-                them in the draft editor.
+                <span className="font-medium">Build the steps.</span> Add states and connect them in
+                the draft editor.
               </li>
               <li>
-                <span className="stm-text-strong">Publish.</span> Publishing saves an unchangeable
+                <span className="font-medium">Publish.</span> Publishing saves an unchangeable
                 version, v1.
               </li>
               <li>
-                <span className="stm-text-strong">Start an instance.</span> An instance runs one
-                version until you stop it or it ends.
+                <span className="font-medium">Start an instance.</span> An instance runs one version
+                until you stop it or it ends.
               </li>
             </ol>
           </div>
@@ -209,9 +209,9 @@ function InstanceGroup({
   onOpen(instanceId: string): void;
 }) {
   return (
-    <div className="stm-instance-group">
-      <h3 className="stm-text-xs stm-text-muted">{title}</h3>
-      <ul className="stm-instance-list">
+    <div className="flex items-center gap-2 shrink-0">
+      <h3 className="text-xs text-muted-foreground">{title}</h3>
+      <ul className="list-none m-0 p-0 flex flex-row gap-2">
         {items.map((item) => {
           const presentation = lifecyclePresentation(item.lifecycle, false);
           const phaseLabel = item.phase === null ? "" : phaseText(item.phase);
@@ -225,16 +225,18 @@ function InstanceGroup({
                 aria-label={`Open instance ${shortId(item.instanceId)}, ${presentation.label}, in ${item.stateTitle}`}
                 onClick={() => onOpen(item.instanceId)}
               >
-                <span className="stm-row stm-row--tight stm-instance-card-head">
+                <span className="flex flex-wrap items-center gap-1 min-w-0 max-w-full">
                   <Pill tone={presentation.tone}>{presentation.label}</Pill>
-                  <span className="stm-text-strong stm-truncate">{item.stateTitle}</span>
+                  <span className="font-medium block overflow-hidden text-ellipsis whitespace-nowrap max-w-[48ch]">
+                    {item.stateTitle}
+                  </span>
                 </span>
-                {phase.length > 0 ? <span className="stm-text-sm">{phase}</span> : null}
-                <span className="stm-text-xs stm-text-muted">
+                {phase.length > 0 ? <span className="m-0 text-sm">{phase}</span> : null}
+                <span className="text-xs text-muted-foreground">
                   v{item.versionNumber}
                   {latest !== null && item.versionNumber < latest ? " (older version)" : ""} ·
                   started <TimeAgo at={item.startedAt} now={now} /> ·{" "}
-                  <span className="stm-mono" title={item.instanceId}>
+                  <span className="font-mono" title={item.instanceId}>
                     #{shortId(item.instanceId)}
                   </span>
                 </span>

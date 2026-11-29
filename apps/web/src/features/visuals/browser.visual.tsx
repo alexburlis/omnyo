@@ -1,3 +1,5 @@
+import "./browser.css";
+import { FvPathIcon as Glyph } from "./primitives";
 import type { CSSProperties } from "react";
 
 export const label =
@@ -16,14 +18,6 @@ const INVOICES = [
   { client: "Orchard Bikes", date: "28 Oct", amount: "€975.00", paid: false },
 ] as const;
 
-function Glyph({ d, className }: { d: string; className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
-
 const GLOBE =
   "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18ZM3 12h18M12 3c2.6 2.6 2.6 15.4 0 18M12 3c-2.6 2.6-2.6 15.4 0 18";
 
@@ -41,9 +35,9 @@ export function Visual() {
             Export CSV works: invoices.csv has all 5 rows.
           </span>
         </p>
-        <div className="fv-browser-composer">
+        <div className="fv-composer fv-browser-composer">
           <p>Ask for a follow-up</p>
-          <p className="fv-browser-bar">
+          <p className="fv-bar fv-browser-bar">
             <Glyph d="M12 5v14M5 12h14" />
             <span className="fv-browser-model">
               <Glyph
@@ -116,7 +110,10 @@ export function Visual() {
               <span className="fv-browser-export">
                 Export CSV
                 <span className="fv-browser-ripple" />
-                <svg className="fv-browser-cursor" viewBox="0 0 24 24">
+                <svg
+                  className="fv-cursor fv-browser-cursor"
+                  viewBox="0 0 24 24"
+                >
                   <path d="M5 2.5v17l4.6-4.2 2.8 6.3 2.9-1.3-2.7-6.1h6.2Z" />
                 </svg>
               </span>
@@ -149,7 +146,7 @@ export function Visual() {
               </tbody>
             </table>
           </div>
-          <p className="fv-browser-toast">
+          <p className="fv-toast fv-browser-toast">
             <Glyph d="M20 6 9 17l-5-5" />
             <span>
               Exported <b>invoices.csv</b>

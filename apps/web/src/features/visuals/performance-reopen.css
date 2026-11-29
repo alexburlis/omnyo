@@ -232,12 +232,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fv-performance-reopen *,
-  .fv-performance-reopen *::before,
-  .fv-performance-reopen *::after {
-    animation: none !important;
-  }
-
   .fv-performance-reopen .fv-pro-done {
     opacity: 1;
   }

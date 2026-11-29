@@ -6,12 +6,9 @@
 }
 
 .fv-parallel-agents-cleanup .fv-pc-toast {
-  position: absolute;
   top: 0.9em;
   left: 0.9em;
   right: 0.9em;
-  display: flex;
-  align-items: center;
   gap: 0.6em;
   padding: 0.5em 0.9em;
   border: 1px solid var(--fv-seam);
@@ -401,12 +398,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fv-parallel-agents-cleanup *,
-  .fv-parallel-agents-cleanup *::before,
-  .fv-parallel-agents-cleanup *::after {
-    animation: none !important;
-  }
-
   .fv-parallel-agents-cleanup .fv-pc-timer i {
     transform: scaleX(0);
   }

@@ -258,6 +258,14 @@ test("the operator runner executes the selected checkout instead of its own work
   );
 });
 
+async function readJsonLines(path) {
+  return (await readFile(path, "utf8"))
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
 test("refuses a locked default report before preparing dependencies", async (t) => {
   const f = await fixture(t);
   const shared = join(f.root, "packages/example/.turbo/test-modes");
@@ -266,11 +274,7 @@ test("refuses a locked default report before preparing dependencies", async (t) 
   await writeFile(join(shared, "vitest.json"), "retained report");
 
   const result = await f.run();
-
-  const commands = (await readFile(join(f.root, "commands.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const commands = await readJsonLines(join(f.root, "commands.jsonl"));
 
   assert.equal(result.code, 1);
   assert.match(result.output, /already locked/u);
@@ -317,11 +321,9 @@ test("selective force retains the original bounded runner and Turbo prerequisite
   const run = await f.run(["--report-file", f.report, "--force"]);
   assert.equal(run.code, 0, run.output);
 
-  const command = (await readFile(join(f.root, "commands.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .find((args) => args.includes("--only"));
+  const command = (await readJsonLines(join(f.root, "commands.jsonl"))).find(
+    (args) => args.includes("--only"),
+  );
 
   assert.ok(command.includes("--force"));
   assert.ok(command.includes("--filter=@fixture/example"));
@@ -359,10 +361,7 @@ test("full mode executes root test:scripts when defined", async (t) => {
   const run = await f.run(["--report-file", f.report], [], "full");
   assert.equal(run.code, 0, run.output);
 
-  const commands = (await readFile(join(f.root, "commands.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const commands = await readJsonLines(join(f.root, "commands.jsonl"));
 
   assert.equal(commands.length, 2);
   assert.deepEqual(commands[1], ["run", "test:scripts"]);
@@ -378,10 +377,7 @@ test("different receipts retain stable checked prerequisites and execute both se
     assert.equal(JSON.parse(await readFile(report, "utf8")).executedTests, 2);
   }
 
-  const commands = (await readFile(join(f.root, "commands.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const commands = await readJsonLines(join(f.root, "commands.jsonl"));
 
   const prerequisites = commands.filter((args) =>
     args.includes("@fixture/example#generate"),
@@ -391,10 +387,7 @@ test("different receipts retain stable checked prerequisites and execute both se
   assert.deepEqual(prerequisites[0], prerequisites[1]);
   assert.ok(!prerequisites[0].includes("--force"));
 
-  const executions = (await readFile(join(f.root, "executions.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const executions = await readJsonLines(join(f.root, "executions.jsonl"));
 
   assert.equal(executions.length, 2);
   assert.notEqual(executions[0].report, executions[1].report);

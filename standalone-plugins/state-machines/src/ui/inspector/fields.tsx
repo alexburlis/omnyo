@@ -1,5 +1,33 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from "react";
 
+function FieldShell({
+  id,
+  label,
+  error,
+  hint,
+  children,
+}: {
+  id: string;
+  label: string;
+  error?: string | null;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`stm-field${error ? " stm-field--error" : ""}`}>
+      <label className="text-xs font-medium text-muted-foreground p-0" htmlFor={id}>
+        {label}
+      </label>
+      {children}
+      {error ? (
+        <p className="m-0 text-xs text-destructive-text">{error}</p>
+      ) : hint === undefined ? null : (
+        <p className="m-0 text-xs text-muted-foreground">{hint}</p>
+      )}
+    </div>
+  );
+}
+
 export function CommitInput({
   label,
   value,
@@ -42,14 +70,11 @@ export function CommitInput({
   };
 
   return (
-    <div className={`stm-field${error ? " stm-field--error" : ""}`}>
-      <label className="stm-field-label" htmlFor={id}>
-        {label}
-      </label>
+    <FieldShell id={id} label={label} error={error} hint={hint}>
       <input
         ref={inputRef}
         id={id}
-        className={`stm-input${mono ? " stm-mono" : ""}`}
+        className={`stm-input${mono ? " font-mono" : ""}`}
         value={draft}
         disabled={disabled}
         maxLength={maxLength}
@@ -59,12 +84,7 @@ export function CommitInput({
         onBlur={commit}
         onKeyDown={onKeyDown}
       />
-      {error ? (
-        <p className="stm-field-error">{error}</p>
-      ) : hint === undefined ? null : (
-        <p className="stm-field-hint">{hint}</p>
-      )}
-    </div>
+    </FieldShell>
   );
 }
 
@@ -93,10 +113,7 @@ export function CommitTextarea({
   useEffect(() => setDraft(value), [value]);
 
   return (
-    <div className={`stm-field${error ? " stm-field--error" : ""}`}>
-      <label className="stm-field-label" htmlFor={id}>
-        {label}
-      </label>
+    <FieldShell id={id} label={label} error={error} hint={hint}>
       <textarea
         id={id}
         className="stm-input stm-textarea"
@@ -108,12 +125,7 @@ export function CommitTextarea({
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => draft !== value && onCommit(draft)}
       />
-      {error ? (
-        <p className="stm-field-error">{error}</p>
-      ) : hint === undefined ? null : (
-        <p className="stm-field-hint">{hint}</p>
-      )}
-    </div>
+    </FieldShell>
   );
 }
 
@@ -139,10 +151,7 @@ export function SelectField<Value extends string>({
   const id = useId();
 
   return (
-    <div className={`stm-field${error ? " stm-field--error" : ""}`}>
-      <label className="stm-field-label" htmlFor={id}>
-        {label}
-      </label>
+    <FieldShell id={id} label={label} error={error} hint={hint}>
       <select
         id={id}
         className="stm-input"
@@ -162,12 +171,7 @@ export function SelectField<Value extends string>({
           </option>
         ))}
       </select>
-      {error ? (
-        <p className="stm-field-error">{error}</p>
-      ) : hint === undefined ? null : (
-        <p className="stm-field-hint">{hint}</p>
-      )}
-    </div>
+    </FieldShell>
   );
 }
 
@@ -189,10 +193,10 @@ export function RadioField<Value extends string>({
   const name = useId();
 
   return (
-    <fieldset className="stm-field stm-radio-group" disabled={disabled}>
-      <legend className="stm-field-label">{label}</legend>
+    <fieldset className="stm-field gap-1.5" disabled={disabled}>
+      <legend className="text-xs font-medium text-muted-foreground p-0">{label}</legend>
       {options.map((option) => (
-        <label key={option.value} className="stm-radio">
+        <label key={option.value} className="inline-flex items-center gap-1.5 text-sm">
           <input
             type="radio"
             name={name}
@@ -203,12 +207,12 @@ export function RadioField<Value extends string>({
           <span>
             {option.label}
             {option.hint === undefined ? null : (
-              <span className="stm-text-muted stm-text-xs"> · {option.hint}</span>
+              <span className="text-muted-foreground text-xs"> · {option.hint}</span>
             )}
           </span>
         </label>
       ))}
-      {hint === undefined ? null : <p className="stm-field-hint">{hint}</p>}
+      {hint === undefined ? null : <p className="m-0 text-xs text-muted-foreground">{hint}</p>}
     </fieldset>
   );
 }
@@ -243,10 +247,7 @@ export function DurationField({
     : `Use ${Math.round(minMs / 60_000)}–${Math.round(maxMs / 60_000)} minutes.`;
 
   return (
-    <div className={`stm-field${error ? " stm-field--error" : ""}`}>
-      <label className="stm-field-label" htmlFor={id}>
-        {label} (minutes)
-      </label>
+    <FieldShell id={id} label={`${label} (minutes)`} error={error} hint={hint}>
       <input
         id={id}
         className="stm-input stm-input--short"
@@ -261,12 +262,7 @@ export function DurationField({
           onCommit(Math.round(minutes * 60_000))
         }
       />
-      {error ? (
-        <p className="stm-field-error">{error}</p>
-      ) : hint === undefined ? null : (
-        <p className="stm-field-hint">{hint}</p>
-      )}
-    </div>
+    </FieldShell>
   );
 }
 
@@ -283,8 +279,8 @@ export function Section({
   const id = useId();
 
   return (
-    <section className="stm-inspector-section">
-      <h3 className="stm-h3">
+    <section className="flex flex-col gap-2 pt-3 border-t border-border-hairline">
+      <h3 className="m-0 text-sm font-medium">
         <button
           type="button"
           className="stm-section-toggle"
@@ -296,7 +292,7 @@ export function Section({
         </button>
       </h3>
       {open ? (
-        <div id={id} className="stm-inspector-section-body">
+        <div id={id} className="flex flex-col gap-3">
           {children}
         </div>
       ) : null}

@@ -1,24 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
+import { Button } from "@omnyo/shared-ui/button";
+import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import type { DelegatedView, rpcContract } from "../lib/contract.ts";
 import { decidedState } from "./chief-logic.ts";
-import { Button } from "./ui/button.tsx";
 import { useChiefChanged } from "./use-chief-changed.ts";
 import { errorText, useLoaded } from "./use-loaded.ts";
-
-const TICK_MS = 15_000;
-
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS);
-
-    return () => window.clearInterval(timer);
-  }, []);
-
-  return now;
-}
 
 function timeText(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -106,7 +93,7 @@ export function DecidedTab() {
   const rpc = useRpc<typeof rpcContract>();
   const load = useCallback(() => rpc.call("delegation.list"), [rpc]);
   const { value, error, refresh } = useLoaded(load, null);
-  const now = useNow();
+  const now = useMinuteNow();
 
   useChiefChanged(refresh);
 

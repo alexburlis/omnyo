@@ -97,50 +97,6 @@
   opacity: clamp(0, calc((var(--enter) - 0.2) * 2.2), 1);
 }
 
-.lab-open-5.lab-combined-kinetic .kinetic-clock {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-  font-family: var(--mono);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--fg);
-}
-
-.lab-open-5.lab-combined-kinetic .kinetic-clock-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  position: relative;
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 24%, transparent);
-}
-
-.lab-open-5.lab-combined-kinetic .kinetic-clock-dot::after {
-  content: "";
-  position: absolute;
-  inset: -7px;
-  border-radius: 50%;
-  background: color-mix(in oklab, var(--accent) 8%, transparent);
-  animation: kinetic-clock-pulse 2.4s ease-in-out infinite;
-}
-
-@keyframes kinetic-clock-pulse {
-  0%,
-  100% {
-    opacity: 0;
-    transform: scale(0.7);
-  }
-
-  50% {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 .lab-open-5.lab-combined-kinetic .kinetic-words {
   display: grid;
 }
@@ -157,10 +113,6 @@
 
 .lab-open-5.lab-combined-kinetic .kinetic-word.is-current {
   visibility: visible;
-}
-
-.lab-open-5.lab-combined-kinetic .kinetic-word-time {
-  display: none;
 }
 
 .lab-open-5.lab-combined-kinetic .kinetic-word h2 {
@@ -493,38 +445,6 @@ html[data-form="foldable"]
   opacity: 1;
 }
 
-.lab-open-5.lab-combined-kinetic .yours-foot {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.5fr);
-  align-items: start;
-  gap: clamp(24px, 5vw, 80px);
-}
-
-.lab-open-5.lab-combined-kinetic .yours-facts {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 24px;
-  margin: 0;
-  padding: 18px 0 0;
-  border-top: 1px solid var(--soft);
-  list-style: none;
-}
-
-.lab-open-5.lab-combined-kinetic .yours-facts li {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.45;
-}
-
-.lab-open-5.lab-combined-kinetic .yours-facts strong {
-  color: var(--fg);
-  font-size: 15px;
-  font-weight: 600;
-}
-
 .lab-open-5.lab-combined-kinetic .cta-sub {
   max-width: 44ch;
   margin-top: -4px;
@@ -588,11 +508,6 @@ html[data-form="foldable"]
     padding-top: 78px;
   }
 
-  .lab-open-5.lab-combined-kinetic .kinetic-clock {
-    margin-bottom: 12px;
-    font-size: 12px;
-  }
-
   .lab-open-5.lab-combined-kinetic .kinetic-word {
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
@@ -652,20 +567,6 @@ html[data-form="foldable"]
   .lab-open-5.lab-combined-kinetic .kinetic-rail::after {
     width: 100%;
   }
-
-  .lab-open-5.lab-combined-kinetic .yours-foot {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
-  }
-
-  .lab-open-5.lab-combined-kinetic .yours-facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-  }
-
-  .lab-open-5.lab-combined-kinetic .yours-facts li {
-    font-size: 13px;
-  }
 }
 
 .lab-open-5.lab-combined-kinetic.is-reduced .kinetic-workspace {
@@ -679,7 +580,6 @@ html[data-form="foldable"]
   padding: 112px var(--pad) 96px;
 }
 
-.lab-open-5.lab-combined-kinetic.is-reduced .kinetic-clock,
 .lab-open-5.lab-combined-kinetic.is-reduced .kinetic-rail,
 .lab-open-5.lab-combined-kinetic.is-reduced .kinetic-stars,
 .lab-open-5.lab-combined-kinetic.is-reduced .kinetic-product-light {
@@ -703,15 +603,6 @@ html[data-form="foldable"]
   align-items: flex-start;
   gap: 8px;
   visibility: visible;
-}
-
-.lab-open-5.lab-combined-kinetic.is-reduced .kinetic-word-time {
-  display: block;
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .lab-open-5.lab-combined-kinetic.is-reduced .kinetic-word h2 {
@@ -747,10 +638,6 @@ html[data-form="foldable"]
   .lab-open-5.lab-combined-kinetic.is-reduced .kinetic-product {
     height: 560px;
   }
-}
-
-.lab-open-5.lab-combined-kinetic .kinetic-clock-dot::after {
-  will-change: transform, opacity;
 }
 
 .lab-open-5.lab-combined-kinetic .kinetic-product-frame {

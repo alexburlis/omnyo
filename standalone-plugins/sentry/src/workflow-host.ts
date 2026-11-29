@@ -642,14 +642,26 @@ export class WorkflowHost {
     });
   }
 
-  async deliver(input: WorkflowDeliveryInput): Promise<WorkflowDelivery> {
+  private async loadDeliveryJournal(
+    input: WorkflowDeliveryInput,
+    filename: "delivery.json" | "release.json",
+    mismatchMessage: string,
+  ) {
     const plan = await this.storedPlan(input);
-    const journalPath = this.path(input.runId, "delivery.json");
+    const journalPath = this.path(input.runId, filename);
     const stored = await optionalJson(deliveryJournalSchema, journalPath);
-    const response = this.delivery(plan);
 
-    if (stored !== null && stored.planDigest !== input.planDigest)
-      throw new Error("Delivery journal belongs to another plan");
+    if (stored !== null && stored.planDigest !== input.planDigest) throw new Error(mismatchMessage);
+
+    return { plan, journalPath, stored, response: this.delivery(plan) };
+  }
+
+  async deliver(input: WorkflowDeliveryInput): Promise<WorkflowDelivery> {
+    const { plan, journalPath, stored, response } = await this.loadDeliveryJournal(
+      input,
+      "delivery.json",
+      "Delivery journal belongs to another plan",
+    );
 
     if (plan.kind === "runtime" && !plan.blocked) {
       const path = await this.repository(
@@ -784,16 +796,14 @@ export class WorkflowHost {
   }
 
   async release(input: WorkflowDeliveryInput): Promise<WorkflowDelivery> {
-    const plan = await this.storedPlan(input);
+    const { plan, journalPath, stored, response } = await this.loadDeliveryJournal(
+      input,
+      "release.json",
+      "Release journal belongs to another plan",
+    );
 
     if (plan.kind !== "runtime" || plan.blocked)
       throw new Error("Only a planned runtime repair needs a release");
-    const journalPath = this.path(input.runId, "release.json");
-    const stored = await optionalJson(deliveryJournalSchema, journalPath);
-    const response = this.delivery(plan);
-
-    if (stored !== null && stored.planDigest !== input.planDigest)
-      throw new Error("Release journal belongs to another plan");
 
     const path = await this.repository(
       plan.input.path,

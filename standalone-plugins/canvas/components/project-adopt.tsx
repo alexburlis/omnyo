@@ -69,7 +69,7 @@ export function AddBoardToProject({
         <span className="cnv-tool-label">{busy ? "Adding…" : "Add to project"}</span>
       </button>
       {error ? (
-        <span className="cnv-toolbar-error" role="alert">
+        <span className="text-destructive-text text-xs" role="alert">
           {error}
         </span>
       ) : null}

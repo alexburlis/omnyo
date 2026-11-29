@@ -336,13 +336,18 @@ describe("standalone restart command", () => {
     expect(command).not.toContain("do; if");
   });
 
-  it("does not map whitespace-only QA OpenAI opt-in restart keys", async ({
-    skip,
-  }) => {
+  const skipUnlessPosix = (
+    skip: (condition: boolean, reason: string) => void,
+  ) =>
     skip(
       process.platform === "win32",
       "the standalone QA restart command is a POSIX shell script",
     );
+
+  it("does not map whitespace-only QA OpenAI opt-in restart keys", async ({
+    skip,
+  }) => {
+    skipUnlessPosix(skip);
     await expect(
       runRestartProviderEnvBlock(buildTestRestartProviderEnvBlock(), {
         OPENAI_API_KEY: "ambient-openai-key",
@@ -354,10 +359,7 @@ describe("standalone restart command", () => {
   it("keeps OpenAI unset during restart when ambient and opt-in keys are absent", async ({
     skip,
   }) => {
-    skip(
-      process.platform === "win32",
-      "the standalone QA restart command is a POSIX shell script",
-    );
+    skipUnlessPosix(skip);
     await expect(
       runRestartProviderEnvBlock(buildTestRestartProviderEnvBlock(), {}),
     ).resolves.toBe("unset");
@@ -366,10 +368,7 @@ describe("standalone restart command", () => {
   it("maps a non-empty QA OpenAI opt-in key during restart", async ({
     skip,
   }) => {
-    skip(
-      process.platform === "win32",
-      "the standalone QA restart command is a POSIX shell script",
-    );
+    skipUnlessPosix(skip);
     await expect(
       runRestartProviderEnvBlock(buildTestRestartProviderEnvBlock(), {
         OPENAI_API_KEY: "ambient-openai-key",
@@ -401,10 +400,7 @@ describe("standalone restart command", () => {
   it("starts a detached daemon repeatedly and replaces the current pid", async ({
     skip,
   }) => {
-    skip(
-      process.platform === "win32",
-      "the standalone QA restart command is a POSIX shell script",
-    );
+    skipUnlessPosix(skip);
 
     const tempDir = await fs.mkdtemp(
       path.join(tmpdir(), "omnyo-restart-command-"),

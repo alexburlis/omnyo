@@ -1,0 +1,12 @@
+:root {
+  --paper: rgb(242 241 236);
+  --brand: #ff4f17;
+  --display:
+    "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --sans:
+    "Geist Variable", ui-sans-serif, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+  --mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --pad: clamp(20px, 4.6vw, 76px);
+}

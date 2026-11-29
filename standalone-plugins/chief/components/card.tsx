@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import type { DeckCardView, Suggestions } from "../lib/contract.ts";
 import { confidenceWord, kindLabel, stepNote, type StepNote } from "./chief-logic.ts";
 import { agentValues, chiefValues, type DeckStep } from "./deck-logic.ts";
-import { Button } from "./ui/button.tsx";
-import { cn } from "./ui/utils.ts";
+import { Button } from "@omnyo/shared-ui/button";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 
 type Tone = "plain" | "strong" | "danger";
 

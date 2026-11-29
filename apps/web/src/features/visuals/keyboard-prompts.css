@@ -15,13 +15,9 @@
 }
 
 .fv-keyboard-prompts .fv-keyboard-prompts-pop {
-  position: absolute;
   right: 3em;
   bottom: 5.3em;
   left: 3em;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--fv-hair);
   border-radius: 1em;
   background: var(--fv-raise);
   box-shadow: 0 1.4em 3em -1em var(--fv-shade);
@@ -139,9 +135,6 @@
   align-items: center;
   height: 3.3em;
   padding: 0 0.8em 0 1em;
-  border: 1px solid var(--fv-hair);
-  border-radius: 1em;
-  background: var(--fv-raise);
 }
 
 .fv-keyboard-prompts .fv-keyboard-prompts-draft,

@@ -569,8 +569,7 @@
 }
 
 .ex-skill-count,
-.ex-skill-pagination,
-.ex-skill-actions {
+.ex-skill-pagination {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -594,30 +593,6 @@
 
 .ex-skill-card .ex-small {
   overflow-wrap: anywhere;
-}
-
-.ex-skill-facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
-  gap: 20px;
-  padding: 20px 0;
-  margin: 0 0 22px;
-  border-block: 1px solid var(--border);
-}
-
-.ex-skill-facts dt {
-  color: var(--dim);
-  font-size: var(--text-label-small);
-  margin-bottom: 4px;
-}
-
-.ex-skill-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.ex-skill-actions {
-  margin-bottom: 16px;
 }
 
 @media (max-width: 720px) {

@@ -1,3 +1,4 @@
+import "./devices-tech.css";
 import type { CSSProperties } from "react";
 
 export const label =

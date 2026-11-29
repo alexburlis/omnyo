@@ -55,7 +55,7 @@ export function DecisionActions({
 
   if (recorded !== null) {
     return (
-      <p className="stm-decision-recorded" role="status">
+      <p className="m-0 inline-flex items-center gap-2 text-sm font-medium" role="status">
         <span className="stm-decision-recorded-glyph" aria-hidden="true">
           <Icon name="Check" fallback="Circle" />
         </span>
@@ -67,7 +67,7 @@ export function DecisionActions({
   return (
     <div className="stm-decision-actions">
       {decision === undefined ? (
-        <div className="stm-decision-row">
+        <div className="flex flex-wrap items-start gap-2">
           {decisions.map((option) => (
             <div key={option.name} className="stm-decision-action">
               <Button
@@ -79,7 +79,7 @@ export function DecisionActions({
                 {option.label}
               </Button>
               {option.disabledReason === null ? null : (
-                <span className="stm-text-xs stm-text-muted">{option.disabledReason}</span>
+                <span className="text-xs text-muted-foreground">{option.disabledReason}</span>
               )}
             </div>
           ))}
@@ -89,7 +89,7 @@ export function DecisionActions({
               !option.evidenceRequired &&
               option.evidencePrompt !== "",
           ) ? (
-            <span className="stm-decision-note-toggle">
+            <span className="ml-auto">
               <Button
                 variant="ghost"
                 icon={withNote ? "X" : "Edit"}
@@ -105,7 +105,7 @@ export function DecisionActions({
         <>
           {withNote || decision.evidenceRequired ? (
             <div className="stm-field">
-              <label className="stm-field-label" htmlFor={evidenceId}>
+              <label className="text-xs font-medium text-muted-foreground p-0" htmlFor={evidenceId}>
                 {decision.evidencePrompt || "Note"}
                 {decision.evidenceRequired ? " (required)" : ""}
               </label>
@@ -130,7 +130,7 @@ export function DecisionActions({
               <span>{decision.acknowledgement}</span>
             </label>
           )}
-          <div className="stm-decision-row">
+          <div className="flex flex-wrap items-start gap-2">
             <Button
               variant="primary"
               disabled={
@@ -158,12 +158,15 @@ export function DecisionActions({
         </>
       )}
       {pending ? (
-        <p className="stm-decision-pending" role="status">
+        <p className="m-0 text-xs text-muted-foreground" role="status">
           Recording decision…
         </p>
       ) : null}
       {error === null ? null : (
-        <p className="stm-attention-error" role="alert">
+        <p
+          className="m-0 px-3 py-2 rounded-[10px] border border-surface-destructive-border bg-surface-destructive text-destructive-text text-xs"
+          role="alert"
+        >
           {error}
         </p>
       )}

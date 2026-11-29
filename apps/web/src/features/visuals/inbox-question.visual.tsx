@@ -1,3 +1,6 @@
+import "./inbox-question.css";
+import { FvCheck, FvCursor } from "./primitives";
+
 export const label =
   "A native question card in an Omnyo chat: the agent asks which date format the CSV export should use, ISO 8601 is picked and submitted, and the chat moves from Needs you back to Working.";
 
@@ -9,7 +12,7 @@ const OPTIONS = [
 export function Visual() {
   return (
     <div className="fv fv-inbox-question" aria-hidden="true">
-      <header className="fv-iq-bar">
+      <header className="fv-bar fv-iq-bar">
         <span className="fv-iq-title">
           <b>Review: Add CSV export</b>
           <small>harbor-ledger · Codex</small>
@@ -25,11 +28,11 @@ export function Visual() {
           </span>
         </span>
       </header>
-      <div className="fv-iq-thread">
-        <p className="fv-iq-say">
+      <div className="fv-thread fv-iq-thread">
+        <p className="fv-say fv-iq-say">
           The export button works. One decision before I format the dates.
         </p>
-        <p className="fv-iq-you">ISO 8601</p>
+        <p className="fv-you fv-iq-you">ISO 8601</p>
         <p className="fv-iq-next fv-dim">Formatting dates as 2026-11-20…</p>
       </div>
       <section className="fv-iq-form fv-panel">
@@ -46,9 +49,7 @@ export function Visual() {
                 <b>{option.name}</b>
                 <small>{option.note}</small>
               </span>
-              <svg viewBox="0 0 16 16">
-                <path d="m3.5 8.4 2.9 2.9 6.1-6.6" />
-              </svg>
+              <FvCheck />
             </li>
           ))}
           <li className="is-other">
@@ -62,9 +63,7 @@ export function Visual() {
           <span>Submit answer</span>
         </p>
       </section>
-      <svg className="fv-iq-cursor" viewBox="0 0 16 20">
-        <path d="M2 1.5v14.2l3.6-3.4 2.3 5.4 2.4-1-2.3-5.3h5z" />
-      </svg>
+      <FvCursor className="fv-cursor fv-iq-cursor" />
     </div>
   );
 }

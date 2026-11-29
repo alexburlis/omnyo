@@ -1,5 +1,5 @@
 import type { Dimension, Group, Report } from "../contract";
-import { Button } from "./ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 import { StatsChart } from "./stats-chart";
 import { StatsFabric } from "./stats-fabric";
 import {
@@ -34,7 +34,7 @@ export function StatsOverview({
   onFacet,
 }: StatsOverviewProps) {
   return (
-    <div className="stats-overview">
+    <div className="flex flex-col gap-5">
       <div data-testid="stats-range-totals" className="stats-range-totals stats-surface">
         <span>
           <span className="text-muted-foreground">Selected range output </span>
@@ -78,7 +78,7 @@ export function StatsOverview({
           </div>
           <p>{number(report.groupCount)} groups · Select a row to filter</p>
         </div>
-        <div className="stats-breakdown-scroll">
+        <div className="h-[340px] mt-3 overflow-auto [scrollbar-gutter:stable]">
           <table data-testid="stats-breakdown" className="stats-data-table">
             <colgroup>
               <col style={{ width: "24%" }} />

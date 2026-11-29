@@ -12,6 +12,52 @@ function fixture() {
   return result;
 }
 
+function workerResult(
+  invocation: ReturnType<typeof setup>["adapter"]["starts"][number],
+  outcome: "done" | "needs-evidence" = "done",
+) {
+  return {
+    instanceId: invocation.instanceId,
+    entryId: invocation.entryId,
+    invocationId: invocation.invocationId,
+    attemptId: invocation.attemptId,
+    generation: invocation.generation,
+    result: { outcome, payload: {} },
+  };
+}
+
+async function advanceTick(f: ReturnType<typeof setup>, ms?: number) {
+  f.advance(ms);
+  await f.service.tick();
+}
+
+async function startAgent(modify?: Parameters<typeof publish>[1]) {
+  const f = fixture();
+
+  const { instance } = await publish(f, (d) => (modify ? modify(agentGraph(d)) : agentGraph(d)));
+
+  signal(f.service, instance.instanceId);
+  await f.service.tick();
+
+  const invocation = f.adapter.starts[0]!;
+
+  return { f, instance, invocation };
+}
+
+function trackChanges(f: ReturnType<typeof setup>) {
+  const changes: { kind: string; id: string; revision: number; inTransaction: boolean }[] = [];
+  f.service = createStateMachineService({
+    database: f.database,
+    adapter: f.adapter,
+    clock: f.time,
+    onChange(change) {
+      changes.push({ ...change, inTransaction: f.database.inTransaction });
+    },
+  });
+
+  return changes;
+}
+
 afterEach(() => {
   for (const value of fixtures.splice(0)) value.database.close();
 });
@@ -54,11 +100,7 @@ describe("durable execution boundary", () => {
   });
 
   test("structured result is provisional until exact worker quiescence, including pause after step", async () => {
-    const f = fixture();
-    const { instance } = await publish(f, agentGraph);
-    signal(f.service, instance.instanceId);
-    await f.service.tick();
-    const invocation = f.adapter.starts[0]!;
+    const { f, instance, invocation } = await startAgent();
     const before = f.service.inspectInstance({ instanceId: instance.instanceId });
     f.service.controlInstance({
       instanceId: instance.instanceId,
@@ -220,495 +262,384 @@ describe("durable execution boundary", () => {
 });
 
 test("manual evidence records a choice and routes only its exact current visit", async () => {
-  const f = setup();
+  const f = fixture();
+  const { instance } = await publish(f);
+  signal(f.service, instance.instanceId);
+  await f.service.tick();
+  f.adapter.settle(f.adapter.starts[0]!, {
+    status: "quiescent",
+    confirmedLive: false,
+    result: { type: "failed", payload: {} },
+  });
+  await advanceTick(f);
+  const view = f.service.inspectInstance({ instanceId: instance.instanceId });
+  const attention = f.service.listAttention({ instanceId: instance.instanceId })[0]!;
 
-  try {
-    const { instance } = await publish(f);
-    signal(f.service, instance.instanceId);
-    await f.service.tick();
-    f.adapter.settle(f.adapter.starts[0]!, {
-      status: "quiescent",
-      confirmedLive: false,
-      result: { type: "failed", payload: {} },
-    });
-    f.advance();
-    await f.service.tick();
-    const view = f.service.inspectInstance({ instanceId: instance.instanceId });
-    const attention = f.service.listAttention({ instanceId: instance.instanceId })[0]!;
+  const decision = {
+    instanceId: instance.instanceId,
+    attentionId: attention.attentionId,
+    entryId: view.entryId,
+    expectedRevision: view.revision,
+    decision: "resume-waiting",
+    evidence: "",
+    requestId: "decision",
+  };
 
-    const decision = {
-      instanceId: instance.instanceId,
-      attentionId: attention.attentionId,
-      entryId: view.entryId,
-      expectedRevision: view.revision,
-      decision: "resume-waiting",
-      evidence: "",
-      requestId: "decision",
-    };
+  await expect(f.service.resolveAttention(decision)).rejects.toThrow("evidence");
+  await f.service.resolveAttention({
+    ...decision,
+    evidence: "Exact previous invocation is quiescent.",
+  });
+  await f.service.tick();
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).stateId).toBe(
+    instance.stateId,
+  );
 
-    await expect(f.service.resolveAttention(decision)).rejects.toThrow("evidence");
-    await f.service.resolveAttention({
-      ...decision,
-      evidence: "Exact previous invocation is quiescent.",
-    });
-    await f.service.tick();
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).stateId).toBe(
-      instance.stateId,
-    );
+  const history = f.service.listStateHistory({
+    instanceId: instance.instanceId,
+    stateId: "check",
+  });
 
-    const history = f.service.listStateHistory({
-      instanceId: instance.instanceId,
-      stateId: "check",
-    });
-
-    expect(history.items[0]).toMatchObject({ attempts: 1, exitTrigger: "failed" });
-  } finally {
-    f.database.close();
-  }
+  expect(history.items[0]).toMatchObject({ attempts: 1, exitTrigger: "failed" });
 });
 
 test("safe retry uses finite backoff and a fresh attempt after verified quiescence", async () => {
-  const f = setup();
+  const f = fixture();
 
-  try {
-    const { instance } = await publish(f, (d) => ({
-      ...d,
-      states: d.states.map((s) =>
-        s.kind === "command"
-          ? { ...s, maxAttempts: 3, action: { ...s.action, retrySafety: "adapter-verified" } }
-          : s,
-      ),
-    }));
+  const { instance } = await publish(f, (d) => ({
+    ...d,
+    states: d.states.map((s) =>
+      s.kind === "command"
+        ? { ...s, maxAttempts: 3, action: { ...s.action, retrySafety: "adapter-verified" } }
+        : s,
+    ),
+  }));
 
-    signal(f.service, instance.instanceId);
-    await f.service.tick();
-    const first = f.adapter.starts[0]!;
-    f.adapter.settle(first, {
-      status: "quiescent",
-      confirmedLive: false,
-      retrySafe: true,
-      result: { type: "failed", payload: {} },
-    });
-    f.advance();
-    await f.service.tick();
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).phase).toBe("retry-wait");
-    expect(f.adapter.starts).toHaveLength(1);
-    f.advance(4999);
-    await f.service.tick();
-    expect(f.adapter.starts).toHaveLength(1);
-    f.advance(1);
-    await f.service.tick();
-    expect(f.adapter.starts).toHaveLength(2);
-    expect(f.adapter.starts[1]?.attemptId).not.toBe(first.attemptId);
-  } finally {
-    f.database.close();
-  }
+  signal(f.service, instance.instanceId);
+  await f.service.tick();
+  const first = f.adapter.starts[0]!;
+  f.adapter.settle(first, {
+    status: "quiescent",
+    confirmedLive: false,
+    retrySafe: true,
+    result: { type: "failed", payload: {} },
+  });
+  await advanceTick(f);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).phase).toBe("retry-wait");
+  expect(f.adapter.starts).toHaveLength(1);
+  await advanceTick(f, 4999);
+  expect(f.adapter.starts).toHaveLength(1);
+  await advanceTick(f, 1);
+  expect(f.adapter.starts).toHaveLength(2);
+  expect(f.adapter.starts[1]?.attemptId).not.toBe(first.attemptId);
 });
 
 test("repair rounds share an exact source budget across state visits", async () => {
-  const f = setup();
+  const f = fixture();
 
-  try {
-    const { instance } = await publish(f, (d) => {
-      const a = agentGraph(d);
+  const { instance } = await publish(f, (d) => {
+    const a = agentGraph(d);
 
-      return {
-        ...a,
-        contextSchema: {
-          type: "object",
-          properties: { sourceSha: { type: "string" } },
-          required: ["sourceSha"],
-          additionalProperties: false,
-        },
-        initialContext: { sourceSha: "a".repeat(40) },
-        transitions: [
-          ...a.transitions,
-          {
-            id: "tr_repair_budget",
-            from: "check",
-            to: "needs-person",
-            trigger: { kind: "budget-exhausted" },
-            guard: null,
-            contextPatch: [],
-            priority: 9,
-          },
-        ],
-      };
-    });
-
-    for (let n = 0; n < 2; n++) {
-      signal(f.service, instance.instanceId, String(n));
-      await f.service.tick();
-      const invocation = f.adapter.starts.at(-1)!;
-      f.service.submitResult(
+    return {
+      ...a,
+      contextSchema: {
+        type: "object",
+        properties: { sourceSha: { type: "string" } },
+        required: ["sourceSha"],
+        additionalProperties: false,
+      },
+      initialContext: { sourceSha: "a".repeat(40) },
+      transitions: [
+        ...a.transitions,
         {
-          instanceId: instance.instanceId,
-          entryId: invocation.entryId,
-          invocationId: invocation.invocationId,
-          attemptId: invocation.attemptId,
-          generation: invocation.generation,
-          result: { outcome: "done", payload: {} },
+          id: "tr_repair_budget",
+          from: "check",
+          to: "needs-person",
+          trigger: { kind: "budget-exhausted" },
+          guard: null,
+          contextPatch: [],
+          priority: 9,
         },
-        { kind: "worker", threadId: `thread-${invocation.attemptId}` },
-      );
-      f.adapter.settle(invocation, { status: "quiescent", confirmedLive: false });
-      f.advance(30001);
-      await f.service.tick();
-    }
+      ],
+    };
+  });
 
-    signal(f.service, instance.instanceId, "third");
+  for (let n = 0; n < 2; n++) {
+    signal(f.service, instance.instanceId, String(n));
     await f.service.tick();
-    await f.service.tick();
-    expect(f.adapter.starts).toHaveLength(2);
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).stateId).toBe(
-      "needs-person",
-    );
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).budgets[0]).toMatchObject(
-      { used: 2, limit: 2, subject: "a".repeat(40) },
-    );
-  } finally {
-    f.database.close();
+    const invocation = f.adapter.starts.at(-1)!;
+    f.service.submitResult(workerResult(invocation), {
+      kind: "worker",
+      threadId: `thread-${invocation.attemptId}`,
+    });
+    f.adapter.settle(invocation, { status: "quiescent", confirmedLive: false });
+    await advanceTick(f, 30001);
   }
+
+  signal(f.service, instance.instanceId, "third");
+  await f.service.tick();
+  await f.service.tick();
+  expect(f.adapter.starts).toHaveLength(2);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).stateId).toBe(
+    "needs-person",
+  );
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).budgets[0]).toMatchObject({
+    used: 2,
+    limit: 2,
+    subject: "a".repeat(40),
+  });
 });
 
 test("event filters reject before acceptance and conflicting accepted IDs retain their original error", async () => {
-  const f = setup();
+  const f = fixture();
 
-  try {
-    const { instance } = await publish(f, (d) => ({
-      ...d,
-      states: d.states.map((s) =>
-        s.kind === "wait"
-          ? {
-              ...s,
-              triggers: s.triggers.map((t) =>
-                t.kind === "event" ? { ...t, filter: { branch: "main" } } : t,
-              ),
-            }
-          : s,
-      ),
-    }));
+  const { instance } = await publish(f, (d) => ({
+    ...d,
+    states: d.states.map((s) =>
+      s.kind === "wait"
+        ? {
+            ...s,
+            triggers: s.triggers.map((t) =>
+              t.kind === "event" ? { ...t, filter: { branch: "main" } } : t,
+            ),
+          }
+        : s,
+    ),
+  }));
 
-    const sub = f.service
-      .eventCatalog({ instanceId: instance.instanceId })
-      .find((e) => e.eventType === "check.requested")!;
+  const sub = f.service
+    .eventCatalog({ instanceId: instance.instanceId })
+    .find((e) => e.eventType === "check.requested")!;
 
-    const event = {
-      instanceId: instance.instanceId,
-      entryId: instance.entryId,
-      subscriptionId: sub.subscriptionId,
-      epoch: sub.epoch,
-      sourceId: "source",
-      eventId: "filtered",
-      subject: "commit",
-      type: sub.eventType,
-      payload: { branch: "other" },
-    };
+  const event = {
+    instanceId: instance.instanceId,
+    entryId: instance.entryId,
+    subscriptionId: sub.subscriptionId,
+    epoch: sub.epoch,
+    sourceId: "source",
+    eventId: "filtered",
+    subject: "commit",
+    type: sub.eventType,
+    payload: { branch: "other" },
+  };
 
-    expect(() => f.service.signalInstance(event)).toThrow("does not match");
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).pendingResultCount).toBe(
-      0,
-    );
-    f.service.signalInstance({ ...event, payload: { branch: "main" } });
-    expect(() => f.service.signalInstance(event)).toThrow("different content");
-  } finally {
-    f.database.close();
-  }
+  expect(() => f.service.signalInstance(event)).toThrow("does not match");
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).pendingResultCount).toBe(0);
+  f.service.signalInstance({ ...event, payload: { branch: "main" } });
+  expect(() => f.service.signalInstance(event)).toThrow("different content");
 });
 
 test("a result received after its coordinator deadline cancels immediately and never advances as success", async () => {
-  const f = setup();
-
-  try {
-    const { instance } = await publish(f, agentGraph);
-    signal(f.service, instance.instanceId);
-    await f.service.tick();
-    const invocation = f.adapter.starts[0]!;
-    f.advance(31000);
-    f.service.submitResult(
-      {
-        instanceId: instance.instanceId,
-        entryId: invocation.entryId,
-        invocationId: invocation.invocationId,
-        attemptId: invocation.attemptId,
-        generation: invocation.generation,
-        result: { outcome: "done", payload: {} },
-      },
-      { kind: "worker", threadId: `thread-${invocation.attemptId}` },
-    );
-    await f.service.tick();
-    expect(f.adapter.cancellations).toContain(invocation.attemptId);
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).entryId).toBe(
-      invocation.entryId,
-    );
-    f.adapter.settle(invocation, { status: "quiescent", confirmedLive: false });
-    f.advance();
-    await f.service.tick();
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).stateId).toBe(
-      "needs-person",
-    );
-  } finally {
-    f.database.close();
-  }
+  const { f, instance, invocation } = await startAgent();
+  f.advance(31000);
+  f.service.submitResult(workerResult(invocation), {
+    kind: "worker",
+    threadId: `thread-${invocation.attemptId}`,
+  });
+  await f.service.tick();
+  expect(f.adapter.cancellations).toContain(invocation.attemptId);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).entryId).toBe(
+    invocation.entryId,
+  );
+  f.adapter.settle(invocation, { status: "quiescent", confirmedLive: false });
+  await advanceTick(f);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).stateId).toBe(
+    "needs-person",
+  );
 });
 
 test("unmatched cancellation enters attention instead of leaving an executing terminal step", async () => {
-  const f = setup();
-
-  try {
-    const { instance } = await publish(f, (d) => {
-      const removed = new Set(
-        d.transitions.filter((e) => e.trigger.kind === "cancelled").map((e) => e.id),
-      );
-
-      return {
-        ...d,
-        transitions: d.transitions.filter((e) => !removed.has(e.id)),
-        layout: {
-          ...d.layout,
-          edgeLabels: Object.fromEntries(
-            Object.entries(d.layout.edgeLabels).filter(([edgeId]) => !removed.has(edgeId)),
-          ),
-        },
-      };
-    });
-
-    signal(f.service, instance.instanceId);
-    await f.service.tick();
-    const invocation = f.adapter.starts[0]!;
-    f.service.controlInstance({
-      instanceId: instance.instanceId,
-      expectedControlRevision: 0,
-      operation: "cancel-step",
-      entryId: invocation.entryId,
-      invocationId: invocation.invocationId,
-      requestId: "cancel",
-    });
-    f.adapter.settle(invocation, {
-      status: "quiescent",
-      confirmedLive: false,
-      result: { type: "cancelled", payload: {} },
-    });
-    f.advance();
-    await f.service.tick();
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).phase).toBe(
-      "needs-person",
+  const { f, instance, invocation } = await startAgent((d) => {
+    const removed = new Set(
+      d.transitions.filter((e) => e.trigger.kind === "cancelled").map((e) => e.id),
     );
-    expect(f.service.listAttention({ instanceId: instance.instanceId })[0]?.invocationId).toBe(
-      invocation.invocationId,
-    );
-  } finally {
-    f.database.close();
-  }
+
+    return {
+      ...d,
+      transitions: d.transitions.filter((e) => !removed.has(e.id)),
+      layout: {
+        ...d.layout,
+        edgeLabels: Object.fromEntries(
+          Object.entries(d.layout.edgeLabels).filter(([edgeId]) => !removed.has(edgeId)),
+        ),
+      },
+    };
+  });
+
+  f.service.controlInstance({
+    instanceId: instance.instanceId,
+    expectedControlRevision: 0,
+    operation: "cancel-step",
+    entryId: invocation.entryId,
+    invocationId: invocation.invocationId,
+    requestId: "cancel",
+  });
+  f.adapter.settle(invocation, {
+    status: "quiescent",
+    confirmedLive: false,
+    result: { type: "cancelled", payload: {} },
+  });
+  await advanceTick(f);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).phase).toBe("needs-person");
+  expect(f.service.listAttention({ instanceId: instance.instanceId })[0]?.invocationId).toBe(
+    invocation.invocationId,
+  );
 });
 
 test("cancellation intent survives a structured agent result while stopping", async () => {
-  const f = setup();
-
-  try {
-    const { instance } = await publish(f, agentGraph);
-    signal(f.service, instance.instanceId);
-    await f.service.tick();
-    const invocation = f.adapter.starts[0]!;
-    f.service.controlInstance({
-      instanceId: instance.instanceId,
-      expectedControlRevision: 0,
-      operation: "stop",
-      requestId: "stop",
-    });
-    f.service.submitResult(
-      {
-        instanceId: instance.instanceId,
-        entryId: invocation.entryId,
-        invocationId: invocation.invocationId,
-        attemptId: invocation.attemptId,
-        generation: invocation.generation,
-        result: { outcome: "done", payload: {} },
-      },
-      { kind: "worker", threadId: `thread-${invocation.attemptId}` },
-    );
-    f.advance();
-    await f.service.tick();
-    expect(f.adapter.cancellations).toContain(invocation.attemptId);
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).steps[0]?.status).toBe(
-      "cancel-requested",
-    );
-    f.adapter.settle(invocation, { status: "quiescent", confirmedLive: false });
-    f.advance();
-    await f.service.tick();
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).lifecycle).toBe(
-      "stopped",
-    );
-  } finally {
-    f.database.close();
-  }
+  const { f, instance, invocation } = await startAgent();
+  f.service.controlInstance({
+    instanceId: instance.instanceId,
+    expectedControlRevision: 0,
+    operation: "stop",
+    requestId: "stop",
+  });
+  f.service.submitResult(workerResult(invocation), {
+    kind: "worker",
+    threadId: `thread-${invocation.attemptId}`,
+  });
+  await advanceTick(f);
+  expect(f.adapter.cancellations).toContain(invocation.attemptId);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).steps[0]?.status).toBe(
+    "cancel-requested",
+  );
+  f.adapter.settle(invocation, { status: "quiescent", confirmedLive: false });
+  await advanceTick(f);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).lifecycle).toBe("stopped");
 });
 
 test("internal timer ingress respects the global pending cap and preserves accepted external work", async () => {
-  const f = setup();
+  const f = fixture();
 
-  try {
-    const { instance } = await publish(f, (d) => {
-      const waiting = d.states.find((s) => s.kind === "wait")!;
+  const { instance } = await publish(f, (d) => {
+    const waiting = d.states.find((s) => s.kind === "wait")!;
 
-      return {
-        ...d,
-        states: [
-          {
-            ...waiting,
-            triggers: [
-              { kind: "event", eventType: "check.requested", filter: {} },
-              ...Array.from(
-                { length: 31 },
-                () =>
-                  ({
-                    kind: "check",
-                    everyMs: 30000,
-                  }) satisfies import("../src/contracts/definition.js").WaitTrigger,
-              ),
-            ],
-          },
-        ],
-        transitions: [],
-        layout: { initial: { x: 0, y: 0 }, nodes: {}, edges: {}, edgeLabels: {} },
-      };
-    });
+    return {
+      ...d,
+      states: [
+        {
+          ...waiting,
+          triggers: [
+            { kind: "event", eventType: "check.requested", filter: {} },
+            ...Array.from(
+              { length: 31 },
+              () =>
+                ({
+                  kind: "check",
+                  everyMs: 30000,
+                }) satisfies import("../src/contracts/definition.js").WaitTrigger,
+            ),
+          ],
+        },
+      ],
+      transitions: [],
+      layout: { initial: { x: 0, y: 0 }, nodes: {}, edges: {}, edgeLabels: {} },
+    };
+  });
 
-    f.service.controlInstance({
-      instanceId: instance.instanceId,
-      expectedControlRevision: 0,
-      operation: "pause",
-      requestId: "pause",
-    });
+  f.service.controlInstance({
+    instanceId: instance.instanceId,
+    expectedControlRevision: 0,
+    operation: "pause",
+    requestId: "pause",
+  });
 
-    for (let n = 0; n < 1000; n++) signal(f.service, instance.instanceId, String(n));
-    f.advance(31000);
-    f.service.controlInstance({
-      instanceId: instance.instanceId,
-      expectedControlRevision: 1,
-      operation: "resume",
-      requestId: "resume",
-    });
-    await f.service.tick();
+  for (let n = 0; n < 1000; n++) signal(f.service, instance.instanceId, String(n));
+  f.advance(31000);
+  f.service.controlInstance({
+    instanceId: instance.instanceId,
+    expectedControlRevision: 1,
+    operation: "resume",
+    requestId: "resume",
+  });
+  await f.service.tick();
+  expect(
+    f.service.inspectInstance({ instanceId: instance.instanceId }).pendingResultCount,
+  ).toBeLessThanOrEqual(1000);
+
+  for (let n = 0; n < 40; n++) {
+    await advanceTick(f, 30001);
     expect(
       f.service.inspectInstance({ instanceId: instance.instanceId }).pendingResultCount,
     ).toBeLessThanOrEqual(1000);
-
-    for (let n = 0; n < 40; n++) {
-      f.advance(30001);
-      await f.service.tick();
-      expect(
-        f.service.inspectInstance({ instanceId: instance.instanceId }).pendingResultCount,
-      ).toBeLessThanOrEqual(1000);
-    }
-
-    expect(f.adapter.starts).toHaveLength(0);
-    expect(
-      f.database
-        .prepare(
-          "SELECT COUNT(*) AS count FROM sm_history WHERE instance_id=? AND kind='event' AND json_extract(document,'$.type')='check.requested'",
-        )
-        .get(instance.instanceId),
-    ).toEqual({ count: 1000 });
-  } finally {
-    f.database.close();
   }
+
+  expect(f.adapter.starts).toHaveLength(0);
+  expect(
+    f.database
+      .prepare(
+        "SELECT COUNT(*) AS count FROM sm_history WHERE instance_id=? AND kind='event' AND json_extract(document,'$.type')='check.requested'",
+      )
+      .get(instance.instanceId),
+  ).toEqual({ count: 1000 });
 });
 
 test("terminal reconciliation and transition publish the committed final revision", async () => {
-  const f = setup();
-
-  try {
-    const { instance } = await publish(f);
-    const changes: { kind: string; id: string; revision: number; inTransaction: boolean }[] = [];
-    f.service = createStateMachineService({
-      database: f.database,
-      adapter: f.adapter,
-      clock: f.time,
-      onChange(change) {
-        changes.push({ ...change, inTransaction: f.database.inTransaction });
-      },
-    });
-    signal(f.service, instance.instanceId);
-    await f.service.tick();
-    changes.length = 0;
-    f.adapter.settle(f.adapter.starts[0]!);
-    f.advance();
-    await f.service.tick();
-    const final = f.service.inspectInstance({ instanceId: instance.instanceId });
-    expect(final.stateId).toBe(instance.stateId);
-    expect(changes.at(-1)).toEqual({
-      kind: "instance",
-      id: instance.instanceId,
-      revision: final.revision,
-      inTransaction: false,
-    });
-    changes.length = 0;
-    f.advance();
-    await f.service.tick();
-    expect(changes).toEqual([]);
-  } finally {
-    f.database.close();
-  }
+  const f = fixture();
+  const { instance } = await publish(f);
+  const changes = trackChanges(f);
+  signal(f.service, instance.instanceId);
+  await f.service.tick();
+  changes.length = 0;
+  f.adapter.settle(f.adapter.starts[0]!);
+  await advanceTick(f);
+  const final = f.service.inspectInstance({ instanceId: instance.instanceId });
+  expect(final.stateId).toBe(instance.stateId);
+  expect(changes.at(-1)).toEqual({
+    kind: "instance",
+    id: instance.instanceId,
+    revision: final.revision,
+    inTransaction: false,
+  });
+  changes.length = 0;
+  await advanceTick(f);
+  expect(changes).toEqual([]);
 });
 
 test("owned agent questions create attention until the exact interaction is answered", async () => {
-  const f = setup();
-
-  try {
-    const { instance } = await publish(f, agentGraph);
-    signal(f.service, instance.instanceId);
-    await f.service.tick();
-    const invocation = f.adapter.starts[0]!;
-    const threadId = `thread-${invocation.attemptId}`;
-    f.adapter.settle(invocation, {
-      status: "running",
-      confirmedLive: true,
-      threadId,
-      waitingForPerson: { threadId, interactionId: "question-1" },
-    });
-    f.advance();
-    await f.service.tick();
-    const waiting = f.service.inspectInstance({ instanceId: instance.instanceId });
-    expect(waiting.phase).toBe("needs-person");
-    expect(waiting.steps[0]).toMatchObject({ threadId, confirmedLive: true, status: "running" });
-    const first = f.service.listAttention({ instanceId: instance.instanceId });
-    expect(first).toHaveLength(1);
-    expect(first[0]).toMatchObject({
-      kind: "agent-input",
-      invocationId: invocation.invocationId,
-      interactionId: "question-1",
-      decisions: [],
-    });
-    f.advance();
-    await f.service.tick();
-    expect(f.service.listAttention({ instanceId: instance.instanceId })).toHaveLength(1);
-    f.adapter.settle(invocation, {
-      status: "running",
-      confirmedLive: true,
-      threadId,
-      waitingForPerson: { threadId, interactionId: "question-2" },
-    });
-    f.advance();
-    await f.service.tick();
-    expect(f.service.listAttention({ instanceId: instance.instanceId })).toEqual([
-      expect.objectContaining({ interactionId: "question-2" }),
-    ]);
-    f.adapter.settle(invocation, { status: "running", confirmedLive: true, threadId });
-    f.advance();
-    await f.service.tick();
-    expect(f.service.listAttention({ instanceId: instance.instanceId })).toEqual([]);
-    expect(f.service.inspectInstance({ instanceId: instance.instanceId })).toMatchObject({
-      phase: "executing",
-      entryId: invocation.entryId,
-    });
-    expect(
-      f.database.prepare("SELECT COUNT(*) AS count FROM sm_invocations WHERE owned=1").get(),
-    ).toEqual({ count: 1 });
-    expect(f.adapter.starts).toHaveLength(1);
-  } finally {
-    f.database.close();
-  }
+  const { f, instance, invocation } = await startAgent();
+  const threadId = `thread-${invocation.attemptId}`;
+  f.adapter.settle(invocation, {
+    status: "running",
+    confirmedLive: true,
+    threadId,
+    waitingForPerson: { threadId, interactionId: "question-1" },
+  });
+  await advanceTick(f);
+  const waiting = f.service.inspectInstance({ instanceId: instance.instanceId });
+  expect(waiting.phase).toBe("needs-person");
+  expect(waiting.steps[0]).toMatchObject({ threadId, confirmedLive: true, status: "running" });
+  const first = f.service.listAttention({ instanceId: instance.instanceId });
+  expect(first).toHaveLength(1);
+  expect(first[0]).toMatchObject({
+    kind: "agent-input",
+    invocationId: invocation.invocationId,
+    interactionId: "question-1",
+    decisions: [],
+  });
+  await advanceTick(f);
+  expect(f.service.listAttention({ instanceId: instance.instanceId })).toHaveLength(1);
+  f.adapter.settle(invocation, {
+    status: "running",
+    confirmedLive: true,
+    threadId,
+    waitingForPerson: { threadId, interactionId: "question-2" },
+  });
+  await advanceTick(f);
+  expect(f.service.listAttention({ instanceId: instance.instanceId })).toEqual([
+    expect.objectContaining({ interactionId: "question-2" }),
+  ]);
+  f.adapter.settle(invocation, { status: "running", confirmedLive: true, threadId });
+  await advanceTick(f);
+  expect(f.service.listAttention({ instanceId: instance.instanceId })).toEqual([]);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId })).toMatchObject({
+    phase: "executing",
+    entryId: invocation.entryId,
+  });
+  expect(
+    f.database.prepare("SELECT COUNT(*) AS count FROM sm_invocations WHERE owned=1").get(),
+  ).toEqual({ count: 1 });
+  expect(f.adapter.starts).toHaveLength(1);
 });
 
 test("clean stop resolves the current manual gate in attention counts and records", async () => {
@@ -766,15 +697,7 @@ test("reload resolves legacy stopped gates and publishes the committed attention
   f.database
     .prepare("UPDATE sm_instances SET lifecycle='stopped', document=? WHERE id=?")
     .run(JSON.stringify(stored), instance.instanceId);
-  const changes: { kind: string; id: string; revision: number; inTransaction: boolean }[] = [];
-  f.service = createStateMachineService({
-    database: f.database,
-    adapter: f.adapter,
-    clock: f.time,
-    onChange(change) {
-      changes.push({ ...change, inTransaction: f.database.inTransaction });
-    },
-  });
+  const changes = trackChanges(f);
   const current = f.service.inspectInstance({ instanceId: instance.instanceId });
   expect(f.service.listAttention({ instanceId: instance.instanceId })).toEqual([]);
   expect(f.service.countMachineAttention({ machineId: machine.machineId })).toBe(0);

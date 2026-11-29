@@ -155,7 +155,7 @@
 }
 
 .fv-parallel-agents-setup .fv-ps-step:nth-of-type(2) {
-  animation-name: fv-ps-in-1;
+  animation-name: fv-step-10;
 }
 
 .fv-parallel-agents-setup .fv-ps-step:nth-of-type(3) {
@@ -171,7 +171,7 @@
 }
 
 .fv-parallel-agents-setup .fv-ps-step:nth-of-type(4) {
-  animation-name: fv-ps-in-5;
+  animation-name: fv-step-28;
 }
 
 .fv-parallel-agents-setup .fv-ps-out {
@@ -194,26 +194,6 @@
   }
 
   9%,
-  93% {
-    opacity: 1;
-    transform: none;
-  }
-
-  98%,
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
-@keyframes fv-ps-in-1 {
-  0%,
-  10% {
-    opacity: 0;
-    transform: translateY(0.5em);
-  }
-
-  15%,
   93% {
     opacity: 1;
     transform: none;
@@ -286,26 +266,6 @@
   }
 }
 
-@keyframes fv-ps-in-5 {
-  0%,
-  28% {
-    opacity: 0;
-    transform: translateY(0.5em);
-  }
-
-  33%,
-  93% {
-    opacity: 1;
-    transform: none;
-  }
-
-  98%,
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
 @keyframes fv-ps-in-6 {
   0%,
   34% {
@@ -363,13 +323,5 @@
   100% {
     opacity: 0;
     transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-parallel-agents-setup *,
-  .fv-parallel-agents-setup *::before,
-  .fv-parallel-agents-setup *::after {
-    animation: none !important;
   }
 }

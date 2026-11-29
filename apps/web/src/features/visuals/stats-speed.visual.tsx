@@ -1,3 +1,4 @@
+import "./stats-speed.css";
 import type { CSSProperties } from "react";
 
 export const label =

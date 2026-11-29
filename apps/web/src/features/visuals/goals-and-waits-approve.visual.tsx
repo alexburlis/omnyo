@@ -1,3 +1,6 @@
+import "./goals-and-waits-approve.css";
+import { FvCursor } from "./primitives";
+
 export const label =
   "An agent's proposal in the Inbox to watch the staging health URL, with the exact key shown. Accepting it moves the chat to Waiting, where Omnyo checks the URL every minute and shows when it checks next.";
 
@@ -40,13 +43,11 @@ export function Visual() {
           <small className="is-later">checked 3× · next 09:45</small>
         </span>
       </div>
-      <div className="fv-ga-toast">
+      <div className="fv-toast fv-ga-toast">
         <span>Accepted</span>
         <em>Undo</em>
       </div>
-      <svg className="fv-ga-cursor" viewBox="0 0 16 20">
-        <path d="M2 1.5v14.2l3.6-3.4 2.3 5.4 2.4-1-2.3-5.3h5z" />
-      </svg>
+      <FvCursor className="fv-cursor fv-ga-cursor" />
     </div>
   );
 }

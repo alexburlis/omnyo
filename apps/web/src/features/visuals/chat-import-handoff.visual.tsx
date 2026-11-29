@@ -1,3 +1,6 @@
+import "./chat-import-handoff.css";
+import { FvCheck } from "./primitives";
+
 export const label =
   "Moving work over from Conductor: after the prompt from the switch guide, the agent checks git, reads the old transcript and writes a handoff with the goal, what is done, the decisions made and what is left.";
 
@@ -9,22 +12,18 @@ const HANDOFF = [
 ] as const;
 
 function Check() {
-  return (
-    <svg viewBox="0 0 16 16">
-      <path d="m3.5 8.4 2.9 2.9 6.1-6.6" />
-    </svg>
-  );
+  return <FvCheck />;
 }
 
 export function Visual() {
   return (
     <div className="fv fv-chat-import-handoff" aria-hidden="true">
-      <header className="fv-ch-bar">
+      <header className="fv-bar fv-ch-bar">
         <b>Pick up CSV export</b>
         <small>harbor-ledger · Claude Code</small>
       </header>
-      <div className="fv-ch-thread">
-        <p className="fv-ch-you">
+      <div className="fv-thread fv-ch-thread">
+        <p className="fv-you fv-ch-you">
           I was working on this in Conductor. Write me a short handoff: the
           goal, what&apos;s done, the decisions made, and what&apos;s left. Wait
           for my OK.

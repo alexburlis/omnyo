@@ -153,7 +153,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     <>
       {loadError ? (
         <div
-          className="cnv-project-section-error"
+          className="absolute z-[4] p-2 bg-card text-destructive"
           role="alert"
           style={{ left: section.x, top: section.y }}
         >

@@ -237,17 +237,11 @@
 }
 
 .fv-stats-fabric .fv-sf-cursor {
-  position: absolute;
   top: 55%;
   left: 56%;
   width: 1.25em;
   height: 1.55em;
-  fill: var(--fv-ink);
-  stroke: var(--fv-canvas);
-  stroke-width: 1.2;
-  stroke-linejoin: round;
   filter: drop-shadow(0 0.15em 0.3em var(--sf-cursor-shadow));
-  opacity: 0;
   animation: fv-sf-cursor var(--sf-loop) cubic-bezier(0.45, 0, 0.2, 1) infinite
     both;
 }
@@ -367,12 +361,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fv-stats-fabric *,
-  .fv-stats-fabric *::before,
-  .fv-stats-fabric *::after {
-    animation: none !important;
-  }
-
   .fv-stats-fabric .fv-sf-filter {
     opacity: 0;
   }

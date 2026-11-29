@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
 import { experimental_Icon as Icon, useSdk } from "@omnyo/plugin-sdk/app";
-import { Button } from "./ui/button";
-import { FIELD_FOCUS_RING_CLASS } from "./ui/focus-ring";
+import { Button } from "@omnyo/shared-ui/button";
+import { FIELD_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 
 const loopSchema = z.object({
   prompt: z.string(),
@@ -185,23 +185,25 @@ export function LoopSection({ source }: { source: LoopSource }) {
           <>
             <Button
               variant="ghost"
+              size="xs"
               disabled={busy}
               onClick={() => run(source.stop, "Could not stop the loop. Try again.")}
             >
               Stop loop
             </Button>
-            <Button disabled={busy} onClick={() => setDraft(loop.prompt)}>
+            <Button variant="soft" size="xs" disabled={busy} onClick={() => setDraft(loop.prompt)}>
               <Icon name="Edit" className="size-3.5" aria-hidden="true" />
               Edit
             </Button>
           </>
         ) : (
           <>
-            <Button variant="ghost" disabled={busy} onClick={() => setDraft(null)}>
+            <Button variant="ghost" size="xs" disabled={busy} onClick={() => setDraft(null)}>
               Cancel
             </Button>
             <Button
               variant="default"
+              size="xs"
               disabled={busy || trimmed === "" || trimmed === loop.prompt}
               onClick={() => run(() => source.edit(trimmed), "Could not save the loop. Try again.")}
             >

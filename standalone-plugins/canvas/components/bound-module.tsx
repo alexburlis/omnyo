@@ -131,7 +131,10 @@ export function BoundModule({ binding, dataset, source }: BoundModuleProps) {
   return (
     <div className="cnv-module">
       {source?.status === "error" ? (
-        <p className="cnv-editor-error" role="status">
+        <p
+          className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+          role="status"
+        >
           Refresh failed: {source.error}. Last successful data remains below.
         </p>
       ) : null}
@@ -144,8 +147,10 @@ export function BoundModule({ binding, dataset, source }: BoundModuleProps) {
         <p>Choose a numeric column for this module.</p>
       ) : binding.view === "metric" ? (
         <div className="cnv-bound-metric">
-          <div className="cnv-module-header">{numeric.label}</div>
-          <div className="cnv-module-value">
+          <div className="flex items-baseline justify-between flex-wrap gap-x-4 gap-y-2">
+            {numeric.label}
+          </div>
+          <div className="text-[34px] font-semibold leading-[1.15] tracking-[-0.035em]">
             {cellText(dataset.rows[0]?.[numeric.key], binding.format)}
           </div>
           {dataset.provenance.unit ? (

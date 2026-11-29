@@ -311,6 +311,10 @@ export class CanvasJournal {
 
     if (entry === undefined) throw this.error(`History change ${changeId} is not retained`);
 
+    return this.parseEntry(entry);
+  }
+
+  private parseEntry(entry: HistoryRecord): HistoryEntry {
     return historyEntrySchema.parse({
       id: entry.id,
       revision: entry.revision,
@@ -326,20 +330,7 @@ export class CanvasJournal {
   }
 
   history(threadId: string): CanvasHistory {
-    const entries: HistoryEntry[] = this.records(threadId).map((entry) =>
-      historyEntrySchema.parse({
-        id: entry.id,
-        revision: entry.revision,
-        actor: entry.actor,
-        label: entry.label,
-        createdAt: entry.created_at,
-        state: entry.state,
-        fields: z.array(patchSchema).parse(JSON.parse(entry.fields_json)),
-        lastAction: entry.activity_action,
-        lastActor: entry.activity_actor,
-        lastActivityAt: entry.activity_at,
-      }),
-    );
+    const entries: HistoryEntry[] = this.records(threadId).map((entry) => this.parseEntry(entry));
 
     const undo = this.candidate(threadId, "undo");
     const redo = this.candidate(threadId, "redo");

@@ -299,7 +299,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
         >
           <Icon
             name={collapsed ? "ChevronRight" : "ChevronDown"}
-            className="bt-chevron"
+            className="size-3 shrink-0"
             aria-hidden
           />
         </button>
@@ -308,7 +308,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
       )}
       {renaming ? (
         <input
-          className="bt-rename"
+          className="flex-1 min-w-0 h-[27px] px-1 py-0.5 border border-ring rounded bg-background text-foreground text-xs outline-none"
           aria-label="Chat title"
           autoFocus
           value={title}
@@ -357,7 +357,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
         </a>
       )}
       {family && depth === 0 ? (
-        <span className="bt-original" title="Original chat">
+        <span className="shrink-0 text-[9px] text-muted-foreground mx-0.5" title="Original chat">
           Original
         </span>
       ) : null}
@@ -371,7 +371,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
         </span>
       ) : null}
       {shortcut ? (
-        <kbd className="bt-shortcut">{shortcut.label}</kbd>
+        <kbd className="text-[10px] text-muted-foreground">{shortcut.label}</kbd>
       ) : icon ? (
         <span
           className="bt-status"
@@ -416,7 +416,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
             Open in split
           </MenuItem>
         ) : null}
-        <Menu.Separator className="bt-menu-separator" />
+        <Menu.Separator className="h-px m-1 bg-border" />
         <MenuItem
           icon="Edit"
           onSelect={() => {
@@ -441,7 +441,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
         >
           {thread.isUnread ? "Mark as read" : "Mark as unread"}
         </MenuItem>
-        <Menu.Separator className="bt-menu-separator" />
+        <Menu.Separator className="h-px m-1 bg-border" />
         <MenuItem
           icon="Archive"
           disabled={isActionDisabled("archive")}
@@ -702,24 +702,30 @@ function BranchTree({ activeThreadId, onNavigate, isCompactViewport }: PluginThr
         </ActionMenu>
       </div>
       {status !== "ready" ? (
-        <p className="bt-notice" role={status === "error" ? "alert" : "status"}>
+        <p
+          className="m-0 p-2.5 text-xs text-muted-foreground"
+          role={status === "error" ? "alert" : "status"}
+        >
           {status === "error"
             ? "Could not load chats. Reload Omnyo to try again."
             : "Loading chats…"}
         </p>
       ) : null}
       {status === "ready" && entries.length === 0 ? (
-        <p className="bt-notice">Your chats will appear here.</p>
+        <p className="m-0 p-2.5 text-xs text-muted-foreground">Your chats will appear here.</p>
       ) : null}
-      <div className="bt-scroll" ref={scrollRef}>
-        <div className="bt-list-space" style={{ height: virtualizer.getTotalSize() }}>
+      <div
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] px-1.5 pb-2"
+        ref={scrollRef}
+      >
+        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((virtual) => {
             const item = entries[virtual.index];
 
             return (
               <div
                 key={item.key}
-                className="bt-list-item"
+                className="absolute inset-x-0 top-0 bottom-auto w-full"
                 style={{ transform: `translateY(${virtual.start}px)` }}
               >
                 {item.kind === "chat" ? (
@@ -740,10 +746,10 @@ function BranchTree({ activeThreadId, onNavigate, isCompactViewport }: PluginThr
                   >
                     <Icon
                       name={item.collapsed ? "ChevronRight" : "ChevronDown"}
-                      className="bt-chevron"
+                      className="size-3 shrink-0"
                       aria-hidden
                     />
-                    <span className="bt-heading-title">{item.label}</span>
+                    <span className="flex-1 min-w-0 truncate text-start">{item.label}</span>
                     <span className="bt-count">{item.count}</span>
                   </button>
                 )}

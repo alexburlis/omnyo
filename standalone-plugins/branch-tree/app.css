@@ -3,11 +3,6 @@
   height: 14px;
   flex-shrink: 0;
 }
-.bt-chevron {
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
-}
 .bt-branch-button {
   display: inline-flex;
   align-items: center;
@@ -22,7 +17,7 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.bt-branch-button:hover {
+:is(.bt-branch-button, .bt-disclosure, .bt-icon-button):hover {
   color: var(--foreground);
   background: var(--accent);
 }
@@ -55,22 +50,6 @@
   margin-inline-start: auto;
   opacity: 1;
 }
-.bt-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto hidden;
-  scrollbar-gutter: stable;
-  padding: 0 6px 8px;
-}
-.bt-list-space {
-  position: relative;
-  width: 100%;
-}
-.bt-list-item {
-  position: absolute;
-  inset: 0 0 auto;
-  width: 100%;
-}
 .bt-heading {
   display: flex;
   align-items: center;
@@ -91,14 +70,6 @@
 }
 .bt-heading:hover {
   color: var(--foreground);
-}
-.bt-heading-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: start;
 }
 .bt-count {
   flex-shrink: 0;
@@ -146,10 +117,6 @@
   cursor: pointer;
   border-radius: 4px;
 }
-.bt-disclosure:hover {
-  background: var(--accent);
-  color: var(--foreground);
-}
 .bt-junction[data-branch="true"]::before {
   content: "";
   position: absolute;
@@ -184,12 +151,6 @@
 .bt-chat-link[data-unread="true"] .bt-chat-title {
   font-weight: 600;
 }
-.bt-original {
-  flex-shrink: 0;
-  font-size: 9px;
-  color: var(--muted-foreground);
-  margin-inline: 2px;
-}
 .bt-icon-button {
   display: inline-flex;
   align-items: center;
@@ -213,10 +174,6 @@
 .bt-row-branch:disabled {
   opacity: 1;
 }
-.bt-icon-button:hover {
-  background: var(--accent);
-  color: var(--foreground);
-}
 .bt-status {
   display: flex;
   align-items: center;
@@ -228,22 +185,6 @@
 }
 .bt-status[data-tone="accent"] {
   color: var(--foreground);
-}
-.bt-shortcut {
-  font-size: 10px;
-  color: var(--muted-foreground);
-}
-.bt-rename {
-  flex: 1;
-  min-width: 0;
-  height: 27px;
-  padding: 2px 4px;
-  border: 1px solid var(--ring);
-  border-radius: 4px;
-  background: var(--background);
-  color: var(--foreground);
-  font-size: 12px;
-  outline: none;
 }
 .bt-menu {
   z-index: 100;
@@ -273,17 +214,6 @@
 .bt-menu-item[data-disabled] {
   opacity: 0.5;
   cursor: default;
-}
-.bt-menu-separator {
-  height: 1px;
-  margin: 4px;
-  background: var(--border);
-}
-.bt-notice {
-  margin: 0;
-  padding: 10px;
-  font-size: 12px;
-  color: var(--muted-foreground);
 }
 .bt-branch-button:focus-visible,
 .bt-icon-button:focus-visible,

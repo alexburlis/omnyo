@@ -14,7 +14,7 @@ import {
   synthesizedOverview,
 } from "./fixtures/project-canvas";
 import { projectFit } from "../components/project-geometry";
-import { CompactViewportOverrideProvider } from "../ui/components/ui/hooks/use-compact-viewport";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 beforeEach(() => {
   localStorage.clear();

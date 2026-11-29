@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
+import { nextAnimationFrames } from "../../test-harness/playwright-plugin-app.mjs";
+
+const runExecFile = promisify(execFile);
 
 // Failure contracts at the real rendered browser/RPC boundary: unavailable
 // data must be visible, all ten dimensions must remain selectable, model
@@ -28,9 +32,11 @@ import { chromium } from "@playwright/test";
 // unrelated host React updates while the CSS request remains pending.
 const origin = process.env.OMNYO_TEST_URL;
 
-const pluginInventory = JSON.parse(
-  execFileSync("omnyo", ["plugin", "list", "--json"], { encoding: "utf8" }),
-);
+const { stdout: inventoryStdout } = await runExecFile("omnyo", ["plugin", "list", "--json"], {
+  encoding: "utf8",
+});
+
+const pluginInventory = JSON.parse(inventoryStdout);
 
 const bundle = pluginInventory.plugins.find((plugin) => plugin.id === "stats")?.app?.bundle;
 
@@ -199,14 +205,7 @@ async function stylesheetAcceptance() {
   );
 }
 
-async function frames(page) {
-  await page.evaluate(
-    () =>
-      new Promise((resolveFrame) =>
-        requestAnimationFrame(() => requestAnimationFrame(resolveFrame)),
-      ),
-  );
-}
+const frames = (page) => nextAnimationFrames(page, 2);
 
 async function geometry(page, view) {
   await frames(page);
@@ -264,34 +263,41 @@ function assertGeometry(before, after, label) {
   return maxDelta;
 }
 
-async function layoutAcceptance(width, view) {
-  const page = await browser.newPage({ viewport: { width, height: 1000 } });
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(() => {
-    const allowed = new WeakSet();
-    const NativeWebSocket = window.WebSocket;
+const jsonOk = (result) => ({
+  status: 200,
+  contentType: "application/json",
+  body: JSON.stringify({ ok: true, result }),
+});
 
-    window.__statsLayout = { sockets: [], shifts: [] };
-    window.WebSocket = class extends NativeWebSocket {
-      constructor(...args) {
-        super(...args);
-        window.__statsLayout.sockets.push(this);
-        this.addEventListener(
-          "message",
-          (event) => {
-            if (allowed.has(event)) return;
+function installSignalSuppressionInit(allowEmit) {
+  const allowed = allowEmit ? new WeakSet() : null;
+  const NativeWebSocket = window.WebSocket;
 
-            try {
-              const value = JSON.parse(event.data);
+  if (allowed) window.__statsLayout = { sockets: [], shifts: [] };
 
-              if (value.type === "plugin-signal" && value.pluginId === "stats")
-                event.stopImmediatePropagation();
-            } catch {}
-          },
-          true,
-        );
-      }
-    };
+  window.WebSocket = class extends NativeWebSocket {
+    constructor(...args) {
+      super(...args);
+
+      if (allowed) window.__statsLayout.sockets.push(this);
+      this.addEventListener(
+        "message",
+        (event) => {
+          if (allowed?.has(event)) return;
+
+          try {
+            const value = JSON.parse(event.data);
+
+            if (value.type === "plugin-signal" && value.pluginId === "stats")
+              event.stopImmediatePropagation();
+          } catch {}
+        },
+        true,
+      );
+    }
+  };
+
+  if (allowed) {
     window.__statsLayout.emit = (data = true) => {
       const socket = window.__statsLayout.sockets.find((candidate) => candidate.readyState === 1);
 
@@ -309,7 +315,14 @@ async function layoutAcceptance(width, view) {
       allowed.add(event);
       socket.dispatchEvent(event);
     };
+  }
+}
 
+async function layoutAcceptance(width, view) {
+  const page = await browser.newPage({ viewport: { width, height: 1000 } });
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(installSignalSuppressionInit, true);
+  await page.addInitScript(() => {
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries())
         if (entry.sources.some((source) => source.node?.closest?.('[data-testid="stats-panel"]')))
@@ -409,21 +422,17 @@ async function layoutAcceptance(width, view) {
         contentType: "application/json",
         body: JSON.stringify({
           ok: true,
-          result:
-            method === "summary" ? summary() : method === "health" ? health() : { accepted: true },
+          result: rpcResult(method, input),
         }),
       });
   });
 
-  const awaitPending = async () => {
-    const deadline = performance.now() + 15000;
-
-    while (pending.length === 0) {
-      if (performance.now() >= deadline)
-        throw new Error(`${view}/${width} awaited Stats report was not requested`);
-      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
-    }
-  };
+  const awaitPending = () =>
+    waitUntil(
+      () => pending.length > 0,
+      15000,
+      `${view}/${width} awaited Stats report was not requested`,
+    );
 
   const release = async () => {
     hold = false;
@@ -434,31 +443,29 @@ async function layoutAcceptance(width, view) {
       await reply(next.route, next.input);
     }
 
-    await page
-      .getByTestId("stats-panel")
-      .filter({ has: page.getByTestId("summary-generated").filter({ hasText: /\d/ }) })
-      .waitFor();
-    await page.waitForFunction(
-      () =>
-        document.querySelector('[data-testid="stats-panel"]')?.getAttribute("aria-busy") ===
-        "false",
-    );
-    await frames(page);
+    await waitPanelLoaded(page);
+  };
+
+  const runStage = async (trigger) => {
+    await trigger();
+    await page.getByTestId("stats-footer").waitFor({ state: "attached" });
+    await awaitPending();
+    await page.evaluate(() => document.fonts.ready);
+    const before = await geometry(page, view);
+
+    await page.evaluate(() => {
+      window.__statsLayout.shifts = [];
+    });
+    await release();
+
+    return { before, after: await geometry(page, view) };
   };
 
   const routePath = `/plugins/stats/stats${view === "overview" ? "" : `/${view === "speed" ? "speed" : "coverage"}`}`;
 
-  await page.goto(`${origin}${routePath}`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("stats-footer").waitFor({ state: "attached" });
-  await awaitPending();
-  await page.evaluate(() => document.fonts.ready);
-  const initial = await geometry(page, view);
-
-  await page.evaluate(() => {
-    window.__statsLayout.shifts = [];
-  });
-  await release();
-  const loaded = await geometry(page, view);
+  const { before: initial, after: loaded } = await runStage(() =>
+    page.goto(`${origin}${routePath}`, { waitUntil: "domcontentloaded" }),
+  );
 
   if (view === "overview") {
     const readability = await page.locator('.stats-chart[data-metric="tps"]').evaluate((chart) => {
@@ -537,18 +544,10 @@ async function layoutAcceptance(width, view) {
   hold = true;
   const updateShifts = await page.evaluate(() => window.__statsLayout.shifts);
 
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByTestId("stats-footer").waitFor({ state: "attached" });
-  await awaitPending();
-  await page.evaluate(() => document.fonts.ready);
-  const reloading = await geometry(page, view);
+  const { before: reloading, after: reloaded } = await runStage(() =>
+    page.reload({ waitUntil: "domcontentloaded" }),
+  );
 
-  await page.evaluate(() => {
-    window.__statsLayout.shifts = [];
-  });
-  await release();
-
-  const reloaded = await geometry(page, view);
   let reloadDelta;
 
   try {
@@ -626,45 +625,31 @@ async function layoutAcceptance(width, view) {
 
   if (view === "overview" && width === 1360) {
     hold = false;
-    const before = { ...requestCounts };
-    await page.evaluate(() => {
-      for (let index = 0; index < 100; index++) window.__statsLayout.emit(false);
-    });
-    const deadline = performance.now() + 10000;
 
-    while (requestCounts.summary === before.summary) {
-      if (performance.now() > deadline)
-        throw new Error("live-only signal burst did not update summary");
-      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
-    }
+    const triggerBurst = async (dataChanged, key, message) => {
+      const before = { ...requestCounts };
 
-    await page.waitForTimeout(1000);
+      await page.evaluate((changed) => {
+        for (let index = 0; index < 100; index++) window.__statsLayout.emit(changed);
+      }, dataChanged);
+      await waitUntil(() => requestCounts[key] !== before[key], 10000, message);
+      await page.waitForTimeout(1000);
 
-    const liveOnly = {
-      summary: requestCounts.summary - before.summary,
-      report: requestCounts.report - before.report,
+      return {
+        summary: requestCounts.summary - before.summary,
+        report: requestCounts.report - before.report,
+      };
     };
+
+    const liveOnly = await triggerBurst(
+      false,
+      "summary",
+      "live-only signal burst did not update summary",
+    );
 
     assert.equal(liveOnly.summary, 1, "100 coalesced live-only signals must make one summary read");
     assert.equal(liveOnly.report, 0, "live-only ticks must not redraw report/facets");
-    const beforeData = { ...requestCounts };
-    await page.evaluate(() => {
-      for (let index = 0; index < 100; index++) window.__statsLayout.emit(true);
-    });
-    const dataDeadline = performance.now() + 10000;
-
-    while (requestCounts.report === beforeData.report) {
-      if (performance.now() > dataDeadline)
-        throw new Error("data signal burst did not update report");
-      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
-    }
-
-    await page.waitForTimeout(1000);
-
-    const data = {
-      summary: requestCounts.summary - beforeData.summary,
-      report: requestCounts.report - beforeData.report,
-    };
+    const data = await triggerBurst(true, "report", "data signal burst did not update report");
 
     assert.equal(data.report, 1, "100 coalesced data signals must make one report read");
     const chartFocusTargets = await page.locator('svg[role="group"][tabindex="0"]').count();
@@ -771,6 +756,37 @@ const health = () => ({
   lastPageMs: 3,
   roleReadFailures: 0,
 });
+
+function rpcResult(method, input = {}) {
+  return method === "summary"
+    ? summary()
+    : method === "health"
+      ? health()
+      : method === "refresh"
+        ? { accepted: true }
+        : report(input);
+}
+
+async function waitUntil(check, timeoutMs, message) {
+  const deadline = performance.now() + timeoutMs;
+
+  while (!check()) {
+    if (performance.now() >= deadline) throw new Error(message);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+  }
+}
+
+async function waitPanelLoaded(page, timeout) {
+  await page
+    .getByTestId("stats-panel")
+    .filter({ has: page.getByTestId("summary-generated").filter({ hasText: /\d/ }) })
+    .waitFor(timeout ? { timeout } : undefined);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="stats-panel"]')?.getAttribute("aria-busy") === "false",
+  );
+  await frames(page);
+}
 
 function report(input = {}) {
   const now = Date.now();
@@ -901,25 +917,14 @@ async function installFixtures(page, mode = () => "normal") {
 
     if (method === "report") fixtureQueries.push(input);
 
-    let result =
-      method === "summary"
-        ? summary()
-        : method === "health"
-          ? health()
-          : method === "refresh"
-            ? { accepted: true }
-            : report(input);
+    let result = rpcResult(method, input);
 
     if (method === "report" && mode() === "empty")
       result = { ...result, groups: [], groupCount: 0, speeds: [], counters: makeCounters(0) };
 
     if (method === "report" && mode() === "history-error")
       result.health.error = "Fixture history could not be read";
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ ok: true, result }),
-    });
+    await route.fulfill(jsonOk(result));
   });
 }
 
@@ -939,41 +944,10 @@ try {
       preview.on("response", (response) => {
         void recordAsset(response).catch((error) => errors.push(error.message));
       });
-      // Static screenshots retain actual public RPC values. Suppress only Stats
-      // realtime signals during capture so component replacement cannot race the
-      // screenshot; separate layout/redraw cases exercise the real signal boundary.
-      await preview.addInitScript(() => {
-        const OriginalWebSocket = window.WebSocket;
-        window.WebSocket = class extends OriginalWebSocket {
-          constructor(...args) {
-            super(...args);
-            this.addEventListener(
-              "message",
-              (event) => {
-                try {
-                  const value = JSON.parse(event.data);
-
-                  if (value.type === "plugin-signal" && value.pluginId === "stats")
-                    event.stopImmediatePropagation();
-                } catch {}
-              },
-              true,
-            );
-          }
-        };
-      });
+      await preview.addInitScript(installSignalSuppressionInit, false);
       await preview.goto(`${origin}/plugins/stats/stats`);
       await preview.getByTestId("stats-fabric").waitFor({ timeout: 30000 });
-      await preview
-        .getByTestId("summary-generated")
-        .filter({ hasText: /\d/ })
-        .waitFor({ timeout: 30000 });
-      await preview.waitForFunction(
-        () =>
-          document.querySelector('[data-testid="stats-panel"]')?.getAttribute("aria-busy") ===
-          "false",
-      );
-      await frames(preview);
+      await waitPanelLoaded(preview, 30000);
       await preview
         .getByTestId("stats-panel")
         .screenshot({ path: `${evidence}/stats-desktop.png` });
@@ -1399,11 +1373,7 @@ try {
                 ? health()
                 : { accepted: true };
 
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({ ok: true, result }),
-        });
+        await route.fulfill(jsonOk(result));
       });
       await race.goto(`${origin}/plugins/stats/stats`);
       const range = race.getByLabel("Range", { exact: true });
@@ -1420,11 +1390,7 @@ try {
         .getByText("all model Alpha", { exact: true })
         .waitFor();
       assert.ok(heldRoute);
-      await heldRoute.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true, result: report({ range: "week", groupBy: "model" }) }),
-      });
+      await heldRoute.fulfill(jsonOk(report({ range: "week", groupBy: "model" })));
       await race.evaluate(
         () =>
           new Promise((resolveFrame) =>

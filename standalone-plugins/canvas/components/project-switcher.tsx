@@ -103,8 +103,12 @@ export function OtherCanvases({
         <Icon name="ChevronRight" className="cnv-project-row-caret" aria-hidden />
         <span className="cnv-project-row">
           <Icon name="GridView" className="cnv-project-icon" aria-hidden />
-          <span className="cnv-project-row-label">Other canvases</span>
-          {list.length > 0 ? <span className="cnv-project-tag">{list.length}</span> : null}
+          <span className="flex-1 min-w-0 truncate">Other canvases</span>
+          {list.length > 0 ? (
+            <span className="flex-none px-1.5 rounded-full bg-muted text-muted-foreground text-2xs leading-[18px]">
+              {list.length}
+            </span>
+          ) : null}
         </span>
       </summary>
       <div role="group">
@@ -117,7 +121,7 @@ export function OtherCanvases({
             onClick={onRetry}
           >
             <Icon name="CircleAlert" className="cnv-project-icon" aria-hidden />
-            <span className="cnv-project-row-label">{error} Try again</span>
+            <span className="flex-1 min-w-0 truncate">{error} Try again</span>
           </button>
         ) : null}
         {list.map((canvas) => (
@@ -131,8 +135,12 @@ export function OtherCanvases({
             onClick={() => onOpen(canvas.projectId)}
           >
             <Icon name="GridView" className="cnv-project-icon" aria-hidden />
-            <span className="cnv-project-row-label">{canvas.name}</span>
-            {canvas.unread ? <span className="cnv-project-tag">New</span> : null}
+            <span className="flex-1 min-w-0 truncate">{canvas.name}</span>
+            {canvas.unread ? (
+              <span className="flex-none px-1.5 rounded-full bg-muted text-muted-foreground text-2xs leading-[18px]">
+                New
+              </span>
+            ) : null}
           </button>
         ))}
       </div>

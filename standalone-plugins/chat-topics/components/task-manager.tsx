@@ -221,9 +221,13 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
           open={open}
           onOpenChange={setOpen}
           srLabel="Task Manager overview"
-          contentClassName="ct-task-drawer"
+          contentClassName="p-0"
         >
-          <div id={id} ref={panel} className="ct-task-overview ct-task-overview-compact">
+          <div
+            id={id}
+            ref={panel}
+            className="ct-task-overview static w-full h-[min(460px,75dvh)] border-0 shadow-none animate-none"
+          >
             {content}
           </div>
         </ResponsiveDrawerShell>

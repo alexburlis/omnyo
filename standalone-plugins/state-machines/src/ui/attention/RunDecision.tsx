@@ -20,7 +20,7 @@ export function RunDecision({ interaction, submit }: PluginPendingInteractionPro
 
   if (!parsed.success)
     return (
-      <p className="stm-text-sm stm-text-muted">
+      <p className="m-0 text-sm text-muted-foreground">
         This decision can't be shown here. Open State Machines to answer it.
       </p>
     );
@@ -29,12 +29,15 @@ export function RunDecision({ interaction, submit }: PluginPendingInteractionPro
 
   return (
     <article className="stm-attention stm-attention--inline" aria-labelledby={titleId}>
-      <h3 id={titleId} className="stm-sr-only">
+      <h3 id={titleId} className="sr-only">
         {item.machineName}: {item.title}
       </h3>
       <AttentionContext item={item} />
       {item.lastError === null ? null : (
-        <p className="stm-attention-error" role="alert">
+        <p
+          className="m-0 px-3 py-2 rounded-[10px] border border-surface-destructive-border bg-surface-destructive text-destructive-text text-xs"
+          role="alert"
+        >
           {item.lastError}
         </p>
       )}

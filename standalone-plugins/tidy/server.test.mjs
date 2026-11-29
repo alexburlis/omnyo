@@ -234,6 +234,10 @@ test("optional input does not create a competing archive veto", async (t) => {
   assert.deepEqual((await rpc("ready_ids")).threadIds, ["done"]);
 });
 
+async function assertReadyIds(rpc, expected) {
+  assert.deepEqual((await rpc("ready_ids")).threadIds, expected);
+}
+
 test("retains Not done until a new input arrives", async (t) => {
   const { rpc, state } = await fixture(t);
   await rpc("ready_ids");
@@ -241,11 +245,11 @@ test("retains Not done until a new input arrives", async (t) => {
     threadId: "done",
     dismissed: true,
   });
-  assert.deepEqual((await rpc("ready_ids")).threadIds, []);
+  await assertReadyIds(rpc, []);
   state.threads[0].lastReadAt = Date.now();
-  assert.deepEqual((await rpc("ready_ids")).threadIds, []);
+  await assertReadyIds(rpc, []);
   state.inputs.set("done", 2);
-  assert.deepEqual((await rpc("ready_ids")).threadIds, ["done"]);
+  await assertReadyIds(rpc, ["done"]);
 });
 
 test("an automatic compaction neither records nor clears Not done", async (t) => {
@@ -253,11 +257,11 @@ test("an automatic compaction neither records nor clears Not done", async (t) =>
   await rpc("ready_ids");
   state.maintenance.set("done", [3]);
   await rpc("dismiss", { threadId: "done" });
-  assert.deepEqual((await rpc("ready_ids")).threadIds, []);
+  await assertReadyIds(rpc, []);
   state.maintenance.set("done", [3, 5]);
-  assert.deepEqual((await rpc("ready_ids")).threadIds, []);
+  await assertReadyIds(rpc, []);
   state.inputs.set("done", 7);
-  assert.deepEqual((await rpc("ready_ids")).threadIds, ["done"]);
+  await assertReadyIds(rpc, ["done"]);
 });
 
 test("dismissal publishes an Open work status for every sidebar client", async (t) => {
@@ -292,17 +296,17 @@ test("a failed sidebar update leaves the suggestion available for retry", async 
   await rpc("ready_ids");
   state.workFailure = true;
   await assert.rejects(rpc("dismiss", { threadId: "done" }), /work update unavailable/);
-  assert.deepEqual((await rpc("ready_ids")).threadIds, ["done"]);
+  await assertReadyIds(rpc, ["done"]);
 });
 
 test("a new server snapshot removes readiness without waiting for a prediction cache", async (t) => {
   const { rpc, state } = await fixture(t);
-  assert.deepEqual((await rpc("ready_ids")).threadIds, ["done"]);
+  await assertReadyIds(rpc, ["done"]);
   state.threads[0].work = work(false, {
     primary: { label: "working", reason: { code: "owned-work", text: "Release job running" } },
     archive: { eligible: false, recommended: false, reason: "Release job running" },
   });
-  assert.deepEqual((await rpc("ready_ids")).threadIds, []);
+  await assertReadyIds(rpc, []);
 });
 
 test("keeps the last known list and reports it while the shared snapshot cannot be read", async (t) => {
@@ -346,12 +350,31 @@ function changeCallback(state) {
   return changed.callback;
 }
 
-async function runService(t, host) {
+async function startReadiness(t, host, state) {
   const service = host.harness.runService("readiness");
   t.after(async () => {
     service.controller.abort();
     await service.done;
   });
+
+  if (state) await settled(() => state.listCalls === 1);
+}
+
+function holdNextList(state) {
+  let release;
+  state.listHold = new Promise((resolve) => {
+    release = resolve;
+  });
+
+  const started = new Promise((resolve) => {
+    state.listStarted = resolve;
+  });
+
+  return { release, started };
+}
+
+function signalCount(host) {
+  return host.harness.realtimeSignals.at(-1)?.payload.threadIds.length;
 }
 
 async function settled(condition) {
@@ -369,13 +392,13 @@ test("rereads only a changed chat and publishes its new recommendation", async (
     { id: "later", work: work(false) },
   ]);
 
-  await runService(t, host);
-  await settled(() => state.subscriptions.length >= 2 && state.listCalls === 1);
-  await settled(() => host.harness.realtimeSignals.at(-1)?.payload.threadIds.length === 1);
+  await startReadiness(t, host, state);
+  await settled(() => state.subscriptions.length >= 2);
+  await settled(() => signalCount(host) === 1);
 
   state.threads[1].work = work();
   changeCallback(state)({ id: "later", changes: ["work-changed"] });
-  await settled(() => host.harness.realtimeSignals.at(-1)?.payload.threadIds.length === 2);
+  await settled(() => signalCount(host) === 2);
 
   assert.equal(state.listCalls, 1);
   assert.deepEqual(state.idReads, [["later"]]);
@@ -384,13 +407,12 @@ test("rereads only a changed chat and publishes its new recommendation", async (
 for (const change of ["queue-changed", "interactions-changed"]) {
   test(`rereads a chat after ${change}`, async (t) => {
     const { state, host } = await fixture(t);
-    await runService(t, host);
-    await settled(() => state.listCalls === 1);
-    await settled(() => host.harness.realtimeSignals.at(-1)?.payload.threadIds.length === 1);
+    await startReadiness(t, host, state);
+    await settled(() => signalCount(host) === 1);
 
     state.threads[0].work = work(false);
     changeCallback(state)({ id: "done", changes: [change] });
-    await settled(() => host.harness.realtimeSignals.at(-1)?.payload.threadIds.length === 0);
+    await settled(() => signalCount(host) === 0);
     assert.equal(state.listCalls, 1);
   });
 }
@@ -398,13 +420,12 @@ for (const change of ["queue-changed", "interactions-changed"]) {
 test("a periodic full read heals a change that was never announced", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const { state, host } = await fixture(t);
-  await runService(t, host);
-  await settled(() => state.listCalls === 1);
-  await settled(() => host.harness.realtimeSignals.at(-1)?.payload.threadIds.length === 1);
+  await startReadiness(t, host, state);
+  await settled(() => signalCount(host) === 1);
 
   state.threads[0].work = work(false);
   t.mock.timers.tick(5 * 60_000);
-  await settled(() => host.harness.realtimeSignals.at(-1)?.payload.threadIds.length === 0);
+  await settled(() => signalCount(host) === 0);
   assert.equal(state.listCalls, 2);
 });
 
@@ -414,8 +435,7 @@ test("a stream of changes on one chat cannot hold back another chat's recommenda
     { id: "noisy", status: "active", work: work(false) },
   ]);
 
-  await runService(t, host);
-  await settled(() => state.listCalls === 1);
+  await startReadiness(t, host, state);
 
   const callback = changeCallback(state);
   state.listStarted = () => callback({ id: "noisy", changes: ["work-changed"] });
@@ -428,17 +448,9 @@ test("a stream of changes on one chat cannot hold back another chat's recommenda
 
 test("a change during a full read keeps a removed chat out of the applied snapshot", async (t) => {
   const { state, host, rpc } = await fixture(t, [{ id: "done", work: work(false) }]);
-  await runService(t, host);
-  await settled(() => state.listCalls === 1);
+  await startReadiness(t, host, state);
 
-  let release;
-  state.listHold = new Promise((resolve) => {
-    release = resolve;
-  });
-
-  const started = new Promise((resolve) => {
-    state.listStarted = resolve;
-  });
+  const { release, started } = holdNextList(state);
 
   state.threads[0].work = work();
   const pending = rpc("ready_ids");
@@ -591,20 +603,9 @@ test("check explains its own running turn and the recorded assessment", async (t
 
 test("a newer work change prevents an older list response from restoring readiness", async (t) => {
   const { rpc, state, host } = await fixture(t);
-  const service = host.harness.runService("readiness");
-  t.after(async () => {
-    service.controller.abort();
-    await service.done;
-  });
-  assert.deepEqual((await rpc("ready_ids")).threadIds, ["done"]);
-  let release;
-  state.listHold = new Promise((resolve) => {
-    release = resolve;
-  });
-
-  const started = new Promise((resolve) => {
-    state.listStarted = resolve;
-  });
+  await startReadiness(t, host);
+  await assertReadyIds(rpc, ["done"]);
+  const { release, started } = holdNextList(state);
 
   const stale = rpc("queue_get");
   await started;
@@ -613,16 +614,11 @@ test("a newer work change prevents an older list response from restoring readine
     archive: { eligible: false, recommended: false, reason: "A new job is running" },
   });
 
-  const changed = state.subscriptions.find(
-    (subscription) => subscription.event === "thread:changed",
-  );
-
-  assert.ok(changed);
-  changed.callback({ id: "done", changes: ["work-changed"] });
+  changeCallback(state)({ id: "done", changes: ["work-changed"] });
   release();
   const result = await stale;
   assert.deepEqual(result.entries, []);
-  assert.deepEqual((await rpc("ready_ids")).threadIds, []);
+  await assertReadyIds(rpc, []);
 });
 
 async function settle() {
@@ -723,6 +719,19 @@ test("one pinned approval archives only the reviewed, unchanged chats in the pro
   );
 });
 
+async function proposeSetup(t, extra = [{ id: "first", work: work() }]) {
+  const result = await fixture(t, [{ id: "source", work: work(false) }, ...extra]);
+  await result.host.harness.runCli(["propose"], { threadId: "source" });
+
+  return result;
+}
+
+async function assertProposalWithdrawn(host) {
+  await settle();
+  assert.deepEqual(host.harness.pendingInteractions, []);
+  assert.deepEqual(await openProposals(host), []);
+}
+
 test("propose tells the agent the approval is pinned and never pastes a directive", async (t) => {
   const { host } = await fixture(t, [
     { id: "source", work: work(false) },
@@ -742,13 +751,11 @@ test("propose tells the agent the approval is pinned and never pastes a directiv
 });
 
 test("withdraws the pinned approval once no listed chat is still ready", async (t) => {
-  const { host, state, rpc } = await fixture(t, [
-    { id: "source", work: work(false) },
+  const { host, state, rpc } = await proposeSetup(t, [
     { id: "first", work: work() },
     { id: "second", work: work() },
   ]);
 
-  await host.harness.runCli(["propose"], { threadId: "source" });
   state.threads.find(({ id }) => id === "first").work = work(false);
   await rpc("ready_ids");
   await settle();
@@ -756,18 +763,11 @@ test("withdraws the pinned approval once no listed chat is still ready", async (
 
   state.threads.find(({ id }) => id === "second").archivedAt = Date.now();
   await rpc("ready_ids");
-  await settle();
-  assert.deepEqual(host.harness.pendingInteractions, []);
-  assert.deepEqual(await openProposals(host), []);
+  await assertProposalWithdrawn(host);
 });
 
 test("Not now settles the approval without archiving", async (t) => {
-  const { host, state } = await fixture(t, [
-    { id: "source", work: work(false) },
-    { id: "first", work: work() },
-  ]);
-
-  await host.harness.runCli(["propose"], { threadId: "source" });
+  const { host, state } = await proposeSetup(t);
   host.harness.cancelInteraction(host.harness.pendingInteractions[0].id);
   await settle();
   assert.deepEqual(await openProposals(host), []);
@@ -775,33 +775,20 @@ test("Not now settles the approval without archiving", async (t) => {
 });
 
 test("archiving the source chat withdraws its approval", async (t) => {
-  const { host, state } = await fixture(t, [
-    { id: "source", work: work(false) },
-    { id: "first", work: work() },
-  ]);
-
-  await host.harness.runCli(["propose"], { threadId: "source" });
+  const { host, state } = await proposeSetup(t);
   const source = state.threads.find(({ id }) => id === "source");
   await host.harness.emitThreadEvent("thread.archived", { thread: source });
-  await settle();
-  assert.deepEqual(host.harness.pendingInteractions, []);
-  assert.deepEqual(await openProposals(host), []);
+  await assertProposalWithdrawn(host);
 });
 
 test("re-pins an interrupted approval after the plugin restarts", async (t) => {
-  const { host } = await fixture(t, [
-    { id: "source", work: work(false) },
-    { id: "first", work: work() },
-  ]);
-
-  await host.harness.runCli(["propose"], { threadId: "source" });
+  const { host } = await proposeSetup(t);
   const restarted = await host.harness.lifecycle.reload(plugin);
   t.after(() => restarted.harness.lifecycle.dispose());
   assert.equal((await openProposals(restarted)).length, 1);
   assert.deepEqual(restarted.harness.pendingInteractions, []);
 
-  const service = restarted.harness.runService("readiness");
-  t.after(() => service.controller.abort());
+  await startReadiness(t, restarted);
   await settle();
   assert.equal(restarted.harness.pendingInteractions.length, 1);
   assert.equal(restarted.harness.pendingInteractions[0].threadId, "source");
@@ -809,12 +796,9 @@ test("re-pins an interrupted approval after the plugin restarts", async (t) => {
 });
 
 test("an approval being answered stays pinned while its chats leave Ready", async (t) => {
-  const { host, state, rpc } = await fixture(t, [
-    { id: "source", work: work(false) },
+  const { host, state, rpc } = await proposeSetup(t, [
     { id: "first", title: "First", work: work() },
   ]);
-
-  await host.harness.runCli(["propose"], { threadId: "source" });
 
   const approval = await rpc("archive_approval", {
     sourceThreadId: "source",

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { useIsCompactViewport } from "../../../components/omnyo/components/ui/hooks/use-compact-viewport.js";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import type { InstanceView, StepView } from "../data/contract.js";
 import { useAttention, useInstance, useMachines } from "../data/hooks.js";
 import { lifecyclePresentation, phaseText, statusSummary } from "../data/projection.js";
@@ -196,17 +196,17 @@ function InstanceLoaded({
   const liveOverlay = useMemo(() => ({ instance, now, frozen }), [frozen, instance, now]);
 
   const statusLine = (
-    <p className="stm-text-sm">
-      <span className="stm-text-muted">{live ? "Now in " : "Ended in "}</span>
-      <span className="stm-text-strong">{stateTitle}</span>
+    <p className="m-0 text-sm">
+      <span className="text-muted-foreground">{live ? "Now in " : "Ended in "}</span>
+      <span className="font-medium">{stateTitle}</span>
       {statusSummary(stateTitle, instance.summary) === null ? null : (
         <span> · {statusSummary(stateTitle, instance.summary)}</span>
       )}
       {instance.phase === null ? null : (
-        <span className="stm-text-muted"> · {phaseText(instance.phase)}</span>
+        <span className="text-muted-foreground"> · {phaseText(instance.phase)}</span>
       )}
       {instance.pauseAfterStep && instance.lifecycle === "running" ? (
-        <span className="stm-text-muted"> · pausing after this step</span>
+        <span className="text-muted-foreground"> · pausing after this step</span>
       ) : null}
     </p>
   );
@@ -251,7 +251,7 @@ function InstanceLoaded({
       ]}
       title={instance.machineName}
       titleExtra={
-        <span className="stm-row stm-row--tight">
+        <span className="flex flex-wrap items-center gap-1">
           <Pill tone={presentation.tone}>
             {instance.lifecycle === "running" && instance.pauseAfterStep
               ? "Running · pausing after this step"
@@ -262,7 +262,7 @@ function InstanceLoaded({
       }
       statusLine={statusLine}
       actions={
-        <span className="stm-row stm-row--tight">
+        <span className="flex flex-wrap items-center gap-1">
           {instance.homeThreadId === null ? null : (
             <HomeChatButton threadId={instance.homeThreadId} />
           )}
@@ -305,24 +305,28 @@ function InstanceLoaded({
               tone="danger"
               title="This instance is held because its stored data didn't validate."
             >
-              <p className="stm-text-sm">
+              <p className="m-0 text-sm">
                 Code {instance.quarantined.code} · reference{" "}
-                <code className="stm-mono">{instance.quarantined.reference}</code>
+                <code className="font-mono">{instance.quarantined.reference}</code>
               </p>
             </Alert>
           )}
           {instance.unknownOutcomes.length > 0 && instance.lifecycle === "stopped" ? (
             <Alert tone="warning" title="Stopped with an unknown outcome.">
-              <p className="stm-text-sm">Check the attention card before starting again.</p>
+              <p className="m-0 text-sm">Check the attention card before starting again.</p>
             </Alert>
           ) : null}
         </>
       }
     >
-      <div className="stm-workspace">
-        <div className="stm-workspace-main">
-          <div className="stm-row stm-view-switch-row">
-            <div className="stm-toggle-group stm-view-switch" role="group" aria-label="View">
+      <div className="relative flex gap-4 flex-1 min-h-0">
+        <div className="flex flex-col gap-3 flex-1 min-w-0 min-h-0 overflow-auto">
+          <div className="flex flex-wrap items-center gap-2 stm-view-switch-row">
+            <div
+              className="inline-flex gap-0.5 p-0.5 rounded-lg bg-surface-recessed stm-view-switch"
+              role="group"
+              aria-label="View"
+            >
               {(["graph", "outline", "log"] as const).map((tab) => (
                 <button
                   key={tab}
@@ -336,7 +340,7 @@ function InstanceLoaded({
               ))}
             </div>
             {effectiveView === "graph" ? (
-              <label className="stm-check stm-text-sm">
+              <label className="stm-check m-0 text-sm">
                 <input
                   type="checkbox"
                   checked={follow}

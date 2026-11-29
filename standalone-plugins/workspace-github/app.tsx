@@ -63,27 +63,27 @@ import {
 } from "./components/workbench.js";
 import { BulkMergeDialog } from "./components/bulk-merge.js";
 import { StateGlyph } from "./components/glyphs.js";
-import { Button } from "./components/ui/button.js";
-import { DelayedLoading } from "./components/ui/delayed-loading.js";
+import { Button } from "@omnyo/shared-ui/button";
+import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "./components/ui/dialog.js";
-import { Icon } from "./components/ui/icon.js";
-import { Input } from "./components/ui/input.js";
+} from "@omnyo/shared-ui/dialog";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { Input } from "@omnyo/shared-ui/input";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "./components/ui/select.js";
-import { Skeleton } from "./components/ui/skeleton.js";
-import { Textarea } from "./components/ui/textarea.js";
-import { cn } from "./lib/utils.js";
+} from "@omnyo/shared-ui/select";
+import { Skeleton } from "@omnyo/shared-ui/skeleton";
+import { Textarea } from "@omnyo/shared-ui/textarea";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import "./workbench.css";
 
 const PANEL_PATH = "workspace-github";

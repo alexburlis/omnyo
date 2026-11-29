@@ -98,25 +98,13 @@
   color: var(--fv-soft);
 }
 
-.fv-inbox-spin {
+.fv-spin {
   width: 0.95em;
   height: 0.95em;
   border: 0.16em solid var(--fv-hair);
   border-top-color: var(--fv-ok);
   border-radius: 50%;
-  animation: fv-inbox-spin 1.4s linear infinite;
-}
-
-@keyframes fv-inbox-spin {
-  to {
-    transform: rotate(1turn);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-inbox-spin {
-    animation: none;
-  }
+  animation: fv-spin 1.4s linear infinite;
 }
 
 .fv-inbox-card {

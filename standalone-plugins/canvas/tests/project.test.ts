@@ -1436,7 +1436,7 @@ describe("project canvas storage", () => {
   });
 });
 
-it("invalidates a refresh across adoption and return without letting stale work replace the dataset", async () => {
+function pendingLoadFixture() {
   let release: ((value: LoadedSource) => void) | undefined;
   let started: (() => void) | undefined;
 
@@ -1448,10 +1448,16 @@ it("invalidates a refresh across adoption and return without letting stale work 
     release = resolve;
   });
 
-  const { service, sources, projects, db } = fixture(async () => {
-    started?.();
+  return { ready, started: () => started?.(), pending, release: () => release?.(data) };
+}
 
-    return pending;
+it("invalidates a refresh across adoption and return without letting stale work replace the dataset", async () => {
+  const load = pendingLoadFixture();
+
+  const { service, sources, projects, db } = fixture(async () => {
+    load.started();
+
+    return load.pending;
   });
 
   service.enable("origin", "user");
@@ -1467,7 +1473,7 @@ it("invalidates a refresh across adoption and return without letting stale work 
     }),
   );
   const refresh = sources.refresh("origin", "remote");
-  await ready;
+  await load.ready;
   const section = projects.adopt({ ...human, threadId: "origin", title: "Dashboard" });
   projects.return({ ...human, sectionId: section.id });
   db.prepare("UPDATE canvas_sources SET lease_until=? WHERE thread_id=? AND id=?").run(
@@ -1475,7 +1481,7 @@ it("invalidates a refresh across adoption and return without letting stale work 
     "origin",
     "remote",
   );
-  release?.(data);
+  load.release();
   await refresh;
   expect(sources.get("origin", "remote")?.dataset).toBeNull();
   expect(
@@ -1518,26 +1524,16 @@ it("pauses polling archived sections and resumes without changing source prefere
 });
 
 it("pauses a missing project's source polling, rejects late refresh data, and resumes on restoration", async () => {
-  let release: ((value: LoadedSource) => void) | undefined;
-  let started: (() => void) | undefined;
-
-  const ready = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-
-  const pending = new Promise<LoadedSource>((resolve) => {
-    release = resolve;
-  });
-
+  const load = pendingLoadFixture();
   let loads = 0;
 
   const { service, sources, projects, db } = fixture(async () => {
     loads++;
 
     if (loads !== 1) return { ...data, rows: [{ value: 20 }] };
-    started?.();
+    load.started();
 
-    return pending;
+    return load.pending;
   });
 
   const section = projects.createSection({ ...human, title: "Dashboard" });
@@ -1554,10 +1550,10 @@ it("pauses a missing project's source polling, rejects late refresh data, and re
   );
   db.prepare("UPDATE canvas_sources SET next_refresh_at=0 WHERE thread_id=?").run(section.id);
   const polling = sources.poll();
-  await ready;
+  await load.ready;
   projects.reconcile([], 1000);
   expect(projects.getSection(section.id)?.archivedAt).toBeNull();
-  release?.(data);
+  load.release();
   await polling;
   expect(sources.get(section.id, "remote")?.dataset).toBeNull();
   db.prepare("UPDATE canvas_sources SET next_refresh_at=0 WHERE thread_id=?").run(section.id);
@@ -1572,21 +1568,12 @@ it("pauses a missing project's source polling, rejects late refresh data, and re
 });
 
 it("never recreates a retired source when an earlier refresh completes late", async () => {
-  let release: ((value: LoadedSource) => void) | undefined;
-  let started: (() => void) | undefined;
-
-  const ready = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-
-  const pending = new Promise<LoadedSource>((resolve) => {
-    release = resolve;
-  });
+  const load = pendingLoadFixture();
 
   const { sources, projects, db } = fixture(async () => {
-    started?.();
+    load.started();
 
-    return pending;
+    return load.pending;
   });
 
   const section = projects.createSection({ ...human, title: "Dashboard" });
@@ -1600,10 +1587,10 @@ it("never recreates a retired source when an earlier refresh completes late", as
     }),
   );
   const refreshing = expect(sources.refresh(section.id, "remote")).rejects.toThrow(/removed/u);
-  await ready;
+  await load.ready;
   projects.reconcile([], 1000);
   projects.reconcile([], 1000 + 30 * 24 * 60 * 60 * 1000);
-  release?.(data);
+  load.release();
   await refreshing;
   expect(db.prepare("SELECT * FROM canvas_sources WHERE thread_id=?").all(section.id)).toEqual([]);
   expect(projects.getSection(section.id)).toBeNull();

@@ -73,7 +73,7 @@ export function Announcer({ children }: { children: ReactNode }) {
   return (
     <AnnounceContext.Provider value={announce}>
       {children}
-      <div className="stm-sr-only" aria-live="polite" role="status">
+      <div className="sr-only" aria-live="polite" role="status">
         {message}
       </div>
     </AnnounceContext.Provider>
@@ -99,7 +99,10 @@ export function MachineTabs({ machineId, active }: { machineId: string; active: 
   ];
 
   return (
-    <nav className="stm-tabs" aria-label="Machine sections">
+    <nav
+      className="flex gap-1 border-b border-border overflow-x-auto"
+      aria-label="Machine sections"
+    >
       {tabs.map((tab) => (
         <button
           key={tab.key}
@@ -200,17 +203,19 @@ export function Page({
           </ol>
         </nav>
       )}
-      <header className="stm-page-header">
-        <div className="stm-page-heading">
-          <h1 id="stm-page-title" className="stm-h1">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <h1 id="stm-page-title" className="m-0 text-base font-semibold">
             {title}
           </h1>
           {titleExtra}
         </div>
-        {actions === undefined ? null : <div className="stm-row stm-page-actions">{actions}</div>}
+        {actions === undefined ? null : (
+          <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
+        )}
       </header>
       {tabs}
-      {statusLine === undefined ? null : <div className="stm-status-line">{statusLine}</div>}
+      {statusLine === undefined ? null : <div className="-mt-1">{statusLine}</div>}
       <ReconnectBanner />
       {banner}
       <div className="stm-page-body">{children}</div>
@@ -228,7 +233,10 @@ export function ReconnectBanner() {
   if (connection !== "reconnecting") return null;
 
   return (
-    <div className="stm-reconnect" role="status">
+    <div
+      className="px-2.5 py-1.5 rounded-lg bg-surface-recessed text-xs text-muted-foreground"
+      role="status"
+    >
       Reconnecting… Live status may be out of date.
       {lastUpdate === null ? "" : ` Last update ${formatClock(lastUpdate)}.`}
     </div>

@@ -23,10 +23,7 @@
 }
 
 .fv-keyboard-answer .fv-keyboard-answer-you {
-  align-self: flex-end;
   padding: 0.45em 1em;
-  border-radius: 1em;
-  background: var(--fv-select);
   opacity: 0;
 }
 
@@ -40,14 +37,10 @@
 }
 
 .fv-keyboard-answer .fv-keyboard-answer-composer {
-  display: flex;
   align-items: center;
   justify-content: space-between;
   height: 3.2em;
   padding: 0 1em;
-  border: 1px solid var(--fv-hair);
-  border-radius: 1em;
-  background: var(--fv-raise);
   opacity: 0;
 }
 

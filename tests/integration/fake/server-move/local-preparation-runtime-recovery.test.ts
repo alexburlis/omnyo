@@ -27,10 +27,6 @@ import {
   type TestAppHarness,
 } from "../../../../apps/server/test/helpers/test-app.js";
 import {
-  seedHost,
-  seedPrimaryHost,
-} from "../../../../apps/server/test/helpers/seed.js";
-import {
   createTestServerMoveEnvironment,
   inspectResult,
   registerFakeDaemon,
@@ -41,6 +37,7 @@ import {
   readIncomingMoveState,
   writeIncomingMoveState,
 } from "../../../../apps/host-daemon/src/server-move/move-state.js";
+import { isProcessAlive, seedHostPair } from "./preparation-fixture.js";
 
 const boundary = vi.hoisted(() => ({
   pausedWrite: "",
@@ -126,18 +123,6 @@ interface LaunchObservation {
   current: LaunchReceipt | null;
 }
 
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH")
-      return false;
-    throw error;
-  }
-}
-
 async function stop(child: ChildProcess) {
   if (child.exitCode !== null || child.signalCode !== null) return;
   await new Promise<void>((resolve) => {
@@ -181,9 +166,7 @@ describe("RR1 runtime recovery through production owners", () => {
     await withTestHarness(
       { seedFirstPartyProviders: false },
       async (harness) => {
-        seedHost(harness.deps, { id: HOST });
-        seedPrimaryHost(harness.deps, HOST);
-        seedHost(harness.deps, { id: "host-target" });
+        seedHostPair(harness.deps, HOST, { id: "host-target" });
         const bytes = Buffer.from("inert RR1 package transport");
         const file = join(harness.config.dataDir, "rr1-package.tgz");
         await fs.writeFile(file, bytes);
@@ -261,7 +244,7 @@ describe("RR1 runtime recovery through production owners", () => {
               await stop(child);
 
               if (launched === null) throw new Error("Missing detached launch");
-              expect(alive(launched.pid)).toBe(true);
+              expect(isProcessAlive(launched.pid)).toBe(true);
               expect(
                 (
                   await readIncomingMoveState(
@@ -323,7 +306,7 @@ describe("RR1 runtime recovery through production owners", () => {
 
           if (process === null)
             throw new Error("Missing owned detached server");
-          expect(alive(process.pid)).toBe(true);
+          expect(isProcessAlive(process.pid)).toBe(true);
           expect(await fs.readFile(join(process.dataDir, "app.db"))).toEqual(
             database,
           );
@@ -341,9 +324,9 @@ describe("RR1 runtime recovery through production owners", () => {
           const process = launch.current;
 
           if (process !== null) {
-            if (alive(process.pid))
+            if (isProcessAlive(process.pid))
               globalThis.process.kill(-process.pid, "SIGKILL");
-            await expect.poll(() => alive(process.pid)).toBe(false);
+            await expect.poll(() => isProcessAlive(process.pid)).toBe(false);
             await fs.rm(process.root, { recursive: true, force: true });
           }
         }
@@ -388,8 +371,8 @@ describe("RR1 runtime recovery through production owners", () => {
           .createService()
           .abort({ type: "server_move.abort", moveId: command.moveId }),
       ).rejects.toThrow(/identity|ownership/u);
-      expect(alive(sentinel.pid)).toBe(true);
-      expect(alive(pending.pid)).toBe(true);
+      expect(isProcessAlive(sentinel.pid)).toBe(true);
+      expect(isProcessAlive(pending.pid)).toBe(true);
       expect(await fs.readFile(join(fixture.dataDir, "app.db"), "utf8")).toBe(
         "sqlite database bytes",
       );
@@ -421,8 +404,7 @@ describe("RR1 runtime recovery through production owners", () => {
       await withTestHarness(
         { seedFirstPartyProviders: false },
         async (harness) => {
-          seedHost(harness.deps, { id: HOST });
-          seedPrimaryHost(harness.deps, HOST);
+          seedHostPair(harness.deps, HOST);
 
           const daemon = registerFakeDaemon(harness, {
             hostId: HOST,
@@ -495,8 +477,7 @@ describe("RR1 runtime recovery through production owners", () => {
       await withTestHarness(
         { seedFirstPartyProviders: false },
         async (harness) => {
-          seedHost(harness.deps, { id: HOST });
-          seedPrimaryHost(harness.deps, HOST);
+          seedHostPair(harness.deps, HOST);
           boundary.syncDirectory = mode === "directory";
           boundary.syncPath =
             mode === "directory"
@@ -547,8 +528,7 @@ describe("RR1 runtime recovery through production owners", () => {
     await withTestHarness(
       { seedFirstPartyProviders: false },
       async (harness) => {
-        seedHost(harness.deps, { id: HOST });
-        seedPrimaryHost(harness.deps, HOST);
+        seedHostPair(harness.deps, HOST);
         const before = getAppSettings(harness.db);
         const entered = createDeferredPromise<void>();
         const release = createDeferredPromise<void>();

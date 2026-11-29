@@ -33,21 +33,26 @@ export function ActiveWork({
   const steps = activeSteps(instance);
 
   return (
-    <section className="stm-card" aria-labelledby="stm-active-work">
-      <h2 id="stm-active-work" className="stm-h2">
+    <section
+      className="flex flex-col gap-2 p-4 rounded-[10px] border border-border bg-card min-w-0"
+      aria-labelledby="stm-active-work"
+    >
+      <h2 id="stm-active-work" className="m-0 text-sm font-semibold">
         Active work
       </h2>
-      {steps.length === 0 ? <p className="stm-text-sm stm-text-muted">No work running.</p> : null}
-      <ul className="stm-work-list">
+      {steps.length === 0 ? (
+        <p className="m-0 text-sm text-muted-foreground">No work running.</p>
+      ) : null}
+      <ul className="list-none m-0 p-0 flex flex-col gap-2">
         {steps.map((step) => {
           const display = displayStepStatus(step);
 
           return (
             <li key={step.attemptId} className={`stm-work stm-work--${display}`}>
-              <div className="stm-work-main">
-                <span className="stm-text-strong">{stateTitle(instance, step.stateId)}</span>
-                <span className="stm-text-sm">{stepStatusText(step, now, frozen)}</span>
-                <span className="stm-text-xs stm-text-muted">
+              <div className="flex flex-col gap-0.5 min-w-0 tabular-nums">
+                <span className="font-medium">{stateTitle(instance, step.stateId)}</span>
+                <span className="m-0 text-sm">{stepStatusText(step, now, frozen)}</span>
+                <span className="text-xs text-muted-foreground">
                   {step.kind === "agent" ? "Agent" : "Command"} · attempt {step.attempt}/
                   {step.maxAttempts} · {step.environmentLabel}
                   {step.deadlineAt === null ? null : (
@@ -66,7 +71,7 @@ export function ActiveWork({
                   {step.confirmedLive ? " · confirmed running" : ""}
                 </span>
               </div>
-              <div className="stm-row stm-row--tight">
+              <div className="flex flex-wrap items-center gap-1">
                 {step.threadId !== null ? (
                   <Button
                     icon="MessageSquare"
@@ -162,7 +167,7 @@ function CancelStepDialog({
         </>
       }
     >
-      <p className="stm-text-sm">
+      <p className="m-0 text-sm">
         New work waits until it ends. Then it follows its cancellation route, or asks you.
       </p>
       {control.error === null ? null : <ErrorAlert error={control.error} />}
@@ -219,13 +224,13 @@ function MarkUnknownDialog({
         </>
       }
     >
-      <p className="stm-text-sm">
+      <p className="m-0 text-sm">
         Omnyo can't see whether {title} is still running. Record its outcome as unknown so the
         instance can finish stopping? This doesn't stop the process or allow a retry. Check{" "}
         {step.environmentLabel} yourself.
       </p>
       <div className="stm-field">
-        <label className="stm-field-label" htmlFor={evidenceId}>
+        <label className="text-xs font-medium text-muted-foreground p-0" htmlFor={evidenceId}>
           What you checked (required)
         </label>
         <textarea
@@ -251,18 +256,21 @@ function MarkUnknownDialog({
 
 export function ContextCard({ instance }: { instance: InstanceView }) {
   return (
-    <section className="stm-card" aria-labelledby="stm-context">
-      <h2 id="stm-context" className="stm-h2">
+    <section
+      className="flex flex-col gap-2 p-4 rounded-[10px] border border-border bg-card min-w-0"
+      aria-labelledby="stm-context"
+    >
+      <h2 id="stm-context" className="m-0 text-sm font-semibold">
         Context
       </h2>
       {instance.context.length === 0 && instance.budgets.length === 0 ? (
-        <p className="stm-text-sm stm-text-muted">No context values.</p>
+        <p className="m-0 text-sm text-muted-foreground">No context values.</p>
       ) : null}
-      <dl className="stm-kv">
+      <dl className="flex flex-col gap-1 m-0">
         {instance.context.map((entry) => (
           <div key={entry.path} className="stm-kv-row">
-            <dt className="stm-text-muted">{entry.path}</dt>
-            <dd className={entry.isHash ? "stm-mono" : undefined}>
+            <dt className="text-muted-foreground">{entry.path}</dt>
+            <dd className={entry.isHash ? "font-mono" : undefined}>
               {entry.display}
               {entry.isHash ? (
                 <button
@@ -280,7 +288,7 @@ export function ContextCard({ instance }: { instance: InstanceView }) {
       </dl>
       {instance.budgets.map((budget) => (
         <div key={`${budget.label}:${budget.subject}`} className="stm-meter">
-          <span className="stm-text-sm">
+          <span className="m-0 text-sm">
             {budget.label}
             {budget.subject.length > 0 ? ` for ${budget.subject}` : ""}: {budget.used} of{" "}
             {budget.limit}
@@ -292,7 +300,9 @@ export function ContextCard({ instance }: { instance: InstanceView }) {
           />
         </div>
       ))}
-      <p className="stm-text-sm stm-text-muted">Cycles completed: {instance.cyclesCompleted}</p>
+      <p className="m-0 text-sm text-muted-foreground">
+        Cycles completed: {instance.cyclesCompleted}
+      </p>
     </section>
   );
 }

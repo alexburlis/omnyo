@@ -13,10 +13,10 @@ import { nextLines, PhaseLane, readyLabel, statusDots, statusLabels, SummaryRows
 import { useInboxStates } from "./inbox-views";
 import { cardPresentation, type PresentationStatus } from "./presentation";
 import { ProjectImagePreview } from "./project-image";
-import { Button } from "./ui/button";
-import { cn } from "./ui/cn";
-import { FOCUS_RING_CLASS } from "./ui/focus-ring";
-import { CollapsibleSection } from "./ui/section";
+import { Button } from "@omnyo/shared-ui/button";
+import { cn } from "@omnyo/shared-ui/lib/utils";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
+import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
 
 const groups: PresentationStatus[] = [
   "needs-you",
@@ -146,7 +146,7 @@ export function GlancePage() {
               {error ?? "Chat details are unavailable. Reload the page to retry."}
             </span>
             {error === null ? null : (
-              <Button size="sm" onClick={refresh}>
+              <Button variant="soft" size="sm" onClick={refresh}>
                 Retry
               </Button>
             )}

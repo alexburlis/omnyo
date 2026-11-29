@@ -1,3 +1,5 @@
+import "./multi-agent-subagents.css";
+
 export const label =
   "A Claude Code chat runs two subagents. Each run is a timeline row, the first expands into its searches and file reads, and the count on the chat's status ring drops from 2 to 1 to done as they finish.";
 
@@ -27,7 +29,7 @@ function Check() {
 export function Visual() {
   return (
     <div className="fv fv-multi-agent-subagents" aria-hidden="true">
-      <header className="fv-mu-bar">
+      <header className="fv-bar fv-mu-bar">
         <span className="fv-mu-glyph">
           <i className="fv-mu-ring" />
           <i className="fv-mu-num">
@@ -38,8 +40,8 @@ export function Visual() {
         <b>Add CSV export</b>
         <small>harbor-ledger · Claude Code</small>
       </header>
-      <div className="fv-mu-thread">
-        <p className="fv-mu-say">
+      <div className="fv-thread fv-mu-thread">
+        <p className="fv-say fv-mu-say">
           I will split the research between two subagents.
         </p>
         <div className="fv-mu-run is-a">
@@ -79,7 +81,7 @@ export function Visual() {
             </span>
           </span>
         </div>
-        <p className="fv-mu-say fv-mu-wrap">
+        <p className="fv-say fv-mu-say fv-mu-wrap">
           Both done: 14 call sites, and quoted fields need doubled quotes.
         </p>
       </div>

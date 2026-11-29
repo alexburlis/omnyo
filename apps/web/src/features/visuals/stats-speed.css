@@ -284,14 +284,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fv-stats-speed *,
-  .fv-stats-speed *::before,
-  .fv-stats-speed *::after {
-    animation: none !important;
-  }
-}
-
 @container (max-width: 520px) {
   .fv-stats-speed {
     padding: 1.1em 1.3em;

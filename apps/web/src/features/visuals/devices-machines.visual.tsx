@@ -1,3 +1,6 @@
+import { FvPathIcon } from "./primitives";
+import "./devices-tech.css";
+
 export const label =
   "Settings, Machines: four computers connected to one Omnyo server. macbook is this machine and the server, and mac-mini, win-3090 and linux-box run agents for it. Each row shows its status, system and running chats, and a setting picks the default machine for new chats.";
 
@@ -68,9 +71,7 @@ export function Visual() {
           <p>Computers that run chats for this server</p>
         </div>
         <span className="dm-add">
-          <svg viewBox="0 0 24 24">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
+          <FvPathIcon d="M12 5v14M5 12h14" />
           Add a machine
         </span>
       </div>
@@ -104,9 +105,7 @@ export function Visual() {
               <i className="fv-dot fv-dot--ok dt-live" />
               {machine.runs} running
             </span>
-            <svg className="dm-chev" viewBox="0 0 24 24">
-              <path d="m9 6 6 6-6 6" />
-            </svg>
+            <FvPathIcon className="dm-chev" d="m9 6 6 6-6 6" />
           </li>
         ))}
       </ul>
@@ -114,9 +113,7 @@ export function Visual() {
         <span>Default machine for new chats</span>
         <span className="dm-select">
           win-3090
-          <svg viewBox="0 0 24 24">
-            <path d="m7 10 5 5 5-5" />
-          </svg>
+          <FvPathIcon d="m7 10 5 5 5-5" />
         </span>
       </p>
     </div>

@@ -194,7 +194,13 @@ function creation(thread: string, at: number, senderThreadId: string | null, spa
   });
 }
 
-function usage(thread: string, turn: string, at: number, total: Breakdown, last: Breakdown): void {
+function usage(
+  thread: string,
+  turn: string,
+  at: number,
+  total: Breakdown,
+  last: Breakdown = total,
+): void {
   append(thread, at, turn, {
     type: "thread/tokenUsage/updated",
     data: {
@@ -238,21 +244,9 @@ tool("alpha", "first", base + 8_000, "tool-a", true);
 
 tool("alpha", "first", base + 12_000, "tool-b", true);
 
-usage(
-  "alpha",
-  "first",
-  base + 15_000,
-  counter(100, 50, 150, 20, 20, 0, 10),
-  counter(100, 50, 150, 20, 20, 0, 10),
-);
+usage("alpha", "first", base + 15_000, counter(100, 50, 150, 20, 20, 0, 10));
 
-usage(
-  "alpha",
-  "first",
-  base + 15_001,
-  counter(100, 50, 150, 20, 20, 0, 10),
-  counter(100, 50, 150, 20, 20, 0, 10),
-);
+usage("alpha", "first", base + 15_001, counter(100, 50, 150, 20, 20, 0, 10));
 
 usage(
   "alpha",
@@ -266,13 +260,7 @@ complete("alpha", "first", base + 20_000);
 
 begin("alpha", "reset", base + 30_000, "model-a", "xhigh", "ultrafast");
 
-usage(
-  "alpha",
-  "reset",
-  base + 39_000,
-  counter(30, 20, 50, 0, 0, 0, 3),
-  counter(30, 20, 50, 0, 0, 0, 3),
-);
+usage("alpha", "reset", base + 39_000, counter(30, 20, 50, 0, 0, 0, 3));
 
 complete("alpha", "reset", base + 40_000);
 
@@ -290,19 +278,13 @@ complete("alpha", "failed", base + 50_000, true);
 
 begin("beta", "claude", base + 10_000, "model-b", "max", "fast");
 
-usage(
-  "beta",
-  "claude",
-  base + 19_000,
-  counter(10, 30, 85, 45, 40, 5),
-  counter(10, 30, 85, 45, 40, 5),
-);
+usage("beta", "claude", base + 19_000, counter(10, 30, 85, 45, 40, 5));
 
 complete("beta", "claude", base + 20_000);
 
 begin("old", "historic", old, "model-legacy", "low", "default");
 
-usage("old", "historic", old + 9_000, counter(11, 9), counter(11, 9));
+usage("old", "historic", old + 9_000, counter(11, 9));
 
 complete("old", "historic", old + 10_000);
 
@@ -827,6 +809,37 @@ async function legacyMigrationAcceptance() {
   }
 }
 
+async function refreshCollector(): Promise<void> {
+  await current.harness.behavior.callRpc("refresh", null);
+  await settle();
+}
+
+async function reloadCollector(): Promise<void> {
+  service?.controller.abort();
+  await service?.done;
+  service = null;
+  current = await current.harness.lifecycle.reload(plugin);
+  service = current.harness.behavior.runService("collector");
+  await settle();
+}
+
+function idleThread(
+  id: string,
+  overrides: Partial<Parameters<typeof makeThreadResponse>[0]> = {},
+): ThreadRow {
+  return makeThreadResponse({
+    id,
+    projectId: "project-one",
+    environmentId: "env-one",
+    providerId: "codex",
+    createdAt: base - 60_000,
+    updatedAt: base + 50_000,
+    status: "idle",
+    runtime: { displayStatus: "idle" },
+    ...overrides,
+  });
+}
+
 async function report(
   input: {
     range?: "day" | "all";
@@ -1032,20 +1045,14 @@ try {
   );
 
   const { agentMs: activeTimeBeforeRefresh, ...unchanged } = value.summary.allTime;
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const { agentMs: activeTimeAfterRefresh, ...afterRefresh } = (await report({ range: "all" }))
     .summary.allTime;
 
   assert.deepEqual(afterRefresh, unchanged);
   assert.ok(activeTimeAfterRefresh >= activeTimeBeforeRefresh);
-  service.controller.abort();
-  await service.done;
-  service = null;
-  current = await current.harness.lifecycle.reload(plugin);
-  service = current.harness.behavior.runService("collector");
-  await settle();
+  await reloadCollector();
 
   const { agentMs: activeTimeAfterReload, ...afterReload } = (await report({ range: "all" }))
     .summary.allTime;
@@ -1068,8 +1075,7 @@ try {
   alpha.deletedAt = Date.now();
   await current.harness.behavior.emitThreadEvent("thread.deleted", { thread: alpha });
   await settle();
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
   value = await report({ range: "all", groupBy: "chat" });
   assert.equal(value.summary.allTime.output, 189);
   assert.equal(value.counters.output, 189);
@@ -1106,8 +1112,7 @@ try {
 
   assert.equal(value.summary.allTime.output, 189);
   sourceFailure = false;
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
   const summary = summarySchema.parse(await current.harness.behavior.callRpc("summary", null));
   assert.equal(summary.allTime.output, 189);
   checkpoints.push("history failure is visible while collected counters remain durable");
@@ -1115,21 +1120,11 @@ try {
   // Public Codex histories contain distinct native turn streams sharing the
   // normalized parent session. Repeated snapshots may be separated by another
   // child's events, including while the parent's root turn is active.
-  const interleaved = makeThreadResponse({
-    id: "interleaved",
-    projectId: "project-one",
-    environmentId: "env-one",
-    providerId: "codex",
-    title: "Interleaved native counters",
-    createdAt: base - 60_000,
-    updatedAt: base + 50_000,
-    status: "idle",
-    runtime: { displayStatus: "idle" },
-  });
+  const interleaved = idleThread("interleaved", { title: "Interleaved native counters" });
 
   threads.push(interleaved);
   begin("interleaved", "main-one", base, "model-a", "low", "default");
-  usage("interleaved", "main-one", base + 1_000, counter(1000, 100), counter(1000, 100));
+  usage("interleaved", "main-one", base + 1_000, counter(1000, 100));
 
   for (const [turnId, parentToolCallId] of [
     ["native-one", "spawn-one"],
@@ -1170,8 +1165,7 @@ try {
   usage("interleaved", "unlinked-one", base + 19_000, counter(340, 34), counter(40, 4));
   complete("interleaved", "unlinked-one", base + 20_000);
   complete("interleaved", "unlinked-two", base + 20_000);
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const streams = await report({ range: "all", filters: { chat: "interleaved" } });
 
@@ -1224,27 +1218,11 @@ try {
     "main chat execution splits accepted main, native subagent and unvouched Unknown tokens with exact intersections",
   );
 
-  const optional = makeThreadResponse({
-    id: "optional-cache",
-    projectId: "project-one",
-    environmentId: "env-one",
-    providerId: "codex",
-    title: "Optional cache counters",
-    createdAt: base - 60_000,
-    updatedAt: base + 50_000,
-    status: "idle",
-    runtime: { displayStatus: "idle" },
-  });
+  const optional = idleThread("optional-cache", { title: "Optional cache counters" });
 
   threads.push(optional);
   begin("optional-cache", "cache", base, "model-a", "low", "default");
-  usage(
-    "optional-cache",
-    "cache",
-    base + 1_000,
-    counter(100, 10, 110, 20),
-    counter(100, 10, 110, 20),
-  );
+  usage("optional-cache", "cache", base + 1_000, counter(100, 10, 110, 20));
   const optionalTotal = counter(200, 20, 220, 30);
 
   delete optionalTotal.cacheReadInputTokens;
@@ -1258,8 +1236,7 @@ try {
     counter(100, 10, 110, 10),
   );
   complete("optional-cache", "cache", base + 4_000);
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const cacheOptional = await report({ range: "all", filters: { chat: "optional-cache" } });
 
@@ -1269,21 +1246,16 @@ try {
   assert.equal(cacheOptional.counters.cached, 30);
   checkpoints.push("optional cache omission does not replay unrelated counters");
 
-  const claudeGlobal = makeThreadResponse({
-    id: "claude-global",
+  const claudeGlobal = idleThread("claude-global", {
     projectId: "project-two",
     environmentId: "env-two",
     providerId: "claude-code",
     title: "Claude shared cumulative usage",
-    createdAt: base - 60_000,
-    updatedAt: base + 50_000,
-    status: "idle",
-    runtime: { displayStatus: "idle" },
   });
 
   threads.push(claudeGlobal);
   begin("claude-global", "claude-main", base, "model-b", "max", "default");
-  usage("claude-global", "claude-main", base + 1_000, counter(100, 10), counter(100, 10));
+  usage("claude-global", "claude-main", base + 1_000, counter(100, 10));
   append("claude-global", base + 2_000, "claude-nested", {
     type: "turn/started",
     data: { providerThreadId: "session-claude-global", parentToolCallId: "claude-spawn" },
@@ -1293,8 +1265,7 @@ try {
   usage("claude-global", "claude-nested", base + 5_000, counter(200, 20), counter(80, 8));
   complete("claude-global", "claude-nested", base + 6_000);
   complete("claude-global", "claude-main", base + 7_000);
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const claudeSession = await report({ range: "all", filters: { chat: "claude-global" } });
 
@@ -1303,17 +1274,7 @@ try {
   assert.equal(claudeSession.counters.total, 220);
   checkpoints.push("Claude session-global cumulative usage across nested scopes");
 
-  const evicted = makeThreadResponse({
-    id: "many-streams",
-    projectId: "project-one",
-    environmentId: "env-one",
-    providerId: "codex",
-    title: "Durable native ledger",
-    createdAt: base - 60_000,
-    updatedAt: base + 50_000,
-    status: "idle",
-    runtime: { displayStatus: "idle" },
-  });
+  const evicted = idleThread("many-streams", { title: "Durable native ledger" });
 
   threads.push(evicted);
 
@@ -1337,8 +1298,7 @@ try {
   usage("many-streams", "ledger-0", base + 10_000, counter(1000, 100), counter(1, 1));
   usage("many-streams", "ledger-139", base + 11_000, counter(1139, 239), counter(1, 1));
   usage("many-streams", "ledger-0", base + 12_000, counter(1002, 103), counter(2, 3));
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const many = await report({ range: "all", filters: { chat: "many-streams" } });
 
@@ -1346,12 +1306,7 @@ try {
   assert.equal(many.counters.input, 142);
   assert.equal(many.counters.total, 285);
   assert.equal(many.counters.unknownBaselines, 140);
-  service.controller.abort();
-  await service.done;
-  service = null;
-  current = await current.harness.lifecycle.reload(plugin);
-  service = current.harness.behavior.runService("collector");
-  await settle();
+  await reloadCollector();
   usage("many-streams", "ledger-0", base + 13_000, counter(1002, 103), counter(2, 3));
   await current.harness.behavior.emitThreadEvent("experimental_thread.events", {
     thread: evicted,
@@ -1369,18 +1324,12 @@ try {
     "140 native streams and scopes preserve replay identity through real SQLite reload",
   );
 
-  const controlledChild = makeThreadResponse({
-    id: "controlled-child",
+  const controlledChild = idleThread("controlled-child", {
     parentThreadId: "delta",
     lifecycleOwnerThreadId: null,
-    projectId: "project-one",
-    environmentId: "env-one",
-    providerId: "codex",
     title: "Controlled child",
     createdAt: base - 1000,
     updatedAt: base + 94000,
-    status: "idle",
-    runtime: { displayStatus: "idle" },
   });
 
   threads.push(controlledChild);
@@ -1402,8 +1351,7 @@ try {
     complete(controlledChild.id, turnId, at + 200);
   }
 
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const childPage = await report({
     range: "all",
@@ -1456,68 +1404,46 @@ try {
   });
 
   assert.deepEqual(laterChildPage.facets, childPage.facets);
+
+  const reportOutput = async (filters: NonNullable<Parameters<typeof report>[0]>["filters"]) =>
+    (await report({ range: "all", filters })).counters.output;
+
   controlledChild.archivedAt = realNow();
   await current.harness.behavior.emitThreadEvent("thread.archived", { thread: controlledChild });
   await settle();
   assert.equal(
-    (
-      await report({
-        range: "all",
-        filters: { chat: controlledChild.id, chatRole: "subagent", agentRole: "subagent" },
-      })
-    ).counters.output,
+    await reportOutput({ chat: controlledChild.id, chatRole: "subagent", agentRole: "subagent" }),
     28,
   );
   controlledChild.deletedAt = realNow();
   await current.harness.behavior.emitThreadEvent("thread.deleted", { thread: controlledChild });
   await settle();
   assert.equal(
-    (
-      await report({
-        range: "all",
-        filters: { chat: controlledChild.id, chatRole: "subagent", agentRole: "subagent" },
-      })
-    ).counters.output,
+    await reportOutput({ chat: controlledChild.id, chatRole: "subagent", agentRole: "subagent" }),
     28,
   );
   checkpoints.push(
     "agent-controlled Omnyo chat tokens and full-range top-five-plus-Other facets survive pagination, archive and deletion",
   );
 
-  const reparentedUser = makeThreadResponse({
-    id: "user-reparented",
+  const reparentedUser = idleThread("user-reparented", {
     parentThreadId: "delta",
     lifecycleOwnerThreadId: null,
-    projectId: "project-one",
-    environmentId: "env-one",
-    providerId: "codex",
     createdAt: base - 1000,
     updatedAt: base + 95000,
-    status: "idle",
-    runtime: { displayStatus: "idle" },
   });
 
   threads.push(reparentedUser);
   creation(reparentedUser.id, base - 500, null);
   begin(reparentedUser.id, "user-main", base + 94000, "user-model", "low", "default");
-  usage(reparentedUser.id, "user-main", base + 94100, counter(1, 1), counter(1, 1));
+  usage(reparentedUser.id, "user-main", base + 94100, counter(1, 1));
   complete(reparentedUser.id, "user-main", base + 94200);
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
   assert.equal(
-    (
-      await report({
-        range: "all",
-        filters: { chat: reparentedUser.id, chatRole: "main", agentRole: "main" },
-      })
-    ).counters.output,
+    await reportOutput({ chat: reparentedUser.id, chatRole: "main", agentRole: "main" }),
     1,
   );
-  assert.equal(
-    (await report({ range: "all", filters: { chat: reparentedUser.id, chatRole: "subagent" } }))
-      .counters.output,
-    0,
-  );
+  assert.equal(await reportOutput({ chat: reparentedUser.id, chatRole: "subagent" }), 0);
   checkpoints.push(
     "public creation provenance distinguishes user-reparented roots and agent-spawned children; unsupported parent-only provenance stays Unknown",
   );
@@ -1530,21 +1456,14 @@ try {
     historyReads.filter((read) => read.thread === reparentedUser.id && read.limit === 1).length,
     1,
   );
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
   assert.equal(historyReads.filter((read) => read.limit === 1).length, beforeRoleRefresh);
 
-  const delayedRole = makeThreadResponse({
-    id: "delayed-role",
+  const delayedRole = idleThread("delayed-role", {
     parentThreadId: "delta",
     lifecycleOwnerThreadId: null,
-    projectId: "project-one",
-    environmentId: "env-one",
-    providerId: "codex",
     createdAt: base - 1000,
     updatedAt: base + 98000,
-    status: "idle",
-    runtime: { displayStatus: "idle" },
   });
 
   threads.push(delayedRole);
@@ -1553,8 +1472,7 @@ try {
   usage(delayedRole.id, "unresolved-first", base + 95100, counter(2, 2), counter(2, 2));
   complete(delayedRole.id, "unresolved-first", base + 95200);
   failRoleProbes.add(delayedRole.id);
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const failedRole = await report({
     range: "all",
@@ -1568,8 +1486,7 @@ try {
   await report();
   assert.equal(roleProbeReads.filter((thread) => thread === delayedRole.id).length, 1);
   failRoleProbes.delete(delayedRole.id);
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const retryRole = await report({
     range: "all",
@@ -1621,8 +1538,7 @@ try {
   let observedAt = realNow();
 
   Date.now = () => observedAt;
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const beforeInventory = summarySchema.parse(
     await current.harness.behavior.callRpc("summary", null),
@@ -1630,8 +1546,7 @@ try {
 
   assert.equal(beforeInventory.running, 4);
   observedAt += 10_000;
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const afterInventory = summarySchema.parse(
     await current.harness.behavior.callRpc("summary", null),
@@ -1689,23 +1604,13 @@ try {
 
   inventoryOnlyActive = false;
 
-  const hostless = makeThreadResponse({
-    id: "hostless",
-    projectId: "project-one",
-    providerId: "codex",
-    title: "Hostless",
-    createdAt: base - 60_000,
-    updatedAt: base + 50_000,
-    status: "idle",
-    runtime: { displayStatus: "idle" },
-  });
+  const hostless = idleThread("hostless", { environmentId: null, title: "Hostless" });
 
   threads.push(hostless);
   begin("hostless", "hostless-turn", base, "model-a", "low", "default");
   usage("hostless", "hostless-turn", base + 1_000, counter(40, 7), counter(40, 7));
   complete("hostless", "hostless-turn", base + 2_000);
-  await current.harness.behavior.callRpc("refresh", null);
-  await settle();
+  await refreshCollector();
 
   const machines = await report({ range: "all", groupBy: "machine" });
   const unknownMachine = machines.groups.find((group) => group.key === "");
@@ -1723,20 +1628,7 @@ try {
   const backlogIds = ["backlog-1", "backlog-2", "backlog-3"];
 
   for (const id of [...backlogIds, "retiring"]) {
-    threads.push(
-      makeThreadResponse({
-        id,
-        projectId: "project-one",
-        environmentId: "env-one",
-        providerId: "codex",
-        title: id,
-        archivedAt,
-        createdAt: base - 60_000,
-        updatedAt: base + 50_000,
-        status: "idle",
-        runtime: { displayStatus: "idle" },
-      }),
-    );
+    threads.push(idleThread(id, { title: id, archivedAt }));
     begin(id, `${id}-turn`, base, "model-a", "low", "default");
     usage(id, `${id}-turn`, base + 1_000, counter(10, 1), counter(10, 1));
     complete(id, `${id}-turn`, base + 2_000);

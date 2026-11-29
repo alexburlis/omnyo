@@ -108,16 +108,17 @@ function runSigner(args, env) {
   });
 }
 
-async function refusal(promise) {
-  try {
-    await promise;
-  } catch (error) {
-    assert.ok(error instanceof HostArtifactSigningFailure);
+async function expectRefusal(input, reason) {
+  let caught;
 
-    return error.reason;
+  try {
+    await signHostArtifact(input);
+  } catch (error) {
+    caught = error;
   }
 
-  throw new Error("Expected the signer to refuse");
+  assert.ok(caught instanceof HostArtifactSigningFailure);
+  assert.equal(caught.reason, reason);
 }
 
 test("signs the descriptor message and writes a record that verifies", async (t) => {
@@ -154,14 +155,12 @@ test("refuses a key that is not pinned and writes nothing", async (t) => {
   const key = ephemeralKey();
   const work = await workspace(t);
 
-  assert.equal(
-    await refusal(
-      signHostArtifact({
-        descriptorPath: work.descriptorPath,
-        outPath: work.outPath,
-        privateKeyPem: key.pem,
-      }),
-    ),
+  await expectRefusal(
+    {
+      descriptorPath: work.descriptorPath,
+      outPath: work.outPath,
+      privateKeyPem: key.pem,
+    },
     "signing_key_not_pinned",
   );
   assert.equal(existsSync(work.outPath), false);
@@ -183,14 +182,12 @@ test("refuses a missing, malformed or non-Ed25519 key", async (t) => {
   ];
 
   for (const [privateKeyPem, reason] of cases)
-    assert.equal(
-      await refusal(
-        signHostArtifact({
-          descriptorPath: work.descriptorPath,
-          outPath: work.outPath,
-          privateKeyPem,
-        }),
-      ),
+    await expectRefusal(
+      {
+        descriptorPath: work.descriptorPath,
+        outPath: work.outPath,
+        privateKeyPem,
+      },
       reason,
     );
   assert.equal(existsSync(work.outPath), false);
@@ -213,33 +210,21 @@ test("refuses a descriptor with unknown, missing or malformed fields", async (t)
     "not an object",
   ];
 
+  const signOpts = (extra = {}) => ({
+    descriptorPath: work.descriptorPath,
+    outPath: work.outPath,
+    privateKeyPem: key.pem,
+    publicKeys: [key.line],
+    ...extra,
+  });
+
   for (const descriptor of bad) {
     await writeFile(work.descriptorPath, JSON.stringify(descriptor));
-    assert.equal(
-      await refusal(
-        signHostArtifact({
-          descriptorPath: work.descriptorPath,
-          outPath: work.outPath,
-          privateKeyPem: key.pem,
-          publicKeys: [key.line],
-        }),
-      ),
-      "descriptor_invalid",
-    );
+    await expectRefusal(signOpts(), "descriptor_invalid");
   }
 
   await writeFile(work.descriptorPath, "{broken");
-  assert.equal(
-    await refusal(
-      signHostArtifact({
-        descriptorPath: work.descriptorPath,
-        outPath: work.outPath,
-        privateKeyPem: key.pem,
-        publicKeys: [key.line],
-      }),
-    ),
-    "descriptor_invalid",
-  );
+  await expectRefusal(signOpts(), "descriptor_invalid");
   assert.equal(existsSync(work.outPath), false);
 });
 
@@ -247,32 +232,20 @@ test("refuses a tarball whose size or digest differs from the descriptor", async
   const key = ephemeralKey();
   const work = await workspace(t);
 
-  await writeFile(work.tarballPath, Buffer.alloc(4096, 8));
-  assert.equal(
-    await refusal(
-      signHostArtifact({
+  for (const buf of [Buffer.alloc(4096, 8), Buffer.alloc(10, 7)]) {
+    await writeFile(work.tarballPath, buf);
+    await expectRefusal(
+      {
         descriptorPath: work.descriptorPath,
         tarballPath: work.tarballPath,
         outPath: work.outPath,
         privateKeyPem: key.pem,
         publicKeys: [key.line],
-      }),
-    ),
-    "tarball_mismatch",
-  );
-  await writeFile(work.tarballPath, Buffer.alloc(10, 7));
-  assert.equal(
-    await refusal(
-      signHostArtifact({
-        descriptorPath: work.descriptorPath,
-        tarballPath: work.tarballPath,
-        outPath: work.outPath,
-        privateKeyPem: key.pem,
-        publicKeys: [key.line],
-      }),
-    ),
-    "tarball_mismatch",
-  );
+      },
+      "tarball_mismatch",
+    );
+  }
+
   assert.equal(existsSync(work.outPath), false);
 });
 

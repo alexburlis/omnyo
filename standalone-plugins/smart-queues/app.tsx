@@ -8,7 +8,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { rpcContract } from "./server";
 import type { JobView } from "./contracts";
-import { Button } from "./components/ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 
 function QueuesPage() {
   const rpc = useRpc<typeof rpcContract>();

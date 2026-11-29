@@ -16,7 +16,7 @@ import { Announcer, Page, useGo, useConnectionFrozen } from "./shell.js";
 
 export function MachinesPanel({ subPath }: PluginNavPanelProps) {
   return (
-    <div className="stm-root stm-panel">
+    <div className="stm-root h-full min-h-0 flex flex-col">
       <QueryProvider>
         <Announcer>
           <PanelRoute subPath={subPath} />
@@ -103,7 +103,7 @@ function HeaderStatus() {
           </span>
         </>
       ) : null}
-      {frozen ? <span className="stm-text-muted">Reconnecting…</span> : null}
+      {frozen ? <span className="text-muted-foreground">Reconnecting…</span> : null}
     </button>
   );
 }

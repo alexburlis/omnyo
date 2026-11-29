@@ -5,6 +5,7 @@ import {
   useRpc,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
+import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import type { CardView, GlanceRpcContract } from "../contract";
 import { useCard } from "./data";
 import { cardPresentation, currentWorkPresentation, type CardPresentation } from "./presentation";
@@ -131,25 +132,13 @@ function chatCard(
   };
 }
 
-function useNow() {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-
-    return () => clearInterval(timer);
-  }, []);
-
-  return now;
-}
-
 export function useChatCard(threadId: string) {
   const source = useCard(threadId);
   const { threads } = experimental_useSidebarThreads();
   const thread = threads.find((entry) => entry.id === threadId);
   const work = experimental_useThreadWork(threadId);
   const readiness = useReadiness(threadId);
-  const now = useNow();
+  const now = useMinuteNow();
   const serverView = useInboxStates().get(threadId) ?? null;
 
   return { source, card: chatCard(source, thread, work, readiness, now, serverView) };

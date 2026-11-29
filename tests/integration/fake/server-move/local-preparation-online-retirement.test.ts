@@ -3,26 +3,26 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
-  getAppSettings,
   getHost,
   getSessionById,
   getThread,
   openSession,
   hosts,
   serverAccessRetirements,
-  setAppSettings,
 } from "@omnyo/db";
 import {
   seedEnvironment,
-  seedHost,
-  seedPrimaryHost,
   seedProjectWithSource,
   seedThread,
 } from "../../../../apps/server/test/helpers/seed.js";
 import { startTestServer } from "../../../../apps/server/test/helpers/test-app.js";
 import { registerServerMoveFixtureCleanup } from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
 import { connectIssuedWorker } from "./access-fixture.js";
-import { writeInertPlugin } from "./preparation-fixture.js";
+import {
+  seedHostPair,
+  setDirectAccessSettings,
+  writeInertPlugin,
+} from "./preparation-fixture.js";
 import {
   createDirectProof,
   directAccessState,
@@ -53,9 +53,9 @@ describe("online direct-access retirement", () => {
       let replacementSessionId: string | null = null;
 
       try {
-        seedHost(server.deps, { id: "host-online-primary" });
-        seedPrimaryHost(server.deps, "host-online-primary");
-        seedHost(server.deps, { id: "host-online-worker" });
+        seedHostPair(server.deps, "host-online-primary", {
+          id: "host-online-worker",
+        });
         server.db
           .update(hosts)
           .set({
@@ -64,10 +64,7 @@ describe("online direct-access retirement", () => {
           })
           .where(eq(hosts.id, "host-online-worker"))
           .run();
-        setAppSettings(server.db, {
-          ...getAppSettings(server.db),
-          machineServerUrl: server.baseUrl,
-        });
+        setDirectAccessSettings(server.db, server.baseUrl);
         const releases = join(server.config.dataDir, "online-releases.jsonl");
         const releaseEntered = join(server.config.dataDir, "release-entered");
         const releaseResume = join(server.config.dataDir, "release-resume");

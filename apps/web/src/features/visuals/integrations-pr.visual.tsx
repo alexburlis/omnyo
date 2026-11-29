@@ -1,3 +1,6 @@
+import "./integrations-pr.css";
+import { FvCursor } from "./primitives";
+
 export const label =
   "A chat's Git control open in its header: branch feat/csv-export with 42 lines added, 7 removed and 2 commits ahead of main. The pull request Add CSV export #128 runs its three checks, turns from Checks running to Ready to merge, and Merge is pressed, so the badge reads Merged.";
 
@@ -52,7 +55,7 @@ function Status() {
 export function Visual() {
   return (
     <div className="fv fv-integrations-pr" aria-hidden="true">
-      <header className="fv-ipr-bar">
+      <header className="fv-bar fv-ipr-bar">
         <p className="fv-ipr-title">
           <b>Add CSV export</b>
           <span className="fv-dim">harbor-ledger</span>
@@ -72,7 +75,9 @@ export function Visual() {
         </span>
       </header>
       <div className="fv-ipr-log">
-        <p className="fv-ipr-you">Open a pull request when the tests pass</p>
+        <p className="fv-you fv-ipr-you">
+          Open a pull request when the tests pass
+        </p>
         <p className="fv-soft">
           All 14 tests pass. I pushed feat/csv-export and opened #128 against
           main.
@@ -126,9 +131,10 @@ export function Visual() {
           </span>
         </p>
       </div>
-      <svg className="fv-ipr-cursor" viewBox="0 0 16 20">
-        <path d="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z" />
-      </svg>
+      <FvCursor
+        className="fv-cursor fv-ipr-cursor"
+        path="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z"
+      />
     </div>
   );
 }

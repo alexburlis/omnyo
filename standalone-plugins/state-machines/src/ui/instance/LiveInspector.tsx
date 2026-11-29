@@ -57,7 +57,7 @@ export function LiveInspector({
     const authority = instance.standingAuthority.find((item) => item.stateId === state.id) ?? null;
 
     return (
-      <div className="stm-inspector-content">
+      <div className="flex flex-col gap-3 pb-6">
         {attention
           .filter((item) => item.stateId === state.id)
           .map((item) => (
@@ -65,14 +65,14 @@ export function LiveInspector({
           ))}
         {current ? (
           <Section title="Now">
-            <p className="stm-text-sm">
+            <p className="m-0 text-sm">
               <Pill tone="warning">Current</Pill> {phaseText(instance.phase)}
             </p>
             {step === undefined ? null : (
               <>
-                <p className="stm-text-sm">{stepStatusText(step, now, frozen)}</p>
+                <p className="m-0 text-sm">{stepStatusText(step, now, frozen)}</p>
                 {step.deadlineAt === null ? null : (
-                  <p className="stm-text-xs stm-text-muted">
+                  <p className="text-xs text-muted-foreground">
                     Deadline {formatAbsolute(step.deadlineAt)}
                   </p>
                 )}
@@ -177,22 +177,22 @@ function InstancePanel({
   const phase = phaseText(instance.phase);
 
   return (
-    <div className="stm-inspector-content">
+    <div className="flex flex-col gap-3 pb-6">
       <header className="stm-inspector-header">
-        <p className="stm-text-xs stm-text-muted">This instance</p>
-        <h2 className="stm-h2">{stateTitle}</h2>
-        {phase.length > 0 ? <p className="stm-text-sm">{phase}</p> : null}
-        <p className="stm-text-xs stm-text-muted">
+        <p className="text-xs text-muted-foreground">This instance</p>
+        <h2 className="m-0 text-sm font-semibold">{stateTitle}</h2>
+        {phase.length > 0 ? <p className="m-0 text-sm">{phase}</p> : null}
+        <p className="text-xs text-muted-foreground">
           Select a state or transition to see its details.
         </p>
       </header>
-      {lowerCards === null ? null : <div className="stm-stack">{lowerCards}</div>}
+      {lowerCards === null ? null : <div className="flex flex-col gap-3">{lowerCards}</div>}
       {instance.standingAuthority.length > 0 ? (
         <Section title="Standing authority (read only)">
-          <ul className="stm-list">
+          <ul className="m-0 pl-4 flex flex-col gap-1">
             {instance.standingAuthority.map((item) => (
-              <li key={`${item.stateId}:${item.reference}`} className="stm-text-sm">
-                {item.stateId}: <code className="stm-mono">{item.reference}</code> · {item.scope}
+              <li key={`${item.stateId}:${item.reference}`} className="m-0 text-sm">
+                {item.stateId}: <code className="font-mono">{item.reference}</code> · {item.scope}
               </li>
             ))}
           </ul>
@@ -200,23 +200,23 @@ function InstancePanel({
       ) : null}
       <Section title="Recent events">
         <InstanceLog instanceId={instance.instanceId} limit={5} compact />
-        <button type="button" className="stm-link stm-text-sm" onClick={onViewLog}>
+        <button type="button" className="stm-link m-0 text-sm" onClick={onViewLog}>
           Open full activity log
         </button>
       </Section>
       <Section title="Details" defaultOpen={false}>
-        <dl className="stm-kv">
+        <dl className="flex flex-col gap-1 m-0">
           <div className="stm-kv-row">
-            <dt className="stm-text-muted">Version</dt>
+            <dt className="text-muted-foreground">Version</dt>
             <dd>v{instance.versionNumber}</dd>
           </div>
           <div className="stm-kv-row">
-            <dt className="stm-text-muted">Cycles completed</dt>
+            <dt className="text-muted-foreground">Cycles completed</dt>
             <dd>{instance.cyclesCompleted}</dd>
           </div>
           <div className="stm-kv-row">
-            <dt className="stm-text-muted">Instance id</dt>
-            <dd className="stm-mono stm-break">{instance.instanceId}</dd>
+            <dt className="text-muted-foreground">Instance id</dt>
+            <dd className="font-mono [overflow-wrap:anywhere]">{instance.instanceId}</dd>
           </div>
         </dl>
       </Section>
@@ -263,11 +263,11 @@ function RecentVisits({ instanceId, stateId }: { instanceId: string; stateId: st
     <Section title="Recent visits" defaultOpen={false}>
       {error === null ? null : <ErrorAlert error={error} onRetry={() => void load(null)} />}
       {visits !== null && visits.length === 0 ? (
-        <p className="stm-text-sm stm-text-muted">No visits in retained history.</p>
+        <p className="m-0 text-sm text-muted-foreground">No visits in retained history.</p>
       ) : null}
-      <ul className="stm-list">
+      <ul className="m-0 pl-4 flex flex-col gap-1">
         {(visits ?? []).map((visit) => (
-          <li key={visit.entryId} className="stm-text-sm">
+          <li key={visit.entryId} className="m-0 text-sm">
             <time dateTime={formatAbsolute(visit.enteredAt)}>
               {new Date(visit.enteredAt).toLocaleString()}
             </time>
@@ -282,7 +282,7 @@ function RecentVisits({ instanceId, stateId }: { instanceId: string; stateId: st
         ))}
       </ul>
       {retainedSince === null ? null : (
-        <p className="stm-text-xs stm-text-muted">
+        <p className="text-xs text-muted-foreground">
           Showing visits since {new Date(retainedSince).toLocaleDateString()}; older detail
           compacted.
         </p>
@@ -306,7 +306,7 @@ function PersonActions({ instance, stateId }: { instance: InstanceView; stateId:
   if (actions.length === 0) return null;
 
   return (
-    <div className="stm-person-actions">
+    <div className="flex flex-col gap-1.5">
       {actions.map((entry) => (
         <PersonActionButton
           key={`${entry.eventType}:${entry.epoch ?? 0}`}
@@ -315,7 +315,7 @@ function PersonActions({ instance, stateId }: { instance: InstanceView; stateId:
           onExpired={catalog.refetch}
         />
       ))}
-      <p className="stm-field-hint">
+      <p className="m-0 text-xs text-muted-foreground">
         This records a request from this Omnyo client. It enters a manual gate and authorizes
         nothing.
       </p>
@@ -377,7 +377,7 @@ function PersonActionButton({
       <Button pending={pending} onClick={() => void send()}>
         Request {entry.label.toLowerCase()}
       </Button>
-      {sent ? <p className="stm-text-sm stm-text-muted">Request sent.</p> : null}
+      {sent ? <p className="m-0 text-sm text-muted-foreground">Request sent.</p> : null}
       {error === null ? null : <ErrorAlert error={error} />}
     </div>
   );

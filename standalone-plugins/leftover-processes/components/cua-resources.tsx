@@ -1,8 +1,8 @@
 import type { CuaResourceView } from "../cua-contract";
 import { formatBytes, formatDuration } from "../lib/format";
-import { Button } from "./ui/button";
-import { Icon } from "./ui/icon";
-import { StatusList, StatusRow, type StatusTone } from "./ui/status-row";
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { StatusList, StatusRow, type StatusTone } from "@omnyo/shared-ui/status-row";
 
 const reasons: Record<CuaResourceView["retentionReason"], { text: string; tone: StatusTone }> = {
   "observed-only": { text: "Observed only", tone: "neutral" },

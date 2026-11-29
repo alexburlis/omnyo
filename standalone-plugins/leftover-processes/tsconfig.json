@@ -11,9 +11,6 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "noUncheckedIndexedAccess": true,
-    "paths": {
-      "@/*": ["./*"]
-    },
     "noUncheckedSideEffectImports": false
   },
   "include": [

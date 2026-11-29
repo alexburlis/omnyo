@@ -15,8 +15,8 @@ import {
   type ArchiveResult,
 } from "./archive-approval";
 import type { ArchiveReview, rpcContract } from "./server";
-import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
 
 type Chat = ArchiveReview["chats"][number];
 

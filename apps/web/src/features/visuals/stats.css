@@ -581,14 +581,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fv-stats *,
-  .fv-stats *::before,
-  .fv-stats *::after {
-    animation: none !important;
-  }
-}
-
 @container (max-width: 700px) {
   .fv-stats .fv-stats-foot,
   .fv-stats .fv-stats-caption,

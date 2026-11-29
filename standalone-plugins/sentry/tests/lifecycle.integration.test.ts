@@ -27,6 +27,21 @@ function retainedResult(outcome: "fix-ready" | "needs-evidence" | "no-fix" = "fi
   };
 }
 
+function stubSpawnPrompt(harness: ReturnType<typeof setup>["harness"]) {
+  let prompt: string | undefined;
+
+  harness.inspection.sdk.stub(
+    "threads.spawn",
+    (input: Parameters<SentryRunner["api"]["sdk"]["threads"]["spawn"]>[0]) => {
+      prompt = input.prompt;
+
+      return { id: "thr_owned", environmentId: "env_owned" };
+    },
+  );
+
+  return () => prompt;
+}
+
 function setup(resolveFixedIssues = false, mergeReviewedPullRequests = false) {
   const host = createFakePluginHost({
     pluginId: "sentry",
@@ -87,38 +102,31 @@ describe("scheduler, SQLite and native worker recovery", () => {
         githubRepository: "fixture/example",
       });
 
-      let prompt: string | undefined;
-
-      harness.inspection.sdk.stub(
-        "threads.spawn",
-        (input: Parameters<typeof runner.api.sdk.threads.spawn>[0]) => {
-          prompt = input.prompt;
-
-          return { id: "thr_owned", environmentId: "env_owned" };
-        },
-      );
+      const prompt = stubSpawnPrompt(harness);
       runner.store.enqueue(incident(), configured);
       await runner.dispatch();
-      expect(prompt).toContain(
+      expect(prompt()).toContain(
         `opens a draft PR into ${JSON.stringify(baseRef.replace(/^origin\//u, ""))} in "fixture/example"`,
       );
-      expect(prompt).toContain("the enabled route authorizes this draft PR; do not ask again");
-      expect(prompt).toContain("omnyo pursue goal --max 6 'Sentry run ");
-      expect(prompt).toContain("omnyo pursue status");
-      expect(prompt).toContain(
+      expect(prompt()).toContain("the enabled route authorizes this draft PR; do not ask again");
+      expect(prompt()).toContain("omnyo pursue goal --max 6 'Sentry run ");
+      expect(prompt()).toContain("omnyo pursue status");
+      expect(prompt()).toContain(
         "every authorized delivery and Sentry reconciliation step is verified",
       );
-      expect(prompt).toContain("Use the bundled solve-sentry-issues skill");
-      expect(prompt).toContain("Establish and record the intended development branch and version");
-      expect(prompt).toContain(
+      expect(prompt()).toContain("Use the bundled solve-sentry-issues skill");
+      expect(prompt()).toContain(
+        "Establish and record the intended development branch and version",
+      );
+      expect(prompt()).toContain(
         'omnyo thread spawn --parent-self --environment "$OMNYO_ENVIRONMENT_ID" --provider codex --model gpt-6.1-sol --reasoning-level max',
       );
-      expect(prompt).toContain("even for a local or unmerged repair");
-      expect(prompt).toContain("Never substitute unconditional resolution");
-      expect(prompt).toContain("If submission would deploy production");
-      expect(prompt).toContain("Read the state back after each change");
-      expect(prompt).toContain("Merging is not enabled in Sentry plugin settings");
-      expect(prompt).not.toContain("gh pr merge");
+      expect(prompt()).toContain("even for a local or unmerged repair");
+      expect(prompt()).toContain("Never substitute unconditional resolution");
+      expect(prompt()).toContain("If submission would deploy production");
+      expect(prompt()).toContain("Read the state back after each change");
+      expect(prompt()).toContain("Merging is not enabled in Sentry plugin settings");
+      expect(prompt()).not.toContain("gh pr merge");
     },
   );
 
@@ -137,26 +145,17 @@ describe("scheduler, SQLite and native worker recovery", () => {
       reasoningLevel: "high",
     });
 
-    let prompt: string | undefined;
-
-    harness.inspection.sdk.stub(
-      "threads.spawn",
-      (input: Parameters<typeof runner.api.sdk.threads.spawn>[0]) => {
-        prompt = input.prompt;
-
-        return { id: "thr_owned", environmentId: "env_owned" };
-      },
-    );
+    const prompt = stubSpawnPrompt(harness);
     runner.store.enqueue(incident(), configured);
     await runner.dispatch();
-    expect(prompt).toContain(
+    expect(prompt()).toContain(
       "--provider claude-code --model claude-opus-5-5 --reasoning-level high --title",
     );
-    expect(prompt).toContain("the independent reviewer's last verdict was APPROVE");
-    expect(prompt).toContain("gh pr checks <number> --watch --required");
-    expect(prompt).toContain("gh pr merge <number> --squash");
-    expect(prompt).toContain("Never use --admin, bypass branch protection");
-    expect(prompt).not.toContain("Merging is not enabled");
+    expect(prompt()).toContain("the independent reviewer's last verdict was APPROVE");
+    expect(prompt()).toContain("gh pr checks <number> --watch --required");
+    expect(prompt()).toContain("gh pr merge <number> --squash");
+    expect(prompt()).toContain("Never use --admin, bypass branch protection");
+    expect(prompt()).not.toContain("Merging is not enabled");
   });
 
   it("starts the solver on the model chosen for that start", async () => {
@@ -221,40 +220,22 @@ describe("scheduler, SQLite and native worker recovery", () => {
       githubRepository: "fixture/example",
     });
 
-    let prompt: string | undefined;
-
-    harness.inspection.sdk.stub(
-      "threads.spawn",
-      (input: Parameters<typeof runner.api.sdk.threads.spawn>[0]) => {
-        prompt = input.prompt;
-
-        return { id: "thr_owned", environmentId: "env_owned" };
-      },
-    );
+    const prompt = stubSpawnPrompt(harness);
     runner.store.enqueue(incident(), configured);
     await runner.dispatch();
-    expect(prompt).toContain('opens a draft PR into "main" in "fixture/example"');
-    expect(prompt).toContain(
+    expect(prompt()).toContain('opens a draft PR into "main" in "fixture/example"');
+    expect(prompt()).toContain(
       "triage is not enabled in Sentry plugin settings. Do not change any Sentry issue state",
     );
-    expect(prompt).not.toContain("mark **resolved in the next release**");
-    expect(prompt).not.toContain("redacting");
+    expect(prompt()).not.toContain("mark **resolved in the next release**");
+    expect(prompt()).not.toContain("redacting");
   });
 
   it.each(["local", "paused-pr"])(
     "keeps a %s handoff out of PR publication and Sentry resolution",
     async (mode) => {
       const { runner, harness } = setup();
-      let prompt: string | undefined;
-
-      harness.inspection.sdk.stub(
-        "threads.spawn",
-        (input: Parameters<typeof runner.api.sdk.threads.spawn>[0]) => {
-          prompt = input.prompt;
-
-          return { id: "thr_owned", environmentId: "env_owned" };
-        },
-      );
+      const prompt = stubSpawnPrompt(harness);
 
       const configured =
         mode === "local"
@@ -268,13 +249,13 @@ describe("scheduler, SQLite and native worker recovery", () => {
 
       runner.store.enqueue(incident(), configured);
       await runner.dispatch();
-      expect(prompt).toContain(
+      expect(prompt()).toContain(
         "this is a local-only run. Commit locally and submit through sentry_finish_run. Do not push, open a PR or merge.",
       );
-      expect(prompt).toContain("triage is not enabled in Sentry plugin settings");
-      expect(prompt).not.toContain("mark **resolved in the next release**");
-      expect(prompt).not.toContain("opens a draft PR into");
-      expect(prompt).not.toContain("gh pr merge");
+      expect(prompt()).toContain("triage is not enabled in Sentry plugin settings");
+      expect(prompt()).not.toContain("mark **resolved in the next release**");
+      expect(prompt()).not.toContain("opens a draft PR into");
+      expect(prompt()).not.toContain("gh pr merge");
     },
   );
 

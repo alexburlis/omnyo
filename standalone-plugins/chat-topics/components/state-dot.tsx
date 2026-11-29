@@ -58,7 +58,12 @@ export function StateDot({ kind, label, agents = 0 }: StateDotProps) {
       title={named ?? undefined}
     >
       <svg className="ct-dot-ring" viewBox="0 0 10 10" aria-hidden>
-        <circle className="ct-dot-track" cx="5" cy="5" r="4.2" />
+        <circle
+          className="stroke-[color-mix(in_oklab,var(--foreground)_18%,transparent)]"
+          cx="5"
+          cy="5"
+          r="4.2"
+        />
         <path d="M5 .8A4.2 4.2 0 0 1 9.2 5" />
       </svg>
       <svg className="ct-dot-check" viewBox="0 0 10 10" aria-hidden>

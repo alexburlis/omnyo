@@ -139,7 +139,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .fv-automations-detail .fv-automations-detail-runs {
-    animation: fv-automations-detail-list var(--ad-loop) linear infinite;
+    animation: fv-fade-window var(--ad-loop) linear infinite;
   }
 
   .fv-automations-detail .fv-automations-detail-runs li:not(.is-new) {
@@ -147,14 +147,13 @@
   }
 
   .fv-automations-detail .fv-automations-detail-runs li.is-new {
-    animation: fv-automations-detail-arrive var(--ad-loop) var(--fv-swap)
-      infinite;
+    animation: fv-slide-down-sm var(--ad-loop) var(--fv-swap) infinite;
   }
 
   .fv-automations-detail .fv-automations-detail-icon .is-spin {
     animation:
       fv-automations-detail-before var(--ad-loop) linear infinite,
-      fv-automations-detail-spin 0.9s linear infinite;
+      fv-spin 0.9s linear infinite;
   }
 
   .fv-automations-detail .fv-automations-detail-icon .is-ok,
@@ -179,22 +178,6 @@
   }
 }
 
-@keyframes fv-automations-detail-list {
-  0% {
-    opacity: 0;
-  }
-
-  4%,
-  94% {
-    opacity: 1;
-  }
-
-  98%,
-  100% {
-    opacity: 0;
-  }
-}
-
 @keyframes fv-automations-detail-push {
   0%,
   12% {
@@ -203,20 +186,6 @@
 
   20%,
   100% {
-    transform: translateY(0);
-  }
-}
-
-@keyframes fv-automations-detail-arrive {
-  0%,
-  14% {
-    opacity: 0;
-    transform: translateY(-0.6em);
-  }
-
-  22%,
-  100% {
-    opacity: 1;
     transform: translateY(0);
   }
 }
@@ -266,12 +235,6 @@
   20%,
   100% {
     opacity: 1;
-  }
-}
-
-@keyframes fv-automations-detail-spin {
-  to {
-    transform: rotate(1turn);
   }
 }
 

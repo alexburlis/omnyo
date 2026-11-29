@@ -279,12 +279,6 @@
   border-radius: 2px;
   background: var(--stats-accent);
 }
-.stats-notice {
-  height: 24px;
-  overflow: hidden;
-  margin-block: -8px;
-  font-size: 12px;
-}
 .stats-controls {
   display: flex;
   flex-wrap: wrap;
@@ -367,11 +361,6 @@
   height: 12px;
 }
 
-.stats-overview {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
 .stats-surface {
   border: 1px solid var(--border);
   border-radius: 13px;
@@ -446,9 +435,6 @@
 .stats-fabric .stats-source-dot {
   background: var(--success);
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--success) 14%, transparent);
-}
-.stats-fabric-heading {
-  height: 47px;
 }
 .stats-fabric-source {
   display: flex;
@@ -534,11 +520,6 @@
   font-size: 9px;
   font-variant-numeric: tabular-nums;
 }
-.stats-facet-rows {
-  display: grid;
-  grid-template-rows: repeat(6, 27px);
-  gap: 3px;
-}
 .stats-facet-node {
   position: relative;
   display: grid;
@@ -558,11 +539,6 @@
 }
 .stats-facet-node:disabled {
   opacity: 1;
-}
-.stats-facet-node-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .stats-facet-node-share {
   text-align: end;
@@ -614,15 +590,6 @@
   color: var(--stats-fabric-muted);
   font-size: 10px;
 }
-.stats-skeleton-line {
-  display: block;
-  margin-top: 5px;
-  height: 7px;
-  width: 60%;
-  border-radius: 3px;
-  background: var(--muted);
-}
-
 .stats-chart-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -708,15 +675,6 @@
   width: 100%;
   overflow: visible;
 }
-.stats-chart-canvas {
-  position: relative;
-  height: 210px;
-}
-.stats-chart-axes {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
 .stats-chart-axis {
   position: absolute;
   font-size: 10px;
@@ -724,13 +682,6 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
   white-space: nowrap;
-}
-.stats-chart-axis-y {
-  inset-inline-end: 94.318%;
-  width: 40px;
-  text-align: end;
-  overflow: visible;
-  transform: translateY(-50%);
 }
 .stats-chart-axis-start,
 .stats-chart-axis-end {
@@ -746,15 +697,6 @@
   inset-inline-end: 4.545%;
   text-align: end;
 }
-.stats-chart-empty {
-  position: absolute;
-  inset-inline: 10%;
-  top: 42%;
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: center;
-  color: var(--muted-foreground);
-}
 .stats-chart-line {
   stroke: var(--stats-chart-color);
   fill: none;
@@ -768,11 +710,6 @@
   stroke-width: 1;
   stroke-dasharray: 4 3;
   vector-effect: non-scaling-stroke;
-}
-.stats-chart-rule {
-  stroke: var(--border);
-  stroke-width: 1;
-  stroke-dasharray: 3 5;
 }
 .stats-chart text {
   fill: var(--muted-foreground);
@@ -806,11 +743,6 @@
   cursor: pointer;
   height: 17px;
 }
-.stats-chart-data {
-  height: 176px;
-  overflow: auto;
-  margin-top: 8px;
-}
 .stats-chart details table {
   width: 100%;
   min-width: 360px;
@@ -830,12 +762,6 @@
   color: var(--muted-foreground);
   font-size: 10px;
   white-space: nowrap;
-}
-.stats-breakdown-scroll {
-  height: 340px;
-  margin-top: 12px;
-  overflow: auto;
-  scrollbar-gutter: stable;
 }
 .stats-data-table {
   width: 100%;
@@ -942,11 +868,6 @@
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
-.stats-footer-note {
-  font-size: 10px;
-  line-height: 1.5;
-  color: var(--muted-foreground);
-}
 .stats-speed,
 .stats-health {
   display: flex;
@@ -996,17 +917,6 @@
   color: var(--stats-thinking);
   border-color: color-mix(in oklab, var(--stats-thinking) 30%, var(--border));
   background: color-mix(in oklab, var(--stats-thinking) 5%, transparent);
-}
-.stats-health-facts {
-  padding-inline: 22px;
-}
-.stats-health-retention {
-  height: 320px;
-  overflow: auto;
-}
-.stats-health-accounts {
-  height: 256px;
-  overflow: auto;
 }
 .stats-page .stats-health h3 {
   font-size: 13px;

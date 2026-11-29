@@ -5,7 +5,7 @@ import {
   type ExperimentalProviderModelPickerValue,
 } from "@omnyo/plugin-sdk/app";
 import { planRpcContract, type PlanDefaults } from "./plan-contract";
-import { Button } from "./components/ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 
 export function PlanSettings() {
   const rpc = useRpc<typeof planRpcContract>();

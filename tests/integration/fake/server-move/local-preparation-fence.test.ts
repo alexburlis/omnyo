@@ -17,33 +17,21 @@ import {
   inspectResult,
   registerFakeDaemon,
 } from "../../../../apps/server/test/helpers/server-move.js";
-import {
-  seedHost,
-  seedPrimaryHost,
-} from "../../../../apps/server/test/helpers/seed.js";
 import { withTestHarness } from "../../../../apps/server/test/helpers/test-app.js";
-import { readJsonIfPresent } from "./preparation-fixture.js";
+import {
+  isProcessAlive,
+  readJsonIfPresent,
+  seedHostPair,
+} from "./preparation-fixture.js";
 
 registerServerMoveFixtureCleanup();
-
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH")
-      return false;
-    throw error;
-  }
-}
 
 describe("positive target fence through the production daemon", () => {
   it("proves pending process death before a receipt and prevents a late prepare after daemon restart", async () => {
     const fixture = await createFixture();
     const command = await prepareCommand(fixture);
     const prepared = await fixture.service.prepare(command);
-    expect(alive(prepared.pid)).toBe(true);
+    expect(isProcessAlive(prepared.pid)).toBe(true);
 
     const receipt = await fixture.service.abort({
       type: "server_move.abort",
@@ -51,7 +39,7 @@ describe("positive target fence through the production daemon", () => {
     });
 
     expect(receipt).toEqual({ ok: true, moveId: command.moveId, fenced: true });
-    expect(alive(prepared.pid)).toBe(false);
+    expect(isProcessAlive(prepared.pid)).toBe(false);
     const restarted = fixture.createService();
     await expect(restarted.prepare(command)).rejects.toThrow(/fenced/u);
     await expect(
@@ -140,9 +128,7 @@ describe("positive target fence through the production daemon", () => {
           const source = "host-inert-fence-source",
             target = "host-target";
 
-          seedHost(harness.deps, { id: source });
-          seedPrimaryHost(harness.deps, source);
-          seedHost(harness.deps, { id: target });
+          seedHostPair(harness.deps, source, { id: target });
           const fixture = await createFixture();
           const entered = createDeferredPromise<void>();
           const deliverPrepare = createDeferredPromise<void>();
@@ -249,7 +235,8 @@ describe("positive target fence through the production daemon", () => {
             await fenceEntered.promise;
             trace.push({
               sourceAdmitted: !isServerMoveFrozen(harness.db),
-              targetProcessAlive: targetPid !== undefined && alive(targetPid),
+              targetProcessAlive:
+                targetPid !== undefined && isProcessAlive(targetPid),
             });
             expect(isServerMoveFrozen(harness.db)).toBe(true);
             allowFence.resolve();
@@ -259,7 +246,7 @@ describe("positive target fence through the production daemon", () => {
               await expect
                 .poll(() => isServerMoveFrozen(harness.db))
                 .toBe(false);
-              expect(alive(targetPid ?? 0)).toBe(false);
+              expect(isProcessAlive(targetPid ?? 0)).toBe(false);
               await expect(
                 fixture.createService().prepare(command!),
               ).rejects.toThrow(/fenced/u);
@@ -287,7 +274,8 @@ describe("positive target fence through the production daemon", () => {
 
             trace.push({
               sourceAdmitted: !isServerMoveFrozen(harness.db),
-              targetProcessAlive: targetPid !== undefined && alive(targetPid),
+              targetProcessAlive:
+                targetPid !== undefined && isProcessAlive(targetPid),
             });
             expect(
               trace.every(

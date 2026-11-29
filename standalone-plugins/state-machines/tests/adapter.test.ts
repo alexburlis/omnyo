@@ -50,6 +50,77 @@ const target = {
   lifecycle: { phase: "active", retireAt: null },
 };
 
+type HostOptions = NonNullable<Parameters<typeof createFakePluginHost>[0]>;
+
+function makeAdapter(
+  sdk: HostOptions["sdk"] = {},
+  experimental_callHostRpc?: HostOptions["experimental_callHostRpc"],
+) {
+  const host = createFakePluginHost({
+    pluginId: "state-machines",
+    sdk: { environments: { get: () => target }, ...sdk },
+    experimental_callHostRpc,
+  });
+
+  hosts.push(host);
+
+  return { host, adapter: createOmnyoStateMachineAdapter(host.api) };
+}
+
+function codexProviders() {
+  return {
+    list: () => [{ id: "codex", available: true, capabilities: { permissionModes: ["auto"] } }],
+    models: () => ({
+      modelLoadError: null,
+      models: [
+        {
+          id: "model",
+          model: "model",
+          supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+        },
+      ],
+    }),
+  };
+}
+
+function workerMetadata(request: ActionInvocation) {
+  return {
+    stateMachineWorker: 1,
+    instanceId: request.instanceId,
+    entryId: request.entryId,
+    invocationId: request.invocationId,
+    attemptId: request.attemptId,
+    generation: request.generation,
+    specHash: request.specHash,
+  };
+}
+
+function commandOutcome(
+  request: ActionInvocation,
+  overrides: {
+    status?: string;
+    finishedAt?: number | null;
+    exitCode?: number | null;
+    reason?: string | null;
+    quiescent?: boolean;
+    bytes?: number;
+  } = {},
+) {
+  return {
+    attemptId: request.attemptId,
+    specHash: request.specHash,
+    status: "uncertain",
+    pid: 100,
+    startedAt: Date.now(),
+    finishedAt: Date.now(),
+    exitCode: null,
+    reason: null,
+    quiescent: true,
+    bytes: 0,
+    ...overrides,
+  };
+}
+
 function agentInvocation(): ActionInvocation {
   return {
     ...invocation(),
@@ -80,33 +151,13 @@ describe("Omnyo action adapter boundaries", () => {
     const request = agentInvocation();
     request.threadId = null;
 
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: {
-        environments: { get: () => target },
-        providers: {
-          list: () => [
-            { id: "codex", available: true, capabilities: { permissionModes: ["auto"] } },
-          ],
-          models: () => ({
-            modelLoadError: null,
-            models: [
-              {
-                id: "model",
-                model: "model",
-                supportedReasoningEfforts: [{ reasoningEffort: "high" }],
-              },
-            ],
-          }),
-        },
-        threads: {
-          spawn: () => makeThreadResponse({ id: "thr_spawned", projectId: request.projectId }),
-        },
+    const { host, adapter } = makeAdapter({
+      providers: codexProviders(),
+      threads: {
+        spawn: () => makeThreadResponse({ id: "thr_spawned", projectId: request.projectId }),
       },
     });
 
-    hosts.push(host);
-    const adapter = createOmnyoStateMachineAdapter(host.api);
     expect(await adapter.start(request)).toMatchObject({
       status: "running",
       threadId: "thr_spawned",
@@ -126,33 +177,14 @@ describe("Omnyo action adapter boundaries", () => {
   it("runs an agent step of a run with a home chat in a visible chat nested under it", async () => {
     const request = { ...agentInvocation(), threadId: null, attempt: 2, homeThreadId: "thr_home" };
 
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: {
-        environments: { get: () => target },
-        providers: {
-          list: () => [
-            { id: "codex", available: true, capabilities: { permissionModes: ["auto"] } },
-          ],
-          models: () => ({
-            modelLoadError: null,
-            models: [
-              {
-                id: "model",
-                model: "model",
-                supportedReasoningEfforts: [{ reasoningEffort: "high" }],
-              },
-            ],
-          }),
-        },
-        threads: {
-          spawn: () => makeThreadResponse({ id: "thr_step", projectId: request.projectId }),
-        },
+    const { host, adapter } = makeAdapter({
+      providers: codexProviders(),
+      threads: {
+        spawn: () => makeThreadResponse({ id: "thr_step", projectId: request.projectId }),
       },
     });
 
-    hosts.push(host);
-    await createOmnyoStateMachineAdapter(host.api).start(request);
+    await adapter.start(request);
 
     expect(host.harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({
       visibility: "visible",
@@ -162,29 +194,23 @@ describe("Omnyo action adapter boundaries", () => {
   });
 
   it("creates a visible home chat that names its run and rejects unusable home chats", async () => {
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: {
-        threads: {
-          spawn: () => makeThreadResponse({ id: "thr_home", projectId: "proj_test" }),
-          list: (input) =>
-            input?.threadIds?.[0] === "thr_hidden"
-              ? [
-                  makeThreadResponse({
-                    id: "thr_hidden",
-                    projectId: "proj_test",
-                    visibility: "hidden",
-                  }),
-                ]
-              : input?.threadIds?.[0] === "thr_elsewhere"
-                ? [makeThreadResponse({ id: "thr_elsewhere", projectId: "proj_other" })]
-                : [],
-        },
+    const { host, adapter } = makeAdapter({
+      threads: {
+        spawn: () => makeThreadResponse({ id: "thr_home", projectId: "proj_test" }),
+        list: (input) =>
+          input?.threadIds?.[0] === "thr_hidden"
+            ? [
+                makeThreadResponse({
+                  id: "thr_hidden",
+                  projectId: "proj_test",
+                  visibility: "hidden",
+                }),
+              ]
+            : input?.threadIds?.[0] === "thr_elsewhere"
+              ? [makeThreadResponse({ id: "thr_elsewhere", projectId: "proj_other" })]
+              : [],
       },
     });
-
-    hosts.push(host);
-    const adapter = createOmnyoStateMachineAdapter(host.api);
 
     expect(
       await adapter.createHomeThread({
@@ -228,30 +254,17 @@ describe("Omnyo action adapter boundaries", () => {
       archivedAt: Date.now(),
     });
 
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: {
-        threads: {
-          list: (input) => (input?.archived ? [thread] : []),
-          get: () => thread,
-          getPluginMetadata: () => ({
-            stateMachineWorker: 1,
-            instanceId: request.instanceId,
-            entryId: request.entryId,
-            invocationId: request.invocationId,
-            attemptId: request.attemptId,
-            generation: request.generation,
-            specHash: request.specHash,
-          }),
-          timeline: () => ({ activeWorkflows: [], activeBackgroundCommands: [] }),
-          interactions: { list: () => [] },
-          events: { list: () => [{ type: "turn/completed" }] },
-        },
+    const { host, adapter } = makeAdapter({
+      threads: {
+        list: (input) => (input?.archived ? [thread] : []),
+        get: () => thread,
+        getPluginMetadata: () => workerMetadata(request),
+        timeline: () => ({ activeWorkflows: [], activeBackgroundCommands: [] }),
+        interactions: { list: () => [] },
+        events: { list: () => [{ type: "turn/completed" }] },
       },
     });
 
-    hosts.push(host);
-    const adapter = createOmnyoStateMachineAdapter(host.api);
     expect(await adapter.inspect(request)).toMatchObject({
       status: "quiescent",
       threadId: "thr_archived",
@@ -267,38 +280,25 @@ describe("Omnyo action adapter boundaries", () => {
     let providerFailed = false;
     let questions: { id: string; status: string }[] = [];
 
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: {
-        threads: {
-          get: () =>
-            makeThreadResponse({
-              id: "thr_owned",
-              projectId: request.projectId,
-              originPluginId: "state-machines",
-              queuedMessageCount: queued,
-            }),
-          getPluginMetadata: () => ({
-            stateMachineWorker: 1,
-            instanceId: request.instanceId,
-            entryId: request.entryId,
-            invocationId: request.invocationId,
-            attemptId: request.attemptId,
-            generation: request.generation,
-            specHash: request.specHash,
+    const { adapter } = makeAdapter({
+      threads: {
+        get: () =>
+          makeThreadResponse({
+            id: "thr_owned",
+            projectId: request.projectId,
+            originPluginId: "state-machines",
+            queuedMessageCount: queued,
           }),
-          timeline: () => ({ activeWorkflows: [], activeBackgroundCommands: backgrounds }),
-          interactions: { list: () => questions },
-          events: {
-            list: () =>
-              completed ? [{ type: providerFailed ? "provider/error" : "turn/completed" }] : [],
-          },
+        getPluginMetadata: () => workerMetadata(request),
+        timeline: () => ({ activeWorkflows: [], activeBackgroundCommands: backgrounds }),
+        interactions: { list: () => questions },
+        events: {
+          list: () =>
+            completed ? [{ type: providerFailed ? "provider/error" : "turn/completed" }] : [],
         },
       },
     });
 
-    hosts.push(host);
-    const adapter = createOmnyoStateMachineAdapter(host.api);
     expect(await adapter.inspect(request)).toMatchObject({
       status: "running",
       confirmedLive: false,
@@ -338,25 +338,10 @@ describe("Omnyo action adapter boundaries", () => {
   it("preserves an unknown outcome even after the process group has ended", async () => {
     const request = invocation();
 
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: { environments: { get: () => target } },
-      experimental_callHostRpc: () => ({
-        attemptId: request.attemptId,
-        specHash: request.specHash,
-        status: "uncertain",
-        pid: 100,
-        startedAt: Date.now(),
-        finishedAt: Date.now(),
-        exitCode: null,
-        reason: "Terminal outcome unavailable",
-        quiescent: true,
-        bytes: 0,
-      }),
-    });
+    const { adapter } = makeAdapter({}, () =>
+      commandOutcome(request, { reason: "Terminal outcome unavailable" }),
+    );
 
-    hosts.push(host);
-    const adapter = createOmnyoStateMachineAdapter(host.api);
     expect(await adapter.start(request)).toEqual({
       status: "uncertain",
       confirmedLive: false,
@@ -367,25 +352,15 @@ describe("Omnyo action adapter boundaries", () => {
   it("does not turn a supervisor-enforced failure into success when the process exits zero", async () => {
     const request = invocation();
 
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: { environments: { get: () => target } },
-      experimental_callHostRpc: () => ({
-        attemptId: request.attemptId,
-        specHash: request.specHash,
+    const { adapter } = makeAdapter({}, () =>
+      commandOutcome(request, {
         status: "failed",
-        pid: 100,
-        startedAt: Date.now(),
-        finishedAt: Date.now(),
         exitCode: 0,
         reason: "OUTPUT_LIMIT",
-        quiescent: true,
         bytes: 1048576,
       }),
-    });
+    );
 
-    hosts.push(host);
-    const adapter = createOmnyoStateMachineAdapter(host.api);
     expect(await adapter.start(request)).toMatchObject({
       status: "quiescent",
       result: { type: "failed" },
@@ -406,35 +381,22 @@ describe("Omnyo action adapter boundaries", () => {
     ];
     request.context = { [key]: "a b; $HOME" };
 
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: { environments: { get: () => target } },
-      experimental_callHostRpc(call) {
-        expect(call.hostId).toBe("host_original");
+    const { host, adapter } = makeAdapter({}, (call) => {
+      expect(call.hostId).toBe("host_original");
 
-        if (call.method === "submitInvocation") {
-          const spec = commandSpecSchema.parse(call.input);
-          expect(spec.argv).toEqual(["node", "$(touch forbidden); *", "a b; $HOME"]);
-          expect(spec.rootPath).toBe("/workspace");
-        }
+      if (call.method === "submitInvocation") {
+        const spec = commandSpecSchema.parse(call.input);
+        expect(spec.argv).toEqual(["node", "$(touch forbidden); *", "a b; $HOME"]);
+        expect(spec.rootPath).toBe("/workspace");
+      }
 
-        return {
-          attemptId: request.attemptId,
-          specHash: request.specHash,
-          status: "running",
-          pid: 100,
-          startedAt: Date.now(),
-          finishedAt: null,
-          exitCode: null,
-          reason: null,
-          quiescent: false,
-          bytes: 0,
-        };
-      },
+      return commandOutcome(request, {
+        status: "running",
+        finishedAt: null,
+        quiescent: false,
+      });
     });
 
-    hosts.push(host);
-    const adapter = createOmnyoStateMachineAdapter(host.api);
     await adapter.start(request);
     host.harness.sdk.stub("environments.get", () => {
       throw new Error("Environment retired");
@@ -455,35 +417,18 @@ describe("Omnyo action adapter boundaries", () => {
     let acknowledge = false;
     let acknowledgements = 0;
 
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: { environments: { get: () => target } },
-      experimental_callHostRpc(call) {
-        if (call.method === "ackInvocation") {
-          acknowledgements++;
+    const { adapter } = makeAdapter({}, (call) => {
+      if (call.method === "ackInvocation") {
+        acknowledgements++;
 
-          if (!acknowledge) throw new Error("Host unavailable");
+        if (!acknowledge) throw new Error("Host unavailable");
 
-          return { acknowledged: true };
-        }
+        return { acknowledged: true };
+      }
 
-        return {
-          attemptId: request.attemptId,
-          specHash: request.specHash,
-          status: "succeeded",
-          pid: 100,
-          startedAt: Date.now(),
-          finishedAt: Date.now(),
-          exitCode: 0,
-          reason: null,
-          quiescent: true,
-          bytes: 0,
-        };
-      },
+      return commandOutcome(request, { status: "succeeded", exitCode: 0 });
     });
 
-    hosts.push(host);
-    const adapter = createOmnyoStateMachineAdapter(host.api);
     await adapter.start(request);
     await expect(adapter.retire!(request)).rejects.toThrow("Host unavailable");
     acknowledge = true;
@@ -493,52 +438,20 @@ describe("Omnyo action adapter boundaries", () => {
   });
 
   it("rejects a foreign worker before stop or archive even when a stored thread ID exists", async () => {
-    const request = invocation();
-    request.state = {
-      id: "agent",
-      title: "Agent",
-      subtitle: "",
-      kind: "agent",
-      deadlineMs: 60000,
-      maxAttempts: 1,
-      effect: "local-read",
-      effectTarget: "env_test",
-      annotations: { category: null },
-      action: {
-        prompt: "Check",
-        execution: { providerId: "codex", model: "model", reasoningLevel: "high" },
-        permissionMode: "auto",
-        environmentId: "env_test",
-        result: { outcomes: [{ name: "ok", fields: [] }] },
-      },
-    };
-    request.threadId = "thr_foreign";
+    const request = { ...agentInvocation(), threadId: "thr_foreign" };
 
-    const host = createFakePluginHost({
-      pluginId: "state-machines",
-      sdk: {
-        threads: {
-          get: () =>
-            makeThreadResponse({
-              id: "thr_foreign",
-              projectId: "proj_test",
-              originPluginId: "another-plugin",
-            }),
-          getPluginMetadata: () => ({
-            stateMachineWorker: 1,
-            instanceId: request.instanceId,
-            entryId: request.entryId,
-            invocationId: request.invocationId,
-            attemptId: request.attemptId,
-            generation: request.generation,
-            specHash: request.specHash,
+    const { host, adapter } = makeAdapter({
+      threads: {
+        get: () =>
+          makeThreadResponse({
+            id: "thr_foreign",
+            projectId: "proj_test",
+            originPluginId: "another-plugin",
           }),
-        },
+        getPluginMetadata: () => workerMetadata(request),
       },
     });
 
-    hosts.push(host);
-    const adapter = createOmnyoStateMachineAdapter(host.api);
     await expect(adapter.cancel(request)).rejects.toThrow("SCOPE_MISMATCH");
     await expect(adapter.retire!(request)).rejects.toThrow("SCOPE_MISMATCH");
     expect(host.harness.sdk.callsTo("threads.stop")).toHaveLength(0);

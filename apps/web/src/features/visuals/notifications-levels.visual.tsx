@@ -1,3 +1,6 @@
+import "./notifications-levels.css";
+import { FvCheck } from "./primitives";
+
 export const label =
   "A chat's menu opens to Notifications, with Default, All activity, Needs input only and Muted. Muted is chosen, and the muted bell appears on the parent chat and on both sub-chats below it.";
 
@@ -10,11 +13,7 @@ function BellOff() {
 }
 
 function Check() {
-  return (
-    <svg className="fv-nl-check" viewBox="0 0 16 16">
-      <path d="m3.5 8.4 2.9 2.9 6.1-6.6" />
-    </svg>
-  );
+  return <FvCheck className="fv-nl-check" />;
 }
 
 export function Visual() {

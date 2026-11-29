@@ -69,59 +69,67 @@ function cliSelectors(
 }
 
 export function registerTools(api: PluginApi, port: CommandPort): void {
-  api.agents.registerTool({
-    name: "fastloop_run",
-    description:
-      "Run bounded browser navigation or exploration in this thread's current workspace. Return canonical evidence or an owned asynchronous handle. Use a unique requestId and preserve it for an explicit retry.",
-    parameters: runInput,
-    execute: (input, context) =>
-      port
-        .submit(
-          { kind: "native_tool", context },
-          {},
-          { kind: "run", request: input.request },
-          input.requestId,
-          input.waitMs,
-          context.signal,
-        )
-        .then((value) => JSON.stringify(value)),
-  });
-  api.agents.registerTool({
-    name: "fastloop_verify",
-    description:
-      "Verify explicit required functional or visual requirements. Recheck after an edit using the original sessionId/previousRunId and explicit change context; preserve every check's meaning.",
-    parameters: verifyInput,
-    execute: (input, context) =>
-      port
-        .submit(
-          { kind: "native_tool", context },
-          {},
-          { kind: "verify", request: input.request },
-          input.requestId,
-          input.waitMs,
-          context.signal,
-        )
-        .then((value) => JSON.stringify(value)),
-  });
-  api.agents.registerTool({
-    name: "fastloop_result",
-    description: "Read this thread's canonical owned run result and evidence references.",
-    parameters: handleInput,
-    execute: (input, context) =>
-      port
-        .read("result", { kind: "native_tool", context }, {}, input, context.signal)
-        .then((value) => JSON.stringify(value)),
-  });
-  api.agents.registerTool({
-    name: "fastloop_cancel",
-    description:
-      "Cancel this thread's owned FastLoop run. Cancellation does not undo an already dispatched effect.",
-    parameters: handleInput,
-    execute: (input, context) =>
-      port
-        .read("cancel", { kind: "native_tool", context }, {}, input, context.signal)
-        .then((value) => JSON.stringify(value)),
-  });
+  const register = <Schema extends z.ZodTypeAny>(
+    name: string,
+    description: string,
+    parameters: Schema,
+    run: (
+      input: z.infer<Schema>,
+      signal: AbortSignal,
+      context: { threadId: string; projectId: string },
+    ) => Promise<JsonPayload>,
+  ) => {
+    api.agents.registerTool({
+      name,
+      description,
+      parameters,
+      execute: (input, context) =>
+        run(input, context.signal, context).then((value) => JSON.stringify(value)),
+    });
+  };
+
+  register(
+    "fastloop_run",
+    "Run bounded browser navigation or exploration in this thread's current workspace. Return canonical evidence or an owned asynchronous handle. Use a unique requestId and preserve it for an explicit retry.",
+    runInput,
+    (input, signal, context) =>
+      port.submit(
+        { kind: "native_tool", context },
+        {},
+        { kind: "run", request: input.request },
+        input.requestId,
+        input.waitMs,
+        signal,
+      ),
+  );
+  register(
+    "fastloop_verify",
+    "Verify explicit required functional or visual requirements. Recheck after an edit using the original sessionId/previousRunId and explicit change context; preserve every check's meaning.",
+    verifyInput,
+    (input, signal, context) =>
+      port.submit(
+        { kind: "native_tool", context },
+        {},
+        { kind: "verify", request: input.request },
+        input.requestId,
+        input.waitMs,
+        signal,
+      ),
+  );
+  register(
+    "fastloop_result",
+    "Read this thread's canonical owned run result and evidence references.",
+    handleInput,
+    (input, signal, context) =>
+      port.read("result", { kind: "native_tool", context }, {}, input, signal),
+  );
+  register(
+    "fastloop_cancel",
+    "Cancel this thread's owned FastLoop run. Cancellation does not undo an already dispatched effect.",
+    handleInput,
+    (input, signal, context) =>
+      port.read("cancel", { kind: "native_tool", context }, {}, input, signal),
+  );
   api.agents.configure(() => ({
     tools: ["fastloop_run", "fastloop_verify", "fastloop_result", "fastloop_cancel"],
     skills: ["fastloop"],

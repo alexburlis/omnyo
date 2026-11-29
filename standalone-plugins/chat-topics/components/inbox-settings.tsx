@@ -21,13 +21,17 @@ export function InboxSectionSettings() {
         sections with no chats stay out unless you show empty sections. You can also right-click the
         Inbox. This device remembers your choice.
       </p>
-      <ol className="ct-tags-list" aria-label="Inbox sections">
+      <ol className="grid gap-1.5 m-0 p-0 list-none" aria-label="Inbox sections">
         {sections.order.map((key, index) => {
           const label = INBOX_SECTION_LABEL[key];
           const locked = key === ALWAYS_SHOWN_SECTION;
 
           return (
-            <li key={key} className="ct-inbox-row" data-inbox-section={key}>
+            <li
+              key={key}
+              className="flex items-center justify-between gap-1.5 max-w-[320px]"
+              data-inbox-section={key}
+            >
               <label className="ct-inbox-toggle">
                 <input
                   type="checkbox"
@@ -38,7 +42,7 @@ export function InboxSectionSettings() {
                 />
                 <span>{label}</span>
               </label>
-              <span className="ct-tags-actions">
+              <span className="inline-flex gap-0.5">
                 <button
                   type="button"
                   className="ct-tags-button"

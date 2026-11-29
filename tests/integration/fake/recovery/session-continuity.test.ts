@@ -1,19 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { getThreadEvents, sendTextMessage } from "../../helpers/api.js";
-import {
-  waitForHostConnected,
-  waitForThreadOutputContaining,
-  waitForThreadStatus,
-} from "../../helpers/assertions.js";
+import { getThreadEvents } from "../../helpers/api.js";
 import { withHarness } from "../../helpers/harness.js";
 import { readSessionRow } from "../../helpers/queries.js";
 import { assertMonotonicSequences } from "../smoke/shared.js";
 import {
   createRecoveryThread,
   RECOVERY_TEST_TIMEOUT_MS,
-  RECOVERY_TIMEOUT_MS,
   requireSessionId,
-  TURN_TIMEOUT_MS,
+  restartAndWaitConnected,
+  sendAndWaitIdle,
 } from "./shared.js";
 
 describe.sequential("fake provider session continuity integration", () => {
@@ -26,21 +21,7 @@ describe.sequential("fake provider session continuity integration", () => {
           "Restart Continuity",
         );
 
-        await sendTextMessage(harness.api, thread.id, {
-          text: "cursor first turn",
-        });
-        await waitForThreadOutputContaining(
-          harness.api,
-          thread.id,
-          "cursor first turn",
-          TURN_TIMEOUT_MS,
-        );
-        await waitForThreadStatus(
-          harness.api,
-          thread.id,
-          "idle",
-          TURN_TIMEOUT_MS,
-        );
+        await sendAndWaitIdle(harness, thread.id, "cursor first turn");
 
         const eventsBefore = await getThreadEvents(harness.api, thread.id);
 
@@ -48,24 +29,9 @@ describe.sequential("fake provider session continuity integration", () => {
           (event) => event.type === "turn/completed",
         ).length;
 
-        await harness.restartDaemon("cursor-restart");
-        await waitForHostConnected(harness.api, RECOVERY_TIMEOUT_MS);
+        await restartAndWaitConnected(harness, "graceful", "cursor-restart");
 
-        await sendTextMessage(harness.api, thread.id, {
-          text: "cursor second turn",
-        });
-        await waitForThreadOutputContaining(
-          harness.api,
-          thread.id,
-          "cursor second turn",
-          TURN_TIMEOUT_MS,
-        );
-        await waitForThreadStatus(
-          harness.api,
-          thread.id,
-          "idle",
-          TURN_TIMEOUT_MS,
-        );
+        await sendAndWaitIdle(harness, thread.id, "cursor second turn");
 
         const eventsAfter = await getThreadEvents(harness.api, thread.id);
         expect(eventsAfter.length).toBeGreaterThan(eventsBefore.length);
@@ -108,43 +74,18 @@ describe.sequential("fake provider session continuity integration", () => {
 
         const oldSessionId = requireSessionId(harness);
 
-        await sendTextMessage(harness.api, thread.id, {
-          text: "before session rotation",
-        });
-        await waitForThreadOutputContaining(
-          harness.api,
-          thread.id,
-          "before session rotation",
-          TURN_TIMEOUT_MS,
-        );
-        await waitForThreadStatus(
-          harness.api,
-          thread.id,
-          "idle",
-          TURN_TIMEOUT_MS,
-        );
+        await sendAndWaitIdle(harness, thread.id, "before session rotation");
 
-        await harness.restartDaemon("old-session-restart");
-        await waitForHostConnected(harness.api, RECOVERY_TIMEOUT_MS);
+        await restartAndWaitConnected(
+          harness,
+          "graceful",
+          "old-session-restart",
+        );
 
         const oldSession = readSessionRow(harness.db, oldSessionId);
         expect(oldSession?.status).toBe("closed");
 
-        await sendTextMessage(harness.api, thread.id, {
-          text: "after session restart",
-        });
-        await waitForThreadOutputContaining(
-          harness.api,
-          thread.id,
-          "after session restart",
-          TURN_TIMEOUT_MS,
-        );
-        await waitForThreadStatus(
-          harness.api,
-          thread.id,
-          "idle",
-          TURN_TIMEOUT_MS,
-        );
+        await sendAndWaitIdle(harness, thread.id, "after session restart");
       }),
     RECOVERY_TEST_TIMEOUT_MS,
   );

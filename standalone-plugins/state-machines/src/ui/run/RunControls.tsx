@@ -57,7 +57,7 @@ export function RunControls({
           >
             {control.pending === "pause" ? pendingLabel : "Pause"}
           </Button>
-          <div className="stm-menu-anchor">
+          <div className="relative">
             <Button
               icon="MoreHorizontal"
               ariaLabel="More run controls"
@@ -67,7 +67,7 @@ export function RunControls({
             {menuOpen ? (
               <div
                 id={menuId}
-                className="stm-menu stm-menu--end"
+                className="absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground stm-menu--end"
                 role="menu"
                 aria-label="Run controls"
               >
@@ -126,7 +126,7 @@ export function RunControls({
         </>
       ) : null}
       {instance.lifecycle === "stopping" ? (
-        <span className="stm-text-sm stm-text-muted" role="status">
+        <span className="m-0 text-sm text-muted-foreground" role="status">
           Stopping… {running.length} step{running.length === 1 ? "" : "s"} ending
         </span>
       ) : null}
@@ -164,11 +164,11 @@ export function RunControls({
           </>
         }
       >
-        <p className="stm-text-sm">
+        <p className="m-0 text-sm">
           Running steps are cancelled. The instance can't be resumed; start a new one to run again.
         </p>
         {running.length > 0 ? (
-          <ul className="stm-list">
+          <ul className="m-0 pl-4 flex flex-col gap-1">
             {running.map((step) => (
               <li key={step.invocationId}>
                 {stateTitle(instance, step.stateId)} · {stepStatusText(step, Date.now(), false)}
@@ -199,13 +199,13 @@ export function RunControls({
           </>
         }
       >
-        <p className="stm-text-sm">
+        <p className="m-0 text-sm">
           {instance.expiredWhilePaused.length} deadline
           {instance.expiredWhilePaused.length === 1 ? "" : "s"} passed while paused. Results that
           arrived before their deadline still count; the others time out and follow their timeout
           routes.
         </p>
-        <ul className="stm-list">
+        <ul className="m-0 pl-4 flex flex-col gap-1">
           {instance.expiredWhilePaused.map((stateId) => (
             <li key={stateId}>{stateTitle(instance, stateId)}</li>
           ))}

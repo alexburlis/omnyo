@@ -297,7 +297,7 @@ export function CanvasOverview() {
       {error ? (
         <div className="cnv-project-toasts">
           <div className="cnv-project-toast" data-tone="destructive" role="alert">
-            <span className="cnv-project-toast-text">{error}</span>
+            <span className="min-w-0 overflow-hidden text-ellipsis">{error}</span>
             {status === "error" ? null : (
               <button
                 type="button"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
@@ -6,6 +6,9 @@ import {
   useSdk,
   type ExperimentalThreadCompanionProps,
 } from "@omnyo/plugin-sdk/app";
+import { Button } from "@omnyo/shared-ui/button";
+import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { ThreadDelegation, rpcContract } from "../lib/contract.ts";
 import {
   HOME_PATH,
@@ -18,12 +21,8 @@ import {
 import { REFRESH_MS, answersCommand } from "./deck-logic.ts";
 import { CHIEF_ICON } from "./icon.tsx";
 import { SuggestionsOffer } from "./offer.tsx";
-import { Button } from "./ui/button.tsx";
-import { cn } from "./ui/utils.ts";
 import { useChiefChanged } from "./use-chief-changed.ts";
 import { errorText, useLoaded } from "./use-loaded.ts";
-
-const TICK_MS = 15_000;
 
 const SMALL = "h-7 px-2.5 text-xs pointer-coarse:h-10";
 
@@ -35,18 +34,6 @@ interface CompanionData {
   delegations: ThreadDelegation[];
   steps: CompanionStep[];
   labelFor: (questionId: string, value: string) => string;
-}
-
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS);
-
-    return () => window.clearInterval(timer);
-  }, []);
-
-  return now;
 }
 
 function quoted(delegation: ThreadDelegation, labelFor: CompanionData["labelFor"]): string {
@@ -71,7 +58,7 @@ export function ChiefCard({ threadId, placement }: ExperimentalThreadCompanionPr
   const rpc = useRpc<typeof rpcContract>();
   const sdk = useSdk();
   const nav = experimental_useAppNavigate();
-  const now = useNow();
+  const now = useMinuteNow();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tooLate, setTooLate] = useState<string | null>(null);

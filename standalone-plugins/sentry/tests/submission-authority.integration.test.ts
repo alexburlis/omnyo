@@ -248,6 +248,11 @@ async function launch(
   });
 }
 
+function releaseFailed(runner: SentryRunner, runId: string) {
+  runner.store.updateRun(runId, { state: "failed", reason: oldFailure, reportRequests: 1 });
+  runner.store.release(runId);
+}
+
 function blocked(keys: string[]) {
   return keys.map((key) => ({
     key,
@@ -402,8 +407,7 @@ describe("submission authority", () => {
     ]);
 
     const reporter = await launch(fixture, incident(), waiting.id, members);
-    runner.store.updateRun(reporter.id, { state: "failed", reason: oldFailure, reportRequests: 1 });
-    runner.store.release(reporter.id);
+    releaseFailed(runner, reporter.id);
     const holder = await launch(fixture, incident("103"), waiting.id);
     const queued = queue(fixture, incident("104"), waiting.id);
     const holderBefore = runner.store.getRun(holder.id);
@@ -462,8 +466,7 @@ describe("submission authority", () => {
     const fixture = await setup();
     const { runner, harness } = fixture;
     const released = await launch(fixture);
-    runner.store.updateRun(released.id, { state: "failed", reason: oldFailure, reportRequests: 1 });
-    runner.store.release(released.id);
+    releaseFailed(runner, released.id);
     const holder = await launch(fixture, incident("102"));
 
     await expectRefusal(fixture, released.id, repair(), slotNeeded(repairCommit));
@@ -583,8 +586,7 @@ describe("submission authority", () => {
     const { runner, harness } = fixture;
     const solve = saveBatch(runner, "batch_cancelled", "waiting", [incident()]);
     const run = await launch(fixture, incident(), solve.id);
-    runner.store.updateRun(run.id, { state: "failed", reason: oldFailure, reportRequests: 1 });
-    runner.store.release(run.id);
+    releaseFailed(runner, run.id);
     await harness.behavior.callRpc("batches.stop", { id: solve.id });
     expect(runner.store.getBatch(solve.id).state).toBe("cancelled");
     expect(runner.store.getRun(run.id).state).toBe("failed");
@@ -602,8 +604,7 @@ describe("submission authority", () => {
     const fixture = await setup();
     const { runner } = fixture;
     const replaced = await launch(fixture);
-    runner.store.updateRun(replaced.id, { state: "failed", reason: oldFailure, reportRequests: 1 });
-    runner.store.release(replaced.id);
+    releaseFailed(runner, replaced.id);
     saveBatch(runner, "batch_planning", "planning", [incident()]);
     const successor = await queueSuccessor(fixture, ["acme:101"]);
 
@@ -623,8 +624,7 @@ describe("submission authority", () => {
     const keys = members.map((member) => member.key);
     saveBatch(runner, "batch_planning", "planning", members);
     const replaced = await launch(fixture, incident(), "batch_planning", members);
-    runner.store.updateRun(replaced.id, { state: "failed", reason: oldFailure, reportRequests: 1 });
-    runner.store.release(replaced.id);
+    releaseFailed(runner, replaced.id);
     const successor = await queueSuccessor(fixture, ["acme:102"]);
 
     for (const proposal of [report(keys), repair(keys)])
@@ -651,8 +651,7 @@ describe("submission authority", () => {
     const fixture = await setup();
     const { runner } = fixture;
     const replaced = await launch(fixture);
-    runner.store.updateRun(replaced.id, { state: "failed", reason: oldFailure, reportRequests: 1 });
-    runner.store.release(replaced.id);
+    releaseFailed(runner, replaced.id);
     saveBatch(runner, "batch_planning", "planning", [incident()]);
     const successor = await queueSuccessor(fixture, ["acme:101"]);
     runner.store.updateRun(successor.id, { state: "needs-evidence", result: report() });

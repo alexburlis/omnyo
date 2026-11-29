@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { DeckCardView } from "../lib/contract.ts";
-import { Button } from "./ui/button.tsx";
+import { Button } from "@omnyo/shared-ui/button";
 import {
   answerShortcutIndex,
   chiefValues,

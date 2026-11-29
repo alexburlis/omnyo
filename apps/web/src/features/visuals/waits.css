@@ -19,12 +19,9 @@
   top: 0;
   left: 0;
   right: 0;
-  display: flex;
-  align-items: center;
   gap: 0.8em;
   height: 3em;
   padding: 0 0.7em 0 1em;
-  white-space: nowrap;
 }
 
 .fv-waits .fv-waits-title {
@@ -182,8 +179,6 @@
   left: 1em;
   right: 1em;
   bottom: 0.75em;
-  display: flex;
-  flex-direction: column;
   gap: 0.75em;
   line-height: 1.5;
 }
@@ -214,7 +209,6 @@
 .fv-waits .fv-waits-say {
   display: none;
   overflow: hidden;
-  color: var(--fv-soft);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -248,13 +242,10 @@
 }
 
 .fv-waits .fv-waits-composer {
-  display: flex;
   flex-direction: column;
   gap: 0.9em;
   padding: 0.85em 0.75em 0.65em 1em;
-  border: 1px solid var(--fv-hair);
   border-radius: 1.1em;
-  background: var(--fv-raise);
   color: var(--w-subtle);
 }
 
@@ -559,14 +550,6 @@
   100% {
     opacity: 0;
     transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-waits *,
-  .fv-waits *::before,
-  .fv-waits *::after {
-    animation: none !important;
   }
 }
 

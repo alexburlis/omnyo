@@ -348,6 +348,57 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
     return section;
   }
 
+  const replayCommand = (verb: "undo" | "redo", summary: string) =>
+    cliCommand({
+      summary,
+      options: {
+        ...projectOptions,
+        "change-id": {
+          type: "string",
+          description: "Journal change ID; defaults to the latest eligible change",
+        },
+        "expected-revision": {
+          type: "integer",
+          min: 0,
+          max: Number.MAX_SAFE_INTEGER,
+          description: "Inspected project revision",
+        },
+      },
+      run: (input, context) =>
+        result(async () => {
+          const id = await projectId(input.options.project, context);
+          requireJoined(context, id);
+
+          return replay(
+            {
+              projectId: id,
+              changeId: input.options["change-id"],
+              expectedRevision: input.options["expected-revision"],
+              actor: context.threadId ? "agent" : "human",
+              actingThreadId: context.threadId,
+            },
+            verb,
+          );
+        }),
+    });
+
+  async function projectPayload(
+    input: { options: { project?: string; input: string } },
+    context: { threadId?: string; projectId?: string },
+  ) {
+    const id = await projectId(input.options.project, context);
+    requireJoined(context, id);
+    const raw: unknown = JSON.parse(input.options.input);
+    const fields = z.record(z.string(), z.unknown()).parse(raw);
+
+    return {
+      ...fields,
+      projectId: id,
+      actor: context.threadId ? "agent" : "human",
+      actingThreadId: context.threadId,
+    };
+  }
+
   const commands = {
     "project chat": cliCommand({
       summary: "Start a visible canvas chat at a section or free-space anchor",
@@ -489,70 +540,14 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       run: (input, context) =>
         result(async () => projects.journal(await projectId(input.options.project, context))),
     }),
-    "project undo": cliCommand({
-      summary: "Undo a structural Canvas change with ownership and revision checks",
-      options: {
-        ...projectOptions,
-        "change-id": {
-          type: "string",
-          description: "Journal change ID; defaults to the latest eligible change",
-        },
-        "expected-revision": {
-          type: "integer",
-          min: 0,
-          max: Number.MAX_SAFE_INTEGER,
-          description: "Inspected project revision",
-        },
-      },
-      run: (input, context) =>
-        result(async () => {
-          const id = await projectId(input.options.project, context);
-          requireJoined(context, id);
-
-          return replay(
-            {
-              projectId: id,
-              changeId: input.options["change-id"],
-              expectedRevision: input.options["expected-revision"],
-              actor: context.threadId ? "agent" : "human",
-              actingThreadId: context.threadId,
-            },
-            "undo",
-          );
-        }),
-    }),
-    "project redo": cliCommand({
-      summary: "Redo a structural Canvas change with ownership and revision checks",
-      options: {
-        ...projectOptions,
-        "change-id": {
-          type: "string",
-          description: "Journal change ID; defaults to the latest eligible change",
-        },
-        "expected-revision": {
-          type: "integer",
-          min: 0,
-          max: Number.MAX_SAFE_INTEGER,
-          description: "Inspected project revision",
-        },
-      },
-      run: (input, context) =>
-        result(async () => {
-          const id = await projectId(input.options.project, context);
-          requireJoined(context, id);
-
-          return replay(
-            {
-              projectId: id,
-              changeId: input.options["change-id"],
-              expectedRevision: input.options["expected-revision"],
-              actor: context.threadId ? "agent" : "human",
-              actingThreadId: context.threadId,
-            },
-            "redo",
-          );
-        }),
-    }),
+    "project undo": replayCommand(
+      "undo",
+      "Undo a structural Canvas change with ownership and revision checks",
+    ),
+    "project redo": replayCommand(
+      "redo",
+      "Redo a structural Canvas change with ownership and revision checks",
+    ),
     "project join": cliCommand({
       summary: "Link the invoking chat to the project canvas and receive its brief",
       options: { ...projectOptions, section: sectionOption },
@@ -587,17 +582,7 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       ],
       run: (input, context) =>
         result(async () => {
-          const id = await projectId(input.options.project, context);
-          requireJoined(context, id);
-          const raw: unknown = JSON.parse(input.options.input);
-          const fields = z.record(z.string(), z.unknown()).parse(raw);
-
-          const data = {
-            ...fields,
-            projectId: id,
-            actor: context.threadId ? "agent" : "human",
-            actingThreadId: context.threadId,
-          };
+          const data = await projectPayload(input, context);
 
           switch (input.positionals.action) {
             case "create":
@@ -629,17 +614,7 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       ],
       run: (input, context) =>
         result(async () => {
-          const id = await projectId(input.options.project, context);
-          requireJoined(context, id);
-          const raw: unknown = JSON.parse(input.options.input);
-          const fields = z.record(z.string(), z.unknown()).parse(raw);
-
-          const data = {
-            ...fields,
-            projectId: id,
-            actor: context.threadId ? "agent" : "human",
-            actingThreadId: context.threadId,
-          };
+          const data = await projectPayload(input, context);
 
           switch (input.positionals.action) {
             case "put":

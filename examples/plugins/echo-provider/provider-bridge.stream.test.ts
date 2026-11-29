@@ -170,13 +170,29 @@ function completedItem<T extends ItemEvent["item"]["type"]>(
   return event?.item as Extract<ItemEvent["item"], { type: T }>;
 }
 
+function initializeBridge() {
+  return request("initialize", {
+    protocolVersion: 2,
+    client: { name: "echo-stream-test", version: "0.0.0" },
+    grammarVersions: [3, 3],
+  });
+}
+
+function lastRootAgentMessage(events: ReturnType<typeof itemEvents>) {
+  return events
+    .filter(
+      (event) =>
+        event.type === "item/completed" &&
+        event.item.type === "agentMessage" &&
+        event.item.parentToolCallId === undefined,
+    )
+    .map((event) => event.item)
+    .at(-1);
+}
+
 describe("the echo bridge's grammar v3 stream", () => {
   it("runs the whole scripted turn through the runtime assembler", async () => {
-    await request("initialize", {
-      protocolVersion: 2,
-      client: { name: "echo-stream-test", version: "0.0.0" },
-      grammarVersions: [3, 3],
-    });
+    await initializeBridge();
 
     const providerThreadId = await startSession({
       dynamicTools: [STAMP_TOOL_DEFINITION],
@@ -381,15 +397,7 @@ describe("the echo bridge's grammar v3 stream", () => {
       payload: { mood: "cheerful", turnsEchoed: 1 },
     });
 
-    const message = items
-      .filter(
-        (event) =>
-          event.type === "item/completed" &&
-          event.item.type === "agentMessage" &&
-          event.item.parentToolCallId === undefined,
-      )
-      .map((event) => event.item)
-      .at(-1);
+    const message = lastRootAgentMessage(items);
 
     expect(message).toMatchObject({
       text: [
@@ -417,11 +425,7 @@ describe("the echo bridge's grammar v3 stream", () => {
   });
 
   it("emits the malformed receipt payload the server must reject", async () => {
-    await request("initialize", {
-      protocolVersion: 2,
-      client: { name: "echo-stream-test", version: "0.0.0" },
-      grammarVersions: [3, 3],
-    });
+    await initializeBridge();
     await startSession({ input: textInput("malformed-receipt please") });
     const receipt = completedItem(assembledEvents(), "extension");
     expect(receipt).toMatchObject({
@@ -432,11 +436,7 @@ describe("the echo bridge's grammar v3 stream", () => {
   });
 
   it("settles a zero-work turn and falls back to defaults without providerOptions", async () => {
-    await request("initialize", {
-      protocolVersion: 2,
-      client: { name: "echo-stream-test", version: "0.0.0" },
-      grammarVersions: [3, 3],
-    });
+    await initializeBridge();
     const providerThreadId = await startSession({});
     await request("turn/start", {
       threadId: THREAD_ID,
@@ -471,21 +471,14 @@ describe("the echo bridge's grammar v3 stream", () => {
 
     expect(tools.map((item) => item.tool)).toEqual(["echo_noop"]);
 
-    const message = itemEvents(events)
-      .filter(
-        (event) =>
-          event.type === "item/completed" &&
-          event.item.type === "agentMessage" &&
-          event.item.parentToolCallId === undefined,
-      )
-      .at(-1);
+    const message = lastRootAgentMessage(itemEvents(events));
 
-    expect(message?.item).toMatchObject({
+    expect(message).toMatchObject({
       text: expect.stringContaining(
         "providerOptions (defaults): shout=false model=echo-1 promptMode=none",
       ),
     });
-    expect(message?.item).toMatchObject({
+    expect(message).toMatchObject({
       text: expect.stringContaining("echo: plain"),
     });
   });
@@ -493,11 +486,7 @@ describe("the echo bridge's grammar v3 stream", () => {
 
 describe("the echo bridge's provider maintenance", () => {
   it("answers provider/health with a ready result the runtime's schema accepts", async () => {
-    await request("initialize", {
-      protocolVersion: 2,
-      client: { name: "echo-stream-test", version: "0.0.0" },
-      grammarVersions: [3, 3],
-    });
+    await initializeBridge();
 
     const response = await request("provider/health", {
       providerId: ECHO_PROVIDER_ID,

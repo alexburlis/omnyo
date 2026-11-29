@@ -19,12 +19,9 @@
 }
 
 .fv-chat-import-cli .fv-ci-bar {
-  display: flex;
-  align-items: center;
   gap: 0.4em;
   height: 1.9em;
   padding: 0 0.8em;
-  border-bottom: 1px solid var(--fv-seam);
 }
 
 .fv-chat-import-cli .fv-ci-bar i {
@@ -377,13 +374,5 @@
   98%,
   100% {
     opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-chat-import-cli *,
-  .fv-chat-import-cli *::before,
-  .fv-chat-import-cli *::after {
-    animation: none !important;
   }
 }

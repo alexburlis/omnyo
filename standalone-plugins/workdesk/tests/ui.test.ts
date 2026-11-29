@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import React from "react";
 import { JSDOM } from "jsdom";
+
+Object.assign(globalThis, { React });
 import {
   createFakePluginHost,
   makeThreadResponse,

@@ -1,3 +1,5 @@
+import "./dev-servers-phone.css";
+
 export const label =
   "Opening a dev server on the phone: in the Omnyo iPhone app, the chat header shows a server button with 2 servers. Tapping it opens the Dev servers sheet, and tapping Open on localhost:5174 shows the page inside the app, served from studio-mac through a private preview link on your Omnyo server.";
 
@@ -33,7 +35,7 @@ export function Visual() {
           </header>
           <div className="fv-dev-servers-phone-chat">
             <p>The invoices page now has an Export CSV button.</p>
-            <p className="fv-dev-servers-phone-you">Let me see it</p>
+            <p className="fv-you fv-dev-servers-phone-you">Let me see it</p>
           </div>
           <div className="fv-dev-servers-phone-sheet">
             <i className="fv-dev-servers-phone-grip" />

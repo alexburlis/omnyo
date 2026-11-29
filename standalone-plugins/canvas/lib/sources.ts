@@ -366,10 +366,14 @@ export async function readJson(
 
   const text = await readBody(response);
 
+  return parseSourceJson(text, "Source did not return valid JSON");
+}
+
+function parseSourceJson(text: string, message: string): SourceJson {
   try {
     return sourceJsonSchema.parse(JSON.parse(text));
   } catch {
-    throw new SourceError("Source did not return valid JSON");
+    throw new SourceError(message);
   }
 }
 
@@ -420,11 +424,7 @@ function rpcMatch(value: SourceJson, id: number): z.infer<typeof rpcResponseSche
 }
 
 function parseRpcJson(text: string): SourceJson {
-  try {
-    return sourceJsonSchema.parse(JSON.parse(text));
-  } catch {
-    throw new SourceError("MCP server sent invalid JSON");
-  }
+  return parseSourceJson(text, "MCP server sent invalid JSON");
 }
 
 function sseMatch(event: string, id: number) {
@@ -597,11 +597,10 @@ export async function readMcp(
 
   if (text === undefined) throw new SourceError("MCP tool returned no data");
 
-  try {
-    return sourceJsonSchema.parse(JSON.parse(text));
-  } catch {
-    throw new SourceError("MCP tool result is not JSON; return structuredContent or a JSON text");
-  }
+  return parseSourceJson(
+    text,
+    "MCP tool result is not JSON; return structuredContent or a JSON text",
+  );
 }
 
 function atPath(value: SourceJson, path: readonly string[]): SourceJson {
@@ -979,6 +978,36 @@ export class SourceService {
       this.controller.abort();
       await Promise.allSettled(this.active.values());
     });
+
+    const apiSlotFields = (placeholder: string, section: (typeof API_SECTIONS)[number]) =>
+      ({
+        origin: {
+          type: "string",
+          label: "API address",
+          description: API_ORIGIN_DESCRIPTION,
+          default: "",
+          experimental_placeholder: placeholder,
+          experimental_section: section,
+        },
+        token: {
+          type: "string",
+          label: "Bearer token",
+          secret: true,
+          experimental_section: section,
+        },
+        ref: {
+          type: "string",
+          label: "1Password reference (optional)",
+          description: ONE_PASSWORD_REFERENCE_DESCRIPTION,
+          default: "",
+          experimental_placeholder: "op://Vault/Item/credential",
+          experimental_section: section,
+        },
+      }) as const;
+
+    const slot1 = apiSlotFields("https://api.cloudflare.com", API_SECTIONS[0]);
+    const slot2 = apiSlotFields("https://api.example.com", API_SECTIONS[1]);
+
     this.settings = api.settings.define({
       posthogToken: {
         type: "string",
@@ -1034,50 +1063,12 @@ export class SourceService {
         ),
         default: "",
       },
-      apiOrigin1: {
-        type: "string",
-        label: "API address",
-        description: API_ORIGIN_DESCRIPTION,
-        default: "",
-        experimental_placeholder: "https://api.cloudflare.com",
-        experimental_section: API_SECTIONS[0],
-      },
-      apiToken1: {
-        type: "string",
-        label: "Bearer token",
-        secret: true,
-        experimental_section: API_SECTIONS[0],
-      },
-      apiReference1: {
-        type: "string",
-        label: "1Password reference (optional)",
-        description: ONE_PASSWORD_REFERENCE_DESCRIPTION,
-        default: "",
-        experimental_placeholder: "op://Vault/Item/credential",
-        experimental_section: API_SECTIONS[0],
-      },
-      apiOrigin2: {
-        type: "string",
-        label: "API address",
-        description: API_ORIGIN_DESCRIPTION,
-        default: "",
-        experimental_placeholder: "https://api.example.com",
-        experimental_section: API_SECTIONS[1],
-      },
-      apiToken2: {
-        type: "string",
-        label: "Bearer token",
-        secret: true,
-        experimental_section: API_SECTIONS[1],
-      },
-      apiReference2: {
-        type: "string",
-        label: "1Password reference (optional)",
-        description: ONE_PASSWORD_REFERENCE_DESCRIPTION,
-        default: "",
-        experimental_placeholder: "op://Vault/Item/credential",
-        experimental_section: API_SECTIONS[1],
-      },
+      apiOrigin1: slot1.origin,
+      apiToken1: slot1.token,
+      apiReference1: slot1.ref,
+      apiOrigin2: slot2.origin,
+      apiToken2: slot2.token,
+      apiReference2: slot2.ref,
     });
   }
   private database() {
@@ -1175,12 +1166,24 @@ export class SourceService {
         dataset: existing?.dataset ?? null,
       });
 
-      this.database()
-        .prepare("UPDATE canvas_sources SET generation=generation+1 WHERE thread_id=? AND id=?")
-        .run(threadId, definition.id);
+      this.bumpGeneration(threadId, definition.id);
 
       return result;
     })();
+  }
+  private generationOf(threadId: string, id: string): number {
+    return z
+      .object({ generation: z.number() })
+      .parse(
+        this.database()
+          .prepare("SELECT generation FROM canvas_sources WHERE thread_id=? AND id=?")
+          .get(threadId, id),
+      ).generation;
+  }
+  private bumpGeneration(threadId: string, id: string): void {
+    this.database()
+      .prepare("UPDATE canvas_sources SET generation=generation+1 WHERE thread_id=? AND id=?")
+      .run(threadId, id);
   }
   push(threadId: string, input: DatasetPushInput): SourceState {
     const state = this.get(threadId, input.sourceId);
@@ -1237,9 +1240,7 @@ export class SourceService {
         },
       });
 
-      this.database()
-        .prepare("UPDATE canvas_sources SET generation=generation+1 WHERE thread_id=? AND id=?")
-        .run(threadId, id);
+      this.bumpGeneration(threadId, id);
 
       return result;
     })();
@@ -1470,13 +1471,7 @@ export class SourceService {
     if (this.archived(threadId))
       throw new SourceError("This source belongs to an archived Canvas section or project");
 
-    const initialGeneration = z
-      .object({ generation: z.number() })
-      .parse(
-        this.database()
-          .prepare("SELECT generation FROM canvas_sources WHERE thread_id=? AND id=?")
-          .get(threadId, id),
-      ).generation;
+    const initialGeneration = this.generationOf(threadId, id);
 
     const lease = this.database()
       .prepare(
@@ -1507,16 +1502,7 @@ export class SourceService {
 
       if (!current) throw new SourceError("Source disappeared during refresh");
 
-      if (
-        initialGeneration !==
-        z
-          .object({ generation: z.number() })
-          .parse(
-            this.database()
-              .prepare("SELECT generation FROM canvas_sources WHERE thread_id=? AND id=?")
-              .get(threadId, id),
-          ).generation
-      )
+      if (initialGeneration !== this.generationOf(threadId, id))
         throw new SourceError("Source changed during refresh; refresh the updated configuration");
 
       const dataset = datasetSchema.parse({
@@ -1555,13 +1541,7 @@ export class SourceService {
 
       if (!current) throw new SourceError("Source removed during refresh");
 
-      const generation = z
-        .object({ generation: z.number() })
-        .parse(
-          this.database()
-            .prepare("SELECT generation FROM canvas_sources WHERE thread_id=? AND id=?")
-            .get(threadId, id),
-        ).generation;
+      const generation = this.generationOf(threadId, id);
 
       const failed: SourceState = {
         ...current,

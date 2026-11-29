@@ -18,13 +18,9 @@
 }
 
 .fv-goals-and-waits-judge .fv-gj-bar {
-  display: flex;
-  align-items: center;
   gap: 0.5em;
   height: 2.4em;
   padding: 0 0.8em;
-  border-bottom: 1px solid var(--fv-seam);
-  white-space: nowrap;
 }
 
 .fv-goals-and-waits-judge .fv-gj-bar > b {
@@ -69,15 +65,9 @@
 }
 
 .fv-goals-and-waits-judge .fv-gj-thread {
-  display: flex;
-  flex-direction: column;
   gap: 0.45em;
   padding: 0.8em 0.9em;
   font-size: 0.86em;
-}
-
-.fv-goals-and-waits-judge .fv-gj-say {
-  color: var(--fv-soft);
 }
 
 .fv-goals-and-waits-judge .fv-gj-end {
@@ -171,7 +161,7 @@
   border: 0.14em solid var(--fv-hair);
   border-top-color: var(--fv-info);
   border-radius: 50%;
-  animation: fv-gj-turn 1s linear infinite;
+  animation: fv-spin 1s linear infinite;
 }
 
 .fv-goals-and-waits-judge .fv-gj-verdict .is-unmet {
@@ -246,12 +236,6 @@
 
 .fv-goals-and-waits-judge .fv-gj-pill .is-met {
   animation-name: fv-gj-pmet;
-}
-
-@keyframes fv-gj-turn {
-  to {
-    transform: rotate(1turn);
-  }
 }
 
 @keyframes fv-gj-c1 {
@@ -491,13 +475,5 @@
   100% {
     opacity: 0;
     transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-goals-and-waits-judge *,
-  .fv-goals-and-waits-judge *::before,
-  .fv-goals-and-waits-judge *::after {
-    animation: none !important;
   }
 }

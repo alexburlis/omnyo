@@ -57,7 +57,7 @@ function TagFields({ draft, name, disabled, onChange, onCommit }: TagFieldsProps
   return (
     <>
       <input
-        className="ct-tags-input ct-tags-icon"
+        className="ct-tags-input px-1 text-center"
         aria-label={`Icon for ${name}`}
         placeholder="Bug or 🏷️"
         title="An Omnyo icon name, such as Bug, or an emoji"
@@ -114,7 +114,7 @@ function TagRow({ tag, index, count, busy, onUpdate, onMove, onRemove }: TagRowP
 
   return (
     <li
-      className="ct-tags-row"
+      className="grid grid-cols-[72px_minmax(80px,1fr)_minmax(120px,2fr)_9ch_auto] items-center gap-1.5"
       data-tag={tag.id}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) commit();
@@ -127,10 +127,13 @@ function TagRow({ tag, index, count, busy, onUpdate, onMove, onRemove }: TagRowP
         onChange={setDraft}
         onCommit={commit}
       />
-      <code className="ct-tags-id" title="Id for the CLI and the agent">
+      <code
+        className="overflow-hidden text-[11px] text-ellipsis whitespace-nowrap text-muted-foreground"
+        title="Id for the CLI and the agent"
+      >
         {tag.id}
       </code>
-      <span className="ct-tags-actions">
+      <span className="inline-flex gap-0.5">
         <button
           type="button"
           className="ct-tags-button"
@@ -213,7 +216,7 @@ export function TagSettings() {
           Could not load the tags. Reload Omnyo to try again.
         </p>
       ) : null}
-      <ol className="ct-tags-list" aria-label="Tags">
+      <ol className="grid gap-1.5 m-0 p-0 list-none" aria-label="Tags">
         {tags.map((tag, index) => (
           <TagRow
             key={tag.id}
@@ -228,7 +231,7 @@ export function TagSettings() {
         ))}
       </ol>
       <form
-        className="ct-tags-row ct-tags-new"
+        className="grid grid-cols-[72px_minmax(80px,1fr)_minmax(120px,2fr)_9ch_auto] items-center gap-1.5 grid-cols-[72px_minmax(80px,1fr)_minmax(120px,2fr)_auto]"
         aria-label="New tag"
         onSubmit={(event) => {
           event.preventDefault();

@@ -25,9 +25,9 @@ import {
 } from "./goal-menu.js";
 import { PlanRunBar } from "./plan-runs";
 import { PlanSettings } from "./plan-settings";
-import { Button } from "./components/ui/button.js";
-import { Input } from "./components/ui/input.js";
-import { Icon } from "./components/ui/icon.js";
+import { Button } from "@omnyo/shared-ui/button";
+import { Input } from "@omnyo/shared-ui/input";
+import { Icon } from "@omnyo/shared-ui/icon";
 import {
   Dialog,
   DialogContent,
@@ -35,7 +35,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "./components/ui/dialog.js";
+} from "@omnyo/shared-ui/dialog";
 
 const goalDialog = createGoalDialogStore();
 

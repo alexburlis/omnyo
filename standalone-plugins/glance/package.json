@@ -24,6 +24,7 @@
     "verify": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build"
   },
   "dependencies": {
+    "@omnyo/shared-ui": "workspace:*",
     "zod": "^4.6.5"
   },
   "devDependencies": {

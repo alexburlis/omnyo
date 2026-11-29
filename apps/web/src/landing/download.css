@@ -78,13 +78,6 @@ html:not([data-os="mac"]) .get-pick--other {
   outline-offset: 3px;
 }
 
-.get-btn--lg {
-  height: 62px;
-  gap: 13px;
-  padding: 0 32px 0 26px;
-  font-size: 18px;
-}
-
 .get-glyph {
   flex: none;
   width: 20px;
@@ -93,11 +86,6 @@ html:not([data-os="mac"]) .get-pick--other {
 
 .get-btn .get-glyph {
   color: var(--brand, var(--accent));
-}
-
-.get-btn--lg .get-glyph {
-  width: 23px;
-  height: 23px;
 }
 
 .get-arrow {
@@ -185,12 +173,6 @@ html:not([data-os="mac"]) .get-pick--other {
   width: 14px;
   height: 14px;
   margin-left: auto;
-}
-
-@media (hover: hover) {
-  a.get-rail-cell:hover .get-arrow--down {
-    transform: translateY(2px);
-  }
 }
 
 .get-rail .get-rail-cell.is-soon {
@@ -313,12 +295,6 @@ html[data-os="ios"] .get-is--ios .get-rail-here {
   .get-rail-cell.is-soon .get-rail-action {
     display: block;
     font-size: 10.5px;
-  }
-
-  .get-btn--lg {
-    height: 56px;
-    padding: 0 26px 0 22px;
-    font-size: 16.5px;
   }
 
   .get-panel {

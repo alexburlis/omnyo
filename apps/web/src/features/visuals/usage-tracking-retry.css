@@ -7,14 +7,9 @@
 }
 
 .fv-usage-tracking-retry .fv-utr-bar {
-  display: flex;
-  align-items: center;
   gap: 0.7em;
   height: 3.2em;
   padding: 0 1.5em;
-  border-bottom: 1px solid var(--fv-seam);
-  background: var(--fv-chrome);
-  white-space: nowrap;
 }
 
 .fv-usage-tracking-retry .fv-utr-bar .fv-dim {
@@ -95,10 +90,7 @@
 }
 
 .fv-usage-tracking-retry .fv-utr-you {
-  align-self: flex-end;
   padding: 0.5em 1em;
-  border-radius: 1em;
-  background: var(--fv-select);
   white-space: nowrap;
 }
 
@@ -192,11 +184,9 @@
 }
 
 .fv-usage-tracking-retry .fv-utr-composer {
-  display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0.85em 1em;
-  border: 1px solid var(--fv-hair);
   border-radius: 0 0 1em 1em;
   background: var(--fv-canvas);
 }
@@ -384,12 +374,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fv-usage-tracking-retry *,
-  .fv-usage-tracking-retry *::before,
-  .fv-usage-tracking-retry *::after {
-    animation: none !important;
-  }
-
   .fv-usage-tracking-retry .fv-utr-resume {
     display: none;
   }

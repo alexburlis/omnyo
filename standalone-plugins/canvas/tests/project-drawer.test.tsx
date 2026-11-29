@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
 import { ProjectDrawer } from "../components/project-drawer";
-import { CompactViewportOverrideProvider } from "../ui/components/ui/hooks/use-compact-viewport";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 beforeEach(() => installTestPluginRuntime());
 

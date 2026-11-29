@@ -97,29 +97,7 @@
 }
 
 .cnv-field > :where(span, label),
-.cnv-diff-label {
-  color: var(--muted-foreground);
-  font-size: var(--text-xs, 12px);
-  font-weight: 500;
-}
-
 .cnv-field :where(input, textarea, select),
-.cnv-editor-control {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius, 8px) - 2px);
-  background: var(--card);
-  color: var(--foreground);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.45;
-}
-
 .cnv-field textarea {
   min-height: 96px;
   resize: vertical;
@@ -138,14 +116,6 @@
   font-weight: 400;
 }
 
-.cnv-field-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 12px;
-  min-width: 0;
-}
-
 .cnv-editor-actions {
   display: flex;
   align-items: center;
@@ -162,14 +132,6 @@
 .cnv-workbench :where(input, select, textarea):disabled {
   opacity: 0.6;
   cursor: default;
-}
-
-.cnv-editor-error {
-  margin: 0;
-  color: var(--destructive-text, var(--destructive));
-  font-size: var(--text-xs, 12px);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
 }
 
 .cnv-verification {
@@ -232,21 +194,8 @@
 }
 
 .cnv-history-item :where(time, small),
-.cnv-source-meta {
-  color: var(--muted-foreground);
-  font-size: var(--text-xs, 12px);
-  font-weight: 400;
-}
-
 .cnv-history-item[data-selected="true"] > :where(button) {
   color: var(--primary);
-}
-
-.cnv-change-diff {
-  display: grid;
-  gap: 12px;
-  margin-block-start: 12px;
-  font-size: var(--text-xs, 12px);
 }
 
 .cnv-before,
@@ -297,27 +246,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.cnv-module-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-
 .cnv-module-meta,
 .cnv-module-note,
 .cnv-module-state {
   color: var(--muted-foreground);
   font-size: 11px;
   overflow-wrap: anywhere;
-}
-
-.cnv-module-value {
-  font-size: 34px;
-  font-weight: 650;
-  line-height: 1.15;
-  letter-spacing: -0.035em;
 }
 
 .cnv-module-chart {
@@ -524,11 +458,6 @@ button.cnv-source-item[aria-pressed="true"] strong {
   color: var(--primary);
 }
 
-.cnv-source-status {
-  display: grid;
-  gap: 12px;
-}
-
 .cnv-sources fieldset {
   margin: 0;
   padding: 0;
@@ -538,21 +467,6 @@ button.cnv-source-item[aria-pressed="true"] strong {
 .cnv-sources legend {
   margin-block-end: 8px;
   padding: 0;
-}
-
-.cnv-source-dataset {
-  max-height: 300px;
-  margin: 0;
-  padding: 10px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius, 8px) - 2px);
-  background: var(--surface-recessed);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .cnv-module :where(p) {
@@ -612,22 +526,6 @@ button.cnv-source-item[aria-pressed="true"] strong {
   display: none;
 }
 
-.cnv-editor-empty {
-  margin: 0;
-  padding: 20px 16px;
-  color: var(--muted-foreground);
-  font-size: 13px;
-}
-
-.cnv-editor-fields {
-  display: grid;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  gap: 16px;
-  border: 0;
-}
-
 .cnv-editor-section {
   display: grid;
   min-width: 0;
@@ -658,13 +556,6 @@ button.cnv-source-item[aria-pressed="true"] strong {
   margin-block-start: 12px;
 }
 
-.cnv-editor-notice {
-  margin: 0;
-  color: var(--warning-text);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 .cnv-evidence-choice {
   display: flex;
   align-items: start;
@@ -678,13 +569,6 @@ button.cnv-source-item[aria-pressed="true"] strong {
   flex: none;
   margin: 3px 0 0;
   accent-color: var(--primary);
-}
-
-.cnv-history-origin {
-  display: block;
-  margin-block-start: 4px;
-  color: var(--muted-foreground);
-  font-size: 12px;
 }
 
 .cnv-connections {
@@ -751,18 +635,6 @@ button.cnv-source-item[aria-pressed="true"] strong {
 .cnv-resize-handle:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
-}
-
-.cnv-island-inspector {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.cnv-swatches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .cnv-swatch {

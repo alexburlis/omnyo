@@ -447,16 +447,10 @@ export class SentryRunner {
     try {
       return await work;
     } catch (cause) {
-      const code = cause instanceof SentryFailure ? cause.code : "intake-failed";
-
       for (const route of this.store.listRoutes()) {
         if (!route.enabled || (current.routeIds && !current.routeIds.has(route.id))) continue;
 
-        this.store.saveSync(route.id, {
-          ...this.store.sync(route.id),
-          error: code,
-          retryAt: cause instanceof SentryFailure ? cause.retryAt : Date.now() + 60000,
-        });
+        this.recordSyncFailure(route.id, cause);
       }
 
       throw cause;
@@ -464,6 +458,18 @@ export class SentryRunner {
       if (this.syncing === current) this.syncing = null;
       this.changed();
     }
+  }
+
+  private recordSyncFailure(routeId: string, cause: unknown): string {
+    const code = cause instanceof SentryFailure ? cause.code : "intake-failed";
+
+    this.store.saveSync(routeId, {
+      ...this.store.sync(routeId),
+      error: code,
+      retryAt: cause instanceof SentryFailure ? cause.retryAt : Date.now() + 60000,
+    });
+
+    return code;
   }
 
   startSync() {
@@ -536,14 +542,8 @@ export class SentryRunner {
           if (!cursor) break;
         }
       } catch (cause) {
-        const code = cause instanceof SentryFailure ? cause.code : "intake-failed";
-
         if (!dryRun && this.store.getRoute(route.id).version === route.version) {
-          this.store.saveSync(route.id, {
-            ...this.store.sync(route.id),
-            error: code,
-            retryAt: cause instanceof SentryFailure ? cause.retryAt : Date.now() + 60000,
-          });
+          const code = this.recordSyncFailure(route.id, cause);
 
           if (state.error !== code)
             await this.notify(
@@ -761,6 +761,31 @@ export class SentryRunner {
       : this.host.call("worktreePath", { pathKey }, options);
   }
 
+  private async createRunWorktree(
+    run: Run,
+    hostId: string,
+    signal: AbortSignal,
+    path: string,
+    sourcePath: string,
+    branch: string,
+    baseSha: string,
+    restore: boolean,
+  ) {
+    const created = await this.host.call(
+      "createWorktree",
+      { sourcePath, path, branch, baseSha, restore },
+      { hostId, signal, timeoutMs: 120000 },
+    );
+
+    return {
+      status: "created" as const,
+      path: created.path,
+      ownsPath: true,
+      mergeBaseBranch: run.route.baseRef,
+      resource: { runId: run.id, sourcePath, branch, baseSha },
+    };
+  }
+
   registerEnvironment() {
     this.api.experimental_environments.register({
       id: "sentry-worktree",
@@ -818,19 +843,16 @@ export class SentryRunner {
           environmentKey: context.pathKey,
         });
 
-        const created = await this.host.call(
-          "createWorktree",
-          { sourcePath: source.repositoryPath, path: destination.path, branch, baseSha, restore },
-          { hostId: context.host.id, signal: context.signal, timeoutMs: 120000 },
+        return await this.createRunWorktree(
+          run,
+          context.host.id,
+          context.signal,
+          destination.path,
+          source.repositoryPath,
+          branch,
+          baseSha,
+          restore,
         );
-
-        return {
-          status: "created",
-          path: created.path,
-          ownsPath: true,
-          mergeBaseBranch: run.route.baseRef,
-          resource: { runId: run.id, sourcePath: source.repositoryPath, branch, baseSha },
-        };
       },
       restore: async (context) => {
         const run = this.store.getRun(context.inputs.runId);
@@ -848,35 +870,23 @@ export class SentryRunner {
         if (!(await context.experimental_claimPath(destination.path)))
           return { status: "failed", message: "Worktree path is already claimed" };
 
-        const created = await this.host.call(
-          "createWorktree",
-          {
-            sourcePath: run.route.repositoryPath,
-            path: destination.path,
-            branch: run.branch,
-            baseSha: run.baseSha,
-            restore: true,
-          },
-          { hostId: context.host.id, signal: context.signal, timeoutMs: 120000 },
+        const result = await this.createRunWorktree(
+          run,
+          context.host.id,
+          context.signal,
+          destination.path,
+          run.route.repositoryPath,
+          run.branch,
+          run.baseSha,
+          true,
         );
 
         this.store.updateRun(run.id, {
-          worktreePath: created.path,
+          worktreePath: result.path,
           environmentKey: context.pathKey,
         });
 
-        return {
-          status: "created",
-          path: created.path,
-          ownsPath: true,
-          mergeBaseBranch: run.route.baseRef,
-          resource: {
-            runId: run.id,
-            sourcePath: run.route.repositoryPath,
-            branch: run.branch,
-            baseSha: run.baseSha,
-          },
-        };
+        return result;
       },
       remove: async (context) => {
         const parsed = resourceSchema.safeParse(context.resource);
@@ -1208,9 +1218,7 @@ export class SentryRunner {
       try {
         thread = await this.api.sdk.threads.get({ threadId });
       } catch (error) {
-        if (deletedChat.safeParse(error).success)
-          await this.failRun(run.id, chatDeletedReason, this.store.getRun(run.id).lastTurnSeq);
-        else this.store.updateRun(run.id, { reason: unavailableReason });
+        await this.markThreadReadFailure(run.id, deletedChat.safeParse(error).success);
         this.changed();
 
         return;
@@ -1385,15 +1393,22 @@ export class SentryRunner {
             reason: "Worker failed; existing native retry or explicit owner recovery is required",
           });
       } catch (error) {
-        if (deletedChat.safeParse(error).success) {
-          await this.failRun(run.id, chatDeletedReason, this.store.getRun(run.id).lastTurnSeq);
+        if (await this.markThreadReadFailure(run.id, deletedChat.safeParse(error).success))
           this.changed();
-        } else
-          this.store.updateRun(run.id, {
-            reason: unavailableReason,
-          });
       }
     }
+  }
+
+  private async markThreadReadFailure(runId: string, deleted: boolean): Promise<boolean> {
+    if (deleted) {
+      await this.failRun(runId, chatDeletedReason, this.store.getRun(runId).lastTurnSeq);
+
+      return true;
+    }
+
+    this.store.updateRun(runId, { reason: unavailableReason });
+
+    return false;
   }
 
   async stop(id: string) {

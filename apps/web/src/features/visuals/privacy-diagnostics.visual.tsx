@@ -1,3 +1,6 @@
+import "./privacy-diagnostics.css";
+import { FvCursor } from "./primitives";
+
 export const label =
   "Updated Omnyo Privacy & diagnostics settings: Weekly activity count, Product analytics for this client, Crash reports and Show diagnostic events, each with its own switch.";
 
@@ -50,9 +53,10 @@ export function Visual() {
           </li>
         ))}
       </ul>
-      <svg className="fv-pdx-cursor" viewBox="0 0 16 20">
-        <path d="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z" />
-      </svg>
+      <FvCursor
+        className="fv-cursor fv-pdx-cursor"
+        path="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z"
+      />
     </div>
   );
 }

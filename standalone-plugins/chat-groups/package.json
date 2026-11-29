@@ -21,12 +21,12 @@
     "test:e2e:workflows": "node tests/workflows.e2e.mjs"
   },
   "dependencies": {
+    "@omnyo/shared-ui": "workspace:*",
     "@tanstack/react-virtual": "3.14.13"
   },
   "devDependencies": {
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
-    "@radix-ui/react-dropdown-menu": "^2.1.20",
     "@types/better-sqlite3": "7.6.12",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",

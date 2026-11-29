@@ -1,3 +1,5 @@
+import "./dev-servers.css";
+
 export const label =
   "The Dev servers shelf above a chat composer, listing three servers with their address, status and machine, with Open on the running one and Restart on the others.";
 
@@ -32,7 +34,9 @@ export function Visual() {
         <p className="fv-dev-servers-agent">
           Added an Export CSV button to the invoices table.
         </p>
-        <p className="fv-dev-servers-you">Start the invoices page for me</p>
+        <p className="fv-you fv-dev-servers-you">
+          Start the invoices page for me
+        </p>
         <p className="fv-dev-servers-agent">
           The invoices page is running. Open it from Dev servers.
         </p>
@@ -55,9 +59,9 @@ export function Visual() {
           ))}
         </ul>
       </div>
-      <div className="fv-dev-servers-composer">
+      <div className="fv-composer fv-dev-servers-composer">
         <span className="fv-dim">Ask for follow-up changes</span>
-        <i className="fv-dev-servers-send" />
+        <i className="fv-send fv-dev-servers-send" />
       </div>
     </div>
   );

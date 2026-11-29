@@ -194,16 +194,10 @@ function threadDeleted(threadId) {
   }
 }
 
-function validateStalledRecovery(existing) {
-  if (existing.runs.length >= 100) {
-    throw new Error("Stalled queue recovery requires a complete retained-run inventory");
-  }
-  const retained = existing.runs.find((run) => run.id === stalledRunId);
-  const native = retained?.threadId
-    ? JSON.parse(api(["thread", "show", retained.threadId, "--json"])).thread
-    : null;
+function hasSettledQueue(existing, excludedRunId = null) {
   const noExecution = existing.runs.every(
     (run) =>
+      (excludedRunId !== null && run.id === excludedRunId) ||
       ["local-ready", "pr-open", "no-fix", "needs-evidence", "cancelled", "failed"].includes(
         run.state,
       ) ||
@@ -212,6 +206,18 @@ function validateStalledRecovery(existing) {
   const safeBatches = (existing.batches ?? []).every((batch) =>
     ["waiting", "complete", "failed", "cancelled"].includes(batch.state),
   );
+
+  return noExecution && safeBatches;
+}
+
+function validateStalledRecovery(existing) {
+  if (existing.runs.length >= 100) {
+    throw new Error("Stalled queue recovery requires a complete retained-run inventory");
+  }
+  const retained = existing.runs.find((run) => run.id === stalledRunId);
+  const native = retained?.threadId
+    ? JSON.parse(api(["thread", "show", retained.threadId, "--json"])).thread
+    : null;
   const verified =
     retained?.state === "local-ready" &&
     retained.result?.outcome === "fix-ready" &&
@@ -223,8 +229,7 @@ function validateStalledRecovery(existing) {
 
   if (
     !verified ||
-    !noExecution ||
-    !safeBatches ||
+    !hasSettledQueue(existing) ||
     native?.id !== retained.threadId ||
     native.originPluginId !== "sentry" ||
     native.status !== "idle" ||
@@ -246,24 +251,12 @@ function validateStrandedRecovery(existing) {
   const task = JSON.parse(
     api(["plugin", "run", "sentry", "workflow", "status", "--json"]),
   ).tasks?.find((value) => value.runId === strandedRunId);
-  const noOtherExecution = existing.runs.every(
-    (run) =>
-      run.id === strandedRunId ||
-      ["local-ready", "pr-open", "no-fix", "needs-evidence", "cancelled", "failed"].includes(
-        run.state,
-      ) ||
-      (run.state === "queued" && run.threadId === null && run.spawnRequestedAt === null),
-  );
-  const safeBatches = (existing.batches ?? []).every((batch) =>
-    ["waiting", "complete", "failed", "cancelled"].includes(batch.state),
-  );
 
   if (
     !["preparing", "investigating", "verifying", "publishing"].includes(stranded?.state) ||
     task?.status !== "blocked" ||
     !task.steps?.every((step) => ["complete", "cancelled"].includes(step.state)) ||
-    !noOtherExecution ||
-    !safeBatches ||
+    !hasSettledQueue(existing, strandedRunId) ||
     !stranded.threadId ||
     !threadDeleted(stranded.threadId)
   ) {

@@ -46,7 +46,7 @@ export const ChatGroupRow = memo(function ChatGroupRow({
     <Icon
       name={collapsed ? "ChevronRight" : "ChevronDown"}
       aria-hidden
-      className="ct-fold size-3"
+      className="shrink-0 text-muted-foreground size-3"
     />
   );
 

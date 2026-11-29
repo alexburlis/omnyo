@@ -559,12 +559,6 @@
     .nav-shade {
     overflow: hidden;
   }
-
-  .lab-open-5.lab-combined-kinetic.lab-combined-a-v2:not(.is-reduced)
-    .veil-disc--nav {
-    left: 0;
-    top: 0;
-  }
 }
 
 .dark .lab-open-5.lab-combined-kinetic.lab-combined-a-v2 {
@@ -624,7 +618,7 @@
   }
 }
 
-.lab-combined-a-v2 :is(.nav-brand, .nav-act, .theme-toggle) {
+.lab-combined-a-v2 .theme-toggle {
   --nav-bg: initial;
   --nav-fg: initial;
 }

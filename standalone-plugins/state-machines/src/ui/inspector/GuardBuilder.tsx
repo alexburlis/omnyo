@@ -191,8 +191,8 @@ export function GuardBuilder({
         ))}
       </datalist>
       {guard === null ? (
-        <div className="stm-row stm-row--tight">
-          <span className="stm-text-sm stm-text-muted">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="m-0 text-sm text-muted-foreground">
             No condition. This transition always matches its trigger.
           </span>
           <Button disabled={disabled} onClick={() => onChange({ all: [DEFAULT_LEAF] })}>
@@ -241,7 +241,7 @@ function GuardNode({
         role="group"
         aria-label={mode === "all" ? "All of" : "Any of"}
       >
-        <div className="stm-row stm-row--tight">
+        <div className="flex flex-wrap items-center gap-1">
           <select
             className="stm-input stm-input--short"
             aria-label="Group type"
@@ -275,7 +275,7 @@ function GuardNode({
             onRemove={() => update(children.filter((_, itemIndex) => itemIndex !== index))}
           />
         ))}
-        <div className="stm-row stm-row--tight">
+        <div className="flex flex-wrap items-center gap-1">
           <Button
             variant="ghost"
             icon="Plus"
@@ -312,8 +312,8 @@ function GuardNode({
   if ("not" in guard)
     return (
       <div className="stm-guard-group" role="group" aria-label="Not">
-        <div className="stm-row stm-row--tight">
-          <span className="stm-text-sm stm-text-strong">Not</span>
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="m-0 text-sm font-medium">Not</span>
           <Button
             variant="ghost"
             icon="CircleX"
@@ -383,7 +383,7 @@ function GuardLeaf({
   return (
     <div className="stm-guard-leaf">
       <input
-        className={`stm-input stm-mono${pathError === null ? "" : " stm-input--invalid"}`}
+        className={`stm-input font-mono${pathError === null ? "" : " stm-input--invalid"}`}
         aria-label="Value path"
         list={listId}
         value={pathText}
@@ -428,7 +428,7 @@ function GuardLeaf({
         disabled={disabled}
         onClick={onRemove}
       />
-      {pathError === null ? null : <p className="stm-field-error">{pathError}</p>}
+      {pathError === null ? null : <p className="m-0 text-xs text-destructive-text">{pathError}</p>}
     </div>
   );
 }
@@ -450,7 +450,7 @@ export function PatchEditor({
   return (
     <div className="stm-patches">
       {patches.length === 0 ? (
-        <p className="stm-text-sm stm-text-muted">No context changes.</p>
+        <p className="m-0 text-sm text-muted-foreground">No context changes.</p>
       ) : null}
       {patches.map((patch, index) => (
         <div key={index} className="stm-guard-leaf">
@@ -472,7 +472,7 @@ export function PatchEditor({
             <option value="remove">Remove</option>
           </select>
           <select
-            className="stm-input stm-mono"
+            className="stm-input font-mono"
             aria-label="Context path"
             value={patch.path.join(".")}
             disabled={disabled}

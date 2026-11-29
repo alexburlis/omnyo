@@ -9,7 +9,7 @@ import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { CompactViewportOverrideProvider } from "../../components/omnyo/components/ui/hooks/use-compact-viewport.js";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { stateMachinesRpc } from "../../src/contracts/rpc.js";
 import { attentionView, createStateMachineRpcHandlers } from "../../src/rpc.js";
 import { createLocalCheckLoop, createReleaseLoopDraft } from "../../templates/index.js";
@@ -242,6 +242,17 @@ describe("machines list", () => {
   });
 });
 
+async function addDraftState(
+  slot: Awaited<ReturnType<typeof mount>>,
+  user: ReturnType<typeof userEvent.setup>,
+  name: RegExp,
+) {
+  await user.click(slot.getByRole("button", { name: "Add state" }));
+  await user.click(
+    within(slot.getByRole("menu", { name: "Add state" })).getByRole("menuitem", { name }),
+  );
+}
+
 describe("draft editor", () => {
   test("autosaves an added state with the expected revision and a request id", async () => {
     const f = fixture();
@@ -250,12 +261,7 @@ describe("draft editor", () => {
     const user = userEvent.setup();
 
     expect(await slot.findByText("Saved")).toBeTruthy();
-    await user.click(slot.getByRole("button", { name: "Add state" }));
-    await user.click(
-      within(slot.getByRole("menu", { name: "Add state" })).getByRole("menuitem", {
-        name: /Choice/,
-      }),
-    );
+    await addDraftState(slot, user, /Choice/);
 
     await waitFor(() => expect(rpcInputs(slot, "sm_machine_draft_save")).toHaveLength(1), {
       timeout: 4000,
@@ -329,10 +335,7 @@ describe("draft editor", () => {
       requestId: "save-elsewhere",
     });
 
-    await user.click(slot.getByRole("button", { name: "Add state" }));
-    await user.click(
-      within(slot.getByRole("menu", { name: "Add state" })).getByRole("menuitem", { name: /End/ }),
-    );
+    await addDraftState(slot, user, /End/);
 
     expect(
       await slot.findByText("This draft was changed somewhere else.", {}, { timeout: 4000 }),
@@ -373,18 +376,10 @@ describe("draft editor", () => {
     const user = userEvent.setup();
 
     expect(await slot.findByText("Saved")).toBeTruthy();
-    await user.click(slot.getByRole("button", { name: "Add state" }));
-    await user.click(
-      within(slot.getByRole("menu", { name: "Add state" })).getByRole("menuitem", {
-        name: /Choice/,
-      }),
-    );
+    await addDraftState(slot, user, /Choice/);
     expect(await slot.findByText("Not saved — retrying", {}, { timeout: 4000 })).toBeTruthy();
     await user.click(slot.getByRole("button", { name: "Undo" }));
-    await user.click(slot.getByRole("button", { name: "Add state" }));
-    await user.click(
-      within(slot.getByRole("menu", { name: "Add state" })).getByRole("menuitem", { name: /End/ }),
-    );
+    await addDraftState(slot, user, /End/);
 
     await waitFor(
       () => expect(rpcInputs(slot, "sm_machine_draft_save").length).toBeGreaterThanOrEqual(3),
