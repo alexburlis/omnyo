@@ -47,60 +47,32 @@ import {
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { collectPluginAppRegistrations } from "@omnyo/plugin-sdk/internal/plugin-app-collector";
 
-const PALETTE_SHORTCUT = {
-  key: "p",
-  mod: true,
-  meta: false,
-  control: false,
-  alt: false,
-  shift: true,
-};
-
 const MAIN_SURFACE = { all: ["mainSurface" as const], none: [] };
 
-const PALETTE_BINDING: AppKeybinding = {
-  command: "palette.open",
+const makeBinding = (
+  command: AppCommandId,
+  key: string,
+  shift = false,
+): AppKeybinding => ({
+  command,
   desktopOnly: false,
-  shortcut: PALETTE_SHORTCUT,
+  shortcut: { key, mod: true, meta: false, control: false, alt: false, shift },
   when: { all: ["mainSurface"], none: ["modalOpen"] },
-};
+});
 
-const THREAD_NEW_BINDING: AppKeybinding = {
-  command: "thread.new",
-  desktopOnly: false,
-  shortcut: {
-    key: "o",
-    mod: true,
-    meta: false,
-    control: false,
-    alt: false,
-    shift: true,
-  },
-  when: { all: ["mainSurface"], none: ["modalOpen"] },
-};
+const PALETTE_BINDING = makeBinding("palette.open", "p", true);
 
-const THREAD_SEARCH_BINDING: AppKeybinding = {
-  command: "thread.search",
-  desktopOnly: false,
-  shortcut: {
-    key: "k",
-    mod: true,
-    meta: false,
-    control: false,
-    alt: false,
-    shift: false,
-  },
-  when: { all: ["mainSurface"], none: ["modalOpen"] },
-};
+const THREAD_NEW_BINDING = makeBinding("thread.new", "o", true);
 
-function defaults(...commands: AppCommandId[]): AppDefaultKeybinding[] {
-  return commands.map((command) => ({
+const THREAD_SEARCH_BINDING = makeBinding("thread.search", "k", false);
+
+const defaults = (...commands: AppCommandId[]): AppDefaultKeybinding[] =>
+  commands.map((command) => ({
     command,
     desktopOnly: false,
     shortcut: null,
     when: MAIN_SURFACE,
   }));
-}
 
 const testState = vi.hoisted(() => ({
   overrides: [] as AppKeybindingOverrides,
@@ -137,44 +109,27 @@ vi.mock("@/lib/split-layout/openThreadInSplit", () => ({
   openThreadInSplit: openThreadInSplitMock,
 }));
 
-function expectClasses(
-  element: Element | null | undefined,
-  ...classNames: string[]
-): void {
-  expect(element).toBeTruthy();
+function expectClasses(el: Element | null | undefined, ...names: string[]) {
+  expect(el).toBeTruthy();
 
-  for (const className of classNames) {
-    expect(element?.classList.contains(className)).toBe(true);
-  }
+  for (const name of names) expect(el?.classList.contains(name)).toBe(true);
 }
 
-function expectNoClasses(
-  element: Element | null | undefined,
-  ...classNames: string[]
-): void {
-  expect(element).toBeTruthy();
+function expectNoClasses(el: Element | null | undefined, ...names: string[]) {
+  expect(el).toBeTruthy();
 
-  for (const className of classNames) {
-    expect(element?.classList.contains(className)).toBe(false);
-  }
+  for (const name of names) expect(el?.classList.contains(name)).toBe(false);
 }
 
-function expectText(element: Element | null | undefined, text: string): void {
-  expect(element?.textContent).toContain(text);
-}
-
-function expectAttribute(
-  element: Element | null | undefined,
+function expectAttr(
+  el: Element | null | undefined,
   name: string,
   value?: string,
-): void {
-  expect(element).toBeTruthy();
+) {
+  expect(el).toBeTruthy();
 
-  if (value === undefined) {
-    expect(element?.hasAttribute(name)).toBe(true);
-  } else {
-    expect(element?.getAttribute(name)).toBe(value);
-  }
+  if (value === undefined) expect(el?.hasAttribute(name)).toBe(true);
+  else expect(el?.getAttribute(name)).toBe(value);
 }
 
 vi.mock("@/hooks/queries/system-queries", () => ({
@@ -202,9 +157,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
   }),
 }));
 
-vi.mock("@/lib/omnyo-desktop", () => ({
-  getOmnyoDesktopInfo: () => null,
-}));
+vi.mock("@/lib/omnyo-desktop", () => ({ getOmnyoDesktopInfo: () => null }));
 
 vi.mock("@/hooks/useHostDaemon", () => ({
   useHostDaemon: () => ({ hasDaemon: false }),
@@ -216,9 +169,7 @@ vi.mock("@/hooks/useHostDaemon", () => ({
 }));
 
 vi.mock("@/lib/app-query-client", () => ({
-  appQueryClient: {
-    fetchQuery: () => Promise.resolve(testState.plugins),
-  },
+  appQueryClient: { fetchQuery: () => Promise.resolve(testState.plugins) },
 }));
 
 vi.mock("@/components/ui/app-route-anchor", () => ({
@@ -263,7 +214,7 @@ vi.mock("@/hooks/queries/thread-queries", async (importOriginal) => {
 
   const { useSyncExternalStore } = await import("react");
 
-  const subscribeToSearchResponse = (listener: () => void) => {
+  const subscribe = (listener: () => void) => {
     modeState.searchListeners.add(listener);
 
     return () => {
@@ -271,15 +222,10 @@ vi.mock("@/hooks/queries/thread-queries", async (importOriginal) => {
     };
   };
 
-  const searchResponseSnapshot = () => modeState.searchResponse;
-
   return {
     ...actual,
     useThreadSearch: ({ query }: { query: string }) => ({
-      data: useSyncExternalStore(
-        subscribeToSearchResponse,
-        searchResponseSnapshot,
-      ),
+      data: useSyncExternalStore(subscribe, () => modeState.searchResponse),
       debouncedQuery: query.trim(),
       hasSearchableQuery: query.trim().length >= 2,
       isDebouncing: false,
@@ -302,18 +248,16 @@ function Handler({ command }: { command: AppCommandId }) {
 }
 
 function LocationProbe() {
-  const location = useLocation();
-
-  return <output data-testid="location">{location.pathname}</output>;
+  return <output data-testid="location">{useLocation().pathname}</output>;
 }
 
 const threadUpdatedAt = Date.now();
 
-function makeThread(
+const makeThread = (
   id: string,
   overrides: Partial<ThreadListEntry> = {},
-): ThreadListEntry {
-  return makeThreadListEntry({
+): ThreadListEntry =>
+  makeThreadListEntry({
     id,
     projectId: "project-1",
     title: `Title ${id}`,
@@ -323,7 +267,37 @@ function makeThread(
     updatedAt: threadUpdatedAt,
     ...overrides,
   });
-}
+
+const makeMatch = (
+  text: string,
+  term: string,
+  sourceSeq: number | null,
+  sourceKind:
+    | "title"
+    | "user_message"
+    | "assistant_message" = "assistant_message",
+) => {
+  const start = text.toLowerCase().indexOf(term.toLowerCase());
+
+  return {
+    sourceKind,
+    text,
+    highlightRanges: [{ start, end: start + term.length }],
+    sourceSeq,
+  };
+};
+
+const emptySearch = { total: 0, results: [] };
+
+const setSearchResults = (
+  active: ThreadSearchResponse["active"]["results"] = [],
+  archived: ThreadSearchResponse["archived"]["results"] = [],
+) => {
+  modeState.searchResponse = {
+    active: { total: active.length, results: active },
+    archived: { total: archived.length, results: archived },
+  };
+};
 
 function renderPalette({
   compact = false,
@@ -343,13 +317,19 @@ function renderPalette({
       <button type="button" data-testid="origin">
         origin
       </button>
-      <Handler command="thread.new" />
-      <Handler command="thread.search" />
-      <Handler command="thread.next" />
-      <Handler command="panel.toggle" />
-      <Handler command="terminal.open" />
-      <Handler command="composer.focus" />
-      <Handler command="browser.reload" />
+      {(
+        [
+          "thread.new",
+          "thread.search",
+          "thread.next",
+          "panel.toggle",
+          "terminal.open",
+          "composer.focus",
+          "browser.reload",
+        ] as AppCommandId[]
+      ).map((cmd) => (
+        <Handler key={cmd} command={cmd} />
+      ))}
       <CommandPalette threadId={null} projectId={null} />
       <LocationProbe />
     </AppCommandProvider>,
@@ -369,31 +349,25 @@ function deliverSearchResponse(response: ThreadSearchResponse) {
   });
 }
 
-function createKeydownEvent(init: KeyboardEventInit): KeyboardEvent {
-  return new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    ...init,
-  });
-}
+const keyEvent = (init: KeyboardEventInit) =>
+  new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
 
-function openPalette(): KeyboardEvent {
-  const event = createKeydownEvent({ key: "p", ctrlKey: true, shiftKey: true });
-
+const dispatchChord = (init: KeyboardEventInit) => {
+  const event = keyEvent(init);
   (document.activeElement ?? window).dispatchEvent(event);
 
   return event;
-}
+};
 
-function openThreadSearch(): KeyboardEvent {
-  const event = createKeydownEvent({ key: "k", ctrlKey: true });
+const openPalette = () =>
+  dispatchChord({ key: "p", ctrlKey: true, shiftKey: true });
 
-  (document.activeElement ?? window).dispatchEvent(event);
-
-  return event;
-}
+const openThreadSearch = () => dispatchChord({ key: "k", ctrlKey: true });
 
 const searchField = () => screen.getByRole("combobox");
+
+const threadSearchInput = () =>
+  screen.findByRole("combobox", { name: "Search threads" });
 
 const commandList = () => screen.getByRole("listbox", { name: "Commands" });
 
@@ -401,12 +375,25 @@ const bucketGroup = (name: string) =>
   within(commandList()).getByRole("group", { name });
 
 const optionTitles = () =>
-  screen.getAllByRole("option").map((option) => option.textContent);
+  screen.getAllByRole("option").map((o) => o.textContent);
 
 const selectedOption = () =>
   screen
     .getAllByRole("option")
-    .find((option) => option.getAttribute("aria-selected") === "true");
+    .find((o) => o.getAttribute("aria-selected") === "true");
+
+const typeQuery = (value: string) =>
+  fireEvent.change(searchField(), { target: { value } });
+
+const pressKey = (key: string, extra: KeyboardEventInit = {}) =>
+  fireEvent.keyDown(searchField(), { key, ...extra });
+
+async function openCommandsAndWait() {
+  const event = openPalette();
+  await waitFor(() => expect(searchField()).toBeTruthy());
+
+  return event;
+}
 
 afterEach(() => {
   testState.overrides = [];
@@ -453,15 +440,14 @@ describe("CommandPalette", () => {
       renderPalette({ layout: splitLayout });
       openThreadSearch();
       await screen.findByRole("option", { name: /Title first/ });
-      fireEvent.keyDown(searchField(), { key: "ArrowDown" });
-      const button = screen.getByRole("button", { name: "Open in split" });
-      expect(button.querySelectorAll("kbd")).toHaveLength(1);
-      expectClasses(button.querySelector("kbd"), "bg-state-hover/50");
+      pressKey("ArrowDown");
+      const btn = screen.getByRole("button", { name: "Open in split" });
+      expect(btn.querySelectorAll("kbd")).toHaveLength(1);
+      expectClasses(btn.querySelector("kbd"), "bg-state-hover/50");
       expect(
-        button.parentElement?.querySelector('[aria-selected="true"]')
-          ?.textContent,
+        btn.parentElement?.querySelector('[aria-selected="true"]')?.textContent,
       ).toContain("Title second");
-      expect(button.closest('[role="option"]')).toBeNull();
+      expect(btn.closest('[role="option"]')).toBeNull();
       expect(
         screen.getAllByRole("button", { name: "Open in split" }),
       ).toHaveLength(1);
@@ -472,10 +458,9 @@ describe("CommandPalette", () => {
       ).toHaveLength(1);
       expect(document.querySelector("[data-palette-footer]")).toBeNull();
 
-      if (activation === "click") fireEvent.click(button);
+      if (activation === "click") fireEvent.click(btn);
       else
-        fireEvent.keyDown(searchField(), {
-          key: "Enter",
+        pressKey("Enter", {
           ctrlKey: activation === "Control",
           metaKey: activation === "Meta",
         });
@@ -535,13 +520,9 @@ describe("CommandPalette", () => {
         });
 
         act(() => close.focus());
-        expectText(
-          await screen.findByRole("tooltip", { hidden: true }),
-          "Return to commands",
-        );
-        expect(
-          screen.getByRole("tooltip", { hidden: true }).textContent,
-        ).not.toContain("Esc");
+        const tip = await screen.findByRole("tooltip", { hidden: true });
+        expect(tip.textContent).toContain("Return to commands");
+        expect(tip.textContent).not.toContain("Esc");
       }
     },
   );
@@ -555,73 +536,58 @@ describe("CommandPalette", () => {
     openThreadSearch();
     await screen.findByRole("option", { name: /Title origin/ });
 
-    const reservedColumns = () =>
+    const cols = () =>
       document.querySelectorAll('button[aria-label="Open in split"]');
 
-    expect(reservedColumns()).toHaveLength(2);
+    expect(cols()).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Open in split" })).toBeNull();
-    fireEvent.keyDown(searchField(), { key: "ArrowDown" });
-    expect(reservedColumns()).toHaveLength(2);
+    pressKey("ArrowDown");
+    expect(cols()).toHaveLength(2);
     expect(
       screen.getAllByRole("button", { name: "Open in split" }),
     ).toHaveLength(1);
   });
 
   it("expands Show more on modifier Enter without opening a split, and hides the action for no matches", async () => {
-    modeState.searchResponse = {
-      active: {
-        total: 8,
-        results: Array.from({ length: 8 }, (_, i) => ({
-          thread: makeThread(`match-${i}`),
-          matches: [],
-        })),
-      },
-      archived: { total: 0, results: [] },
-    };
+    setSearchResults(
+      Array.from({ length: 8 }, (_, i) => ({
+        thread: makeThread(`match-${i}`),
+        matches: [],
+      })),
+    );
     renderPalette({ layout: splitLayout });
     openThreadSearch();
-    await screen.findByRole("combobox", { name: "Search threads" });
-    fireEvent.change(searchField(), { target: { value: "match" } });
-    fireEvent.keyDown(searchField(), { key: "End" });
+    await threadSearchInput();
+    typeQuery("match");
+    pressKey("End");
     expect(selectedOption()?.textContent).toContain("Show more");
     expect(screen.queryByRole("button", { name: "Open in split" })).toBeNull();
-    fireEvent.keyDown(searchField(), { key: "Enter", metaKey: true });
+    pressKey("Enter", { metaKey: true });
     expect(screen.getAllByRole("option")).toHaveLength(8);
     expect(openThreadInSplitMock).not.toHaveBeenCalled();
-    modeState.searchResponse = {
-      active: { total: 0, results: [] },
-      archived: { total: 0, results: [] },
-    };
-    fireEvent.change(searchField(), { target: { value: "missing" } });
+    setSearchResults();
+    typeQuery("missing");
     await screen.findByText("No matching threads");
     expect(screen.queryByRole("button", { name: "Open in split" })).toBeNull();
   });
 
   it("preserves archived message anchors for split opening", async () => {
-    modeState.searchResponse = {
-      active: { total: 0, results: [] },
-      archived: {
-        total: 1,
-        results: [
-          {
-            thread: makeThread("archived-message", { archivedAt: Date.now() }),
-            matches: [
-              {
-                sourceKind: "user_message",
-                text: "matching message",
-                sourceSeq: 42,
-                highlightRanges: [{ start: 0, end: 8 }],
-              },
-            ],
-          },
-        ],
-      },
-    };
+    setSearchResults(
+      [],
+      [
+        {
+          thread: makeThread("archived-message", { archivedAt: Date.now() }),
+          matches: [
+            makeMatch("matching message", "matching", 42, "user_message"),
+          ],
+        },
+      ],
+    );
     renderPalette({ layout: splitLayout, lifecycles: ["archived"] });
     openThreadSearch();
-    await screen.findByRole("combobox", { name: "Search threads" });
-    fireEvent.change(searchField(), { target: { value: "matching" } });
-    fireEvent.keyDown(searchField(), { key: "Enter", metaKey: true });
+    await threadSearchInput();
+    typeQuery("matching");
+    pressKey("Enter", { metaKey: true });
     await waitFor(() => expect(openThreadInSplitMock).toHaveBeenCalledTimes(1));
     expect(openThreadInSplitMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -640,15 +606,9 @@ describe("CommandPalette", () => {
       if (mode === "commands") openPalette();
       else openThreadSearch();
       await waitFor(() => expect(searchField()).toBeTruthy());
-      fireEvent.change(searchField(), { target: { value: "no-such-result" } });
+      typeQuery("no-such-result");
       expect(screen.queryAllByRole("option")).toHaveLength(0);
-
-      fireEvent.keyDown(searchField(), {
-        key: "o",
-        ctrlKey: true,
-        shiftKey: true,
-      });
-
+      pressKey("o", { ctrlKey: true, shiftKey: true });
       await waitFor(() => expect(testState.calls).toEqual(["thread.new"]));
       expect(screen.queryByRole("combobox")).toBeNull();
       expect(testState.targets).toEqual([screen.getByTestId("origin")]);
@@ -658,8 +618,7 @@ describe("CommandPalette", () => {
 
   it("switches modes by shortcut without losing the invocation target or intercepting editing, repeat, and composition events", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
     openThreadSearch();
     await waitFor(() =>
       expect(
@@ -676,21 +635,10 @@ describe("CommandPalette", () => {
       true,
     );
 
-    for (const ignored of [{ repeat: true }, { isComposing: true }]) {
-      fireEvent.keyDown(searchField(), {
-        key: "o",
-        ctrlKey: true,
-        shiftKey: true,
-        ...ignored,
-      });
-    }
-
+    for (const ignored of [{ repeat: true }, { isComposing: true }])
+      pressKey("o", { ctrlKey: true, shiftKey: true, ...ignored });
     expect(testState.calls).toEqual([]);
-    fireEvent.keyDown(searchField(), {
-      key: "o",
-      ctrlKey: true,
-      shiftKey: true,
-    });
+    pressKey("o", { ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(testState.calls).toEqual(["thread.new"]));
     expect(testState.targets).toEqual([screen.getByTestId("origin")]);
   });
@@ -713,15 +661,12 @@ describe("CommandPalette", () => {
         }),
       );
       renderPalette({ compact });
-      openPalette();
-      await waitFor(() => expect(searchField()).toBeTruthy());
+      expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
       expect(commandList().querySelectorAll("kbd").length).toBe(
         compact ? 0 : 3,
       );
-      expect(
-        optionTitles().some((title) => title?.includes("New thread")),
-      ).toBe(true);
-      fireEvent.change(searchField(), { target: { value: "linear" } });
+      expect(optionTitles().some((t) => t?.includes("New thread"))).toBe(true);
+      typeQuery("linear");
       const row = screen.getByRole("option");
       expect(row.textContent).toContain("Linear: open issue");
       expect(row.querySelectorAll("kbd").length).toBe(compact ? 0 : 1);
@@ -730,8 +675,7 @@ describe("CommandPalette", () => {
 
   it("opens on its chord and lists the commands that apply", async () => {
     renderPalette();
-    const event = openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    const event = await openCommandsAndWait();
     expect(event.defaultPrevented).toBe(true);
     const titles = optionTitles();
     expect(titles?.[0]).toContain("New thread");
@@ -747,13 +691,14 @@ describe("CommandPalette", () => {
 
   it("groups resting commands, hides empty plugins, and distinguishes drill-in rows", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
 
     const groups = within(commandList()).getAllByRole("group");
-    expect(
-      groups.map((group) => group.getAttribute("data-palette-bucket")),
-    ).toEqual(["Threads", "Actions", "Settings"]);
+    expect(groups.map((g) => g.getAttribute("data-palette-bucket"))).toEqual([
+      "Threads",
+      "Actions",
+      "Settings",
+    ]);
     expect(
       within(commandList()).queryByRole("group", { name: "Plugins" }),
     ).toBeNull();
@@ -775,7 +720,11 @@ describe("CommandPalette", () => {
     }
 
     expectClasses(commandList(), "p-1");
-    expectClasses(commandList().parentElement, "overflow-hidden");
+    expectClasses(
+      commandList().parentElement,
+      "overflow-hidden",
+      "bg-background",
+    );
     expectClasses(
       screen.getByTestId("command-palette"),
       "max-w-[640px]",
@@ -800,43 +749,37 @@ describe("CommandPalette", () => {
     );
     expectClasses(searchField(), "placeholder:text-subtle-foreground");
     expectNoClasses(searchField(), "placeholder:opacity-70");
-    expectClasses(commandList().parentElement, "bg-background");
     expect(
       commandList().querySelectorAll("[data-palette-scroll-sentinel]"),
     ).toHaveLength(2);
-
-    const rootFooter = screen
-      .getByTestId("command-palette")
-      .querySelector("[data-palette-footer]");
-
-    expect(rootFooter).toBeNull();
-    const rootDescriptionId = searchField().getAttribute("aria-describedby");
-    expect(rootDescriptionId).not.toBeNull();
-    expectText(
-      document.getElementById(rootDescriptionId ?? ""),
+    expect(
+      screen
+        .getByTestId("command-palette")
+        .querySelector("[data-palette-footer]"),
+    ).toBeNull();
+    const rootDesc = searchField().getAttribute("aria-describedby");
+    expect(rootDesc).not.toBeNull();
+    expect(document.getElementById(rootDesc ?? "")?.textContent).toContain(
       "Use Escape to close the command palette.",
     );
 
     const threadRows = within(bucketGroup("Threads")).getAllByRole("option");
-    expect(threadRows.map((row) => row.textContent)).toEqual([
+    expect(threadRows.map((r) => r.textContent)).toEqual([
       expect.stringContaining("New thread"),
       expect.stringContaining("Search threads"),
       expect.stringContaining("Next thread"),
     ]);
 
-    for (const row of threadRows) {
+    for (const row of threadRows)
       expect(within(row).queryByText("Threads")).toBeNull();
-    }
 
-    const searchThreadsRow = threadRows[1] as HTMLElement;
-    expectClasses(searchThreadsRow.querySelector("kbd"), "bg-state-hover/50");
-    expectNoClasses(searchThreadsRow.querySelector("kbd"), "opacity-60");
-    expectAttribute(searchThreadsRow, "data-palette-action-kind", "drill-in");
-    expectText(searchThreadsRow, "Search threads…");
-    expect(
-      searchThreadsRow.querySelector('[data-icon="ChevronRight"]'),
-    ).toBeNull();
-    expect(searchThreadsRow.textContent).toContain("Opens a search view");
+    const searchRow = threadRows[1] as HTMLElement;
+    expectClasses(searchRow.querySelector("kbd"), "bg-state-hover/50");
+    expectNoClasses(searchRow.querySelector("kbd"), "opacity-60");
+    expectAttr(searchRow, "data-palette-action-kind", "drill-in");
+    expect(searchRow.textContent).toContain("Search threads…");
+    expect(searchRow.querySelector('[data-icon="ChevronRight"]')).toBeNull();
+    expect(searchRow.textContent).toContain("Opens a search view");
 
     const actionRows = within(bucketGroup("Actions")).getAllByRole("option");
     expect(actionRows[0]?.textContent).not.toContain("Window and layout");
@@ -844,19 +787,16 @@ describe("CommandPalette", () => {
     expect(actionRows[2]?.textContent).not.toContain("Composer and models");
     expect(actionRows[3]?.textContent).toContain("Browser");
 
-    for (const row of [...threadRows, ...actionRows]) {
+    for (const row of [...threadRows, ...actionRows])
       expectClasses(row, "px-2", "py-1.5", "min-h-8");
-    }
-
     expect(commandList().querySelector("[data-icon]")).toBeNull();
     expectClasses(threadRows[0], "bg-state-hover", "text-foreground");
-    expectAttribute(actionRows[0], "data-palette-action-kind", "terminal");
+    expectAttr(actionRows[0], "data-palette-action-kind", "terminal");
     expect(
       actionRows[0]?.querySelector('[data-icon="ChevronRight"]'),
     ).toBeNull();
-
-    fireEvent.keyDown(searchField(), { key: "ArrowDown" });
-    expectClasses(searchThreadsRow, "bg-state-hover", "text-foreground");
+    pressKey("ArrowDown");
+    expectClasses(searchRow, "bg-state-hover", "text-foreground");
   });
 
   it("enters thread mode from its existing command and pops one level per Escape", async () => {
@@ -870,11 +810,11 @@ describe("CommandPalette", () => {
     );
     expect(event.defaultPrevented).toBe(true);
     const modeSelect = screen.getByRole("button", { name: "Threads search" });
-    expectAttribute(modeSelect, "aria-pressed", "true");
+    expectAttr(modeSelect, "aria-pressed", "true");
     expect(modeSelect.querySelector('[data-icon="Search"]')).not.toBeNull();
     expectClasses(modeSelect.parentElement, "bg-state-active");
     expectNoClasses(modeSelect.parentElement, "bg-background/70");
-    expectAttribute(
+    expectAttr(
       screen.getByRole("button", { name: "Return to commands" }),
       "data-tab-pill-close",
     );
@@ -882,26 +822,23 @@ describe("CommandPalette", () => {
     expect(screen.queryByRole("button", { name: "Open in split" })).toBeNull();
     expect(document.querySelector("[data-palette-footer]")).toBeNull();
 
-    const threadInput = screen.getByRole("combobox", {
-      name: "Search threads",
-    });
+    const descId = screen
+      .getByRole("combobox", { name: "Search threads" })
+      .getAttribute("aria-describedby");
 
-    const threadDescriptionId = threadInput.getAttribute("aria-describedby");
-    expect(threadDescriptionId).not.toBeNull();
-    expectText(
-      document.getElementById(threadDescriptionId ?? ""),
+    expect(descId).not.toBeNull();
+    expect(document.getElementById(descId ?? "")?.textContent).toContain(
       "Use Escape to return to commands.",
     );
 
-    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    pressKey("Escape");
     await waitFor(() =>
       expect(
         screen.getByRole("combobox", { name: "Search commands" }),
       ).toBeTruthy(),
     );
     expect(screen.queryByRole("button", { name: "Thread scope" })).toBeNull();
-
-    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    pressKey("Escape");
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
   });
 
@@ -945,27 +882,23 @@ describe("CommandPalette", () => {
         .querySelector("[data-palette-footer]"),
     ).toBeNull();
 
-    const searchCommand = within(bucketGroup("Threads"))
+    const searchCmd = within(bucketGroup("Threads"))
       .getAllByRole("option")
-      .find((row) => row.textContent?.includes("Search threads"));
+      .find((r) => r.textContent?.includes("Search threads"));
 
-    fireEvent.click(searchCommand as HTMLElement);
-
-    const clearAfterCommand = await screen.findByRole("button", {
-      name: "Return to commands",
-    });
-
-    fireEvent.click(clearAfterCommand);
+    fireEvent.click(searchCmd as HTMLElement);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Return to commands" }),
+    );
     await waitFor(() =>
       expect(
         screen.getByRole("combobox", { name: "Search commands" }),
       ).toBeTruthy(),
     );
     expect(testState.calls).toEqual([]);
-    fireEvent.keyDown(searchField(), { key: "Escape" });
+    pressKey("Escape");
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    await openCommandsAndWait();
     expect(optionTitles()).toEqual(commandsAfterExit);
   });
 
@@ -974,8 +907,8 @@ describe("CommandPalette", () => {
     async (query) => {
       renderPalette();
       openThreadSearch();
-      await screen.findByRole("combobox", { name: "Search threads" });
-      fireEvent.change(searchField(), { target: { value: query } });
+      await threadSearchInput();
+      typeQuery(query);
 
       const message = await screen.findByText(
         query === "" ? "No threads" : "No matching threads",
@@ -993,17 +926,15 @@ describe("CommandPalette", () => {
       const results = screen.getByRole("listbox", { name: "Threads" });
       expect(within(results).queryAllByRole("group")).toHaveLength(0);
 
-      for (const heading of ["Recent", "Threads", "Archived"]) {
+      for (const heading of ["Recent", "Threads", "Archived"])
         expect(
           within(results).queryByText(heading, { exact: true }),
         ).toBeNull();
-      }
-
       expect(searchField().hasAttribute("aria-activedescendant")).toBe(false);
       expect(palette.querySelector("[data-palette-footer]")).toBeNull();
-      fireEvent.keyDown(searchField(), { key: "Enter" });
-      fireEvent.keyDown(searchField(), { key: "Enter", metaKey: true });
-      fireEvent.keyDown(searchField(), { key: "Enter", ctrlKey: true });
+      pressKey("Enter");
+      pressKey("Enter", { metaKey: true });
+      pressKey("Enter", { ctrlKey: true });
       expect(
         screen.getByRole("combobox", { name: "Search threads" }),
       ).toBeTruthy();
@@ -1043,7 +974,9 @@ describe("CommandPalette", () => {
     });
 
     act(() => close.focus());
-    expectText(await screen.findByRole("tooltip"), "Return to commands (Esc)");
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      "Return to commands (Esc)",
+    );
     expect(document.querySelector("[data-palette-footer]")).toBeNull();
     fireEvent.keyDown(close, { key: "Escape" });
     await screen.findByRole("combobox", { name: "Search commands" });
@@ -1052,13 +985,7 @@ describe("CommandPalette", () => {
   it("returns from an empty thread query with Backspace", async () => {
     renderPalette();
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
-    fireEvent.keyDown(input, { key: "Backspace" });
-
+    fireEvent.keyDown(await threadSearchInput(), { key: "Backspace" });
     await waitFor(() =>
       expect(
         screen.getByRole("combobox", { name: "Search commands" }),
@@ -1074,24 +1001,21 @@ describe("CommandPalette", () => {
       makeThread("newer", { updatedAt: Date.now(), lastReadAt: Date.now() }),
     ];
     modeState.threadDraftIds.add("newer");
-    modeState.searchResponse = {
-      active: { total: 0, results: [] },
-      archived: {
-        total: 1,
-        results: [
-          {
-            thread: makeThread("archived", { archivedAt: Date.now() }),
-            matches: [],
-          },
-        ],
-      },
-    };
+    setSearchResults(
+      [],
+      [
+        {
+          thread: makeThread("archived", { archivedAt: Date.now() }),
+          matches: [],
+        },
+      ],
+    );
     renderPalette();
     openThreadSearch();
-    await screen.findByRole("combobox", { name: "Search threads" });
+    await threadSearchInput();
     const results = screen.getByRole("listbox", { name: "Threads" });
     const rows = within(results).getAllByRole("option");
-    expect(rows.map((row) => row.textContent)).toEqual([
+    expect(rows.map((r) => r.textContent)).toEqual([
       expect.stringContaining("Title newer"),
       expect.stringContaining("Title older"),
       expect.stringContaining("Title saved-draft"),
@@ -1109,7 +1033,7 @@ describe("CommandPalette", () => {
 
     for (const row of rows) {
       const metadata = row.querySelector("[data-palette-thread-metadata]");
-      expectText(metadata, "Palette project");
+      expect(metadata?.textContent).toContain("Palette project");
       expectClasses(metadata, "min-w-0", "truncate", "text-subtle-foreground");
       expectClasses(row, "px-2", "py-1.5", "min-h-11");
     }
@@ -1123,22 +1047,16 @@ describe("CommandPalette", () => {
     modeState.archivedRecents = [makeThread("archived", { archivedAt: 1 })];
     const { store } = renderPalette();
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
+    const input = await threadSearchInput();
     fireEvent.keyDown(input, { key: "ArrowDown" });
-    expectText(selectedOption(), "Title selected");
+    expect(selectedOption()?.textContent).toContain("Title selected");
     act(() => store.set(paletteThreadLifecyclesAtom, ["archived", "active"]));
     expect(
-      screen
-        .getAllByRole("group")
-        .map((group) => group.textContent?.split("Title")[0]),
+      screen.getAllByRole("group").map((g) => g.textContent?.split("Title")[0]),
     ).toEqual(["Active", "Archived"]);
-    expectText(selectedOption(), "Title selected");
+    expect(selectedOption()?.textContent).toContain("Title selected");
     act(() => store.set(paletteThreadLifecyclesAtom, ["archived"]));
-    expectText(selectedOption(), "Title archived");
+    expect(selectedOption()?.textContent).toContain("Title archived");
     expect(input.getAttribute("aria-activedescendant")).toBe(
       selectedOption()?.id,
     );
@@ -1148,7 +1066,7 @@ describe("CommandPalette", () => {
     modeState.activeRecents = [makeThread("active")];
     const { store } = renderPalette();
     openThreadSearch();
-    await screen.findByRole("combobox", { name: "Search threads" });
+    await threadSearchInput();
 
     const trigger = screen.getByRole("button", {
       name: "Filter and sort: Active, Relevance",
@@ -1182,36 +1100,23 @@ describe("CommandPalette", () => {
   it.each(["", "match"])(
     "keeps saved messages with Active and caps Active at six and Archived at three for query '%s'",
     async (query) => {
-      const active = Array.from({ length: 7 }, (_, index) =>
-        makeThread(`active-${index}`, {
-          status: index === 1 ? "pending" : "idle",
-        }),
+      const active = Array.from({ length: 7 }, (_, i) =>
+        makeThread(`active-${i}`, { status: i === 1 ? "pending" : "idle" }),
       );
 
-      const archived = Array.from({ length: 4 }, (_, index) =>
-        makeThread(`archived-${index}`, { archivedAt: 1 }),
+      const archived = Array.from({ length: 4 }, (_, i) =>
+        makeThread(`archived-${i}`, { archivedAt: 1 }),
       );
 
       modeState.activeRecents = active;
       modeState.archivedRecents = archived;
-      modeState.searchResponse = {
-        active: {
-          total: 7,
-          results: active.map((thread) => ({ thread, matches: [] })),
-        },
-        archived: {
-          total: 4,
-          results: archived.map((thread) => ({ thread, matches: [] })),
-        },
-      };
+      setSearchResults(
+        active.map((thread) => ({ thread, matches: [] })),
+        archived.map((thread) => ({ thread, matches: [] })),
+      );
       const { store } = renderPalette({ lifecycles: ["active", "archived"] });
       openThreadSearch();
-
-      const input = await screen.findByRole("combobox", {
-        name: "Search threads",
-      });
-
-      fireEvent.change(input, { target: { value: query } });
+      fireEvent.change(await threadSearchInput(), { target: { value: query } });
       expect(screen.queryByRole("group", { name: "Drafts" })).toBeNull();
       expect(
         within(screen.getByRole("group", { name: "Active" })).getAllByRole(
@@ -1236,7 +1141,7 @@ describe("CommandPalette", () => {
           "option",
         ),
       ).toHaveLength(4);
-      expectText(selectedOption(), "Title active-6");
+      expect(selectedOption()?.textContent).toContain("Title active-6");
       act(() => store.set(paletteThreadLifecyclesAtom, ["active"]));
       expect(
         screen.getByRole("option", { name: "Show more threads" }),
@@ -1261,38 +1166,25 @@ describe("CommandPalette", () => {
       }),
     });
 
-    modeState.searchResponse = {
-      active: {
-        total: 1,
-        results: [
-          {
-            thread: active,
-            matches: [
-              {
-                sourceKind: "title",
-                text: "Matching active thread",
-                highlightRanges: [{ start: 0, end: 8 }],
-                sourceSeq: null,
-              },
-            ],
-          },
-        ],
-      },
-      archived: { total: 1, results: [{ thread: archived, matches: [] }] },
-    };
+    setSearchResults(
+      [
+        {
+          thread: active,
+          matches: [
+            makeMatch("Matching active thread", "Matching", null, "title"),
+          ],
+        },
+      ],
+      [{ thread: archived, matches: [] }],
+    );
     renderPalette({ lifecycles: ["active", "archived"] });
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
-    fireEvent.change(input, { target: { value: "match" } });
+    fireEvent.change(await threadSearchInput(), { target: { value: "match" } });
     const results = screen.getByRole("listbox", { name: "Threads" });
     const rows = within(results).getAllByRole("option");
     expect(rows).toHaveLength(2);
     const match = rows[0].querySelector("mark");
-    expectText(match, "Matching");
+    expect(match?.textContent).toContain("Matching");
     expectClasses(match, "bg-[var(--sidebar-search-match)]", "text-foreground");
     expectClasses(match?.closest(".omnyo-thread-title"), "text-foreground");
     expect(
@@ -1327,32 +1219,22 @@ describe("CommandPalette", () => {
   });
 
   it("caps mixed matches, expands sections independently, and resets on query changes", async () => {
-    const active = Array.from({ length: 8 }, (_, index) =>
-      makeThread(`active-${index}`),
+    const active = Array.from({ length: 8 }, (_, i) =>
+      makeThread(`active-${i}`),
     );
 
-    const archived = Array.from({ length: 8 }, (_, index) =>
-      makeThread(`archived-${index}`, { archivedAt: Date.now() }),
+    const archived = Array.from({ length: 8 }, (_, i) =>
+      makeThread(`archived-${i}`, { archivedAt: Date.now() }),
     );
 
     modeState.activeRecents = active;
-    modeState.searchResponse = {
-      active: {
-        total: 8,
-        results: active.map((thread) => ({ thread, matches: [] })),
-      },
-      archived: {
-        total: 8,
-        results: archived.map((thread) => ({ thread, matches: [] })),
-      },
-    };
+    setSearchResults(
+      active.map((thread) => ({ thread, matches: [] })),
+      archived.map((thread) => ({ thread, matches: [] })),
+    );
     renderPalette({ lifecycles: ["active", "archived"] });
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
+    const input = await threadSearchInput();
     expect(screen.getAllByRole("option")).toHaveLength(7);
     expect(screen.getByText("Show more")).toBeTruthy();
     fireEvent.change(input, { target: { value: "match" } });
@@ -1361,10 +1243,10 @@ describe("CommandPalette", () => {
     expect(
       within(activeGroup)
         .getAllByRole("option")
-        .map((row) => row.textContent),
+        .map((r) => r.textContent),
     ).toEqual([
-      ...Array.from({ length: 6 }, (_, index) =>
-        expect.stringContaining(`Title active-${index}`),
+      ...Array.from({ length: 6 }, (_, i) =>
+        expect.stringContaining(`Title active-${i}`),
       ),
       "Show more",
     ]);
@@ -1385,8 +1267,7 @@ describe("CommandPalette", () => {
     );
     expect(more.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
 
-    for (let index = 0; index < 6; index++)
-      fireEvent.keyDown(input, { key: "ArrowDown" });
+    for (let i = 0; i < 6; i++) fireEvent.keyDown(input, { key: "ArrowDown" });
     expectClasses(more.parentElement, "bg-state-hover", "text-foreground");
     expect(input.getAttribute("aria-activedescendant")).toBe(more.id);
     fireEvent.keyDown(input, { key: "Enter" });
@@ -1421,20 +1302,16 @@ describe("CommandPalette", () => {
   });
 
   it("matches loaded titles on the first character and keeps the highlight when server rows merge in", async () => {
-    modeState.activeRecents = Array.from({ length: 6 }, (_, index) =>
-      makeThread(`fix-${index}`, {
-        title: `Fix ${index}`,
+    modeState.activeRecents = Array.from({ length: 6 }, (_, i) =>
+      makeThread(`fix-${i}`, {
+        title: `Fix ${i}`,
         lastReadAt: Date.now(),
-        updatedAt: Date.now() - index,
+        updatedAt: Date.now() - i,
       }),
     );
     renderPalette();
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
+    const input = await threadSearchInput();
     fireEvent.change(input, { target: { value: "f" } });
     expect(optionTitles()).toHaveLength(6);
     expect(
@@ -1442,36 +1319,22 @@ describe("CommandPalette", () => {
     ).toBe("F");
     fireEvent.change(input, { target: { value: "fix" } });
     fireEvent.keyDown(input, { key: "ArrowDown" });
-    expectText(selectedOption(), "Fix 1");
+    expect(selectedOption()?.textContent).toContain("Fix 1");
     deliverSearchResponse({
       active: {
         total: 2,
         results: [
           {
             thread: makeThread("message-only", { title: "Weekly sync" }),
-            matches: [
-              {
-                sourceKind: "assistant_message",
-                text: "we should fix it",
-                highlightRanges: [{ start: 10, end: 13 }],
-                sourceSeq: 7,
-              },
-            ],
+            matches: [makeMatch("we should fix it", "fix", 7)],
           },
           {
             thread: modeState.activeRecents[2],
-            matches: [
-              {
-                sourceKind: "user_message",
-                text: "please fix 2",
-                highlightRanges: [{ start: 7, end: 10 }],
-                sourceSeq: 12,
-              },
-            ],
+            matches: [makeMatch("please fix 2", "fix", 12, "user_message")],
           },
         ],
       },
-      archived: { total: 0, results: [] },
+      archived: emptySearch,
     });
     expect(optionTitles()).toEqual([
       expect.stringContaining("Fix 0"),
@@ -1482,7 +1345,7 @@ describe("CommandPalette", () => {
       expect.stringContaining("Fix 5"),
       "Show more",
     ]);
-    expectText(selectedOption(), "Fix 1");
+    expect(selectedOption()?.textContent).toContain("Fix 1");
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
@@ -1494,51 +1357,39 @@ describe("CommandPalette", () => {
   });
 
   it("keeps a highlighted row in view when server rows push it down", async () => {
-    modeState.activeRecents = Array.from({ length: 6 }, (_, index) =>
-      makeThread(`fix-${index}`, {
-        title: `Fix ${index}`,
+    modeState.activeRecents = Array.from({ length: 6 }, (_, i) =>
+      makeThread(`fix-${i}`, {
+        title: `Fix ${i}`,
         lastReadAt: Date.now(),
-        updatedAt: Date.now() - index,
+        updatedAt: Date.now() - i,
       }),
     );
     renderPalette();
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
+    const input = await threadSearchInput();
     fireEvent.change(input, { target: { value: "fx" } });
 
-    for (let index = 0; index < 5; index++)
-      fireEvent.keyDown(input, { key: "ArrowDown" });
-    expectText(selectedOption(), "Fix 5");
+    for (let i = 0; i < 5; i++) fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(selectedOption()?.textContent).toContain("Fix 5");
     deliverSearchResponse({
       active: {
         total: 1,
         results: [
           {
             thread: makeThread("fx-rollout", { title: "Fx rollout" }),
-            matches: [
-              {
-                sourceKind: "title",
-                text: "Fx rollout",
-                highlightRanges: [{ start: 0, end: 2 }],
-                sourceSeq: null,
-              },
-            ],
+            matches: [makeMatch("Fx rollout", "Fx", null, "title")],
           },
         ],
       },
-      archived: { total: 0, results: [] },
+      archived: emptySearch,
     });
-    expectText(selectedOption(), "Fix 5");
+    expect(selectedOption()?.textContent).toContain("Fix 5");
     fireEvent.keyDown(input, { key: "ArrowUp" });
-    expectText(selectedOption(), "Fix 4");
+    expect(selectedOption()?.textContent).toContain("Fix 4");
     expect(optionTitles()).toContainEqual(expect.stringContaining("Fix 5"));
     expect(optionTitles()).not.toContain("Show more");
     fireEvent.keyDown(input, { key: "ArrowDown" });
-    expectText(selectedOption(), "Fix 5");
+    expect(selectedOption()?.textContent).toContain("Fix 5");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
       expect(routeNavigateMock).toHaveBeenCalledWith(
@@ -1551,19 +1402,19 @@ describe("CommandPalette", () => {
   it("puts an exact title match first and opens it at the latest message even when the server ranks message matches above it", async () => {
     const now = Date.now();
 
-    const thread = (id: string, title: string, minutesAgo: number) =>
+    const t = (id: string, title: string, minsAgo: number) =>
       makeThread(id, {
         title,
         lastReadAt: now,
-        updatedAt: now - minutesAgo * 60_000,
+        updatedAt: now - minsAgo * 60_000,
       });
 
-    const mossPlugins = thread("moss-plugins", "Moss plugins", 600);
-    const sceneSeed = thread("scene-seed", "SceneSeed", 5);
-    const briefs = thread("briefs", "Briefs & Action Cards", 10);
-    const contentPlan = thread("content", "Content strategy and calendar", 20);
-    const blogPost = thread("blog", "Plugins blog post", 30);
-    const mossEditor = thread("moss-editor", "Moss editor in Omnyo", 40);
+    const mossPlugins = t("moss-plugins", "Moss plugins", 600);
+    const sceneSeed = t("scene-seed", "SceneSeed", 5);
+    const briefs = t("briefs", "Briefs & Action Cards", 10);
+    const contentPlan = t("content", "Content strategy and calendar", 20);
+    const blogPost = t("blog", "Plugins blog post", 30);
+    const mossEditor = t("moss-editor", "Moss editor in Omnyo", 40);
     modeState.activeRecents = [
       sceneSeed,
       briefs,
@@ -1572,89 +1423,57 @@ describe("CommandPalette", () => {
       mossEditor,
       mossPlugins,
     ];
-
-    const message = (text: string, term: string, sourceSeq: number) => ({
-      sourceKind: "assistant_message" as const,
-      text,
-      highlightRanges: [
-        {
-          start: text.toLowerCase().indexOf(term),
-          end: text.toLowerCase().indexOf(term) + term.length,
-        },
-      ],
-      sourceSeq,
-    });
-
-    modeState.searchResponse = {
-      active: {
-        total: 5,
-        results: [
-          {
-            thread: sceneSeed,
-            matches: [
-              message(
-                "The required Moss authoring files are still unavailable on this host",
-                "moss",
-                3,
-              ),
-            ],
-          },
-          {
-            thread: briefs,
-            matches: [
-              message(
-                "Ready at https://github.com/brsbl/bb-plugins/pull/240",
-                "plugins",
-                4,
-              ),
-            ],
-          },
-          {
-            thread: mossPlugins,
-            matches: [
-              message(
-                "Command: git reset --hard origin/omnyo/moss-viewer-plugin",
-                "moss",
-                88,
-              ),
-            ],
-          },
-          {
-            thread: contentPlan,
-            matches: [
-              message("I pinned the three Moss notes for this post", "moss", 5),
-            ],
-          },
-          {
-            thread: blogPost,
-            matches: [
-              {
-                sourceKind: "title",
-                text: "Plugins blog post",
-                highlightRanges: [{ start: 0, end: 7 }],
-                sourceSeq: null,
-              },
-            ],
-          },
+    setSearchResults([
+      {
+        thread: sceneSeed,
+        matches: [
+          makeMatch(
+            "The required Moss authoring files are still unavailable on this host",
+            "moss",
+            3,
+          ),
         ],
       },
-      archived: { total: 0, results: [] },
-    };
+      {
+        thread: briefs,
+        matches: [
+          makeMatch(
+            "Ready at https://github.com/brsbl/bb-plugins/pull/240",
+            "plugins",
+            4,
+          ),
+        ],
+      },
+      {
+        thread: mossPlugins,
+        matches: [
+          makeMatch(
+            "Command: git reset --hard origin/omnyo/moss-viewer-plugin",
+            "moss",
+            88,
+          ),
+        ],
+      },
+      {
+        thread: contentPlan,
+        matches: [
+          makeMatch("I pinned the three Moss notes for this post", "moss", 5),
+        ],
+      },
+      {
+        thread: blogPost,
+        matches: [makeMatch("Plugins blog post", "Plugins", null, "title")],
+      },
+    ]);
     renderPalette();
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
+    const input = await threadSearchInput();
     fireEvent.change(input, { target: { value: "moss" } });
     expect(
       screen
         .getAllByRole("option")
         .slice(0, 2)
-        .map(
-          (option) => option.querySelector(".omnyo-thread-title")?.textContent,
-        )
+        .map((o) => o.querySelector(".omnyo-thread-title")?.textContent)
         .sort(),
     ).toEqual(["Moss editor in Omnyo", "Moss plugins"]);
 
@@ -1667,10 +1486,9 @@ describe("CommandPalette", () => {
     expect(first.querySelector(".omnyo-thread-title mark")?.textContent).toBe(
       "Moss plugins",
     );
-    expectText(
-      first.querySelector("[data-palette-thread-excerpt]"),
-      "git reset",
-    );
+    expect(
+      first.querySelector("[data-palette-thread-excerpt]")?.textContent,
+    ).toContain("git reset");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
       expect(routeNavigateMock).toHaveBeenCalledWith(
@@ -1685,11 +1503,7 @@ describe("CommandPalette", () => {
     modeState.searchError = true;
     renderPalette();
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
+    const input = await threadSearchInput();
     fireEvent.change(input, { target: { value: "fix" } });
     expect(optionTitles()).toEqual([expect.stringContaining("Fix it")]);
     expect(screen.queryByText("Couldn’t load threads")).toBeNull();
@@ -1701,12 +1515,7 @@ describe("CommandPalette", () => {
     modeState.activeRecents = [makeThread("other", { title: "Unrelated" })];
     renderPalette();
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
-    fireEvent.change(input, { target: { value: "pal" } });
+    fireEvent.change(await threadSearchInput(), { target: { value: "pal" } });
 
     const metadata = screen
       .getByRole("option", { name: /Unrelated/ })
@@ -1724,12 +1533,7 @@ describe("CommandPalette", () => {
       modeState.activeRecents = [makeThread("fix", { title: "Fix it" })];
       renderPalette({ lifecycles: [...lifecycles] });
       openThreadSearch();
-
-      const input = await screen.findByRole("combobox", {
-        name: "Search threads",
-      });
-
-      fireEvent.change(input, { target: { value: "z" } });
+      fireEvent.change(await threadSearchInput(), { target: { value: "z" } });
       await screen.findByText(message);
       expect(screen.queryByRole("option")).toBeNull();
     },
@@ -1738,15 +1542,15 @@ describe("CommandPalette", () => {
   it.each(["active", "archived"] as const)(
     "shows six %s-only matches and opens a revealed result",
     async (lifecycle) => {
-      const threads = Array.from({ length: 7 }, (_, index) =>
-        makeThread(`${lifecycle}-${index}`, {
+      const threads = Array.from({ length: 7 }, (_, i) =>
+        makeThread(`${lifecycle}-${i}`, {
           archivedAt: lifecycle === "archived" ? Date.now() : null,
         }),
       );
 
       modeState.searchResponse = {
-        active: { total: 0, results: [] },
-        archived: { total: 0, results: [] },
+        active: emptySearch,
+        archived: emptySearch,
         [lifecycle]: {
           total: 7,
           results: threads.map((thread) => ({ thread, matches: [] })),
@@ -1754,11 +1558,7 @@ describe("CommandPalette", () => {
       };
       renderPalette({ lifecycles: [lifecycle] });
       openThreadSearch();
-
-      const input = await screen.findByRole("combobox", {
-        name: "Search threads",
-      });
-
+      const input = await threadSearchInput();
       fireEvent.change(input, { target: { value: "match" } });
       expect(screen.getAllByRole("group")).toHaveLength(1);
       const rows = screen.getAllByRole("option");
@@ -1780,30 +1580,19 @@ describe("CommandPalette", () => {
 
   it("keeps active and archived search results and restores active recents on clear", async () => {
     modeState.activeRecents = [makeThread("recent-active")];
-    modeState.searchResponse = {
-      active: {
-        total: 1,
-        results: [{ thread: makeThread("active"), matches: [] }],
-      },
-      archived: {
-        total: 1,
-        results: [
-          {
-            thread: makeThread("archived", { archivedAt: Date.now() }),
-            matches: [],
-          },
-        ],
-      },
-    };
+    setSearchResults(
+      [{ thread: makeThread("active"), matches: [] }],
+      [
+        {
+          thread: makeThread("archived", { archivedAt: Date.now() }),
+          matches: [],
+        },
+      ],
+    );
     renderPalette({ lifecycles: ["active", "archived"] });
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
+    const input = await threadSearchInput();
     fireEvent.change(input, { target: { value: "match" } });
-
     const results = screen.getByRole("listbox", { name: "Threads" });
     const rows = within(results).getAllByRole("option");
     expect(rows).toHaveLength(2);
@@ -1849,9 +1638,7 @@ describe("CommandPalette", () => {
               reason: { code: "turn", text: "Working" },
             },
           }),
-          runtime: {
-            displayStatus: "active",
-          },
+          runtime: { displayStatus: "active" },
         }),
         makeThread("draft", { lastReadAt: Date.now() }),
         makeThread("waiting", {
@@ -1880,21 +1667,10 @@ describe("CommandPalette", () => {
 
       modeState.threadDraftIds.add("draft");
       modeState.activeRecents = threads;
-      modeState.searchResponse = {
-        active: {
-          total: threads.length,
-          results: threads.map((thread) => ({ thread, matches: [] })),
-        },
-        archived: { total: 0, results: [] },
-      };
+      setSearchResults(threads.map((thread) => ({ thread, matches: [] })));
       renderPalette();
       openThreadSearch();
-
-      const input = await screen.findByRole("combobox", {
-        name: "Search threads",
-      });
-
-      fireEvent.change(input, { target: { value: query } });
+      fireEvent.change(await threadSearchInput(), { target: { value: query } });
       const results = screen.getByRole("listbox", { name: "Threads" });
       await waitFor(() =>
         expect(within(results).getAllByRole("option")).toHaveLength(5),
@@ -1935,7 +1711,7 @@ describe("CommandPalette", () => {
 
         expect(details?.firstElementChild).toBe(metadata);
         expect(metadata?.nextElementSibling).toBe(separator);
-        expectText(separator, "·");
+        expect(separator?.textContent).toContain("·");
         expect(separator?.getAttribute("aria-hidden")).toBe("true");
         expect(separator?.nextElementSibling).toBe(status);
         expectClasses(status, "size-3.5", "shrink-0", "cursor-default");
@@ -1983,7 +1759,7 @@ describe("CommandPalette", () => {
     setPluginThreadRowStatus("waiting", "checks", pluginStatus);
     renderPalette();
     openThreadSearch();
-    await screen.findByRole("combobox", { name: "Search threads" });
+    await threadSearchInput();
     const row = screen.getByRole("option", { name: /Title plugin/ });
     expect(within(row).getByRole("img", { name: "Done" })).toBeTruthy();
     act(() => setPluginThreadRowStatus("plugin", "checks", pluginStatus));
@@ -1992,17 +1768,13 @@ describe("CommandPalette", () => {
     expect(
       within(screen.getByRole("option", { name: /Title waiting/ })).getByRole(
         "img",
-        {
-          name: "Needs you",
-        },
+        { name: "Needs you" },
       ),
     ).toBeTruthy();
     expect(
       within(screen.getByRole("option", { name: /Title waiting/ })).queryByRole(
         "img",
-        {
-          name: "Checks passed",
-        },
+        { name: "Checks passed" },
       ),
     ).toBeNull();
     act(() => resetPluginThreadRowStatusesForTest());
@@ -2010,34 +1782,25 @@ describe("CommandPalette", () => {
   });
 
   it("opens an archived message match with its anchor", async () => {
-    modeState.searchResponse = {
-      active: { total: 0, results: [] },
-      archived: {
-        total: 1,
-        results: [
-          {
-            thread: makeThread("archived-message", {
-              archivedAt: Date.now(),
-            }),
-            matches: [
-              {
-                sourceKind: "user_message",
-                text: "matching archived message",
-                sourceSeq: 42,
-                highlightRanges: [{ start: 0, end: 8 }],
-              },
-            ],
-          },
-        ],
-      },
-    };
+    setSearchResults(
+      [],
+      [
+        {
+          thread: makeThread("archived-message", { archivedAt: Date.now() }),
+          matches: [
+            makeMatch(
+              "matching archived message",
+              "matching",
+              42,
+              "user_message",
+            ),
+          ],
+        },
+      ],
+    );
     renderPalette({ lifecycles: ["archived"] });
     openThreadSearch();
-
-    const input = await screen.findByRole("combobox", {
-      name: "Search threads",
-    });
-
+    const input = await threadSearchInput();
     fireEvent.change(input, { target: { value: "matching" } });
     const results = screen.getByRole("listbox", { name: "Threads" });
     expect(within(results).getByText("Archived")).toBeTruthy();
@@ -2049,10 +1812,8 @@ describe("CommandPalette", () => {
     ).toBe(screen.getByRole("option"));
     expect(within(results).queryByText("Threads", { exact: true })).toBeNull();
     expect(results.querySelector('[data-icon="Archive"]')).toBeNull();
-    expect(screen.getByRole("option").querySelector("mark")?.textContent).toBe(
-      "matching",
-    );
     const option = screen.getByRole("option");
+    expect(option.querySelector("mark")?.textContent).toBe("matching");
     expect(option.querySelector(".omnyo-thread-title")?.textContent).toBe(
       "Title archived-message",
     );
@@ -2061,28 +1822,21 @@ describe("CommandPalette", () => {
     expect(excerpt?.querySelector("mark")?.textContent).toBe("matching");
     expect(option.querySelector("[data-palette-thread-metadata]")).toBeNull();
     fireEvent.keyDown(input, { key: "Enter" });
-
-    const state = {
-      searchMessageSeq: 42,
-      searchThreadId: "archived-message",
-    };
-
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
     expect(routeNavigateMock).toHaveBeenCalledWith(
       "/projects/project-1/threads/archived-message",
-      { state },
+      {
+        state: { searchMessageSeq: 42, searchThreadId: "archived-message" },
+      },
     );
   });
 
   it("filters as the user types and keeps the selection on a live row", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
-    fireEvent.keyDown(searchField(), { key: "ArrowDown" });
-    fireEvent.keyDown(searchField(), { key: "ArrowDown" });
-    fireEvent.change(searchField(), { target: { value: "terminal" } });
-
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    pressKey("ArrowDown");
+    pressKey("ArrowDown");
+    typeQuery("terminal");
     await waitFor(() => expect(optionTitles()).toHaveLength(1));
     expect(selectedOption()?.textContent).toContain("Open terminal");
     expect(selectedOption()?.textContent).not.toContain("Workspace");
@@ -2091,22 +1845,21 @@ describe("CommandPalette", () => {
 
   it("keeps hidden categories searchable and browser targets visible", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
 
     for (const [query, title] of [
       ["window and layout", "Toggle panel"],
       ["workspace", "Open terminal"],
       ["composer and models", "Focus composer"],
     ]) {
-      fireEvent.change(searchField(), { target: { value: query } });
+      typeQuery(query);
       await waitFor(() => expect(optionTitles()).toHaveLength(1));
       expect(selectedOption()?.textContent).toContain(title);
       expect(selectedOption()?.textContent?.toLowerCase()).not.toContain(query);
       expect(within(commandList()).queryAllByRole("group")).toHaveLength(0);
     }
 
-    fireEvent.change(searchField(), { target: { value: "reload" } });
+    typeQuery("reload");
     await waitFor(() => expect(optionTitles()).toHaveLength(1));
     expect(selectedOption()?.textContent).toContain("Reload page");
     expect(selectedOption()?.textContent).toContain("Browser");
@@ -2114,25 +1867,19 @@ describe("CommandPalette", () => {
 
   it("finds commands when the query starts with a space", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
-    fireEvent.change(searchField(), { target: { value: "> new thread" } });
-
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    typeQuery("> new thread");
     await waitFor(() => expect(optionTitles()).toHaveLength(1));
     expect(selectedOption()?.textContent).toContain("New thread");
   });
 
   it("wraps at both ends of the list", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
     const lastTitle = optionTitles().at(-1);
-
-    fireEvent.keyDown(searchField(), { key: "ArrowUp" });
+    pressKey("ArrowUp");
     expect(selectedOption()?.textContent).toBe(lastTitle);
-
-    fireEvent.keyDown(searchField(), { key: "ArrowDown" });
+    pressKey("ArrowDown");
     expect(selectedOption()?.textContent).toContain("New thread");
   });
 
@@ -2140,37 +1887,29 @@ describe("CommandPalette", () => {
     "leaves %s to an active IME composition",
     async (key) => {
       renderPalette();
-      openPalette();
-      await waitFor(() => expect(searchField()).toBeTruthy());
-      fireEvent.keyDown(searchField(), { key: "ArrowDown" });
-      fireEvent.keyDown(searchField(), { key: "ArrowDown" });
+      expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+      pressKey("ArrowDown");
+      pressKey("ArrowDown");
 
       const activeDescendant = searchField().getAttribute(
         "aria-activedescendant",
       );
 
       fireEvent.compositionStart(searchField());
-
-      const composingKey = createKeydownEvent({ key, isComposing: true });
-
+      const composingKey = keyEvent({ key, isComposing: true });
       fireEvent(searchField(), composingKey);
-
       expect(composingKey.defaultPrevented).toBe(false);
-
       expect(screen.getByRole("combobox")).toBeTruthy();
       expect(searchField().getAttribute("aria-activedescendant")).toBe(
         activeDescendant,
       );
       expect(testState.calls).toEqual([]);
-
       fireEvent.compositionEnd(searchField());
 
       if (key !== "Enter") {
-        const navigation = createKeydownEvent({ key });
-
-        fireEvent(searchField(), navigation);
-
-        expect(navigation.defaultPrevented).toBe(true);
+        const nav = keyEvent({ key });
+        fireEvent(searchField(), nav);
+        expect(nav.defaultPrevented).toBe(true);
         expect(searchField().getAttribute("aria-activedescendant")).not.toBe(
           activeDescendant,
         );
@@ -2181,33 +1920,21 @@ describe("CommandPalette", () => {
 
   it("keeps composition confirmation separate from command activation", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
-    fireEvent.change(searchField(), { target: { value: "toggle panel" } });
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    typeQuery("toggle panel");
     await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Toggle panel"),
     );
     const input = searchField();
     fireEvent.compositionStart(input);
-
-    const confirmation = createKeydownEvent({
-      key: "Enter",
-      isComposing: true,
-    });
-
+    const confirmation = keyEvent({ key: "Enter", isComposing: true });
     fireEvent(input, confirmation);
-
     expect(confirmation.defaultPrevented).toBe(false);
     expect(screen.queryByRole("combobox")).toBe(input);
     expect(testState.calls).toEqual([]);
-
     fireEvent.compositionEnd(input);
-
-    const activation = createKeydownEvent({ key: "Enter" });
-
+    const activation = keyEvent({ key: "Enter" });
     fireEvent(input, activation);
-
     expect(activation.defaultPrevented).toBe(true);
     await waitFor(() => expect(testState.calls).toEqual(["panel.toggle"]));
     expect(screen.queryByRole("combobox")).toBeNull();
@@ -2215,28 +1942,22 @@ describe("CommandPalette", () => {
 
   it("keeps the default catalog unchanged after running a command", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
     const initialTitles = optionTitles();
-    fireEvent.change(searchField(), { target: { value: "toggle panel" } });
+    typeQuery("toggle panel");
     await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Toggle panel"),
     );
-    fireEvent.keyDown(searchField(), { key: "Enter" });
+    pressKey("Enter");
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
-
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
     expect(optionTitles()).toEqual(initialTitles);
   });
 
   it("closes on Escape without running anything", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
-    fireEvent.keyDown(searchField(), { key: "Escape" });
-
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    pressKey("Escape");
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
     expect(testState.calls).toEqual([]);
   });
@@ -2252,8 +1973,7 @@ describe("CommandPalette", () => {
         bubbles: true,
       });
 
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
     pressThreadNew();
     await waitFor(() => expect(testState.calls).toEqual(["thread.new"]));
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
@@ -2264,28 +1984,19 @@ describe("CommandPalette", () => {
   });
 
   it("scrolls the highlighted row into view when arrowing, but not on hover", async () => {
-    const scrollIntoView = vi.spyOn(
-      Element.prototype,
-      "scrollIntoView",
-    ) as unknown as ReturnType<typeof vi.fn>;
-
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
     scrollIntoView.mockClear();
-
-    fireEvent.keyDown(searchField(), { key: "ArrowDown" });
+    pressKey("ArrowDown");
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
     expect(scrollIntoView.mock.instances[0]).toBe(selectedOption());
     expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
-
-    fireEvent.keyDown(searchField(), { key: "End" });
+    pressKey("End");
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
-
     scrollIntoView.mockClear();
     fireEvent.pointerMove(screen.getAllByRole("option")[0] as HTMLElement);
     expect(scrollIntoView).not.toHaveBeenCalled();
-
     scrollIntoView.mockRestore();
   });
 
@@ -2311,14 +2022,11 @@ describe("CommandPalette", () => {
         }),
       );
       renderPalette();
-      openPalette();
-      await waitFor(() => expect(searchField()).toBeTruthy());
-
-      fireEvent.change(searchField(), { target: { value: ">linear" } });
+      expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+      typeQuery(">linear");
       await waitFor(() => expect(optionTitles()).toHaveLength(1));
       expect(optionTitles()?.[0]).toContain("Linear: open issue");
-      fireEvent.keyDown(searchField(), { key: "Enter" });
-
+      pressKey("Enter");
       await waitFor(() => expect(testState.calls).toEqual(["plugin-ran"]));
     },
   );
@@ -2327,20 +2035,21 @@ describe("CommandPalette", () => {
     let available = true;
     const run = vi.fn();
 
-    const registrations = collectPluginAppRegistrations({
-      __omnyoPluginApp: true,
-      setup(app) {
-        app.commands.register({
-          id: "open-issue",
-          title: "Linear: open issue",
-          defaultShortcut: { key: "i", mod: true, shift: true },
-          isAvailable: () => available,
-          run,
-        });
-      },
-    });
-
-    setPluginSlotRegistrations("linear", registrations);
+    setPluginSlotRegistrations(
+      "linear",
+      collectPluginAppRegistrations({
+        __omnyoPluginApp: true,
+        setup(app) {
+          app.commands.register({
+            id: "open-issue",
+            title: "Linear: open issue",
+            defaultShortcut: { key: "i", mod: true, shift: true },
+            isAvailable: () => available,
+            run,
+          });
+        },
+      }),
+    );
     const view = renderPalette();
     fireEvent.keyDown(window, { key: "i", ctrlKey: true, shiftKey: true });
     expect(run).toHaveBeenCalledTimes(1);
@@ -2367,23 +2076,14 @@ describe("CommandPalette", () => {
     expect(run).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(window, { key: "u", ctrlKey: true, shiftKey: true });
     expect(run).toHaveBeenCalledTimes(2);
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-    fireEvent.change(searchField(), { target: { value: ">linear" } });
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    typeQuery(">linear");
     expect(screen.getByRole("option").textContent).toContain(
       "Ctrl + Shift + U",
     );
-    fireEvent.keyDown(searchField(), {
-      key: "i",
-      ctrlKey: true,
-      shiftKey: true,
-    });
+    pressKey("i", { ctrlKey: true, shiftKey: true });
     expect(run).toHaveBeenCalledTimes(2);
-    fireEvent.keyDown(searchField(), {
-      key: "u",
-      ctrlKey: true,
-      shiftKey: true,
-    });
+    pressKey("u", { ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(run).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
     act(() => removePluginSlotRegistrations("linear"));
@@ -2396,15 +2096,12 @@ describe("CommandPalette", () => {
     "opens Installed plugins in Settings (compact: %s)",
     async (compact) => {
       renderPalette({ compact });
-      openPalette();
-      await waitFor(() => expect(searchField()).toBeTruthy());
-      fireEvent.change(searchField(), {
-        target: { value: "installed plugins" },
-      });
+      expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+      typeQuery("installed plugins");
       await waitFor(() =>
         expect(selectedOption()?.textContent).toContain("Installed plugins"),
       );
-      fireEvent.keyDown(searchField(), { key: "Enter" });
+      pressKey("Enter");
       await waitFor(() =>
         expect(screen.getByTestId("location").textContent).toBe(
           "/settings/plugins",
@@ -2415,17 +2112,12 @@ describe("CommandPalette", () => {
 
   it("opens a specific settings page", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
-    fireEvent.change(searchField(), {
-      target: { value: "keyboard settings" },
-    });
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    typeQuery("keyboard settings");
     await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Keyboard settings"),
     );
-    fireEvent.keyDown(searchField(), { key: "Enter" });
-
+    pressKey("Enter");
     await waitFor(() =>
       expect(screen.getByTestId("location").textContent).toBe(
         "/settings/keyboard",
@@ -2435,25 +2127,16 @@ describe("CommandPalette", () => {
 
   it("only includes Files settings when local helper access is available", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
-    fireEvent.change(searchField(), {
-      target: { value: "files settings" },
-    });
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    typeQuery("files settings");
     await waitFor(() =>
       expect(screen.queryAllByRole("option")).toHaveLength(0),
     );
-
-    fireEvent.keyDown(searchField(), { key: "Escape" });
+    pressKey("Escape");
     await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
     testState.filesAvailable = true;
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-    fireEvent.change(searchField(), {
-      target: { value: "files settings" },
-    });
-
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    typeQuery("files settings");
     await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Files settings"),
     );
@@ -2468,25 +2151,19 @@ describe("CommandPalette", () => {
       name: "Linear",
     });
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
 
-    const pluginSettingsRow = await within(bucketGroup("Settings")).findByRole(
-      "option",
-      { name: "Linear settings" },
-    );
-
-    expect(pluginSettingsRow.textContent).not.toContain("Plugin settings");
-
-    fireEvent.change(searchField(), {
-      target: { value: "linear settings" },
+    const row = await within(bucketGroup("Settings")).findByRole("option", {
+      name: "Linear settings",
     });
+
+    expect(row.textContent).not.toContain("Plugin settings");
+    typeQuery("linear settings");
     await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Linear settings"),
     );
     expect(selectedOption()?.textContent).not.toContain("Plugin settings");
-    fireEvent.keyDown(searchField(), { key: "Enter" });
-
+    pressKey("Enter");
     await waitFor(() =>
       expect(screen.getByTestId("location").textContent).toBe(
         "/settings/plugins/linear",
@@ -2513,19 +2190,16 @@ describe("CommandPalette", () => {
       }),
     );
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
-    const pluginPageRow = within(bucketGroup("Plugins")).getByRole("option");
-    expect(pluginPageRow.textContent).toBe("Automations");
-
-    fireEvent.change(searchField(), { target: { value: "automations" } });
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    expect(within(bucketGroup("Plugins")).getByRole("option").textContent).toBe(
+      "Automations",
+    );
+    typeQuery("automations");
     await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Automations"),
     );
     expect(selectedOption()?.textContent).not.toContain("Plugin pages");
-    fireEvent.keyDown(searchField(), { key: "Enter" });
-
+    pressKey("Enter");
     await waitFor(() =>
       expect(screen.getByTestId("location").textContent).toBe(
         "/plugins/automations/automations",
@@ -2566,37 +2240,30 @@ describe("CommandPalette", () => {
       }),
     );
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
     const pluginRow = within(bucketGroup("Plugins")).getByRole("option");
     expect(pluginRow.textContent).toContain("Open issue");
     expect(pluginRow.textContent).toContain("Linear");
-
-    fireEvent.change(searchField(), { target: { value: "linear" } });
+    typeQuery("linear");
     await waitFor(() => expect(optionTitles()).toHaveLength(1));
     expect(optionTitles()?.[0]).toContain("Open issue");
     expect(optionTitles()?.[0]).toContain("Linear");
     expect(within(commandList()).queryAllByRole("group")).toHaveLength(0);
-    fireEvent.keyDown(searchField(), { key: "Enter" });
-
+    pressKey("Enter");
     await waitFor(() => expect(testState.calls).toEqual(["plugin-ran"]));
   });
 
   it("says so when nothing matches", async () => {
     renderPalette();
-    openPalette();
-    await waitFor(() => expect(searchField()).toBeTruthy());
-
-    fireEvent.change(searchField(), { target: { value: "zzzzz" } });
-
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    typeQuery("zzzzz");
     await waitFor(() =>
       expect(screen.getByText("No commands match “zzzzz”")).toBeTruthy(),
     );
     expect(
       screen.getByText("No commands match “zzzzz”").closest('[role="status"]'),
     ).not.toBeNull();
-    fireEvent.keyDown(searchField(), { key: "Enter" });
+    pressKey("Enter");
     expect(testState.calls).toEqual([]);
   });
 });

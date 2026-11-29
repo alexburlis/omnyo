@@ -110,9 +110,7 @@ const hostDaemon = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/useHostDaemon", () => ({
-  useHostDaemon: () => ({
-    localDaemonHostId: hostDaemon.localDaemonHostId,
-  }),
+  useHostDaemon: () => ({ localDaemonHostId: hostDaemon.localDaemonHostId }),
 }));
 
 const openUrlInExternalBrowserMock = vi.hoisted(() => vi.fn());
@@ -133,6 +131,19 @@ vi.mock("@/hooks/mutations/host-mutations", () => ({
 
 const startInstallMock = vi.fn();
 
+const createInstallRunner = (
+  runningJobKey: string | null = null,
+  queuedJobKeys: string[] = [],
+  extra: Partial<ReturnType<typeof useProviderCliInstallRunner>> = {},
+) => ({
+  failuresByJobKey: new Map(),
+  queuedJobKeys: new Set<string>(queuedJobKeys),
+  runningJobKey,
+  runningPhase: null,
+  startInstall: startInstallMock,
+  ...extra,
+});
+
 vi.mock("@/components/provider-cli/provider-cli-install", async (original) => {
   const actual =
     await original<
@@ -141,24 +152,28 @@ vi.mock("@/components/provider-cli/provider-cli-install", async (original) => {
 
   return {
     ...actual,
-    useProviderCliInstallRunner: vi.fn(() => ({
-      failuresByJobKey: new Map(),
-      queuedJobKeys: new Set<string>(),
-      runningJobKey: null,
-      runningPhase: null,
-      startInstall: startInstallMock,
-    })),
+    useProviderCliInstallRunner: vi.fn(() => createInstallRunner()),
   };
 });
 
-function makeHost(overrides: Partial<Host> & Pick<Host, "id" | "name">): Host {
-  return makeHostFixture({
+const useDesktopUpdateInfoMock = vi.mocked(useDesktopUpdateInfo);
+
+const useProviderCliInstallRunnerMock = vi.mocked(useProviderCliInstallRunner);
+
+const btn = (name: string | RegExp) => screen.getByRole("button", { name });
+
+const qBtn = (name: string | RegExp) => screen.queryByRole("button", { name });
+
+const q = <E extends Element = HTMLElement>(selector: string) =>
+  document.querySelector<E>(selector);
+
+const makeHost = (overrides: Partial<Host> & Pick<Host, "id" | "name">): Host =>
+  makeHostFixture({
     lastSeenAt: Date.now(),
     createdAt: Date.now(),
     updatedAt: Date.now(),
     ...overrides,
   });
-}
 
 function makeUpdateIssue(args: {
   provider: ProviderCliKey;
@@ -210,11 +225,7 @@ function makeManualUpdateIssue(args: {
   return {
     ...issue,
     action: null,
-    status: {
-      ...issue.status,
-      installSource: "external",
-      installAction: null,
-    },
+    status: { ...issue.status, installSource: "external", installAction: null },
   };
 }
 
@@ -230,23 +241,14 @@ function makeMachine(args: {
   const upToDate = (provider: ProviderCliKey) => {
     const issue = issues.find((entry) => entry.provider === provider);
 
-    if (issue !== undefined) {
-      return issue.status;
-    }
-
+    if (issue !== undefined) return issue.status;
     const base = makeUpdateIssue({ provider }).status;
 
-    return {
-      ...base,
-      latestVersion: base.currentVersion,
-      needsUpdate: false,
-    };
+    return { ...base, latestVersion: base.currentVersion, needsUpdate: false };
   };
 
-  const cursorIssue = issues.find((entry) => entry.provider === "acp-cursor");
-
   const cursorStatus =
-    cursorIssue?.status ??
+    issues.find((entry) => entry.provider === "acp-cursor")?.status ??
     ({
       ...makeUpdateIssue({ provider: "acp-cursor" }).status,
       installed: false,
@@ -285,52 +287,65 @@ const DEFAULT_SYSTEM_VERSION: NonNullable<UpdateInventory["systemVersion"]> = {
   upgradeCommand: "npx omnyo-app@latest",
 };
 
-function makeSystemVersion(
+const makeSystemVersion = (
   overrides: Partial<NonNullable<UpdateInventory["systemVersion"]>> = {},
-): NonNullable<UpdateInventory["systemVersion"]> {
-  return { ...DEFAULT_SYSTEM_VERSION, ...overrides };
-}
+) => ({ ...DEFAULT_SYSTEM_VERSION, ...overrides });
 
-function makeInventory(
+const makeInventory = (
   overrides: Partial<UpdateInventory> = {},
-): UpdateInventory {
-  return {
-    appUpdate: undefined,
-    isLoading: false,
-    systemVersion: DEFAULT_SYSTEM_VERSION,
-    desktopInfo: null,
-    desktopApi: null,
-    isDesktop: false,
-    appUpdateAvailable: false,
-    desktopUpdateReady: false,
-    machines: [
-      makeMachine({
-        host: makeHost({ id: "host_primary", name: "workstation" }),
-      }),
-    ],
-    ...overrides,
-  };
-}
+): UpdateInventory => ({
+  appUpdate: undefined,
+  isLoading: false,
+  systemVersion: DEFAULT_SYSTEM_VERSION,
+  desktopInfo: null,
+  desktopApi: null,
+  isDesktop: false,
+  appUpdateAvailable: false,
+  desktopUpdateReady: false,
+  machines: [
+    makeMachine({
+      host: makeHost({ id: "host_primary", name: "workstation" }),
+    }),
+  ],
+  ...overrides,
+});
 
-function setInventory(overrides: Partial<UpdateInventory> = {}): void {
+const setInventory = (overrides: Partial<UpdateInventory> = {}) =>
   useUpdateInventoryMock.mockReturnValue(makeInventory(overrides));
-}
 
-function makeDesktopInfo(
+const setMachines = (
+  machines: UpdateInventoryMachine[],
+  overrides: Omit<Partial<UpdateInventory>, "machines"> = {},
+) => setInventory({ machines, ...overrides });
+
+const machineRow = (
+  id = "host_1",
+  name = "workstation",
+  extra: Omit<Parameters<typeof makeMachine>[0], "host"> & {
+    hostOverrides?: Partial<Host>;
+  } = {},
+) => {
+  const { hostOverrides, ...rest } = extra;
+
+  return makeMachine({
+    host: makeHost({ id, name, ...hostOverrides }),
+    ...rest,
+  });
+};
+
+const makeDesktopInfo = (
   overrides: Partial<OmnyoDesktopInfo> = {},
-): OmnyoDesktopInfo {
-  return {
-    downloadState: "idle",
-    lastCheckedAt: null,
-    latestVersion: "0.0.6",
-    pendingVersion: null,
-    platform: "macos",
-    updateAvailable: false,
-    updateDownloaded: false,
-    version: "0.0.5",
-    ...overrides,
-  };
-}
+): OmnyoDesktopInfo => ({
+  downloadState: "idle",
+  lastCheckedAt: null,
+  latestVersion: "0.0.6",
+  pendingVersion: null,
+  platform: "macos",
+  updateAvailable: false,
+  updateDownloaded: false,
+  version: "0.0.5",
+  ...overrides,
+});
 
 function setDesktopState(options: {
   api?: Partial<OmnyoDesktopApi>;
@@ -355,39 +370,66 @@ function machineDetailIsClosed(row: Element): boolean {
   );
 }
 
-function renderSection(): void {
+const renderSection = () =>
   renderWithProviders(<UpdatesSettingsSection />, {
     router: true,
     tooltip: true,
   });
-}
 
-const useDesktopUpdateInfoMock = vi.mocked(useDesktopUpdateInfo);
-
-const useProviderCliInstallRunnerMock = vi.mocked(useProviderCliInstallRunner);
-
-function makeAppUpdateStatus(
+const makeAppUpdateStatus = (
   overrides: Partial<SystemAppUpdateStatus> = {},
-): SystemAppUpdateStatus {
-  return {
-    activity: { phase: "idle" },
+): SystemAppUpdateStatus => ({
+  activity: { phase: "idle" },
+  available: {
+    channel: "latest",
+    commit: null,
+    commitCount: null,
+    subjects: [],
+    version: "0.0.6",
+  },
+  blocked: null,
+  current: { commit: null, version: "0.0.5" },
+  installsWhenIdle: false,
+  lastResult: null,
+  newTurnsPausedForUpdate: false,
+  runningThreadCount: 0,
+  support: { kind: "supported", mode: "npm" },
+  ...overrides,
+});
+
+const mockAppUpdate = (overrides: Partial<SystemAppUpdateStatus> = {}) =>
+  vi
+    .mocked(sdk.system.appUpdate)
+    .mockResolvedValue(makeAppUpdateStatus(overrides));
+
+const makePrivateUpdateStatus = (
+  overrides: Partial<SystemAppUpdateStatus> = {},
+): SystemAppUpdateStatus =>
+  makeAppUpdateStatus({
     available: {
-      channel: "latest",
-      commit: null,
+      channel: "private",
+      commit: "b".repeat(40),
       commitCount: null,
       subjects: [],
-      version: "0.0.6",
+      version: "0.46.20+private.1",
     },
-    blocked: null,
-    current: { commit: null, version: "0.0.5" },
-    installsWhenIdle: false,
-    lastResult: null,
-    newTurnsPausedForUpdate: false,
-    runningThreadCount: 0,
-    support: { kind: "supported", mode: "npm" },
+    current: { commit: null, version: "0.46.19+private.1" },
+    support: { kind: "supported", mode: "private" },
     ...overrides,
-  };
-}
+  });
+
+const waitingForThreads = {
+  phase: "draining" as const,
+  startedAt: "2026-10-18T10:00:00.000Z",
+  stopsRunningChatsAt: "2026-10-18T10:10:00.000Z",
+  targetVersion: "0.46.20+private.1",
+};
+
+const stopsAt = () =>
+  formatScheduledTime({
+    timestamp: Date.parse(waitingForThreads.stopsRunningChatsAt),
+    now: Date.now(),
+  });
 
 beforeEach(() => {
   useDesktopUpdateInfoMock.mockReturnValue({
@@ -403,19 +445,11 @@ beforeEach(() => {
     makeSystemConfig({ primaryHostId: "host_primary" }),
   );
   hostDaemon.localDaemonHostId = null;
-  vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-    makeAppUpdateStatus({
-      available: null,
-      support: { kind: "unsupported", reason: "unmanaged" },
-    }),
-  );
-  useProviderCliInstallRunnerMock.mockReturnValue({
-    failuresByJobKey: new Map(),
-    queuedJobKeys: new Set<string>(),
-    runningJobKey: null,
-    runningPhase: null,
-    startInstall: startInstallMock,
+  mockAppUpdate({
+    available: null,
+    support: { kind: "unsupported", reason: "unmanaged" },
   });
+  useProviderCliInstallRunnerMock.mockReturnValue(createInstallRunner());
 });
 
 afterEach(() => {
@@ -476,10 +510,7 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows a startup failure on the collapsed machine even when its CLIs are current", () => {
-    const machine = makeMachine({
-      host: makeHost({ id: "host_primary", name: "workstation" }),
-    });
-
+    const machine = machineRow("host_primary");
     const statuses = machine.providerStatus;
 
     if (statuses === null || statuses.codex === undefined)
@@ -488,9 +519,7 @@ describe("UpdatesSettingsSection", () => {
       ...statuses.codex,
       startupUpdateError: "Automatic CLI update failed.",
     };
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({ machines: [machine] }),
-    );
+    setMachines([machine]);
     renderSection();
     expect(screen.getByText("Automatic CLI update failed")).toBeTruthy();
     expect(screen.queryByText(/Nothing to update/)).toBeNull();
@@ -498,15 +527,11 @@ describe("UpdatesSettingsSection", () => {
 
   it("credits upstream bb and opens its repository externally", () => {
     renderSection();
-
-    const credit = document.querySelector("[data-upstream-credit]");
-
-    expect(credit?.textContent).toBe(
+    expect(q("[data-upstream-credit]")?.textContent).toBe(
       "Omnyo is built on bb, the MIT-licensed open-source project by its original authors.",
     );
 
     const link = screen.getByRole("link", { name: "bb" });
-
     expect(link.getAttribute("href")).toBe("https://github.com/get-bb/bb");
     fireEvent.click(link);
     expect(openUrlInExternalBrowserMock).toHaveBeenCalledWith(
@@ -515,39 +540,28 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("checks for updates once when the view mounts", async () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({ machines: [makeMachine({ host })] }),
-    );
+    setMachines([machineRow()]);
     vi.mocked(sdk.system.version).mockResolvedValue(
-      makeInventory({}).systemVersion!,
+      makeInventory().systemVersion!,
     );
-
     renderSection();
 
-    expect(screen.queryByRole("button", { name: /check/i })).toBeNull();
-    await waitFor(() => {
-      expect(sdk.system.version).toHaveBeenCalledWith({ force: true });
-    });
+    expect(qBtn(/check/i)).toBeNull();
+    await waitFor(() =>
+      expect(sdk.system.version).toHaveBeenCalledWith({ force: true }),
+    );
     expect(sdk.system.version).toHaveBeenCalledTimes(1);
   });
 
   it("places fleet-wide Update all beside the Provider CLIs heading", () => {
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host: makeHost({ id: "host_1", name: "workstation" }),
-            issues: [makeUpdateIssue({ provider: "codex" })],
-          }),
-          makeMachine({
-            host: makeHost({ id: "host_2", name: "homelab" }),
-            issues: [makeUpdateIssue({ provider: "claude-code" })],
-          }),
-        ],
+    setMachines([
+      machineRow("host_1", "workstation", {
+        issues: [makeUpdateIssue({ provider: "codex" })],
       }),
-    );
-
+      machineRow("host_2", "homelab", {
+        issues: [makeUpdateIssue({ provider: "claude-code" })],
+      }),
+    ]);
     renderSection();
 
     const bulkActions = screen.getByRole("toolbar", {
@@ -588,33 +602,24 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("keeps a recently checked healthy fleet quiet and accessible", async () => {
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host: makeHost({ id: "host_1", name: "workstation" }),
-          }),
-          makeMachine({
-            host: makeHost({ id: "host_2", name: "studio-mac" }),
-          }),
-        ],
-      }),
-    );
-
+    setMachines([
+      machineRow("host_1", "workstation"),
+      machineRow("host_2", "studio-mac"),
+    ]);
     renderSection();
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(
         screen
           .getAllByText("Up to date")
           .every((label) => label.className.includes("sr-only")),
-      ).toBe(true);
-    });
+      ).toBe(true),
+    );
     expect(screen.queryByText("2 up to date")).toBeNull();
     expect(
       screen.getByText("Nothing to update on all 2 machines."),
     ).toBeDefined();
-    expect(document.querySelector("[data-updates-machine]")).toBeNull();
+    expect(q("[data-updates-machine]")).toBeNull();
     expect(screen.queryByText("workstation")).toBeNull();
     expect(screen.queryByText("This machine")).toBeNull();
     expect(screen.queryByText("Codex")).toBeNull();
@@ -622,50 +627,40 @@ describe("UpdatesSettingsSection", () => {
     expect(screen.queryByText(/ago$/)).toBeNull();
     expect(screen.queryByText(/^In sync$/)).toBeNull();
     expect(screen.queryByText("workstation, studio-mac")).toBeNull();
-    expect(screen.queryByRole("button", { name: /check/i })).toBeNull();
+    expect(qBtn(/check/i)).toBeNull();
     expect(screen.queryByRole("heading", { name: "Updates" })).toBeNull();
 
-    const settledRows = screen.getAllByText(/^Up to date/);
     expect(
-      settledRows.every(
-        (settled) =>
-          settled.parentElement?.querySelector(".bg-success") === null,
-      ),
+      screen
+        .getAllByText(/^Up to date/)
+        .every(
+          (settled) =>
+            settled.parentElement?.querySelector(".bg-success") === null,
+        ),
     ).toBe(true);
-    expect(document.querySelector(".bg-success")).toBeNull();
-    expect(
-      document
-        .querySelector(
-          '[data-update-state="up-to-date"] [data-icon="CircleCheck"]',
-        )
-        ?.getAttribute("class"),
-    ).toContain("text-input");
-    expect(
-      document
-        .querySelector(
-          '[data-update-state="up-to-date"] [data-icon="CircleCheck"]',
-        )
-        ?.getAttribute("class"),
-    ).not.toContain("opacity-");
+    expect(q(".bg-success")).toBeNull();
+
+    const checkIconClass = q(
+      '[data-update-state="up-to-date"] [data-icon="CircleCheck"]',
+    )?.getAttribute("class");
+
+    expect(checkIconClass).toContain("text-input");
+    expect(checkIconClass).not.toContain("opacity-");
   });
 
   it("does not claim up to date when the latest version is unknown", async () => {
-    const machine = makeMachine({
-      host: makeHost({ id: "host_1", name: "workstation" }),
-    });
-
-    const codex = machine.providerStatus!.codex;
-    machine.providerStatus!.codex = { ...codex, latestVersion: null };
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({ machines: [machine] }),
-    );
-
+    const machine = machineRow();
+    machine.providerStatus!.codex = {
+      ...machine.providerStatus!.codex,
+      latestVersion: null,
+    };
+    setMachines([machine]);
     renderSection();
 
     expect(screen.getByText("Nothing to update on workstation.")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Show machines" }));
-    fireEvent.click(screen.getByRole("button", { name: "workstation" }));
-    const codexRow = document.querySelector('[data-provider-row="codex"]');
+    fireEvent.click(btn("Show machines"));
+    fireEvent.click(btn("workstation"));
+    const codexRow = q('[data-provider-row="codex"]');
     expect(codexRow?.textContent).toContain("Latest unknown");
     expect(
       codexRow?.querySelector('[data-update-state="up-to-date"]'),
@@ -673,77 +668,43 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("does not call an offline fleet all in sync", async () => {
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host: makeHost({
-              id: "host_1",
-              name: "homelab",
-              status: "disconnected",
-            }),
-          }),
-        ],
+    setMachines([
+      machineRow("host_1", "homelab", {
+        hostOverrides: { status: "disconnected" },
       }),
-    );
-
+    ]);
     renderSection();
 
     expect(screen.getByText("homelab is offline.")).toBeDefined();
     expect(screen.queryByText(/Nothing to update/)).toBeNull();
     expect(screen.queryByText(/all in sync/)).toBeNull();
-    expect(document.querySelector("[data-updates-machine]")).toBeNull();
-    expect(
-      document.querySelector('[data-omnyo-update-role="app"]'),
-    ).not.toBeNull();
+    expect(q("[data-updates-machine]")).toBeNull();
+    expect(q('[data-omnyo-update-role="app"]')).not.toBeNull();
     expect(screen.getByText("Server")).toBeDefined();
 
-    fireEvent.click(screen.getByRole("button", { name: "Show machines" }));
-
-    const row = document.querySelector<HTMLElement>(
-      '[data-updates-machine="host_1"]',
-    );
-
+    fireEvent.click(btn("Show machines"));
+    const row = q('[data-updates-machine="host_1"]');
     expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByText("Offline")).toBeDefined();
-    expect(
-      within(row as HTMLElement).queryByRole("button", { name: "homelab" }),
-    ).toBeNull();
-    await waitFor(() => {
-      expect(screen.getByText(/^Up to date/)).toBeDefined();
-    });
+    expect(within(row!).getByText("Offline")).toBeDefined();
+    expect(within(row!).queryByRole("button", { name: "homelab" })).toBeNull();
+    await waitFor(() => expect(screen.getByText(/^Up to date/)).toBeDefined());
   });
 
   it("lists only machines that need attention and folds the rest into the footer", () => {
-    const stalledHost = makeHost({
-      id: "host_3",
-      name: "homelab",
-      status: "disconnected",
-      lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
-      updatedAt: Date.now() - 3 * 60 * 1000,
-    });
-
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host: makeHost({ id: "host_1", name: "workstation" }),
-          }),
-          makeMachine({
-            host: makeHost({
-              id: "host_2",
-              name: "studio-mac",
-              status: "disconnected",
-            }),
-          }),
-          makeMachine({
-            host: stalledHost,
-            canRetryDaemonUpdate: true,
-          }),
-        ],
+    setMachines([
+      machineRow("host_1", "workstation"),
+      machineRow("host_2", "studio-mac", {
+        hostOverrides: { status: "disconnected" },
       }),
-    );
-
+      machineRow("host_3", "homelab", {
+        canRetryDaemonUpdate: true,
+        hostOverrides: {
+          status: "disconnected",
+          lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
+          updatedAt: Date.now() - 3 * 60 * 1000,
+        },
+      }),
+    ]);
     renderSection();
 
     expect(document.querySelectorAll("[data-updates-machine]")).toHaveLength(1);
@@ -753,94 +714,66 @@ describe("UpdatesSettingsSection", () => {
     expect(
       screen.getByText("2 other machines have nothing to update"),
     ).toBeDefined();
-    expect(
-      screen.getByRole("button", { name: /^Failed · Retry on/ }),
-    ).toBeDefined();
+    expect(btn(/^Failed · Retry on/)).toBeDefined();
 
-    const showAll = screen.getByRole("button", { name: "Show all" });
+    const showAll = btn("Show all");
     expect(showAll.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(showAll);
-
     expect(
       [...document.querySelectorAll("[data-updates-machine]")].map((row) =>
         row.getAttribute("data-updates-machine"),
       ),
     ).toEqual(["host_3", "host_1", "host_2"]);
     expect(screen.getByText("Offline")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    fireEvent.click(btn("Hide"));
     expect(document.querySelectorAll("[data-updates-machine]")).toHaveLength(1);
   });
 
   it("treats a recent daemon protocol mismatch as an automatic update", () => {
-    const host = makeHost({
-      id: "host_1",
-      name: "homelab",
-      status: "disconnected",
-      lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
-    });
-
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host,
-            canRetryDaemonUpdate: true,
-          }),
-        ],
+    setMachines([
+      machineRow("host_1", "homelab", {
+        canRetryDaemonUpdate: true,
+        hostOverrides: {
+          status: "disconnected",
+          lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
+        },
       }),
-    );
-
+    ]);
     renderSection();
 
-    const row = document.querySelector<HTMLElement>(
-      '[data-updates-machine="host_1"]',
-    );
-
+    const row = q('[data-updates-machine="host_1"]');
     expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByText("homelab")).toBeDefined();
-    expect(
-      within(row as HTMLElement).getByText("Updating Omnyo"),
-    ).toBeDefined();
+    expect(within(row!).getByText("homelab")).toBeDefined();
+    expect(within(row!).getByText("Updating Omnyo")).toBeDefined();
     expect(
       row?.querySelector('[data-update-state="in-progress"]'),
     ).not.toBeNull();
-    expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+    expect(qBtn(/Retry/)).toBeNull();
     expect(screen.queryByText(/can't connect/i)).toBeNull();
     expect(screen.queryByText("Offline")).toBeNull();
   });
 
   it("explains and retries a daemon update that has stalled", () => {
-    const host = makeHost({
-      id: "host_1",
-      name: "homelab",
-      status: "disconnected",
-      lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
-      updatedAt: Date.now() - 3 * 60 * 1000,
+    const stalled = machineRow("host_1", "homelab", {
+      canRetryDaemonUpdate: true,
+      hostOverrides: {
+        status: "disconnected",
+        lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
+        updatedAt: Date.now() - 3 * 60 * 1000,
+      },
     });
 
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host,
-            canRetryDaemonUpdate: true,
-          }),
-        ],
-      }),
-    );
-
+    setMachines([stalled]);
     renderSection();
 
     expect(screen.getByText("homelab")).toBeDefined();
     expect(screen.queryByText("1 needs attention")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Failed · Retry on homelab now" }),
-    ).toBeDefined();
+    expect(btn("Failed · Retry on homelab now")).toBeDefined();
     expect(screen.queryByText("1 machine needs attention")).toBeNull();
     expect(screen.queryByText(/daemon protocol/)).toBeNull();
-    expect(
-      document.querySelector('[data-updates-machine="host_1"]')?.innerHTML,
-    ).not.toContain("bg-surface-destructive");
+    expect(q('[data-updates-machine="host_1"]')?.innerHTML).not.toContain(
+      "bg-surface-destructive",
+    );
     expect(screen.queryByText(/^Up to date/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("Update didn't finish").className).toContain(
@@ -849,119 +782,80 @@ describe("UpdatesSettingsSection", () => {
     expect(
       screen.getAllByRole("button", { name: /^Failed · Retry on/ }),
     ).toHaveLength(1);
+    expect(qBtn(/Update all .* machines now/)).toBeNull();
 
-    expect(
-      screen.queryByRole("button", { name: /Update all .* machines now/ }),
-    ).toBeNull();
-
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Failed · Retry on homelab now",
-      }),
-    );
+    fireEvent.click(btn("Failed · Retry on homelab now"));
     expect(retryHostUpdateMutateMock).toHaveBeenCalledWith(
-      host.id,
+      stalled.host.id,
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
   });
 
   it("names a machine running a newer Omnyo than the server", () => {
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host: makeHost({
-              id: "host_1",
-              name: "homelab",
-              status: "disconnected",
-              lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION + 1,
-            }),
-            canRetryDaemonUpdate: false,
-          }),
-        ],
+    setMachines([
+      machineRow("host_1", "homelab", {
+        canRetryDaemonUpdate: false,
+        hostOverrides: {
+          status: "disconnected",
+          lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION + 1,
+        },
       }),
-    );
-
+    ]);
     renderSection();
-
     expect(screen.getByText("Update this app to reconnect")).toBeDefined();
-    expect(
-      screen.queryByRole("button", { name: /Update homelab now/ }),
-    ).toBeNull();
+    expect(qBtn(/Update homelab now/)).toBeNull();
   });
 
   it("sweeps every machine stalled on the same Omnyo update", () => {
     const stalled = ["workstation", "studio-mac", "homelab"].map(
       (name, index) =>
-        makeHost({
-          id: `host_${index}`,
-          name,
-          status: "disconnected",
-          lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
-          updatedAt: Date.now() - 3 * 60 * 1000,
+        machineRow(`host_${index}`, name, {
+          canRetryDaemonUpdate: true,
+          hostOverrides: {
+            status: "disconnected",
+            lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
+            updatedAt: Date.now() - 3 * 60 * 1000,
+          },
         }),
     );
 
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: stalled.map((host) =>
-          makeMachine({ host, canRetryDaemonUpdate: true }),
-        ),
-      }),
-    );
-
+    setMachines(stalled);
     renderSection();
 
     expect(screen.queryByText(/^Up to date/)).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Update all 3 machines now",
-      }),
-    );
+    fireEvent.click(btn("Update all 3 machines now"));
     expect(retryHostUpdateMutateMock).toHaveBeenCalledTimes(3);
 
-    for (const host of stalled) {
-      expect(retryHostUpdateMutateMock).toHaveBeenCalledWith(host.id);
+    for (const entry of stalled) {
+      expect(retryHostUpdateMutateMock).toHaveBeenCalledWith(entry.host.id);
     }
 
-    expect(
-      screen.getByRole("button", {
-        name: "Failed · Retry on studio-mac now",
-      }),
-    ).toBeDefined();
+    expect(btn("Failed · Retry on studio-mac now")).toBeDefined();
   });
 
   it("shows one line per machine and its installed CLIs when expanded", async () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
     const codexIssue = makeUpdateIssue({ provider: "codex" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [makeMachine({ host, issues: [codexIssue] })],
-      }),
-    );
-
+    setMachines([
+      machineRow("host_1", "workstation", { issues: [codexIssue] }),
+    ]);
     renderSection();
 
-    const row = document.querySelector<HTMLElement>(
-      '[data-updates-machine="host_1"]',
-    );
+    const row = q('[data-updates-machine="host_1"]');
 
     if (row === null) throw new Error("expected the machine row");
     expect(screen.getAllByText("workstation")).toHaveLength(1);
     expect(row.querySelector('[data-icon="Laptop"]')).not.toBeNull();
     expect(
-      [...row.querySelectorAll("[data-provider-avatar]")].map((avatar) =>
-        avatar.getAttribute("data-provider-avatar"),
+      [...row.querySelectorAll("[data-provider-avatar]")].map((a) =>
+        a.getAttribute("data-provider-avatar"),
       ),
     ).toEqual(["codex"]);
     expect(machineDetailIsClosed(row)).toBe(true);
     expect(screen.queryByText("Codex")).toBeNull();
     expect(screen.queryByText(/^Update available/)).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /Update Codex on workstation/ }),
-    ).toBeNull();
+    expect(qBtn(/Update Codex on workstation/)).toBeNull();
 
-    const toggle = screen.getByRole("button", { name: "workstation" });
+    const toggle = btn("workstation");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -972,29 +866,31 @@ describe("UpdatesSettingsSection", () => {
 
     if (detail === null) throw new Error("expected the expanded detail");
     expect(toggle.getAttribute("aria-controls")).toBe(detail.id);
-
     expect(
       [...detail.querySelectorAll("[data-provider-row]")].map((entry) =>
         entry.getAttribute("data-provider-row"),
       ),
     ).toEqual(["codex", "claude-code"]);
     expect(within(detail).queryByText("Cursor")).toBeNull();
+
     const claudeRow = detail.querySelector('[data-provider-row="claude-code"]');
     expect(
       claudeRow?.querySelector('[data-update-state="up-to-date"]'),
     ).not.toBeNull();
     expect(claudeRow?.querySelector("[data-provider-updater]")).toBeNull();
+
     const codexRow = detail.querySelector('[data-provider-row="codex"]');
     expect(
       codexRow?.querySelector("[data-provider-updater]")?.textContent,
     ).toBe("Built-in updater");
-    await waitFor(() => {
+    await waitFor(() =>
       expect(
         codexRow?.querySelector(
           '[data-provider-icon="codex"] [data-provider-logo]',
         ),
-      ).not.toBeNull();
-    });
+      ).not.toBeNull(),
+    );
+
     const versionMetadata = codexRow?.querySelector("[data-version-metadata]");
     expect(versionMetadata?.className).toContain("text-2xs");
     expect(versionMetadata?.className).not.toContain("font-mono");
@@ -1005,9 +901,7 @@ describe("UpdatesSettingsSection", () => {
       claudeRow?.querySelector("[data-version-metadata]")?.textContent,
     ).toBe("1.0.0");
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Update workstation now" }),
-    );
+    fireEvent.click(btn("Update workstation now"));
     expect(startInstallMock).toHaveBeenCalledTimes(1);
     expect(startInstallMock).toHaveBeenCalledWith({
       hostId: "host_1",
@@ -1019,8 +913,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("names the updater from the command the machine reports", () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
-
     const withCommand = (
       provider: "codex" | "claude-code",
       command: string,
@@ -1035,26 +927,19 @@ describe("UpdatesSettingsSection", () => {
       };
     };
 
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host,
-            issues: [
-              withCommand("codex", "mise upgrade npm:@openai/codex"),
-              withCommand(
-                "claude-code",
-                "/opt/homebrew/bin/brew upgrade claude-code",
-              ),
-            ],
-          }),
+    setMachines([
+      machineRow("host_1", "workstation", {
+        issues: [
+          withCommand("codex", "mise upgrade npm:@openai/codex"),
+          withCommand(
+            "claude-code",
+            "/opt/homebrew/bin/brew upgrade claude-code",
+          ),
         ],
       }),
-    );
-
+    ]);
     renderSection();
-    fireEvent.click(screen.getByRole("button", { name: "workstation" }));
-
+    fireEvent.click(btn("workstation"));
     expect(
       [...document.querySelectorAll("[data-provider-updater]")].map(
         (label) => label.textContent,
@@ -1063,97 +948,64 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("badges the client-local daemon independently from the server machine", async () => {
-    const primary = makeHost({ id: "host_primary", name: "workstation" });
-    const local = makeHost({ id: "host_local", name: "studio-mac" });
-    hostDaemon.localDaemonHostId = local.id;
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host: primary,
-            issues: [makeUpdateIssue({ provider: "codex" })],
-          }),
-          makeMachine({
-            host: local,
-            issues: [makeUpdateIssue({ provider: "claudeCode" })],
-          }),
-        ],
+    hostDaemon.localDaemonHostId = "host_local";
+    setMachines([
+      machineRow("host_primary", "workstation", {
+        issues: [makeUpdateIssue({ provider: "codex" })],
       }),
-    );
-
+      machineRow("host_local", "studio-mac", {
+        issues: [makeUpdateIssue({ provider: "claudeCode" })],
+      }),
+    ]);
     renderSection();
 
-    const primaryHeading = document.querySelector<HTMLElement>(
-      '[data-updates-machine="host_primary"]',
-    )!;
-
-    const localHeading = document.querySelector<HTMLElement>(
-      '[data-updates-machine="host_local"]',
-    )!;
-
-    await waitFor(() => {
+    const primaryHeading = q('[data-updates-machine="host_primary"]')!;
+    const localHeading = q('[data-updates-machine="host_local"]')!;
+    await waitFor(() =>
       expect(
         within(primaryHeading)
           .getByText("Server")
           .hasAttribute("data-machine-tag"),
-      ).toBe(true);
-    });
+      ).toBe(true),
+    );
     expect(primaryHeading.textContent).not.toContain("This machine");
     expect(localHeading.textContent).toContain("This machine");
     expect(within(localHeading).queryByText("Server")).toBeNull();
   });
 
   it("badges a lone server machine without marking it as this machine", async () => {
-    const primary = makeHost({ id: "host_primary", name: "workstation" });
-    hostDaemon.localDaemonHostId = primary.id;
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host: primary,
-            issues: [makeUpdateIssue({ provider: "codex" })],
-          }),
-        ],
+    hostDaemon.localDaemonHostId = "host_primary";
+    setMachines([
+      machineRow("host_primary", "workstation", {
+        issues: [makeUpdateIssue({ provider: "codex" })],
       }),
-    );
-
+    ]);
     renderSection();
 
-    const primaryHeading = document.querySelector<HTMLElement>(
-      '[data-updates-machine="host_primary"]',
-    )!;
-
-    await waitFor(() => {
+    const primaryHeading = q('[data-updates-machine="host_primary"]')!;
+    await waitFor(() =>
       expect(
         within(primaryHeading)
           .getByText("Server")
           .hasAttribute("data-machine-tag"),
-      ).toBe(true);
-    });
+      ).toBe(true),
+    );
     expect(primaryHeading.textContent).not.toContain("This machine");
   });
 
   it("lists Cursor updates with the other provider CLIs", async () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
     const cursorIssue = makeUpdateIssue({ provider: "acp-cursor" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [makeMachine({ host, issues: [cursorIssue] })],
-      }),
-    );
-
+    setMachines([
+      machineRow("host_1", "workstation", { issues: [cursorIssue] }),
+    ]);
     renderSection();
 
-    expect(
-      document.querySelector('[data-provider-avatar="acp-cursor"]'),
-    ).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "workstation" }));
-    expect(
-      document.querySelector('[data-provider-row="acp-cursor"]')?.textContent,
-    ).toContain("Cursor");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Update workstation now" }),
+    expect(q('[data-provider-avatar="acp-cursor"]')).not.toBeNull();
+    fireEvent.click(btn("workstation"));
+    expect(q('[data-provider-row="acp-cursor"]')?.textContent).toContain(
+      "Cursor",
     );
+    fireEvent.click(btn("Update workstation now"));
     expect(startInstallMock).toHaveBeenCalledWith({
       hostId: "host_1",
       issue: cursorIssue,
@@ -1161,28 +1013,21 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("piles every outdated CLI onto its machine's single line", () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host,
-            issues: [
-              makeUpdateIssue({ provider: "codex" }),
-              makeUpdateIssue({ provider: "claude-code" }),
-            ],
-          }),
+    setMachines([
+      machineRow("host_1", "workstation", {
+        issues: [
+          makeUpdateIssue({ provider: "codex" }),
+          makeUpdateIssue({ provider: "claude-code" }),
         ],
       }),
-    );
-
+    ]);
     renderSection();
 
     expect(screen.getAllByText("workstation")).toHaveLength(1);
-    const row = document.querySelector('[data-updates-machine="host_1"]');
+    const row = q('[data-updates-machine="host_1"]');
     expect(
-      [...(row?.querySelectorAll("[data-provider-avatar]") ?? [])].map(
-        (avatar) => avatar.getAttribute("data-provider-avatar"),
+      [...(row?.querySelectorAll("[data-provider-avatar]") ?? [])].map((a) =>
+        a.getAttribute("data-provider-avatar"),
       ),
     ).toEqual(["codex", "claude-code"]);
     expect(row?.querySelector("[data-provider-manual]")).toBeNull();
@@ -1197,20 +1042,14 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows one quiet line while provider checks are still running", async () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [makeMachine({ host, statusPending: true })],
-      }),
-    );
-
+    setMachines([machineRow("host_1", "workstation", { statusPending: true })]);
     renderSection();
 
-    const summary = document.querySelector("[data-updates-summary]");
+    const summary = q("[data-updates-summary]");
     expect(summary?.textContent).toBe("Checking for updates…");
     expect(summary?.querySelector('[data-icon="Loading"]')).not.toBeNull();
     expect(screen.queryByText(/Nothing to update/)).toBeNull();
-    expect(document.querySelector("[data-updates-machine]")).toBeNull();
+    expect(q("[data-updates-machine]")).toBeNull();
   });
 
   it("ignores repeat Retry clicks while the retry is running", () => {
@@ -1225,177 +1064,132 @@ describe("UpdatesSettingsSection", () => {
       { tooltip: true },
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Retry on homelab now" }),
-    );
-
+    fireEvent.click(btn("Retry on homelab now"));
     expect(onClick).not.toHaveBeenCalled();
   });
 
   it("keeps error red on the reason and off the recovery", () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [makeMachine({ host, statusError: true })],
-      }),
-    );
-
+    setMachines([machineRow("host_1", "workstation", { statusError: true })]);
     renderSection();
 
     expect(screen.getByText("Couldn't check for updates").className).toContain(
       "text-destructive",
     );
-
-    const retry = screen.getByRole("button", {
-      name: /Check workstation's CLIs again/,
-    });
-
+    const retry = btn(/Check workstation's CLIs again/);
     expect(retry.className).not.toContain("text-destructive");
     expect(retry.hasAttribute("disabled")).toBe(false);
   });
 
   it("leaves never-installed CLIs off an update page", () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
     const missingCodex = makeUpdateIssue({ provider: "codex" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host,
-            issues: [
-              {
-                ...missingCodex,
-                status: {
-                  ...missingCodex.status,
-                  installed: false,
-                  currentVersion: null,
-                },
-              },
-              makeUpdateIssue({ provider: "claude-code" }),
-            ],
-          }),
+    setMachines([
+      machineRow("host_1", "workstation", {
+        issues: [
+          {
+            ...missingCodex,
+            status: {
+              ...missingCodex.status,
+              installed: false,
+              currentVersion: null,
+            },
+          },
+          makeUpdateIssue({ provider: "claude-code" }),
         ],
       }),
-    );
-
+    ]);
     renderSection();
 
     expect(
-      [...document.querySelectorAll("[data-provider-avatar]")].map((avatar) =>
-        avatar.getAttribute("data-provider-avatar"),
+      [...document.querySelectorAll("[data-provider-avatar]")].map((a) =>
+        a.getAttribute("data-provider-avatar"),
       ),
     ).toEqual(["claude-code"]);
-    fireEvent.click(screen.getByRole("button", { name: "workstation" }));
+    fireEvent.click(btn("workstation"));
     expect(screen.getByText("Claude Code")).toBeDefined();
     expect(screen.queryByText("Codex")).toBeNull();
   });
 
   it("swaps Update all for progress while every job is running or queued", () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
-    const codexIssue = makeUpdateIssue({ provider: "codex" });
-    const claudeIssue = makeUpdateIssue({ provider: "claude-code" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [makeMachine({ host, issues: [codexIssue, claudeIssue] })],
+    setMachines([
+      machineRow("host_1", "workstation", {
+        issues: [
+          makeUpdateIssue({ provider: "codex" }),
+          makeUpdateIssue({ provider: "claude-code" }),
+        ],
+      }),
+    ]);
+    useProviderCliInstallRunnerMock.mockReturnValue(
+      createInstallRunner("host_1:codex", ["host_1:claude-code"], {
+        runningPhase: "pausing",
       }),
     );
-    useProviderCliInstallRunnerMock.mockReturnValue({
-      failuresByJobKey: new Map(),
-      queuedJobKeys: new Set(["host_1:claude-code"]),
-      runningJobKey: "host_1:codex",
-      runningPhase: "pausing",
-      startInstall: startInstallMock,
-    });
-
     renderSection();
 
-    expect(screen.queryByRole("button", { name: /Update all/ })).toBeNull();
-    expect(document.querySelector("[data-updates-progress]")?.textContent).toBe(
+    expect(qBtn(/Update all/)).toBeNull();
+    expect(q("[data-updates-progress]")?.textContent).toBe(
       "Pausing chats 1 of 2",
     );
     expect(
-      document
-        .querySelector('[data-provider-avatar="codex"]')
-        ?.getAttribute("data-provider-activity"),
+      q('[data-provider-avatar="codex"]')?.getAttribute(
+        "data-provider-activity",
+      ),
     ).toBe("running");
     expect(
-      document
-        .querySelector('[data-provider-avatar="claude-code"]')
-        ?.getAttribute("data-provider-activity"),
+      q('[data-provider-avatar="claude-code"]')?.getAttribute(
+        "data-provider-activity",
+      ),
     ).toBe("queued");
 
-    fireEvent.click(screen.getByRole("button", { name: "workstation" }));
+    fireEvent.click(btn("workstation"));
     expect(
       document.querySelectorAll(
         '[data-updates-machine="host_1"] [data-provider-row] [data-update-state="in-progress"]',
       ).length,
     ).toBe(2);
-    expect(
-      screen.queryByRole("button", { name: "Update workstation now" }),
-    ).toBeNull();
+    expect(qBtn("Update workstation now")).toBeNull();
   });
 
   it("counts progress through an Update all batch", () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({
-            host,
-            issues: [
-              makeUpdateIssue({ provider: "codex" }),
-              makeUpdateIssue({ provider: "claude-code" }),
-              makeUpdateIssue({ provider: "acp-cursor" }),
-            ],
-          }),
+    setMachines([
+      machineRow("host_1", "workstation", {
+        issues: [
+          makeUpdateIssue({ provider: "codex" }),
+          makeUpdateIssue({ provider: "claude-code" }),
+          makeUpdateIssue({ provider: "acp-cursor" }),
         ],
       }),
-    );
+    ]);
 
-    const runner = (runningJobKey: string | null, queued: string[]) => ({
-      failuresByJobKey: new Map(),
-      queuedJobKeys: new Set(queued),
-      runningJobKey,
-      runningPhase: null,
-      startInstall: startInstallMock,
-    });
-
-    const progress = () =>
-      document.querySelector("[data-updates-progress]")?.textContent ?? null;
-
+    const progress = () => q("[data-updates-progress]")?.textContent ?? null;
     useProviderCliInstallRunnerMock.mockReturnValue(
-      runner("host_1:codex", ["host_1:claude-code", "host_1:acp-cursor"]),
+      createInstallRunner("host_1:codex", [
+        "host_1:claude-code",
+        "host_1:acp-cursor",
+      ]),
     );
 
-    const view = renderWithProviders(<UpdatesSettingsSection />, {
-      router: true,
-      tooltip: true,
-    });
-
+    const view = renderSection();
     expect(progress()).toBe("Updating 1 of 3");
 
     useProviderCliInstallRunnerMock.mockReturnValue(
-      runner("host_1:claude-code", ["host_1:acp-cursor"]),
+      createInstallRunner("host_1:claude-code", ["host_1:acp-cursor"]),
     );
     view.rerender(<UpdatesSettingsSection />);
     expect(progress()).toBe("Updating 2 of 3");
 
     useProviderCliInstallRunnerMock.mockReturnValue(
-      runner("host_1:acp-cursor", []),
+      createInstallRunner("host_1:acp-cursor", []),
     );
     view.rerender(<UpdatesSettingsSection />);
     expect(progress()).toBe("Updating 3 of 3");
 
-    useProviderCliInstallRunnerMock.mockReturnValue(runner(null, []));
+    useProviderCliInstallRunnerMock.mockReturnValue(createInstallRunner());
     view.rerender(<UpdatesSettingsSection />);
     expect(progress()).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Update all 3 CLI tools now" }),
-    ).toBeDefined();
+    expect(btn("Update all 3 CLI tools now")).toBeDefined();
   });
 
   it("keeps a provider update failure and its command log on the machine", () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
     const issue = makeUpdateIssue({ provider: "claude-code" });
 
     const logDialogState = {
@@ -1405,141 +1199,91 @@ describe("UpdatesSettingsSection", () => {
       title: "Claude Code update log",
     };
 
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [makeMachine({ host, issues: [issue] })],
+    setMachines([machineRow("host_1", "workstation", { issues: [issue] })]);
+    useProviderCliInstallRunnerMock.mockReturnValue(
+      createInstallRunner(null, [], {
+        failuresByJobKey: new Map([
+          [
+            "host_1:claude-code",
+            {
+              issueFingerprint: issue.fingerprint,
+              kind: "interrupted",
+              logDialogState,
+            },
+          ],
+        ]),
       }),
     );
-    useProviderCliInstallRunnerMock.mockReturnValue({
-      failuresByJobKey: new Map([
-        [
-          "host_1:claude-code",
-          {
-            issueFingerprint: issue.fingerprint,
-            kind: "interrupted",
-            logDialogState,
-          },
-        ],
-      ]),
-      queuedJobKeys: new Set(),
-      runningJobKey: null,
-      runningPhase: null,
-      startInstall: startInstallMock,
-    });
-
     renderSection();
 
     expect(screen.getByText("Claude Code failed").className).toContain(
       "text-destructive",
     );
     expect(
-      document
-        .querySelector('[data-provider-avatar="claude-code"]')
-        ?.getAttribute("data-provider-activity"),
+      q('[data-provider-avatar="claude-code"]')?.getAttribute(
+        "data-provider-activity",
+      ),
     ).toBe("failed");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Failed · Retry failed updates on workstation",
-      }),
-    );
+    fireEvent.click(btn("Failed · Retry failed updates on workstation"));
     expect(startInstallMock).toHaveBeenCalledWith({ hostId: "host_1", issue });
 
-    fireEvent.click(screen.getByRole("button", { name: "workstation" }));
+    fireEvent.click(btn("workstation"));
     expect(
       screen.getByText("Connection lost during update").className,
     ).toContain("sr-only");
     expect(screen.queryByText("Command exited with code 1")).toBeNull();
-    expect(
-      screen.getByRole("button", {
-        name: "Failed · Retry Claude Code on workstation",
-      }),
-    ).toBeDefined();
-    fireEvent.click(
-      screen.getByRole("button", { name: "View Claude Code update log" }),
-    );
+    expect(btn("Failed · Retry Claude Code on workstation")).toBeDefined();
+    fireEvent.click(btn("View Claude Code update log"));
     expect(getProviderCliInstallSnapshot().logDialogState).toEqual(
       logDialogState,
     );
   });
 
   it("forces the web update check and shows the upgrade command inline", async () => {
-    const availableVersion = {
-      currentVersion: "0.0.5",
+    const availableVersion = makeSystemVersion({
       latestVersion: "0.0.6",
-      currentCommit: null,
-      installKind: "npm" as const,
-      source: "npm" as const,
       updateAvailable: true,
-      isDevelopment: false,
-      upgradeCommand: "npx omnyo-app@latest",
-    };
-
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        systemVersion: availableVersion,
-        appUpdateAvailable: true,
-      }),
-    );
-    vi.mocked(sdk.system.version).mockResolvedValue(availableVersion);
-
-    renderSection();
-    expect(screen.getByText("npx omnyo-app@latest")).toBeDefined();
-    expect(screen.getByText("0.0.6")).toBeDefined();
-
-    const copyButton = screen.getByRole("button", {
-      name: "Update available · Copy the upgrade command",
     });
 
+    setInventory({ systemVersion: availableVersion, appUpdateAvailable: true });
+    vi.mocked(sdk.system.version).mockResolvedValue(availableVersion);
+    renderSection();
+
+    expect(screen.getByText("npx omnyo-app@latest")).toBeDefined();
+    expect(screen.getByText("0.0.6")).toBeDefined();
+    const copyButton = btn("Update available · Copy the upgrade command");
     expect(copyButton.textContent).toBe("");
     expect(copyButton.className).not.toContain("bg-secondary");
 
-    const updateSurface = document.querySelector(
-      '[data-updates-domain="omnyo"]',
-    );
-
-    expect(updateSurface?.querySelector(".bg-card")).not.toBeNull();
-    expect(updateSurface?.querySelector(".divide-y")).not.toBeNull();
-    expect(
-      within(updateSurface as HTMLElement).getByText("Server"),
-    ).toBeDefined();
+    const updateSurface = q('[data-updates-domain="omnyo"]')!;
+    expect(updateSurface.querySelector(".bg-card")).not.toBeNull();
+    expect(updateSurface.querySelector(".divide-y")).not.toBeNull();
+    expect(within(updateSurface).getByText("Server")).toBeDefined();
     expect(screen.queryByText(/^Update available/)).toBeNull();
-
-    await waitFor(() => {
-      expect(sdk.system.version).toHaveBeenCalledWith({ force: true });
-    });
+    await waitFor(() =>
+      expect(sdk.system.version).toHaveBeenCalledWith({ force: true }),
+    );
   });
 
   it("shows private server release ownership without reporting an npm failure", async () => {
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        systemVersion: {
-          currentVersion: "0.46.3+private.1",
-          currentCommit: null,
-          installKind: "npm",
-          source: "private",
-          latestVersion: null,
-          updateAvailable: false,
-          isDevelopment: false,
-          upgradeCommand: "Use the verified private release installer",
-        },
+    setInventory({
+      systemVersion: makeSystemVersion({
+        currentVersion: "0.46.3+private.1",
+        source: "private",
+        latestVersion: null,
+        upgradeCommand: "Use the verified private release installer",
       }),
-    );
-
+    });
     renderSection();
 
     expect(await screen.findByText("Private release")).toBeDefined();
     expect(
       screen.getByText("Use the verified private release installer"),
     ).toBeDefined();
+    const updateSurface = q('[data-updates-domain="omnyo"]');
 
-    const updateSurface = document.querySelector(
-      '[data-updates-domain="omnyo"]',
-    );
-
-    if (!(updateSurface instanceof HTMLElement)) {
+    if (!(updateSurface instanceof HTMLElement))
       throw new Error("Omnyo update section is missing");
-    }
-
     const server = within(updateSurface);
     expect(
       server.queryByText("Couldn't check npm for a newer release."),
@@ -1565,23 +1309,16 @@ describe("UpdatesSettingsSection", () => {
       info: desktopInfo,
       inventory: { desktopUpdateReady: true },
     });
-
     renderSection();
 
-    const relaunch = screen.getByRole("button", {
-      name: /Relaunch Omnyo to finish updating/,
-    });
-
+    const relaunch = btn(/Relaunch Omnyo to finish updating/);
     expect(relaunch.querySelector("img")?.parentElement?.className).toContain(
       "size-3",
     );
     expect(relaunch.className).toContain("border");
     fireEvent.click(relaunch);
     expect(installUpdate).toHaveBeenCalledOnce();
-
-    await waitFor(() => {
-      expect(checkForUpdates).toHaveBeenCalledTimes(1);
-    });
+    await waitFor(() => expect(checkForUpdates).toHaveBeenCalledTimes(1));
     expect(sdk.system.version).not.toHaveBeenCalled();
   });
 
@@ -1593,17 +1330,14 @@ describe("UpdatesSettingsSection", () => {
 
     const checkForUpdates = vi.fn().mockResolvedValue(desktopInfo);
     setDesktopState({ api: { checkForUpdates }, info: desktopInfo });
-
     renderSection();
+
+    const retryBtn = () =>
+      btn(/Retry the desktop release check/) as HTMLButtonElement;
+
     await waitFor(() => {
       expect(checkForUpdates).toHaveBeenCalledTimes(1);
-      expect(
-        (
-          screen.getByRole("button", {
-            name: /Retry the desktop release check/,
-          }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(false);
+      expect(retryBtn().disabled).toBe(false);
     });
     expect(
       screen.getByText("Couldn't determine the latest desktop release."),
@@ -1616,40 +1350,21 @@ describe("UpdatesSettingsSection", () => {
           finishCheck = resolve;
         }),
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: /Retry the desktop release check/ }),
-    );
+    fireEvent.click(retryBtn());
     await waitFor(() => {
       expect(checkForUpdates).toHaveBeenCalledTimes(2);
-      expect(
-        (
-          screen.getByRole("button", {
-            name: /Retry the desktop release check/,
-          }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(true);
+      expect(retryBtn().disabled).toBe(true);
     });
     expect(
       screen.getByText("Checking for a newer desktop release…"),
     ).toBeTruthy();
     await act(async () => finishCheck?.());
-    await waitFor(() => {
-      expect(
-        (
-          screen.getByRole("button", {
-            name: /Retry the desktop release check/,
-          }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(false);
-    });
+    await waitFor(() => expect(retryBtn().disabled).toBe(false));
   });
 
   it("does not claim a legacy desktop shell is downloading an available update", () => {
-    const desktopInfo = makeDesktopInfo({ updateAvailable: true });
-    setDesktopState({ info: desktopInfo });
-
+    setDesktopState({ info: makeDesktopInfo({ updateAvailable: true }) });
     renderSection();
-
     expect(screen.getByText("Update available")).toBeDefined();
     expect(screen.queryByText("Downloading in the background…")).toBeNull();
   });
@@ -1662,43 +1377,27 @@ describe("UpdatesSettingsSection", () => {
 
     const checkForUpdates = vi.fn().mockResolvedValue(desktopInfo);
     setDesktopState({ api: { checkForUpdates }, info: desktopInfo });
-
     renderSection();
-    await waitFor(() => {
-      expect(checkForUpdates).toHaveBeenCalledTimes(1);
-    });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Failed · Retry the download" }),
-    );
 
-    await waitFor(() => {
-      expect(checkForUpdates).toHaveBeenCalledTimes(2);
-    });
+    await waitFor(() => expect(checkForUpdates).toHaveBeenCalledTimes(1));
+    fireEvent.click(btn("Failed · Retry the download"));
+    await waitFor(() => expect(checkForUpdates).toHaveBeenCalledTimes(2));
   });
 
   it("runs every actionable provider update across machines from Update all", async () => {
-    const laptop = makeHost({ id: "host_1", name: "laptop" });
-    const homelab = makeHost({ id: "host_2", name: "homelab" });
     const laptopIssue = makeUpdateIssue({ provider: "codex" });
     const homelabIssue = makeUpdateIssue({ provider: "claude-code" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [
-          makeMachine({ host: laptop, issues: [laptopIssue] }),
-          makeMachine({ host: homelab, issues: [homelabIssue] }),
-        ],
-      }),
-    );
-
+    setMachines([
+      machineRow("host_1", "laptop", { issues: [laptopIssue] }),
+      machineRow("host_2", "homelab", { issues: [homelabIssue] }),
+    ]);
     renderSection();
+
     expect(useProviderCliInstallRunnerMock).toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "laptop" })).toBeDefined();
-    expect(screen.getByRole("button", { name: "homelab" })).toBeDefined();
+    expect(btn("laptop")).toBeDefined();
+    expect(btn("homelab")).toBeDefined();
 
-    const updateAll = screen.getByRole("button", {
-      name: "Update all 2 CLI tools now",
-    });
-
+    const updateAll = btn("Update all 2 CLI tools now");
     expect(updateAll.textContent).toBe("Update all now");
     expect(updateAll.firstElementChild?.getAttribute("data-icon")).toBe(
       "Download",
@@ -1717,46 +1416,39 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows an external Claude installation as a manual update without an update button", () => {
-    const host = makeHost({ id: "host_1", name: "workstation" });
-    const issue = makeManualUpdateIssue({ provider: "claude-code" });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        machines: [makeMachine({ host, issues: [issue] })],
+    setMachines([
+      machineRow("host_1", "workstation", {
+        issues: [makeManualUpdateIssue({ provider: "claude-code" })],
       }),
-    );
-
+    ]);
     renderSection();
 
     expect(screen.getByText("1 CLI to update in terminal")).toBeDefined();
     expect(
-      document
-        .querySelector('[data-provider-avatar="claude-code"]')
-        ?.hasAttribute("data-provider-manual"),
+      q('[data-provider-avatar="claude-code"]')?.hasAttribute(
+        "data-provider-manual",
+      ),
     ).toBe(true);
-    expect(screen.queryByRole("button", { name: /Update all/ })).toBeNull();
+    expect(qBtn(/Update all/)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "workstation" }));
-    expect(
-      document.querySelector('[data-provider-row="claude-code"]')?.textContent,
-    ).toContain("Update in terminal");
-    expect(
-      screen.queryByRole("button", { name: "Update workstation now" }),
-    ).toBeNull();
-    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    fireEvent.click(btn("workstation"));
+    expect(q('[data-provider-row="claude-code"]')?.textContent).toContain(
+      "Update in terminal",
+    );
+    expect(qBtn("Update workstation now")).toBeNull();
+    expect(qBtn("Update")).toBeNull();
   });
 
   it("omits an empty machine container", async () => {
-    useUpdateInventoryMock.mockReturnValue(makeInventory({ machines: [] }));
-
+    setMachines([]);
     renderSection();
-
-    expect(document.querySelector("[data-updates-machine]")).toBeNull();
+    expect(q("[data-updates-machine]")).toBeNull();
     expect(screen.queryByText("No machines yet.")).toBeNull();
     expect(screen.getByText("No machines available.")).toBeDefined();
   });
 
   it("updates Omnyo from the app when the launcher supports it", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(makeAppUpdateStatus());
+    mockAppUpdate();
     vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(
       makeAppUpdateStatus({
         activity: {
@@ -1768,7 +1460,6 @@ describe("UpdatesSettingsSection", () => {
         },
       }),
     );
-
     renderSection();
     fireEvent.click(
       await screen.findByRole("button", {
@@ -1776,11 +1467,11 @@ describe("UpdatesSettingsSection", () => {
       }),
     );
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
         confirmInterruptingThreads: false,
-      });
-    });
+      }),
+    );
     expect(
       await screen.findByText("Downloading omnyo-app 0.0.6"),
     ).toBeDefined();
@@ -1788,13 +1479,10 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("asks before an update interrupts running threads", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({ runningThreadCount: 2 }),
-    );
+    mockAppUpdate({ runningThreadCount: 2 });
     vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(
       makeAppUpdateStatus(),
     );
-
     renderSection();
     fireEvent.click(
       await screen.findByRole("button", {
@@ -1808,16 +1496,15 @@ describe("UpdatesSettingsSection", () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Update and restart" }),
     );
-
-    await waitFor(() => {
+    await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
         confirmInterruptingThreads: true,
-      });
-    });
+      }),
+    );
   });
 
   it("asks for confirmation when threads started after the status was fetched", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(makeAppUpdateStatus());
+    mockAppUpdate();
     vi.mocked(sdk.system.applyAppUpdate)
       .mockRejectedValueOnce(
         new OmnyoHttpError({
@@ -1846,42 +1533,12 @@ describe("UpdatesSettingsSection", () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Update and restart" }),
     );
-    await waitFor(() => {
+    await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenLastCalledWith({
         confirmInterruptingThreads: true,
-      });
-    });
+      }),
+    );
   });
-
-  function makePrivateUpdateStatus(
-    overrides: Partial<SystemAppUpdateStatus> = {},
-  ): SystemAppUpdateStatus {
-    return makeAppUpdateStatus({
-      available: {
-        channel: "private",
-        commit: "b".repeat(40),
-        commitCount: null,
-        subjects: [],
-        version: "0.46.20+private.1",
-      },
-      current: { commit: null, version: "0.46.19+private.1" },
-      support: { kind: "supported", mode: "private" },
-      ...overrides,
-    });
-  }
-
-  const waitingForThreads = {
-    phase: "draining" as const,
-    startedAt: "2026-10-18T10:00:00.000Z",
-    stopsRunningChatsAt: "2026-10-18T10:10:00.000Z",
-    targetVersion: "0.46.20+private.1",
-  };
-
-  const stopsAt = () =>
-    formatScheduledTime({
-      timestamp: Date.parse(waitingForThreads.stopsRunningChatsAt),
-      now: Date.now(),
-    });
 
   it("installs a private server update once running chats finish without interrupting them", async () => {
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
@@ -1893,7 +1550,6 @@ describe("UpdatesSettingsSection", () => {
         runningThreadCount: 2,
       }),
     );
-
     renderSection();
     expect(await screen.findByText("0.46.20+private.1")).toBeDefined();
     fireEvent.click(
@@ -1902,11 +1558,11 @@ describe("UpdatesSettingsSection", () => {
       }),
     );
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
         confirmInterruptingThreads: false,
-      });
-    });
+      }),
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
       await screen.findByText(
@@ -1916,33 +1572,24 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("updates a waiting private update now, resuming chats, or cancels it", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makePrivateUpdateStatus({
-        activity: waitingForThreads,
-        runningThreadCount: 1,
-      }),
-    );
-    vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(
-      makePrivateUpdateStatus({
-        activity: waitingForThreads,
-        runningThreadCount: 1,
-      }),
-    );
+    const waiting = makePrivateUpdateStatus({
+      activity: waitingForThreads,
+      runningThreadCount: 1,
+    });
+
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(waiting);
+    vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(waiting);
     vi.mocked(sdk.system.cancelAppUpdate).mockResolvedValue(
       makePrivateUpdateStatus(),
     );
-
     renderSection();
+
     expect(
       await screen.findByText(
         `Installs once 1 running chat finishes, or at ${stopsAt()}`,
       ),
     ).toBeDefined();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /Pause chats, update Omnyo now and resume them/,
-      }),
-    );
+    fireEvent.click(btn(/Pause chats, update Omnyo now and resume them/));
     const dialog = await screen.findByRole("dialog");
     expect(
       within(dialog).getByText(
@@ -1952,18 +1599,15 @@ describe("UpdatesSettingsSection", () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Update and restart" }),
     );
-    await waitFor(() => {
+    await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
         confirmInterruptingThreads: true,
-      });
-    });
-
+      }),
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: /Cancel the update/ }),
     );
-    await waitFor(() => {
-      expect(sdk.system.cancelAppUpdate).toHaveBeenCalled();
-    });
+    await waitFor(() => expect(sdk.system.cancelAppUpdate).toHaveBeenCalled());
   });
 
   it.each(["idle", "preparing"] as const)(
@@ -1995,7 +1639,6 @@ describe("UpdatesSettingsSection", () => {
 
       vi.mocked(sdk.system.appUpdate).mockResolvedValue(status);
       vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(status);
-
       renderSection();
       fireEvent.click(
         await screen.findByRole("button", {
@@ -2009,38 +1652,23 @@ describe("UpdatesSettingsSection", () => {
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Update and restart" }),
       );
-      await waitFor(() => {
+      await waitFor(() =>
         expect(sdk.system.applyAppUpdate).toHaveBeenCalledExactlyOnceWith({
           confirmInterruptingThreads: true,
-        });
-      });
+        }),
+      );
     },
   );
 
   it("retries an unavailable release check from the app row", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({
-        available: null,
-        blocked: {
-          reason: "fetch-failed",
-          message: "Couldn't check npm for a newer release.",
-        },
-      }),
-    );
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        systemVersion: {
-          currentVersion: "0.0.5",
-          currentCommit: null,
-          installKind: "npm",
-          source: "npm",
-          latestVersion: null,
-          updateAvailable: false,
-          isDevelopment: false,
-          upgradeCommand: "npx omnyo-app@latest",
-        },
-      }),
-    );
+    mockAppUpdate({
+      available: null,
+      blocked: {
+        reason: "fetch-failed",
+        message: "Couldn't check npm for a newer release.",
+      },
+    });
+    setInventory({ systemVersion: makeSystemVersion({ latestVersion: null }) });
     renderSection();
 
     const retry = await screen.findByRole("button", {
@@ -2053,50 +1681,34 @@ describe("UpdatesSettingsSection", () => {
     expect(retry.querySelector('[data-icon="CircleQuestion"]')).toBeNull();
     await waitFor(() =>
       expect(
-        screen
-          .getByRole("button", {
-            name: "Latest unknown · Retry the release check",
-          })
-          .hasAttribute("disabled"),
+        btn("Latest unknown · Retry the release check").hasAttribute(
+          "disabled",
+        ),
       ).toBe(false),
     );
+
     vi.mocked(sdk.system.version).mockClear();
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({ available: null, blocked: null }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Latest unknown · Retry the release check",
-      }),
-    );
+    mockAppUpdate({ available: null, blocked: null });
+    fireEvent.click(btn("Latest unknown · Retry the release check"));
     await waitFor(() =>
       expect(sdk.system.version).toHaveBeenCalledWith({ force: true }),
     );
     await waitFor(() =>
-      expect(
-        screen.queryByRole("button", {
-          name: "Latest unknown · Retry the release check",
-        }),
-      ).toBeNull(),
+      expect(qBtn("Latest unknown · Retry the release check")).toBeNull(),
     );
   });
 
   it("shows why a source checkout could not check for updates", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({
-        available: null,
-        blocked: {
-          message:
-            "Could not fetch origin/main: Permission denied (publickey).",
-          reason: "fetch-failed",
-        },
-        current: { commit: "a".repeat(40), version: "0.0.5" },
-        support: { kind: "supported", mode: "source" },
-      }),
-    );
-
+    mockAppUpdate({
+      available: null,
+      blocked: {
+        message: "Could not fetch origin/main: Permission denied (publickey).",
+        reason: "fetch-failed",
+      },
+      current: { commit: "a".repeat(40), version: "0.0.5" },
+      support: { kind: "supported", mode: "source" },
+    });
     renderSection();
-
     expect(
       await screen.findByText(
         "Could not fetch origin/main: Permission denied (publickey).",
@@ -2107,25 +1719,22 @@ describe("UpdatesSettingsSection", () => {
   it.each(["failed", "cancelled"] as const)(
     "renders the appropriate update controls for a %s result",
     async (outcome) => {
-      vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-        makeAppUpdateStatus({
-          lastResult: {
-            acknowledged: false,
-            finishedAt: "2026-09-23T00:00:00.000Z",
-            from: { commit: null, version: "0.0.5" },
-            id: "update-1",
-            logTail: ["npm error code E404"],
-            message:
-              outcome === "cancelled"
-                ? "The update was cancelled."
-                : "npm install failed",
-            outcome,
-            phase: outcome === "cancelled" ? null : "install",
-            to: { commit: null, version: "0.0.6" },
-          },
-        }),
-      );
-
+      mockAppUpdate({
+        lastResult: {
+          acknowledged: false,
+          finishedAt: "2026-09-23T00:00:00.000Z",
+          from: { commit: null, version: "0.0.5" },
+          id: "update-1",
+          logTail: ["npm error code E404"],
+          message:
+            outcome === "cancelled"
+              ? "The update was cancelled."
+              : "npm install failed",
+          outcome,
+          phase: outcome === "cancelled" ? null : "install",
+          to: { commit: null, version: "0.0.6" },
+        },
+      });
       renderSection();
 
       if (outcome === "cancelled") {
@@ -2140,31 +1749,25 @@ describe("UpdatesSettingsSection", () => {
       }
 
       expect(await screen.findByText("Last update failed")).toBeDefined();
+      expect(btn("View the failed Omnyo update")).toBeDefined();
       expect(
-        screen.getByRole("button", { name: "View the failed Omnyo update" }),
-      ).toBeDefined();
-      expect(
-        screen.getByRole("button", {
-          name: "Failed · Download the update and restart Omnyo",
-        }),
+        btn("Failed · Download the update and restart Omnyo"),
       ).toBeDefined();
     },
   );
 
   it("shows worker blockers and their code while waiting to restart", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({
-        activity: {
-          code: "runtime_update_busy",
-          output: ["The worker is finishing interrupted chat work."],
-          phase: "preparing",
-          startedAt: "2026-11-01T06:20:00.000Z",
-          step: "Waiting for worker",
-          targetVersion: "0.0.6",
-        },
-        newTurnsPausedForUpdate: true,
-      }),
-    );
+    mockAppUpdate({
+      activity: {
+        code: "runtime_update_busy",
+        output: ["The worker is finishing interrupted chat work."],
+        phase: "preparing",
+        startedAt: "2026-11-01T06:20:00.000Z",
+        step: "Waiting for worker",
+        targetVersion: "0.0.6",
+      },
+      newTurnsPausedForUpdate: true,
+    });
     renderSection();
 
     expect(await screen.findByText("Waiting for worker")).toBeDefined();
@@ -2176,84 +1779,69 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows uncertain handoff recovery details instead of ongoing worker progress", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({
-        activity: {
-          code: "runtime_update_busy",
-          output: ["The worker is finishing interrupted chat work."],
-          phase: "preparing",
-          startedAt: "2026-11-01T06:20:00.000Z",
-          step: "Waiting for worker",
-          targetVersion: "0.0.6",
-        },
-        blocked: {
-          code: "app_update_handoff_uncertain",
-          reason: "update-unreadable",
-          message:
-            "The update handoff is uncertain. Recover this update before starting new work.",
-        },
-        newTurnsPausedForUpdate: true,
-      }),
-    );
+    mockAppUpdate({
+      activity: {
+        code: "runtime_update_busy",
+        output: ["The worker is finishing interrupted chat work."],
+        phase: "preparing",
+        startedAt: "2026-11-01T06:20:00.000Z",
+        step: "Waiting for worker",
+        targetVersion: "0.0.6",
+      },
+      blocked: {
+        code: "app_update_handoff_uncertain",
+        reason: "update-unreadable",
+        message:
+          "The update handoff is uncertain. Recover this update before starting new work.",
+      },
+      newTurnsPausedForUpdate: true,
+    });
     renderSection();
 
     expect(await screen.findByText("Update blocked")).toBeDefined();
     expect(screen.getByText("app_update_handoff_uncertain")).toBeDefined();
     expect(screen.getByText(/The update handoff is uncertain/)).toBeDefined();
     expect(screen.queryByText("runtime_update_busy")).toBeNull();
-    expect(
-      document.querySelector('[data-update-state="in-progress"]'),
-    ).toBeNull();
+    expect(q('[data-update-state="in-progress"]')).toBeNull();
   });
 
   it("keeps acknowledged update failures available for inspection and retry", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({
-        lastResult: {
-          acknowledged: true,
-          errorCode: "runtime_update_busy",
-          finishedAt: "2026-11-01T06:24:56.542Z",
-          from: { commit: null, version: "0.0.5" },
-          id: "update-1",
-          logTail: [],
-          message: "The worker did not finish stopping. Chats resumed.",
-          outcome: "failed",
-          phase: "prepare",
-          to: { commit: null, version: "0.0.6" },
-        },
-      }),
-    );
+    mockAppUpdate({
+      lastResult: {
+        acknowledged: true,
+        errorCode: "runtime_update_busy",
+        finishedAt: "2026-11-01T06:24:56.542Z",
+        from: { commit: null, version: "0.0.5" },
+        id: "update-1",
+        logTail: [],
+        message: "The worker did not finish stopping. Chats resumed.",
+        outcome: "failed",
+        phase: "prepare",
+        to: { commit: null, version: "0.0.6" },
+      },
+    });
     renderSection();
 
     expect(await screen.findByText("Last update failed")).toBeDefined();
-    expect(
-      screen.getByRole("button", { name: "View the failed Omnyo update" }),
-    ).toBeDefined();
-    expect(
-      screen.getByRole("button", {
-        name: "Failed · Download the update and restart Omnyo",
-      }),
-    ).toBeDefined();
+    expect(btn("View the failed Omnyo update")).toBeDefined();
+    expect(btn("Failed · Download the update and restart Omnyo")).toBeDefined();
   });
 
   it("marks a failed update once when no retry is available", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({
-        available: null,
-        lastResult: {
-          acknowledged: false,
-          finishedAt: "2026-09-23T00:00:00.000Z",
-          from: { commit: null, version: "0.0.5" },
-          id: "update-1",
-          logTail: ["npm error code E404"],
-          message: "npm install failed",
-          outcome: "failed",
-          phase: "install",
-          to: { commit: null, version: "0.0.6" },
-        },
-      }),
-    );
-
+    mockAppUpdate({
+      available: null,
+      lastResult: {
+        acknowledged: false,
+        finishedAt: "2026-09-23T00:00:00.000Z",
+        from: { commit: null, version: "0.0.5" },
+        id: "update-1",
+        logTail: ["npm error code E404"],
+        message: "npm install failed",
+        outcome: "failed",
+        phase: "install",
+        to: { commit: null, version: "0.0.6" },
+      },
+    });
     renderSection();
 
     expect(
@@ -2261,7 +1849,7 @@ describe("UpdatesSettingsSection", () => {
         name: "View the failed Omnyo update",
       }),
     ).toBeDefined();
-    expect(document.querySelector('[data-update-state="failed"]')).toBeNull();
+    expect(q('[data-update-state="failed"]')).toBeNull();
   });
 
   it.each([
@@ -2286,37 +1874,17 @@ describe("UpdatesSettingsSection", () => {
   ])(
     "does not claim freshness without a relevant check: %j",
     async (version) => {
-      useUpdateInventoryMock.mockReturnValue(
-        makeInventory({
-          machines: [
-            {
-              ...makeMachine({
-                host: makeHost({ id: "host_primary", name: "workstation" }),
-              }),
-              providerStatus: null,
-            },
-          ],
-          systemVersion: {
-            currentVersion: "0.0.5",
-            source: "npm",
-            isDevelopment: false,
-            upgradeCommand: "npx omnyo-app@latest",
-            ...version,
-          },
-        }),
-      );
-
+      setInventory({
+        machines: [{ ...machineRow("host_primary"), providerStatus: null }],
+        systemVersion: makeSystemVersion(version),
+      });
       renderSection();
 
       await screen.findByText("Server");
       expect(screen.queryByText("Latest unknown")).toBeNull();
-      expect(document.querySelector('[data-icon="CircleQuestion"]')).toBeNull();
+      expect(q('[data-icon="CircleQuestion"]')).toBeNull();
       expect(screen.queryByText("Up to date")).toBeNull();
-      expect(
-        screen.queryByRole("button", {
-          name: "Update available · Copy the upgrade command",
-        }),
-      ).toBeNull();
+      expect(qBtn("Update available · Copy the upgrade command")).toBeNull();
 
       if (version.installKind === "npm") {
         expect(
@@ -2344,41 +1912,30 @@ describe("UpdatesSettingsSection", () => {
   it.each([true, false])(
     "explains why a source checkout cannot update without an action (incoming: %s)",
     async (incoming) => {
-      useUpdateInventoryMock.mockReturnValue(
-        makeInventory({
-          systemVersion: {
-            currentVersion: "0.0.5",
-            latestVersion: null,
-            source: "npm",
-            currentCommit: null,
-            installKind: "source",
-            updateAvailable: false,
-            isDevelopment: false,
-            upgradeCommand: "npx omnyo-app@latest",
-          },
+      setInventory({
+        systemVersion: makeSystemVersion({
+          latestVersion: null,
+          installKind: "source",
         }),
-      );
-      vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-        makeAppUpdateStatus({
-          available: incoming
-            ? {
-                channel: "main",
-                commit: "b".repeat(40),
-                commitCount: 3,
-                subjects: ["Fix bug"],
-                version: "0.0.5",
-              }
-            : null,
-          blocked: {
-            message:
-              "The checkout is on feature. Only main can be updated from the app.",
-            reason: "not-on-main",
-          },
-          current: { commit: "a".repeat(40), version: "0.0.5" },
-          support: { kind: "supported", mode: "source" },
-        }),
-      );
-
+      });
+      mockAppUpdate({
+        available: incoming
+          ? {
+              channel: "main",
+              commit: "b".repeat(40),
+              commitCount: 3,
+              subjects: ["Fix bug"],
+              version: "0.0.5",
+            }
+          : null,
+        blocked: {
+          message:
+            "The checkout is on feature. Only main can be updated from the app.",
+          reason: "not-on-main",
+        },
+        current: { commit: "a".repeat(40), version: "0.0.5" },
+        support: { kind: "supported", mode: "source" },
+      });
       renderSection();
 
       expect(
@@ -2390,20 +1947,16 @@ describe("UpdatesSettingsSection", () => {
       if (incoming)
         expect(screen.getByText("bbbbbbb (+3 commits)")).toBeDefined();
       else expect(screen.queryByText("bbbbbbb (+3 commits)")).toBeNull();
-      expect(document.querySelector('[data-icon="Terminal"]')).toBeNull();
-      expect(
-        document.querySelector('[data-update-state="update-available"]'),
-      ).toBeNull();
+      expect(q('[data-icon="Terminal"]')).toBeNull();
+      expect(q('[data-update-state="update-available"]')).toBeNull();
       expect(screen.getByText("Source checkout")).toBeDefined();
       expect(
-        screen.queryByRole("button", {
-          name: "Update available · Download the update and restart Omnyo",
-        }),
+        qBtn("Update available · Download the update and restart Omnyo"),
       ).toBeNull();
     },
   );
 
-  function useDesktopApp(): { checkForUpdates: ReturnType<typeof vi.fn> } {
+  function useDesktopApp() {
     const desktopInfo = makeDesktopInfo({ latestVersion: "0.0.5" });
     const checkForUpdates = vi.fn().mockResolvedValue(desktopInfo);
     setDesktopState({
@@ -2414,31 +1967,25 @@ describe("UpdatesSettingsSection", () => {
     return { checkForUpdates };
   }
 
-  function desktopFleet(): UpdateInventory {
-    return makeInventory({
+  const desktopFleet = () =>
+    makeInventory({
       machines: [
-        makeMachine({
-          host: makeHost({ id: "host_primary", name: "bee" }),
-        }),
-        makeMachine({ host: makeHost({ id: "host_laptop", name: "laptop" }) }),
+        machineRow("host_primary", "bee"),
+        machineRow("host_laptop", "laptop"),
       ],
     });
-  }
 
   it("updates a server the desktop does not own from its own Server row", async () => {
     const { checkForUpdates } = useDesktopApp();
     hostDaemon.localDaemonHostId = "host_laptop";
     useUpdateInventoryMock.mockReturnValue(desktopFleet());
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(makeAppUpdateStatus());
+    mockAppUpdate();
     vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(
       makeAppUpdateStatus(),
     );
-
     renderSection();
 
-    const omnyoCard = document.querySelector<HTMLElement>(
-      '[data-updates-domain="omnyo"]',
-    );
+    const omnyoCard = q('[data-updates-domain="omnyo"]');
 
     if (omnyoCard === null) throw new Error("expected the Omnyo card");
     fireEvent.click(
@@ -2451,11 +1998,11 @@ describe("UpdatesSettingsSection", () => {
     expect(
       omnyoCard.querySelectorAll('[data-omnyo-update-role="app"]'),
     ).toHaveLength(1);
-    await waitFor(() => {
+    await waitFor(() =>
       expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
         confirmInterruptingThreads: false,
-      });
-    });
+      }),
+    );
     await waitFor(() => {
       expect(checkForUpdates).toHaveBeenCalledOnce();
       expect(sdk.system.appUpdate).toHaveBeenCalledWith({ force: true });
@@ -2479,13 +2026,10 @@ describe("UpdatesSettingsSection", () => {
       info: desktopInfo,
     });
     useUpdateInventoryMock.mockReturnValue(desktopFleet());
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(makeAppUpdateStatus());
-
+    mockAppUpdate();
     renderSection();
 
-    const omnyoCard = document.querySelector<HTMLElement>(
-      '[data-updates-domain="omnyo"]',
-    );
+    const omnyoCard = q('[data-updates-domain="omnyo"]');
 
     if (omnyoCard === null) throw new Error("expected the Omnyo card");
     const desktopName = await within(omnyoCard).findByText("Desktop");
@@ -2496,7 +2040,7 @@ describe("UpdatesSettingsSection", () => {
     ).not.toBe(0);
     expect(serverName.className).toBe(desktopName.className);
     expect(serverName.className).toContain("w-16");
-    expect(document.querySelector("[data-updates-device]")).toBeNull();
+    expect(q("[data-updates-device]")).toBeNull();
     fireEvent.click(
       within(omnyoCard).getByRole("button", {
         name: /Relaunch Omnyo to finish updating/,
@@ -2509,12 +2053,7 @@ describe("UpdatesSettingsSection", () => {
     useDesktopApp();
     hostDaemon.localDaemonHostId = "host_primary";
     useUpdateInventoryMock.mockReturnValue(desktopFleet());
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({
-        support: { kind: "unsupported", reason: "desktop" },
-      }),
-    );
-
+    mockAppUpdate({ support: { kind: "unsupported", reason: "desktop" } });
     renderSection();
 
     await waitFor(() => expect(sdk.system.appUpdate).toHaveBeenCalled());
@@ -2524,40 +2063,34 @@ describe("UpdatesSettingsSection", () => {
       document.querySelectorAll('[data-omnyo-update-role="app"]'),
     ).toHaveLength(1);
     expect(
-      screen.queryByRole("button", {
-        name: "Update available · Download the update and restart Omnyo",
-      }),
+      qBtn("Update available · Download the update and restart Omnyo"),
     ).toBeNull();
   });
 
   it("shows the worker blocker reason when an idle-only update is waiting for idle", async () => {
-    vi.mocked(sdk.system.appUpdate).mockResolvedValue(
-      makeAppUpdateStatus({
-        support: { kind: "supported", mode: "private" },
-        available: {
-          channel: "private",
-          commit: "abc1234",
-          commitCount: null,
-          subjects: [],
-          version: "1.0.198",
-          activation: "idle-only",
-        },
-        activity: {
-          code: null,
-          output: [],
-          phase: "preparing",
-          startedAt: "2026-11-28T03:13:50.140Z",
-          step: "Waiting for idle",
-          targetVersion: "1.0.198",
-        },
-        installsWhenIdle: true,
-        idleWaitReason: "Worker activity prevents a runtime update: previews 1",
-        runningThreadCount: 0,
-      }),
-    );
-
+    mockAppUpdate({
+      support: { kind: "supported", mode: "private" },
+      available: {
+        channel: "private",
+        commit: "abc1234",
+        commitCount: null,
+        subjects: [],
+        version: "1.0.198",
+        activation: "idle-only",
+      },
+      activity: {
+        code: null,
+        output: [],
+        phase: "preparing",
+        startedAt: "2026-11-28T03:13:50.140Z",
+        step: "Waiting for idle",
+        targetVersion: "1.0.198",
+      },
+      installsWhenIdle: true,
+      idleWaitReason: "Worker activity prevents a runtime update: previews 1",
+      runningThreadCount: 0,
+    });
     renderSection();
-
     await waitFor(() =>
       expect(
         screen.getByText(

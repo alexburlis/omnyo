@@ -62,20 +62,10 @@ interface OutputPreviewNoteProps {
   row: TimelinePreviewableWorkRow;
 }
 
-interface OutputPreviewNoteArgs {
-  state: TimelineWorkRowFullOutputState;
-  totalChars: number;
-}
-
-interface ResolveImageViewSourceArgs {
-  resolveImageViewSrc: ThreadTimelineImageViewSrcResolver | undefined;
-  row: ImageWorkRow;
-}
-
-function resolveImageViewSources({
-  resolveImageViewSrc,
-  row,
-}: ResolveImageViewSourceArgs): { original: string; preview: string } | null {
+function resolveImageViewSources(
+  resolveImageViewSrc: ThreadTimelineImageViewSrcResolver | undefined,
+  row: ImageWorkRow,
+): { original: string; preview: string } | null {
   if (!row.path || (row.workKind === "image-generation" && row.error)) {
     return null;
   }
@@ -100,7 +90,7 @@ function resolveImageViewSources({
 function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
   const [loadError, setLoadError] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const sources = resolveImageViewSources({ resolveImageViewSrc, row });
+  const sources = resolveImageViewSources(resolveImageViewSrc, row);
   const imageSrc = sources?.original ?? null;
   const imageName = row.path ? fileNameFromPath(row.path) : "";
   const imageAlt = `${row.workKind === "image-generation" ? "Generated" : "Viewed"} image: ${imageName}`;
@@ -154,10 +144,10 @@ function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
   );
 }
 
-function outputPreviewNoteText({
-  state,
-  totalChars,
-}: OutputPreviewNoteArgs): string | null {
+function outputPreviewNoteText(
+  state: TimelineWorkRowFullOutputState,
+  totalChars: number,
+): string | null {
   const total = `${totalChars.toLocaleString()} characters`;
 
   switch (state) {
@@ -184,10 +174,10 @@ function OutputPreviewNote({ fullOutput, row }: OutputPreviewNoteProps) {
     return null;
   }
 
-  const text = outputPreviewNoteText({
-    state: fullOutput.state,
-    totalChars: row.outputPreview.totalChars,
-  });
+  const text = outputPreviewNoteText(
+    fullOutput.state,
+    row.outputPreview.totalChars,
+  );
 
   if (text === null) {
     return null;

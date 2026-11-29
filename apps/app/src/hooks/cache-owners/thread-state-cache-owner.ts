@@ -210,10 +210,10 @@ function removeThreadFromLists(queryClient: QueryClient, id: string): void {
   );
 }
 
-function updateThreadInLists({
-  queryClient,
-  thread,
-}: ThreadRuntimeCacheArgs): void {
+function updateThreadInLists(
+  queryClient: QueryClient,
+  thread: ThreadRuntimeCacheArgs["thread"],
+): void {
   const updateThread = (list: ThreadListEntry[]) =>
     list.map((candidate) =>
       candidate.id === thread.id ? { ...candidate, ...thread } : candidate,
@@ -222,11 +222,11 @@ function updateThreadInLists({
   applyToCachedThreadListsAndSidebarNavigation(queryClient, updateThread);
 }
 
-function updateThreadPinStateInLists({
-  pinSortKey,
-  queryClient,
-  thread,
-}: ThreadPinSuccessArgs): void {
+function updateThreadPinStateInLists(
+  queryClient: QueryClient,
+  thread: ThreadPinSuccessArgs["thread"],
+  pinSortKey: ThreadPinSuccessArgs["pinSortKey"],
+): void {
   applyToCachedThreadListsAndSidebarNavigation(queryClient, (list) =>
     list.map((candidate) =>
       candidate.id === thread.id
@@ -258,7 +258,7 @@ export function applyThreadUpdateResult({
   invalidateThreadListQueries({ queryClient });
 }
 
-interface OptimisticThreadFieldTransactionArgs extends ThreadIdCacheArgs {
+interface OptimisticThreadFieldTransactionOptions {
   patch?: Partial<ThreadWithRuntime>;
   patchThread?: (thread: ThreadWithRuntime) => ThreadWithRuntime;
   applyToLists: (queryClient: QueryClient, threadId: string) => void;
@@ -266,15 +266,17 @@ interface OptimisticThreadFieldTransactionArgs extends ThreadIdCacheArgs {
   holdPending?: () => () => void;
 }
 
-async function runOptimisticThreadFieldTransaction({
-  applyToLists,
-  patch,
-  patchThread,
-  predictInbox,
-  holdPending,
-  queryClient,
-  threadId,
-}: OptimisticThreadFieldTransactionArgs): Promise<ThreadListMutationTransaction> {
+async function runOptimisticThreadFieldTransaction(
+  queryClient: QueryClient,
+  threadId: string,
+  {
+    applyToLists,
+    patch,
+    patchThread,
+    predictInbox,
+    holdPending,
+  }: OptimisticThreadFieldTransactionOptions,
+): Promise<ThreadListMutationTransaction> {
   await Promise.all([
     queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) }),
     queryClient.cancelQueries({ queryKey: threadsQueryKey() }),
@@ -328,21 +330,21 @@ async function runOptimisticThreadFieldTransaction({
   };
 }
 
-async function beginHeldThreadPatchTransaction({
-  patch,
-  queryClient,
-  threadId,
-}: ThreadIdCacheArgs & {
-  patch: ThreadMetadataPatch;
-}): Promise<ThreadListMutationTransaction> {
+async function beginHeldThreadPatchTransaction(
+  queryClient: QueryClient,
+  threadId: string,
+  patch: ThreadMetadataPatch,
+): Promise<ThreadListMutationTransaction> {
   const patches = new Map([[threadId, patch]]);
 
-  const transaction = await runOptimisticThreadFieldTransaction({
-    applyToLists: (queryClient) => applyThreadPatches(queryClient, patches),
-    predictInbox: () => inboxPatchPrediction(patches),
+  const transaction = await runOptimisticThreadFieldTransaction(
     queryClient,
     threadId,
-  });
+    {
+      applyToLists: (queryClient) => applyThreadPatches(queryClient, patches),
+      predictInbox: () => inboxPatchPrediction(patches),
+    },
+  );
 
   return {
     ...transaction,
@@ -387,10 +389,9 @@ export function beginPinThreadTransaction({
   queryClient,
   threadId,
 }: BeginThreadPinTransactionArgs): Promise<ThreadListMutationTransaction> {
-  return beginHeldThreadPatchTransaction({
-    patch: { pinnedAt, pinSortKey: null },
-    queryClient,
-    threadId,
+  return beginHeldThreadPatchTransaction(queryClient, threadId, {
+    pinnedAt,
+    pinSortKey: null,
   });
 }
 
@@ -398,10 +399,9 @@ export function beginUnpinThreadTransaction({
   queryClient,
   threadId,
 }: ThreadIdCacheArgs): Promise<ThreadListMutationTransaction> {
-  return beginHeldThreadPatchTransaction({
-    patch: { pinnedAt: null, pinSortKey: null },
-    queryClient,
-    threadId,
+  return beginHeldThreadPatchTransaction(queryClient, threadId, {
+    pinnedAt: null,
+    pinSortKey: null,
   });
 }
 
@@ -422,25 +422,27 @@ export async function beginThreadReadStateTransaction({
       .map((query) => query.queryKey),
   );
 
-  const transaction = await runOptimisticThreadFieldTransaction({
-    applyToLists: (queryClient, threadId) =>
-      applyToCachedThreadListsAndSidebarNavigation(queryClient, (list) =>
-        list.map((thread) =>
-          thread.id === threadId
-            ? {
-                ...thread,
-                lastReadAt: getOptimisticLastReadAt(thread, lastReadAt),
-              }
-            : thread,
-        ),
-      ),
-    patchThread: (thread) => ({
-      ...thread,
-      lastReadAt: getOptimisticLastReadAt(thread, lastReadAt),
-    }),
+  const transaction = await runOptimisticThreadFieldTransaction(
     queryClient,
     threadId,
-  });
+    {
+      applyToLists: (queryClient, threadId) =>
+        applyToCachedThreadListsAndSidebarNavigation(queryClient, (list) =>
+          list.map((thread) =>
+            thread.id === threadId
+              ? {
+                  ...thread,
+                  lastReadAt: getOptimisticLastReadAt(thread, lastReadAt),
+                }
+              : thread,
+          ),
+        ),
+      patchThread: (thread) => ({
+        ...thread,
+        lastReadAt: getOptimisticLastReadAt(thread, lastReadAt),
+      }),
+    },
+  );
 
   return { ...transaction, lastReadAt, interruptedQueryKeys };
 }
@@ -548,18 +550,22 @@ function findThreadMetadataInCache(
   return undefined;
 }
 
-function resolveThreadMetadataPatch({
-  groupId,
-  pinnedAt,
-  parentThreadId,
-  sectionId,
-  shelvedAt,
-  queryClient,
-  threadId,
-  title,
-}: ThreadMetadataUpdate & {
-  queryClient: QueryClient;
-}): ThreadMetadataPatch {
+function resolveThreadMetadataPatch(
+  queryClient: QueryClient,
+  update: ThreadMetadataUpdate,
+): ThreadMetadataPatch {
+  const {
+    groupId,
+    pinnedAt,
+    sectionId: rawSectionId,
+    shelvedAt,
+    threadId,
+    title,
+  } = update;
+
+  let { parentThreadId } = update;
+  let sectionId = rawSectionId;
+
   if (parentThreadId === null && sectionId === undefined) {
     const thread = findThreadMetadataInCache(queryClient, threadId);
 
@@ -595,31 +601,29 @@ export function beginThreadMetadataTransaction({
   threadId,
   title,
 }: BeginThreadMetadataTransactionArgs): Promise<ThreadListMutationTransaction> {
-  const patch = resolveThreadMetadataPatch({
+  const patch = resolveThreadMetadataPatch(queryClient, {
     groupId,
     parentThreadId,
-    queryClient,
     sectionId,
     threadId,
     title,
   });
 
-  return beginHeldThreadPatchTransaction({ patch, queryClient, threadId });
+  return beginHeldThreadPatchTransaction(queryClient, threadId, patch);
 }
 
-export function beginThreadMetadataBatchTransaction(
-  args: BeginThreadMetadataBatchTransactionArgs,
-): Promise<ThreadMetadataBatchTransaction> {
-  return runThreadMetadataBatchTransaction({ ...args, afterPatches: () => {} });
-}
-
-async function runThreadMetadataBatchTransaction({
-  afterPatches,
+export function beginThreadMetadataBatchTransaction({
   queryClient,
   updates,
-}: BeginThreadMetadataBatchTransactionArgs & {
-  afterPatches: () => void;
-}): Promise<ThreadMetadataBatchTransaction> {
+}: BeginThreadMetadataBatchTransactionArgs): Promise<ThreadMetadataBatchTransaction> {
+  return runThreadMetadataBatchTransaction(queryClient, updates);
+}
+
+async function runThreadMetadataBatchTransaction(
+  queryClient: QueryClient,
+  updates: BeginThreadMetadataBatchTransactionArgs["updates"],
+  afterPatches?: () => void,
+): Promise<ThreadMetadataBatchTransaction> {
   const threadIds = [...new Set(updates.map((update) => update.threadId))];
   await Promise.all([
     ...threadIds.map((threadId) =>
@@ -648,12 +652,12 @@ async function runThreadMetadataBatchTransaction({
   for (const update of updates) {
     patches.set(update.threadId, {
       ...patches.get(update.threadId),
-      ...resolveThreadMetadataPatch({ ...update, queryClient }),
+      ...resolveThreadMetadataPatch(queryClient, update),
     });
   }
 
   applyThreadPatches(queryClient, patches);
-  afterPatches();
+  afterPatches?.();
 
   const inboxPrediction = predictInboxChange(
     queryClient,
@@ -761,7 +765,7 @@ export function applyThreadPinStateResult({
     threadQueryKey(thread.id),
     thread,
   );
-  updateThreadPinStateInLists({ queryClient, thread, pinSortKey });
+  updateThreadPinStateInLists(queryClient, thread, pinSortKey);
 }
 
 export function applyThreadOrderResult({
@@ -864,7 +868,7 @@ export function beginUnarchiveThreadTransaction({
 }: ThreadIdCacheArgs): Promise<ThreadListMutationTransaction> {
   let restoredEntry: ThreadListEntry | undefined;
 
-  return runOptimisticThreadFieldTransaction({
+  return runOptimisticThreadFieldTransaction(queryClient, threadId, {
     holdPending: () =>
       holdPendingThreadUnarchives(
         queryClient,
@@ -904,8 +908,6 @@ export function beginUnarchiveThreadTransaction({
         ? null
         : (snapshot) => restoreInboxRows(snapshot, rows);
     },
-    queryClient,
-    threadId,
   });
 }
 
@@ -1167,8 +1169,13 @@ export function beginThreadShelfTransaction({
 }: BeginThreadShelfTransactionArgs) {
   const familyIds = getCachedThreadFamilyIds(queryClient, threadId);
 
-  return runThreadMetadataBatchTransaction({
-    afterPatches: () => {
+  return runThreadMetadataBatchTransaction(
+    queryClient,
+    [...familyIds].map((familyThreadId) => ({
+      threadId: familyThreadId,
+      shelvedAt,
+    })),
+    () => {
       if (shelvedAt !== null) markShelvedRootRead(queryClient, threadId);
       const entries = getCachedFamilyEntries(queryClient, threadId, familyIds);
 
@@ -1176,12 +1183,7 @@ export function beginThreadShelfTransaction({
         moveFamilyToSidebarNavigation(queryClient, entries);
       else moveFamilyToShelvedList(queryClient, entries);
     },
-    queryClient,
-    updates: [...familyIds].map((familyThreadId) => ({
-      threadId: familyThreadId,
-      shelvedAt,
-    })),
-  });
+  );
 }
 
 export async function beginArchiveThreadAndChildrenTransaction({
@@ -1228,17 +1230,12 @@ export async function beginArchiveEnvironmentThreadsTransaction({
   });
 }
 
-function restoreThreadListMembership({
-  queryClient,
-  threadIds,
-  previousThreadLists,
-  previousSidebarNavigation,
-}: {
-  queryClient: QueryClient;
-  threadIds: ReadonlySet<string>;
-  previousThreadLists: CachedThreadListSnapshot;
-  previousSidebarNavigation: CachedSidebarNavigationSnapshot;
-}): void {
+function restoreThreadListMembership(
+  queryClient: QueryClient,
+  threadIds: ReadonlySet<string>,
+  previousThreadLists: CachedThreadListSnapshot,
+  previousSidebarNavigation: CachedSidebarNavigationSnapshot,
+): void {
   restoreCachedThreadLists(queryClient, previousThreadLists, threadIds);
 
   if (!previousSidebarNavigation) return;
@@ -1275,12 +1272,12 @@ export function rollbackArchiveThreadsTransaction({
     threadIds: new Set(transaction.archivedThreadIds),
   });
 
-  restoreThreadListMembership({
+  restoreThreadListMembership(
     queryClient,
-    threadIds: new Set(transaction.archivedThreadIds),
-    previousThreadLists: transaction.previousThreadLists,
-    previousSidebarNavigation: transaction.previousSidebarNavigation,
-  });
+    new Set(transaction.archivedThreadIds),
+    transaction.previousThreadLists,
+    transaction.previousSidebarNavigation,
+  );
 
   for (const snapshot of transaction.previousThreads) {
     queryClient.setQueryData(threadQueryKey(snapshot.id), snapshot.thread);
@@ -1381,12 +1378,12 @@ export function rollbackDeleteThreadTransaction({
 
   for (const snapshot of transaction.previousThreads)
     queryClient.setQueryData(threadQueryKey(snapshot.id), snapshot.thread);
-  restoreThreadListMembership({
+  restoreThreadListMembership(
     queryClient,
-    threadIds: new Set(transaction.threadIds),
-    previousThreadLists: transaction.previousThreadLists,
-    previousSidebarNavigation: transaction.previousSidebarNavigation,
-  });
+    new Set(transaction.threadIds),
+    transaction.previousThreadLists,
+    transaction.previousSidebarNavigation,
+  );
 }
 
 export function settleDeleteThreadTransaction({
@@ -1413,5 +1410,5 @@ export function applyThreadReadStateResult({
     threadQueryKey(thread.id),
     thread,
   );
-  updateThreadInLists({ queryClient, thread });
+  updateThreadInLists(queryClient, thread);
 }

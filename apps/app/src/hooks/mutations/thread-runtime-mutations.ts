@@ -971,15 +971,11 @@ export function useStopThread() {
   });
 }
 
-function useThreadBannerClearMutation({
-  applyResult,
-  errorMessage,
-  request,
-}: {
-  applyResult: (args: { queryClient: QueryClient; threadId: string }) => void;
-  errorMessage: string;
-  request: (threadId: string) => Promise<unknown>;
-}) {
+function useThreadBannerClearMutation(
+  applyResult: (args: { queryClient: QueryClient; threadId: string }) => void,
+  errorMessage: string,
+  request: (threadId: string) => Promise<unknown>,
+) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -995,17 +991,17 @@ function useThreadBannerClearMutation({
 }
 
 export function useCancelThreadPlan() {
-  return useThreadBannerClearMutation({
-    errorMessage: "Failed to exit Plan mode.",
-    request: (threadId) => sdk.threads.cancelPlan({ threadId }),
-    applyResult: applyThreadPlanCancellationResult,
-  });
+  return useThreadBannerClearMutation(
+    applyThreadPlanCancellationResult,
+    "Failed to exit Plan mode.",
+    (threadId) => sdk.threads.cancelPlan({ threadId }),
+  );
 }
 
 export function useClearThreadGoal() {
-  return useThreadBannerClearMutation({
-    errorMessage: "Failed to clear Goal.",
-    request: (threadId) => sdk.threads.clearGoal({ threadId }),
-    applyResult: applyThreadGoalClearResult,
-  });
+  return useThreadBannerClearMutation(
+    applyThreadGoalClearResult,
+    "Failed to clear Goal.",
+    (threadId) => sdk.threads.clearGoal({ threadId }),
+  );
 }

@@ -71,6 +71,7 @@ import { getComposerTextEffects } from "@/lib/composer-text-effects";
 import {
   getPromptDraftAccessor,
   usePromptDraftStorage,
+  type PromptDraftScope,
 } from "@/hooks/usePromptDraftStorage";
 import {
   PluginPanelTabContent,
@@ -165,12 +166,39 @@ describe("PluginHomepageSections", () => {
   });
 });
 
-function ThreadDraftViewer({ threadId }: { threadId: string }) {
-  const draft = usePromptDraftStorage({
-    kind: "thread",
-    projectId: PERSONAL_PROJECT_ID,
-    threadId,
-  });
+const threadDraftScope = (threadId: string): PromptDraftScope => ({
+  kind: "thread",
+  projectId: PERSONAL_PROJECT_ID,
+  threadId,
+});
+
+const THREAD_SEED_DRAFT: PromptDraftState = {
+  text: "Before ideas.md after",
+  mentions: [
+    {
+      start: 7,
+      end: 15,
+      resource: {
+        kind: "plugin",
+        pluginId: "demo",
+        icon: null,
+        itemId: "notes:work/ideas.md",
+        label: "ideas.md",
+      },
+    },
+  ],
+  attachments: [
+    {
+      type: "localFile",
+      path: "uploads/spec.md",
+      name: "spec.md",
+      sizeBytes: 42,
+    },
+  ],
+};
+
+function DraftViewer({ scope }: { scope: PromptDraftScope }) {
+  const draft = usePromptDraftStorage(scope);
 
   return (
     <div>
@@ -184,80 +212,92 @@ function ThreadDraftViewer({ threadId }: { threadId: string }) {
   );
 }
 
-function NewThreadDraftViewer() {
-  const draft = usePromptDraftStorage({ kind: "new-thread" });
+const ThreadDraftViewer = ({ threadId }: { threadId: string }) => (
+  <DraftViewer scope={threadDraftScope(threadId)} />
+);
+
+const NewThreadDraftViewer = () => (
+  <DraftViewer scope={{ kind: "new-thread" }} />
+);
+
+function DraftSeeder({
+  scope,
+  label,
+  draftData,
+}: {
+  scope: PromptDraftScope;
+  label: string;
+  draftData: PromptDraftState;
+}) {
+  const draft = usePromptDraftStorage(scope);
 
   return (
-    <div>
-      <div data-testid="draft-key">{draft.storageKey}</div>
-      <div data-testid="draft-text">{draft.text}</div>
-      <div data-testid="draft-mentions">{JSON.stringify(draft.mentions)}</div>
-      <div data-testid="draft-attachments">
-        {JSON.stringify(draft.attachments)}
-      </div>
-    </div>
+    <button type="button" onClick={() => draft.setDraft(draftData)}>
+      {label}
+    </button>
   );
 }
 
-function ThreadDraftSeeder({ threadId }: { threadId: string }) {
-  const draft = usePromptDraftStorage({
-    kind: "thread",
-    projectId: PERSONAL_PROJECT_ID,
-    threadId,
+const ThreadDraftSeeder = ({ threadId }: { threadId: string }) => (
+  <DraftSeeder
+    scope={threadDraftScope(threadId)}
+    label="seed-thread"
+    draftData={THREAD_SEED_DRAFT}
+  />
+);
+
+const NewThreadDraftSeeder = () => (
+  <DraftSeeder
+    scope={{ kind: "new-thread" }}
+    label="seed-new-thread"
+    draftData={{ text: "new-thread seed", mentions: [], attachments: [] }}
+  />
+);
+
+function ComposerCustomizationMount() {
+  const composerHost = usePluginComposerHost();
+
+  const { projectId, threadId } = useParams<{
+    projectId?: string;
+    threadId?: string;
+  }>();
+
+  const scope =
+    composerHost?.scope ??
+    (threadId !== undefined
+      ? ({ kind: "thread", threadId } as const)
+      : ({ kind: "new-thread", projectId: projectId ?? null } as const));
+
+  const view = usePluginComposerViewModel({
+    scope,
+    layout: "expanded",
+    text: "",
+    attachmentCount: 0,
+    isRunning: false,
+    isSubmitting: false,
   });
 
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        draft.setDraft({
-          text: "Before ideas.md after",
-          mentions: [
-            {
-              start: 7,
-              end: 15,
-              resource: {
-                kind: "plugin",
-                pluginId: "demo",
-                icon: null,
-                itemId: "notes:work/ideas.md",
-                label: "ideas.md",
-              },
-            },
-          ],
-          attachments: [
-            {
-              type: "localFile",
-              path: "uploads/spec.md",
-              name: "spec.md",
-              sizeBytes: 42,
-            },
-          ],
-        })
-      }
-    >
-      seed-thread
-    </button>
-  );
+  return <ComposerActionsSlot view={view} />;
 }
 
-function NewThreadDraftSeeder() {
-  const draft = usePromptDraftStorage({ kind: "new-thread" });
-
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        draft.setDraft({
-          text: "new-thread seed",
-          mentions: [],
-          attachments: [],
-        })
-      }
-    >
-      seed-new-thread
-    </button>
-  );
+function makeEditorBridge(host: PluginComposerHost): ComposerEditorBridge {
+  return {
+    openPopup: () => false,
+    closePopup: () => false,
+    isPopupOpen: () => false,
+    host,
+    pluginCustomizable: true,
+    state: {
+      layout: "expanded",
+      isRunning: false,
+      isSubmitting: false,
+      isSubmittingBlocked: false,
+      submittingBlockedReason: null,
+      isAttaching: false,
+      attachmentError: null,
+    },
+    insertAtCursor: () => true,
+  };
 }
 
 describe("useComposer", () => {
@@ -382,32 +422,6 @@ describe("useComposer", () => {
         ],
       }),
     );
-  }
-
-  function ComposerCustomizationMount() {
-    const composerHost = usePluginComposerHost();
-
-    const { projectId, threadId } = useParams<{
-      projectId?: string;
-      threadId?: string;
-    }>();
-
-    const scope =
-      composerHost?.scope ??
-      (threadId !== undefined
-        ? ({ kind: "thread", threadId } as const)
-        : ({ kind: "new-thread", projectId: projectId ?? null } as const));
-
-    const view = usePluginComposerViewModel({
-      scope,
-      layout: "expanded",
-      text: "",
-      attachmentCount: 0,
-      isRunning: false,
-      isSubmitting: false,
-    });
-
-    return <ComposerActionsSlot view={view} />;
   }
 
   it("does not re-render a plugin that never reads the text while the draft changes", () => {
@@ -1372,30 +1386,14 @@ describe("useComposer", () => {
       );
     }
 
-    const readyEditor: ComposerEditorBridge = {
-      openPopup: () => false,
-      closePopup: () => false,
-      isPopupOpen: () => false,
-      host: {
-        scope: { kind: "thread", threadId: "thr_submit" },
-        textEffectKey: "thread:thr_submit",
-        getCurrent: () => draft,
-        subscribeDraft: () => () => {},
-        setDraft: () => {},
-        focus: () => {},
-      },
-      pluginCustomizable: true,
-      state: {
-        layout: "expanded",
-        isRunning: false,
-        isSubmitting: false,
-        isSubmittingBlocked: false,
-        submittingBlockedReason: null,
-        isAttaching: false,
-        attachmentError: null,
-      },
-      insertAtCursor: () => true,
-    };
+    const readyEditor = makeEditorBridge({
+      scope: { kind: "thread", threadId: "thr_submit" },
+      textEffectKey: "thread:thr_submit",
+      getCurrent: () => draft,
+      subscribeDraft: () => () => {},
+      setDraft: () => {},
+      focus: () => {},
+    });
 
     publishComposerEditorBridge("thread:thr_submit", readyEditor);
 
@@ -1432,32 +1430,6 @@ describe("useComposer", () => {
 });
 
 describe("useComposer().experimental_setSelection", () => {
-  function ComposerCustomizationMount() {
-    const composerHost = usePluginComposerHost();
-
-    const { projectId, threadId } = useParams<{
-      projectId?: string;
-      threadId?: string;
-    }>();
-
-    const scope =
-      composerHost?.scope ??
-      (threadId !== undefined
-        ? ({ kind: "thread", threadId } as const)
-        : ({ kind: "new-thread", projectId: projectId ?? null } as const));
-
-    const view = usePluginComposerViewModel({
-      scope,
-      layout: "expanded",
-      text: "",
-      attachmentCount: 0,
-      isRunning: false,
-      isSubmitting: false,
-    });
-
-    return <ComposerActionsSlot view={view} />;
-  }
-
   function registerSelectionProbe(
     onRender: (
       composer: PluginComposerApi,
@@ -1472,21 +1444,17 @@ describe("useComposer().experimental_setSelection", () => {
       return <div>selection probe</div>;
     }
 
-    setPluginSlotRegistrations("demo", {
-      homepageSections: [],
-      settingsSections: [],
-      navPanels: [],
-      threadPanelActions: [],
-      sidebarFooterActions: [],
-      fileOpeners: [],
-      messageDirectives: [],
-      composerCustomizations: [
-        {
-          id: "selection",
-          actions: [{ id: "probe", component: SelectionProbe }],
-        },
-      ],
-    });
+    setPluginSlotRegistrations(
+      "demo",
+      registrationSet({
+        composerCustomizations: [
+          {
+            id: "selection",
+            actions: [{ id: "probe", component: SelectionProbe }],
+          },
+        ],
+      }),
+    );
   }
 
   const emptyDraft: PromptDraftState = {
@@ -1558,23 +1526,7 @@ describe("useComposer().experimental_setSelection", () => {
       },
     };
 
-    const editor: ComposerEditorBridge = {
-      openPopup: () => false,
-      closePopup: () => false,
-      isPopupOpen: () => false,
-      host,
-      pluginCustomizable: true,
-      state: {
-        layout: "expanded",
-        isRunning: false,
-        isSubmitting: false,
-        isSubmittingBlocked: false,
-        submittingBlockedReason: null,
-        isAttaching: false,
-        attachmentError: null,
-      },
-      insertAtCursor: () => true,
-    };
+    const editor = makeEditorBridge(host);
 
     publishComposerEditorBridge("thread:thr_selection", editor);
 
@@ -2364,6 +2316,49 @@ describe("plugin file opener tabs", () => {
     );
   }
 
+  function makeWorkspaceOpenerTab({
+    actionId = "file-opener:editor",
+    pluginId = "notes",
+    path,
+    title,
+    lineRange,
+  }: {
+    actionId?: string;
+    pluginId?: string;
+    path: string;
+    title: string;
+    lineRange: { startLineNumber: number; endLineNumber: number };
+  }) {
+    return {
+      ...createPluginPanelFixedPanelTab({
+        actionId,
+        paramsJson: JSON.stringify({
+          path,
+          source: {
+            kind: "workspace",
+            threadId: null,
+            environmentId: "env_1",
+            projectId: null,
+          },
+        }),
+        pluginId,
+        title,
+      }),
+      fileOpenerOwner: {
+        kind: "workspace-file-preview" as const,
+        environmentId: "env_1",
+        projectId: null,
+        tab: {
+          lineRange,
+          path,
+          source: { kind: "working-tree" as const },
+          statusLabel: null,
+        },
+        threadId: null,
+      },
+    };
+  }
+
   it("renders a registered opener with parsed path and source", () => {
     setPluginSlotRegistrations(
       "notes",
@@ -2386,34 +2381,11 @@ describe("plugin file opener tabs", () => {
       }),
     );
 
-    const tab = {
-      ...createPluginPanelFixedPanelTab({
-        actionId: "file-opener:editor",
-        paramsJson: JSON.stringify({
-          path: "notes/todo.md",
-          source: {
-            kind: "workspace",
-            threadId: null,
-            environmentId: "env_1",
-            projectId: null,
-          },
-        }),
-        pluginId: "notes",
-        title: "todo.md",
-      }),
-      fileOpenerOwner: {
-        kind: "workspace-file-preview" as const,
-        environmentId: "env_1",
-        projectId: null,
-        tab: {
-          lineRange: { startLineNumber: 7, endLineNumber: 9 },
-          path: "notes/todo.md",
-          source: { kind: "working-tree" as const },
-          statusLabel: null,
-        },
-        threadId: null,
-      },
-    };
+    const tab = makeWorkspaceOpenerTab({
+      path: "notes/todo.md",
+      title: "todo.md",
+      lineRange: { startLineNumber: 7, endLineNumber: 9 },
+    });
 
     render(
       <PluginPanelTabContent
@@ -2594,34 +2566,13 @@ describe("plugin file opener tabs", () => {
   });
 
   it("uses the owner when the opener is gone and a placeholder for junk params", () => {
-    const orphanTab = {
-      ...createPluginPanelFixedPanelTab({
-        actionId: "file-opener:gone",
-        paramsJson: JSON.stringify({
-          path: "a.md",
-          source: {
-            kind: "workspace",
-            threadId: null,
-            environmentId: "env_1",
-            projectId: null,
-          },
-        }),
-        pluginId: "ghost",
-        title: "a.md",
-      }),
-      fileOpenerOwner: {
-        kind: "workspace-file-preview" as const,
-        environmentId: "env_1",
-        projectId: null,
-        tab: {
-          lineRange: { startLineNumber: 3, endLineNumber: 4 },
-          path: "a.md",
-          source: { kind: "working-tree" as const },
-          statusLabel: null,
-        },
-        threadId: null,
-      },
-    };
+    const orphanTab = makeWorkspaceOpenerTab({
+      actionId: "file-opener:gone",
+      pluginId: "ghost",
+      path: "a.md",
+      title: "a.md",
+      lineRange: { startLineNumber: 3, endLineNumber: 4 },
+    });
 
     const { unmount } = render(
       <PluginPanelTabContent

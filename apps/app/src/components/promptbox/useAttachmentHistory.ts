@@ -820,22 +820,14 @@ export function useAttachmentHistory({
 
   return {
     nativeFilePathsRef,
-    attachmentNamesRef,
-    attachmentItemsRef,
     attachmentTargetHostIdRef,
-    localAttachmentHostIdRef,
-    imageAliasHighWaterRef,
-    pendingImageAnchorsRef,
-    onAttachFilesRef,
-    onUpdateAttachmentsRef,
     attachmentDraftKeyRef,
-    setAttachmentPresence,
+    onAttachFilesRef,
     setAttachmentPresenceRef: useLatestRef(setAttachmentPresence),
     attachFilesWithHistory,
     attachFilesWithHistoryRef: useLatestRef(attachFilesWithHistory),
     removeAttachment,
     imageAnchorHandlersRef,
-    insertImageAnchorAtPoint,
     insertImageAnchorAtPointRef: useLatestRef(insertImageAnchorAtPoint),
   };
 }

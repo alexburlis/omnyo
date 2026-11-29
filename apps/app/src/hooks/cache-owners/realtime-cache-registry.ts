@@ -112,18 +112,6 @@ interface TimelineInvalidationQueryKeysArgs {
   queryKeys: readonly QueryKey[];
 }
 
-interface ScheduleTrailingActiveRefetchArgs {
-  includeInactive?: boolean;
-  exact: boolean;
-  queryClient: QueryClient;
-  queryKey: QueryKey;
-}
-
-interface CancelTrailingActiveRefetchArgs {
-  queryClient: QueryClient;
-  queryKey: QueryKey;
-}
-
 const trailingActiveRefetchUnsubscribers = new WeakMap<
   QueryClient,
   Map<string, () => void>
@@ -138,13 +126,6 @@ const throttledActiveRefetchEntries = new WeakMap<
   QueryClient,
   Map<string, ThrottledActiveRefetchEntry>
 >();
-
-interface ThrottledActiveRefetchArgs {
-  exact: boolean;
-  minIntervalMs: number;
-  queryClient: QueryClient;
-  queryKey: QueryKey;
-}
 
 const WORK_STATUS_REFETCH_MIN_INTERVAL_MS = 1_000;
 
@@ -188,12 +169,12 @@ function hasActiveQueries(
   );
 }
 
-function refetchActiveQueriesWithoutCanceling({
-  exact,
+function refetchActiveQueriesWithoutCanceling(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  exact: boolean,
   includeInactive = false,
-  queryClient,
-  queryKey,
-}: ScheduleTrailingActiveRefetchArgs): void {
+): void {
   const hadActiveFetch = hasFetchingQueries(
     queryClient,
     queryKey,
@@ -209,21 +190,21 @@ function refetchActiveQueriesWithoutCanceling({
     .catch(() => {});
 
   if (hadActiveFetch) {
-    scheduleTrailingActiveRefetch({
-      exact,
-      includeInactive,
+    scheduleTrailingActiveRefetch(
       queryClient,
       queryKey,
-    });
+      exact,
+      includeInactive,
+    );
   }
 }
 
-function invalidateQueryKeyWithThrottledActiveRefetch({
-  exact,
-  minIntervalMs,
-  queryClient,
-  queryKey,
-}: ThrottledActiveRefetchArgs): void {
+function invalidateQueryKeyWithThrottledActiveRefetch(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  exact: boolean,
+  minIntervalMs: number,
+): void {
   queryClient.invalidateQueries({ exact, queryKey, refetchType: "none" });
 
   const scheduleKey = timelineInvalidationKey(queryKey);
@@ -242,7 +223,7 @@ function invalidateQueryKeyWithThrottledActiveRefetch({
 
   const run = () => {
     entries.set(scheduleKey, { lastRunAt: Date.now(), timer: null });
-    refetchActiveQueriesWithoutCanceling({ exact, queryClient, queryKey });
+    refetchActiveQueriesWithoutCanceling(queryClient, queryKey, exact);
   };
 
   const lastRunAt = entry?.lastRunAt ?? Number.NEGATIVE_INFINITY;
@@ -257,12 +238,12 @@ function invalidateQueryKeyWithThrottledActiveRefetch({
   entries.set(scheduleKey, { lastRunAt, timer: setTimeout(run, delayMs) });
 }
 
-function scheduleTrailingActiveRefetch({
-  exact,
+function scheduleTrailingActiveRefetch(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  exact: boolean,
   includeInactive = false,
-  queryClient,
-  queryKey,
-}: ScheduleTrailingActiveRefetchArgs): void {
+): void {
   const scheduleKey = timelineInvalidationKey(queryKey);
   let unsubscribers = trailingActiveRefetchUnsubscribers.get(queryClient);
 
@@ -312,10 +293,10 @@ function scheduleTrailingActiveRefetch({
   unsubscribers.set(scheduleKey, unsubscribe);
 }
 
-function cancelTrailingActiveRefetch({
-  queryClient,
-  queryKey,
-}: CancelTrailingActiveRefetchArgs): void {
+function cancelTrailingActiveRefetch(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+): void {
   const unsubscribers = trailingActiveRefetchUnsubscribers.get(queryClient);
 
   if (!unsubscribers) {
@@ -359,12 +340,12 @@ export function invalidateQueryKeysWithoutCancelingActiveFetches({
     queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false });
 
     if (hadActiveFetch) {
-      scheduleTrailingActiveRefetch({
-        exact: false,
-        includeInactive,
+      scheduleTrailingActiveRefetch(
         queryClient,
         queryKey,
-      });
+        false,
+        includeInactive,
+      );
     }
   }
 }
@@ -374,7 +355,7 @@ function invalidateTerminalTimelineQueryKeys({
   queryKeys,
 }: TimelineInvalidationQueryKeysArgs): void {
   for (const queryKey of queryKeys) {
-    cancelTrailingActiveRefetch({ queryClient, queryKey });
+    cancelTrailingActiveRefetch(queryClient, queryKey);
     void queryClient.cancelQueries({ queryKey });
     queryClient.invalidateQueries({ queryKey });
   }
@@ -986,24 +967,24 @@ function invalidateThreadListQueries(
       continue;
     }
 
-    invalidateQueryKeyWithThrottledActiveRefetch({
-      exact: true,
-      minIntervalMs: THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
+    invalidateQueryKeyWithThrottledActiveRefetch(
       queryClient,
       queryKey,
-    });
+      true,
+      THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
+    );
   }
 
   for (const queryKey of [
     ...(includeSidebar ? [sidebarNavigationQueryKey()] : []),
     threadSearchQueryKeyPrefix(),
   ]) {
-    invalidateQueryKeyWithThrottledActiveRefetch({
-      exact: false,
-      minIntervalMs: THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
+    invalidateQueryKeyWithThrottledActiveRefetch(
       queryClient,
       queryKey,
-    });
+      false,
+      THREAD_LIST_REFETCH_MIN_INTERVAL_MS,
+    );
   }
 }
 
@@ -1414,12 +1395,12 @@ function dirtyEnvironmentLiveWorkspaceStateQueries({
   queryClient,
 }: EnvironmentRealtimeDirtyContext): void {
   bumpDiffPatchFreshnessGeneration(environmentId);
-  invalidateQueryKeyWithThrottledActiveRefetch({
-    exact: false,
-    minIntervalMs: WORK_STATUS_REFETCH_MIN_INTERVAL_MS,
+  invalidateQueryKeyWithThrottledActiveRefetch(
     queryClient,
-    queryKey: environmentWorkStatusQueryKeyPrefix(environmentId),
-  });
+    environmentWorkStatusQueryKeyPrefix(environmentId),
+    false,
+    WORK_STATUS_REFETCH_MIN_INTERVAL_MS,
+  );
   queryClient.invalidateQueries({
     queryKey: environmentFilePreviewQueryKeyPrefix(environmentId),
   });

@@ -183,25 +183,9 @@ interface MarkdownAnchorProps
   rewriteLocalhostLinks?: boolean;
 }
 
-interface IsMarkdownAppRouteHrefArgs {
-  href: string | undefined;
-}
-
-interface BuildMarkdownComponentsArgs {
-  threadMentions?: MarkdownThreadMentions;
-  promptMentions?: ResolvedPromptMentions;
-  hasMessageDirectives: boolean;
-}
-
 interface ResolvedPromptMentions {
   mentions: readonly IndexedPromptMention[];
   resolveMentionLink?: PromptMentionLinkResolver;
-}
-
-interface BuildLocalAwareUrlTransformArgs {
-  fallbackUrlTransform: UrlTransform | undefined;
-  localFileRouting: MarkdownLocalFileLinkRouting | undefined;
-  localImageRouting: MarkdownLocalImageRouting | undefined;
 }
 
 interface ResolvedMarkdownLocalFileTarget {
@@ -218,51 +202,6 @@ interface MarkdownImageRendererArgs {
   src: ComponentPropsWithoutRef<"img">["src"];
 }
 
-interface ResolveMarkdownSourceMediaArgs {
-  media: MarkdownSourceMedia;
-  preferredTheme: Theme;
-}
-
-interface AreMarkdownAbsoluteLocalFileLinkRoutingsEqualArgs {
-  next: MarkdownAbsoluteLocalFileLinkRouting | undefined;
-  previous: MarkdownAbsoluteLocalFileLinkRouting | undefined;
-}
-
-interface AreMarkdownRelativeLocalFileLinkRoutingsEqualArgs {
-  next: MarkdownRelativeLocalFileLinkRouting | undefined;
-  previous: MarkdownRelativeLocalFileLinkRouting | undefined;
-}
-
-interface AreMarkdownLocalFileLinkRoutingsEqualArgs {
-  next: MarkdownLocalFileLinkRouting | undefined;
-  previous: MarkdownLocalFileLinkRouting | undefined;
-}
-
-interface AreMarkdownLocalImageRoutingsEqualArgs {
-  next: MarkdownLocalImageRouting | undefined;
-  previous: MarkdownLocalImageRouting | undefined;
-}
-
-interface AreMarkdownLinkRoutingsEqualArgs {
-  next: MarkdownLinkRouting | undefined;
-  previous: MarkdownLinkRouting | undefined;
-}
-
-interface AreMarkdownThreadMentionsEqualArgs {
-  next: MarkdownThreadMentions | undefined;
-  previous: MarkdownThreadMentions | undefined;
-}
-
-interface AreMarkdownPromptMentionsEqualArgs {
-  next: MarkdownPromptMentions | undefined;
-  previous: MarkdownPromptMentions | undefined;
-}
-
-interface AreMarkdownMessageDirectivesEqualArgs {
-  next: MarkdownMessageDirectives | undefined;
-  previous: MarkdownMessageDirectives | undefined;
-}
-
 interface ExpandedMarkdownImage {
   imageSources: readonly string[];
   index: number;
@@ -272,11 +211,6 @@ interface ExpandedMarkdownImage {
 type ExpandedMarkdownImageSetter = Dispatch<
   SetStateAction<ExpandedMarkdownImage | null>
 >;
-
-interface SetMarkdownContentWidthVariableArgs {
-  element: HTMLElement;
-  width: number;
-}
 
 type MarkdownPreviewPropsEqual = (
   previous: MarkdownPreviewProps,
@@ -390,15 +324,11 @@ function rememberStreamedMarkdownOwner(owner: string): void {
   }
 }
 
-function resolveMarkdownCodeCollapse({
-  owner,
-  streamingTail,
-  timeline,
-}: {
-  owner: string | undefined;
-  streamingTail: boolean;
-  timeline: boolean;
-}): MarkdownCodeCollapse {
+function resolveMarkdownCodeCollapse(
+  owner: string | undefined,
+  streamingTail: boolean,
+  timeline: boolean,
+): MarkdownCodeCollapse {
   if (!timeline || streamingTail || owner === undefined) return "off";
 
   return streamedMarkdownOwners.has(owner) ? "expanded" : "collapsed";
@@ -416,37 +346,35 @@ function countMarkdownCodeLines(code: string): number {
   return lines;
 }
 
-function resolveRehypePlugins({
-  rehypeKatex,
-}: {
-  rehypeKatex: RehypeKatex | null;
-}): MarkdownRehypePlugins {
-  const base = MARKDOWN_PLAIN_REHYPE_PLUGINS;
-
-  return rehypeKatex === null ? base : [...base, rehypeKatex];
+function resolveRehypePlugins(
+  rehypeKatex: RehypeKatex | null,
+): MarkdownRehypePlugins {
+  return rehypeKatex === null
+    ? MARKDOWN_PLAIN_REHYPE_PLUGINS
+    : [...MARKDOWN_PLAIN_REHYPE_PLUGINS, rehypeKatex];
 }
 
-function areMarkdownAbsoluteLocalFileLinkRoutingsEqual({
-  next,
-  previous,
-}: AreMarkdownAbsoluteLocalFileLinkRoutingsEqualArgs): boolean {
+function areAbsoluteLocalFileRoutingsEqual(
+  previous: MarkdownAbsoluteLocalFileLinkRouting | undefined,
+  next: MarkdownAbsoluteLocalFileLinkRouting | undefined,
+): boolean {
   if (previous === next) return true;
 
   if (previous === undefined || next === undefined) return false;
 
   if (previous.kind !== next.kind) return false;
 
-  if (previous.kind === "trusted-host" || next.kind === "trusted-host") {
-    return true;
-  }
-
-  return previous.rootPath === next.rootPath;
+  return (
+    previous.kind === "trusted-host" ||
+    next.kind === "trusted-host" ||
+    previous.rootPath === next.rootPath
+  );
 }
 
-function areMarkdownRelativeLocalFileLinkRoutingsEqual({
-  next,
-  previous,
-}: AreMarkdownRelativeLocalFileLinkRoutingsEqualArgs): boolean {
+function areRelativeLocalFileRoutingsEqual(
+  previous: MarkdownRelativeLocalFileLinkRouting | undefined,
+  next: MarkdownRelativeLocalFileLinkRouting | undefined,
+): boolean {
   if (previous === next) return true;
 
   if (previous === undefined || next === undefined) return false;
@@ -456,52 +384,52 @@ function areMarkdownRelativeLocalFileLinkRoutingsEqual({
   );
 }
 
-function areMarkdownLocalFileLinkRoutingsEqual({
-  next,
-  previous,
-}: AreMarkdownLocalFileLinkRoutingsEqualArgs): boolean {
+function areMarkdownLocalFileLinkRoutingsEqual(
+  previous: MarkdownLocalFileLinkRouting | undefined,
+  next: MarkdownLocalFileLinkRouting | undefined,
+): boolean {
   if (previous === next) return true;
 
   if (previous === undefined || next === undefined) return false;
 
   return (
     previous.onOpenLink === next.onOpenLink &&
-    areMarkdownAbsoluteLocalFileLinkRoutingsEqual({
-      next: next.absoluteLinks,
-      previous: previous.absoluteLinks,
-    }) &&
-    areMarkdownRelativeLocalFileLinkRoutingsEqual({
-      next: next.relativeLinks,
-      previous: previous.relativeLinks,
-    })
+    areAbsoluteLocalFileRoutingsEqual(
+      previous.absoluteLinks,
+      next.absoluteLinks,
+    ) &&
+    areRelativeLocalFileRoutingsEqual(
+      previous.relativeLinks,
+      next.relativeLinks,
+    )
   );
 }
 
-function areMarkdownLocalImageRoutingsEqual({
-  next,
-  previous,
-}: AreMarkdownLocalImageRoutingsEqualArgs): boolean {
+function areMarkdownLocalImageRoutingsEqual(
+  previous: MarkdownLocalImageRouting | undefined,
+  next: MarkdownLocalImageRouting | undefined,
+): boolean {
   if (previous === next) return true;
 
   if (previous === undefined || next === undefined) return false;
 
   return (
     previous.resolveSrc === next.resolveSrc &&
-    areMarkdownAbsoluteLocalFileLinkRoutingsEqual({
-      next: next.absolutePaths,
-      previous: previous.absolutePaths,
-    }) &&
-    areMarkdownRelativeLocalFileLinkRoutingsEqual({
-      next: next.relativePaths,
-      previous: previous.relativePaths,
-    })
+    areAbsoluteLocalFileRoutingsEqual(
+      previous.absolutePaths,
+      next.absolutePaths,
+    ) &&
+    areRelativeLocalFileRoutingsEqual(
+      previous.relativePaths,
+      next.relativePaths,
+    )
   );
 }
 
-function areMarkdownLinkRoutingsEqual({
-  next,
-  previous,
-}: AreMarkdownLinkRoutingsEqualArgs): boolean {
+function areMarkdownLinkRoutingsEqual(
+  previous: MarkdownLinkRouting | undefined,
+  next: MarkdownLinkRouting | undefined,
+): boolean {
   if (previous === next) return true;
 
   if (previous === undefined || next === undefined) return false;
@@ -509,21 +437,15 @@ function areMarkdownLinkRoutingsEqual({
   return (
     previous.onOpenLink === next.onOpenLink &&
     previous.previewThreadId === next.previewThreadId &&
-    areMarkdownLocalFileLinkRoutingsEqual({
-      next: next.localFile,
-      previous: previous.localFile,
-    }) &&
-    areMarkdownLocalImageRoutingsEqual({
-      next: next.localImage,
-      previous: previous.localImage,
-    })
+    areMarkdownLocalFileLinkRoutingsEqual(previous.localFile, next.localFile) &&
+    areMarkdownLocalImageRoutingsEqual(previous.localImage, next.localImage)
   );
 }
 
-function areMarkdownThreadMentionsEqual({
-  next,
-  previous,
-}: AreMarkdownThreadMentionsEqualArgs): boolean {
+function areMarkdownThreadMentionsEqual(
+  previous: MarkdownThreadMentions | undefined,
+  next: MarkdownThreadMentions | undefined,
+): boolean {
   if (previous === next) return true;
 
   if (previous === undefined || next === undefined) return false;
@@ -534,10 +456,10 @@ function areMarkdownThreadMentionsEqual({
   );
 }
 
-function areMarkdownPromptMentionsEqual({
-  next,
-  previous,
-}: AreMarkdownPromptMentionsEqualArgs): boolean {
+function areMarkdownPromptMentionsEqual(
+  previous: MarkdownPromptMentions | undefined,
+  next: MarkdownPromptMentions | undefined,
+): boolean {
   if (previous === next) return true;
 
   if (previous === undefined || next === undefined) return false;
@@ -548,10 +470,10 @@ function areMarkdownPromptMentionsEqual({
   );
 }
 
-function areMarkdownMessageDirectivesEqual({
-  next,
-  previous,
-}: AreMarkdownMessageDirectivesEqualArgs): boolean {
+function areMarkdownMessageDirectivesEqual(
+  previous: MarkdownMessageDirectives | undefined,
+  next: MarkdownMessageDirectives | undefined,
+): boolean {
   if (previous === next) return true;
 
   if (previous === undefined || next === undefined) return false;
@@ -581,24 +503,21 @@ const areMarkdownPreviewPropsEqual: MarkdownPreviewPropsEqual = (
   previous.streamingTailOwner === next.streamingTailOwner &&
   (previous.streamingWords ?? false) === (next.streamingWords ?? false) &&
   previous.urlTransform === next.urlTransform &&
-  areMarkdownThreadMentionsEqual({
-    next: next.threadMentions,
-    previous: previous.threadMentions,
-  }) &&
-  areMarkdownPromptMentionsEqual({
-    next: next.promptMentions,
-    previous: previous.promptMentions,
-  }) &&
-  areMarkdownMessageDirectivesEqual({
-    next: next.messageDirectives,
-    previous: previous.messageDirectives,
-  }) &&
-  areMarkdownLinkRoutingsEqual({
-    next: next.linkRouting,
-    previous: previous.linkRouting,
-  });
+  areMarkdownThreadMentionsEqual(
+    previous.threadMentions,
+    next.threadMentions,
+  ) &&
+  areMarkdownPromptMentionsEqual(
+    previous.promptMentions,
+    next.promptMentions,
+  ) &&
+  areMarkdownMessageDirectivesEqual(
+    previous.messageDirectives,
+    next.messageDirectives,
+  ) &&
+  areMarkdownLinkRoutingsEqual(previous.linkRouting, next.linkRouting);
 
-function isMarkdownAppRouteHref({ href }: IsMarkdownAppRouteHrefArgs): boolean {
+function isMarkdownAppRouteHref(href: string | undefined): boolean {
   if (!href || typeof window === "undefined") {
     return false;
   }
@@ -656,11 +575,11 @@ function resolveMarkdownLocalFileTarget(
       };
 }
 
-function buildLocalAwareUrlTransform({
-  fallbackUrlTransform,
-  localFileRouting,
-  localImageRouting,
-}: BuildLocalAwareUrlTransformArgs): UrlTransform {
+function buildLocalAwareUrlTransform(
+  fallbackUrlTransform: UrlTransform | undefined,
+  localFileRouting: MarkdownLocalFileLinkRouting | undefined,
+  localImageRouting: MarkdownLocalImageRouting | undefined,
+): UrlTransform {
   return (value, key, node) => {
     if (key === "href" && localFileRouting !== undefined) {
       const localFile = resolveMarkdownLocalFileTarget(
@@ -700,13 +619,10 @@ function hasMarkdownFileExtension(path: string): boolean {
   return /\.(?:md|markdown)$/iu.test(path);
 }
 
-function resolveInlineCodeMarkdownFileHref({
-  codeText,
-  localFileRouting,
-}: {
-  codeText: string;
-  localFileRouting: MarkdownLocalFileLinkRouting | undefined;
-}): string | null {
+function resolveInlineCodeMarkdownFileHref(
+  codeText: string,
+  localFileRouting: MarkdownLocalFileLinkRouting | undefined,
+): string | null {
   if (
     localFileRouting === undefined ||
     codeText.length === 0 ||
@@ -845,7 +761,7 @@ function MarkdownPlainAnchor({
     href,
   });
 
-  const isAppRouteHref = isMarkdownAppRouteHref({ href: rewrittenHref });
+  const isAppRouteHref = isMarkdownAppRouteHref(rewrittenHref);
 
   const localFileLink =
     !isAppRouteHref && localFileRouting
@@ -1131,10 +1047,10 @@ function MarkdownCode({
     );
   }
 
-  const markdownFileHref = resolveInlineCodeMarkdownFileHref({
+  const markdownFileHref = resolveInlineCodeMarkdownFileHref(
     codeText,
-    localFileRouting: linkRouting?.localFile,
-  });
+    linkRouting?.localFile,
+  );
 
   if (markdownFileHref !== null) {
     return (
@@ -1162,53 +1078,44 @@ function MarkdownPre({ children }: MarkdownPreProps) {
   return <>{children}</>;
 }
 
-function MarkdownH1({ children }: MarkdownHeadingProps) {
-  return (
-    <h1 className="mb-2 mt-4 text-lg font-semibold text-foreground first:mt-0">
-      {children}
-    </h1>
-  );
+function createMarkdownHeading(
+  Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6",
+  className: string,
+) {
+  return function MarkdownHeading({ children }: MarkdownHeadingProps) {
+    return <Tag className={className}>{children}</Tag>;
+  };
 }
 
-function MarkdownH2({ children }: MarkdownHeadingProps) {
-  return (
-    <h2 className="mb-2 mt-4 text-base font-semibold text-foreground first:mt-0">
-      {children}
-    </h2>
-  );
-}
+const MarkdownH1 = createMarkdownHeading(
+  "h1",
+  "mb-2 mt-4 text-lg font-semibold text-foreground first:mt-0",
+);
 
-function MarkdownH3({ children }: MarkdownHeadingProps) {
-  return (
-    <h3 className="mb-2 mt-3 text-sm font-semibold text-foreground first:mt-0">
-      {children}
-    </h3>
-  );
-}
+const MarkdownH2 = createMarkdownHeading(
+  "h2",
+  "mb-2 mt-4 text-base font-semibold text-foreground first:mt-0",
+);
 
-function MarkdownH4({ children }: MarkdownHeadingProps) {
-  return (
-    <h4 className="mb-1 mt-3 text-sm font-medium text-foreground first:mt-0">
-      {children}
-    </h4>
-  );
-}
+const MarkdownH3 = createMarkdownHeading(
+  "h3",
+  "mb-2 mt-3 text-sm font-semibold text-foreground first:mt-0",
+);
 
-function MarkdownH5({ children }: MarkdownHeadingProps) {
-  return (
-    <h5 className="mb-1 mt-2 text-sm font-semibold uppercase text-muted-foreground first:mt-0">
-      {children}
-    </h5>
-  );
-}
+const MarkdownH4 = createMarkdownHeading(
+  "h4",
+  "mb-1 mt-3 text-sm font-medium text-foreground first:mt-0",
+);
 
-function MarkdownH6({ children }: MarkdownHeadingProps) {
-  return (
-    <h6 className="mb-1 mt-2 text-xs font-semibold uppercase text-muted-foreground first:mt-0">
-      {children}
-    </h6>
-  );
-}
+const MarkdownH5 = createMarkdownHeading(
+  "h5",
+  "mb-1 mt-2 text-sm font-semibold uppercase text-muted-foreground first:mt-0",
+);
+
+const MarkdownH6 = createMarkdownHeading(
+  "h6",
+  "mb-1 mt-2 text-xs font-semibold uppercase text-muted-foreground first:mt-0",
+);
 
 function MarkdownParagraph({
   children,
@@ -1463,10 +1370,10 @@ function parseMarkdownSourceColorScheme(media: string): Theme | null {
   return null;
 }
 
-function resolveMarkdownSourceMedia({
-  media,
-  preferredTheme,
-}: ResolveMarkdownSourceMediaArgs): MarkdownSourceMedia {
+function resolveMarkdownSourceMedia(
+  media: MarkdownSourceMedia,
+  preferredTheme: Theme,
+): MarkdownSourceMedia {
   if (!media) return media;
 
   const colorScheme = parseMarkdownSourceColorScheme(media);
@@ -1865,7 +1772,7 @@ function MarkdownSource({
   return (
     <source
       {...sourceProps}
-      media={resolveMarkdownSourceMedia({ media, preferredTheme })}
+      media={resolveMarkdownSourceMedia(media, preferredTheme)}
     />
   );
 }
@@ -1895,11 +1802,11 @@ const BASE_MARKDOWN_COMPONENTS: Components = {
   ul: MarkdownUnorderedList,
 };
 
-function buildMarkdownComponents({
-  threadMentions,
-  promptMentions,
-  hasMessageDirectives,
-}: BuildMarkdownComponentsArgs): Components {
+function buildMarkdownComponents(
+  threadMentions: MarkdownThreadMentions | undefined,
+  promptMentions: ResolvedPromptMentions | undefined,
+  hasMessageDirectives: boolean,
+): Components {
   const components: Components = { ...BASE_MARKDOWN_COMPONENTS };
 
   if (threadMentions !== undefined) {
@@ -1922,10 +1829,10 @@ function buildMarkdownComponents({
   return components;
 }
 
-function setMarkdownContentWidthVariable({
-  element,
-  width,
-}: SetMarkdownContentWidthVariableArgs): void {
+function setMarkdownContentWidthVariable(
+  element: HTMLElement,
+  width: number,
+): void {
   if (width <= 0) {
     return;
   }
@@ -1980,17 +1887,14 @@ function measureMarkdownTableGeometry(
     registration.lastClipWidth = clipWidth;
     measurements.push({
       breakout,
-      breakoutLimit: readMarkdownTableBreakoutLimit({ breakout, clip }),
+      breakoutLimit: readMarkdownTableBreakoutLimit(breakout, clip),
       contentWidth,
     });
   }
 
   for (const { breakout, breakoutLimit, contentWidth } of measurements) {
-    setMarkdownContentWidthVariable({
-      element: breakout,
-      width: contentWidth,
-    });
-    applyMarkdownTableBreakoutLimit({ breakout, measurement: breakoutLimit });
+    setMarkdownContentWidthVariable(breakout, contentWidth);
+    applyMarkdownTableBreakoutLimit(breakout, breakoutLimit);
   }
 }
 
@@ -2110,13 +2014,10 @@ function findHorizontalClipAncestor(element: HTMLElement): HTMLElement | null {
   return null;
 }
 
-function readMarkdownTableBreakoutLimit({
-  breakout,
-  clip,
-}: {
-  breakout: HTMLElement;
-  clip: HTMLElement | null;
-}): MarkdownTableBreakoutLimitMeasurement {
+function readMarkdownTableBreakoutLimit(
+  breakout: HTMLElement,
+  clip: HTMLElement | null,
+): MarkdownTableBreakoutLimitMeasurement {
   const parent = breakout.parentElement;
 
   if (!clip || !parent) {
@@ -2152,13 +2053,10 @@ function readMarkdownTableBreakoutLimit({
   return { kind: "set", value: `${parentWidth + 2 * room}px` };
 }
 
-function applyMarkdownTableBreakoutLimit({
-  breakout,
-  measurement,
-}: {
-  breakout: HTMLElement;
-  measurement: MarkdownTableBreakoutLimitMeasurement;
-}): void {
+function applyMarkdownTableBreakoutLimit(
+  breakout: HTMLElement,
+  measurement: MarkdownTableBreakoutLimitMeasurement,
+): void {
   if (measurement.kind === "remove") {
     breakout.style.removeProperty(MARKDOWN_TABLE_BREAKOUT_LIMIT_VARIABLE);
   } else if (measurement.kind === "set") {
@@ -2378,11 +2276,11 @@ function MarkdownPreviewComponent({
 
   const markdownComponents = useMemo(
     () =>
-      buildMarkdownComponents({
+      buildMarkdownComponents(
         threadMentions,
-        promptMentions: resolvedPromptMentions,
-        hasMessageDirectives: messageDirectiveMounts !== null,
-      }),
+        resolvedPromptMentions,
+        messageDirectiveMounts !== null,
+      ),
     [threadMentions, resolvedPromptMentions, messageDirectiveMounts],
   );
 
@@ -2446,11 +2344,11 @@ function MarkdownPreviewComponent({
   const resolvedUrlTransform = useMemo(
     () =>
       localFileRouting || localImageRouting
-        ? buildLocalAwareUrlTransform({
-            fallbackUrlTransform: urlTransform,
+        ? buildLocalAwareUrlTransform(
+            urlTransform,
             localFileRouting,
             localImageRouting,
-          })
+          )
         : urlTransform,
     [localFileRouting, localImageRouting, urlTransform],
   );
@@ -2458,7 +2356,7 @@ function MarkdownPreviewComponent({
   const rehypeKatex = useRehypeKatex(markdownMayContainMath(body));
 
   const rehypePlugins = useMemo(
-    () => resolveRehypePlugins({ rehypeKatex }),
+    () => resolveRehypePlugins(rehypeKatex),
     [rehypeKatex],
   );
 
@@ -2689,11 +2587,11 @@ function MarkdownPreviewComponent({
     sourcePrefix === "" &&
     (!streamingTail || hasSettledFirstMarkdownBlock(body));
 
-  const codeCollapse = resolveMarkdownCodeCollapse({
-    owner: streamingTailOwner,
+  const codeCollapse = resolveMarkdownCodeCollapse(
+    streamingTailOwner,
     streamingTail,
     timeline,
-  });
+  );
 
   const imageSources = expandedImage?.imageSources ?? [];
   const expandedImageIndex = expandedImage?.index ?? -1;

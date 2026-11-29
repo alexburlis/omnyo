@@ -828,6 +828,62 @@ export function NewThreadComposer({
     setPickedProviderMachine(null);
   }
 
+  const isProviderAvailableOnHost = useCallback(
+    (hostId: string | null, providerId: string | undefined): boolean =>
+      hostId !== null &&
+      providerId !== undefined &&
+      knownHostIds.has(hostId) &&
+      (environmentProvidersByHostId
+        .get(hostId)
+        ?.some(
+          (candidate) =>
+            candidate.id === providerId &&
+            candidate.availability?.status !== "unavailable",
+        ) ??
+        false),
+    [environmentProvidersByHostId, knownHostIds],
+  );
+
+  const resolveEffectiveEnvironmentValue = useCallback(
+    (value: string) =>
+      resolveRootComposeEffectiveEnvironmentValue({
+        defaultThreadMachineId,
+        environmentSelectionValue: value,
+        environmentProviders,
+        isProjectless,
+        knownHostIds,
+        primaryHostId,
+        projectSources,
+        reuseThreadOptions,
+        reuseThreadOptionsLoading,
+        seededReuseEnvironment,
+      }),
+    [
+      defaultThreadMachineId,
+      environmentProviders,
+      isProjectless,
+      knownHostIds,
+      primaryHostId,
+      projectSources,
+      reuseThreadOptions,
+      reuseThreadOptionsLoading,
+      seededReuseEnvironment,
+    ],
+  );
+
+  const resolveReuseEnvironmentHostId = useCallback(
+    (environmentId: string | null) =>
+      environmentId === null
+        ? null
+        : (projectThreads?.find(
+            (thread) => thread.environmentId === environmentId,
+          )?.environmentHostId ??
+          (seededReuseEnvironmentRow?.id === environmentId
+            ? seededReuseEnvironmentRow.hostId
+            : null)),
+    [projectThreads, seededReuseEnvironmentRow],
+  );
+
   const resolveProviderSelection = useCallback(
     (
       effectiveValue: string,
@@ -848,18 +904,6 @@ export function NewThreadComposer({
 
       if (provider.machineProviderId)
         return { provider, machine: null, machineChoice: "explicit" };
-
-      const usable = (hostId: string | null): boolean =>
-        hostId !== null &&
-        knownHostIds.has(hostId) &&
-        (environmentProvidersByHostId
-          .get(hostId)
-          ?.some(
-            (candidate) =>
-              candidate.id === provider.id &&
-              candidate.availability?.status !== "unavailable",
-          ) ??
-          false);
 
       const picked =
         pickedProviderMachine?.selectionValue === effectiveValue
@@ -890,7 +934,7 @@ export function NewThreadComposer({
         sources: projectSources,
         hostOrder: availableHosts.map((host) => host.id),
         connectedHostIds,
-        isUsable: usable,
+        isUsable: (hostId) => isProviderAvailableOnHost(hostId, provider.id),
       });
 
       return {
@@ -903,8 +947,7 @@ export function NewThreadComposer({
       seedOverridden,
       environmentSeed,
       environmentProviders,
-      environmentProvidersByHostId,
-      knownHostIds,
+      isProviderAvailableOnHost,
       pickedProviderMachine,
       defaultThreadMachineId,
       selectionScope,
@@ -919,18 +962,9 @@ export function NewThreadComposer({
 
   const resolveProviderRouting = useCallback(
     (environmentSelectionValue: string) => {
-      const effectiveValue = resolveRootComposeEffectiveEnvironmentValue({
-        defaultThreadMachineId,
+      const effectiveValue = resolveEffectiveEnvironmentValue(
         environmentSelectionValue,
-        environmentProviders,
-        isProjectless,
-        knownHostIds,
-        primaryHostId,
-        projectSources,
-        reuseThreadOptions,
-        reuseThreadOptionsLoading,
-        seededReuseEnvironment,
-      });
+      );
 
       const providerSelection = resolveProviderSelection(effectiveValue);
 
@@ -946,18 +980,7 @@ export function NewThreadComposer({
         ? { environmentId: parsed.environmentId }
         : {};
     },
-    [
-      environmentProviders,
-      isProjectless,
-      knownHostIds,
-      defaultThreadMachineId,
-      primaryHostId,
-      projectSources,
-      resolveProviderSelection,
-      reuseThreadOptions,
-      reuseThreadOptionsLoading,
-      seededReuseEnvironment,
-    ],
+    [resolveEffectiveEnvironmentValue, resolveProviderSelection],
   );
 
   const projectDefaultsState = resolveNewThreadProjectDefaultsState({
@@ -985,22 +1008,12 @@ export function NewThreadComposer({
     environmentProviders !== undefined;
 
   const resolveClaudeProfileHostId = useCallback(
-    (routing: { hostId?: string; environmentId?: string }) => {
-      if (routing.hostId) return routing.hostId;
-
-      if (routing.environmentId)
-        return (
-          projectThreads?.find(
-            (thread) => thread.environmentId === routing.environmentId,
-          )?.environmentHostId ??
-          (seededReuseEnvironmentRow?.id === routing.environmentId
-            ? seededReuseEnvironmentRow.hostId
-            : null)
-        );
-
-      return defaultHostId;
-    },
-    [defaultHostId, projectThreads, seededReuseEnvironmentRow],
+    (routing: { hostId?: string; environmentId?: string }) =>
+      routing.hostId ??
+      (routing.environmentId
+        ? resolveReuseEnvironmentHostId(routing.environmentId)
+        : defaultHostId),
+    [defaultHostId, resolveReuseEnvironmentHostId],
   );
 
   const creationOptions = useThreadCreationOptions({
@@ -1206,31 +1219,8 @@ export function NewThreadComposer({
   );
 
   const effectiveEnvironmentValue = useMemo(
-    () =>
-      resolveRootComposeEffectiveEnvironmentValue({
-        defaultThreadMachineId,
-        environmentSelectionValue,
-        environmentProviders,
-        isProjectless,
-        knownHostIds,
-        primaryHostId,
-        projectSources,
-        reuseThreadOptions,
-        reuseThreadOptionsLoading,
-        seededReuseEnvironment,
-      }),
-    [
-      environmentSelectionValue,
-      environmentProviders,
-      isProjectless,
-      knownHostIds,
-      defaultThreadMachineId,
-      primaryHostId,
-      projectSources,
-      reuseThreadOptions,
-      reuseThreadOptionsLoading,
-      seededReuseEnvironment,
-    ],
+    () => resolveEffectiveEnvironmentValue(environmentSelectionValue),
+    [environmentSelectionValue, resolveEffectiveEnvironmentValue],
   );
 
   const parsedEnvironment = useMemo(
@@ -1262,15 +1252,7 @@ export function NewThreadComposer({
 
   const selectedProviderMachineUnavailable =
     providerHostId !== null &&
-    !(
-      environmentProvidersByHostId
-        .get(providerHostId)
-        ?.some(
-          (provider) =>
-            provider.id === selectedEnvironmentProvider?.id &&
-            provider.availability?.status !== "unavailable",
-        ) ?? false
-    );
+    !isProviderAvailableOnHost(providerHostId, selectedEnvironmentProvider?.id);
 
   const handleSelectProvider = useCallback(
     (provider: SystemEnvironmentProvider, hostId: string | null) => {
@@ -1649,12 +1631,7 @@ export function NewThreadComposer({
 
   const attachmentTargetHostId =
     parsedEnvironment?.type === "reuse"
-      ? (projectThreads?.find(
-          (thread) => thread.environmentId === parsedEnvironment.environmentId,
-        )?.environmentHostId ??
-        (seededReuseEnvironmentRow?.id === parsedEnvironment.environmentId
-          ? seededReuseEnvironmentRow.hostId
-          : null))
+      ? resolveReuseEnvironmentHostId(parsedEnvironment.environmentId)
       : selectedEnvironment?.type === "provider" &&
           selectedEnvironment.machine?.type === "existing"
         ? selectedEnvironment.machine.hostId

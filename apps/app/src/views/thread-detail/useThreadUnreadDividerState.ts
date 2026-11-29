@@ -19,16 +19,6 @@ interface ThreadUnreadDividerState {
   placement: ThreadTimelineUnreadDividerPlacement | null;
 }
 
-interface ShouldTrackThreadUnreadDividerArgs {
-  routeThreadId: string | undefined;
-  threadId: string | undefined;
-}
-
-interface IsThreadUnreadArgs {
-  lastReadAt: number | null | undefined;
-  latestAttentionAt: number | undefined;
-}
-
 interface UseThreadUnreadDividerStateArgs {
   routeThreadId: string | undefined;
   thread: ThreadUnreadDividerThreadState | undefined;
@@ -39,21 +29,17 @@ const NO_UNREAD_DIVIDER_STATE: ThreadUnreadDividerState = {
   placement: null,
 };
 
-function shouldTrackThreadUnreadDivider({
-  routeThreadId,
-  threadId,
-}: ShouldTrackThreadUnreadDividerArgs): boolean {
-  if (threadId === undefined || routeThreadId !== threadId) {
-    return false;
-  }
-
-  return true;
+function shouldTrackThreadUnreadDivider(
+  routeThreadId: string | undefined,
+  threadId: string | undefined,
+): boolean {
+  return threadId !== undefined && routeThreadId === threadId;
 }
 
-function isThreadUnread({
-  lastReadAt,
-  latestAttentionAt,
-}: IsThreadUnreadArgs): boolean {
+function isThreadUnread(
+  lastReadAt: number | null | undefined,
+  latestAttentionAt: number | undefined,
+): boolean {
   if (lastReadAt === undefined || latestAttentionAt === undefined) {
     return false;
   }
@@ -93,10 +79,7 @@ export function useThreadUnreadDividerState({
       threadId === undefined ||
       threadLastReadAt === undefined ||
       threadLatestAttentionAt === undefined ||
-      !shouldTrackThreadUnreadDivider({
-        routeThreadId,
-        threadId,
-      })
+      !shouldTrackThreadUnreadDivider(routeThreadId, threadId)
     ) {
       trackedThreadIdRef.current = null;
       setSnapshot(null);
@@ -145,17 +128,11 @@ export function useThreadUnreadDividerState({
   }, [routeThreadId, threadId, threadLastReadAt, threadLatestAttentionAt]);
 
   if (
-    !shouldTrackThreadUnreadDivider({
-      routeThreadId,
-      threadId,
-    }) ||
+    !shouldTrackThreadUnreadDivider(routeThreadId, threadId) ||
     snapshot === null ||
     snapshot.threadId !== threadId ||
     (snapshot.attentionAt !== threadLatestAttentionAt &&
-      !isThreadUnread({
-        lastReadAt: threadLastReadAt,
-        latestAttentionAt: threadLatestAttentionAt,
-      }))
+      !isThreadUnread(threadLastReadAt, threadLatestAttentionAt))
   ) {
     return NO_UNREAD_DIVIDER_STATE;
   }

@@ -349,32 +349,6 @@ interface TimelineSystemDetailBlockProps {
   streaming: boolean;
 }
 
-interface BuildTimelineRowsListItemsArgs {
-  quietAnswerIds: ReadonlySet<string> | null;
-  rows: readonly ThreadTimelineViewRow[];
-  unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null;
-}
-
-interface FindUnreadDividerIndexArgs {
-  rows: readonly ThreadTimelineViewRow[];
-  unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null;
-}
-
-interface IsUnreadDividerCandidateAfterCutoffArgs {
-  cutoffAt: number;
-  row: ThreadTimelineViewRow;
-}
-
-interface ActiveSummaryTreatmentArgs {
-  activeLatestBundleId: string | null;
-  row: ThreadTimelineViewRow;
-  scopeActive: boolean;
-}
-
-interface TimelineRowTitleRenderStateArgs extends ActiveSummaryTreatmentArgs {
-  compactActivityIntents: boolean;
-}
-
 interface TimelineRowTitleRenderStateCache {
   key: string;
   state: TimelineRowTitleRenderState;
@@ -477,12 +451,12 @@ function useTimelineTurnStateContext(): TimelineTurnStateContextValue {
   return context;
 }
 
-function timelineRowTitleRenderStateKey({
-  activeLatestBundleId,
-  compactActivityIntents,
-  row,
-  scopeActive,
-}: TimelineRowTitleRenderStateArgs): string {
+function timelineRowTitleRenderStateKey(
+  row: ThreadTimelineViewRow,
+  compactActivityIntents: boolean,
+  scopeActive: boolean,
+  activeLatestBundleId: string | null,
+): string {
   return joinSignatureParts([
     timelineRowRenderSignature(row),
     compactActivityIntents,
@@ -491,12 +465,12 @@ function timelineRowTitleRenderStateKey({
   ]);
 }
 
-function buildTimelineRowTitleRenderState({
-  activeLatestBundleId,
-  compactActivityIntents,
-  row,
-  scopeActive,
-}: TimelineRowTitleRenderStateArgs): TimelineRowTitleRenderState {
+function buildTimelineRowTitleRenderState(
+  row: ThreadTimelineViewRow,
+  compactActivityIntents: boolean,
+  scopeActive: boolean,
+  activeLatestBundleId: string | null,
+): TimelineRowTitleRenderState {
   if (
     compactActivityIntents &&
     shouldRenderCompactActivityIntentRows(row) &&
@@ -514,11 +488,7 @@ function buildTimelineRowTitleRenderState({
 
   const title = buildTimelineRowTitle(
     row,
-    timelineRowTitleOptions({
-      activeLatestBundleId,
-      row,
-      scopeActive,
-    }),
+    timelineRowTitleOptions(row, scopeActive, activeLatestBundleId),
   );
 
   return {
@@ -536,17 +506,33 @@ function buildTimelineRowTitleRenderState({
 }
 
 function useTimelineRowTitleRenderState(
-  args: TimelineRowTitleRenderStateArgs,
+  row: ThreadTimelineViewRow,
+  compactActivityIntents: boolean,
+  scopeActive: boolean,
+  activeLatestBundleId: string | null,
 ): TimelineRowTitleRenderState {
   const cacheRef = useRef<TimelineRowTitleRenderStateCache | null>(null);
-  const key = timelineRowTitleRenderStateKey(args);
+
+  const key = timelineRowTitleRenderStateKey(
+    row,
+    compactActivityIntents,
+    scopeActive,
+    activeLatestBundleId,
+  );
+
   const cached = cacheRef.current;
 
   if (cached?.key === key) {
     return cached.state;
   }
 
-  const state = buildTimelineRowTitleRenderState(args);
+  const state = buildTimelineRowTitleRenderState(
+    row,
+    compactActivityIntents,
+    scopeActive,
+    activeLatestBundleId,
+  );
+
   cacheRef.current = {
     key,
     state,
@@ -677,47 +663,26 @@ function shouldRenderCompactActivityIntentRows(
   );
 }
 
-function timelineRowTitleOptions({
-  activeLatestBundleId,
-  row,
-  scopeActive,
-}: ActiveSummaryTreatmentArgs): BuildTimelineRowTitleOptions {
-  const useActiveBundleLabel = isActiveLatestBundleSummary({
-    activeLatestBundleId,
-    row,
-    scopeActive,
-  });
-
+function timelineRowTitleOptions(
+  row: ThreadTimelineViewRow,
+  scopeActive: boolean,
+  activeLatestBundleId: string | null,
+): BuildTimelineRowTitleOptions {
   return {
     summaryStyle: row.kind === "step-summary" ? "background" : "bundle",
     workStyle: row.kind === "work" && row.inClosedStep ? "summary" : "default",
-    isActiveLatestBundle: useActiveBundleLabel,
+    isActiveLatestBundle: isActiveLatestBundleSummary({
+      activeLatestBundleId,
+      row,
+      scopeActive,
+    }),
   };
 }
 
 function timelineRowHorizontalPadding(
   spacing: TimelineRowsListSpacing,
 ): TimelineRowHorizontalPadding {
-  switch (spacing) {
-    case "top-level":
-    case "nested":
-      return "default";
-    case "bundle":
-      return "flush";
-  }
-}
-
-function timelineRowsListGapClassName(
-  spacing: TimelineRowsListSpacing,
-): string {
-  switch (spacing) {
-    case "top-level":
-      return "gap-0";
-    case "nested":
-      return "gap-0";
-    case "bundle":
-      return "gap-0";
-  }
+  return spacing === "bundle" ? "flush" : "default";
 }
 
 interface TimelineRowRail {
@@ -778,23 +743,14 @@ export function findStreamingAssistantMessageId(
 const EMPTY_CONSUMER_MESSAGE_ACTIONS: readonly ThreadTimelineConsumerMessageAction[] =
   [];
 
-function buildRowPluginMessageActions(args: {
-  slots: readonly PluginMessageActionSlot[];
-  timelineThreadId: string | undefined;
-  message: ThreadChatMessageReference;
-  selectedText?: string;
-  openThreadPanel: ThreadTimelineOpenPluginPanelHandler | undefined;
-  composerHost: PluginComposerHost | null;
-}): readonly ThreadTimelinePluginMessageAction[] | undefined {
-  const {
-    slots,
-    timelineThreadId,
-    message,
-    selectedText,
-    openThreadPanel,
-    composerHost,
-  } = args;
-
+function buildRowPluginMessageActions(
+  slots: readonly PluginMessageActionSlot[],
+  timelineThreadId: string | undefined,
+  message: ThreadChatMessageReference,
+  openThreadPanel: ThreadTimelineOpenPluginPanelHandler | undefined,
+  composerHost: PluginComposerHost | null,
+  selectedText?: string,
+): readonly ThreadTimelinePluginMessageAction[] | undefined {
   if (timelineThreadId === undefined || slots.length === 0) {
     return undefined;
   }
@@ -816,12 +772,10 @@ function buildRowPluginMessageActions(args: {
   }));
 }
 
-function buildRowConsumerMessageActions(args: {
-  actions: readonly ThreadTimelineConsumerMessageAction[];
-  message: ThreadChatMessageReference;
-}): readonly ThreadTimelinePluginMessageAction[] {
-  const { actions, message } = args;
-
+function buildRowConsumerMessageActions(
+  actions: readonly ThreadTimelineConsumerMessageAction[],
+  message: ThreadChatMessageReference,
+): readonly ThreadTimelinePluginMessageAction[] {
   return actions
     .filter(
       (action) =>
@@ -953,21 +907,21 @@ const ConversationRowContent = memo(function ConversationRowContent({
     experimental_messageSeq: row.messageSeq,
   };
 
-  const rowSlotActions = buildRowPluginMessageActions({
-    slots: pluginMessageActions,
-    timelineThreadId: threadId,
-    message: messageReference,
-    openThreadPanel: onOpenPluginPanel,
+  const rowSlotActions = buildRowPluginMessageActions(
+    pluginMessageActions,
+    threadId,
+    messageReference,
+    onOpenPluginPanel,
     composerHost,
-  });
+  );
 
   const rowConsumerActions =
     consumerMessageActions.length === 0
       ? []
-      : buildRowConsumerMessageActions({
-          actions: consumerMessageActions,
-          message: messageReference,
-        });
+      : buildRowConsumerMessageActions(
+          consumerMessageActions,
+          messageReference,
+        );
 
   const rowPluginActions =
     rowConsumerActions.length === 0
@@ -1876,15 +1830,11 @@ function isTimelineRailRow(row: ThreadTimelineViewRow): boolean {
   );
 }
 
-function rendersCompactActivityIntents({
-  compactActivityIntents,
-  row,
-  scopeActive,
-}: {
-  compactActivityIntents: boolean;
-  row: ThreadTimelineViewRow;
-  scopeActive: boolean;
-}): boolean {
+function rendersCompactActivityIntents(
+  compactActivityIntents: boolean,
+  row: ThreadTimelineViewRow,
+  scopeActive: boolean,
+): boolean {
   return (
     compactActivityIntents &&
     !scopeActive &&
@@ -2028,12 +1978,12 @@ function TimelineRowView({
   const horizontalPadding = timelineRowHorizontalPadding(spacing);
   const { onOpenLink, onTitleAction } = useTimelineRendererStaticContext();
 
-  const titleState = useTimelineRowTitleRenderState({
-    activeLatestBundleId,
-    compactActivityIntents,
+  const titleState = useTimelineRowTitleRenderState(
     row,
+    compactActivityIntents,
     scopeActive,
-  });
+    activeLatestBundleId,
+  );
 
   const pluginRendererSlot = usePluginTimelineRenderer(
     row.kind === "work" ? row : null,
@@ -2404,10 +2354,10 @@ const MemoizedTimelineExpandableRowView = memo(
   areTimelineExpandableRowViewPropsEqual,
 );
 
-function findUnreadDividerIndex({
-  rows,
-  unreadDividerPlacement,
-}: FindUnreadDividerIndexArgs): number {
+function findUnreadDividerIndex(
+  rows: readonly ThreadTimelineViewRow[],
+  unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null,
+): number {
   if (unreadDividerPlacement === null) {
     return -1;
   }
@@ -2417,10 +2367,10 @@ function findUnreadDividerIndex({
       return rows.length > 0 ? 0 : -1;
     case "after-cutoff":
       return rows.findIndex((row) =>
-        isUnreadDividerCandidateAfterCutoff({
-          cutoffAt: unreadDividerPlacement.cutoffAt,
+        isUnreadDividerCandidateAfterCutoff(
+          unreadDividerPlacement.cutoffAt,
           row,
-        }),
+        ),
       );
     default:
       assertNever(unreadDividerPlacement);
@@ -2435,10 +2385,10 @@ function isUserAuthoredConversationRow(row: ThreadTimelineViewRow): boolean {
   );
 }
 
-function isUnreadDividerCandidateAfterCutoff({
-  cutoffAt,
-  row,
-}: IsUnreadDividerCandidateAfterCutoffArgs): boolean {
+function isUnreadDividerCandidateAfterCutoff(
+  cutoffAt: number,
+  row: ThreadTimelineViewRow,
+): boolean {
   if (row.startedAt <= cutoffAt) {
     return false;
   }
@@ -2463,17 +2413,14 @@ function unreadDividerPlacementKey(
   }
 }
 
-function buildTimelineRowsListItems({
-  quietAnswerIds,
-  rows,
-  unreadDividerPlacement,
-}: BuildTimelineRowsListItemsArgs): TimelineRowsListItem[] {
+function buildTimelineRowsListItems(
+  quietAnswerIds: ReadonlySet<string> | null,
+  rows: readonly ThreadTimelineViewRow[],
+  unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null,
+): TimelineRowsListItem[] {
   const items: TimelineRowsListItem[] = [];
 
-  const dividerIndex = findUnreadDividerIndex({
-    rows,
-    unreadDividerPlacement,
-  });
+  const dividerIndex = findUnreadDividerIndex(rows, unreadDividerPlacement);
 
   for (const [index, row] of rows.entries()) {
     const rhythm =
@@ -2747,15 +2694,15 @@ function TimelineRowsList({
 
   const items = useMemo(
     () =>
-      buildTimelineRowsListItems({
-        quietAnswerIds: isTopLevelList
+      buildTimelineRowsListItems(
+        isTopLevelList
           ? showAssistantMessageActions
             ? stableReceiptedAnswerIds
             : EMPTY_ROW_ID_SET
           : null,
-        rows: displayRows,
+        displayRows,
         unreadDividerPlacement,
-      }),
+      ),
     [
       displayRows,
       isTopLevelList,
@@ -2813,11 +2760,11 @@ function TimelineRowsList({
         className: timelineRailClassName({
           position,
           inset: spacing === "bundle" ? "flush" : "inset",
-          end: rendersCompactActivityIntents({
+          end: rendersCompactActivityIntents(
             compactActivityIntents,
-            row: item.row,
+            item.row,
             scopeActive,
-          })
+          )
             ? "last-line"
             : "first-line",
         }),
@@ -2913,8 +2860,7 @@ function TimelineRowsList({
         <div
           ref={isTopLevelList ? attachList : undefined}
           className={cn(
-            "flex min-w-0 flex-col [&_button:not(:disabled)]:cursor-pointer",
-            timelineRowsListGapClassName(spacing),
+            "flex min-w-0 flex-col gap-0 [&_button:not(:disabled)]:cursor-pointer",
             className,
           )}
           data-timeline-row-list={spacing}
@@ -3087,17 +3033,16 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
     }
 
     return (
-      buildRowPluginMessageActions({
-        slots:
-          props.includePluginMessageActions === false || props.readOnly
-            ? EMPTY_PLUGIN_SLOT_SNAPSHOT.messageActions
-            : messageActionSlots,
+      buildRowPluginMessageActions(
+        props.includePluginMessageActions === false || props.readOnly
+          ? EMPTY_PLUGIN_SLOT_SNAPSHOT.messageActions
+          : messageActionSlots,
         timelineThreadId,
-        message: activeSelection.message,
-        selectedText: activeSelection.selection.text,
-        openThreadPanel: onOpenPluginPanel,
+        activeSelection.message,
+        onOpenPluginPanel,
         composerHost,
-      }) ?? []
+        activeSelection.selection.text,
+      ) ?? []
     );
   }, [
     activeSelection,

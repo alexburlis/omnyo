@@ -11,11 +11,6 @@ interface ThreadAssignmentState {
   visibility?: ThreadListEntry["visibility"];
 }
 
-interface CollectDescendantThreadIdsArgs {
-  currentThreadId: string;
-  threads: readonly ThreadListEntry[];
-}
-
 interface BuildParentSelectorOptionsArgs {
   currentThreadId: string | undefined;
   parentThreads: readonly ThreadListEntry[];
@@ -39,10 +34,10 @@ function isHiddenThread(
   return thread.visibility === "hidden";
 }
 
-function collectDescendantThreadIds({
-  currentThreadId,
-  threads,
-}: CollectDescendantThreadIdsArgs): Set<string> {
+function collectDescendantThreadIds(
+  currentThreadId: string,
+  threads: readonly ThreadListEntry[],
+): Set<string> {
   const childrenByParentId = new Map<string, ThreadListEntry[]>();
 
   for (const thread of threads) {
@@ -80,10 +75,10 @@ export function buildParentSelectorOptions({
     return [];
   }
 
-  const descendantThreadIds = collectDescendantThreadIds({
+  const descendantThreadIds = collectDescendantThreadIds(
     currentThreadId,
-    threads: parentThreads,
-  });
+    parentThreads,
+  );
 
   const options: ParentSelectorOption[] = [{ value: "none", label: "None" }];
   const seen = new Set<string>(["none"]);

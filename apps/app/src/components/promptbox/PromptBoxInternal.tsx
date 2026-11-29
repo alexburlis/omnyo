@@ -587,11 +587,6 @@ interface PromptEditorValueKey {
   mentions: readonly PromptTextMention[];
 }
 
-interface PromptEditorSelectionRevealArgs {
-  editor: Editor;
-  scrollContainer: HTMLElement;
-}
-
 interface ParsedRichClipboardValue {
   threadLinks: { text: string; literal: boolean }[];
   hasMentions: boolean;
@@ -1046,10 +1041,10 @@ function runAfterClipboardCut(callback: () => void): void {
   setTimeout(callback, 0);
 }
 
-function revealPromptEditorSelection({
-  editor,
-  scrollContainer,
-}: PromptEditorSelectionRevealArgs): void {
+function revealPromptEditorSelection(
+  editor: Editor,
+  scrollContainer: HTMLElement,
+): void {
   const scrollContainerRect = scrollContainer.getBoundingClientRect();
 
   if (scrollContainerRect.height <= 0) return;
@@ -1658,16 +1653,86 @@ export function PromptBoxInternal({
     reportQueuedEditorTypeaheadLayout,
   });
 
+  const syncEditorValue = useCallback(
+    (nextValue: PromptEditorValue) => {
+      lastSyncedEditorValueRef.current = nextValue;
+      onChangeRef.current(nextValue.text, nextValue.mentions);
+    },
+    [onChangeRef],
+  );
+
+  const resolveNativeEditorFiles = ({
+    nativeResolver,
+    files,
+    editor: targetEditor,
+    doc,
+    selection,
+    isFocused,
+    staleMessage,
+    errorMessage,
+    onResolved,
+  }: {
+    nativeResolver: NonNullable<ReturnType<typeof getNativeFileResolver>>;
+    files: File[];
+    editor: Editor | null;
+    doc: ProseMirrorNode;
+    selection: Editor["state"]["selection"];
+    isFocused: (targetEditor: Editor) => boolean;
+    staleMessage: string;
+    errorMessage: string;
+    onResolved: (
+      resolved: ReturnType<typeof partitionNativeFiles>,
+      targetEditor: Editor,
+    ) => void;
+  }) => {
+    nativeFilesPendingRef.current = true;
+    const href = window.location.href;
+    const draftKey = attachmentDraftKeyRef.current;
+    const targetHostId = attachmentTargetHostIdRef.current;
+
+    void nativeResolver
+      .resolve(files)
+      .then((classifications) => {
+        if (
+          targetEditor === null ||
+          targetEditor.isDestroyed ||
+          editorRef.current !== targetEditor ||
+          !targetEditor.state.doc.eq(doc) ||
+          !targetEditor.state.selection.eq(selection) ||
+          !isFocused(targetEditor) ||
+          window.location.href !== href ||
+          attachmentDraftKeyRef.current !== draftKey ||
+          attachmentTargetHostIdRef.current !== targetHostId
+        ) {
+          appToast.error(staleMessage);
+
+          return;
+        }
+
+        const resolved = partitionNativeFiles(files, classifications);
+
+        for (const file of resolved.files) {
+          nativeFilePathsRef.current.set(
+            file,
+            resolved.paths.get(file) ?? null,
+          );
+        }
+
+        onResolved(resolved, targetEditor);
+      })
+      .catch(() => appToast.error(errorMessage))
+      .finally(() => {
+        nativeFilesPendingRef.current = false;
+      });
+  };
+
   const revealEditorSelection = useCallback(() => {
     const currentEditor = editorRef.current;
     const scrollContainer = editorScrollContainerRef.current;
 
     if (!currentEditor || currentEditor.isDestroyed || !scrollContainer) return;
 
-    revealPromptEditorSelection({
-      editor: currentEditor,
-      scrollContainer,
-    });
+    revealPromptEditorSelection(currentEditor, scrollContainer);
   }, []);
 
   const scheduleRevealEditorSelection = useCallback(() => {
@@ -1797,9 +1862,8 @@ export function PromptBoxInternal({
         clipboardTextSerializer: (slice, view) =>
           promptEditorClipboardTextFromSlice(slice, view.state.schema),
         handleDOMEvents: {
-          auxclick: (_view, event) => {
-            return suppressPromptEditorAnchorActivation(event);
-          },
+          auxclick: (_view, event) =>
+            suppressPromptEditorAnchorActivation(event),
           focus: () => {
             if (composerMenuRef.current?.kind === "plugin")
               dismissComposerMenu();
@@ -1873,21 +1937,16 @@ export function PromptBoxInternal({
 
             return false;
           },
-          click: (_view, event) => {
-            return suppressPromptEditorAnchorActivation(event);
-          },
+          click: (_view, event) => suppressPromptEditorAnchorActivation(event),
         },
         handleClick: () => {
           const currentEditor = editorRef.current;
 
-          if (!currentEditor) return false;
-          syncTriggerStateRef.current(currentEditor);
+          if (currentEditor) syncTriggerStateRef.current(currentEditor);
 
           return false;
         },
-        handleKeyDown: (_view, event) => {
-          return handleEditorKeyDownRef.current(event);
-        },
+        handleKeyDown: (_view, event) => handleEditorKeyDownRef.current(event),
         handleDrop: (_view, event) => {
           const key = event.dataTransfer?.getData(IMAGE_ANCHOR_DRAG_TYPE);
 
@@ -1970,13 +2029,7 @@ export function PromptBoxInternal({
               return true;
             }
 
-            nativeFilesPendingRef.current = true;
-            const editor = editorRef.current;
-            const doc = view.state.doc;
-            const selection = view.state.selection;
-            const href = window.location.href;
-            const draftKey = attachmentDraftKeyRef.current;
-            const targetHostId = attachmentTargetHostIdRef.current;
+            const targetEditor = editorRef.current;
 
             const data = new Map(
               Array.from(event.clipboardData?.types ?? [])
@@ -1987,35 +2040,17 @@ export function PromptBoxInternal({
                 ]),
             );
 
-            void nativeResolver
-              .resolve(pastedFiles)
-              .then((classifications) => {
-                if (
-                  editor === null ||
-                  editor.isDestroyed ||
-                  editorRef.current !== editor ||
-                  !editor.state.doc.eq(doc) ||
-                  !editor.state.selection.eq(selection) ||
-                  !editor.view.hasFocus() ||
-                  window.location.href !== href ||
-                  attachmentDraftKeyRef.current !== draftKey ||
-                  attachmentTargetHostIdRef.current !== targetHostId
-                ) {
-                  appToast.error("The draft changed. Paste the files again.");
-
-                  return;
-                }
-
-                const resolved = partitionNativeFiles(
-                  pastedFiles,
-                  classifications,
-                );
-
-                for (const file of resolved.files)
-                  nativeFilePathsRef.current.set(
-                    file,
-                    resolved.paths.get(file) ?? null,
-                  );
+            resolveNativeEditorFiles({
+              nativeResolver,
+              files: pastedFiles,
+              editor: targetEditor,
+              doc: view.state.doc,
+              selection: view.state.selection,
+              isFocused: (current) => current.view.hasFocus(),
+              staleMessage: "The draft changed. Paste the files again.",
+              errorMessage:
+                "The files could not be resolved. Copy them and paste again.",
+              onResolved: (resolved, current) => {
                 const clipboardData = new DataTransfer();
                 resolved.files.forEach((file) => clipboardData.items.add(file));
 
@@ -2036,16 +2071,9 @@ export function PromptBoxInternal({
                 });
 
                 nativePasteFormattingRef.current.set(replay, skipThreadLinks);
-                editor.view.dom.dispatchEvent(replay);
-              })
-              .catch(() =>
-                appToast.error(
-                  "The files could not be resolved. Copy them and paste again.",
-                ),
-              )
-              .finally(() => {
-                nativeFilesPendingRef.current = false;
-              });
+                current.view.dom.dispatchEvent(replay);
+              },
+            });
 
             return true;
           }
@@ -2131,12 +2159,11 @@ export function PromptBoxInternal({
 
               if (currentEditor.state.doc.eq(previousDoc)) return;
 
-              const nextValue = trimTrailingPromptNewlines(
-                promptEditorValueFromDoc(currentEditor.state.doc),
+              syncEditorValue(
+                trimTrailingPromptNewlines(
+                  promptEditorValueFromDoc(currentEditor.state.doc),
+                ),
               );
-
-              lastSyncedEditorValueRef.current = nextValue;
-              onChangeRef.current(nextValue.text, nextValue.mentions);
             });
             view.focus();
 
@@ -2173,12 +2200,11 @@ export function PromptBoxInternal({
               .run();
 
             if (currentEditor && !currentEditor.isDestroyed) {
-              const nextValue = trimTrailingPromptNewlines(
-                promptEditorValueFromDoc(currentEditor.state.doc),
+              syncEditorValue(
+                trimTrailingPromptNewlines(
+                  promptEditorValueFromDoc(currentEditor.state.doc),
+                ),
               );
-
-              lastSyncedEditorValueRef.current = nextValue;
-              onChangeRef.current(nextValue.text, nextValue.mentions);
             }
 
             return true;
@@ -2241,8 +2267,7 @@ export function PromptBoxInternal({
         }
 
         const nextValue = promptEditorValueFromDoc(updatedEditor.state.doc);
-        lastSyncedEditorValueRef.current = nextValue;
-        onChangeRef.current(nextValue.text, nextValue.mentions);
+        syncEditorValue(nextValue);
         syncTriggerStateRef.current(updatedEditor);
 
         if (transaction.getMeta("uiEvent") !== undefined) {
@@ -2581,32 +2606,34 @@ export function PromptBoxInternal({
     [activeImageKey, attachmentProjectId, attachments],
   );
 
+  const revealEditorSelectionAfterSync = useCallback(
+    (targetEditor: Editor, focusMode: "current" | "end" | "atEnd") => {
+      if (focusMode === "atEnd") focusEditorAtEnd(targetEditor);
+      else targetEditor.commands.focus(focusMode === "end" ? "end" : undefined);
+      syncTriggerState(targetEditor);
+      scheduleRevealEditorSelection();
+    },
+    [scheduleRevealEditorSelection, syncTriggerState],
+  );
+
   const finishApply = useCallback(
     (appliedEditor: Editor) => {
-      const nextValue = promptEditorValueFromDoc(appliedEditor.state.doc);
-      lastSyncedEditorValueRef.current = nextValue;
-      onChangeRef.current(nextValue.text, nextValue.mentions);
+      syncEditorValue(promptEditorValueFromDoc(appliedEditor.state.doc));
 
       requestAnimationFrame(() => {
         const nextEditor = editorRef.current;
 
-        if (!nextEditor || nextEditor.isDestroyed) {
-          isRestoringAppliedMentionRef.current = false;
-
-          return;
+        if (nextEditor && !nextEditor.isDestroyed) {
+          revealEditorSelectionAfterSync(nextEditor, "current");
         }
 
-        nextEditor.commands.focus();
-        syncTriggerState(nextEditor);
-        scheduleRevealEditorSelection();
         isRestoringAppliedMentionRef.current = false;
       });
     },
     [
       isRestoringAppliedMentionRef,
-      onChangeRef,
-      scheduleRevealEditorSelection,
-      syncTriggerState,
+      revealEditorSelectionAfterSync,
+      syncEditorValue,
     ],
   );
 
@@ -3000,9 +3027,7 @@ export function PromptBoxInternal({
         promptActionFocusFrameRef.current = null;
 
         if (currentEditor.isDestroyed) return;
-        currentEditor.commands.focus(position);
-        syncTriggerState(currentEditor);
-        scheduleRevealEditorSelection();
+        revealEditorSelectionAfterSync(currentEditor, position ?? "current");
       };
 
       if (typeof requestAnimationFrame !== "function") {
@@ -3017,7 +3042,7 @@ export function PromptBoxInternal({
 
       promptActionFocusFrameRef.current = requestAnimationFrame(focusEditor);
     },
-    [scheduleRevealEditorSelection, syncTriggerState],
+    [revealEditorSelectionAfterSync],
   );
 
   const applyPromptAction = useCallback(
@@ -3512,12 +3537,10 @@ export function PromptBoxInternal({
           return;
         }
 
-        focusEditorAtEnd(currentEditor);
-        syncTriggerState(currentEditor);
-        scheduleRevealEditorSelection();
+        revealEditorSelectionAfterSync(currentEditor, "atEnd");
       });
     },
-    [history, scheduleRevealEditorSelection, syncTriggerState],
+    [history, revealEditorSelectionAfterSync],
   );
 
   const collapsePromptBox = useCallback(() => {
@@ -3981,49 +4004,29 @@ export function PromptBoxInternal({
             return;
           }
 
-          const editor = editorRef.current;
+          const currentEditor = editorRef.current;
 
-          if (editor === null || editor.isDestroyed) return;
-          nativeFilesPendingRef.current = true;
-          const doc = editor.state.doc;
-          const selection = editor.state.selection;
+          if (currentEditor === null || currentEditor.isDestroyed) return;
           const activeElement = document.activeElement;
-          const href = window.location.href;
-          const draftKey = attachmentDraftKeyRef.current;
-          const targetHostId = attachmentTargetHostIdRef.current;
 
           const position =
-            editor.view.posAtCoords({ left: event.clientX, top: event.clientY })
-              ?.pos ?? editor.state.doc.content.size;
+            currentEditor.view.posAtCoords({
+              left: event.clientX,
+              top: event.clientY,
+            })?.pos ?? currentEditor.state.doc.content.size;
 
-          void nativeResolver
-            .resolve(files)
-            .then((classifications) => {
-              if (
-                editor.isDestroyed ||
-                editorRef.current !== editor ||
-                !editor.state.doc.eq(doc) ||
-                !editor.state.selection.eq(selection) ||
-                document.activeElement !== activeElement ||
-                window.location.href !== href ||
-                attachmentDraftKeyRef.current !== draftKey ||
-                attachmentTargetHostIdRef.current !== targetHostId
-              ) {
-                appToast.error("The draft changed. Drop the files again.");
-
-                return;
-              }
-
-              const resolved = partitionNativeFiles(files, classifications);
-
-              for (const file of resolved.files)
-                nativeFilePathsRef.current.set(
-                  file,
-                  resolved.paths.get(file) ?? null,
-                );
-
+          resolveNativeEditorFiles({
+            nativeResolver,
+            files,
+            editor: currentEditor,
+            doc: currentEditor.state.doc,
+            selection: currentEditor.state.selection,
+            isFocused: () => document.activeElement === activeElement,
+            staleMessage: "The draft changed. Drop the files again.",
+            errorMessage: "The files could not be resolved. Drop them again.",
+            onResolved: (resolved, targetEditor) => {
               if (resolved.directories.length > 0) {
-                editor
+                targetEditor
                   .chain()
                   .focus()
                   .setTextSelection(position)
@@ -4042,15 +4045,8 @@ export function PromptBoxInternal({
                 undefined,
                 resolved.directories.length > 0 ? undefined : position,
               );
-            })
-            .catch(() =>
-              appToast.error(
-                "The files could not be resolved. Drop them again.",
-              ),
-            )
-            .finally(() => {
-              nativeFilesPendingRef.current = false;
-            });
+            },
+          });
         }}
         className={cn(
           "group/promptbox relative w-full rounded-[20px] md:rounded-[14px]",
@@ -4235,29 +4231,27 @@ export function PromptBoxInternal({
             </PluginComposerViewProvider>
 
             {!showCompactLayout ? (
-              <>
-                <div
-                  data-promptbox-expanded-only=""
-                  inert={showVoiceActionGroup ? true : undefined}
-                >
-                  <AttachmentPreview
-                    attachments={orderedAttachments}
-                    pendingUploads={pendingUploads}
-                    attachmentProjectId={attachmentProjectId}
-                    expandedImageIndex={expandedImageIndex}
-                    onExpandedImageIndexChange={setExpandedImageIndex}
-                    onRemoveAttachment={
-                      onUpdateAttachments ? removeAttachment : undefined
-                    }
-                  />
+              <div
+                data-promptbox-expanded-only=""
+                inert={showVoiceActionGroup ? true : undefined}
+              >
+                <AttachmentPreview
+                  attachments={orderedAttachments}
+                  pendingUploads={pendingUploads}
+                  attachmentProjectId={attachmentProjectId}
+                  expandedImageIndex={expandedImageIndex}
+                  onExpandedImageIndexChange={setExpandedImageIndex}
+                  onRemoveAttachment={
+                    onUpdateAttachments ? removeAttachment : undefined
+                  }
+                />
 
-                  {attachmentError || hasUnclearImages ? (
-                    <div className="mx-3 mb-1 mt-1 text-xs text-destructive">
-                      {attachmentError ?? UNCLEAR_IMAGE_MESSAGE}
-                    </div>
-                  ) : null}
-                </div>
-              </>
+                {attachmentError || hasUnclearImages ? (
+                  <div className="mx-3 mb-1 mt-1 text-xs text-destructive">
+                    {attachmentError ?? UNCLEAR_IMAGE_MESSAGE}
+                  </div>
+                ) : null}
+              </div>
             ) : null}
 
             <PluginComposerViewProvider value={composerView}>
@@ -4350,39 +4344,36 @@ export function PromptBoxInternal({
                       </ComposerActionsSlot>
                     </ComposerRailExtras>
                   )}
-                  {!showCompactLayout || showCompactVoiceAction ? (
-                    <>
-                      {voice &&
-                      !showVoiceActionGroup &&
-                      (!showVoiceAsPrimaryAction || showStop) ? (
-                        <VoiceInputButton
-                          warning={voice?.microphoneWarning ?? null}
-                          data-promptbox-expanded-only={
-                            showCompactLayout ? undefined : ""
-                          }
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          aria-label={
-                            !voice.isSupported
-                              ? voiceUnsupportedMessage(
-                                  voice.unsupportedReason ?? null,
-                                )
-                              : "Start voice input"
-                          }
-                          disabled={!canStartVoiceInput}
-                          onPointerDown={handleVoicePointerDown}
-                          onClick={startVoiceInput}
-                          className={
-                            showCompactLayout
-                              ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
-                              : COMPOSER_TOOL_BUTTON_CLASS
-                          }
-                        >
-                          <Icon name="Mic" className="size-4" />
-                        </VoiceInputButton>
-                      ) : null}
-                    </>
+                  {(!showCompactLayout || showCompactVoiceAction) &&
+                  voice &&
+                  !showVoiceActionGroup &&
+                  (!showVoiceAsPrimaryAction || showStop) ? (
+                    <VoiceInputButton
+                      warning={voice?.microphoneWarning ?? null}
+                      data-promptbox-expanded-only={
+                        showCompactLayout ? undefined : ""
+                      }
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      aria-label={
+                        !voice.isSupported
+                          ? voiceUnsupportedMessage(
+                              voice.unsupportedReason ?? null,
+                            )
+                          : "Start voice input"
+                      }
+                      disabled={!canStartVoiceInput}
+                      onPointerDown={handleVoicePointerDown}
+                      onClick={startVoiceInput}
+                      className={
+                        showCompactLayout
+                          ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
+                          : COMPOSER_TOOL_BUTTON_CLASS
+                      }
+                    >
+                      <Icon name="Mic" className="size-4" />
+                    </VoiceInputButton>
                   ) : null}
                   <div
                     data-promptbox-submit-group=""

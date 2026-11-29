@@ -95,22 +95,10 @@ export interface ThreadTimelineSurfaceProps {
   workspaceRootPath: string | undefined;
 }
 
-interface BuildStopRequestedTimelineRowArgs {
-  stoppingAnchorAt: number;
-  threadId: string;
-}
-
-interface UseTimelineRowsWithPendingStopArgs {
-  rows: TimelineRow[];
-  isStopping: boolean;
-  stoppingAnchorAt: number;
-  threadId: string;
-}
-
-function buildStopRequestedTimelineRow({
-  stoppingAnchorAt,
-  threadId,
-}: BuildStopRequestedTimelineRowArgs): TimelineRow {
+function buildStopRequestedTimelineRow(
+  stoppingAnchorAt: number,
+  threadId: string,
+): TimelineRow {
   return {
     id: `${threadId}:pending-stop`,
     threadId,
@@ -138,21 +126,18 @@ function hasConfirmedStopRow(rows: readonly TimelineRow[]): boolean {
   );
 }
 
-function useTimelineRowsWithPendingStop({
-  rows,
-  isStopping,
-  stoppingAnchorAt,
-  threadId,
-}: UseTimelineRowsWithPendingStopArgs): TimelineRow[] {
+function useTimelineRowsWithPendingStop(
+  rows: TimelineRow[],
+  isStopping: boolean,
+  stoppingAnchorAt: number,
+  threadId: string,
+): TimelineRow[] {
   return useMemo(() => {
     if (!isStopping || hasConfirmedStopRow(rows)) {
       return rows;
     }
 
-    return [
-      ...rows,
-      buildStopRequestedTimelineRow({ stoppingAnchorAt, threadId }),
-    ];
+    return [...rows, buildStopRequestedTimelineRow(stoppingAnchorAt, threadId)];
   }, [rows, isStopping, stoppingAnchorAt, threadId]);
 }
 
@@ -245,12 +230,12 @@ export function ThreadTimelineSurface({
   const showWorkingIndicator =
     showOngoingIndicator && messagesAwaitingCompaction.length === 0;
 
-  const timelineRowsWithPendingStop = useTimelineRowsWithPendingStop({
-    rows: visibleTimelineRows,
+  const timelineRowsWithPendingStop = useTimelineRowsWithPendingStop(
+    visibleTimelineRows,
     isStopping,
     stoppingAnchorAt,
     threadId,
-  });
+  );
 
   const isOngoingIndicatorSustained = useSustainedFlag(
     showWorkingIndicator,

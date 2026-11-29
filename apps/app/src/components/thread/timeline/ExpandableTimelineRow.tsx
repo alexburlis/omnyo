@@ -82,11 +82,6 @@ type CollapsedPreviewFocusEvent = FocusEvent<HTMLDivElement>;
 
 type CollapsedPreviewKeyboardEvent = KeyboardEvent<HTMLDivElement>;
 
-interface InteractivePreviewTargetArgs {
-  currentTarget: HTMLDivElement;
-  target: EventTarget | null;
-}
-
 function headerToneClass(title: TimelineTitle, isExpanded: boolean): string {
   if (title.tone === "summary") {
     return `text-subtle-foreground ${CONTROL_HOVER_TRANSITION} hover:text-muted-foreground focus-visible:text-muted-foreground`;
@@ -95,10 +90,10 @@ function headerToneClass(title: TimelineTitle, isExpanded: boolean): string {
   return getCollapsibleHeaderToneClass(isExpanded);
 }
 
-function isInteractivePreviewTarget({
-  currentTarget,
-  target,
-}: InteractivePreviewTargetArgs): boolean {
+function isInteractivePreviewTarget(
+  currentTarget: HTMLDivElement,
+  target: EventTarget | null,
+): boolean {
   if (!(target instanceof Element) || target === currentTarget) {
     return false;
   }
@@ -239,12 +234,7 @@ function ExpandableTimelineRowComponent({
 
   const handleCollapsedPreviewClick = useCallback(
     (event: CollapsedPreviewClickEvent): void => {
-      if (
-        isInteractivePreviewTarget({
-          currentTarget: event.currentTarget,
-          target: event.target,
-        })
-      ) {
+      if (isInteractivePreviewTarget(event.currentTarget, event.target)) {
         return;
       }
 
