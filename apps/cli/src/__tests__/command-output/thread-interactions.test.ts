@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ProviderPendingInteraction } from "@omnyo/domain";
 import {
-  setupCommandOutputTestEnvironment,
   collectLogLines,
-  collectLogPayloads,
+  runCliCase,
   runCommand,
+  setupCommandOutputTestEnvironment,
   stubServerApi,
 } from "../helpers/command-output-harness.js";
 import type { CommandRegistrar } from "../helpers/command-output-harness.js";
@@ -16,72 +17,124 @@ describe("omnyo thread interactions command output", () => {
   const register: CommandRegistrar = (program) =>
     registerThreadCommands(program, () => "http://server");
 
+  const resolved = (
+    interaction: ProviderPendingInteraction,
+    resolution: ProviderPendingInteraction["resolution"],
+  ): ProviderPendingInteraction =>
+    fixtures.makePendingInteraction({
+      ...interaction,
+      status: "resolving",
+      resolvedAt: null,
+      resolution,
+    });
+
+  const interactionApi = (
+    interaction: ProviderPendingInteraction,
+    resolvedInteraction?: ProviderPendingInteraction,
+  ) => ({
+    "v1.threads.:id.interactions.:interactionId.$get": vi.fn(
+      async () => interaction,
+    ),
+    "v1.threads.:id.interactions.:interactionId.resolve.$post": vi.fn(
+      async () => resolvedInteraction ?? interaction,
+    ),
+  });
+
+  const runInteraction = (
+    args: string[],
+    interaction: ProviderPendingInteraction,
+    resolvedInteraction?: ProviderPendingInteraction,
+    env?: Record<string, string | undefined>,
+  ) =>
+    runCliCase({
+      args: ["thread", "interactions", ...args],
+      register,
+      env,
+      api: interactionApi(interaction, resolvedInteraction),
+    });
+
+  const grantedPermissions = {
+    network: { enabled: true },
+    fileSystem: {
+      read: ["/tmp/project/README.md"],
+      write: ["/tmp/project/notes.md"],
+    },
+  };
+
+  const pluginRequestPayload = {
+    kind: "secrets/secret-request" as const,
+    title: "Add a token",
+    data: { fields: ["TOKEN"] },
+  };
+
   it("omnyo thread interactions list renders the shared borderless table", async () => {
-    const listInteractions = vi.fn(async () => [
-      fixtures.makePendingInteraction({
-        id: "int-1",
-        providerId: "codex",
-        threadId: "thread-1",
-      }),
-    ]);
+    const { payloads, errors, spies } = await runCliCase({
+      args: ["thread", "interactions", "list", "thread-1"],
+      register,
+      api: {
+        "v1.threads.:id.interactions.$get": async () => [
+          fixtures.makePendingInteraction({
+            id: "int-1",
+            providerId: "codex",
+            threadId: "thread-1",
+          }),
+        ],
+      },
+    });
 
-    stubServerApi({ "v1.threads.:id.interactions.$get": listInteractions });
-
-    await runCommand(["thread", "interactions", "list", "thread-1"], register);
-
-    expect(listInteractions).toHaveBeenCalledWith({
+    expect(errors()).toEqual([]);
+    expect(spies["v1.threads.:id.interactions.$get"]).toHaveBeenCalledWith({
       param: { id: "thread-1" },
     });
-    const lines = collectLogPayloads(vi.mocked(console.log));
-    expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe("");
-    expect(lines[1]).toContain("ID");
-    expect(lines[1]).toContain("Kind");
-    expect(lines[1]).toContain("Status");
-    expect(lines[1]).toContain("Summary");
-    expect(lines[1]).toContain("int-1");
-    expect(lines[1]).toContain("command");
-    expect(lines[1]).toContain("pending");
-    expect(lines[1]).toContain("Approve command");
-    expect(lines[2]).toBe("");
+
+    const rows = payloads();
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toBe("");
+
+    for (const token of [
+      "ID",
+      "Kind",
+      "Status",
+      "Summary",
+      "int-1",
+      "command",
+      "pending",
+      "Approve command",
+    ]) {
+      expect(rows[1]).toContain(token);
+    }
+
+    expect(rows[2]).toBe("");
   });
 
   it("omnyo thread interactions show prints interaction details", async () => {
-    vi.stubEnv("OMNYO_THREAD_ID", "thread-show-interaction");
-
-    const getInteraction = vi.fn(async () =>
+    const { lines, errors, spies } = await runInteraction(
+      ["show", "int-show", "--self"],
       fixtures.makePendingInteraction({
         id: "int-show",
         providerId: "codex",
         threadId: "thread-show-interaction",
       }),
+      undefined,
+      { OMNYO_THREAD_ID: "thread-show-interaction" },
     );
 
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
+    expect(
+      spies["v1.threads.:id.interactions.:interactionId.$get"],
+    ).toHaveBeenCalledWith({
+      param: { id: "thread-show-interaction", interactionId: "int-show" },
     });
+    expect(errors()).toEqual([]);
 
-    await runCommand(
-      ["thread", "interactions", "show", "int-show", "--self"],
-      register,
-    );
-
-    expect(getInteraction).toHaveBeenCalledWith({
-      param: {
-        id: "thread-show-interaction",
-        interactionId: "int-show",
-      },
-    });
-    expect(collectLogLines(vi.mocked(console.error))).toEqual([]);
-    const lines = collectLogLines(vi.mocked(console.log));
-    expect(lines.slice(0, 4)).toEqual([
+    const out = lines();
+    expect(out.slice(0, 4)).toEqual([
       "Interaction: int-show",
       "  Thread: thread-show-interaction",
       "  Kind: command",
       "  Status: pending",
     ]);
-    expect(lines[4]).toMatch(/^  Created: /);
-    expect(lines.slice(5)).toEqual([
+    expect(out[4]).toMatch(/^  Created: /);
+    expect(out.slice(5)).toEqual([
       "  Command: git push",
       "  Cwd: /tmp/project",
       "  Prompt: Approve command",
@@ -90,7 +143,8 @@ describe("omnyo thread interactions command output", () => {
   });
 
   it("omnyo thread interactions show prints a tool-use approval from its presentation", async () => {
-    const getInteraction = vi.fn(async () =>
+    const { lines, errors, spies } = await runInteraction(
+      ["show", "int-tool-use", "thread-tool-use"],
       fixtures.makePendingInteraction({
         id: "int-tool-use",
         providerId: "acp-cursor",
@@ -114,18 +168,16 @@ describe("omnyo thread interactions command output", () => {
       }),
     );
 
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
+    expect(errors()).toEqual([]);
+    expect(
+      spies["v1.threads.:id.interactions.:interactionId.$get"],
+    ).toHaveBeenCalledWith({
+      param: { id: "thread-tool-use", interactionId: "int-tool-use" },
     });
 
-    await runCommand(
-      ["thread", "interactions", "show", "int-tool-use", "thread-tool-use"],
-      register,
-    );
-
-    const lines = collectLogLines(vi.mocked(console.log));
-    expect(lines).toContain("  Kind: tool-use");
-    expect(lines.slice(5)).toEqual([
+    const out = lines();
+    expect(out).toContain("  Kind: tool-use");
+    expect(out.slice(5)).toEqual([
       "  Tool: mcp__github__create_issue",
       "  get-bb/bb#42",
       "  Opens a bug issue",
@@ -134,9 +186,8 @@ describe("omnyo thread interactions command output", () => {
   });
 
   it("omnyo thread interactions show prints user question details", async () => {
-    vi.stubEnv("OMNYO_THREAD_ID", "thread-show-question");
-
-    const getInteraction = vi.fn(async () =>
+    const { lines, errors, spies } = await runInteraction(
+      ["show", "int-question", "--self"],
       fixtures.makePendingInteraction({
         id: "int-question",
         providerId: "claude-code",
@@ -154,367 +205,203 @@ describe("omnyo thread interactions command output", () => {
           },
         },
       }),
+      undefined,
+      { OMNYO_THREAD_ID: "thread-show-question" },
     );
 
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
+    expect(errors()).toEqual([]);
+    expect(
+      spies["v1.threads.:id.interactions.:interactionId.$get"],
+    ).toHaveBeenCalledWith({
+      param: { id: "thread-show-question", interactionId: "int-question" },
     });
 
-    await runCommand(
-      ["thread", "interactions", "show", "int-question", "--self"],
-      register,
-    );
-
-    const lines = collectLogLines(vi.mocked(console.log));
-    expect(lines).toContain("  Kind: question");
-    expect(lines).toContain("  Questions:");
-    expect(lines).toContain("    - Path: Which deployment path?");
-    expect(lines).toContain("      Options: Staging, Production");
-    expect(lines).toContain("      Free text: allowed");
-    expect(lines).toContain("Answers:");
-    expect(lines).toContain(
+    const out = lines();
+    expect(out).toContain("  Kind: question");
+    expect(out).toContain("  Questions:");
+    expect(out).toContain("    - Path: Which deployment path?");
+    expect(out).toContain("      Options: Staging, Production");
+    expect(out).toContain("      Free text: allowed");
+    expect(out).toContain("Answers:");
+    expect(out).toContain(
       "  Path: Staging, Use staging url=https://staging.example.com first.",
     );
   });
 
-  it("omnyo thread interactions answer resolves single-question interactions with shorthand flags", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-question-answer",
-        providerId: "claude-code",
-        threadId: "thread-question-answer",
-        payload: fixtures.makeUserQuestionPayload(),
-      }),
-    );
-
-    const resolveInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-question-answer",
-        providerId: "claude-code",
-        threadId: "thread-question-answer",
-        payload: fixtures.makeUserQuestionPayload(),
-        status: "resolving",
-        resolvedAt: null,
-        resolution: {
-          kind: "user_answer",
-          answers: {
-            "question-1": {
-              selected: ["staging"],
-              freeText: "Use staging first.",
-            },
-          },
-        },
-      }),
-    );
-
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
-
-    await runCommand(
-      [
-        "thread",
-        "interactions",
-        "answer",
-        "int-question-answer",
-        "thread-question-answer",
+  it.each([
+    {
+      name: "single-question interactions with shorthand flags",
+      id: "int-question-answer",
+      threadId: "thread-question-answer",
+      payload: fixtures.makeUserQuestionPayload(),
+      args: [
         "--choice",
         "staging",
         "--text",
         "Use staging url=https://staging.example.com first.",
       ],
-      register,
-    );
-
-    expect(resolveInteraction).toHaveBeenCalledWith({
-      param: {
-        id: "thread-question-answer",
-        interactionId: "int-question-answer",
-      },
-      json: {
-        kind: "user_answer",
-        answers: {
-          "question-1": {
-            selected: ["staging"],
-            freeText: "Use staging url=https://staging.example.com first.",
-          },
+      answers: {
+        "question-1": {
+          selected: ["staging"],
+          freeText: "Use staging url=https://staging.example.com first.",
         },
-      },
-    });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
-      "Interaction int-question-answer submitted (answered); delivering to provider",
-    ]);
-  });
-
-  it("omnyo thread interactions answer resolves multi-question interactions with explicit question ids", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-question-multi",
-        providerId: "claude-code",
-        threadId: "thread-question-multi",
-        payload: fixtures.makeMultiUserQuestionPayload(),
-      }),
-    );
-
-    const resolveInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-question-multi",
-        providerId: "claude-code",
-        threadId: "thread-question-multi",
-        payload: fixtures.makeMultiUserQuestionPayload(),
-        status: "resolving",
-        resolvedAt: null,
-        resolution: {
-          kind: "user_answer",
-          answers: {
-            "question-1": {
-              selected: ["production"],
-            },
-            "question-2": {
-              selected: [],
-              freeText: "Wait for url=https://qa.example.com.",
-            },
-          },
-        },
-      }),
-    );
-
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
-
-    await runCommand(
-      [
-        "thread",
-        "interactions",
-        "answer",
-        "int-question-multi",
-        "thread-question-multi",
+      } as Record<string, { selected: string[]; freeText?: string }>,
+    },
+    {
+      name: "multi-question interactions with explicit question ids",
+      id: "int-question-multi",
+      threadId: "thread-question-multi",
+      payload: fixtures.makeMultiUserQuestionPayload(),
+      args: [
         "--choice",
         "question-1=production",
         "--text",
         "question-2=Wait for url=https://qa.example.com.",
       ],
-      register,
-    );
-
-    expect(resolveInteraction).toHaveBeenCalledWith({
-      param: {
-        id: "thread-question-multi",
-        interactionId: "int-question-multi",
-      },
-      json: {
-        kind: "user_answer",
-        answers: {
-          "question-1": {
-            selected: ["production"],
-          },
-          "question-2": {
-            selected: [],
-            freeText: "Wait for url=https://qa.example.com.",
-          },
+      answers: {
+        "question-1": { selected: ["production"] },
+        "question-2": {
+          selected: [],
+          freeText: "Wait for url=https://qa.example.com.",
         },
-      },
-    });
-  });
-
-  it("omnyo thread interactions answer rejects shorthand for multi-question interactions", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-question-shorthand",
+      } as Record<string, { selected: string[]; freeText?: string }>,
+    },
+  ])(
+    "omnyo thread interactions answer resolves $name",
+    async ({ id, threadId, payload, args, answers }) => {
+      const interaction = fixtures.makePendingInteraction({
+        id,
         providerId: "claude-code",
-        threadId: "thread-question-shorthand",
-        payload: fixtures.makeMultiUserQuestionPayload(),
-      }),
-    );
+        threadId,
+        payload,
+      });
 
-    const resolveInteraction = vi.fn();
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
-
-    await expect(
-      runCommand(
-        [
-          "thread",
-          "interactions",
-          "answer",
-          "int-question-shorthand",
-          "thread-question-shorthand",
-          "--choice",
-          "staging",
-        ],
-        register,
-      ),
-    ).rejects.toThrow("process.exit:1");
-    expect(resolveInteraction).not.toHaveBeenCalled();
-    expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
-      "shorthand can only be used for single-question interactions",
-    );
-  });
-
-  it("omnyo thread interactions answer rejects unknown explicit text question ids", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-question-unknown-text",
-        providerId: "claude-code",
-        threadId: "thread-question-unknown-text",
-        payload: fixtures.makeMultiUserQuestionPayload(),
-      }),
-    );
-
-    const resolveInteraction = vi.fn();
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
-
-    await expect(
-      runCommand(
-        [
-          "thread",
-          "interactions",
-          "answer",
-          "int-question-unknown-text",
-          "thread-question-unknown-text",
-          "--text",
-          "question-missing=Use staging",
-        ],
-        register,
-      ),
-    ).rejects.toThrow("process.exit:1");
-    expect(resolveInteraction).not.toHaveBeenCalled();
-    expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
-      "Answer references unknown question 'question-missing'",
-    );
-  });
-
-  it("omnyo thread interactions answer rejects approvals and invalid question choices before posting", async () => {
-    const getInteraction = vi
-      .fn()
-      .mockResolvedValueOnce(
-        fixtures.makePendingInteraction({
-          id: "int-answer-approval",
-          providerId: "codex",
-          threadId: "thread-answer-approval",
-        }),
-      )
-      .mockResolvedValueOnce(
-        fixtures.makePendingInteraction({
-          id: "int-answer-invalid-choice",
-          providerId: "claude-code",
-          threadId: "thread-answer-invalid-choice",
-          payload: fixtures.makeUserQuestionPayload(),
-        }),
+      const { lines, errors, spies } = await runInteraction(
+        ["answer", id, threadId, ...args],
+        interaction,
+        resolved(interaction, { kind: "user_answer", answers }),
       );
 
-    const resolveInteraction = vi.fn();
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
+      expect(errors()).toEqual([]);
+      expect(
+        spies["v1.threads.:id.interactions.:interactionId.$get"],
+      ).toHaveBeenCalledWith({
+        param: { id: threadId, interactionId: id },
+      });
+      expect(
+        spies["v1.threads.:id.interactions.:interactionId.resolve.$post"],
+      ).toHaveBeenCalledWith({
+        param: { id: threadId, interactionId: id },
+        json: { kind: "user_answer", answers },
+      });
+      expect(lines()).toEqual([
+        `Interaction ${id} submitted (answered); delivering to provider`,
+      ]);
+    },
+  );
 
-    await expect(
-      runCommand(
-        [
-          "thread",
-          "interactions",
-          "answer",
-          "int-answer-approval",
-          "thread-answer-approval",
-          "--choice",
-          "staging",
-        ],
-        register,
-      ),
-    ).rejects.toThrow("process.exit:1");
-    await expect(
-      runCommand(
-        [
-          "thread",
-          "interactions",
-          "answer",
-          "int-answer-invalid-choice",
-          "thread-answer-invalid-choice",
-          "--choice",
-          "qa",
-        ],
-        register,
-      ),
-    ).rejects.toThrow("process.exit:1");
+  it.each([
+    {
+      name: "shorthand for multi-question interactions",
+      id: "int-question-shorthand",
+      threadId: "thread-question-shorthand",
+      providerId: "claude-code",
+      payload: fixtures.makeMultiUserQuestionPayload(),
+      args: ["--choice", "staging"],
+      expected: "shorthand can only be used for single-question interactions",
+    },
+    {
+      name: "unknown explicit text question ids",
+      id: "int-question-unknown-text",
+      threadId: "thread-question-unknown-text",
+      providerId: "claude-code",
+      payload: fixtures.makeMultiUserQuestionPayload(),
+      args: ["--text", "question-missing=Use staging"],
+      expected: "Answer references unknown question 'question-missing'",
+    },
+    {
+      name: "approvals before posting",
+      id: "int-answer-approval",
+      threadId: "thread-answer-approval",
+      providerId: "codex",
+      payload: undefined,
+      args: ["--choice", "staging"],
+      expected: "cannot be answered with this command",
+    },
+    {
+      name: "invalid question choices before posting",
+      id: "int-answer-invalid-choice",
+      threadId: "thread-answer-invalid-choice",
+      providerId: "claude-code",
+      payload: fixtures.makeUserQuestionPayload(),
+      args: ["--choice", "qa"],
+      expected: "does not offer choice 'qa'",
+    },
+  ])(
+    "omnyo thread interactions answer rejects $name",
+    async ({ id, threadId, providerId, payload, args, expected }) => {
+      const api = interactionApi(
+        fixtures.makePendingInteraction({ id, providerId, threadId, payload }),
+      );
 
-    expect(resolveInteraction).not.toHaveBeenCalled();
-    const errorOutput = collectLogLines(vi.mocked(console.error)).join("\n");
-    expect(errorOutput).toContain("cannot be answered with this command");
-    expect(errorOutput).toContain("does not offer choice 'qa'");
-  });
+      stubServerApi(api);
+
+      await expect(
+        runCommand(
+          ["thread", "interactions", "answer", id, threadId, ...args],
+          register,
+        ),
+      ).rejects.toThrow("process.exit:1");
+      expect(
+        api["v1.threads.:id.interactions.:interactionId.$get"],
+      ).toHaveBeenCalledWith({
+        param: { id: threadId, interactionId: id },
+      });
+      expect(
+        api["v1.threads.:id.interactions.:interactionId.resolve.$post"],
+      ).not.toHaveBeenCalled();
+      expect(collectLogLines(vi.mocked(console.log))).toEqual([]);
+      expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
+        expected,
+      );
+    },
+  );
 
   it("omnyo thread interactions show prints a provider's plugin-defined request with its form and data", async () => {
-    const getInteraction = vi.fn(async () =>
+    const { lines, errors, spies } = await runInteraction(
+      ["show", "int-plugin-request", "thread-plugin-request"],
       fixtures.makePendingInteraction({
         id: "int-plugin-request",
         providerId: "acp-cursor",
         threadId: "thread-plugin-request",
-        payload: {
-          kind: "secrets/secret-request",
-          title: "Add a token",
-          data: { fields: ["TOKEN"] },
-        },
+        payload: pluginRequestPayload,
       }),
     );
 
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-    });
+    expect(errors()).toEqual([]);
+    expect(
+      spies["v1.threads.:id.interactions.:interactionId.$get"],
+    ).toHaveBeenCalledOnce();
 
-    await runCommand(
-      [
-        "thread",
-        "interactions",
-        "show",
-        "int-plugin-request",
-        "thread-plugin-request",
-      ],
-      register,
-    );
-
-    const lines = collectLogLines(vi.mocked(console.log));
-    expect(lines).toContain("  Kind: secrets/secret-request");
-    expect(lines).toContain("  Title: Add a token");
-    expect(lines).toContain("  Form: secrets/secret-request (raised by agent)");
-    expect(lines).toContain('  Data: {"fields":["TOKEN"]}');
+    const out = lines();
+    expect(out).toContain("  Kind: secrets/secret-request");
+    expect(out).toContain("  Title: Add a token");
+    expect(out).toContain("  Form: secrets/secret-request (raised by agent)");
+    expect(out).toContain('  Data: {"fields":["TOKEN"]}');
   });
 
   it("omnyo thread interactions respond posts the form's JSON value", async () => {
-    const respond = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-plugin-request",
-        providerId: "acp-cursor",
-        threadId: "thread-plugin-request",
-        status: "resolving",
-        payload: {
-          kind: "secrets/secret-request",
-          title: "Add a token",
-          data: { fields: ["TOKEN"] },
-        },
-        resolution: { kind: "request_answer", value: { TOKEN: "x" } },
-      }),
-    );
-
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.respond.$post": respond,
+    const base = fixtures.makePendingInteraction({
+      id: "int-plugin-request",
+      providerId: "acp-cursor",
+      threadId: "thread-plugin-request",
+      status: "resolving",
+      payload: pluginRequestPayload,
+      resolution: { kind: "request_answer", value: { TOKEN: "x" } },
     });
 
-    await runCommand(
-      [
+    const { lines, errors, spies } = await runCliCase({
+      args: [
         "thread",
         "interactions",
         "respond",
@@ -524,12 +411,19 @@ describe("omnyo thread interactions command output", () => {
         '{"TOKEN":"x"}',
       ],
       register,
-    );
+      api: {
+        "v1.threads.:id.interactions.:interactionId.respond.$post": async () =>
+          base,
+      },
+    });
 
-    expect(respond).toHaveBeenCalledWith(
+    expect(errors()).toEqual([]);
+    expect(
+      spies["v1.threads.:id.interactions.:interactionId.respond.$post"],
+    ).toHaveBeenCalledWith(
       expect.objectContaining({ json: { value: { TOKEN: "x" } } }),
     );
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(lines()).toEqual([
       "Interaction int-plugin-request submitted (answered); delivering to provider",
     ]);
   });
@@ -549,15 +443,15 @@ describe("omnyo thread interactions command output", () => {
         register,
       ),
     ).rejects.toThrow("process.exit:1");
+    expect(collectLogLines(vi.mocked(console.log))).toEqual([]);
     expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
       "Invalid --value. Expected a JSON value.",
     );
   });
 
   it("omnyo thread interactions show indicates when resolution delivery is in progress", async () => {
-    vi.stubEnv("OMNYO_THREAD_ID", "thread-show-resolving");
-
-    const getInteraction = vi.fn(async () =>
+    const { lines, errors, spies } = await runInteraction(
+      ["show", "int-show-resolving", "--self"],
       fixtures.makePendingInteraction({
         id: "int-show-resolving",
         providerId: "codex",
@@ -568,22 +462,20 @@ describe("omnyo thread interactions command output", () => {
           grantedPermissions: null,
         },
       }),
+      undefined,
+      { OMNYO_THREAD_ID: "thread-show-resolving" },
     );
 
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-    });
+    expect(errors()).toEqual([]);
+    expect(
+      spies["v1.threads.:id.interactions.:interactionId.$get"],
+    ).toHaveBeenCalledOnce();
 
-    await runCommand(
-      ["thread", "interactions", "show", "int-show-resolving", "--self"],
-      register,
-    );
-
-    const lines = collectLogLines(vi.mocked(console.log));
-    expect(lines).toContain("  Status: resolving");
-    expect(lines).toContain("  Delivery: waiting for provider acknowledgement");
-    expect(lines).toContain("Resolution:");
-    expect(lines).toContain("  Decision: allow_for_session");
+    const out = lines();
+    expect(out).toContain("  Status: resolving");
+    expect(out).toContain("  Delivery: waiting for provider acknowledgement");
+    expect(out).toContain("Resolution:");
+    expect(out).toContain("  Decision: allow_for_session");
   });
 
   it.each([
@@ -628,367 +520,192 @@ describe("omnyo thread interactions command output", () => {
   ] as const)(
     "omnyo thread interactions approve resolves $name",
     async ({ id, threadId, payload, decision, outcome }) => {
-      const getInteraction = vi.fn(async () =>
-        fixtures.makePendingInteraction({
-          id,
-          providerId: "codex",
-          threadId,
-          payload,
-        }),
-      );
-
-      const resolveInteraction = vi.fn(async () =>
-        fixtures.makePendingInteraction({
-          id,
-          providerId: "codex",
-          threadId,
-          payload,
-          status: "resolving",
-          resolvedAt: null,
-          resolution: { decision, grantedPermissions: null },
-        }),
-      );
-
-      stubServerApi({
-        "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-        "v1.threads.:id.interactions.:interactionId.resolve.$post":
-          resolveInteraction,
+      const interaction = fixtures.makePendingInteraction({
+        id,
+        providerId: "codex",
+        threadId,
+        payload,
       });
 
-      await runCommand(
-        ["thread", "interactions", "approve", id, threadId],
-        register,
+      const { lines, errors, spies } = await runInteraction(
+        ["approve", id, threadId],
+        interaction,
+        resolved(interaction, { decision, grantedPermissions: null }),
       );
 
-      expect(resolveInteraction).toHaveBeenCalledWith({
+      expect(errors()).toEqual([]);
+      expect(
+        spies["v1.threads.:id.interactions.:interactionId.$get"],
+      ).toHaveBeenCalledOnce();
+      expect(
+        spies["v1.threads.:id.interactions.:interactionId.resolve.$post"],
+      ).toHaveBeenCalledWith({
         param: { id: threadId, interactionId: id },
         json: { decision, grantedPermissions: null },
       });
-      expect(collectLogLines(vi.mocked(console.log))).toEqual([
+      expect(lines()).toEqual([
         `Interaction ${id} submitted (${outcome}); delivering to provider`,
       ]);
     },
   );
 
-  it("omnyo thread interactions approve errors when no allow decision is available", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-approve-amendment",
-        providerId: "codex",
-        threadId: "thread-approve-amendment",
-        payload: fixtures.makeCommandApprovalPayload("item-approve-amendment", [
-          "deny",
-        ]),
-      }),
-    );
+  it.each([
+    {
+      name: "approve errors when no allow decision is available",
+      subcommand: "approve",
+      id: "int-approve-amendment",
+      threadId: "thread-approve-amendment",
+      decisions: ["deny"],
+      expected: "does not offer an approval decision",
+    },
+    {
+      name: "deny errors when deny is unavailable",
+      subcommand: "deny",
+      id: "int-cancel",
+      threadId: "thread-cancel",
+      decisions: ["allow_once"],
+      expected: "does not offer a deny decision",
+    },
+  ] as const)(
+    "omnyo thread interactions $name",
+    async ({ subcommand, id, threadId, decisions, expected }) => {
+      const api = interactionApi(
+        fixtures.makePendingInteraction({
+          id,
+          providerId: "codex",
+          threadId,
+          payload: fixtures.makeCommandApprovalPayload(`item-${id}`, [
+            ...decisions,
+          ]),
+        }),
+      );
 
-    const resolveInteraction = vi.fn();
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
+      stubServerApi(api);
 
-    await expect(
-      runCommand(
-        [
-          "thread",
-          "interactions",
-          "approve",
-          "int-approve-amendment",
-          "thread-approve-amendment",
-        ],
-        register,
+      await expect(
+        runCommand(
+          ["thread", "interactions", subcommand, id, threadId],
+          register,
+        ),
+      ).rejects.toThrow("process.exit:1");
+      expect(
+        api["v1.threads.:id.interactions.:interactionId.$get"],
+      ).toHaveBeenCalledOnce();
+      expect(
+        api["v1.threads.:id.interactions.:interactionId.resolve.$post"],
+      ).not.toHaveBeenCalled();
+      expect(collectLogLines(vi.mocked(console.log))).toEqual([]);
+      expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
+        expected,
+      );
+    },
+  );
+
+  it.each([
+    {
+      name: "command requests as denied",
+      id: "int-deny",
+      threadId: "thread-deny",
+      payload: undefined,
+    },
+    {
+      name: "permission requests as denied",
+      id: "int-permission-deny",
+      threadId: "thread-permission-deny",
+      payload: fixtures.makePermissionGrantApprovalPayload(
+        "item-permission-deny",
       ),
-    ).rejects.toThrow("process.exit:1");
-    expect(resolveInteraction).not.toHaveBeenCalled();
-    expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
-      "does not offer an approval decision",
-    );
-  });
-
-  it("omnyo thread interactions deny uses decline when it is available", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-deny",
+    },
+  ])(
+    "omnyo thread interactions deny resolves $name",
+    async ({ id, threadId, payload }) => {
+      const interaction = fixtures.makePendingInteraction({
+        id,
         providerId: "codex",
-        threadId: "thread-deny",
-      }),
-    );
+        threadId,
+        payload,
+      });
 
-    const resolveInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-deny",
-        providerId: "codex",
-        threadId: "thread-deny",
-        status: "resolving",
-        resolvedAt: null,
-        resolution: {
-          decision: "deny",
-        },
-      }),
-    );
+      const { lines, errors, spies } = await runInteraction(
+        ["deny", id, threadId],
+        interaction,
+        resolved(interaction, { decision: "deny" }),
+      );
 
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
+      expect(errors()).toEqual([]);
+      expect(
+        spies["v1.threads.:id.interactions.:interactionId.$get"],
+      ).toHaveBeenCalledOnce();
+      expect(
+        spies["v1.threads.:id.interactions.:interactionId.resolve.$post"],
+      ).toHaveBeenCalledWith({
+        param: { id: threadId, interactionId: id },
+        json: { decision: "deny" },
+      });
+      expect(lines()).toEqual([
+        `Interaction ${id} submitted (denied); delivering to provider`,
+      ]);
+    },
+  );
 
-    await runCommand(
-      ["thread", "interactions", "deny", "int-deny", "thread-deny"],
-      register,
-    );
+  it.each([
+    {
+      name: "resolves permission requests",
+      id: "int-permission-grant",
+      providerId: "codex",
+      threadId: "thread-permission-grant",
+      itemId: "item-permission-grant",
+      extraArgs: [],
+      decision: "allow_for_session",
+      outcome: "approved for this session",
+    },
+    {
+      name: "builds a semantic turn-scoped resolution from server interaction data",
+      id: "int-claude-permission-grant",
+      providerId: "claude-code",
+      threadId: "thread-claude-permission-grant",
+      itemId: "item-claude-permission-grant",
+      extraArgs: ["--scope", "turn"],
+      decision: "allow_once",
+      outcome: "approved",
+    },
+  ] as const)(
+    "omnyo thread interactions grant $name",
+    async ({
+      id,
+      providerId,
+      threadId,
+      itemId,
+      extraArgs,
+      decision,
+      outcome,
+    }) => {
+      const interaction = fixtures.makePendingInteraction({
+        id,
+        providerId,
+        threadId,
+        payload: fixtures.makePermissionGrantApprovalPayload(itemId),
+      });
 
-    expect(resolveInteraction).toHaveBeenCalledWith({
-      param: {
-        id: "thread-deny",
-        interactionId: "int-deny",
-      },
-      json: {
-        decision: "deny",
-      },
-    });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
-      "Interaction int-deny submitted (denied); delivering to provider",
-    ]);
-  });
+      const { lines, errors, spies } = await runInteraction(
+        ["grant", id, threadId, ...extraArgs],
+        interaction,
+        resolved(interaction, { decision, grantedPermissions }),
+      );
 
-  it("omnyo thread interactions deny errors when deny is unavailable", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-cancel",
-        providerId: "codex",
-        threadId: "thread-cancel",
-        payload: fixtures.makeCommandApprovalPayload("item-cancel", [
-          "allow_once",
-        ]),
-      }),
-    );
-
-    const resolveInteraction = vi.fn();
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
-
-    await expect(
-      runCommand(
-        ["thread", "interactions", "deny", "int-cancel", "thread-cancel"],
-        register,
-      ),
-    ).rejects.toThrow("process.exit:1");
-    expect(resolveInteraction).not.toHaveBeenCalled();
-    expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
-      "does not offer a deny decision",
-    );
-  });
-
-  it("omnyo thread interactions grant resolves permission requests", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-permission-grant",
-        providerId: "codex",
-        threadId: "thread-permission-grant",
-        payload: fixtures.makePermissionGrantApprovalPayload(
-          "item-permission-grant",
-        ),
-      }),
-    );
-
-    const resolveInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-permission-grant",
-        providerId: "codex",
-        threadId: "thread-permission-grant",
-        payload: fixtures.makePermissionGrantApprovalPayload(
-          "item-permission-grant",
-        ),
-        status: "resolving",
-        resolvedAt: null,
-        resolution: {
-          decision: "allow_for_session",
-          grantedPermissions: {
-            network: { enabled: true },
-            fileSystem: {
-              read: ["/tmp/project/README.md"],
-              write: ["/tmp/project/notes.md"],
-            },
-          },
-        },
-      }),
-    );
-
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
-
-    await runCommand(
-      [
-        "thread",
-        "interactions",
-        "grant",
-        "int-permission-grant",
-        "thread-permission-grant",
-      ],
-      register,
-    );
-
-    expect(resolveInteraction).toHaveBeenCalledWith({
-      param: {
-        id: "thread-permission-grant",
-        interactionId: "int-permission-grant",
-      },
-      json: {
-        decision: "allow_for_session",
-        grantedPermissions: {
-          network: { enabled: true },
-          fileSystem: {
-            read: ["/tmp/project/README.md"],
-            write: ["/tmp/project/notes.md"],
-          },
-        },
-      },
-    });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
-      "Interaction int-permission-grant submitted (approved for this session); delivering to provider",
-    ]);
-  });
-
-  it("omnyo thread interactions grant builds a semantic turn-scoped resolution from server interaction data", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-claude-permission-grant",
-        providerId: "claude-code",
-        threadId: "thread-claude-permission-grant",
-        payload: fixtures.makePermissionGrantApprovalPayload(
-          "item-claude-permission-grant",
-        ),
-      }),
-    );
-
-    const resolveInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-claude-permission-grant",
-        providerId: "claude-code",
-        threadId: "thread-claude-permission-grant",
-        payload: fixtures.makePermissionGrantApprovalPayload(
-          "item-claude-permission-grant",
-        ),
-        status: "resolving",
-        resolvedAt: null,
-        resolution: {
-          decision: "allow_once",
-          grantedPermissions: {
-            network: { enabled: true },
-            fileSystem: {
-              read: ["/tmp/project/README.md"],
-              write: ["/tmp/project/notes.md"],
-            },
-          },
-        },
-      }),
-    );
-
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
-
-    await runCommand(
-      [
-        "thread",
-        "interactions",
-        "grant",
-        "int-claude-permission-grant",
-        "thread-claude-permission-grant",
-        "--scope",
-        "turn",
-      ],
-      register,
-    );
-
-    expect(resolveInteraction).toHaveBeenCalledWith({
-      param: {
-        id: "thread-claude-permission-grant",
-        interactionId: "int-claude-permission-grant",
-      },
-      json: {
-        decision: "allow_once",
-        grantedPermissions: {
-          network: { enabled: true },
-          fileSystem: {
-            read: ["/tmp/project/README.md"],
-            write: ["/tmp/project/notes.md"],
-          },
-        },
-      },
-    });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
-      "Interaction int-claude-permission-grant submitted (approved); delivering to provider",
-    ]);
-  });
-
-  it("omnyo thread interactions deny resolves permission requests as denied", async () => {
-    const getInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-permission-deny",
-        providerId: "codex",
-        threadId: "thread-permission-deny",
-        payload: fixtures.makePermissionGrantApprovalPayload(
-          "item-permission-deny",
-        ),
-      }),
-    );
-
-    const resolveInteraction = vi.fn(async () =>
-      fixtures.makePendingInteraction({
-        id: "int-permission-deny",
-        providerId: "codex",
-        threadId: "thread-permission-deny",
-        payload: fixtures.makePermissionGrantApprovalPayload(
-          "item-permission-deny",
-        ),
-        status: "resolving",
-        resolvedAt: null,
-        resolution: {
-          decision: "deny",
-        },
-      }),
-    );
-
-    stubServerApi({
-      "v1.threads.:id.interactions.:interactionId.$get": getInteraction,
-      "v1.threads.:id.interactions.:interactionId.resolve.$post":
-        resolveInteraction,
-    });
-
-    await runCommand(
-      [
-        "thread",
-        "interactions",
-        "deny",
-        "int-permission-deny",
-        "thread-permission-deny",
-      ],
-      register,
-    );
-
-    expect(resolveInteraction).toHaveBeenCalledWith({
-      param: {
-        id: "thread-permission-deny",
-        interactionId: "int-permission-deny",
-      },
-      json: {
-        decision: "deny",
-      },
-    });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
-      "Interaction int-permission-deny submitted (denied); delivering to provider",
-    ]);
-  });
+      expect(errors()).toEqual([]);
+      expect(
+        spies["v1.threads.:id.interactions.:interactionId.$get"],
+      ).toHaveBeenCalledOnce();
+      expect(
+        spies["v1.threads.:id.interactions.:interactionId.resolve.$post"],
+      ).toHaveBeenCalledWith({
+        param: { id: threadId, interactionId: id },
+        json: { decision, grantedPermissions },
+      });
+      expect(lines()).toEqual([
+        `Interaction ${id} submitted (${outcome}); delivering to provider`,
+      ]);
+    },
+  );
 });

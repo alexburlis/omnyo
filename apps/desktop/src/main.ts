@@ -1092,6 +1092,25 @@ function popupServerMenu(browserWindow: BrowserWindow | null): void {
   );
 }
 
+function dispatchFocusedWindowCommand(
+  command: string,
+  extraChannel?: string,
+): void {
+  const browserWindow = getFocusedApplicationWindow();
+
+  if (browserWindow === null) return;
+
+  if (extraChannel !== undefined) {
+    sendToApplicationRenderer(browserWindow, extraChannel, null);
+  }
+
+  sendToApplicationRenderer(
+    browserWindow,
+    OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
+    command,
+  );
+}
+
 function refreshApplicationMenu(): void {
   const choices = listServerChoices();
 
@@ -1120,53 +1139,19 @@ function refreshApplicationMenu(): void {
     },
     version: getDesktopVersion(process.env.OMNYO_DESKTOP_VERSION),
     openNewTab() {
-      const browserWindow = getFocusedApplicationWindow();
-
-      if (browserWindow !== null) {
-        sendToApplicationRenderer(
-          browserWindow,
-          OMNYO_DESKTOP_OPEN_NEW_TAB_CHANNEL,
-          null,
-        );
-        sendToApplicationRenderer(
-          browserWindow,
-          OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
-          "panel.newTab",
-        );
-      }
+      dispatchFocusedWindowCommand(
+        "panel.newTab",
+        OMNYO_DESKTOP_OPEN_NEW_TAB_CHANNEL,
+      );
     },
     openNewThread() {
-      const browserWindow = getFocusedApplicationWindow();
-
-      if (browserWindow !== null) {
-        sendToApplicationRenderer(
-          browserWindow,
-          OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
-          "thread.new",
-        );
-      }
+      dispatchFocusedWindowCommand("thread.new");
     },
     reopenClosedTab() {
-      const browserWindow = getFocusedApplicationWindow();
-
-      if (browserWindow !== null) {
-        sendToApplicationRenderer(
-          browserWindow,
-          OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
-          "panel.reopenClosedTab",
-        );
-      }
+      dispatchFocusedWindowCommand("panel.reopenClosedTab");
     },
     openSettings() {
-      const browserWindow = getFocusedApplicationWindow();
-
-      if (browserWindow !== null) {
-        sendToApplicationRenderer(
-          browserWindow,
-          OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
-          "settings.open",
-        );
-      }
+      dispatchFocusedWindowCommand("settings.open");
     },
     zoomFocusedPage(command) {
       zoomWebContents(electronWebContents.getFocusedWebContents(), command);
@@ -3406,35 +3391,22 @@ async function runDesktopApp(): Promise<void> {
 
   const bridgePath = resolveDesktopBridgePath({ paths });
 
-  const resolvedLogViewerPreloadPath = join(
-    paths.appPath,
-    "dist",
+  const distPreloadPath = (fileName: string) =>
+    join(paths.appPath, "dist", fileName);
+
+  const resolvedLogViewerPreloadPath = distPreloadPath(
     "log-viewer-preload.cjs",
   );
 
-  const preloadPath = join(paths.appPath, "dist", "preload.cjs");
+  const preloadPath = distPreloadPath("preload.cjs");
+  const browserPagePreloadPath = distPreloadPath("browser-page-preload.cjs");
+  const findBarPreloadPath = distPreloadPath("find-bar-preload.cjs");
 
-  const browserPagePreloadPath = join(
-    paths.appPath,
-    "dist",
-    "browser-page-preload.cjs",
-  );
-
-  const findBarPreloadPath = join(
-    paths.appPath,
-    "dist",
-    "find-bar-preload.cjs",
-  );
-
-  const resolvedExistingServerDialogPreloadPath = join(
-    paths.appPath,
-    "dist",
+  const resolvedExistingServerDialogPreloadPath = distPreloadPath(
     "existing-server-dialog-preload.cjs",
   );
 
-  const resolvedServerUrlDialogPreloadPath = join(
-    paths.appPath,
-    "dist",
+  const resolvedServerUrlDialogPreloadPath = distPreloadPath(
     "server-url-dialog-preload.cjs",
   );
 
@@ -3446,29 +3418,21 @@ async function runDesktopApp(): Promise<void> {
   const userDataPath = app.getPath("userData");
   desktopUserDataPath = userDataPath;
 
-  assertPathExists({ label: "omnyo-app bridge", path: bridgePath });
-  assertPathExists({
-    label: "existing server dialog preload script",
-    path: resolvedExistingServerDialogPreloadPath,
-  });
-  assertPathExists({
-    label: "log viewer preload script",
-    path: resolvedLogViewerPreloadPath,
-  });
-  assertPathExists({ label: "preload script", path: preloadPath });
-  assertPathExists({
-    label: "browser page preload script",
-    path: browserPagePreloadPath,
-  });
-  assertPathExists({
-    label: "find bar preload script",
-    path: findBarPreloadPath,
-  });
-  assertPathExists({
-    label: "server URL dialog preload script",
-    path: resolvedServerUrlDialogPreloadPath,
-  });
-  assertPathExists({ label: "app icon", path: iconPath });
+  for (const [label, path] of [
+    ["omnyo-app bridge", bridgePath],
+    [
+      "existing server dialog preload script",
+      resolvedExistingServerDialogPreloadPath,
+    ],
+    ["log viewer preload script", resolvedLogViewerPreloadPath],
+    ["preload script", preloadPath],
+    ["browser page preload script", browserPagePreloadPath],
+    ["find bar preload script", findBarPreloadPath],
+    ["server URL dialog preload script", resolvedServerUrlDialogPreloadPath],
+    ["app icon", iconPath],
+  ] as const) {
+    assertPathExists({ label, path });
+  }
 
   if (
     process.platform === "darwin" &&

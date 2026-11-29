@@ -65,7 +65,7 @@ export class ProviderInstallationInProgressError extends Error {
   }
 }
 
-const WINDOWS_BATCH_META_PATTERN = /([()\[\]%!^"\x60<>&|;, *?])/gu;
+const WINDOWS_BATCH_META_PATTERN = /([()[\]%!^"\x60<>&|;, *?])/gu;
 
 function escapeWindowsBatchArgument(argument: string): string {
   let escaped = argument.replace(/(?=(\\+?)?)\1"/gu, '$1$1\\"');

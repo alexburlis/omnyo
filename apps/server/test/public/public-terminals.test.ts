@@ -66,6 +66,110 @@ describe("public terminal routes", () => {
     harnesses = [];
   });
 
+  type TerminalFixture = Awaited<ReturnType<typeof createTerminalRouteFixture>>;
+
+  async function newFixture(
+    options?: Parameters<typeof createTerminalRouteFixture>[0],
+  ) {
+    const fixture = await createTerminalRouteFixture(options);
+
+    harnesses.push(fixture.harness);
+
+    return fixture;
+  }
+
+  function seedStoredTerminal(
+    fixture: TerminalFixture,
+    overrides: Partial<Parameters<typeof createTerminalSession>[1]> = {},
+  ) {
+    return createTerminalSession(fixture.harness.db, {
+      cols: 120,
+      daemonSessionId: fixture.session.id,
+      environmentId: fixture.environment.id,
+      hostId: fixture.host.id,
+      initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
+      rows: 32,
+      status: "running",
+      threadId: fixture.thread.id,
+      title: "Terminal 1",
+      ...overrides,
+    });
+  }
+
+  function sendDaemonMsg(
+    fixture: TerminalFixture,
+    message: HostDaemonDaemonWsMessage,
+    sessionId = fixture.session.id,
+  ) {
+    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
+      hostId: fixture.host.id,
+      sessionId,
+      message,
+    });
+  }
+
+  function jsonReq(
+    fixture: TerminalFixture,
+    path: string,
+    method: "POST" | "PATCH" | "DELETE",
+    body?: Record<string, unknown>,
+  ) {
+    return fixture.harness.app.request(path, {
+      method,
+      ...(body === undefined
+        ? {}
+        : {
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+    });
+  }
+
+  function sendBrowserMsg(
+    fixture: TerminalFixture,
+    terminalId: string,
+    socket: ReturnType<typeof createFakeBrowserSocket>,
+    message: Parameters<
+      TestAppHarness["deps"]["terminalSessions"]["handleBrowserTerminalMessage"]
+    >[0]["message"],
+  ) {
+    fixture.harness.deps.terminalSessions.handleBrowserTerminalMessage({
+      terminalId,
+      socket,
+      message,
+    });
+  }
+
+  function connectReplacementDaemon(
+    fixture: TerminalFixture,
+    instanceId?: string,
+  ) {
+    const replacementSession = seedSession(
+      fixture.harness.deps,
+      fixture.host.id,
+      instanceId === undefined ? undefined : { instanceId },
+    );
+
+    const replacementSocket = createFakeDaemonSocket();
+    onDaemonSocketOpen(fixture.harness.deps, {
+      hostId: fixture.host.id,
+      sessionId: replacementSession.id,
+      socket: replacementSocket,
+    });
+
+    return { replacementSession, replacementSocket };
+  }
+
+  function recordHostRpcResponse(
+    fixture: TerminalFixture,
+    message: Record<string, unknown>,
+  ) {
+    fixture.harness.hub.recordHostOnlineRpcResponse({
+      message: hostDaemonOnlineRpcResponseMessageSchema.parse(message),
+      sessionId: fixture.session.id,
+    });
+  }
+
   afterEach(async () => {
     for (const harness of harnesses) {
       await harness.cleanup();
@@ -136,32 +240,10 @@ describe("public terminal routes", () => {
   });
 
   it("lists terminal sessions for a thread", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
-      cols: 120,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
-      initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-      rows: 32,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
-    });
-
-    const exited = createTerminalSession(fixture.harness.db, {
-      cols: 120,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
-      initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-      rows: 32,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 2",
-    });
+    const stored = seedStoredTerminal(fixture);
+    const exited = seedStoredTerminal(fixture, { title: "Terminal 2" });
 
     markTerminalSessionExited(fixture.harness.db, {
       terminalId: exited.id,
@@ -185,20 +267,9 @@ describe("public terminal routes", () => {
   });
 
   it("gets and renames a terminal by ID without a redundant scope", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
-      cols: 100,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
-      initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-      rows: 30,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
-    });
+    const stored = seedStoredTerminal(fixture, { cols: 100, rows: 30 });
 
     const getResponse = await fixture.harness.app.request(
       `/api/v1/terminals/${stored.id}`,
@@ -213,13 +284,11 @@ describe("public terminal routes", () => {
       title: "Terminal 1",
     });
 
-    const renameResponse = await fixture.harness.app.request(
+    const renameResponse = await jsonReq(
+      fixture,
       `/api/v1/terminals/${stored.id}`,
-      {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title: "Dev server" }),
-      },
+      "PATCH",
+      { title: "Dev server" },
     );
 
     expect(renameResponse.status).toBe(200);
@@ -363,22 +432,17 @@ describe("public terminal routes", () => {
   });
 
   it("creates a host terminal without an environment or cwd", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
     const responsePromise = Promise.resolve(
-      fixture.harness.app.request("/api/v1/terminals", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          cols: 100,
-          rows: 30,
-          target: {
-            kind: "host_path",
-            hostId: fixture.host.id,
-            cwd: null,
-          },
-        }),
+      jsonReq(fixture, "/api/v1/terminals", "POST", {
+        cols: 100,
+        rows: 30,
+        target: {
+          kind: "host_path",
+          hostId: fixture.host.id,
+          cwd: null,
+        },
       }),
     );
 
@@ -415,20 +479,15 @@ describe("public terminal routes", () => {
   ])(
     "classifies terminal admission response $code",
     async ({ code, status, retryable }) => {
-      const fixture = await createTerminalRouteFixture();
-      harnesses.push(fixture.harness);
+      const fixture = await newFixture();
       const errorLog = vi.spyOn(fixture.harness.deps.logger, "error");
       const pending = await startPendingTerminalOpen(fixture);
-      fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-        hostId: fixture.host.id,
-        sessionId: fixture.session.id,
-        message: {
-          type: "terminal.error",
-          requestId: pending.openMessage.requestId,
-          terminalId: pending.openMessage.terminalId,
-          code,
-          message: "Worker admission status",
-        },
+      sendDaemonMsg(fixture, {
+        type: "terminal.error",
+        requestId: pending.openMessage.requestId,
+        terminalId: pending.openMessage.terminalId,
+        code,
+        message: "Worker admission status",
       });
       const response = await pending.responsePromise;
       expect(response.status).toBe(status);
@@ -495,20 +554,9 @@ describe("public terminal routes", () => {
   });
 
   it("attaches browser sockets to threadless terminal sessions", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
-      cols: 120,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
-      initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-      rows: 32,
-      status: "running",
-      threadId: null,
-      title: "Terminal 1",
-    });
+    const stored = seedStoredTerminal(fixture, { threadId: null });
 
     const browserSocket = createFakeBrowserSocket();
 
@@ -532,17 +580,13 @@ describe("public terminal routes", () => {
       );
     }
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.replay",
-        requestId: attachMessage.requestId,
-        terminalId: stored.id,
-        chunks: [],
-        replayStartSeq: 0,
-        nextSeq: 0,
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.replay",
+      requestId: attachMessage.requestId,
+      terminalId: stored.id,
+      chunks: [],
+      replayStartSeq: 0,
+      nextSeq: 0,
     });
     expect(readBrowserMessages(browserSocket)).toContainEqual(
       expect.objectContaining({
@@ -554,13 +598,9 @@ describe("public terminal routes", () => {
       }),
     );
 
-    fixture.harness.deps.terminalSessions.handleBrowserTerminalMessage({
-      socket: browserSocket,
-      terminalId: stored.id,
-      message: {
-        type: "input",
-        dataBase64: Buffer.from("pwd\n").toString("base64"),
-      },
+    sendBrowserMsg(fixture, stored.id, browserSocket, {
+      type: "input",
+      dataBase64: Buffer.from("pwd\n").toString("base64"),
     });
     const inputMessage = await waitForDaemonMessage(fixture.socket, 1);
     expect(inputMessage).toMatchObject({
@@ -614,17 +654,12 @@ describe("public terminal routes", () => {
   });
 
   it("opens a terminal after the daemon acknowledges the PTY", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const responsePromise = fixture.harness.app.request("/api/v1/terminals", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        cols: 100,
-        rows: 30,
-        target: { kind: "thread", threadId: fixture.thread.id },
-      }),
+    const responsePromise = jsonReq(fixture, "/api/v1/terminals", "POST", {
+      cols: 100,
+      rows: 30,
+      target: { kind: "thread", threadId: fixture.thread.id },
     });
 
     const openMessage = await waitForDaemonMessage(fixture.socket);
@@ -646,19 +681,15 @@ describe("public terminal routes", () => {
       },
     });
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.opened",
-        requestId: openMessage.requestId,
-        terminalId: openMessage.terminalId,
-        shell: "/bin/zsh",
-        title: "zsh",
-        initialCwd: "/tmp/terminal-workspace",
-        cols: 100,
-        rows: 30,
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.opened",
+      requestId: openMessage.requestId,
+      terminalId: openMessage.terminalId,
+      shell: "/bin/zsh",
+      title: "zsh",
+      initialCwd: "/tmp/terminal-workspace",
+      cols: 100,
+      rows: 30,
     });
 
     const response = await responsePromise;
@@ -679,8 +710,7 @@ describe("public terminal routes", () => {
   ])(
     "returns a naturally completed terminal ($order, exit $exitCode)",
     async ({ exitCode, order }) => {
-      const fixture = await createTerminalRouteFixture();
-      harnesses.push(fixture.harness);
+      const fixture = await newFixture();
 
       const { openMessage, responsePromise } =
         await startPendingStandaloneTerminalOpen(fixture);
@@ -693,15 +723,11 @@ describe("public terminal routes", () => {
         );
       }
 
-      fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-        hostId: fixture.host.id,
-        sessionId: fixture.session.id,
-        message: {
-          type: "terminal.exited",
-          terminalId: openMessage.terminalId,
-          exitCode,
-          closeReason: "process-exit",
-        },
+      sendDaemonMsg(fixture, {
+        type: "terminal.exited",
+        terminalId: openMessage.terminalId,
+        exitCode,
+        closeReason: "process-exit",
       });
 
       if (order === "exited-first") {
@@ -738,35 +764,21 @@ describe("public terminal routes", () => {
   );
 
   it("rejects a naturally completed open from a replaced daemon and retains its identity", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
     const { openMessage, responsePromise } =
       await startPendingStandaloneTerminalOpen(fixture);
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.exited",
-        terminalId: openMessage.terminalId,
-        exitCode: 0,
-        closeReason: "process-exit",
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.exited",
+      terminalId: openMessage.terminalId,
+      exitCode: 0,
+      closeReason: "process-exit",
     });
 
-    const replacementSession = seedSession(
-      fixture.harness.deps,
-      fixture.host.id,
-      {
-        instanceId: "instance-replaced-before-create-response",
-      },
-    );
-
-    fixture.harness.hub.registerDaemon(
-      replacementSession.id,
-      fixture.host.id,
-      createFakeDaemonSocket(),
+    connectReplacementDaemon(
+      fixture,
+      "instance-replaced-before-create-response",
     );
     acknowledgeTerminalOpen(fixture, openMessage, "/tmp/standalone-terminal");
 
@@ -790,18 +802,13 @@ describe("public terminal routes", () => {
   });
 
   it("opens a command terminal with thread context for the daemon", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const responsePromise = fixture.harness.app.request("/api/v1/terminals", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        cols: 100,
-        rows: 30,
-        start: { mode: "command", command: "pnpm dev" },
-        target: { kind: "thread", threadId: fixture.thread.id },
-      }),
+    const responsePromise = jsonReq(fixture, "/api/v1/terminals", "POST", {
+      cols: 100,
+      rows: 30,
+      start: { mode: "command", command: "pnpm dev" },
+      target: { kind: "thread", threadId: fixture.thread.id },
     });
 
     const openMessage = await waitForDaemonMessage(fixture.socket);
@@ -828,35 +835,20 @@ describe("public terminal routes", () => {
   });
 
   it("sends input to a running terminal over the daemon session", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const session = createTerminalSession(fixture.harness.db, {
-      cols: 120,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
-      initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-      rows: 32,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
-    });
+    const session = seedStoredTerminal(fixture);
 
     const notify = vi.spyOn(
       fixture.harness.pluginService.events,
       "emitTerminalInput",
     );
 
-    const response = await fixture.harness.app.request(
+    const response = await jsonReq(
+      fixture,
       `/api/v1/terminals/${session.id}/input`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          dataBase64: Buffer.from("echo hi\n", "utf8").toString("base64"),
-        }),
-      },
+      "POST",
+      { dataBase64: Buffer.from("echo hi\n", "utf8").toString("base64") },
     );
 
     expect(response.status).toBe(200);
@@ -881,28 +873,15 @@ describe("public terminal routes", () => {
   });
 
   it("resizes a running terminal over the daemon session", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const session = createTerminalSession(fixture.harness.db, {
-      cols: 120,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
-      initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-      rows: 32,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
-    });
+    const session = seedStoredTerminal(fixture);
 
-    const response = await fixture.harness.app.request(
+    const response = await jsonReq(
+      fixture,
       `/api/v1/terminals/${session.id}/resize`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cols: 140, rows: 40 }),
-      },
+      "POST",
+      { cols: 140, rows: 40 },
     );
 
     expect(response.status).toBe(200);
@@ -932,25 +911,14 @@ describe("public terminal routes", () => {
   ] as const)(
     "reads fragmented output by requesting daemon replay (%s)",
     async (outcome) => {
-      const fixture = await createTerminalRouteFixture();
-      harnesses.push(fixture.harness);
+      const fixture = await newFixture();
 
       const session =
         outcome === "disconnect"
           ? seedExitedTerminalSession(fixture, {
               daemonSessionId: fixture.session.id,
             })
-          : createTerminalSession(fixture.harness.db, {
-              cols: 120,
-              daemonSessionId: fixture.session.id,
-              environmentId: fixture.environment.id,
-              hostId: fixture.host.id,
-              initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-              rows: 32,
-              status: "running",
-              threadId: fixture.thread.id,
-              title: "Terminal 1",
-            });
+          : seedStoredTerminal(fixture);
 
       const responsePromise = fixture.harness.app.request(
         `/api/v1/terminals/${session.id}/output?sinceSeq=2&limitChunks=1&tailBytes=3`,
@@ -1050,8 +1018,7 @@ describe("public terminal routes", () => {
   );
 
   it("reads retained output for an exited terminal", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
     const session = seedExitedTerminalSession(fixture, {
       daemonSessionId: fixture.session.id,
@@ -1069,24 +1036,18 @@ describe("public terminal routes", () => {
       );
     }
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.replay",
-        requestId: attachMessage.requestId,
-        terminalId: session.id,
-        chunks: [
-          {
-            seq: 0,
-            dataBase64: Buffer.from("build failed\n", "utf8").toString(
-              "base64",
-            ),
-          },
-        ],
-        replayStartSeq: 0,
-        nextSeq: 1,
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.replay",
+      requestId: attachMessage.requestId,
+      terminalId: session.id,
+      chunks: [
+        {
+          seq: 0,
+          dataBase64: Buffer.from("build failed\n", "utf8").toString("base64"),
+        },
+      ],
+      replayStartSeq: 0,
+      nextSeq: 1,
     });
 
     const response = await responsePromise;
@@ -1109,35 +1070,20 @@ describe("public terminal routes", () => {
   });
 
   it("falls back to retained output when a terminal exits during the read", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const session = createTerminalSession(fixture.harness.db, {
-      cols: 120,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
-      initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-      rows: 32,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
-    });
+    const session = seedStoredTerminal(fixture);
 
     const responsePromise = fixture.harness.app.request(
       `/api/v1/terminals/${session.id}/output`,
     );
 
     await waitForDaemonMessage(fixture.socket);
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.exited",
-        terminalId: session.id,
-        exitCode: 2,
-        closeReason: "process-exit",
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.exited",
+      terminalId: session.id,
+      exitCode: 2,
+      closeReason: "process-exit",
     });
     const retryMessage = await waitForDaemonMessage(fixture.socket, 1);
 
@@ -1187,8 +1133,7 @@ describe("public terminal routes", () => {
   });
 
   it("explains that the host no longer has output for an exited terminal", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
     const session = seedExitedTerminalSession(fixture, {
       daemonSessionId: fixture.session.id,
@@ -1206,16 +1151,12 @@ describe("public terminal routes", () => {
       );
     }
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.error",
-        requestId: attachMessage.requestId,
-        terminalId: session.id,
-        code: "terminal_not_found",
-        message: "Terminal session is not open",
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.error",
+      requestId: attachMessage.requestId,
+      terminalId: session.id,
+      code: "terminal_not_found",
+      message: "Terminal session is not open",
     });
 
     const response = await responsePromise;
@@ -1251,20 +1192,9 @@ describe("public terminal routes", () => {
   });
 
   it("rejects output reads for terminals that are not running", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const session = createTerminalSession(fixture.harness.db, {
-      cols: 120,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
-      initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-      rows: 32,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
-    });
+    const session = seedStoredTerminal(fixture);
 
     markDaemonTerminalSessionsDisconnected(fixture.harness.db, {
       daemonSessionId: fixture.session.id,
@@ -1390,20 +1320,12 @@ describe("public terminal routes", () => {
   });
 
   it("marks timed-out terminal opens exited", async () => {
-    const fixture = await createTerminalRouteFixture({
-      terminalOpenTimeoutMs: 50,
-    });
+    const fixture = await newFixture({ terminalOpenTimeoutMs: 50 });
 
-    harnesses.push(fixture.harness);
-
-    const response = await fixture.harness.app.request("/api/v1/terminals", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        cols: 80,
-        rows: 24,
-        target: { kind: "thread", threadId: fixture.thread.id },
-      }),
+    const response = await jsonReq(fixture, "/api/v1/terminals", "POST", {
+      cols: 80,
+      rows: 24,
+      target: { kind: "thread", threadId: fixture.thread.id },
     });
 
     expect(response.status).toBe(504);
@@ -1429,19 +1351,12 @@ describe("public terminal routes", () => {
   });
 
   it("reattaches disconnected terminals when the same daemon instance reconnects and replays the output browsers missed", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const browserSocket = createFakeBrowserSocket();
@@ -1453,15 +1368,15 @@ describe("public terminal routes", () => {
     });
 
     const sendOutput = (sessionId: string, seq: number) =>
-      fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-        hostId: fixture.host.id,
-        sessionId,
-        message: {
+      sendDaemonMsg(
+        fixture,
+        {
           type: "terminal.output",
           terminalId: stored.id,
           chunk: chunk(seq),
         },
-      });
+        sessionId,
+      );
 
     const browserOutputSeqs = () =>
       readBrowserMessages(browserSocket).flatMap((message) =>
@@ -1473,17 +1388,8 @@ describe("public terminal routes", () => {
       sessionId: fixture.session.id,
     });
 
-    const replacementSession = seedSession(
-      fixture.harness.deps,
-      fixture.host.id,
-    );
-
-    const replacementSocket = createFakeDaemonSocket();
-    onDaemonSocketOpen(fixture.harness.deps, {
-      hostId: fixture.host.id,
-      sessionId: replacementSession.id,
-      socket: replacementSocket,
-    });
+    const { replacementSession, replacementSocket } =
+      connectReplacementDaemon(fixture);
 
     expect(
       getTerminalSessionForThread(fixture.harness.db, {
@@ -1540,19 +1446,12 @@ describe("public terminal routes", () => {
   ])(
     "keeps a browser that attaches $name and catches it up when the terminal reattaches",
     async ({ closeSession }) => {
-      const fixture = await createTerminalRouteFixture();
-      harnesses.push(fixture.harness);
+      const fixture = await newFixture();
 
-      const stored = createTerminalSession(fixture.harness.db, {
+      const stored = seedStoredTerminal(fixture, {
         cols: 80,
-        daemonSessionId: fixture.session.id,
-        environmentId: fixture.environment.id,
-        hostId: fixture.host.id,
         initialCwd: "/tmp/terminal-workspace",
         rows: 24,
-        status: "running",
-        threadId: fixture.thread.id,
-        title: "Terminal 1",
       });
 
       if (closeSession) {
@@ -1571,15 +1470,14 @@ describe("public terminal routes", () => {
         terminalId: stored.id,
       });
 
-      fixture.harness.deps.terminalSessions.handleBrowserTerminalMessage({
-        message: { type: "resize", cols: 100, rows: 30 },
-        socket: browserSocket,
-        terminalId: stored.id,
+      sendBrowserMsg(fixture, stored.id, browserSocket, {
+        type: "resize",
+        cols: 100,
+        rows: 30,
       });
-      fixture.harness.deps.terminalSessions.handleBrowserTerminalMessage({
-        message: { type: "input", dataBase64: btoa("ls\n") },
-        socket: browserSocket,
-        terminalId: stored.id,
+      sendBrowserMsg(fixture, stored.id, browserSocket, {
+        type: "input",
+        dataBase64: btoa("ls\n"),
       });
       expect(
         readBrowserMessages(browserSocket).filter(
@@ -1593,17 +1491,7 @@ describe("public terminal routes", () => {
         }),
       ).toMatchObject({ status: "disconnected" });
 
-      const replacementSession = seedSession(
-        fixture.harness.deps,
-        fixture.host.id,
-      );
-
-      const replacementSocket = createFakeDaemonSocket();
-      onDaemonSocketOpen(fixture.harness.deps, {
-        hostId: fixture.host.id,
-        sessionId: replacementSession.id,
-        socket: replacementSocket,
-      });
+      const { replacementSocket } = connectReplacementDaemon(fixture);
 
       expect(readBrowserMessages(browserSocket).at(-1)).toMatchObject({
         type: "session-updated",
@@ -1618,40 +1506,25 @@ describe("public terminal routes", () => {
   );
 
   it("expires disconnected terminals when a restarted daemon instance reconnects", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const browserSocket = createFakeBrowserSocket();
     fixture.harness.hub.registerTerminalClient(stored.id, browserSocket);
 
-    fixture.harness.deps.terminalSessions.handleDaemonSessionClosed({
+    handleDaemonSocketClosed(fixture.harness.deps, {
       sessionId: fixture.session.id,
     });
 
-    const replacement = {
-      session: seedSession(fixture.harness.deps, fixture.host.id, {
-        instanceId: "instance-restarted",
-      }),
-    };
-
-    const replacementSocket = createFakeDaemonSocket();
-    onDaemonSocketOpen(fixture.harness.deps, {
-      hostId: fixture.host.id,
-      sessionId: replacement.session.id,
-      socket: replacementSocket,
-    });
+    const { replacementSocket } = connectReplacementDaemon(
+      fixture,
+      "instance-restarted",
+    );
 
     expect(await waitForDaemonMessage(replacementSocket)).toEqual({
       type: "connect-shares.replace",
@@ -1687,19 +1560,12 @@ describe("public terminal routes", () => {
   });
 
   it("expires terminals when a replacement daemon session opens before the old socket closes", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const browserSocket = createFakeBrowserSocket();
@@ -1771,19 +1637,12 @@ describe("public terminal routes", () => {
   });
 
   it("marks running terminals disconnected when their daemon socket closes, keeping the owning session", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const browserSocket = createFakeBrowserSocket();
@@ -1814,31 +1673,22 @@ describe("public terminal routes", () => {
   });
 
   it("closes terminal sessions when the owning thread is deleted", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const browserSocket = createFakeBrowserSocket();
     fixture.harness.hub.registerTerminalClient(stored.id, browserSocket);
 
-    const response = await fixture.harness.app.request(
+    const response = await jsonReq(
+      fixture,
       `/api/v1/threads/${fixture.thread.id}`,
-      {
-        method: "DELETE",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ childThreadsConfirmed: false }),
-      },
+      "DELETE",
+      { childThreadsConfirmed: false },
     );
 
     expect(response.status).toBe(200);
@@ -1861,15 +1711,12 @@ describe("public terminal routes", () => {
       throw new Error("Expected thread storage deletion request");
     }
 
-    fixture.harness.hub.recordHostOnlineRpcResponse({
-      message: hostDaemonOnlineRpcResponseMessageSchema.parse({
-        type: "host-rpc.response",
-        requestId: storageDeleteRequest.requestId,
-        commandType: "thread.storage.delete",
-        ok: true,
-        result: { providerCheckpointId: null },
-      }),
-      sessionId: fixture.session.id,
+    recordHostRpcResponse(fixture, {
+      type: "host-rpc.response",
+      requestId: storageDeleteRequest.requestId,
+      commandType: "thread.storage.delete",
+      ok: true,
+      result: { providerCheckpointId: null },
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(
@@ -1888,29 +1735,21 @@ describe("public terminal routes", () => {
   });
 
   it("closes terminal sessions once the archived thread's undo grace expires", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const browserSocket = createFakeBrowserSocket();
     fixture.harness.hub.registerTerminalClient(stored.id, browserSocket);
 
-    const response = await fixture.harness.app.request(
+    const response = await jsonReq(
+      fixture,
       `/api/v1/threads/${fixture.thread.id}/archive-all`,
-      {
-        method: "POST",
-      },
+      "POST",
     );
 
     expect(response.status).toBe(200);
@@ -1953,27 +1792,16 @@ describe("public terminal routes", () => {
   });
 
   it("serializes concurrent restarts and keeps the old terminal until replacement opens", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 100,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 30,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const restartRequest = () =>
-      fixture.harness.app.request(`/api/v1/terminals/${stored.id}/restart`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({}),
-      });
+      jsonReq(fixture, `/api/v1/terminals/${stored.id}/restart`, "POST", {});
 
     const firstResponsePromise = restartRequest();
     const secondResponsePromise = restartRequest();
@@ -1997,15 +1825,11 @@ describe("public terminal routes", () => {
       terminalId: stored.id,
       reason: "user",
     });
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.exited",
-        terminalId: stored.id,
-        exitCode: 0,
-        closeReason: "user",
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.exited",
+      terminalId: stored.id,
+      exitCode: 0,
+      closeReason: "user",
     });
 
     const [firstResponse, secondResponse] = await Promise.all([
@@ -2034,28 +1858,19 @@ describe("public terminal routes", () => {
   });
 
   it("preserves the old terminal when restart cannot open a replacement", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 100,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 30,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
-    const responsePromise = fixture.harness.app.request(
+    const responsePromise = jsonReq(
+      fixture,
       `/api/v1/terminals/${stored.id}/restart`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({}),
-      },
+      "POST",
+      {},
     );
 
     const openMessage = await waitForDaemonMessage(fixture.socket);
@@ -2064,16 +1879,12 @@ describe("public terminal routes", () => {
       throw new Error(`Expected terminal.open, received ${openMessage.type}`);
     }
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.error",
-        requestId: openMessage.requestId,
-        terminalId: openMessage.terminalId,
-        code: "terminal_open_failed",
-        message: "spawn failed",
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.error",
+      requestId: openMessage.requestId,
+      terminalId: openMessage.terminalId,
+      code: "terminal_open_failed",
+      message: "spawn failed",
     });
 
     const response = await responsePromise;
@@ -2092,28 +1903,19 @@ describe("public terminal routes", () => {
   });
 
   it("closes a clean terminal through the public route when if-clean mode is requested", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
-    const responsePromise = fixture.harness.app.request(
+    const responsePromise = jsonReq(
+      fixture,
       `/api/v1/terminals/${stored.id}/close`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: "if-clean", reason: "user" }),
-      },
+      "POST",
+      { mode: "if-clean", reason: "user" },
     );
 
     const closeMessage = await waitForDaemonMessage(fixture.socket);
@@ -2122,15 +1924,11 @@ describe("public terminal routes", () => {
       terminalId: stored.id,
       reason: "user",
     });
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.exited",
-        terminalId: stored.id,
-        exitCode: 0,
-        closeReason: "user",
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.exited",
+      terminalId: stored.id,
+      exitCode: 0,
+      closeReason: "user",
     });
 
     const response = await responsePromise;
@@ -2145,31 +1943,20 @@ describe("public terminal routes", () => {
   });
 
   it("completes a terminal close when its daemon acknowledgement times out", async () => {
-    const fixture = await createTerminalRouteFixture({
-      terminalCloseTimeoutMs: 50,
-    });
+    const fixture = await newFixture({ terminalCloseTimeoutMs: 50 });
 
-    harnesses.push(fixture.harness);
-
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
       title: "zsh",
     });
 
-    const responsePromise = fixture.harness.app.request(
+    const responsePromise = jsonReq(
+      fixture,
       `/api/v1/terminals/${stored.id}/close`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: "force", reason: "user" }),
-      },
+      "POST",
+      { mode: "force", reason: "user" },
     );
 
     await expect(waitForDaemonMessage(fixture.socket)).resolves.toMatchObject({
@@ -2202,30 +1989,22 @@ describe("public terminal routes", () => {
   });
 
   it("keeps an undeliverable terminal close available for reconnect cleanup", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
       title: "zsh",
     });
 
     fixture.harness.hub.unregisterDaemon(fixture.session.id);
 
-    const response = await fixture.harness.app.request(
+    const response = await jsonReq(
+      fixture,
       `/api/v1/terminals/${stored.id}/close`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: "force", reason: "user" }),
-      },
+      "POST",
+      { mode: "force", reason: "user" },
     );
 
     expect(response.status).toBe(502);
@@ -2243,18 +2022,10 @@ describe("public terminal routes", () => {
       status: "disconnected",
     });
 
-    const replacementSession = seedSession(
-      fixture.harness.deps,
-      fixture.host.id,
-      { instanceId: "instance-restarted" },
+    const { replacementSocket } = connectReplacementDaemon(
+      fixture,
+      "instance-restarted",
     );
-
-    const replacementSocket = createFakeDaemonSocket();
-    onDaemonSocketOpen(fixture.harness.deps, {
-      hostId: fixture.host.id,
-      sessionId: replacementSession.id,
-      socket: replacementSocket,
-    });
 
     expect(await waitForDaemonMessage(replacementSocket)).toEqual({
       type: "connect-shares.replace",
@@ -2281,19 +2052,12 @@ describe("public terminal routes", () => {
   });
 
   it("does not close a dirty terminal unless force mode is requested", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     markTerminalSessionUserInput(fixture.harness.db, {
@@ -2302,13 +2066,11 @@ describe("public terminal routes", () => {
       now: 10,
     });
 
-    const response = await fixture.harness.app.request(
+    const response = await jsonReq(
+      fixture,
       `/api/v1/terminals/${stored.id}/close`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: "if-clean", reason: "user" }),
-      },
+      "POST",
+      { mode: "if-clean", reason: "user" },
     );
 
     expect(response.status).toBe(200);
@@ -2321,13 +2083,11 @@ describe("public terminal routes", () => {
     );
     expect(readDaemonOperationMessages(fixture.socket)).toEqual([]);
 
-    const forceResponsePromise = fixture.harness.app.request(
+    const forceResponsePromise = jsonReq(
+      fixture,
       `/api/v1/terminals/${stored.id}/close`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: "force", reason: "user" }),
-      },
+      "POST",
+      { mode: "force", reason: "user" },
     );
 
     const closeMessage = await waitForDaemonMessage(fixture.socket);
@@ -2336,15 +2096,11 @@ describe("public terminal routes", () => {
       terminalId: stored.id,
       reason: "user",
     });
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.exited",
-        terminalId: stored.id,
-        exitCode: 0,
-        closeReason: "user",
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.exited",
+      terminalId: stored.id,
+      exitCode: 0,
+      closeReason: "user",
     });
 
     const forceResponse = await forceResponsePromise;
@@ -2360,19 +2116,12 @@ describe("public terminal routes", () => {
   });
 
   it("restores resize ownership when a newer browser attach fails", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const firstSocket = createFakeBrowserSocket();
@@ -2390,17 +2139,13 @@ describe("public terminal routes", () => {
       throw new Error(`Expected terminal.attach, received ${firstAttach.type}`);
     }
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.replay",
-        requestId: firstAttach.requestId,
-        terminalId: stored.id,
-        chunks: [],
-        replayStartSeq: 0,
-        nextSeq: 0,
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.replay",
+      requestId: firstAttach.requestId,
+      terminalId: stored.id,
+      chunks: [],
+      replayStartSeq: 0,
+      nextSeq: 0,
     });
 
     fixture.harness.deps.terminalSessions.attachBrowserTerminal({
@@ -2417,22 +2162,18 @@ describe("public terminal routes", () => {
       );
     }
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.error",
-        requestId: secondAttach.requestId,
-        terminalId: stored.id,
-        code: "terminal_attach_failed",
-        message: "attach failed",
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.error",
+      requestId: secondAttach.requestId,
+      terminalId: stored.id,
+      code: "terminal_attach_failed",
+      message: "attach failed",
     });
 
-    fixture.harness.deps.terminalSessions.handleBrowserTerminalMessage({
-      terminalId: stored.id,
-      socket: firstSocket,
-      message: { type: "resize", cols: 120, rows: 40 },
+    sendBrowserMsg(fixture, stored.id, firstSocket, {
+      type: "resize",
+      cols: 120,
+      rows: 40,
     });
 
     expect(await waitForDaemonMessage(fixture.socket, 2)).toMatchObject({
@@ -2444,34 +2185,23 @@ describe("public terminal routes", () => {
   });
 
   it("paces the daemon by the output an acknowledging browser has parsed", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const browserSocket = createFakeBrowserSocket();
 
     const sendOutput = (seq: number) =>
-      fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-        hostId: fixture.host.id,
-        sessionId: fixture.session.id,
-        message: {
-          type: "terminal.output",
-          terminalId: stored.id,
-          chunk: {
-            seq,
-            dataBase64: Buffer.from(`line ${seq}\n`, "utf8").toString("base64"),
-          },
+      sendDaemonMsg(fixture, {
+        type: "terminal.output",
+        terminalId: stored.id,
+        chunk: {
+          seq,
+          dataBase64: Buffer.from(`line ${seq}\n`, "utf8").toString("base64"),
         },
       });
 
@@ -2489,26 +2219,21 @@ describe("public terminal routes", () => {
       );
     }
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.replay",
-        requestId: attachMessage.requestId,
-        terminalId: stored.id,
-        chunks: [],
-        replayStartSeq: 0,
-        nextSeq: 0,
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.replay",
+      requestId: attachMessage.requestId,
+      terminalId: stored.id,
+      chunks: [],
+      replayStartSeq: 0,
+      nextSeq: 0,
     });
 
     sendOutput(0);
     sendOutput(1);
     sendOutput(2);
-    fixture.harness.deps.terminalSessions.handleBrowserTerminalMessage({
-      terminalId: stored.id,
-      socket: browserSocket,
-      message: { type: "ack", nextSeq: 3 },
+    sendBrowserMsg(fixture, stored.id, browserSocket, {
+      type: "ack",
+      nextSeq: 3,
     });
     fixture.harness.deps.terminalSessions.detachBrowserTerminal({
       terminalId: stored.id,
@@ -2524,19 +2249,12 @@ describe("public terminal routes", () => {
   });
 
   it("streams terminal traffic between browser sockets and the owning daemon", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const stored = createTerminalSession(fixture.harness.db, {
+    const stored = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const browserSocket = createFakeBrowserSocket();
@@ -2618,13 +2336,9 @@ describe("public terminal routes", () => {
       chunk: liveChunk,
     });
 
-    fixture.harness.deps.terminalSessions.handleBrowserTerminalMessage({
-      terminalId: stored.id,
-      socket: browserSocket,
-      message: {
-        type: "input",
-        dataBase64: Buffer.from("pwd\n", "utf8").toString("base64"),
-      },
+    sendBrowserMsg(fixture, stored.id, browserSocket, {
+      type: "input",
+      dataBase64: Buffer.from("pwd\n", "utf8").toString("base64"),
     });
     const inputMessage = await waitForDaemonMessage(fixture.socket, 1);
     expect(inputMessage).toMatchObject({
@@ -2648,14 +2362,10 @@ describe("public terminal routes", () => {
       }),
     );
 
-    fixture.harness.deps.terminalSessions.handleBrowserTerminalMessage({
-      terminalId: stored.id,
-      socket: browserSocket,
-      message: {
-        type: "resize",
-        cols: 120,
-        rows: 40,
-      },
+    sendBrowserMsg(fixture, stored.id, browserSocket, {
+      type: "resize",
+      cols: 120,
+      rows: 40,
     });
     const resizeMessage = await waitForDaemonMessage(fixture.socket, 2);
     expect(resizeMessage).toMatchObject({
@@ -2675,13 +2385,11 @@ describe("public terminal routes", () => {
       }),
     );
 
-    const closeResponsePromise = fixture.harness.app.request(
+    const closeResponsePromise = jsonReq(
+      fixture,
       `/api/v1/terminals/${stored.id}/close`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: "force", reason: "user" }),
-      },
+      "POST",
+      { mode: "force", reason: "user" },
     );
 
     const closeMessage = await waitForDaemonMessage(fixture.socket, 3);
@@ -2696,24 +2404,16 @@ describe("public terminal routes", () => {
       dataBase64: Buffer.from("final output\n", "utf8").toString("base64"),
     };
 
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.output",
-        terminalId: stored.id,
-        chunk: finalChunk,
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.output",
+      terminalId: stored.id,
+      chunk: finalChunk,
     });
-    fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-      hostId: fixture.host.id,
-      sessionId: fixture.session.id,
-      message: {
-        type: "terminal.exited",
-        terminalId: stored.id,
-        exitCode: 0,
-        closeReason: "user",
-      },
+    sendDaemonMsg(fixture, {
+      type: "terminal.exited",
+      terminalId: stored.id,
+      exitCode: 0,
+      closeReason: "user",
     });
     expect((await closeResponsePromise).status).toBe(200);
     const closingMessages = readBrowserMessages(browserSocket).slice(-2);
@@ -2776,15 +2476,12 @@ describe("public terminal routes", () => {
       type: "terminal.foreground",
       terminalId: running.id,
     });
-    fixture.harness.hub.recordHostOnlineRpcResponse({
-      message: hostDaemonOnlineRpcResponseMessageSchema.parse({
-        type: "host-rpc.response",
-        requestId: request.requestId,
-        commandType: "terminal.foreground",
-        ok: true,
-        result: { state: "busy", command: "npm run dev" },
-      }),
-      sessionId: fixture.session.id,
+    recordHostRpcResponse(fixture, {
+      type: "host-rpc.response",
+      requestId: request.requestId,
+      commandType: "terminal.foreground",
+      ok: true,
+      result: { state: "busy", command: "npm run dev" },
     });
     const response = await pending;
 
@@ -2796,19 +2493,13 @@ describe("public terminal routes", () => {
   });
 
   it("reports an exited terminal as idle without asking its computer", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const exited = createTerminalSession(fixture.harness.db, {
+    const exited = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
       status: "exited",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const response = await fixture.harness.app.request(
@@ -2821,19 +2512,12 @@ describe("public terminal routes", () => {
   });
 
   it("reports a failed foreground check from a host that predates it", async () => {
-    const fixture = await createTerminalRouteFixture();
-    harnesses.push(fixture.harness);
+    const fixture = await newFixture();
 
-    const running = createTerminalSession(fixture.harness.db, {
+    const running = seedStoredTerminal(fixture, {
       cols: 80,
-      daemonSessionId: fixture.session.id,
-      environmentId: fixture.environment.id,
-      hostId: fixture.host.id,
       initialCwd: "/tmp/terminal-workspace",
       rows: 24,
-      status: "running",
-      threadId: fixture.thread.id,
-      title: "Terminal 1",
     });
 
     const pending = fixture.harness.app.request(
@@ -2846,16 +2530,13 @@ describe("public terminal routes", () => {
       throw new Error("Expected a terminal foreground request");
     }
 
-    fixture.harness.hub.recordHostOnlineRpcResponse({
-      message: hostDaemonOnlineRpcResponseMessageSchema.parse({
-        type: "host-rpc.response",
-        requestId: request.requestId,
-        commandType: "terminal.foreground",
-        ok: false,
-        errorCode: "invalid_command",
-        errorMessage: "Invalid host RPC command",
-      }),
-      sessionId: fixture.session.id,
+    recordHostRpcResponse(fixture, {
+      type: "host-rpc.response",
+      requestId: request.requestId,
+      commandType: "terminal.foreground",
+      ok: false,
+      errorCode: "invalid_command",
+      errorMessage: "Invalid host RPC command",
     });
 
     expect((await pending).status).toBe(502);

@@ -48,6 +48,61 @@ interface SkillRpcStub {
   requests: HostDaemonOnlineRpcRequestMessage[];
 }
 
+function seedSkillFixture<
+  TEnv extends string | undefined = undefined,
+  TRpc extends
+    | Omit<Parameters<typeof registerSkillRpc>[1], "hostId" | "sessionId">
+    | undefined = undefined,
+>(
+  harness: Parameters<typeof registerHostRpcResponder>[0],
+  args: {
+    hostId: string;
+    projectPath: string;
+    envPath?: TEnv;
+    primary?: boolean;
+    rpc?: TRpc;
+  },
+): {
+  host: ReturnType<typeof seedHostSession>["host"];
+  session: ReturnType<typeof seedHostSession>["session"];
+  project: ReturnType<typeof seedProjectWithSource>["project"];
+  environment: TEnv extends string ? ReturnType<typeof seedEnvironment> : null;
+  stub: TRpc extends object ? SkillRpcStub : null;
+} {
+  const { host, session } = seedHostSession(harness.deps, {
+    id: args.hostId,
+  });
+
+  if (args.primary) seedPrimaryHost(harness.deps, host.id);
+
+  const { project } = seedProjectWithSource(harness.deps, {
+    hostId: host.id,
+    path: args.projectPath,
+  });
+
+  const environment = (
+    args.envPath === undefined
+      ? null
+      : seedEnvironment(harness.deps, {
+          hostId: host.id,
+          projectId: project.id,
+          path: args.envPath,
+        })
+  ) as TEnv extends string ? ReturnType<typeof seedEnvironment> : null;
+
+  const stub = (
+    args.rpc
+      ? registerSkillRpc(harness, {
+          hostId: host.id,
+          sessionId: session.id,
+          ...args.rpc,
+        })
+      : null
+  ) as TRpc extends object ? SkillRpcStub : null;
+
+  return { host, session, project, environment, stub };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -1205,62 +1260,50 @@ describe("public project skills route", () => {
 
   it("maps scope, de-dupes shared Omnyo skills, and sorts the listing", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-skills",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/skills-project",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/skills-env",
-      });
-
       const sharedSkill = discovered(
         "omnyo-helper",
         "omnyo-data-dir",
         "/data/skills/omnyo-helper/SKILL.md",
       );
 
-      const stub = registerSkillRpc(harness, {
-        hostId: host.id,
-        sessionId: session.id,
-        skillsByProvider: {
-          "claude-code": [
-            sharedSkill,
-            discovered(
-              "cp",
-              "provider-project",
-              "/cwd/.claude/skills/cp/SKILL.md",
-            ),
-            discovered(
-              "cu",
-              "provider-user",
-              "/home/.claude/skills/cu/SKILL.md",
-            ),
-          ],
-          codex: [
-            sharedSkill,
-            discovered(
-              "cx",
-              "provider-user",
-              "/home/.codex/skills/cx/SKILL.md",
-            ),
-          ],
-          "acp-cursor": [
-            {
-              ...discovered(
-                "impeccable",
+      const { project, environment, stub } = seedSkillFixture(harness, {
+        hostId: "host-skills",
+        projectPath: "/tmp/skills-project",
+        envPath: "/tmp/skills-env",
+        rpc: {
+          skillsByProvider: {
+            "claude-code": [
+              sharedSkill,
+              discovered(
+                "cp",
                 "provider-project",
-                "/cwd/.cursor/skills/impeccable/SKILL.md",
+                "/cwd/.claude/skills/cp/SKILL.md",
               ),
-              linked: true,
-            },
-          ],
+              discovered(
+                "cu",
+                "provider-user",
+                "/home/.claude/skills/cu/SKILL.md",
+              ),
+            ],
+            codex: [
+              sharedSkill,
+              discovered(
+                "cx",
+                "provider-user",
+                "/home/.codex/skills/cx/SKILL.md",
+              ),
+            ],
+            "acp-cursor": [
+              {
+                ...discovered(
+                  "impeccable",
+                  "provider-project",
+                  "/cwd/.cursor/skills/impeccable/SKILL.md",
+                ),
+                linked: true,
+              },
+            ],
+          },
         },
       });
 
@@ -1406,20 +1449,11 @@ describe("public project skills route", () => {
         }),
       ]);
 
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-registry-provenance",
-      });
-
-      seedPrimaryHost(harness.deps, host.id);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/registry-provenance-project",
-      });
-
-      registerSkillRpc(harness, {
-        hostId: host.id,
-        sessionId: session.id,
+      const { project } = seedSkillFixture(harness, {
+        hostId: "host-registry-provenance",
+        primary: true,
+        projectPath: "/tmp/registry-provenance-project",
+        rpc: {},
       });
 
       const response = await harness.app.request(
@@ -1468,20 +1502,11 @@ describe("public project skills route", () => {
         const installed =
           await harness.pluginService.installPath(pluginRootPath);
 
-        const { host, session } = seedHostSession(harness.deps, {
-          id: "host-plugin-skill",
-        });
-
-        seedPrimaryHost(harness.deps, host.id);
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-          path: "/tmp/plugin-skill-project",
-        });
-
-        const stub = registerSkillRpc(harness, {
-          hostId: host.id,
-          sessionId: session.id,
+        const { project, stub } = seedSkillFixture(harness, {
+          hostId: "host-plugin-skill",
+          primary: true,
+          projectPath: "/tmp/plugin-skill-project",
+          rpc: {},
         });
 
         const listResponse = await harness.app.request(
@@ -1540,34 +1565,22 @@ describe("public project skills route", () => {
 
   it("deletes an Omnyo skill via the confined daemon primitive", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-skill-delete",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/skill-delete-project",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/skill-delete-env",
-      });
-
-      const stub = registerSkillRpc(harness, {
-        hostId: host.id,
-        sessionId: session.id,
-        skillsByProvider: {
-          "claude-code": [
-            discovered(
-              "omnyo-helper",
-              "omnyo-data-dir",
-              "/data/skills/omnyo-helper/SKILL.md",
-            ),
-          ],
+      const { project, environment, stub } = seedSkillFixture(harness, {
+        hostId: "host-skill-delete",
+        projectPath: "/tmp/skill-delete-project",
+        envPath: "/tmp/skill-delete-env",
+        rpc: {
+          skillsByProvider: {
+            "claude-code": [
+              discovered(
+                "omnyo-helper",
+                "omnyo-data-dir",
+                "/data/skills/omnyo-helper/SKILL.md",
+              ),
+            ],
+          },
+          deletedPath: "/data/skills/omnyo-helper",
         },
-        deletedPath: "/data/skills/omnyo-helper",
       });
 
       const response = await harness.app.request(
@@ -1603,35 +1616,23 @@ describe("public project skills route", () => {
 
   it("deletes a user-owned provider skill through its resolved root", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-provider-skill-delete",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/provider-skill-delete-project",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/provider-skill-delete-env",
-      });
-
-      const stub = registerSkillRpc(harness, {
-        hostId: host.id,
-        sessionId: session.id,
-        skillsByProvider: {
-          "claude-code": [
-            discovered(
-              "moss-notes",
-              "provider-user",
-              "/home/.claude/skills/moss-notes/SKILL.md",
-            ),
-          ],
-          codex: [],
+      const { project, environment, stub } = seedSkillFixture(harness, {
+        hostId: "host-provider-skill-delete",
+        projectPath: "/tmp/provider-skill-delete-project",
+        envPath: "/tmp/provider-skill-delete-env",
+        rpc: {
+          skillsByProvider: {
+            "claude-code": [
+              discovered(
+                "moss-notes",
+                "provider-user",
+                "/home/.claude/skills/moss-notes/SKILL.md",
+              ),
+            ],
+            codex: [],
+          },
+          deletedPath: "/home/.claude/skills/moss-notes",
         },
-        deletedPath: "/home/.claude/skills/moss-notes",
       });
 
       const response = await harness.app.request(
@@ -1664,35 +1665,23 @@ describe("public project skills route", () => {
 
   it("lists bundled skill files and reads the selected file relative to the skill root", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-skill-files",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/skill-files-project",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/skill-files-env",
-      });
-
-      const stub = registerSkillRpc(harness, {
-        hostId: host.id,
-        sessionId: session.id,
-        skillsByProvider: {
-          codex: [
-            discovered(
-              "documents",
-              "provider-user",
-              "/home/.codex/skills/documents/SKILL.md",
-            ),
-          ],
+      const { project, environment, stub } = seedSkillFixture(harness, {
+        hostId: "host-skill-files",
+        projectPath: "/tmp/skill-files-project",
+        envPath: "/tmp/skill-files-env",
+        rpc: {
+          skillsByProvider: {
+            codex: [
+              discovered(
+                "documents",
+                "provider-user",
+                "/home/.codex/skills/documents/SKILL.md",
+              ),
+            ],
+          },
+          listedFiles: ["references/layout.md", "SKILL.md"],
+          fileContents: { "references/layout.md": "# Layout reference" },
         },
-        listedFiles: ["references/layout.md", "SKILL.md"],
-        fileContents: { "references/layout.md": "# Layout reference" },
       });
 
       const query = new URLSearchParams({
@@ -1744,29 +1733,22 @@ describe("public project skills route", () => {
 
   it("uses opaque IDs to read duplicate-name skills from distinct roots", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-duplicate-skills",
-      });
-
-      seedPrimaryHost(harness.deps, host.id);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/duplicate-skills-project",
-      });
-
       const claudePath = "/home/.claude/skills/review/SKILL.md";
       const codexPath = "/home/.codex/skills/review/SKILL.md";
-      registerSkillRpc(harness, {
-        hostId: host.id,
-        sessionId: session.id,
-        skillsByProvider: {
-          "claude-code": [discovered("review", "provider-user", claudePath)],
-          codex: [discovered("review", "provider-user", codexPath)],
-        },
-        fileContentsByRoot: {
-          "/home/.claude/skills/review": "# Claude review",
-          "/home/.codex/skills/review": "# Codex review",
+
+      const { project } = seedSkillFixture(harness, {
+        hostId: "host-duplicate-skills",
+        primary: true,
+        projectPath: "/tmp/duplicate-skills-project",
+        rpc: {
+          skillsByProvider: {
+            "claude-code": [discovered("review", "provider-user", claudePath)],
+            codex: [discovered("review", "provider-user", codexPath)],
+          },
+          fileContentsByRoot: {
+            "/home/.claude/skills/review": "# Claude review",
+            "/home/.codex/skills/review": "# Codex review",
+          },
         },
       });
 
@@ -1797,28 +1779,20 @@ describe("public project skills route", () => {
 
   it("edits a Claude user skill through its authoritative local path", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-claude-skill-edit",
-      });
-
-      seedPrimaryHost(harness.deps, host.id);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/claude-skill-edit-project",
-      });
-
-      const stub = registerSkillRpc(harness, {
-        hostId: host.id,
-        sessionId: session.id,
-        skillsByProvider: {
-          "claude-code": [
-            discovered(
-              "moss-notes",
-              "provider-user",
-              "/home/.claude/skills/moss-notes/SKILL.md",
-            ),
-          ],
+      const { project, stub } = seedSkillFixture(harness, {
+        hostId: "host-claude-skill-edit",
+        primary: true,
+        projectPath: "/tmp/claude-skill-edit-project",
+        rpc: {
+          skillsByProvider: {
+            "claude-code": [
+              discovered(
+                "moss-notes",
+                "provider-user",
+                "/home/.claude/skills/moss-notes/SKILL.md",
+              ),
+            ],
+          },
         },
       });
 
@@ -1855,30 +1829,22 @@ describe("public project skills route", () => {
 
   it("returns 409 for stale Omnyo and provider skill revisions", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-stale-skill-edit",
-      });
-
-      seedPrimaryHost(harness.deps, host.id);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/stale-skill-edit-project",
-      });
-
       const appSkillPath = "/data/skills/review/SKILL.md";
       const providerPath = "/home/.claude/skills/review/SKILL.md";
 
-      const stub = registerSkillRpc(harness, {
-        hostId: host.id,
-        sessionId: session.id,
-        skillsByProvider: {
-          "claude-code": [
-            discovered("review", "omnyo-data-dir", appSkillPath),
-            discovered("review", "provider-user", providerPath),
-          ],
+      const { project, stub } = seedSkillFixture(harness, {
+        hostId: "host-stale-skill-edit",
+        primary: true,
+        projectPath: "/tmp/stale-skill-edit-project",
+        rpc: {
+          skillsByProvider: {
+            "claude-code": [
+              discovered("review", "omnyo-data-dir", appSkillPath),
+              discovered("review", "provider-user", providerPath),
+            ],
+          },
+          writeConflicts: true,
         },
-        writeConflicts: true,
       });
 
       for (const id of [skillId(appSkillPath), skillId(providerPath)]) {
@@ -1935,20 +1901,11 @@ describe("public project skills route", () => {
         "---\nname: notes\ndescription: Notes.\n---\n",
       );
 
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-server-owned-skill-edit",
-      });
-
-      seedPrimaryHost(harness.deps, host.id);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/server-owned-skill-edit-project",
-      });
-
-      const stub = registerSkillRpc(harness, {
-        hostId: host.id,
-        sessionId: session.id,
+      const { project, stub } = seedSkillFixture(harness, {
+        hostId: "host-server-owned-skill-edit",
+        primary: true,
+        projectPath: "/tmp/server-owned-skill-edit-project",
+        rpc: {},
       });
 
       const listed = skillListResponseSchema.parse(
@@ -2137,18 +2094,12 @@ it.each([
 
         expect(installed.id).toBe(pluginId);
 
-        const { host, session } = seedHostSession(harness.deps, {
-          id: "host-stable-skill",
+        const { project } = seedSkillFixture(harness, {
+          hostId: "host-stable-skill",
+          primary: true,
+          projectPath: "/tmp/stable-skill-project",
+          rpc: {},
         });
-
-        seedPrimaryHost(harness.deps, host.id);
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-          path: "/tmp/stable-skill-project",
-        });
-
-        registerSkillRpc(harness, { hostId: host.id, sessionId: session.id });
 
         const response = await harness.app.request(
           `/api/v1/projects/${project.id}/skills?environmentId=`,

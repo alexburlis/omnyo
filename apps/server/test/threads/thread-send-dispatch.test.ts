@@ -75,15 +75,20 @@ interface IdleThreadFixture {
   thread: Thread;
 }
 
-interface SeedIdleThreadFixtureArgs {
+interface SeedProviderThreadFixtureArgs {
   harness: TestAppHarness;
   value: number;
-}
-
-interface SeedProviderThreadFixtureArgs extends SeedIdleThreadFixtureArgs {
+  seedRuntimeState?: boolean;
   status?: "active" | "idle" | "starting";
   serviceTier?: ServiceTier;
 }
+
+const DEFAULT_SEND_OPTIONS = {
+  model: "gpt-5",
+  permissionMode: "full",
+  reasoningLevel: "medium",
+  serviceTier: "default",
+} as const;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -125,10 +130,7 @@ describe("send preparation", () => {
         payload: {
           input: textInput("The Resources callback completed"),
           messageSource: { kind: "plugin", pluginId: "resources" },
-          model: "gpt-5",
-          permissionMode: "full",
-          reasoningLevel: "medium",
-          serviceTier: "default",
+          ...DEFAULT_SEND_OPTIONS,
         },
       });
 
@@ -174,10 +176,7 @@ describe("send preparation", () => {
           payload: {
             input,
             mode: "auto",
-            model: "gpt-5",
-            permissionMode: "full",
-            reasoningLevel: "medium",
-            serviceTier: "default",
+            ...DEFAULT_SEND_OPTIONS,
           },
         }),
       ).resolves.toEqual({ ok: true, delivery: "sent" });
@@ -225,42 +224,36 @@ function seedProviderThreadFixture(
     status: args.status ?? "idle",
   });
 
-  seedThreadRuntimeState(args.harness.deps, {
-    environmentId: environment.id,
-    providerThreadId: `provider-send-dispatch-${args.value}`,
-    serviceTier: args.serviceTier,
-    threadId: thread.id,
-  });
+  if (args.seedRuntimeState !== false) {
+    seedThreadRuntimeState(args.harness.deps, {
+      environmentId: environment.id,
+      providerThreadId: `provider-send-dispatch-${args.value}`,
+      serviceTier: args.serviceTier,
+      threadId: thread.id,
+    });
+  }
 
   return { environment, sessionId: session.id, thread };
 }
 
-function seedColdIdleThreadFixture(
-  args: SeedIdleThreadFixtureArgs,
-): IdleThreadFixture {
-  const { host, session } = seedHostSession(args.harness.deps, {
-    id: `host-send-dispatch-${args.value}`,
+function sendAutomaticQueued(
+  harness: TestAppHarness,
+  thread: Thread,
+  queuedMessageId: string,
+) {
+  return sendQueuedMessage(harness.deps, {
+    claimPolicy: {
+      kind: "automatic",
+      isGroupEligible: createAutomaticQueuedMessageGroupEligibility(
+        harness.deps,
+        { now: Date.now(), retryingFailure: false, thread },
+      ),
+      retryingFailure: false,
+    },
+    threadId: thread.id,
+    queuedMessageId,
+    mode: "auto",
   });
-
-  const { project } = seedProjectWithSource(args.harness.deps, {
-    hostId: host.id,
-    path: `/tmp/send-dispatch-${args.value}`,
-  });
-
-  const environment = seedEnvironment(args.harness.deps, {
-    hostId: host.id,
-    projectId: project.id,
-    path: `/tmp/send-dispatch-${args.value}`,
-    status: "ready",
-  });
-
-  const thread = seedThread(args.harness.deps, {
-    projectId: project.id,
-    environmentId: environment.id,
-    status: "idle",
-  });
-
-  return { environment, sessionId: session.id, thread };
 }
 
 function installTelemetryCaptureSpy(harness: TestAppHarness) {
@@ -297,19 +290,7 @@ describe("queued message dispatch hook", () => {
       });
 
       await expect(
-        sendQueuedMessage(harness.deps, {
-          claimPolicy: {
-            kind: "automatic",
-            isGroupEligible: createAutomaticQueuedMessageGroupEligibility(
-              harness.deps,
-              { now: Date.now(), retryingFailure: false, thread },
-            ),
-            retryingFailure: false,
-          },
-          threadId: thread.id,
-          queuedMessageId: queued.id,
-          mode: "auto",
-        }),
+        sendAutomaticQueued(harness, thread, queued.id),
       ).rejects.toMatchObject({
         body: { code: "thread_not_writable" },
       });
@@ -342,19 +323,7 @@ describe("queued message dispatch hook", () => {
       markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
 
       await expect(
-        sendQueuedMessage(harness.deps, {
-          claimPolicy: {
-            kind: "automatic",
-            isGroupEligible: createAutomaticQueuedMessageGroupEligibility(
-              harness.deps,
-              { now: Date.now(), retryingFailure: false, thread },
-            ),
-            retryingFailure: false,
-          },
-          threadId: thread.id,
-          queuedMessageId: queued.id,
-          mode: "auto",
-        }),
+        sendAutomaticQueued(harness, thread, queued.id),
       ).rejects.toMatchObject({
         body: { code: "thread_not_writable" },
       });
@@ -384,19 +353,7 @@ describe("queued message auto-send notification", () => {
       const socket = createMockHubSocket();
       harness.hub.subscribe(socket, { kind: "thread-list" });
 
-      await sendQueuedMessage(harness.deps, {
-        claimPolicy: {
-          kind: "automatic",
-          isGroupEligible: createAutomaticQueuedMessageGroupEligibility(
-            harness.deps,
-            { now: Date.now(), retryingFailure: false, thread },
-          ),
-          retryingFailure: false,
-        },
-        threadId: thread.id,
-        queuedMessageId: queued.id,
-        mode: "auto",
-      });
+      await sendAutomaticQueued(harness, thread, queued.id);
 
       expect(
         threadEvents.getLastExecutionOptions(harness.deps, thread.id),
@@ -425,9 +382,10 @@ describe("user message telemetry", () => {
     await withTestHarness(async (harness) => {
       const capture = installTelemetryCaptureSpy(harness);
 
-      const { environment, thread } = seedColdIdleThreadFixture({
+      const { environment, thread } = seedProviderThreadFixture({
         harness,
         value: 5,
+        seedRuntimeState: false,
       });
 
       await sendThreadMessage(harness.deps, {
@@ -435,10 +393,7 @@ describe("user message telemetry", () => {
         payload: {
           input: textInput("telemetry user send"),
           mode: "start",
-          model: "gpt-5",
-          permissionMode: "full",
-          reasoningLevel: "medium",
-          serviceTier: "default",
+          ...DEFAULT_SEND_OPTIONS,
         },
         thread,
         trigger: "user",
@@ -461,9 +416,10 @@ describe("user message telemetry", () => {
     await withTestHarness(async (harness) => {
       const capture = installTelemetryCaptureSpy(harness);
 
-      const { environment, thread } = seedColdIdleThreadFixture({
+      const { environment, thread } = seedProviderThreadFixture({
         harness,
         value: 6,
+        seedRuntimeState: false,
       });
 
       const senderThread = seedThread(harness.deps, {
@@ -741,10 +697,7 @@ describe("startup queue waits", () => {
             payload: {
               input: textInput(`follow-up after ${operation}`),
               mode: "steer",
-              model: "gpt-5",
-              permissionMode: "full",
-              reasoningLevel: "medium",
-              serviceTier: "default",
+              ...DEFAULT_SEND_OPTIONS,
             },
             thread,
           }),
@@ -782,10 +735,7 @@ describe("startup queue waits", () => {
           payload: {
             input: textInput("do not strand this steer"),
             mode: "steer",
-            model: "gpt-5",
-            permissionMode: "full",
-            reasoningLevel: "medium",
-            serviceTier: "default",
+            ...DEFAULT_SEND_OPTIONS,
           },
           thread,
         }),
@@ -823,10 +773,7 @@ describe("startup queue waits", () => {
           payload: {
             input,
             mode: "steer-if-active",
-            model: "gpt-5",
-            permissionMode: "full",
-            reasoningLevel: "medium",
-            serviceTier: "default",
+            ...DEFAULT_SEND_OPTIONS,
           },
           thread,
         }),
@@ -876,28 +823,18 @@ describe("startup queue waits", () => {
         groupBoundaryQueuedMessageId: failed.id,
       });
 
-      const response = await harness.app.request("/internal/session/events", {
-        method: "POST",
-        headers: internalAuthHeaders(harness),
-        body: JSON.stringify({
-          sessionId,
-          eventGroups: groupHostDaemonEvents([
-            {
-              threadId: thread.id,
-              event: {
-                type: "turn/started",
-                threadId: thread.id,
-                providerThreadId: "provider-send-dispatch-66",
-                scope: turnScope("turn-failed-group"),
-              },
-            },
-          ]),
-        }),
-      });
+      const status = await postProviderEvents(harness, sessionId, [
+        {
+          type: "turn/started",
+          threadId: thread.id,
+          providerThreadId: "provider-send-dispatch-66",
+          scope: turnScope("turn-failed-group"),
+        },
+      ]);
 
       await new Promise<void>((resolve) => setImmediate(resolve));
 
-      expect(response.status).toBe(200);
+      expect(status).toBe(200);
       expect(
         listQueuedThreadCommands(harness, "turn.submit", thread.id),
       ).toHaveLength(0);
@@ -946,10 +883,7 @@ describe("startup queue waits", () => {
           payload: {
             input,
             mode: "steer",
-            model: "gpt-5",
-            permissionMode: "full",
-            reasoningLevel: "medium",
-            serviceTier: "default",
+            ...DEFAULT_SEND_OPTIONS,
           },
           thread,
         }),
@@ -962,10 +896,7 @@ describe("startup queue waits", () => {
           payload: {
             input: secondInput,
             mode: "auto",
-            model: "gpt-5",
-            permissionMode: "full",
-            reasoningLevel: "medium",
-            serviceTier: "default",
+            ...DEFAULT_SEND_OPTIONS,
           },
           thread,
         }),
@@ -1010,26 +941,16 @@ describe("startup queue waits", () => {
         waitingOn: { kind: "thread-busy" },
       });
 
-      const response = await harness.app.request("/internal/session/events", {
-        method: "POST",
-        headers: internalAuthHeaders(harness),
-        body: JSON.stringify({
-          sessionId,
-          eventGroups: groupHostDaemonEvents([
-            {
-              threadId: thread.id,
-              event: {
-                type: "turn/started",
-                threadId: thread.id,
-                providerThreadId: "provider-send-dispatch-6",
-                scope: turnScope("turn-ready"),
-              },
-            },
-          ]),
-        }),
-      });
+      const status = await postProviderEvents(harness, sessionId, [
+        {
+          type: "turn/started",
+          threadId: thread.id,
+          providerThreadId: "provider-send-dispatch-6",
+          scope: turnScope("turn-ready"),
+        },
+      ]);
 
-      expect(response.status).toBe(200);
+      expect(status).toBe(200);
 
       await vi.waitFor(() => {
         expect(
@@ -1063,10 +984,7 @@ describe("startup queue waits", () => {
           payload: {
             input: textInput("send after the wake scan"),
             mode: "steer",
-            model: "gpt-5",
-            permissionMode: "full",
-            reasoningLevel: "medium",
-            serviceTier: "default",
+            ...DEFAULT_SEND_OPTIONS,
           },
           thread,
         }),
@@ -1114,26 +1032,16 @@ describe("startup queue waits", () => {
         },
       });
 
-      const response = await harness.app.request("/internal/session/events", {
-        method: "POST",
-        headers: internalAuthHeaders(harness),
-        body: JSON.stringify({
-          sessionId,
-          eventGroups: groupHostDaemonEvents([
-            {
-              threadId: thread.id,
-              event: {
-                type: "turn/started",
-                threadId: thread.id,
-                providerThreadId: "provider-send-dispatch-62",
-                scope: turnScope("turn-system-notice-ready"),
-              },
-            },
-          ]),
-        }),
-      });
+      const status = await postProviderEvents(harness, sessionId, [
+        {
+          type: "turn/started",
+          threadId: thread.id,
+          providerThreadId: "provider-send-dispatch-62",
+          scope: turnScope("turn-system-notice-ready"),
+        },
+      ]);
 
-      expect(response.status).toBe(200);
+      expect(status).toBe(200);
 
       await vi.waitFor(() => {
         expect(
@@ -1215,10 +1123,7 @@ describe("startup queue waits", () => {
           payload: {
             input: textInput("carry on without waiting for the card"),
             mode: "auto",
-            model: "gpt-5",
-            permissionMode: "full",
-            reasoningLevel: "medium",
-            serviceTier: "default",
+            ...DEFAULT_SEND_OPTIONS,
           },
           thread,
         }),
@@ -1263,50 +1168,57 @@ describe("startup queue waits", () => {
   });
 });
 
+async function steerIntoActiveTurn(
+  harness: TestAppHarness,
+  value: number,
+  text: string,
+) {
+  const fixture = seedProviderThreadFixture({
+    harness,
+    status: "active",
+    value,
+  });
+
+  seedTurnStarted(harness.deps, {
+    environmentId: fixture.environment.id,
+    providerThreadId: `provider-send-dispatch-${value}`,
+    sequence: 3,
+    threadId: fixture.thread.id,
+    turnId: "turn-active",
+  });
+  const activeThread = getThread(harness.db, fixture.thread.id);
+
+  if (!activeThread) throw new Error("Expected an active thread");
+
+  await sendThreadMessage(harness.deps, {
+    environment: fixture.environment,
+    payload: { input: textInput(text), mode: "steer", ...DEFAULT_SEND_OPTIONS },
+    thread: activeThread,
+    trigger: "user",
+  });
+
+  const queued = await waitForQueuedCommand(
+    harness,
+    (candidate) =>
+      candidate.command.type === "turn.submit" &&
+      candidate.command.threadId === fixture.thread.id,
+  );
+
+  if (queued.command.type !== "turn.submit") {
+    throw new Error("Expected a turn.submit command");
+  }
+
+  return { ...fixture, queued, requestId: queued.command.requestId };
+}
+
 describe("turn submit failure settlement", () => {
   it("records a terminal rejection for the failed client request", async () => {
     await withTestHarness(async (harness) => {
-      const { environment, thread } = seedProviderThreadFixture({
+      const { queued, requestId, thread } = await steerIntoActiveTurn(
         harness,
-        status: "active",
-        value: 7,
-      });
-
-      seedTurnStarted(harness.deps, {
-        environmentId: environment.id,
-        providerThreadId: "provider-send-dispatch-7",
-        sequence: 3,
-        threadId: thread.id,
-        turnId: "turn-active",
-      });
-      const activeThread = getThread(harness.db, thread.id);
-
-      if (!activeThread) throw new Error("Expected an active thread");
-
-      await sendThreadMessage(harness.deps, {
-        environment,
-        payload: {
-          input: textInput("failed steer"),
-          mode: "steer",
-          model: "gpt-5",
-          permissionMode: "full",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-        thread: activeThread,
-        trigger: "user",
-      });
-
-      const queued = await waitForQueuedCommand(
-        harness,
-        (candidate) =>
-          candidate.command.type === "turn.submit" &&
-          candidate.command.threadId === thread.id,
+        7,
+        "failed steer",
       );
-
-      if (queued.command.type !== "turn.submit") {
-        throw new Error("Expected a turn.submit command");
-      }
 
       await reportQueuedCommandError(harness, queued, {
         errorCode: "provider_rpc_error",
@@ -1319,7 +1231,7 @@ describe("turn submit failure settlement", () => {
 
       expect(rejection).toBeDefined();
       expect(JSON.parse(rejection?.data ?? "{}")).toEqual({
-        requestId: queued.command.requestId,
+        requestId,
         reason: "provider_rpc_error",
         message: "No active turn to steer",
       });
@@ -1328,42 +1240,10 @@ describe("turn submit failure settlement", () => {
 
   it("records a rejection after the target turn completes", async () => {
     await withTestHarness(async (harness) => {
-      const { environment, thread } = seedProviderThreadFixture({
+      const { environment, queued, thread } = await steerIntoActiveTurn(
         harness,
-        status: "active",
-        value: 8,
-      });
-
-      seedTurnStarted(harness.deps, {
-        environmentId: environment.id,
-        providerThreadId: "provider-send-dispatch-8",
-        sequence: 3,
-        threadId: thread.id,
-        turnId: "turn-active",
-      });
-      const activeThread = getThread(harness.db, thread.id);
-
-      if (!activeThread) throw new Error("Expected an active thread");
-
-      await sendThreadMessage(harness.deps, {
-        environment,
-        payload: {
-          input: textInput("late failed steer"),
-          mode: "steer",
-          model: "gpt-5",
-          permissionMode: "full",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-        thread: activeThread,
-        trigger: "user",
-      });
-
-      const queued = await waitForQueuedCommand(
-        harness,
-        (candidate) =>
-          candidate.command.type === "turn.submit" &&
-          candidate.command.threadId === thread.id,
+        8,
+        "late failed steer",
       );
 
       if (
@@ -1398,50 +1278,11 @@ describe("turn submit failure settlement", () => {
 
   it("does not reject an accepted client request", async () => {
     await withTestHarness(async (harness) => {
-      const { environment, thread } = seedProviderThreadFixture({
-        harness,
-        status: "active",
-        value: 9,
-      });
-
-      seedTurnStarted(harness.deps, {
-        environmentId: environment.id,
-        providerThreadId: "provider-send-dispatch-9",
-        sequence: 3,
-        threadId: thread.id,
-        turnId: "turn-active",
-      });
-      const activeThread = getThread(harness.db, thread.id);
-
-      if (!activeThread) throw new Error("Expected an active thread");
-
-      await sendThreadMessage(harness.deps, {
-        environment,
-        payload: {
-          input: textInput("accepted steer"),
-          mode: "steer",
-          model: "gpt-5",
-          permissionMode: "full",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-        thread: activeThread,
-        trigger: "user",
-      });
-
-      const queued = await waitForQueuedCommand(
-        harness,
-        (candidate) =>
-          candidate.command.type === "turn.submit" &&
-          candidate.command.threadId === thread.id,
-      );
-
-      if (queued.command.type !== "turn.submit") {
-        throw new Error("Expected a turn.submit command");
-      }
+      const { environment, queued, requestId, thread } =
+        await steerIntoActiveTurn(harness, 9, "accepted steer");
 
       seedStoredEvent(harness.deps, {
-        data: { clientRequestId: queued.command.requestId },
+        data: { clientRequestId: requestId },
         environmentId: environment.id,
         providerThreadId: "provider-send-dispatch-9",
         scope: turnScope("turn-active"),
@@ -1486,63 +1327,30 @@ async function postProviderEvents(
   });
 
   expect(response.status, await response.clone().text()).toBe(200);
+
+  return response.status;
 }
 
 describe("unconfirmed steers", () => {
-  async function steerIntoActiveTurn(harness: TestAppHarness, value: number) {
-    const fixture = seedProviderThreadFixture({
+  async function steerUnconfirmed(harness: TestAppHarness, value: number) {
+    const result = await steerIntoActiveTurn(
       harness,
-      status: "active",
       value,
-    });
-
-    seedTurnStarted(harness.deps, {
-      environmentId: fixture.environment.id,
-      providerThreadId: `provider-send-dispatch-${value}`,
-      sequence: 3,
-      threadId: fixture.thread.id,
-      turnId: "turn-active",
-    });
-    const activeThread = getThread(harness.db, fixture.thread.id);
-
-    if (!activeThread) throw new Error("Expected an active thread");
-    await sendThreadMessage(harness.deps, {
-      environment: fixture.environment,
-      payload: {
-        input: textInput("steer while the provider is unresponsive"),
-        mode: "steer",
-        model: "gpt-5",
-        permissionMode: "full",
-        reasoningLevel: "medium",
-        serviceTier: "default",
-      },
-      thread: activeThread,
-      trigger: "user",
-    });
-
-    const queued = await waitForQueuedCommand(
-      harness,
-      (candidate) =>
-        candidate.command.type === "turn.submit" &&
-        candidate.command.threadId === fixture.thread.id,
+      "steer while the provider is unresponsive",
     );
 
-    if (queued.command.type !== "turn.submit") {
-      throw new Error("Expected a turn.submit command");
-    }
-
-    await reportQueuedCommandError(harness, queued, {
+    await reportQueuedCommandError(harness, result.queued, {
       errorCode: "steer_unconfirmed",
       errorMessage:
         "The agent did not confirm the steer for turn turn-active before the request timed out",
     });
 
-    return { ...fixture, requestId: queued.command.requestId };
+    return result;
   }
 
   it("keeps the turn running and accepts the steer when the provider confirms it late", async () => {
     await withTestHarness(async (harness) => {
-      const { requestId, sessionId, thread } = await steerIntoActiveTurn(
+      const { requestId, sessionId, thread } = await steerUnconfirmed(
         harness,
         71,
       );
@@ -1585,7 +1393,7 @@ describe("unconfirmed steers", () => {
 
   it("marks the steer failed without failing the thread when its turn ends unconfirmed", async () => {
     await withTestHarness(async (harness) => {
-      const { requestId, sessionId, thread } = await steerIntoActiveTurn(
+      const { requestId, sessionId, thread } = await steerUnconfirmed(
         harness,
         72,
       );
@@ -1641,10 +1449,7 @@ describe("unconfirmed turn starts", () => {
       payload: {
         input: textInput("start while the provider is unresponsive"),
         mode: "start",
-        model: "gpt-5",
-        permissionMode: "full",
-        reasoningLevel: "medium",
-        serviceTier: "default",
+        ...DEFAULT_SEND_OPTIONS,
       },
       thread: fixture.thread,
       trigger: "user",
@@ -1885,9 +1690,10 @@ describe("unconfirmed turn starts", () => {
 describe("idle cold-start activation", () => {
   it("activates an idle thread immediately when it does a cold thread.start", async () => {
     await withTestHarness(async (harness) => {
-      const { environment, thread } = seedColdIdleThreadFixture({
+      const { environment, thread } = seedProviderThreadFixture({
         harness,
         value: 3,
+        seedRuntimeState: false,
       });
 
       await sendThreadMessage(harness.deps, {
@@ -1895,10 +1701,7 @@ describe("idle cold-start activation", () => {
         payload: {
           input: textInput("cold start from idle"),
           mode: "start",
-          model: "gpt-5",
-          permissionMode: "full",
-          reasoningLevel: "medium",
-          serviceTier: "default",
+          ...DEFAULT_SEND_OPTIONS,
         },
         thread,
         trigger: "user",
@@ -1981,10 +1784,7 @@ describe("idle cold-start activation", () => {
         payload: {
           input: textInput("start after switch"),
           mode: "start",
-          model: "gpt-5",
-          permissionMode: "full",
-          reasoningLevel: "medium",
-          serviceTier: "default",
+          ...DEFAULT_SEND_OPTIONS,
         },
         thread: switchedThread,
         trigger: "user",
@@ -2059,19 +1859,7 @@ describe("session option selection dispatch", () => {
       payload: { input: textInput("next turn") },
     });
 
-    await sendQueuedMessage(harness.deps, {
-      claimPolicy: {
-        kind: "automatic",
-        isGroupEligible: createAutomaticQueuedMessageGroupEligibility(
-          harness.deps,
-          { now: Date.now(), retryingFailure: false, thread },
-        ),
-        retryingFailure: false,
-      },
-      threadId: thread.id,
-      queuedMessageId: queued.id,
-      mode: "auto",
-    });
+    await sendAutomaticQueued(harness, thread, queued.id);
 
     const commands = listQueuedThreadCommands(
       harness,
@@ -2130,19 +1918,7 @@ describe("service tier execution lifecycle", () => {
         allowFastServiceTier: false,
       });
 
-      await sendQueuedMessage(harness.deps, {
-        claimPolicy: {
-          kind: "automatic",
-          isGroupEligible: createAutomaticQueuedMessageGroupEligibility(
-            harness.deps,
-            { now: Date.now(), retryingFailure: false, thread },
-          ),
-          retryingFailure: false,
-        },
-        threadId: thread.id,
-        queuedMessageId: queued.id,
-        mode: "auto",
-      });
+      await sendAutomaticQueued(harness, thread, queued.id);
 
       expect(
         threadEvents.getLastExecutionOptions(harness.deps, thread.id),
@@ -2247,23 +2023,7 @@ describe("service tier execution lifecycle", () => {
         });
 
         const sendAutomatically = (queuedMessageId: string) =>
-          sendQueuedMessage(harness.deps, {
-            claimPolicy: {
-              kind: "automatic",
-              isGroupEligible: createAutomaticQueuedMessageGroupEligibility(
-                harness.deps,
-                {
-                  now: Date.now(),
-                  retryingFailure: false,
-                  thread: idle.thread,
-                },
-              ),
-              retryingFailure: false,
-            },
-            threadId: thread.id,
-            queuedMessageId,
-            mode: "auto",
-          });
+          sendAutomaticQueued(harness, idle.thread, queuedMessageId);
 
         const sending = sendAutomatically(older.id);
 
@@ -2396,10 +2156,7 @@ describe("concurrent idle dispatch regression", () => {
             payload: {
               input: textInput(`concurrent message ${index}`),
               mode: "queue-if-active",
-              model: "gpt-5",
-              permissionMode: "full",
-              reasoningLevel: "medium",
-              serviceTier: "default",
+              ...DEFAULT_SEND_OPTIONS,
             },
           }),
         ),
@@ -2429,10 +2186,7 @@ describe("competing turn refusals", () => {
       payload: {
         input: textInput("send while the daemon runs a turn"),
         mode: "start",
-        model: "gpt-5",
-        permissionMode: "full",
-        reasoningLevel: "medium",
-        serviceTier: "default",
+        ...DEFAULT_SEND_OPTIONS,
       },
       thread: fixture.thread,
       trigger: "user",
@@ -2488,27 +2242,21 @@ describe("competing turn refusals", () => {
       expect(events.some((event) => event.type === "system/error")).toBe(false);
       expect(getThread(harness.db, fixture.thread.id)?.status).toBe("active");
 
-      const completed = await harness.app.request("/internal/session/events", {
-        method: "POST",
-        headers: internalAuthHeaders(harness),
-        body: JSON.stringify({
-          sessionId: fixture.sessionId,
-          eventGroups: groupHostDaemonEvents([
-            {
-              threadId: fixture.thread.id,
-              event: {
-                type: "turn/completed",
-                threadId: fixture.thread.id,
-                providerThreadId: "provider-send-dispatch-61",
-                scope: turnScope("turn-unrequested"),
-                status: "completed",
-              },
-            },
-          ]),
-        }),
-      });
+      const completedStatus = await postProviderEvents(
+        harness,
+        fixture.sessionId,
+        [
+          {
+            type: "turn/completed",
+            threadId: fixture.thread.id,
+            providerThreadId: "provider-send-dispatch-61",
+            scope: turnScope("turn-unrequested"),
+            status: "completed",
+          },
+        ],
+      );
 
-      expect(completed.status, await completed.clone().text()).toBe(200);
+      expect(completedStatus).toBe(200);
       expect(getThread(harness.db, fixture.thread.id)?.status).toBe("idle");
     });
   });
@@ -2608,10 +2356,7 @@ describe("turn held open for background work", () => {
       payload: {
         input: textInput(text),
         mode: "queue-if-active",
-        model: "gpt-5",
-        permissionMode: "full",
-        reasoningLevel: "medium",
-        serviceTier: "default",
+        ...DEFAULT_SEND_OPTIONS,
       },
       thread,
     });
@@ -2825,10 +2570,7 @@ describe("a turn request in flight when a turn ends", () => {
       payload: {
         input: textInput(text),
         mode,
-        model: "gpt-5",
-        permissionMode: "full",
-        reasoningLevel: "medium",
-        serviceTier: "default",
+        ...DEFAULT_SEND_OPTIONS,
       },
       thread,
     });

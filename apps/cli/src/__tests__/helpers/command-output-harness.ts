@@ -148,7 +148,7 @@ function asServerClient(value: ServerClientOverride): ServerClient {
   return Object.assign(createApiClient("http://server"), value);
 }
 
-type ApiStubHandler = (
+export type ApiStubHandler = (
   ...args: never[]
 ) => MockTransportResolved | MockTransportPromise;
 

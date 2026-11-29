@@ -151,6 +151,53 @@ function buildPageWithBudgetReadCounts(
 
 type TurnDetailsPageOptions = Parameters<typeof buildTurnDetailsPage>[2];
 
+function turnRequestedEvent(args: {
+  threadId: string;
+  sequence: number;
+  requestNumber: number;
+  text: string;
+  target:
+    | { kind: "thread-start" }
+    | { kind: "new-turn" }
+    | { kind: "steer"; expectedTurnId: string | null };
+  source?: "tell" | "spawn";
+}): EventInput {
+  return {
+    threadId: args.threadId,
+    sequence: args.sequence,
+    type: "client/turn/requested",
+    scope: threadScope(),
+    itemId: null,
+    itemKind: null,
+    parentToolCallId: null,
+    data: JSON.stringify({
+      direction: "outbound",
+      source: args.source ?? "tell",
+      initiator: "user",
+      request: { method: "turn/start", params: {} },
+      requestId: requestId(args.requestNumber),
+      senderThreadId: null,
+      input: [{ type: "text", text: args.text, mentions: [] }],
+      target: args.target,
+      execution,
+    }),
+  };
+}
+
+function summaryDetails(
+  db: DbConnection,
+  thread: Thread,
+  turn: { sourceSeqStart: number; sourceSeqEnd: number; turnId: string },
+) {
+  return buildTimelineTurnSummaryDetails(db, thread, {
+    completedTurnDisplay: "collapse",
+    includeDiagnosticOperations: false,
+    sourceSeqEnd: turn.sourceSeqEnd,
+    sourceSeqStart: turn.sourceSeqStart,
+    turnId: turn.turnId,
+  });
+}
+
 function walkTurnDetailsPages(
   db: DbConnection,
   thread: Thread,
@@ -389,26 +436,13 @@ describe("in-turn timeline windows", () => {
           };
 
     insertEvents(db, noopNotifier, [
-      {
+      turnRequestedEvent({
         threadId: thread.id,
         sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({
-          direction: "outbound",
-          source: "tell",
-          initiator: "user",
-          request: { method: "turn/start", params: {} },
-          requestId: initialRequestId,
-          senderThreadId: null,
-          input: [{ type: "text", text: "Run the command", mentions: [] }],
-          target: { kind: "thread-start" },
-          execution,
-        }),
-      },
+        requestNumber: 1,
+        text: "Run the command",
+        target: { kind: "thread-start" },
+      }),
       {
         threadId: thread.id,
         sequence: 2,
@@ -451,32 +485,13 @@ describe("in-turn timeline windows", () => {
           },
         }),
       },
-      {
+      turnRequestedEvent({
         threadId: thread.id,
         sequence: 5,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({
-          direction: "outbound",
-          source: "tell",
-          initiator: "user",
-          request: { method: "turn/start", params: {} },
-          requestId: steerRequestId,
-          senderThreadId: null,
-          input: [
-            {
-              type: "text",
-              text: "Stop waiting and answer immediately.",
-              mentions: [],
-            },
-          ],
-          target: { kind: "steer", expectedTurnId: turnId },
-          execution,
-        }),
-      },
+        requestNumber: 2,
+        text: "Stop waiting and answer immediately.",
+        target: { kind: "steer", expectedTurnId: turnId },
+      }),
       steerTerminalEvent,
       {
         threadId: thread.id,
@@ -566,13 +581,7 @@ describe("in-turn timeline windows", () => {
       turnRequest: { kind: "steer", status: steerStatus },
     });
 
-    const details = buildTimelineTurnSummaryDetails(db, thread, {
-      completedTurnDisplay: "collapse",
-      includeDiagnosticOperations: false,
-      sourceSeqEnd: turnRow.sourceSeqEnd,
-      sourceSeqStart: turnRow.sourceSeqStart,
-      turnId: turnRow.turnId,
-    });
+    const details = summaryDetails(db, thread, turnRow);
 
     expect(
       details.rows.filter(
@@ -689,28 +698,13 @@ describe("in-turn timeline windows", () => {
                 ];
 
         insertEvents(db, noopNotifier, [
-          {
+          turnRequestedEvent({
             threadId: thread.id,
             sequence: sequence + 1,
-            type: "client/turn/requested",
-            scope: threadScope(),
-            itemId: null,
-            itemKind: null,
-            parentToolCallId: null,
-            data: JSON.stringify({
-              direction: "outbound",
-              source: "tell",
-              initiator: "user",
-              request: { method: "turn/start", params: {} },
-              requestId: clientRequestId,
-              senderThreadId: null,
-              input: [
-                { type: "text", text: "Continue with the tail", mentions: [] },
-              ],
-              target: { kind: "steer", expectedTurnId: "turn-1" },
-              execution,
-            }),
-          },
+            requestNumber: 2,
+            text: "Continue with the tail",
+            target: { kind: "steer", expectedTurnId: "turn-1" },
+          }),
           ...terminalEvents,
         ]);
         appendCommandItems(db, thread, {
@@ -895,13 +889,7 @@ describe("in-turn timeline windows", () => {
         expect(row.id).not.toContain(":sequence-page:");
         turnRowIds.add(row.id);
 
-        const details = buildTimelineTurnSummaryDetails(db, thread, {
-          completedTurnDisplay: "collapse",
-          includeDiagnosticOperations: false,
-          sourceSeqEnd: row.sourceSeqEnd,
-          sourceSeqStart: row.sourceSeqStart,
-          turnId: row.turnId,
-        });
+        const details = summaryDetails(db, thread, row);
 
         const pageDetailCallIds = new Set<string>();
         collectCommandCallIds(details.rows, pageDetailCallIds);
@@ -1099,13 +1087,7 @@ describe("in-turn timeline windows", () => {
           expect(row.sourceSeqStart).toBeLessThanOrEqual(4);
         }
 
-        const details = buildTimelineTurnSummaryDetails(db, thread, {
-          completedTurnDisplay: "collapse",
-          includeDiagnosticOperations: false,
-          sourceSeqEnd: row.sourceSeqEnd,
-          sourceSeqStart: row.sourceSeqStart,
-          turnId: row.turnId,
-        });
+        const details = summaryDetails(db, thread, row);
 
         const pageDetailCallIds = new Set<string>();
         collectCommandCallIds(details.rows, pageDetailCallIds);
@@ -1637,13 +1619,7 @@ describe("in-turn timeline windows", () => {
 
         seenSummaries.add(row.id);
 
-        const details = buildTimelineTurnSummaryDetails(db, thread, {
-          completedTurnDisplay: "collapse",
-          includeDiagnosticOperations: false,
-          sourceSeqEnd: row.sourceSeqEnd,
-          sourceSeqStart: row.sourceSeqStart,
-          turnId: row.turnId,
-        });
+        const details = summaryDetails(db, thread, row);
 
         for (const detailRow of details.rows) {
           if (
@@ -1733,26 +1709,14 @@ describe("timeline window hints", () => {
     });
 
     insertEvents(db, noopNotifier, [
-      {
+      turnRequestedEvent({
         threadId: thread.id,
         sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({
-          direction: "outbound",
-          source: "spawn",
-          initiator: "user",
-          request: { method: "turn/start", params: {} },
-          requestId: requestId(1),
-          senderThreadId: null,
-          input: [{ type: "text", text: "", mentions: [] }],
-          target: { kind: "thread-start" },
-          execution,
-        }),
-      },
+        requestNumber: 1,
+        text: "",
+        target: { kind: "thread-start" },
+        source: "spawn",
+      }),
       {
         threadId: thread.id,
         sequence: 2,
@@ -1768,26 +1732,13 @@ describe("timeline window hints", () => {
           entries: [],
         }),
       },
-      {
+      turnRequestedEvent({
         threadId: thread.id,
         sequence: 3,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({
-          direction: "outbound",
-          source: "tell",
-          initiator: "user",
-          request: { method: "turn/start", params: {} },
-          requestId: requestId(2),
-          senderThreadId: null,
-          input: [{ type: "text", text: "Start now", mentions: [] }],
-          target: { kind: "new-turn" },
-          execution,
-        }),
-      },
+        requestNumber: 2,
+        text: "Start now",
+        target: { kind: "new-turn" },
+      }),
     ]);
 
     insertEvents(
@@ -1878,32 +1829,15 @@ describe("timeline window hints", () => {
 
         for (let index = 0; index < 25; index += 1) {
           const clientRequestId = requestId(index + 2);
-          events.push({
-            threadId: thread.id,
-            sequence: ++sequence,
-            type: "client/turn/requested",
-            scope: threadScope(),
-            itemId: null,
-            itemKind: null,
-            parentToolCallId: null,
-            data: JSON.stringify({
-              direction: "outbound",
-              source: "tell",
-              initiator: "user",
-              request: { method: "turn/start", params: {} },
-              requestId: clientRequestId,
-              senderThreadId: null,
-              input: [
-                {
-                  type: "text",
-                  text: empty ? "" : `Steer ${index}`,
-                  mentions: [],
-                },
-              ],
+          events.push(
+            turnRequestedEvent({
+              threadId: thread.id,
+              sequence: ++sequence,
+              requestNumber: index + 2,
+              text: empty ? "" : `Steer ${index}`,
               target: { kind: "steer", expectedTurnId: "turn-1" },
-              execution,
             }),
-          });
+          );
 
           if (!empty)
             events.push({
@@ -2008,23 +1942,13 @@ describe("timeline window hints", () => {
             },
           }),
         },
-        {
-          ...base,
+        turnRequestedEvent({
+          threadId: thread.id,
           sequence: 95,
-          type: "client/turn/requested",
-          scope: threadScope(),
-          data: JSON.stringify({
-            direction: "outbound",
-            source: "tell",
-            initiator: "user",
-            request: { method: "turn/start", params: {} },
-            requestId: requestId(3),
-            senderThreadId: null,
-            input: [{ type: "text", text: "Steer second turn", mentions: [] }],
-            target: { kind: "steer", expectedTurnId: "turn-2" },
-            execution,
-          }),
-        },
+          requestNumber: 3,
+          text: "Steer second turn",
+          target: { kind: "steer", expectedTurnId: "turn-2" },
+        }),
         {
           ...base,
           sequence: 96,
@@ -2052,26 +1976,13 @@ describe("timeline window hints", () => {
     const { db, thread } = setup();
     seedTurns(db, thread, { completeLastTurn: true, itemsPerTurn: [40] });
     insertEvents(db, noopNotifier, [
-      {
+      turnRequestedEvent({
         threadId: thread.id,
         sequence: 1_000,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({
-          direction: "outbound",
-          source: "tell",
-          initiator: "user",
-          request: { method: "turn/start", params: {} },
-          requestId: requestId(99),
-          senderThreadId: null,
-          input: [{ type: "text", text: "Steered follow-up", mentions: [] }],
-          target: { kind: "steer", expectedTurnId: null },
-          execution,
-        }),
-      },
+        requestNumber: 99,
+        text: "Steered follow-up",
+        target: { kind: "steer", expectedTurnId: null },
+      }),
       {
         threadId: thread.id,
         sequence: 1_001,
@@ -2514,13 +2425,7 @@ function collectTurnDetailsAndChildren(
 
     byTurnId.set(row.turnId, {
       children: row.children ?? [],
-      details: buildTimelineTurnSummaryDetails(db, thread, {
-        completedTurnDisplay: "collapse",
-        includeDiagnosticOperations: false,
-        sourceSeqEnd: row.sourceSeqEnd,
-        sourceSeqStart: row.sourceSeqStart,
-        turnId: row.turnId,
-      }).rows,
+      details: summaryDetails(db, thread, row).rows,
     });
   }
 
@@ -2576,22 +2481,15 @@ describe("turn details for an item that finishes in a later turn", () => {
     });
     insertEvents(db, noopNotifier, events);
     const storedCount = events.length;
-    push({
-      ...base,
-      type: "client/turn/requested",
-      scope: threadScope(),
-      data: JSON.stringify({
-        direction: "outbound",
-        source: "tell",
-        initiator: "user",
-        request: { method: "turn/start", params: {} },
-        requestId: requestId(2),
-        senderThreadId: null,
-        input: [{ type: "text", text: "User message 2", mentions: [] }],
+    push(
+      turnRequestedEvent({
+        threadId: thread.id,
+        sequence: firstSequence + events.length + 1,
+        requestNumber: 2,
+        text: "User message 2",
         target: { kind: "new-turn" },
-        execution,
       }),
-    });
+    );
     insertEvents(db, noopNotifier, events.slice(storedCount));
 
     const unfinishedLatest = buildThreadTimelineWithProfile(db, thread, {

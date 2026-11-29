@@ -16,12 +16,9 @@ import { toPendingInteraction } from "../../src/services/interactions/pending-in
 import { PendingInteractionLifecycle } from "../../src/services/interactions/pending-interactions.js";
 import type { AppDeps } from "../../src/types.js";
 import {
-  seedEnvironment,
-  seedHostSession,
-  seedProjectWithSource,
-  seedSession,
   seedStoredEvent,
-  seedThread,
+  seedThreadFixture,
+  seedSession,
   seedTurnStarted,
 } from "../helpers/seed.js";
 import {
@@ -67,22 +64,67 @@ function registerPendingInteraction(
   });
 }
 
+function mustRegisterInteraction(
+  deps: Pick<AppDeps, "db" | "hub">,
+  lifecycle: PendingInteractionLifecycle,
+  interaction: PendingInteractionCreate,
+) {
+  const created = registerPendingInteraction(deps, lifecycle, interaction);
+
+  if (created.outcome === "rejected") {
+    throw new Error(
+      `Expected interaction registration to succeed: ${created.reason}`,
+    );
+  }
+
+  return created.interaction;
+}
+
 function seedPluginInteractionThread(deps: AppDeps, suffix: string) {
-  const { host } = seedHostSession(deps, {
-    id: `host-plugin-interaction-${suffix}`,
-  });
+  return seedThreadFixture(
+    { deps },
+    {
+      session: { id: `host-plugin-interaction-${suffix}` },
+    },
+  ).thread;
+}
 
-  const { project } = seedProjectWithSource(deps, { hostId: host.id });
+function seedAndRegister(
+  deps: AppDeps,
+  suffix: string,
+  payload: PendingInteractionCreate["payload"],
+  options: {
+    providerId?: string;
+    turnId?: string;
+    providerThreadId?: string;
+    providerRequestId?: string;
+    lifecycle?: PendingInteractionLifecycle;
+  } = {},
+) {
+  const { project, environment, thread } = seedThreadFixture(
+    { deps },
+    {
+      session: { id: `host-pending-interaction-${suffix}` },
+      thread: { providerId: options.providerId ?? "codex" },
+    },
+  );
 
-  const environment = seedEnvironment(deps, {
-    hostId: host.id,
-    projectId: project.id,
-  });
+  const interaction = mustRegisterInteraction(
+    deps,
+    options.lifecycle ??
+      (deps as AppDeps & { pendingInteractions: PendingInteractionLifecycle })
+        .pendingInteractions,
+    {
+      threadId: thread.id,
+      turnId: options.turnId ?? `turn-${suffix}`,
+      providerId: options.providerId ?? "codex",
+      providerThreadId: options.providerThreadId ?? `provider-thread-${suffix}`,
+      providerRequestId: options.providerRequestId ?? `request-${suffix}`,
+      payload,
+    },
+  );
 
-  return seedThread(deps, {
-    projectId: project.id,
-    environmentId: environment.id,
-  });
+  return { project, environment, thread, interaction };
 }
 
 const PLUGIN_OWNER = { pluginId: "secrets" };
@@ -508,49 +550,19 @@ describe("pending interaction lifecycle", () => {
 
   it("includes project and pending state metadata in interaction change notifications", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-notification-metadata",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
       const notifyThread = vi.spyOn(harness.hub, "notifyThread");
 
-      const created = registerPendingInteraction(
+      const { project, thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-notification-metadata-1",
-          providerId: "codex",
-          providerThreadId: "provider-thread-notification-metadata",
-          providerRequestId: "request-notification-metadata",
-          payload: createCommandApprovalPayload({
-            itemId: "item-notification-metadata-1",
-            reason: "Needs approval",
-            command: "git status",
-            cwd: "/tmp/project",
-          }),
-        },
+        "notification-metadata",
+        createCommandApprovalPayload({
+          itemId: "item-notification-metadata-1",
+          reason: "Needs approval",
+          command: "git status",
+          cwd: "/tmp/project",
+        }),
+        { turnId: "turn-notification-metadata-1" },
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       expect(notifyThread).toHaveBeenCalledWith(
         thread.id,
@@ -562,7 +574,7 @@ describe("pending interaction lifecycle", () => {
         harness.deps.pendingInteractions.completeResolvingInteractionInTransaction(
           { db: tx, hub: harness.deps.hub },
           {
-            interactionId: created.interaction.id,
+            interactionId: interaction.id,
             resolution: createAllowOnceResolution(),
           },
         ),
@@ -601,43 +613,21 @@ describe("pending interaction lifecycle", () => {
         vault: harness.deps.vault,
       });
 
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-corrupt-list",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const corrupt = registerPendingInteraction(harness.deps, lifecycle, {
-        threadId: thread.id,
-        turnId: "turn-corrupt-list-1",
-        providerId: "codex",
-        providerThreadId: "provider-thread-corrupt-list",
-        providerRequestId: "request-corrupt-list-1",
-        payload: createCommandApprovalPayload({
+      const { thread, interaction: corrupt } = seedAndRegister(
+        harness.deps,
+        "corrupt-list",
+        createCommandApprovalPayload({
           itemId: "item-corrupt-list-1",
           reason: "Needs approval",
           command: "git push",
           cwd: "/tmp/project",
         }),
-      });
-
-      if (corrupt.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${corrupt.reason}`,
-        );
-      }
+        {
+          lifecycle,
+          turnId: "turn-corrupt-list-1",
+          providerRequestId: "request-corrupt-list-1",
+        },
+      );
 
       harness.db
         .update(pendingInteractionTable)
@@ -646,10 +636,10 @@ describe("pending interaction lifecycle", () => {
           resolution: "{",
           resolvedAt: Date.now(),
         })
-        .where(eq(pendingInteractionTable.id, corrupt.interaction.id))
+        .where(eq(pendingInteractionTable.id, corrupt.id))
         .run();
 
-      const valid = registerPendingInteraction(harness.deps, lifecycle, {
+      const valid = mustRegisterInteraction(harness.deps, lifecycle, {
         threadId: thread.id,
         turnId: "turn-corrupt-list-2",
         providerId: "codex",
@@ -663,32 +653,26 @@ describe("pending interaction lifecycle", () => {
         }),
       });
 
-      if (valid.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${valid.reason}`,
-        );
-      }
-
       harness.db
         .update(pendingInteractionTable)
         .set({ status: "resolving", resolvedAt: null })
-        .where(eq(pendingInteractionTable.id, corrupt.interaction.id))
+        .where(eq(pendingInteractionTable.id, corrupt.id))
         .run();
 
       expect(lifecycle.listPendingThreadInteractions(thread.id)).toEqual([
-        valid.interaction,
+        valid,
       ]);
       expect(logger.warn).toHaveBeenCalledWith(
         expect.objectContaining({
           field: "resolution",
-          interactionId: corrupt.interaction.id,
+          interactionId: corrupt.id,
         }),
         "Skipping corrupt pending interaction row",
       );
       expect(() =>
         lifecycle.getThreadInteraction({
           threadId: thread.id,
-          interactionId: corrupt.interaction.id,
+          interactionId: corrupt.id,
         }),
       ).toThrow("Stored pending interaction resolution is invalid");
     });
@@ -696,43 +680,12 @@ describe("pending interaction lifecycle", () => {
 
   it("resolves user-question interactions with user answers", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-user-question-answer",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "claude-code",
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-user-question-answer",
-          providerId: "claude-code",
-          providerThreadId: "provider-thread-user-question-answer",
-          providerRequestId: "request-user-question-answer",
-          payload: createUserQuestionPayload(),
-        },
+        "user-question-answer",
+        createUserQuestionPayload(),
+        { providerId: "claude-code" },
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       const answerResolution = createUserAnswerResolution({
         freeText: "Use staging until QA signs off.",
@@ -741,12 +694,12 @@ describe("pending interaction lifecycle", () => {
       const resolving =
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: answerResolution,
         });
 
       expect(resolving).toMatchObject({
-        id: created.interaction.id,
+        id: interaction.id,
         resolution: answerResolution,
         status: "resolving",
       });
@@ -755,14 +708,14 @@ describe("pending interaction lifecycle", () => {
         harness.deps.pendingInteractions.completeResolvingInteractionInTransaction(
           { db: tx, hub: harness.deps.hub },
           {
-            interactionId: created.interaction.id,
+            interactionId: interaction.id,
             resolution: answerResolution,
           },
         ),
       );
 
       expect(completed).toMatchObject({
-        id: created.interaction.id,
+        id: interaction.id,
         resolution: answerResolution,
         status: "resolved",
       });
@@ -771,56 +724,25 @@ describe("pending interaction lifecycle", () => {
 
   it("interrupts pending user-question interactions without orphaning state", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-user-question-interrupted",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "claude-code",
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-user-question-interrupted",
-          providerId: "claude-code",
-          providerThreadId: "provider-thread-user-question-interrupted",
-          providerRequestId: "request-user-question-interrupted",
-          payload: createUserQuestionPayload(),
-        },
+        "user-question-interrupted",
+        createUserQuestionPayload(),
+        { providerId: "claude-code" },
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       const interrupted = harness.db.transaction((tx) =>
         harness.deps.pendingInteractions.interruptPendingInteractionInTransaction(
           { db: tx, hub: harness.deps.hub },
           {
-            interactionId: created.interaction.id,
+            interactionId: interaction.id,
             reason: "Provider exited",
           },
         ),
       );
 
       expect(interrupted).toMatchObject({
-        id: created.interaction.id,
+        id: interaction.id,
         resolution: null,
         status: "interrupted",
         statusReason: "Provider exited",
@@ -828,33 +750,19 @@ describe("pending interaction lifecycle", () => {
       expect(() =>
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createUserAnswerResolution(),
         }),
       ).toThrowError(
-        `Pending interaction ${created.interaction.id} is already interrupted`,
+        `Pending interaction ${interaction.id} is already interrupted`,
       );
     });
   });
 
   it("rejects reused provider request ids after the original interaction is terminal", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-terminal-dedupe",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-pending-interaction-terminal-dedupe" },
       });
 
       const created = registerPendingInteraction(
@@ -931,25 +839,11 @@ describe("pending interaction lifecycle", () => {
     };
 
     function seedQuestion(harness: TestAppHarness) {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-same-instance-reconnect",
+      const { host, session, thread } = seedThreadFixture(harness, {
+        session: { id: "host-pending-interaction-same-instance-reconnect" },
       });
 
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const created = registerPendingInteraction(
+      const interaction = mustRegisterInteraction(
         harness.deps,
         harness.deps.pendingInteractions,
         {
@@ -960,13 +854,7 @@ describe("pending interaction lifecycle", () => {
         },
       );
 
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
-
-      return { host, interaction: created.interaction, session, thread };
+      return { host, interaction, session, thread };
     }
 
     function readStatus(harness: TestAppHarness, interactionId: string) {
@@ -1401,22 +1289,8 @@ describe("pending interaction lifecycle", () => {
 
   it("rejects active provider request reuse with a different payload", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-reconnect-payload-mismatch",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-pending-interaction-reconnect-payload-mismatch" },
       });
 
       const baseInteraction: PendingInteractionCreate = {
@@ -1469,23 +1343,9 @@ describe("pending interaction lifecycle", () => {
 
   it("rejects interactions from providers that do not own the thread", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-provider-mismatch",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "codex",
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-pending-interaction-provider-mismatch" },
+        thread: { providerId: "codex" },
       });
 
       expect(
@@ -1516,58 +1376,27 @@ describe("pending interaction lifecycle", () => {
 
   it("treats reordered permission grants as idempotent resolution retries", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-idempotent-permissions",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-idempotent-permissions",
-          providerId: "codex",
-          providerThreadId: "provider-thread-idempotent-permissions",
-          providerRequestId: "request-idempotent-permissions",
-          payload: createPermissionGrantApprovalPayload({
-            itemId: "item-idempotent-permissions",
-            reason: "Needs workspace access",
-            toolName: "Bash",
-            permissions: {
-              network: null,
-              fileSystem: {
-                read: ["/tmp/project/a", "/tmp/project/b"],
-                write: ["/tmp/project/c", "/tmp/project/d"],
-              },
+        "idempotent-permissions",
+        createPermissionGrantApprovalPayload({
+          itemId: "item-idempotent-permissions",
+          reason: "Needs workspace access",
+          toolName: "Bash",
+          permissions: {
+            network: null,
+            fileSystem: {
+              read: ["/tmp/project/a", "/tmp/project/b"],
+              write: ["/tmp/project/c", "/tmp/project/d"],
             },
-          }),
-        },
+          },
+        }),
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       const firstResolution =
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createAllowOnceResolution({
             network: null,
             fileSystem: {
@@ -1582,7 +1411,7 @@ describe("pending interaction lifecycle", () => {
       const retryResolution =
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createAllowOnceResolution({
             network: null,
             fileSystem: {
@@ -1593,7 +1422,7 @@ describe("pending interaction lifecycle", () => {
         });
 
       expect(retryResolution).toMatchObject({
-        id: created.interaction.id,
+        id: interaction.id,
         status: "resolving",
         resolution: firstResolution.resolution,
       });
@@ -1601,7 +1430,7 @@ describe("pending interaction lifecycle", () => {
       const resolvingRow = harness.db
         .select()
         .from(pendingInteractionTable)
-        .where(eq(pendingInteractionTable.id, created.interaction.id))
+        .where(eq(pendingInteractionTable.id, interaction.id))
         .get();
 
       expect(resolvingRow).toMatchObject({
@@ -1613,7 +1442,7 @@ describe("pending interaction lifecycle", () => {
         harness.deps.pendingInteractions.completeResolvingInteractionInTransaction(
           { db: tx, hub: harness.deps.hub },
           {
-            interactionId: created.interaction.id,
+            interactionId: interaction.id,
             resolution: createAllowOnceResolution({
               network: null,
               fileSystem: {
@@ -1630,7 +1459,7 @@ describe("pending interaction lifecycle", () => {
       const resolvedRow = harness.db
         .select()
         .from(pendingInteractionTable)
-        .where(eq(pendingInteractionTable.id, created.interaction.id))
+        .where(eq(pendingInteractionTable.id, interaction.id))
         .get();
 
       expect(resolvedRow).toMatchObject({
@@ -1641,55 +1470,24 @@ describe("pending interaction lifecycle", () => {
 
   it("rejects permission allow resolutions that grant nothing", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-empty-grant",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-empty-grant",
-          providerId: "codex",
-          providerThreadId: "provider-thread-empty-grant",
-          providerRequestId: "request-empty-grant",
-          payload: createPermissionGrantApprovalPayload({
-            itemId: "item-empty-grant",
-            reason: "Needs network access",
-            toolName: "WebFetch",
-            permissions: {
-              network: { enabled: true },
-              fileSystem: null,
-            },
-          }),
-        },
+        "empty-grant",
+        createPermissionGrantApprovalPayload({
+          itemId: "item-empty-grant",
+          reason: "Needs network access",
+          toolName: "WebFetch",
+          permissions: {
+            network: { enabled: true },
+            fileSystem: null,
+          },
+        }),
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       expect(() =>
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createAllowForSessionResolution({
             network: null,
             fileSystem: null,
@@ -1702,7 +1500,7 @@ describe("pending interaction lifecycle", () => {
       expect(
         harness.deps.pendingInteractions.getThreadInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
         }).status,
       ).toBe("pending");
     });
@@ -1710,42 +1508,11 @@ describe("pending interaction lifecycle", () => {
 
   it("accepts tool-use approvals without a timeline item of their own", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-tool-use",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-tool-use",
-          providerId: "codex",
-          providerThreadId: "provider-thread-tool-use",
-          providerRequestId: "request-tool-use",
-          payload: createToolUseApprovalPayload({ itemId: "mcp-call-1" }),
-        },
+        "tool-use",
+        createToolUseApprovalPayload({ itemId: "mcp-call-1" }),
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       const itemEventsFor = () =>
         harness.db
@@ -1760,7 +1527,7 @@ describe("pending interaction lifecycle", () => {
       expect(
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createDenyResolution(),
         }),
       ).toEqual(
@@ -1775,22 +1542,8 @@ describe("pending interaction lifecycle", () => {
 
   it("appends one interaction lifecycle event per status change, paired with the resolution, for every kind", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-lifecycle-event",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-pending-interaction-lifecycle-event" },
       });
 
       const lifecycleEvents = () =>
@@ -1950,23 +1703,11 @@ describe("pending interaction lifecycle", () => {
 
   it("writes a command approval's lifecycle record before its item at every status that touches the item", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-item-order",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
+      const { environment, thread, interaction } = seedAndRegister(
+        harness.deps,
+        "item-order",
+        createCommandApprovalPayload({ itemId: "item-order" }),
+      );
 
       const writes = () =>
         harness.db
@@ -2001,29 +1742,12 @@ describe("pending interaction lifecycle", () => {
         providerThreadId: "provider-thread-item-order",
       });
 
-      const created = registerPendingInteraction(
-        harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-item-order",
-          providerId: "codex",
-          providerThreadId: "provider-thread-item-order",
-          providerRequestId: "request-item-order",
-          payload: createCommandApprovalPayload({ itemId: "item-order" }),
-        },
-      );
-
-      if (created.outcome === "rejected") {
-        throw new Error(`Expected registration to succeed: ${created.reason}`);
-      }
-
       expect(writes()).toEqual([lifecycle, item("item/started")]);
 
       const resolution = createDenyResolution();
       harness.deps.pendingInteractions.resolvePendingInteraction({
         threadId: thread.id,
-        interactionId: created.interaction.id,
+        interactionId: interaction.id,
         resolution,
       });
       expect(writes().slice(2)).toEqual([lifecycle]);
@@ -2032,7 +1756,7 @@ describe("pending interaction lifecycle", () => {
         harness.deps.pendingInteractions.completeResolvingInteractionInTransaction(
           { db: tx, hub: harness.deps.hub },
           {
-            interactionId: created.interaction.id,
+            interactionId: interaction.id,
             resolution,
           },
         ),
@@ -2043,23 +1767,9 @@ describe("pending interaction lifecycle", () => {
 
   it("carries a provider's plugin-defined request to the plugin form and its answer back as a request answer", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-plugin-request",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "acp-cursor",
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-pending-interaction-plugin-request" },
+        thread: { providerId: "acp-cursor" },
       });
 
       const request = {
@@ -2197,55 +1907,24 @@ describe("pending interaction lifecycle", () => {
 
   it("allows command approvals to grant explicit session permissions for session decisions", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-command-grant",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-command-grant",
-          providerId: "codex",
-          providerThreadId: "provider-thread-command-grant",
-          providerRequestId: "request-command-grant",
-          payload: createCommandApprovalPayload({
-            itemId: "item-command-grant",
-            reason: "Needs network",
-            command: "curl https://example.com",
-            sessionGrant: {
-              network: { enabled: true },
-              fileSystem: null,
-            },
-          }),
-        },
+        "command-grant",
+        createCommandApprovalPayload({
+          itemId: "item-command-grant",
+          reason: "Needs network",
+          command: "curl https://example.com",
+          sessionGrant: {
+            network: { enabled: true },
+            fileSystem: null,
+          },
+        }),
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       expect(
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createAllowForSessionResolution({
             network: { enabled: true },
             fileSystem: null,
@@ -2268,54 +1947,23 @@ describe("pending interaction lifecycle", () => {
 
   it("allows command session approvals when no Omnyo session grant was requested", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-command-opaque-session",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "acp-opencode",
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-command-opaque-session",
-          providerId: "acp-opencode",
-          providerThreadId: "provider-thread-command-opaque-session",
-          providerRequestId: "request-command-opaque-session",
-          payload: createCommandApprovalPayload({
-            itemId: "item-command-opaque-session",
-            reason: "Needs provider-side session approval",
-            command: "cd backend && pnpm test",
-            sessionGrant: null,
-            availableDecisions: ["allow_once", "allow_for_session", "deny"],
-          }),
-        },
+        "command-opaque-session",
+        createCommandApprovalPayload({
+          itemId: "item-command-opaque-session",
+          reason: "Needs provider-side session approval",
+          command: "cd backend && pnpm test",
+          sessionGrant: null,
+          availableDecisions: ["allow_once", "allow_for_session", "deny"],
+        }),
+        { providerId: "acp-opencode" },
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       expect(
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createAllowForSessionResolution(null),
         }),
       ).toEqual(
@@ -2332,58 +1980,27 @@ describe("pending interaction lifecycle", () => {
 
   it("rejects narrowed command session approval grants", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-narrowed-command-grant",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-narrowed-command-grant",
-          providerId: "codex",
-          providerThreadId: "provider-thread-narrowed-command-grant",
-          providerRequestId: "request-narrowed-command-grant",
-          payload: createCommandApprovalPayload({
-            itemId: "item-narrowed-command-grant",
-            reason: "Needs network and file access",
-            command: "curl https://example.com > out.txt",
-            sessionGrant: {
-              network: { enabled: true },
-              fileSystem: {
-                read: [],
-                write: ["/tmp/project"],
-              },
+        "narrowed-command-grant",
+        createCommandApprovalPayload({
+          itemId: "item-narrowed-command-grant",
+          reason: "Needs network and file access",
+          command: "curl https://example.com > out.txt",
+          sessionGrant: {
+            network: { enabled: true },
+            fileSystem: {
+              read: [],
+              write: ["/tmp/project"],
             },
-          }),
-        },
+          },
+        }),
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       expect(() =>
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createAllowForSessionResolution({
             network: { enabled: true },
             fileSystem: null,
@@ -2397,55 +2014,24 @@ describe("pending interaction lifecycle", () => {
 
   it("rejects session command approvals without granted permissions", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-null-session-grant",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-null-session-grant",
-          providerId: "codex",
-          providerThreadId: "provider-thread-null-session-grant",
-          providerRequestId: "request-null-session-grant",
-          payload: createCommandApprovalPayload({
-            itemId: "item-null-session-grant",
-            reason: "Needs network",
-            command: "curl https://example.com",
-            sessionGrant: {
-              network: { enabled: true },
-              fileSystem: null,
-            },
-          }),
-        },
+        "null-session-grant",
+        createCommandApprovalPayload({
+          itemId: "item-null-session-grant",
+          reason: "Needs network",
+          command: "curl https://example.com",
+          sessionGrant: {
+            network: { enabled: true },
+            fileSystem: null,
+          },
+        }),
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       expect(() =>
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createAllowForSessionResolution(null),
         }),
       ).toThrow(
@@ -2456,52 +2042,21 @@ describe("pending interaction lifecycle", () => {
 
   it("rejects file-change approvals that try to grant write-scope permissions", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-file-change-grant",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const created = registerPendingInteraction(
+      const { thread, interaction } = seedAndRegister(
         harness.deps,
-        harness.deps.pendingInteractions,
-        {
-          threadId: thread.id,
-          turnId: "turn-file-change-grant",
-          providerId: "codex",
-          providerThreadId: "provider-thread-file-change-grant",
-          providerRequestId: "request-file-change-grant",
-          payload: createFileChangeApprovalPayload({
-            itemId: "item-file-change-grant",
-            reason: "Needs file write approval",
-            writeScope: "/tmp/project",
-            availableDecisions: ["allow_once", "allow_for_session", "deny"],
-          }),
-        },
+        "file-change-grant",
+        createFileChangeApprovalPayload({
+          itemId: "item-file-change-grant",
+          reason: "Needs file write approval",
+          writeScope: "/tmp/project",
+          availableDecisions: ["allow_once", "allow_for_session", "deny"],
+        }),
       );
-
-      if (created.outcome === "rejected") {
-        throw new Error(
-          `Expected interaction registration to succeed: ${created.reason}`,
-        );
-      }
 
       expect(() =>
         harness.deps.pendingInteractions.resolvePendingInteraction({
           threadId: thread.id,
-          interactionId: created.interaction.id,
+          interactionId: interaction.id,
           resolution: createAllowForSessionResolution({
             network: null,
             fileSystem: {
@@ -2591,22 +2146,8 @@ describe("pending interaction lifecycle", () => {
 
   it("rejects command approvals with no available decisions", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-pending-interaction-empty-decisions",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-pending-interaction-empty-decisions" },
       });
 
       expect(

@@ -1,5 +1,4 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import type { AgentRuntime } from "@omnyo/agent-runtime";
 import type {
@@ -7,9 +6,8 @@ import type {
   ProviderCliInstallEvent,
   ProviderCliStatus,
 } from "@omnyo/host-daemon-contract";
-import type { HostWorkspace } from "@omnyo/host-workspace";
 import { createDeferredPromise } from "@omnyo/test-helpers";
-import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   dispatchCommand,
   dispatchOnlineRpcCommand,
@@ -17,13 +15,16 @@ import {
 import {
   DISPATCH_TEST_BRIDGE_LAUNCH,
   dispatchTestRuntimeBridgeLaunch,
-  createTestWorkspaceReads,
+  createFakeWorkspace,
+  createThreadStartCommand as createBaseThreadStartCommand,
+  createTurnSubmitCommand as createBaseTurnSubmitCommand,
   makeDispatchOptions,
-  silentLogger,
-  fetchDispatchTestArtifact,
-  unexpectedProviderMaintenance,
 } from "../test/command/dispatch-helpers.js";
-import type { CommandOf } from "./command-dispatch-support.js";
+import { createTempDirRegistry } from "../test/helpers/daemon-harness.js";
+import type {
+  CommandDispatchOptions,
+  CommandOf,
+} from "./command-dispatch-support.js";
 import { PROVIDER_INSTALLATION_GATE_TTL_MS } from "./provider-installation-gate.js";
 import { RuntimeManager } from "./runtime-manager.js";
 import {
@@ -33,6 +34,12 @@ import {
 import { stageInjectedSkillSources } from "./injected-skills.js";
 
 const WORKSPACE_PATH = "/tmp/omnyo-command-dispatch-test";
+
+const tempDirRegistry = createTempDirRegistry("omnyo-command-dispatch-");
+
+const makeTempDir = (prefix?: string) => tempDirRegistry.make(prefix);
+
+afterEach(() => tempDirRegistry.cleanup());
 
 registerServerMoveFixtureCleanup();
 
@@ -48,127 +55,95 @@ async function createUpdateAdmission() {
   });
 }
 
-interface WriteInjectedSkillSourceArgs {
-  dataDir: string;
-  token: string;
+function createWorkspace(workspacePath = WORKSPACE_PATH) {
+  return createFakeWorkspace(workspacePath).workspace;
 }
 
-interface BusySkillCatalogFixture {
-  createRuntimeSpy: Mock<() => AgentRuntime>;
-  dataDir: string;
-  manager: RuntimeManager;
-  originalCatalogHash: string | null;
-  runtime: FakeDispatchRuntime;
-  source: HostDaemonInjectedSkillSource;
-}
-
-const tempDirs: string[] = [];
-
-async function makeTempDir(prefix: string): Promise<string> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
-  tempDirs.push(dir);
-
-  return dir;
-}
-
-afterEach(async () => {
-  await Promise.all(
-    tempDirs
-      .splice(0)
-      .map((dir) => fs.rm(dir, { recursive: true, force: true })),
-  );
-});
-
-async function writeInjectedSkillSource(
-  args: WriteInjectedSkillSourceArgs,
-): Promise<HostDaemonInjectedSkillSource> {
-  const sourceRootPath = path.join(args.dataDir, "skills", "release-notes");
-  await fs.mkdir(sourceRootPath, { recursive: true });
-  await fs.writeFile(
-    path.join(sourceRootPath, "SKILL.md"),
-    [
-      "---",
-      "name: release-notes",
-      "description: Use release-notes when command dispatch tests run.",
-      "---",
-      "",
-      args.token,
-      "",
-    ].join("\n"),
-    "utf8",
-  );
-
-  return {
-    kind: "workspace-path",
-    sourceType: "project",
-    name: "release-notes",
-    description: "Use release-notes when command dispatch tests run.",
-    sourceRootPath,
-    skillFilePath: path.join(sourceRootPath, "SKILL.md"),
-  };
-}
-
-async function setupBusySkillCatalogEnvironment(args: {
-  activeThreadId: string;
-}): Promise<BusySkillCatalogFixture> {
-  const dataDir = await makeTempDir("omnyo-command-dispatch-skills-");
-
-  const source = await writeInjectedSkillSource({
-    dataDir,
-    token: "first-token",
+function dispatchOpts(
+  runtimeManager: RuntimeManager,
+  overrides: Omit<Partial<CommandDispatchOptions>, "runtimeManager"> = {},
+): CommandDispatchOptions {
+  return makeDispatchOptions({
+    dataDir: "/tmp/omnyo-data",
+    eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
+    threadStorageRootPath: "/tmp/omnyo-thread-storage",
+    runtimeManager,
+    ...overrides,
   });
+}
 
-  const runtime = createRuntime();
-  const createRuntimeSpy = vi.fn(() => runtime);
-
+function makeManager(
+  runtime: FakeDispatchRuntime = createRuntime(),
+  provisionWorkspace: NonNullable<
+    ConstructorParameters<typeof RuntimeManager>[0]
+  >["provisionWorkspace"] = async () => createWorkspace(),
+) {
   const manager = new RuntimeManager({
-    dataDir,
-    createRuntime: createRuntimeSpy,
-    provisionWorkspace: async () => createWorkspace(),
+    createRuntime: () => runtime,
+    provisionWorkspace,
   });
 
-  const entry = await manager.ensureEnvironment({
-    environmentId: "env-1",
-    injectedSkillSources: [source],
-    workspacePath: WORKSPACE_PATH,
-  });
+  return { manager, runtime };
+}
 
-  runtime.setActiveTurn(args.activeThreadId, "turn-busy-1");
-  await writeInjectedSkillSource({ dataDir, token: "second-token" });
+function createThreadStartCmd(
+  overrides: Partial<CommandOf<"thread.start">> = {},
+): CommandOf<"thread.start"> {
+  return createBaseThreadStartCommand({
+    workspaceContext: { workspacePath: WORKSPACE_PATH },
+    projectId: "proj_1",
+    providerId: "codex",
+    instructions: "Be concise.",
+    ...overrides,
+  });
+}
+
+function createGoalClearCmd(
+  overrides: Partial<CommandOf<"thread.goal.clear">> = {},
+): CommandOf<"thread.goal.clear"> {
+  const start = createThreadStartCmd();
 
   return {
-    createRuntimeSpy,
-    dataDir,
-    manager,
-    originalCatalogHash: entry.skillCatalogHash,
-    runtime,
-    source,
+    bridgeLaunch: start.bridgeLaunch,
+    type: "thread.goal.clear",
+    environmentId: start.environmentId,
+    threadId: start.threadId,
+    options: start.options,
+    resumeContext: {
+      bridgeLaunch: start.bridgeLaunch,
+      workspaceContext: { workspacePath: WORKSPACE_PATH },
+      projectId: "proj_1",
+      providerId: "codex",
+      providerThreadId: "provider-thread-1",
+      instructions: "Be concise.",
+      dynamicTools: [],
+      contributedEnv: [],
+      injectedSkillSources: [],
+      instructionMode: "append",
+    },
+    ...overrides,
   };
 }
 
-async function unexpectedWorkspaceCall(): Promise<never> {
-  throw new Error("Unexpected workspace call");
-}
-
-function createWorkspace(workspacePath = WORKSPACE_PATH): HostWorkspace {
-  return {
-    path: workspacePath,
-    isGitRepo: false,
-    isWorktree: false,
-    getDefaultBranch: unexpectedWorkspaceCall,
-    getCurrentBranch: unexpectedWorkspaceCall,
-    getHeadSha: unexpectedWorkspaceCall,
-    getLocalStateFingerprint: unexpectedWorkspaceCall,
-    getSharedGitRefsFingerprint: unexpectedWorkspaceCall,
-    getAdditionalWorkspaceWriteRoots: vi.fn(async () => []),
-    getStatus: unexpectedWorkspaceCall,
-    getDiff: unexpectedWorkspaceCall,
-    diffFiles: unexpectedWorkspaceCall,
-    diffPatch: unexpectedWorkspaceCall,
-    getPullRequest: unexpectedWorkspaceCall,
-    runPullRequestAction: unexpectedWorkspaceCall,
-    commit: unexpectedWorkspaceCall,
-  };
+function createTurnSubmitCommand(
+  target: CommandOf<"turn.submit">["target"],
+): CommandOf<"turn.submit"> {
+  return createBaseTurnSubmitCommand({
+    requestId: "creq_turn_submit",
+    target,
+    resumeContext: {
+      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      workspaceContext: { workspacePath: WORKSPACE_PATH },
+      projectId: "proj_1",
+      providerId: "codex",
+      providerThreadId: "provider-thread-1",
+      instructions: "Be concise.",
+      dynamicTools: [],
+      contributedEnv: [],
+      injectedSkillSources: [],
+      instructionMode: "append",
+    },
+  });
 }
 
 interface FakeDispatchRuntime extends AgentRuntime {
@@ -250,41 +225,71 @@ function createRuntime(): FakeDispatchRuntime {
   };
 }
 
-function createTurnSubmitCommand(
-  target: CommandOf<"turn.submit">["target"],
-): CommandOf<"turn.submit"> {
+async function writeInjectedSkillSource(args: {
+  dataDir: string;
+  token: string;
+}): Promise<HostDaemonInjectedSkillSource> {
+  const sourceRootPath = path.join(args.dataDir, "skills", "release-notes");
+  await fs.mkdir(sourceRootPath, { recursive: true });
+  await fs.writeFile(
+    path.join(sourceRootPath, "SKILL.md"),
+    [
+      "---",
+      "name: release-notes",
+      "description: Use release-notes when command dispatch tests run.",
+      "---",
+      "",
+      args.token,
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
   return {
-    bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-    type: "turn.submit",
+    kind: "workspace-path",
+    sourceType: "project",
+    name: "release-notes",
+    description: "Use release-notes when command dispatch tests run.",
+    sourceRootPath,
+    skillFilePath: path.join(sourceRootPath, "SKILL.md"),
+  };
+}
+
+async function setupBusySkillCatalogEnvironment(args: {
+  activeThreadId: string;
+}) {
+  const dataDir = await makeTempDir("omnyo-command-dispatch-skills-");
+
+  const source = await writeInjectedSkillSource({
+    dataDir,
+    token: "first-token",
+  });
+
+  const runtime = createRuntime();
+  const createRuntimeSpy = vi.fn(() => runtime);
+
+  const manager = new RuntimeManager({
+    dataDir,
+    createRuntime: createRuntimeSpy,
+    provisionWorkspace: async () => createWorkspace(),
+  });
+
+  const entry = await manager.ensureEnvironment({
     environmentId: "env-1",
-    threadId: "thread-1",
-    requestId: "creq_turn_submit",
-    input: [{ type: "text", text: "follow up", mentions: [] }],
-    options: {
-      model: "gpt-5",
-      serviceTier: "default",
-      reasoningLevel: "medium",
-      providerOptions: {},
-      permissionMode: "full",
-      permissionScope: "full",
-      approvalReviewer: null,
-      permissionEscalation: null,
-    },
-    resumeContext: {
-      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-      workspaceContext: {
-        workspacePath: WORKSPACE_PATH,
-      },
-      projectId: "proj_1",
-      providerId: "codex",
-      providerThreadId: "provider-thread-1",
-      instructions: "Be concise.",
-      dynamicTools: [],
-      contributedEnv: [],
-      injectedSkillSources: [],
-      instructionMode: "append",
-    },
-    target,
+    injectedSkillSources: [source],
+    workspacePath: WORKSPACE_PATH,
+  });
+
+  runtime.setActiveTurn(args.activeThreadId, "turn-busy-1");
+  await writeInjectedSkillSource({ dataDir, token: "second-token" });
+
+  return {
+    createRuntimeSpy,
+    dataDir,
+    manager,
+    originalCatalogHash: entry.skillCatalogHash,
+    runtime,
+    source,
   };
 }
 
@@ -352,7 +357,7 @@ function createInstallationGatedThreadStart(
   threadId: string,
   environmentId = "env-1",
 ): CommandOf<"thread.start"> {
-  return {
+  return createThreadStartCmd({
     bridgeLaunch: {
       ...DISPATCH_TEST_BRIDGE_LAUNCH,
       capabilities: {
@@ -360,32 +365,10 @@ function createInstallationGatedThreadStart(
         providerInstallation: true,
       },
     },
-    type: "thread.start",
     environmentId,
     threadId,
-    workspaceContext: {
-      workspacePath: WORKSPACE_PATH,
-    },
-    projectId: "proj_1",
-    providerId: "codex",
     requestId: `creq_${threadId}`,
-    input: [{ type: "text", text: "hello", mentions: [] }],
-    options: {
-      model: "gpt-5",
-      serviceTier: "default",
-      reasoningLevel: "medium",
-      providerOptions: {},
-      permissionMode: "full",
-      permissionScope: "full",
-      approvalReviewer: null,
-      permissionEscalation: null,
-    },
-    instructions: "Be concise.",
-    dynamicTools: [],
-    contributedEnv: [],
-    injectedSkillSources: [],
-    instructionMode: "append",
-  };
+  });
 }
 
 async function runSuccessfulClaudeCodeUpdateVerification(args: {
@@ -393,13 +376,7 @@ async function runSuccessfulClaudeCodeUpdateVerification(args: {
   after: ProviderCliStatus;
 }) {
   const dataDir = await makeTempDir("omnyo-command-dispatch-provider-cli-");
-
-  const manager = new RuntimeManager({
-    dataDir,
-    createRuntime,
-    provisionWorkspace: async () => createWorkspace(),
-  });
-
+  const { manager } = makeManager(createRuntime());
   const providerInstallationStatus = vi.fn().mockResolvedValueOnce(args.after);
 
   const events: ProviderCliInstallEvent[] = [
@@ -424,18 +401,8 @@ async function runSuccessfulClaudeCodeUpdateVerification(args: {
       providerId: "claude-code",
       action: "update",
     },
-    {
+    dispatchOpts(manager, {
       dataDir,
-      logger: silentLogger,
-      eventSink: {
-        emit: vi.fn(),
-        flush: vi.fn(async () => undefined),
-      },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
       providerInstallationStatus,
       providerInstallationRun: async () => ({
         available: true,
@@ -455,13 +422,10 @@ async function runSuccessfulClaudeCodeUpdateVerification(args: {
                 version: args.before.latestVersion,
               },
       }),
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
       serverMove: await createUpdateAdmission(),
       streamProviderInstallation: () =>
         createProviderCliInstallEventStream(events),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    },
+    }),
   );
 
   return { events, providerInstallationStatus, result };
@@ -469,12 +433,7 @@ async function runSuccessfulClaudeCodeUpdateVerification(args: {
 
 describe("dispatchCommand", () => {
   it("steers an auto submit when the active turn appears after the server snapshot", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
+    const { manager, runtime } = makeManager();
 
     await manager.ensureEnvironment({
       environmentId: "env-1",
@@ -492,18 +451,7 @@ describe("dispatchCommand", () => {
 
     const result = await dispatchCommand(
       createTurnSubmitCommand({ mode: "auto", expectedTurnId: null }),
-      {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        ...unexpectedProviderMaintenance,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      },
+      dispatchOpts(manager),
     );
 
     expect(result).toEqual({ trace: { spans: [] } });
@@ -521,12 +469,7 @@ describe("dispatchCommand", () => {
   });
 
   it("rebases auto input onto the daemon's newer active turn", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
+    const { manager, runtime } = makeManager();
 
     await manager.ensureEnvironment({
       environmentId: "env-1",
@@ -539,18 +482,7 @@ describe("dispatchCommand", () => {
         mode: "auto",
         expectedTurnId: "turn-old",
       }),
-      {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        ...unexpectedProviderMaintenance,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      },
+      dispatchOpts(manager),
     );
 
     expect(result).toEqual({ trace: { spans: [] } });
@@ -561,12 +493,7 @@ describe("dispatchCommand", () => {
   });
 
   it("starts auto input immediately when the prior turn already completed", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
+    const { manager, runtime } = makeManager();
 
     await manager.ensureEnvironment({
       environmentId: "env-1",
@@ -576,18 +503,7 @@ describe("dispatchCommand", () => {
 
     const result = await dispatchCommand(
       createTurnSubmitCommand({ mode: "auto", expectedTurnId: null }),
-      {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        ...unexpectedProviderMaintenance,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      },
+      dispatchOpts(manager),
     );
 
     expect(result).toEqual({ trace: { spans: [] } });
@@ -596,12 +512,7 @@ describe("dispatchCommand", () => {
   });
 
   it("rejects auto input when a pending turn still has no id after the wait", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
+    const { manager, runtime } = makeManager();
 
     await manager.ensureEnvironment({
       environmentId: "env-1",
@@ -614,18 +525,7 @@ describe("dispatchCommand", () => {
     await expect(
       dispatchCommand(
         createTurnSubmitCommand({ mode: "auto", expectedTurnId: null }),
-        {
-          dataDir: "/tmp/omnyo-data",
-          logger: silentLogger,
-          eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-          fetchProjectAttachment: async () => {
-            throw new Error("Unexpected project attachment fetch");
-          },
-          ...unexpectedProviderMaintenance,
-          runtimeManager: manager,
-          workspaceReads: createTestWorkspaceReads(manager),
-          threadStorageRootPath: "/tmp/omnyo-thread-storage",
-        },
+        dispatchOpts(manager),
       ),
     ).rejects.toThrow(
       "Refusing to start a competing turn while thread-1 is still starting",
@@ -635,47 +535,27 @@ describe("dispatchCommand", () => {
   });
 
   it("flushes buffered events before reporting thread.stop success", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
+    const { manager, runtime } = makeManager();
 
     await manager.ensureEnvironment({
       environmentId: "env-1",
-      workspacePath: "/tmp/omnyo-command-dispatch-test",
+      workspacePath: WORKSPACE_PATH,
     });
     runtime.setActiveTurn("thread-1", "turn-1");
 
     const flushDeferred = createDeferredPromise<void>();
     const flush = vi.fn(async () => flushDeferred.promise);
-
-    const command: CommandOf<"thread.stop"> = {
-      type: "thread.stop",
-      intent: "interrupt",
-      environmentId: "env-1",
-      threadId: "thread-1",
-    };
-
     let resolved = false;
 
-    const dispatchPromise = dispatchCommand(command, {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: {
-        emit: vi.fn(),
-        flush,
+    const dispatchPromise = dispatchCommand(
+      {
+        type: "thread.stop",
+        intent: "interrupt",
+        environmentId: "env-1",
+        threadId: "thread-1",
       },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    }).then((result) => {
+      dispatchOpts(manager, { eventSink: { emit: vi.fn(), flush } }),
+    ).then((result) => {
       resolved = true;
 
       return result;
@@ -697,12 +577,7 @@ describe("dispatchCommand", () => {
   });
 
   it("cancels Plan through the active provider runtime before flushing events", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
+    const { manager, runtime } = makeManager();
 
     await manager.ensureEnvironment({
       environmentId: "env-1",
@@ -718,19 +593,7 @@ describe("dispatchCommand", () => {
         threadId: "thread-1",
         expectedTurnId: "turn-1",
       },
-      {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: { emit: vi.fn(), flush },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        fetchPluginHostArtifact: fetchDispatchTestArtifact,
-        ...unexpectedProviderMaintenance,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      },
+      dispatchOpts(manager, { eventSink: { emit: vi.fn(), flush } }),
     );
 
     expect(result).toEqual({ cancelled: true });
@@ -739,12 +602,7 @@ describe("dispatchCommand", () => {
   });
 
   it("does not cancel Plan after its turn has already ended", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
+    const { manager, runtime } = makeManager();
 
     await manager.ensureEnvironment({
       environmentId: "env-1",
@@ -760,19 +618,7 @@ describe("dispatchCommand", () => {
         threadId: "thread-1",
         expectedTurnId: "turn-plan-1",
       },
-      {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: { emit: vi.fn(), flush },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        fetchPluginHostArtifact: fetchDispatchTestArtifact,
-        ...unexpectedProviderMaintenance,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      },
+      dispatchOpts(manager, { eventSink: { emit: vi.fn(), flush } }),
     );
 
     expect(result).toEqual({ cancelled: false });
@@ -781,12 +627,7 @@ describe("dispatchCommand", () => {
   });
 
   it("does not cancel a newer turn when the Plan cancellation is stale", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
+    const { manager, runtime } = makeManager();
 
     await manager.ensureEnvironment({
       environmentId: "env-1",
@@ -802,19 +643,7 @@ describe("dispatchCommand", () => {
         threadId: "thread-1",
         expectedTurnId: "turn-plan-1",
       },
-      {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: { emit: vi.fn(), flush },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        fetchPluginHostArtifact: fetchDispatchTestArtifact,
-        ...unexpectedProviderMaintenance,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      },
+      dispatchOpts(manager, { eventSink: { emit: vi.fn(), flush } }),
     );
 
     expect(result).toEqual({ cancelled: false });
@@ -824,59 +653,13 @@ describe("dispatchCommand", () => {
   });
 
   it("resumes a reaped Codex runtime before clearing its Goal", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
-
+    const { manager, runtime } = makeManager();
     const flush = vi.fn(async () => undefined);
 
-    const command: CommandOf<"thread.goal.clear"> = {
-      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-      type: "thread.goal.clear",
-      environmentId: "env-1",
-      threadId: "thread-1",
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
-      resumeContext: {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        workspaceContext: {
-          workspacePath: WORKSPACE_PATH,
-        },
-        projectId: "proj-1",
-        providerId: "codex",
-        providerThreadId: "provider-thread-1",
-        instructions: "Be concise.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
-    };
-
-    const result = await dispatchCommand(command, {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: { emit: vi.fn(), flush },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+    const result = await dispatchCommand(
+      createGoalClearCmd(),
+      dispatchOpts(manager, { eventSink: { emit: vi.fn(), flush } }),
+    );
 
     expect(result).toEqual({ cleared: true });
     expect(runtime.resumeThread).toHaveBeenCalledWith(
@@ -912,28 +695,13 @@ describe("dispatchCommand", () => {
     });
     oldRuntime.setIdle("thread-1");
 
-    const command: CommandOf<"turn.submit"> = {
-      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-      type: "turn.submit",
+    const command = createBaseTurnSubmitCommand({
       environmentId: "env-new",
-      threadId: "thread-1",
       requestId: "creq_moved_thread",
-      input: [{ type: "text", text: "follow up", mentions: [] }],
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
+      target: { mode: "start" },
       resumeContext: {
         bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        workspaceContext: {
-          workspacePath: "/tmp/omnyo-command-dispatch-new",
-        },
+        workspaceContext: { workspacePath: "/tmp/omnyo-command-dispatch-new" },
         projectId: "proj_1",
         providerId: "codex",
         providerThreadId: "provider-thread-1",
@@ -943,25 +711,9 @@ describe("dispatchCommand", () => {
         injectedSkillSources: [],
         instructionMode: "append",
       },
-      target: { mode: "start" },
-    };
-
-    const result = await dispatchCommand(command, {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: {
-        emit: vi.fn(),
-        flush: vi.fn(async () => undefined),
-      },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
     });
+
+    const result = await dispatchCommand(command, dispatchOpts(manager));
 
     expect(result).toEqual({ trace: { spans: [] } });
     expect(oldRuntime.stopThread).toHaveBeenCalledWith({
@@ -981,9 +733,9 @@ describe("dispatchCommand", () => {
     );
     expect(newRuntime.runTurn).toHaveBeenCalledOnce();
     expect(
-      (oldRuntime.stopThread as unknown as Mock).mock.invocationCallOrder[0],
+      vi.mocked(oldRuntime.stopThread).mock.invocationCallOrder[0],
     ).toBeLessThan(
-      (newRuntime.resumeThread as unknown as Mock).mock.invocationCallOrder[0],
+      vi.mocked(newRuntime.resumeThread).mock.invocationCallOrder[0],
     );
   });
 
@@ -1000,32 +752,21 @@ describe("dispatchCommand", () => {
       workspacePath: "/tmp/omnyo-stop-old",
     });
     oldRuntime.setActiveTurn("thread-1", "turn-old");
-    (oldRuntime.stopThread as Mock).mockResolvedValueOnce({
+    vi.mocked(oldRuntime.stopThread).mockResolvedValueOnce({
       providerCheckpointId: "pi-entry-at-stop",
     });
 
-    const command: CommandOf<"thread.stop"> = {
-      type: "thread.stop",
-      intent: "interrupt",
-      environmentId: "env-new",
-      threadId: "thread-1",
-    };
-
     const flush = vi.fn(async () => undefined);
 
-    const result = await dispatchCommand(command, {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: { emit: vi.fn(), flush },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
+    const result = await dispatchCommand(
+      {
+        type: "thread.stop",
+        intent: "interrupt",
+        environmentId: "env-new",
+        threadId: "thread-1",
       },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+      dispatchOpts(manager, { eventSink: { emit: vi.fn(), flush } }),
+    );
 
     expect(result).toEqual({ providerCheckpointId: "pi-entry-at-stop" });
     expect(oldRuntime.stopThread).toHaveBeenCalledWith({
@@ -1035,12 +776,9 @@ describe("dispatchCommand", () => {
   });
 
   it("releases an idle runtime without the active-turn wait", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace("/tmp/omnyo-release"),
-    });
+    const { manager, runtime } = makeManager(createRuntime(), async () =>
+      createWorkspace("/tmp/omnyo-release"),
+    );
 
     await manager.ensureEnvironment({
       environmentId: "env-release",
@@ -1048,19 +786,7 @@ describe("dispatchCommand", () => {
     });
     runtime.setIdle("thread-1");
 
-    const options = {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    };
+    const options = dispatchOpts(manager);
 
     await dispatchCommand(
       {
@@ -1090,13 +816,9 @@ describe("dispatchCommand", () => {
   });
 
   it("reports a retained turn instead of releasing a turn that started after the server read the thread", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () =>
-        createWorkspace("/tmp/omnyo-release-race"),
-    });
+    const { manager, runtime } = makeManager(createRuntime(), async () =>
+      createWorkspace("/tmp/omnyo-release-race"),
+    );
 
     await manager.ensureEnvironment({
       environmentId: "env-release-race",
@@ -1104,19 +826,7 @@ describe("dispatchCommand", () => {
     });
     runtime.setActiveTurn("thread-1", "turn-new");
 
-    const options = {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    };
+    const options = dispatchOpts(manager);
 
     const result = await dispatchCommand(
       {
@@ -1151,42 +861,27 @@ describe("dispatchCommand", () => {
   });
 
   it("treats thread.stop as successful when no runtime holds the thread", async () => {
-    const manager = new RuntimeManager({
-      createRuntime: () => createRuntime(),
-      provisionWorkspace: async () => createWorkspace(),
-    });
-
-    const command: CommandOf<"thread.stop"> = {
-      type: "thread.stop",
-      intent: "interrupt",
-      environmentId: "env-missing-runtime",
-      threadId: "thread-1",
-    };
+    const { manager } = makeManager();
 
     await expect(
-      dispatchCommand(command, {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
+      dispatchCommand(
+        {
+          type: "thread.stop",
+          intent: "interrupt",
+          environmentId: "env-missing-runtime",
+          threadId: "thread-1",
         },
-        fetchPluginHostArtifact: fetchDispatchTestArtifact,
-        ...unexpectedProviderMaintenance,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      }),
+        dispatchOpts(manager),
+      ),
     ).resolves.toEqual({ providerCheckpointId: null });
   });
 
   it("cancels a plan in the environment the thread moved away from", async () => {
     const oldRuntime = createRuntime();
 
-    const manager = new RuntimeManager({
-      createRuntime: () => oldRuntime,
-      provisionWorkspace: async () => createWorkspace("/tmp/omnyo-plan-old"),
-    });
+    const { manager } = makeManager(oldRuntime, async () =>
+      createWorkspace("/tmp/omnyo-plan-old"),
+    );
 
     await manager.ensureEnvironment({
       environmentId: "env-old",
@@ -1194,26 +889,15 @@ describe("dispatchCommand", () => {
     });
     oldRuntime.setActiveTurn("thread-1", "turn-old");
 
-    const command: CommandOf<"thread.plan.cancel"> = {
-      type: "thread.plan.cancel",
-      environmentId: "env-new",
-      threadId: "thread-1",
-      expectedTurnId: "turn-old",
-    };
-
-    const result = await dispatchCommand(command, {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
+    const result = await dispatchCommand(
+      {
+        type: "thread.plan.cancel",
+        environmentId: "env-new",
+        threadId: "thread-1",
+        expectedTurnId: "turn-old",
       },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+      dispatchOpts(manager),
+    );
 
     expect(result).toEqual({ cancelled: true });
     expect(oldRuntime.stopThread).toHaveBeenCalledWith({
@@ -1224,10 +908,9 @@ describe("dispatchCommand", () => {
   it("leaves a plan alone when no runtime runs the expected turn", async () => {
     const oldRuntime = createRuntime();
 
-    const manager = new RuntimeManager({
-      createRuntime: () => oldRuntime,
-      provisionWorkspace: async () => createWorkspace("/tmp/omnyo-plan-old"),
-    });
+    const { manager } = makeManager(oldRuntime, async () =>
+      createWorkspace("/tmp/omnyo-plan-old"),
+    );
 
     await manager.ensureEnvironment({
       environmentId: "env-old",
@@ -1235,26 +918,15 @@ describe("dispatchCommand", () => {
     });
     oldRuntime.setActiveTurn("thread-1", "turn-other");
 
-    const command: CommandOf<"thread.plan.cancel"> = {
-      type: "thread.plan.cancel",
-      environmentId: "env-new",
-      threadId: "thread-1",
-      expectedTurnId: "turn-old",
-    };
-
-    const result = await dispatchCommand(command, {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
+    const result = await dispatchCommand(
+      {
+        type: "thread.plan.cancel",
+        environmentId: "env-new",
+        threadId: "thread-1",
+        expectedTurnId: "turn-old",
       },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+      dispatchOpts(manager),
+    );
 
     expect(result).toEqual({ cancelled: false });
     expect(oldRuntime.stopThread).not.toHaveBeenCalled();
@@ -1284,26 +956,15 @@ describe("dispatchCommand", () => {
     });
     oldRuntime.setActiveTurn("thread-1", "turn-old");
 
-    const command: CommandOf<"thread.rename"> = {
-      type: "thread.rename",
-      environmentId: "env-new",
-      threadId: "thread-1",
-      title: "Renamed",
-    };
-
-    const result = await dispatchCommand(command, {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
+    const result = await dispatchCommand(
+      {
+        type: "thread.rename",
+        environmentId: "env-new",
+        threadId: "thread-1",
+        title: "Renamed",
       },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+      dispatchOpts(manager),
+    );
 
     expect(result).toEqual({});
     expect(oldRuntime.stopThread).not.toHaveBeenCalled();
@@ -1334,173 +995,67 @@ describe("dispatchCommand", () => {
     });
     oldRuntime.setActiveTurn("thread-1", "turn-old");
 
-    const command: CommandOf<"thread.goal.clear"> = {
-      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-      type: "thread.goal.clear",
-      environmentId: "env-new",
-      threadId: "thread-1",
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
-      resumeContext: {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        workspaceContext: {
-          workspacePath: "/tmp/omnyo-goal-new",
-        },
-        projectId: "proj_1",
-        providerId: "codex",
-        providerThreadId: "provider-thread-1",
-        instructions: "Be concise.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
-    };
-
     await expect(
-      dispatchCommand(command, {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        fetchPluginHostArtifact: fetchDispatchTestArtifact,
-        ...unexpectedProviderMaintenance,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      }),
+      dispatchCommand(
+        createGoalClearCmd({
+          environmentId: "env-new",
+          resumeContext: {
+            ...createGoalClearCmd().resumeContext,
+            workspaceContext: { workspacePath: "/tmp/omnyo-goal-new" },
+          },
+        }),
+        dispatchOpts(manager),
+      ),
     ).rejects.toMatchObject({ code: "thread_busy_in_other_environment" });
     expect(oldRuntime.stopThread).not.toHaveBeenCalled();
     expect(newRuntime.clearThreadGoal).not.toHaveBeenCalled();
   });
 
   it("treats thread.rename as best-effort when the runtime is not loaded", async () => {
-    const runtime = createRuntime();
+    const { manager, runtime } = makeManager();
 
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
-
-    const command: CommandOf<"thread.rename"> = {
-      type: "thread.rename",
-      environmentId: "env-missing-runtime",
-      threadId: "thread-1",
-      title: "Renamed",
-    };
-
-    const result = await dispatchCommand(command, {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: {
-        emit: vi.fn(),
-        flush: vi.fn(async () => undefined),
+    const result = await dispatchCommand(
+      {
+        type: "thread.rename",
+        environmentId: "env-missing-runtime",
+        threadId: "thread-1",
+        title: "Renamed",
       },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+      dispatchOpts(manager),
+    );
 
     expect(result).toEqual({});
     expect(runtime.renameThread).not.toHaveBeenCalled();
   });
 
   it("blocks any installation-managed provider whose bridge reports an unsupported version", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
-
-    const command: CommandOf<"thread.start"> = {
-      bridgeLaunch: {
-        ...DISPATCH_TEST_BRIDGE_LAUNCH,
-        capabilities: {
-          ...DISPATCH_TEST_BRIDGE_LAUNCH.capabilities,
-          providerInstallation: true,
-        },
-      },
-      type: "thread.start",
-      environmentId: "env-1",
-      threadId: "thread-1",
-      workspaceContext: {
-        workspacePath: WORKSPACE_PATH,
-      },
-      projectId: "proj_1",
-      providerId: "example-agent",
-      requestId: "creq_unsupported_provider",
-      input: [{ type: "text", text: "hello", mentions: [] }],
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
-      instructions: "Be concise.",
-      dynamicTools: [],
-      contributedEnv: [],
-      injectedSkillSources: [],
-      instructionMode: "append",
-    };
-
-    const unsupportedCodexStatus: ProviderCliStatus = {
-      displayName: "Example Agent",
-      executableName: "example-agent",
-      executablePath: "/usr/local/bin/example-agent",
-      installed: true,
-      installSource: "npmGlobal",
-      currentVersion: "0.135.0",
-      latestVersion: null,
-      minimumSupportedVersion: "0.136.0",
-      npmPackageName: "example-agent",
-      npmGlobalPackageVersion: "0.135.0",
-      installAction: {
-        kind: "update",
-        label: "Update",
-        command: "example-agent update",
-      },
-      needsUpdate: false,
-      versionUnsupported: true,
-    };
+    const { manager, runtime } = makeManager();
 
     await expect(
-      dispatchCommand(command, {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: {
-          emit: vi.fn(),
-          flush: vi.fn(async () => undefined),
-        },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        fetchPluginHostArtifact: fetchDispatchTestArtifact,
-        ...unexpectedProviderMaintenance,
-        providerInstallationStatus: async () => unsupportedCodexStatus,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      }),
+      dispatchCommand(
+        createInstallationGatedThreadStart("thread-1"),
+        dispatchOpts(manager, {
+          providerInstallationStatus: async () => ({
+            displayName: "Example Agent",
+            executableName: "example-agent",
+            executablePath: "/usr/local/bin/example-agent",
+            installed: true,
+            installSource: "npmGlobal",
+            currentVersion: "0.135.0",
+            latestVersion: null,
+            minimumSupportedVersion: "0.136.0",
+            npmPackageName: "example-agent",
+            npmGlobalPackageVersion: "0.135.0",
+            installAction: {
+              kind: "update",
+              label: "Update",
+              command: "example-agent update",
+            },
+            needsUpdate: false,
+            versionUnsupported: true,
+          }),
+        }),
+      ),
     ).rejects.toMatchObject({
       code: "provider_cli_unsupported_version",
     });
@@ -1509,63 +1064,22 @@ describe("dispatchCommand", () => {
   });
 
   it("skips version checks when the provider declaration does not support installation", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
-
-    const command: CommandOf<"thread.start"> = {
-      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-      type: "thread.start",
-      environmentId: "env-1",
-      threadId: "thread-1",
-      workspaceContext: {
-        workspacePath: WORKSPACE_PATH,
-      },
-      projectId: "proj_1",
-      providerId: "codex",
-      requestId: "creq_unmanaged_provider",
-      input: [{ type: "text", text: "hello", mentions: [] }],
-      options: {
-        model: "claude-sonnet-4-6",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
-      instructions: "Be concise.",
-      dynamicTools: [],
-      contributedEnv: [],
-      injectedSkillSources: [],
-      instructionMode: "append",
-    };
+    const { manager, runtime } = makeManager();
 
     const providerInstallationStatus = vi.fn(async () => {
       throw new Error("Provider installation status should not be checked");
     });
 
-    const result = await dispatchCommand(command, {
-      dataDir: "/tmp/omnyo-data",
-      logger: silentLogger,
-      eventSink: {
-        emit: vi.fn(),
-        flush: vi.fn(async () => undefined),
-      },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      providerInstallationStatus,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+    const result = await dispatchCommand(
+      createThreadStartCmd({
+        requestId: "creq_unmanaged_provider",
+        options: {
+          ...createThreadStartCmd().options,
+          model: "claude-sonnet-4-6",
+        },
+      }),
+      dispatchOpts(manager, { providerInstallationStatus }),
+    );
 
     expect(result).toEqual({ providerThreadId: "provider-thread-1" });
     expect(providerInstallationStatus).not.toHaveBeenCalled();
@@ -1573,84 +1087,37 @@ describe("dispatchCommand", () => {
   });
 
   it("prepares a Codex rewind through the requested retained turn", async () => {
-    const runtime = createRuntime();
-
-    const manager = new RuntimeManager({
-      createRuntime: () => runtime,
-      provisionWorkspace: async () => createWorkspace(),
-    });
+    const { manager, runtime } = makeManager();
+    const start = createInstallationGatedThreadStart("thread-1");
 
     const command: CommandOf<"thread.rewind.prepare"> = {
-      bridgeLaunch: {
-        ...DISPATCH_TEST_BRIDGE_LAUNCH,
-        capabilities: {
-          ...DISPATCH_TEST_BRIDGE_LAUNCH.capabilities,
-          providerInstallation: true,
-        },
-      },
+      bridgeLaunch: start.bridgeLaunch,
       type: "thread.rewind.prepare",
-      environmentId: "env-1",
-      threadId: "thread-1",
-      workspaceContext: {
-        workspacePath: WORKSPACE_PATH,
-      },
-      projectId: "proj_1",
-      providerId: "codex",
+      environmentId: start.environmentId,
+      threadId: start.threadId,
+      workspaceContext: start.workspaceContext,
+      projectId: start.projectId,
+      providerId: start.providerId,
       leaseId: "lease-1",
       sourceProviderThreadId: "provider-source-1",
       retainThroughProviderCheckpoint: "turn-before-edit",
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
-      instructions: "Be concise.",
-      dynamicTools: [],
+      options: start.options,
+      instructions: start.instructions,
+      dynamicTools: start.dynamicTools,
       contributedEnv: [],
-      injectedSkillSources: [],
-      instructionMode: "append",
+      injectedSkillSources: start.injectedSkillSources,
+      instructionMode: start.instructionMode,
     };
 
-    const supportedCodexStatus: ProviderCliStatus = {
-      displayName: "Codex",
-      executableName: "codex",
-      executablePath: "/usr/local/bin/codex",
-      installed: true,
-      installSource: "npmGlobal",
-      currentVersion: "0.146.0",
-      latestVersion: null,
-      minimumSupportedVersion: "0.136.0",
-      npmPackageName: "@openai/codex",
-      npmGlobalPackageVersion: "0.146.0",
-      installAction: null,
-      needsUpdate: false,
-      versionUnsupported: false,
-    };
+    const providerInstallationStatus = vi.fn(async () =>
+      supportedCodexInstallationStatus(),
+    );
 
-    const providerInstallationStatus = vi.fn(async () => supportedCodexStatus);
     await expect(
-      dispatchCommand(command, {
-        dataDir: "/tmp/omnyo-data",
-        logger: silentLogger,
-        eventSink: {
-          emit: vi.fn(),
-          flush: vi.fn(async () => undefined),
-        },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        fetchPluginHostArtifact: fetchDispatchTestArtifact,
-        ...unexpectedProviderMaintenance,
-        providerInstallationStatus,
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      }),
+      dispatchCommand(
+        command,
+        dispatchOpts(manager, { providerInstallationStatus }),
+      ),
     ).resolves.toEqual({ providerThreadId: "provider-thread-rewind-1" });
     expect(providerInstallationStatus).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1670,29 +1137,15 @@ describe("dispatchCommand", () => {
     await expect(
       dispatchCommand(
         { ...command, leaseId: "lease-old-codex" },
-        {
-          dataDir: "/tmp/omnyo-data",
-          logger: silentLogger,
-          eventSink: {
-            emit: vi.fn(),
-            flush: vi.fn(async () => undefined),
-          },
-          fetchProjectAttachment: async () => {
-            throw new Error("Unexpected project attachment fetch");
-          },
-          fetchPluginHostArtifact: fetchDispatchTestArtifact,
-          ...unexpectedProviderMaintenance,
+        dispatchOpts(manager, {
           providerInstallationStatus: async () => ({
-            ...supportedCodexStatus,
+            ...supportedCodexInstallationStatus(),
             currentVersion: "0.140.0",
             minimumSupportedVersion: "0.143.0",
             npmGlobalPackageVersion: "0.140.0",
             versionUnsupported: true,
           }),
-          runtimeManager: manager,
-          workspaceReads: createTestWorkspaceReads(manager),
-          threadStorageRootPath: "/tmp/omnyo-thread-storage",
-        },
+        }),
       ),
     ).rejects.toMatchObject({ code: "provider_cli_unsupported_version" });
     expect(runtime.prepareThreadRewind).toHaveBeenCalledOnce();
@@ -1705,22 +1158,7 @@ describe("dispatchCommand", () => {
           threadId: "thread-1",
           leaseId: "lease-1",
         },
-        {
-          dataDir: "/tmp/omnyo-data",
-          logger: silentLogger,
-          eventSink: {
-            emit: vi.fn(),
-            flush: vi.fn(async () => undefined),
-          },
-          fetchProjectAttachment: async () => {
-            throw new Error("Unexpected project attachment fetch");
-          },
-          fetchPluginHostArtifact: fetchDispatchTestArtifact,
-          ...unexpectedProviderMaintenance,
-          runtimeManager: manager,
-          workspaceReads: createTestWorkspaceReads(manager),
-          threadStorageRootPath: "/tmp/omnyo-thread-storage",
-        },
+        dispatchOpts(manager),
       ),
     ).resolves.toEqual({});
     expect(runtime.discardThreadRewind).toHaveBeenCalledWith({
@@ -2070,60 +1508,48 @@ describe("dispatchCommand", () => {
       return createProviderCliInstallEventStream(events);
     });
 
-    const command: CommandOf<"provider.installation.run"> = {
-      type: "provider.installation.run",
-      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-      providerId: "codex",
-      action: "update",
-    };
+    const result = await dispatchOnlineRpcCommand(
+      {
+        type: "provider.installation.run",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+        providerId: "codex",
+        action: "update",
+      },
+      dispatchOpts(manager, {
+        dataDir,
+        providerInstallationRun: async () => ({
+          available: true,
+          command: {
+            command: "codex",
+            args: ["update"],
+            displayCommand: "codex update",
+          },
+          verification: { kind: "version_changed", previousVersion: "0.1.0" },
+        }),
+        providerInstallationStatus: async () => {
+          expect(() =>
+            admission.assertDirectAccessAdmission("thread.start"),
+          ).toThrow();
 
-    const result = await dispatchOnlineRpcCommand(command, {
-      dataDir,
-      logger: silentLogger,
-      eventSink: {
-        emit: vi.fn(),
-        flush: vi.fn(async () => undefined),
-      },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      providerInstallationRun: async () => ({
-        available: true,
-        command: {
-          command: "codex",
-          args: ["update"],
-          displayCommand: "codex update",
+          return {
+            executableName: "codex",
+            executablePath: "/usr/local/bin/codex",
+            installed: true,
+            installSource: "external",
+            currentVersion: "0.2.0",
+            latestVersion: "0.2.0",
+            minimumSupportedVersion: null,
+            npmPackageName: null,
+            npmGlobalPackageVersion: null,
+            installAction: null,
+            needsUpdate: false,
+            versionUnsupported: false,
+          };
         },
-        verification: { kind: "version_changed", previousVersion: "0.1.0" },
+        serverMove: admission,
+        streamProviderInstallation,
       }),
-      providerInstallationStatus: async () => {
-        expect(() =>
-          admission.assertDirectAccessAdmission("thread.start"),
-        ).toThrow();
-
-        return {
-          executableName: "codex",
-          executablePath: "/usr/local/bin/codex",
-          installed: true,
-          installSource: "external",
-          currentVersion: "0.2.0",
-          latestVersion: "0.2.0",
-          minimumSupportedVersion: null,
-          npmPackageName: null,
-          npmGlobalPackageVersion: null,
-          installAction: null,
-          needsUpdate: false,
-          versionUnsupported: false,
-        };
-      },
-      serverMove: admission,
-      streamProviderInstallation,
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+    );
 
     expect(result).toEqual({ events });
     expect(() =>
@@ -2191,18 +1617,8 @@ describe("dispatchCommand", () => {
           providerId: testCase.provider,
           action: testCase.action,
         },
-        {
+        dispatchOpts(manager, {
           dataDir,
-          logger: silentLogger,
-          eventSink: {
-            emit: vi.fn(),
-            flush: vi.fn(async () => undefined),
-          },
-          fetchProjectAttachment: async () => {
-            throw new Error("Unexpected project attachment fetch");
-          },
-          fetchPluginHostArtifact: fetchDispatchTestArtifact,
-          ...unexpectedProviderMaintenance,
           providerInstallationRun: async () => ({
             available: true,
             command: {
@@ -2215,12 +1631,9 @@ describe("dispatchCommand", () => {
               previousVersion: "2.1.220",
             },
           }),
-          runtimeManager: manager,
-          workspaceReads: createTestWorkspaceReads(manager),
           serverMove: await createUpdateAdmission(),
           streamProviderInstallation,
-          threadStorageRootPath: "/tmp/omnyo-thread-storage",
-        },
+        }),
       );
 
       expect(result).toEqual({ events: testCase.events });
@@ -2256,18 +1669,8 @@ describe("dispatchCommand", () => {
         providerId: "claude-code",
         action: "update",
       },
-      {
+      dispatchOpts(manager, {
         dataDir,
-        logger: silentLogger,
-        eventSink: {
-          emit: vi.fn(),
-          flush: vi.fn(async () => undefined),
-        },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        fetchPluginHostArtifact: fetchDispatchTestArtifact,
-        ...unexpectedProviderMaintenance,
         providerInstallationStatus,
         providerInstallationRun: async () => ({
           available: true,
@@ -2278,8 +1681,6 @@ describe("dispatchCommand", () => {
           },
           verification: { kind: "version_at_least", version: "2.1.227" },
         }),
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
         serverMove: await createUpdateAdmission(),
         streamProviderInstallation: () =>
           createProviderCliInstallEventStream([
@@ -2302,8 +1703,7 @@ describe("dispatchCommand", () => {
               success: true,
             },
           ]),
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      },
+      }),
     );
 
     expect(providerInstallationStatus).toHaveBeenCalledOnce();
@@ -2346,29 +1746,16 @@ describe("dispatchCommand", () => {
         providerId: "claude-code",
         action: "update",
       },
-      {
+      dispatchOpts(manager, {
         dataDir,
-        logger: silentLogger,
-        eventSink: {
-          emit: vi.fn(),
-          flush: vi.fn(async () => undefined),
-        },
-        fetchProjectAttachment: async () => {
-          throw new Error("Unexpected project attachment fetch");
-        },
-        fetchPluginHostArtifact: fetchDispatchTestArtifact,
-        ...unexpectedProviderMaintenance,
         providerInstallationStatus,
         providerInstallationRun: async () => ({
           available: false,
           message: "Claude Code update is no longer available on this host.",
         }),
-        runtimeManager: manager,
-        workspaceReads: createTestWorkspaceReads(manager),
         serverMove: await createUpdateAdmission(),
         streamProviderInstallation,
-        threadStorageRootPath: "/tmp/omnyo-thread-storage",
-      },
+      }),
     );
 
     expect(providerInstallationStatus).not.toHaveBeenCalled();
@@ -2435,53 +1822,17 @@ describe("dispatchCommand", () => {
       activeThreadId: "sibling-thread",
     });
 
-    const command: CommandOf<"thread.start"> = {
-      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-      type: "thread.start",
-      environmentId: "env-1",
-      threadId: "thread-1",
-      workspaceContext: {
-        workspacePath: WORKSPACE_PATH,
-      },
-      projectId: "proj_1",
-      providerId: "codex",
-      requestId: "creq_2345678923",
-      input: [{ type: "text", text: "hello", mentions: [] }],
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
-      instructions: "Be concise.",
-      dynamicTools: [],
-      contributedEnv: [],
-      injectedSkillSources: [fixture.source],
-      instructionMode: "append",
-    };
-
-    const result = await dispatchCommand(command, {
-      dataDir: fixture.dataDir,
-      logger: silentLogger,
-      eventSink: {
-        emit: vi.fn(),
-        flush: vi.fn(async () => undefined),
-      },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      providerInstallationStatus: async () =>
-        supportedCodexInstallationStatus(),
-      runtimeManager: fixture.manager,
-      workspaceReads: createTestWorkspaceReads(fixture.manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+    const result = await dispatchCommand(
+      createThreadStartCmd({
+        requestId: "creq_2345678923",
+        injectedSkillSources: [fixture.source],
+      }),
+      dispatchOpts(fixture.manager, {
+        dataDir: fixture.dataDir,
+        providerInstallationStatus: async () =>
+          supportedCodexInstallationStatus(),
+      }),
+    );
 
     expect(result.providerThreadId).toBe("provider-thread-1");
     expect(fixture.runtime.startThread).toHaveBeenCalledTimes(1);
@@ -2517,56 +1868,19 @@ describe("dispatchCommand", () => {
       activeThreadId: "thread-1",
     });
 
-    const command: CommandOf<"turn.submit"> = {
-      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-      type: "turn.submit",
-      environmentId: "env-1",
-      threadId: "thread-1",
-      requestId: "creq_2345678923",
-      input: [{ type: "text", text: "follow up", mentions: [] }],
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
-      resumeContext: {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        workspaceContext: {
-          workspacePath: WORKSPACE_PATH,
-        },
-        projectId: "proj_1",
-        providerId: "codex",
-        providerThreadId: "provider-thread-1",
-        instructions: "Be concise.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [fixture.source],
-        instructionMode: "append",
-      },
-      target: { mode: "start" },
-    };
+    const submit = createTurnSubmitCommand({ mode: "start" });
 
-    const result = await dispatchCommand(command, {
-      dataDir: fixture.dataDir,
-      logger: silentLogger,
-      eventSink: {
-        emit: vi.fn(),
-        flush: vi.fn(async () => undefined),
+    const result = await dispatchCommand(
+      {
+        ...submit,
+        requestId: "creq_2345678923",
+        resumeContext: {
+          ...submit.resumeContext!,
+          injectedSkillSources: [fixture.source],
+        },
       },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
-      runtimeManager: fixture.manager,
-      workspaceReads: createTestWorkspaceReads(fixture.manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    });
+      dispatchOpts(fixture.manager, { dataDir: fixture.dataDir }),
+    );
 
     expect(result).toEqual({ trace: { spans: [] } });
     expect(fixture.runtime.runTurn).toHaveBeenCalledTimes(1);
@@ -2666,21 +1980,11 @@ describe("dispatchCommand", () => {
     const providerHealth = vi.fn(async () => ({ supported: false as const }));
     const providerUsage = vi.fn(async () => ({ supported: false as const }));
 
-    const options = {
+    const options = dispatchOpts(manager, {
       dataDir: "/tmp/omnyo-test-data",
-      logger: silentLogger,
-      eventSink: { emit: vi.fn(), flush: vi.fn(async () => undefined) },
-      fetchProjectAttachment: async () => {
-        throw new Error("Unexpected project attachment fetch");
-      },
-      fetchPluginHostArtifact: fetchDispatchTestArtifact,
-      ...unexpectedProviderMaintenance,
       providerHealth,
       providerUsage,
-      runtimeManager: manager,
-      workspaceReads: createTestWorkspaceReads(manager),
-      threadStorageRootPath: "/tmp/omnyo-thread-storage",
-    };
+    });
 
     await expect(
       dispatchOnlineRpcCommand(

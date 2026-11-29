@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { ThreadPullRequest, WorkspaceStatus } from "@omnyo/domain";
 import {
   setupCommandOutputTestEnvironment,
-  collectLogLines,
   getHelpOutput,
+  runCliCase,
   runCommand,
   stubServerApi,
+  type CommandRegistrar,
 } from "../helpers/command-output-harness.js";
-import type { CommandRegistrar } from "../helpers/command-output-harness.js";
 import * as fixtures from "../helpers/command-output-fixtures.js";
 import { registerEnvironmentCommands } from "../../commands/environment.js";
 
@@ -16,6 +16,31 @@ describe("omnyo environment command output", () => {
 
   const register: CommandRegistrar = (program) =>
     registerEnvironmentCommands(program, () => "http://server");
+
+  const runEnv = (args: string[], api?: Record<string, unknown>) =>
+    runCliCase({ args: ["environment", ...args], register, api });
+
+  const remoteHost = fixtures.makeHost({
+    id: "host-remote",
+    name: "builder",
+    lastSeenAt: 1,
+    updatedAt: 1,
+  });
+
+  const baseProvider = {
+    displayName: "Provider",
+    description: "Prepare a workspace for this thread.",
+    icon: "Folder",
+    pluginId: "plugin",
+    acceptsEmptyInputs: true,
+    inputs: null,
+    requires: {
+      projectCheckout: false,
+      gitCheckout: false,
+      gitRemote: false,
+      projectless: false,
+    },
+  };
 
   const workspaceStatus: WorkspaceStatus = {
     workingTree: {
@@ -76,10 +101,7 @@ describe("omnyo environment command output", () => {
       failedCount: 0,
       pendingCount: 0,
     },
-    review: {
-      state: "review_required",
-      reviewRequestCount: 1,
-    },
+    review: { state: "review_required", reviewRequestCount: 1 },
     mergeability: {
       state: "mergeable",
       mergeStateStatus: "CLEAN",
@@ -95,23 +117,21 @@ describe("omnyo environment command output", () => {
   });
 
   it("omnyo environment providers lists selectable ids and required inputs", async () => {
-    stubServerApi({
-      "v1.system.environment-providers.$get": vi.fn(async () => ({
+    const { lines } = await runEnv(["providers"], {
+      "v1.system.environment-providers.$get": {
         providers: [
           {
+            ...baseProvider,
             id: "git-worktree",
             displayName: "Worktree",
-            description: "Prepare a workspace for this thread.",
-            icon: "Folder",
             pluginId: "environment-git-worktree",
             acceptsEmptyInputs: false,
             machineAvailability: {},
             availability: { status: "available" },
             requires: {
+              ...baseProvider.requires,
               projectCheckout: true,
               gitCheckout: true,
-              gitRemote: false,
-              projectless: false,
             },
             inputs: {
               type: "object",
@@ -120,137 +140,77 @@ describe("omnyo environment command output", () => {
             },
           },
           {
+            ...baseProvider,
             id: "modal-sandbox",
             displayName: "Modal sandbox",
-            description: "Prepare a workspace for this thread.",
-            icon: "Folder",
             pluginId: "environment-modal-sandbox",
-            acceptsEmptyInputs: true,
             machineAvailability: {},
             availability: {
               status: "setup-required",
               message: "Add Modal credentials",
             },
-            requires: {
-              projectCheckout: false,
-              gitCheckout: false,
-              gitRemote: true,
-              projectless: false,
-            },
-            inputs: null,
+            requires: { ...baseProvider.requires, gitRemote: true },
           },
         ],
-      })),
+      },
     });
 
-    await runCommand(["environment", "providers"], register);
-
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(lines()).toEqual([
       "git-worktree  Worktree  projectCheckout, gitCheckout  takes --environment-inputs",
       "modal-sandbox  Modal sandbox  gitRemote",
     ]);
   });
 
   it("omnyo environment providers requests eligibility for a project and machine", async () => {
-    const getProviders = vi.fn(async () => ({ providers: [] }));
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [
-        {
-          id: "host-remote",
-          name: "builder",
-          status: "connected",
-          lastSeenAt: 1,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      ]),
-      "v1.system.environment-providers.$get": getProviders,
-    });
-
-    await runCommand(
-      [
-        "environment",
-        "providers",
-        "--project",
-        "proj-1",
-        "--machine",
-        "builder",
-        "--json",
-      ],
-      register,
+    const { spies } = await runEnv(
+      ["providers", "--project", "proj-1", "--machine", "builder", "--json"],
+      {
+        "v1.hosts.$get": [remoteHost],
+        "v1.system.environment-providers.$get": { providers: [] },
+      },
     );
 
-    expect(getProviders).toHaveBeenCalledWith({
+    expect(spies["v1.system.environment-providers.$get"]).toHaveBeenCalledWith({
       query: { projectId: "proj-1", hostId: "host-remote" },
     });
   });
 
   it("omnyo environment providers prints each provider's availability on the chosen machine", async () => {
-    const provider = {
-      displayName: "Provider",
-      description: "Prepare a workspace for this thread.",
-      icon: "Folder",
-      pluginId: "plugin",
-      acceptsEmptyInputs: true,
-      inputs: null,
-      requires: {
-        projectCheckout: false,
-        gitCheckout: false,
-        gitRemote: false,
-        projectless: false,
-      },
-    };
-
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [
-        {
-          id: "host-remote",
-          name: "builder",
-          status: "connected",
-          lastSeenAt: 1,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      ]),
-      "v1.system.environment-providers.$get": vi.fn(async () => ({
-        providers: [
-          {
-            ...provider,
-            id: "ready",
-            availability: { status: "available" },
-            machineAvailability: { "host-remote": { status: "available" } },
-          },
-          {
-            ...provider,
-            id: "blocked",
-            availability: { status: "unavailable", message: "No reflinks" },
-            machineAvailability: {
-              "host-remote": { status: "unavailable", message: "No reflinks" },
+    const { lines } = await runEnv(
+      ["providers", "--project", "proj-1", "--machine", "builder"],
+      {
+        "v1.hosts.$get": [remoteHost],
+        "v1.system.environment-providers.$get": {
+          providers: [
+            {
+              ...baseProvider,
+              id: "ready",
+              availability: { status: "available" },
+              machineAvailability: { "host-remote": { status: "available" } },
             },
-          },
-          {
-            ...provider,
-            id: "pending",
-            availability: null,
-            machineAvailability: { "host-remote": null },
-          },
-        ],
-      })),
-    });
-
-    await runCommand(
-      [
-        "environment",
-        "providers",
-        "--project",
-        "proj-1",
-        "--machine",
-        "builder",
-      ],
-      register,
+            {
+              ...baseProvider,
+              id: "blocked",
+              availability: { status: "unavailable", message: "No reflinks" },
+              machineAvailability: {
+                "host-remote": {
+                  status: "unavailable",
+                  message: "No reflinks",
+                },
+              },
+            },
+            {
+              ...baseProvider,
+              id: "pending",
+              availability: null,
+              machineAvailability: { "host-remote": null },
+            },
+          ],
+        },
+      },
     );
 
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(lines()).toEqual([
       "ready  Provider  -  availability: available",
       "blocked  Provider  -  availability: unavailable (No reflinks)",
       "pending  Provider  -  availability: unknown",
@@ -258,27 +218,25 @@ describe("omnyo environment command output", () => {
   });
 
   it("omnyo environment list names the provider that produced each row", async () => {
-    const list = vi.fn(async () => [
-      fixtures.makeEnvironment({
-        id: "env-worktree",
-        projectId: "proj-1",
-        hostId: "host-local",
-        environmentProviderId: "git-worktree",
-        path: "/tmp/worktrees/env-worktree",
-      }),
-      fixtures.makeEnvironment({
-        id: "env-checkout",
-        projectId: "proj-1",
-        hostId: "host-local",
-        environmentProviderId: null,
-      }),
-    ]);
+    const { lines } = await runEnv(["list"], {
+      "v1.environments.$get": [
+        fixtures.makeEnvironment({
+          id: "env-worktree",
+          projectId: "proj-1",
+          hostId: "host-local",
+          environmentProviderId: "git-worktree",
+          path: "/tmp/worktrees/env-worktree",
+        }),
+        fixtures.makeEnvironment({
+          id: "env-checkout",
+          projectId: "proj-1",
+          hostId: "host-local",
+          environmentProviderId: null,
+        }),
+      ],
+    });
 
-    stubServerApi({ "v1.environments.$get": list });
-
-    await runCommand(["environment", "list"], register);
-
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(lines()).toEqual([
       "env-worktree  ready  git-worktree  /tmp/worktrees/env-worktree",
       "env-checkout  ready  -  /tmp/environment",
     ]);
@@ -294,7 +252,7 @@ describe("omnyo environment command output", () => {
         runCommand(["environment", "list", flag, "nope"], register),
       ).rejects.toThrow("process.exit:1");
 
-      expect(collectLogLines(vi.mocked(console.error))).toContain(
+      expect(vi.mocked(console.error).mock.calls.flat()).toContain(
         `Error: ${flag} must be a non-negative integer.`,
       );
       expect(list).not.toHaveBeenCalled();
@@ -302,10 +260,9 @@ describe("omnyo environment command output", () => {
   );
 
   it("omnyo environment delete reports requested cleanup and its lifecycle", async () => {
-    const remove = vi.fn(async () => ({ ok: true as const }));
-
-    const get = vi.fn(async () =>
-      fixtures.makeEnvironment({
+    const { lines } = await runEnv(["delete", "env-delete"], {
+      "v1.environments.:id.$delete": { ok: true as const },
+      "v1.environments.:id.$get": fixtures.makeEnvironment({
         id: "env-delete",
         projectId: "project-delete",
         hostId: "host-delete",
@@ -315,45 +272,30 @@ describe("omnyo environment command output", () => {
           teardown: { status: "running", attempt: 1 },
         },
       }),
-    );
-
-    stubServerApi({
-      "v1.environments.:id.$delete": remove,
-      "v1.environments.:id.$get": get,
     });
 
-    await runCommand(["environment", "delete", "env-delete"], register);
-
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(lines()).toEqual([
       "Cleanup requested for environment env-delete.",
       "Lifecycle: teardown",
     ]);
   });
 
   it("omnyo environment status inspects an arbitrary environment id", async () => {
-    const get = vi.fn(async () => ({
-      outcome: "available",
-      workspace: workspaceStatus,
-    }));
-
-    stubServerApi({ "v1.environments.:id.status.$get": get });
-
-    await runCommand(
-      [
-        "environment",
-        "status",
-        "env-status-only",
-        "--merge-base-branch",
-        "main",
-      ],
-      register,
+    const { lines, spies } = await runEnv(
+      ["status", "env-status-only", "--merge-base-branch", "main"],
+      {
+        "v1.environments.:id.status.$get": {
+          outcome: "available",
+          workspace: workspaceStatus,
+        },
+      },
     );
 
-    expect(get).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.status.$get"]).toHaveBeenCalledWith({
       param: { id: "env-status-only" },
       query: { mergeBaseBranch: "main" },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual(
+    expect(lines()).toEqual(
       expect.arrayContaining([
         "State: dirty_uncommitted",
         "Branch: omnyo/environment-cli",
@@ -369,14 +311,12 @@ describe("omnyo environment command output", () => {
 
     if (!workspace.mergeBase) throw new Error("Missing comparison fixture");
     workspace.mergeBase.squashMergeCheckComplete = false;
-    stubServerApi({
-      "v1.environments.:id.status.$get": vi.fn(async () => ({
-        outcome: "available",
-        workspace,
-      })),
+
+    const { lines } = await runEnv(["status", "env-incomplete"], {
+      "v1.environments.:id.status.$get": { outcome: "available", workspace },
     });
-    await runCommand(["environment", "status", "env-incomplete"], register);
-    expect(collectLogLines(vi.mocked(console.log))).toEqual(
+
+    expect(lines()).toEqual(
       expect.arrayContaining([
         "Ahead: 2",
         "Squash-merge check incomplete; counts may include already-merged commits.",
@@ -385,28 +325,18 @@ describe("omnyo environment command output", () => {
   });
 
   it("omnyo environment status --json preserves the canonical response", async () => {
-    const response = {
-      outcome: "available",
-      workspace: workspaceStatus,
-    };
+    const response = { outcome: "available", workspace: workspaceStatus };
 
-    stubServerApi({
-      "v1.environments.:id.status.$get": vi.fn(async () => response),
+    const { json } = await runEnv(["status", "env-status-json", "--json"], {
+      "v1.environments.:id.status.$get": response,
     });
 
-    await runCommand(
-      ["environment", "status", "env-status-json", "--json"],
-      register,
-    );
-
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual(response);
+    expect(json()).toEqual(response);
   });
 
   it("does not print incomplete line totals for untracked files", async () => {
-    stubServerApi({
-      "v1.environments.:id.status.$get": vi.fn(async () => ({
+    const { lines } = await runEnv(["status", "env-untracked"], {
+      "v1.environments.:id.status.$get": {
         outcome: "available",
         workspace: {
           ...workspaceStatus,
@@ -415,29 +345,25 @@ describe("omnyo environment command output", () => {
             lineStatsComplete: false,
           },
         },
-      })),
+      },
     });
 
-    await runCommand(["environment", "status", "env-untracked"], register);
-
-    const lines = collectLogLines(vi.mocked(console.log));
-    expect(lines).toContain("Line stats: unavailable for untracked files");
-    expect(lines.some((line) => line.startsWith("Insertions:"))).toBe(false);
-    expect(lines.some((line) => line.startsWith("Deletions:"))).toBe(false);
+    const printed = lines();
+    expect(printed).toContain("Line stats: unavailable for untracked files");
+    expect(printed.some((line) => line.startsWith("Insertions:"))).toBe(false);
+    expect(printed.some((line) => line.startsWith("Deletions:"))).toBe(false);
   });
 
   it("omnyo environment status explains non-git environments", async () => {
-    stubServerApi({
-      "v1.environments.:id.status.$get": vi.fn(async () => ({
+    const { lines } = await runEnv(["status", "env-non-git"], {
+      "v1.environments.:id.status.$get": {
         outcome: "not_applicable",
         reason: "non_git_environment",
         message: "Workspace status is not available for non-git environments",
-      })),
+      },
     });
 
-    await runCommand(["environment", "status", "env-non-git"], register);
-
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
+    expect(lines()).toContain(
       "Status unavailable: Workspace status is not available for non-git environments",
     );
   });
@@ -454,7 +380,7 @@ describe("omnyo environment command output", () => {
       ["environment", "pull-request", "show", "env-pr-none"],
       register,
     );
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
+    expect(vi.mocked(console.log).mock.calls.flat()).toContain(
       "No pull request found",
     );
 
@@ -464,13 +390,13 @@ describe("omnyo environment command output", () => {
       register,
     );
 
-    expect(get).toHaveBeenNthCalledWith(1, {
-      param: { id: "env-pr-none" },
-    });
+    expect(get).toHaveBeenNthCalledWith(1, { param: { id: "env-pr-none" } });
     expect(get).toHaveBeenNthCalledWith(2, {
       param: { id: "env-pr-present" },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual(
+    expect(
+      vi.mocked(console.log).mock.calls.map((args) => args.join(" ")),
+    ).toEqual(
       expect.arrayContaining([
         "Pull request: #701 open - Environment inspection parity",
         "Branch: omnyo/environment-cli -> main",
@@ -482,69 +408,48 @@ describe("omnyo environment command output", () => {
   });
 
   it("omnyo environment pull-request show --json preserves the outcome", async () => {
-    stubServerApi({
-      "v1.environments.:id.pull-request.$get": vi.fn(async () => ({
-        outcome: "absent",
-      })),
-    });
-
-    await runCommand(
-      ["environment", "pull-request", "show", "env-pr-json", "--json"],
-      register,
+    const { json } = await runEnv(
+      ["pull-request", "show", "env-pr-json", "--json"],
+      { "v1.environments.:id.pull-request.$get": { outcome: "absent" } },
     );
 
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual({ outcome: "absent" });
+    expect(json()).toEqual({ outcome: "absent" });
   });
 
   it("omnyo environment pull-request show reports a failed lookup", async () => {
-    stubServerApi({
-      "v1.environments.:id.pull-request.$get": vi.fn(async () => ({
+    const { payloads } = await runEnv(["pull-request", "show", "env-pr-down"], {
+      "v1.environments.:id.pull-request.$get": {
         outcome: "unavailable",
         message: "gh pr view failed: authentication required",
-      })),
+      },
     });
 
-    await runCommand(
-      ["environment", "pull-request", "show", "env-pr-down"],
-      register,
-    );
-
-    expect(vi.mocked(console.log).mock.calls.map((call) => call[0])).toEqual([
+    expect(payloads()).toEqual([
       "Pull request lookup unavailable: gh pr view failed: authentication required",
     ]);
   });
 
   it("omnyo environment branches returns local and remote results", async () => {
-    const get = vi.fn(async () => ({
-      branches: ["main", "release"],
-      branchesTruncated: false,
-      remoteBranches: ["origin/main"],
-      remoteBranchesTruncated: true,
-      selectedBranch: null,
-    }));
-
-    stubServerApi({ "v1.environments.:id.diff.branches.$get": get });
-
-    await runCommand(
-      [
-        "environment",
-        "branches",
-        "env-branches-direct",
-        "--query",
-        "main",
-        "--limit",
-        "20",
-      ],
-      register,
+    const { lines, spies } = await runEnv(
+      ["branches", "env-branches-direct", "--query", "main", "--limit", "20"],
+      {
+        "v1.environments.:id.diff.branches.$get": {
+          branches: ["main", "release"],
+          branchesTruncated: false,
+          remoteBranches: ["origin/main"],
+          remoteBranchesTruncated: true,
+          selectedBranch: null,
+        },
+      },
     );
 
-    expect(get).toHaveBeenCalledWith({
+    expect(
+      spies["v1.environments.:id.diff.branches.$get"],
+    ).toHaveBeenCalledWith({
       param: { id: "env-branches-direct" },
       query: { query: "main", limit: "20" },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(lines()).toEqual([
       "Local branches:",
       "  main",
       "  release",
@@ -555,25 +460,8 @@ describe("omnyo environment command output", () => {
   });
 
   it("omnyo environment paths targets the environment and path kinds", async () => {
-    const response = {
-      paths: [
-        {
-          kind: "directory",
-          path: "apps/cli",
-          name: "cli",
-          score: 1,
-          positions: [5],
-        },
-      ],
-      truncated: true,
-    };
-
-    const get = vi.fn(async () => response);
-    stubServerApi({ "v1.environments.:id.paths.$get": get });
-
-    await runCommand(
+    const { lines, spies } = await runEnv(
       [
-        "environment",
         "paths",
         "env-paths-direct",
         "--query",
@@ -582,10 +470,23 @@ describe("omnyo environment command output", () => {
         "--limit",
         "5",
       ],
-      register,
+      {
+        "v1.environments.:id.paths.$get": {
+          paths: [
+            {
+              kind: "directory",
+              path: "apps/cli",
+              name: "cli",
+              score: 1,
+              positions: [5],
+            },
+          ],
+          truncated: true,
+        },
+      },
     );
 
-    expect(get).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.paths.$get"]).toHaveBeenCalledWith({
       param: { id: "env-paths-direct" },
       query: {
         query: "cli",
@@ -594,29 +495,12 @@ describe("omnyo environment command output", () => {
         includeDirectories: "true",
       },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
-      "directory\tapps/cli",
-      "(results truncated)",
-    ]);
+    expect(lines()).toEqual(["directory\tapps/cli", "(results truncated)"]);
   });
 
   it("omnyo environment diff prints summary, full diff, and truncation", async () => {
-    const get = vi.fn(async () => ({
-      outcome: "available",
-      diff: {
-        files: "M\tapps/cli/src/commands/environment.ts\n",
-        shortstat: "1 file changed, 3 insertions(+)",
-        diff: "diff --git a/environment.ts b/environment.ts",
-        truncated: true,
-        mergeBaseRef: "abc123",
-      },
-    }));
-
-    stubServerApi({ "v1.environments.:id.diff.$get": get });
-
-    await runCommand(
+    const { lines, spies } = await runEnv(
       [
-        "environment",
         "diff",
         "env-diff-direct",
         "--target",
@@ -624,14 +508,25 @@ describe("omnyo environment command output", () => {
         "--merge-base-branch",
         "main",
       ],
-      register,
+      {
+        "v1.environments.:id.diff.$get": {
+          outcome: "available",
+          diff: {
+            files: "M\tapps/cli/src/commands/environment.ts\n",
+            shortstat: "1 file changed, 3 insertions(+)",
+            diff: "diff --git a/environment.ts b/environment.ts",
+            truncated: true,
+            mergeBaseRef: "abc123",
+          },
+        },
+      },
     );
 
-    expect(get).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.diff.$get"]).toHaveBeenCalledWith({
       param: { id: "env-diff-direct" },
       query: { target: "all", mergeBaseBranch: "main" },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(lines()).toEqual([
       "M\tapps/cli/src/commands/environment.ts",
       "1 file changed, 3 insertions(+)",
       "diff --git a/environment.ts b/environment.ts",
@@ -666,65 +561,51 @@ describe("omnyo environment command output", () => {
       ],
     };
 
-    const get = vi.fn(async () => response);
-    stubServerApi({ "v1.environments.:id.diff.files.$get": get });
-
-    await runCommand(
+    const { json, spies } = await runEnv(
       [
-        "environment",
         "diff-files",
         "env-diff-files-direct",
         "--target",
         "uncommitted",
         "--json",
       ],
-      register,
+      { "v1.environments.:id.diff.files.$get": response },
     );
 
-    expect(get).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.diff.files.$get"]).toHaveBeenCalledWith({
       param: { id: "env-diff-files-direct" },
       query: { target: "uncommitted" },
     });
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual(response);
+    expect(json()).toEqual(response);
   });
 
   it("omnyo environment diff-files reports a truncated file list", async () => {
-    stubServerApi({
-      "v1.environments.:id.diff.files.$get": vi.fn(async () => ({
-        outcome: "available",
-        files: [
-          {
-            path: "one.txt",
-            previousPath: null,
-            changeKind: "added",
-            additions: 1,
-            deletions: 0,
-            binary: false,
-            origin: "untracked",
-            loadMode: "auto",
-          },
-        ],
-        shortstat: "1 file changed, 1 insertion(+)",
-        mergeBaseRef: null,
-        initialPatches: [],
-        truncated: true,
-      })),
-    });
-
-    await runCommand(
-      [
-        "environment",
-        "diff-files",
-        "env-diff-files-truncated",
-        "--target",
-        "uncommitted",
-      ],
-      register,
+    const { lines } = await runEnv(
+      ["diff-files", "env-diff-files-truncated", "--target", "uncommitted"],
+      {
+        "v1.environments.:id.diff.files.$get": {
+          outcome: "available",
+          files: [
+            {
+              path: "one.txt",
+              previousPath: null,
+              changeKind: "added",
+              additions: 1,
+              deletions: 0,
+              binary: false,
+              origin: "untracked",
+              loadMode: "auto",
+            },
+          ],
+          shortstat: "1 file changed, 1 insertion(+)",
+          mergeBaseRef: null,
+          initialPatches: [],
+          truncated: true,
+        },
+      },
     );
 
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(lines()).toEqual([
       "added\t+1 -0\tuntracked\tauto\tone.txt",
       "1 file changed, 1 insertion(+)",
       "(additional changed files omitted)",
@@ -765,7 +646,9 @@ describe("omnyo environment command output", () => {
       ],
       register,
     );
-    expect(collectLogLines(vi.mocked(console.log))).toEqual(["hello\n"]);
+    expect(
+      vi.mocked(console.log).mock.calls.map((args) => args.join(" ")),
+    ).toEqual(["hello\n"]);
 
     vi.mocked(console.log).mockClear();
     await runCommand(
@@ -798,7 +681,9 @@ describe("omnyo environment command output", () => {
         side: "old",
       },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(
+      vi.mocked(console.log).mock.calls.map((args) => args.join(" ")),
+    ).toEqual([
       "Binary file: assets/logo.png",
       "Encoding: base64",
       "Size: 8 bytes",
@@ -808,27 +693,8 @@ describe("omnyo environment command output", () => {
   });
 
   it("omnyo environment diff-patch preserves patch paths and truncation", async () => {
-    const post = vi.fn(async () => ({
-      outcome: "available",
-      patches: [
-        {
-          path: "src/a.ts",
-          patch: "@@ -1 +1 @@\n-old\n+new",
-          truncated: false,
-        },
-        {
-          path: "src/b.ts",
-          patch: "@@ -1 +1 @@",
-          truncated: true,
-        },
-      ],
-    }));
-
-    stubServerApi({ "v1.environments.:id.diff.patch.$post": post });
-
-    await runCommand(
+    const { lines, spies } = await runEnv(
       [
-        "environment",
         "diff-patch",
         "env-patch-direct",
         "--target",
@@ -840,17 +706,29 @@ describe("omnyo environment command output", () => {
         "--path",
         "src/b.ts",
       ],
-      register,
+      {
+        "v1.environments.:id.diff.patch.$post": {
+          outcome: "available",
+          patches: [
+            {
+              path: "src/a.ts",
+              patch: "@@ -1 +1 @@\n-old\n+new",
+              truncated: false,
+            },
+            { path: "src/b.ts", patch: "@@ -1 +1 @@", truncated: true },
+          ],
+        },
+      },
     );
 
-    expect(post).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.diff.patch.$post"]).toHaveBeenCalledWith({
       param: { id: "env-patch-direct" },
       json: {
         target: { type: "branch_committed", mergeBaseBranch: "main" },
         paths: ["src/a.ts", "src/b.ts"],
       },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
+    expect(lines()).toEqual([
       "File: src/a.ts",
       "@@ -1 +1 @@\n-old\n+new",
       "File: src/b.ts",
@@ -860,20 +738,18 @@ describe("omnyo environment command output", () => {
   });
 
   it("omnyo environment diff explains non-git results", async () => {
-    stubServerApi({
-      "v1.environments.:id.diff.$get": vi.fn(async () => ({
-        outcome: "not_applicable",
-        reason: "non_git_environment",
-        message: "Workspace diff is not available for non-git environments",
-      })),
-    });
-
-    await runCommand(
-      ["environment", "diff", "env-diff-non-git", "--target", "uncommitted"],
-      register,
+    const { lines } = await runEnv(
+      ["diff", "env-diff-non-git", "--target", "uncommitted"],
+      {
+        "v1.environments.:id.diff.$get": {
+          outcome: "not_applicable",
+          reason: "non_git_environment",
+          message: "Workspace diff is not available for non-git environments",
+        },
+      },
     );
 
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
+    expect(lines()).toContain(
       "Diff unavailable: Workspace diff is not available for non-git environments",
     );
   });
@@ -898,7 +774,7 @@ describe("omnyo environment command output", () => {
     ).rejects.toThrow("process.exit:1");
 
     expect(get).not.toHaveBeenCalled();
-    expect(collectLogLines(vi.mocked(console.error))).toContain(
+    expect(vi.mocked(console.error).mock.calls.flat()).toContain(
       "Error: --sha is required when --target commit is used.",
     );
   });
@@ -927,187 +803,137 @@ describe("omnyo environment command output", () => {
       ),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogLines(vi.mocked(console.error))).toContain(
+    expect(vi.mocked(console.error).mock.calls.flat()).toContain(
       "Error: workspace is unavailable",
     );
   });
 
   it("omnyo environment commit prefixes failures with environment context", async () => {
-    const post = vi.fn(async () => {
-      throw new Error("HTTP 500: boom");
+    stubServerApi({
+      "v1.environments.:id.actions.$post": vi.fn(async () => {
+        throw new Error("HTTP 500: boom");
+      }),
     });
-
-    stubServerApi({ "v1.environments.:id.actions.$post": post });
 
     await expect(
       runCommand(["environment", "commit", "env-1"], register),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogLines(vi.mocked(console.error))).toContain(
+    expect(vi.mocked(console.error).mock.calls.flat()).toContain(
       "Error: Failed to commit in environment env-1: HTTP 500: boom",
     );
   });
 
   it("omnyo environment commit posts the action without a thread id", async () => {
-    const post = vi.fn(async () => ({
-      ok: true,
-      action: "commit",
-      message: "Created commit abc123",
-      commitSha: "abc123",
-      commitSubject: "omnyo: automated commit",
-    }));
+    const { spies } = await runEnv(["commit", "env-commit-1"], {
+      "v1.environments.:id.actions.$post": {
+        ok: true,
+        action: "commit",
+        message: "Created commit abc123",
+        commitSha: "abc123",
+        commitSubject: "omnyo: automated commit",
+      },
+    });
 
-    stubServerApi({ "v1.environments.:id.actions.$post": post });
-
-    await runCommand(["environment", "commit", "env-commit-1"], register);
-
-    expect(post).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.actions.$post"]).toHaveBeenCalledWith({
       param: { id: "env-commit-1" },
       json: { action: "commit" },
     });
   });
 
   it("omnyo environment update sets the merge base branch", async () => {
-    const environment = fixtures.makeEnvironment({
-      id: "env-update-1",
-      projectId: "proj-1",
-      hostId: "host-1",
-      mergeBaseBranch: "release",
-      createdAt: 1,
-      updatedAt: 2,
-    });
-
-    const patch = vi.fn(async () => environment);
-    stubServerApi({ "v1.environments.:id.$patch": patch });
-
-    await runCommand(
-      [
-        "environment",
-        "update",
-        "env-update-1",
-        "--merge-base-branch",
-        "release",
-      ],
-      register,
+    const { lines, spies } = await runEnv(
+      ["update", "env-update-1", "--merge-base-branch", "release"],
+      {
+        "v1.environments.:id.$patch": fixtures.makeEnvironment({
+          id: "env-update-1",
+          projectId: "proj-1",
+          hostId: "host-1",
+          mergeBaseBranch: "release",
+          createdAt: 1,
+          updatedAt: 2,
+        }),
+      },
     );
 
-    expect(patch).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.$patch"]).toHaveBeenCalledWith({
       param: { id: "env-update-1" },
       json: { mergeBaseBranch: "release" },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "Environment env-update-1 updated",
-    );
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "Merge base branch: release",
-    );
+    expect(lines()).toContain("Environment env-update-1 updated");
+    expect(lines()).toContain("Merge base branch: release");
   });
 
   it("omnyo environment update clears the merge base branch", async () => {
-    const environment = fixtures.makeEnvironment({
-      id: "env-update-2",
-      projectId: "proj-1",
-      hostId: "host-1",
-      mergeBaseBranch: null,
-      createdAt: 1,
-      updatedAt: 2,
-    });
-
-    const patch = vi.fn(async () => environment);
-    stubServerApi({ "v1.environments.:id.$patch": patch });
-
-    await runCommand(
-      ["environment", "update", "env-update-2", "--clear-merge-base-branch"],
-      register,
+    const { lines, spies } = await runEnv(
+      ["update", "env-update-2", "--clear-merge-base-branch"],
+      {
+        "v1.environments.:id.$patch": fixtures.makeEnvironment({
+          id: "env-update-2",
+          projectId: "proj-1",
+          hostId: "host-1",
+          mergeBaseBranch: null,
+          createdAt: 1,
+          updatedAt: 2,
+        }),
+      },
     );
 
-    expect(patch).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.$patch"]).toHaveBeenCalledWith({
       param: { id: "env-update-2" },
       json: { mergeBaseBranch: null },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "Merge base branch cleared",
-    );
+    expect(lines()).toContain("Merge base branch cleared");
   });
 
   it("omnyo environment update renames the environment", async () => {
-    const environment = fixtures.makeEnvironment({
-      id: "env-update-name",
-      projectId: "proj-1",
-      hostId: "host-1",
-      name: "Review workspace",
-      createdAt: 1,
-      updatedAt: 2,
-    });
-
-    const patch = vi.fn(async () => environment);
-    stubServerApi({ "v1.environments.:id.$patch": patch });
-
-    await runCommand(
-      [
-        "environment",
-        "update",
-        "env-update-name",
-        "--name",
-        "Review workspace",
-      ],
-      register,
+    const { lines, spies } = await runEnv(
+      ["update", "env-update-name", "--name", "Review workspace"],
+      {
+        "v1.environments.:id.$patch": fixtures.makeEnvironment({
+          id: "env-update-name",
+          projectId: "proj-1",
+          hostId: "host-1",
+          name: "Review workspace",
+          createdAt: 1,
+          updatedAt: 2,
+        }),
+      },
     );
 
-    expect(patch).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.$patch"]).toHaveBeenCalledWith({
       param: { id: "env-update-name" },
       json: { name: "Review workspace" },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "Environment env-update-name updated",
-    );
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "Name: Review workspace",
-    );
+    expect(lines()).toContain("Environment env-update-name updated");
+    expect(lines()).toContain("Name: Review workspace");
   });
 
   it("omnyo environment update clears the environment name", async () => {
-    const environment = fixtures.makeEnvironment({
-      id: "env-clear-name",
-      projectId: "proj-1",
-      hostId: "host-1",
-      name: null,
-      createdAt: 1,
-      updatedAt: 2,
-    });
-
-    const patch = vi.fn(async () => environment);
-    stubServerApi({ "v1.environments.:id.$patch": patch });
-
-    await runCommand(
-      ["environment", "update", "env-clear-name", "--clear-name"],
-      register,
+    const { lines, spies } = await runEnv(
+      ["update", "env-clear-name", "--clear-name"],
+      {
+        "v1.environments.:id.$patch": fixtures.makeEnvironment({
+          id: "env-clear-name",
+          projectId: "proj-1",
+          hostId: "host-1",
+          name: null,
+          createdAt: 1,
+          updatedAt: 2,
+        }),
+      },
     );
 
-    expect(patch).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.$patch"]).toHaveBeenCalledWith({
       param: { id: "env-clear-name" },
       json: { name: null },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toContain("Name cleared");
+    expect(lines()).toContain("Name cleared");
   });
 
   it("omnyo environment update sets name and merge base together", async () => {
-    const environment = fixtures.makeEnvironment({
-      id: "env-update-combined",
-      projectId: "proj-1",
-      hostId: "host-1",
-      name: "Review workspace",
-      mergeBaseBranch: "release",
-      createdAt: 1,
-      updatedAt: 2,
-    });
-
-    const patch = vi.fn(async () => environment);
-    stubServerApi({ "v1.environments.:id.$patch": patch });
-
-    await runCommand(
+    const { lines, spies } = await runEnv(
       [
-        "environment",
         "update",
         "env-update-combined",
         "--name",
@@ -1115,19 +941,25 @@ describe("omnyo environment command output", () => {
         "--merge-base-branch",
         "release",
       ],
-      register,
+      {
+        "v1.environments.:id.$patch": fixtures.makeEnvironment({
+          id: "env-update-combined",
+          projectId: "proj-1",
+          hostId: "host-1",
+          name: "Review workspace",
+          mergeBaseBranch: "release",
+          createdAt: 1,
+          updatedAt: 2,
+        }),
+      },
     );
 
-    expect(patch).toHaveBeenCalledWith({
+    expect(spies["v1.environments.:id.$patch"]).toHaveBeenCalledWith({
       param: { id: "env-update-combined" },
       json: { mergeBaseBranch: "release", name: "Review workspace" },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "Merge base branch: release",
-    );
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "Name: Review workspace",
-    );
+    expect(lines()).toContain("Merge base branch: release");
+    expect(lines()).toContain("Name: Review workspace");
   });
 
   it("omnyo environment update rejects name and clear-name together", async () => {
@@ -1181,23 +1013,11 @@ describe("omnyo environment command output", () => {
       updatedAt: 2,
     });
 
-    const patch = vi.fn(async () => environment);
-    stubServerApi({ "v1.environments.:id.$patch": patch });
-
-    await runCommand(
-      [
-        "environment",
-        "update",
-        "env-json-update",
-        "--merge-base-branch",
-        "release",
-        "--json",
-      ],
-      register,
+    const { json } = await runEnv(
+      ["update", "env-json-update", "--merge-base-branch", "release", "--json"],
+      { "v1.environments.:id.$patch": environment },
     );
 
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual(environment);
+    expect(json()).toEqual(environment);
   });
 });

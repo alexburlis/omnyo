@@ -11,32 +11,49 @@ import {
   seedEnvironment,
   seedHostSession,
   seedProjectWithSource,
-  seedThread,
+  seedThreadFixture,
 } from "../helpers/seed.js";
-import { withTestHarness } from "../helpers/test-app.js";
+import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+
+function seedEnvFixture(
+  harness: TestAppHarness,
+  hostId: string,
+  envOverrides: Omit<
+    Parameters<typeof seedEnvironment>[1],
+    "hostId" | "projectId"
+  > = {},
+) {
+  const { host, session } = seedHostSession(harness.deps, { id: hostId });
+
+  const { project } = seedProjectWithSource(harness.deps, {
+    hostId: host.id,
+  });
+
+  const environment = seedEnvironment(harness.deps, {
+    hostId: host.id,
+    projectId: project.id,
+    ...envOverrides,
+  });
+
+  return { host, session, project, environment };
+}
 
 describe("public environments", () => {
   it("lists cached branch options while remotes refresh in the background", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-environment-branch-options",
-      });
+      const { host, session, environment } = seedEnvFixture(
+        harness,
+        "host-environment-branch-options",
+        {
+          path: "/tmp/branch-options-env",
+          environmentProviderId: "git-worktree",
+        },
+      );
 
       registerTestHostRpcCapture(harness, {
         hostId: host.id,
         sessionId: session.id,
         queueBranchOptions: true,
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/branch-options-env",
-        environmentProviderId: "git-worktree",
       });
 
       const responsePromise = harness.app.request(
@@ -78,20 +95,14 @@ describe("public environments", () => {
 
   it("propagates a bounded truncated diff table of contents", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-environment-truncated-diff",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/truncated-diff-env",
-        environmentProviderId: "git-worktree",
-      });
+      const { environment } = seedEnvFixture(
+        harness,
+        "host-environment-truncated-diff",
+        {
+          path: "/tmp/truncated-diff-env",
+          environmentProviderId: "git-worktree",
+        },
+      );
 
       const responsePromise = harness.app.request(
         `/api/v1/environments/${environment.id}/diff/files?target=uncommitted`,
@@ -141,20 +152,14 @@ describe("public environments", () => {
 
   it("remaps a daemon file-read failure on diff/file to its HTTP status", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-environment-diff-file-enoent",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/diff-file-env",
-        environmentProviderId: "git-worktree",
-      });
+      const { environment } = seedEnvFixture(
+        harness,
+        "host-environment-diff-file-enoent",
+        {
+          path: "/tmp/diff-file-env",
+          environmentProviderId: "git-worktree",
+        },
+      );
 
       const responsePromise = harness.app.request(
         `/api/v1/environments/${environment.id}/diff/file?target=uncommitted&side=new&path=missing.md`,
@@ -184,20 +189,14 @@ describe("public environments", () => {
 
   it("remaps an oversized daemon file read on diff/file to 413", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-environment-diff-file-too-large",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/diff-file-large-env",
-        environmentProviderId: "git-worktree",
-      });
+      const { environment } = seedEnvFixture(
+        harness,
+        "host-environment-diff-file-too-large",
+        {
+          path: "/tmp/diff-file-large-env",
+          environmentProviderId: "git-worktree",
+        },
+      );
 
       const responsePromise = harness.app.request(
         `/api/v1/environments/${environment.id}/diff/file?target=uncommitted&side=new&path=huge.bin`,
@@ -220,22 +219,16 @@ describe("public environments", () => {
 
   it("records the daemon-observed current branch after workspace status", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-environment-current-branch",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        branchName: "omnyo/stale",
-        defaultBranch: "main",
-        path: "/tmp/current-branch-env",
-        environmentProviderId: "git-worktree",
-      });
+      const { environment } = seedEnvFixture(
+        harness,
+        "host-environment-current-branch",
+        {
+          branchName: "omnyo/stale",
+          defaultBranch: "main",
+          path: "/tmp/current-branch-env",
+          environmentProviderId: "git-worktree",
+        },
+      );
 
       const statusPromise = harness.app.request(
         `/api/v1/environments/${environment.id}/status`,
@@ -297,22 +290,16 @@ describe("public environments", () => {
 
   it("clears the stored branch after detached workspace status", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-environment-detached-branch",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        branchName: "omnyo/stale",
-        defaultBranch: "main",
-        path: "/tmp/detached-branch-env",
-        environmentProviderId: "git-worktree",
-      });
+      const { environment } = seedEnvFixture(
+        harness,
+        "host-environment-detached-branch",
+        {
+          branchName: "omnyo/stale",
+          defaultBranch: "main",
+          path: "/tmp/detached-branch-env",
+          environmentProviderId: "git-worktree",
+        },
+      );
 
       const statusPromise = harness.app.request(
         `/api/v1/environments/${environment.id}/status`,
@@ -360,19 +347,11 @@ describe("public environments", () => {
 
   it("renames an environment through the public update route", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-environment-rename",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        environmentProviderId: "git-worktree",
-      });
+      const { environment } = seedEnvFixture(
+        harness,
+        "host-environment-rename",
+        { environmentProviderId: "git-worktree" },
+      );
 
       const response = await harness.app.request(
         `/api/v1/environments/${environment.id}`,
@@ -411,21 +390,15 @@ describe("public environments", () => {
 
   it("lists workspace paths via host.list_paths for a personal-workspace environment", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-environment-paths",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/personal-workspace",
-        environmentProviderId: "personal-workspace",
-        isGitRepo: false,
-      });
+      const { environment } = seedEnvFixture(
+        harness,
+        "host-environment-paths",
+        {
+          path: "/tmp/personal-workspace",
+          environmentProviderId: "personal-workspace",
+          isGitRepo: false,
+        },
+      );
 
       const pathsPromise = harness.app.request(
         `/api/v1/environments/${environment.id}/paths?query=app&includeFiles=true&includeDirectories=false`,
@@ -490,19 +463,11 @@ describe("public environments", () => {
 
   it("returns not-ready for workspace path search on an unprovisioned environment", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-environment-paths-pending",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        status: "provisioning",
-      });
+      const { environment } = seedEnvFixture(
+        harness,
+        "host-environment-paths-pending",
+        { status: "provisioning" },
+      );
 
       const response = await harness.app.request(
         `/api/v1/environments/${environment.id}/paths?query=app&includeFiles=true&includeDirectories=false`,
@@ -516,21 +481,15 @@ describe("public environments", () => {
 describe("environment list and delete", () => {
   it("lists non-destroyed environments, scoped to a project", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, { id: "host-env-list" });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
+      const {
+        host,
+        project,
+        environment: mine,
+      } = seedEnvFixture(harness, "host-env-list", { path: "/tmp/env-list-a" });
 
       const { project: other } = seedProjectWithSource(harness.deps, {
         hostId: host.id,
         path: "/tmp/env-list-other",
-      });
-
-      const mine = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/env-list-a",
       });
 
       seedEnvironment(harness.deps, {
@@ -663,20 +622,11 @@ describe("environment list and delete", () => {
 
   it("returns destroyed rows only when the caller names that status", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-env-destroyed",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const gone = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        path: null,
-        projectId: project.id,
-        status: "destroyed",
-      });
+      const { environment: gone, project } = seedEnvFixture(
+        harness,
+        "host-env-destroyed",
+        { path: null, status: "destroyed" },
+      );
 
       expect(
         (await readJson(
@@ -698,15 +648,7 @@ describe("environment list and delete", () => {
 
   it("records a deleted environment as destroyed and hides it from the list", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, { id: "host-env-del" });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
+      const { project, environment } = seedEnvFixture(harness, "host-env-del", {
         path: "/tmp/env-delete",
       });
 
@@ -746,24 +688,15 @@ describe("environment list and delete", () => {
 
   it("requests provider teardown without a machine round trip", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-env-release",
-      });
+      const { host, session, environment } = seedEnvFixture(
+        harness,
+        "host-env-release",
+        { path: "/tmp/env-release", environmentProviderId: "git-worktree" },
+      );
 
       registerTestHostRpcCapture(harness, {
         hostId: host.id,
         sessionId: session.id,
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/env-release",
-        environmentProviderId: "git-worktree",
       });
 
       const response = await harness.app.request(
@@ -783,21 +716,9 @@ describe("environment list and delete", () => {
 
   it("refuses to delete an environment with live threads", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, { id: "host-env-live" });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/env-delete-live",
-      });
-
-      seedThread(harness.deps, {
-        environmentId: environment.id,
-        projectId: project.id,
+      const { environment } = seedThreadFixture(harness, {
+        session: { id: "host-env-live" },
+        environment: { path: "/tmp/env-delete-live" },
       });
 
       const response = await harness.app.request(

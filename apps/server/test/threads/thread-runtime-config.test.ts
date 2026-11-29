@@ -29,11 +29,10 @@ import {
   prepareTurnSubmitCommandPayload,
 } from "../../src/services/threads/thread-commands.js";
 import {
-  seedEnvironment,
   seedHostSession,
   seedPrimaryHost,
-  seedProjectWithSource,
   seedThread,
+  seedThreadFixture,
   seedThreadRuntimeState,
 } from "../helpers/seed.js";
 import {
@@ -173,24 +172,13 @@ function registerRemoteRuntimeFileResponder(
 describe("thread runtime config", () => {
   it("prepares the environment concurrently and admits workspace identity before reading instructions", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-runtime-parallel",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/runtime-parallel",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
+      const { host, session, environment, thread } = seedThreadFixture(
+        harness,
+        {
+          session: { id: "host-runtime-parallel" },
+          environment: { path: "/tmp/runtime-parallel" },
+        },
+      );
 
       const preparationStarted = createDeferredPromise<void>();
       const preparation = createDeferredPromise<void>();
@@ -290,24 +278,10 @@ describe("thread runtime config", () => {
         ],
       },
       async (harness) => {
-        const { host } = seedHostSession(harness.deps, {
-          id: "host-runtime-custom-acp",
-        });
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId: host.id,
-          projectId: project.id,
-          path: "/tmp/custom-acp",
-        });
-
-        const thread = seedThread(harness.deps, {
-          projectId: project.id,
-          environmentId: environment.id,
-          providerId: "acp-custom",
+        const { project, environment, thread } = seedThreadFixture(harness, {
+          session: { id: "host-runtime-custom-acp" },
+          environment: { path: "/tmp/custom-acp" },
+          thread: { providerId: "acp-custom" },
         });
 
         seedThreadRuntimeState(harness.deps, {
@@ -436,24 +410,10 @@ describe("thread runtime config", () => {
     "carries plugin-declared ACP launch specs for $providerId in bridge options",
     async ({ expectedSpec, providerId, requestedModel }) => {
       await withTestHarness(async (harness) => {
-        const { host } = seedHostSession(harness.deps, {
-          id: `host-runtime-known-${providerId}`,
-        });
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId: host.id,
-          projectId: project.id,
-          path: "/tmp/known-acp",
-        });
-
-        const thread = seedThread(harness.deps, {
-          projectId: project.id,
-          environmentId: environment.id,
-          providerId,
+        const { project, environment, thread } = seedThreadFixture(harness, {
+          session: { id: `host-runtime-known-${providerId}` },
+          environment: { path: "/tmp/known-acp" },
+          thread: { providerId },
         });
 
         seedThreadRuntimeState(harness.deps, {
@@ -556,34 +516,26 @@ describe("thread runtime config", () => {
       requestedModel,
     }) => {
       await withTestHarness(async (harness) => {
-        const { host } = seedHostSession(harness.deps, {
-          id: `host-runtime-${childProviderId}-${parentProviderId ?? "root"}`,
+        const {
+          project,
+          environment,
+          thread: parentSeed,
+        } = seedThreadFixture(harness, {
+          session: {
+            id: `host-runtime-${childProviderId}-${parentProviderId ?? "root"}`,
+          },
+          thread: { providerId: parentProviderId ?? childProviderId },
         });
 
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId: host.id,
-          projectId: project.id,
-        });
-
-        const parentThread =
+        const thread =
           parentProviderId === null
-            ? null
+            ? parentSeed
             : seedThread(harness.deps, {
                 projectId: project.id,
                 environmentId: environment.id,
-                providerId: parentProviderId,
+                parentThreadId: parentSeed.id,
+                providerId: childProviderId,
               });
-
-        const thread = seedThread(harness.deps, {
-          projectId: project.id,
-          environmentId: environment.id,
-          parentThreadId: parentThread?.id ?? null,
-          providerId: childProviderId,
-        });
 
         const execution = await buildExecutionOptions(
           harness.deps,
@@ -598,22 +550,14 @@ describe("thread runtime config", () => {
 
   it("uses project permission defaults for child threads without parent execution history", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-runtime-managed-child-project-default-permission-mode",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const parentThread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const {
+        project,
+        environment,
+        thread: parentThread,
+      } = seedThreadFixture(harness, {
+        session: {
+          id: "host-runtime-managed-child-project-default-permission-mode",
+        },
       });
 
       const childThread = seedThread(harness.deps, {
@@ -644,22 +588,14 @@ describe("thread runtime config", () => {
 
   it("inherits live parent execution permission before project defaults", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-runtime-child-parent-execution-permission-mode",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const parentThread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const {
+        project,
+        environment,
+        thread: parentThread,
+      } = seedThreadFixture(harness, {
+        session: {
+          id: "host-runtime-child-parent-execution-permission-mode",
+        },
       });
 
       seedThreadRuntimeState(harness.deps, {
@@ -705,22 +641,12 @@ describe("thread runtime config", () => {
     "allows $providerId full mode from $modeSource under an auto parent",
     async ({ providerId, model, modeSource }) => {
       await withTestHarness(async (harness) => {
-        const { host } = seedHostSession(harness.deps, {
-          id: "host-runtime-child-full-mode",
-        });
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId: host.id,
-          projectId: project.id,
-        });
-
-        const parentThread = seedThread(harness.deps, {
-          projectId: project.id,
-          environmentId: environment.id,
+        const {
+          project,
+          environment,
+          thread: parentThread,
+        } = seedThreadFixture(harness, {
+          session: { id: "host-runtime-child-full-mode" },
         });
 
         seedThreadRuntimeState(harness.deps, {
@@ -762,22 +688,12 @@ describe("thread runtime config", () => {
 
   it("treats ghost parent references as root-thread execution defaults", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-runtime-deleted-parent-permission-mode",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const deletedParent = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const {
+        project,
+        environment,
+        thread: deletedParent,
+      } = seedThreadFixture(harness, {
+        session: { id: "host-runtime-deleted-parent-permission-mode" },
       });
 
       markThreadDeleted(harness.db, harness.hub, {
@@ -812,22 +728,8 @@ describe("thread runtime config", () => {
 
   it("honors requested Accept Edits permission mode when the provider supports it", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-runtime-permission-mode-workspace-write",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-runtime-permission-mode-workspace-write" },
       });
 
       const execution = await buildExecutionOptions(
@@ -842,23 +744,9 @@ describe("thread runtime config", () => {
 
   it("rejects permission modes unsupported by the provider", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-runtime-permission-mode-unsupported",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "pi",
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-runtime-permission-mode-unsupported" },
+        thread: { providerId: "pi" },
       });
 
       await expect(
@@ -875,23 +763,9 @@ describe("thread runtime config", () => {
     "accepts %s reasoning for Pi sessions",
     async (reasoningLevel) => {
       await withTestHarness(async (harness) => {
-        const { host } = seedHostSession(harness.deps, {
-          id: `host-runtime-pi-${reasoningLevel}-reasoning`,
-        });
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId: host.id,
-          projectId: project.id,
-        });
-
-        const thread = seedThread(harness.deps, {
-          projectId: project.id,
-          environmentId: environment.id,
-          providerId: "pi",
+        const { thread } = seedThreadFixture(harness, {
+          session: { id: `host-runtime-pi-${reasoningLevel}-reasoning` },
+          thread: { providerId: "pi" },
         });
 
         const execution = await buildExecutionOptions(
@@ -911,23 +785,9 @@ describe("thread runtime config", () => {
 
   it("rejects reasoning levels unsupported by the provider", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-runtime-reasoning-level-unsupported",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "codex",
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-runtime-reasoning-level-unsupported" },
+        thread: { providerId: "codex" },
       });
 
       await expect(
@@ -973,24 +833,10 @@ describe("thread runtime config", () => {
         rootPath: path.join(workspacePath, ".omnyo", "skills"),
       });
 
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-runtime-injected-skills",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: workspacePath,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "codex",
+      const { project, environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-runtime-injected-skills" },
+        environment: { path: workspacePath },
+        thread: { providerId: "codex" },
       });
 
       const execution = await buildExecutionOptions(
@@ -1035,17 +881,8 @@ describe("thread runtime config", () => {
 
   it("carries each provider's plugin-derived options and nothing provider-named on the shared contract", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-provider-options",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
+      const { project, environment } = seedThreadFixture(harness, {
+        session: { id: "host-provider-options" },
       });
 
       async function build(providerId: "codex" | "claude-code" | "pi") {
@@ -1155,23 +992,9 @@ describe("thread runtime config", () => {
         stubHostArtifact(pluginId),
       );
 
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-provider-hook",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "hooked",
+      const { project, environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-provider-hook" },
+        thread: { providerId: "hooked" },
       });
 
       const command = await buildThreadStartCommand(harness.deps, {
@@ -1208,23 +1031,9 @@ describe("thread runtime config", () => {
 
   it("enters plan mode when the prompt starts from the provider's declared plan command", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-runtime-claude-plan",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "claude-code",
+      const { project, environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-runtime-claude-plan" },
+        thread: { providerId: "claude-code" },
       });
 
       const input = [
@@ -1305,23 +1114,9 @@ describe("thread runtime config", () => {
 
   it("consumes the sticky thread execution override across turns without a request value", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-runtime-execution-override",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "claude-code",
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-runtime-execution-override" },
+        thread: { providerId: "claude-code" },
       });
 
       setThreadExecutionOverride(harness.db, {
@@ -1354,24 +1149,10 @@ describe("thread runtime config", () => {
     "preserves portable received context on fresh and resumed %s sessions without personal instructions",
     async (providerId) => {
       await withTestHarness(async (harness) => {
-        const { host } = seedHostSession(harness.deps, {
-          id: `host-context-${providerId}`,
-        });
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId: host.id,
-          projectId: project.id,
-          path: `/tmp/synthetic-context-${providerId}`,
-        });
-
-        const thread = seedThread(harness.deps, {
-          projectId: project.id,
-          environmentId: environment.id,
-          providerId,
+        const { project, environment, thread } = seedThreadFixture(harness, {
+          session: { id: `host-context-${providerId}` },
+          environment: { path: `/tmp/synthetic-context-${providerId}` },
+          thread: { providerId },
         });
 
         seedThreadRuntimeState(harness.deps, {
@@ -1443,23 +1224,13 @@ describe("thread runtime config", () => {
 
   it("tells a child chat that its parent chat answers its questions", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-child-question-instructions",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/synthetic-child-question-instructions",
-      });
-
-      const parent = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const {
+        project,
+        environment,
+        thread: parent,
+      } = seedThreadFixture(harness, {
+        session: { id: "host-child-question-instructions" },
+        environment: { path: "/tmp/synthetic-child-question-instructions" },
       });
 
       const child = seedThread(harness.deps, {
@@ -1512,23 +1283,13 @@ describe("thread runtime config", () => {
     "routes questions of a chat another chat launched to that $launcher launcher",
     async ({ launcher, reportsToLauncher }) => {
       await withTestHarness(async (harness) => {
-        const { host } = seedHostSession(harness.deps, {
-          id: `host-launched-question-${launcher}`,
-        });
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId: host.id,
-          projectId: project.id,
-          path: `/tmp/synthetic-launched-question-${launcher}`,
-        });
-
-        const launchingThread = seedThread(harness.deps, {
-          projectId: project.id,
-          environmentId: environment.id,
+        const {
+          project,
+          environment,
+          thread: launchingThread,
+        } = seedThreadFixture(harness, {
+          session: { id: `host-launched-question-${launcher}` },
+          environment: { path: `/tmp/synthetic-launched-question-${launcher}` },
         });
 
         const launched = seedThread(harness.deps, {
@@ -1575,24 +1336,12 @@ describe("thread runtime config", () => {
 
   it("resolves the workspace, storage path, and environment directory dynamic tool", async () => {
     await withTestHarness(async (harness) => {
-      const hostId = "host-runtime";
-      seedHostSession(harness.deps, { id: hostId });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId,
-        path: "/tmp/runtime-project-root",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId,
-        projectId: project.id,
-        path: "/tmp/runtime-project-root",
-        environmentProviderId: "project-checkout",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+      const { host, environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-runtime" },
+        environment: {
+          path: "/tmp/runtime-project-root",
+          environmentProviderId: "project-checkout",
+        },
       });
 
       const pluginContexts: Array<
@@ -1638,7 +1387,7 @@ describe("thread runtime config", () => {
 
       expect(runtimeConfig.workspacePath).toBe("/tmp/runtime-project-root");
       expect(runtimeConfig.threadStoragePath).toBe(
-        `/tmp/omnyo-host-data/${hostId}/thread-storage/${thread.id}`,
+        `/tmp/omnyo-host-data/${host.id}/thread-storage/${thread.id}`,
       );
       expect(runtimeConfig.dynamicTools).toEqual([
         expect.objectContaining({
@@ -1665,19 +1414,22 @@ describe("thread runtime config", () => {
 
   it("reads workspace .omnyo/AGENTS.md from a non-primary host", async () => {
     await withTestHarness(async (harness) => {
+      const workspacePath = "/remote/runtime-agents-workspace";
+
       const { host: primary } = seedHostSession(harness.deps, {
         id: "host-runtime-agents-primary",
       });
 
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-runtime-agents-remote",
-      });
-
       seedPrimaryHost(harness.deps, primary.id);
-      setExperiments(harness.db, {
-        ...defaultExperiments,
-      });
-      const workspacePath = "/remote/runtime-agents-workspace";
+      setExperiments(harness.db, { ...defaultExperiments });
+
+      const { host, session, environment, thread } = seedThreadFixture(
+        harness,
+        {
+          session: { id: "host-runtime-agents-remote" },
+          environment: { path: workspacePath },
+        },
+      );
 
       const agentInstructionsPath = path.posix.join(
         workspacePath,
@@ -1694,22 +1446,6 @@ describe("thread runtime config", () => {
             "\n# Remote Rules\n\nRead me from the remote daemon.\n",
           ],
         ]),
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: workspacePath,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: workspacePath,
-      });
-
-      const thread = seedThread(harness.deps, {
-        environmentId: environment.id,
-        projectId: project.id,
       });
 
       const runtimeConfig = await resolveThreadRuntimeCommandConfig(
@@ -1739,39 +1475,27 @@ describe("thread runtime config", () => {
 
   it("treats a missing remote workspace .omnyo/AGENTS.md as null", async () => {
     await withTestHarness(async (harness) => {
+      const workspacePath = "/remote/runtime-missing-agents-workspace";
+
       const { host: primary } = seedHostSession(harness.deps, {
         id: "host-runtime-missing-agents-primary",
       });
 
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-runtime-missing-agents-remote",
-      });
-
       seedPrimaryHost(harness.deps, primary.id);
-      setExperiments(harness.db, {
-        ...defaultExperiments,
-      });
-      const workspacePath = "/remote/runtime-missing-agents-workspace";
+      setExperiments(harness.db, { ...defaultExperiments });
+
+      const { host, session, environment, thread } = seedThreadFixture(
+        harness,
+        {
+          session: { id: "host-runtime-missing-agents-remote" },
+          environment: { path: workspacePath },
+        },
+      );
+
       registerRemoteRuntimeFileResponder(harness, {
         hostId: host.id,
         sessionId: session.id,
         files: new Map(),
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: workspacePath,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: workspacePath,
-      });
-
-      const thread = seedThread(harness.deps, {
-        environmentId: environment.id,
-        projectId: project.id,
       });
 
       const runtimeConfig = await resolveThreadRuntimeCommandConfig(
@@ -1787,19 +1511,22 @@ describe("thread runtime config", () => {
 
   it("enumerates project skills through a non-primary host", async () => {
     await withTestHarness(async (harness) => {
+      const workspacePath = "/remote/runtime-skills-workspace";
+
       const { host: primary } = seedHostSession(harness.deps, {
         id: "host-runtime-skills-primary",
       });
 
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-runtime-skills-remote",
-      });
-
       seedPrimaryHost(harness.deps, primary.id);
-      setExperiments(harness.db, {
-        ...defaultExperiments,
-      });
-      const workspacePath = "/remote/runtime-skills-workspace";
+      setExperiments(harness.db, { ...defaultExperiments });
+
+      const { host, session, environment, thread } = seedThreadFixture(
+        harness,
+        {
+          session: { id: "host-runtime-skills-remote" },
+          environment: { path: workspacePath },
+        },
+      );
 
       const skillRootPath = path.posix.join(
         workspacePath,
@@ -1826,22 +1553,6 @@ describe("thread runtime config", () => {
             ].join("\n"),
           ],
         ]),
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: workspacePath,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: workspacePath,
-      });
-
-      const thread = seedThread(harness.deps, {
-        environmentId: environment.id,
-        projectId: project.id,
       });
 
       const runtimeConfig = await resolveThreadRuntimeCommandConfig(
@@ -1879,11 +1590,16 @@ describe("thread runtime config", () => {
         },
       },
       async (harness) => {
-        const { host, session } = seedHostSession(harness.deps, {
-          id: "host-runtime-shared-skills",
-        });
-
         const workspacePath = "/remote/runtime-shared-skills";
+
+        const { host, session, environment, thread } = seedThreadFixture(
+          harness,
+          {
+            session: { id: "host-runtime-shared-skills" },
+            environment: { path: workspacePath },
+            thread: { providerId: "claude-code" },
+          },
+        );
 
         const skillFilePath = path.posix.join(
           workspacePath,
@@ -1907,23 +1623,6 @@ describe("thread runtime config", () => {
               linked: false,
             },
           ],
-        });
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: host.id,
-          path: workspacePath,
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId: host.id,
-          projectId: project.id,
-          path: workspacePath,
-        });
-
-        const thread = seedThread(harness.deps, {
-          environmentId: environment.id,
-          projectId: project.id,
-          providerId: "claude-code",
         });
 
         const runtimeConfig = await resolveThreadRuntimeCommandConfig(
@@ -1966,29 +1665,15 @@ describe("thread runtime config", () => {
 
   it("appends data-dir AGENTS.md instructions before workspace instructions", async () => {
     await withTestHarness(async (harness) => {
-      const hostId = "host-runtime-data-dir-agents-md";
-      seedHostSession(harness.deps, { id: hostId });
-
       const workspacePath = path.join(
         harness.config.dataDir,
         "data-dir-agents-md-workspace",
       );
 
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId,
-        path: workspacePath,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId,
-        projectId: project.id,
-        path: workspacePath,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        providerId: "codex",
+      const { environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-runtime-data-dir-agents-md" },
+        environment: { path: workspacePath },
+        thread: { providerId: "codex" },
       });
 
       await writeDataDirAgentInstructions({
@@ -2070,29 +1755,15 @@ describe("thread runtime config", () => {
 
     it("appends attributed plugin instructions after tool snippets and before data-dir instructions", async () => {
       await withTestHarness(async (harness) => {
-        const hostId = "host-runtime-plugin-instr";
-        seedHostSession(harness.deps, { id: hostId });
-
         const workspacePath = path.join(
           harness.config.dataDir,
           "plugin-instr-workspace",
         );
 
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId,
-          path: workspacePath,
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId,
-          projectId: project.id,
-          path: workspacePath,
-        });
-
-        const thread = seedThread(harness.deps, {
-          projectId: project.id,
-          environmentId: environment.id,
-          providerId: "codex",
+        const { project, environment, thread } = seedThreadFixture(harness, {
+          session: { id: "host-runtime-plugin-instr" },
+          environment: { path: workspacePath },
+          thread: { providerId: "codex" },
         });
 
         await writeDataDirAgentInstructions({
@@ -2163,23 +1834,9 @@ describe("thread runtime config", () => {
 
     it("skips null/empty providers, truncates long text, and isolates throws", async () => {
       await withTestHarness(async (harness) => {
-        const hostId = "host-runtime-plugin-instr-edge";
-        seedHostSession(harness.deps, { id: hostId });
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId,
-          path: "/tmp/runtime-plugin-instr-edge",
-        });
-
-        const environment = seedEnvironment(harness.deps, {
-          hostId,
-          projectId: project.id,
-          path: "/tmp/runtime-plugin-instr-edge",
-        });
-
-        const thread = seedThread(harness.deps, {
-          projectId: project.id,
-          environmentId: environment.id,
+        const { environment, thread } = seedThreadFixture(harness, {
+          session: { id: "host-runtime-plugin-instr-edge" },
+          environment: { path: "/tmp/runtime-plugin-instr-edge" },
         });
 
         const globalInstructions = "g".repeat(15_700);

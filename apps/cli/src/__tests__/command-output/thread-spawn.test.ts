@@ -10,13 +10,13 @@ import { describe, expect, it, vi } from "vitest";
 import * as domain from "@omnyo/domain";
 import {
   setupCommandOutputTestEnvironment,
-  collectLogLines,
   getHelpOutput,
   resolveLocalHostIdMock,
+  runCliCase,
   runCommand,
   stubServerApi,
+  type CommandRegistrar,
 } from "../helpers/command-output-harness.js";
-import type { CommandRegistrar } from "../helpers/command-output-harness.js";
 import * as fixtures from "../helpers/command-output-fixtures.js";
 import { registerThreadCommands } from "../../commands/thread/index.js";
 
@@ -25,6 +25,48 @@ describe("omnyo thread spawn command output", () => {
 
   const register: CommandRegistrar = (program) =>
     registerThreadCommands(program, () => "http://server");
+
+  const defaultThread = (
+    id: string,
+    overrides: Partial<domain.Thread> = {},
+  ): domain.Thread =>
+    fixtures.makeThread({
+      id,
+      projectId: "proj-1",
+      providerId: "codex",
+      status: "starting",
+      createdAt: 1,
+      updatedAt: 1,
+      ...overrides,
+    });
+
+  const remoteHosts = () => [
+    fixtures.makeHost({
+      id: "host-remote",
+      name: "builder",
+      lastSeenAt: 1,
+      updatedAt: 1,
+    }),
+  ];
+
+  async function spawnCase(options: {
+    args: string[];
+    env?: Record<string, string | undefined>;
+    hosts?: boolean;
+    thread?: domain.Thread;
+  }) {
+    const result = await runCliCase({
+      args: ["thread", "spawn", "--project", "proj-1", ...options.args],
+      register,
+      env: options.env,
+      api: {
+        ...(options.hosts ? { "v1.hosts.$get": remoteHosts } : {}),
+        "v1.threads.$post": options.thread ?? defaultThread("thread-1"),
+      },
+    });
+
+    return { ...result, post: result.spies["v1.threads.$post"] };
+  }
 
   function captureCommanderErrors() {
     return vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -40,21 +82,8 @@ describe("omnyo thread spawn command output", () => {
   ])(
     "passes explicit Claude selection %s without changing another provider default",
     async (flag, selection, providerId) => {
-      const post = vi.fn(async ({ json }: { json: unknown }) => {
-        const request = createThreadRequestSchema.parse(json);
-        expect(request.claudeProfile).toEqual(selection);
-        expect(request.providerId).toBe(providerId);
-
-        return fixtures.makeThread({
-          id: "profile-thread",
-          projectId: "proj-1",
-          providerId: request.providerId ?? "codex",
-        });
-      });
-
-      stubServerApi({ "v1.threads.$post": post });
-      await runCommand(
-        [
+      const { spies } = await runCliCase({
+        args: [
           "thread",
           "spawn",
           "--project",
@@ -66,8 +95,20 @@ describe("omnyo thread spawn command output", () => {
           "--json",
         ],
         register,
-      );
-      expect(post).toHaveBeenCalledOnce();
+        api: {
+          "v1.threads.$post": async ({ json }: { json: unknown }) => {
+            const request = createThreadRequestSchema.parse(json);
+            expect(request.claudeProfile).toEqual(selection);
+            expect(request.providerId).toBe(providerId);
+
+            return defaultThread("profile-thread", {
+              providerId: request.providerId ?? "codex",
+            });
+          },
+        },
+      });
+
+      expect(spies["v1.threads.$post"]).toHaveBeenCalledOnce();
     },
   );
 
@@ -75,11 +116,7 @@ describe("omnyo thread spawn command output", () => {
     const post = vi.fn(async ({ json }: { json: unknown }) => {
       createThreadRequestSchema.parse(json);
 
-      return fixtures.makeThread({
-        id: "unexpected-independent-thread",
-        projectId: "proj-1",
-        providerId: "codex",
-      });
+      return defaultThread("unexpected-independent-thread");
     });
 
     stubServerApi({ "v1.threads.$post": post });
@@ -112,11 +149,7 @@ describe("omnyo thread spawn command output", () => {
     const post = vi.fn(async ({ json }: { json: unknown }) => {
       createThreadRequestSchema.parse(json);
 
-      return fixtures.makeThread({
-        id: "thread-from-file",
-        projectId: "proj-1",
-        providerId: "codex",
-      });
+      return defaultThread("thread-from-file");
     });
 
     stubServerApi({ "v1.threads.$post": post });
@@ -138,46 +171,8 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("creates a chat through the receipt route when given a submission ID and never through the create route", async () => {
-    const create = vi.fn(async () =>
-      fixtures.makeThread({
-        id: "unused",
-        projectId: "proj-1",
-        providerId: "codex",
-      }),
-    );
-
-    const submit = vi.fn(async ({ json }: { json: unknown }) => {
-      submitRequestSchema.parse(json);
-
-      return {
-        version: 1,
-        submissionId: "sub_0123456789abcdef0123456789abcdef",
-        storeId: "store-cli",
-        action: "new-thread",
-        threadId: "thread-from-submission",
-        queuedMessageId: "qtm_1",
-        acceptedAt: 1,
-        replayed: false,
-      };
-    });
-
-    stubServerApi({
-      "v1.submissions.$post": submit,
-      "v1.submissions.contract.$get": async () => ({
-        version: 1,
-        storeId: "store-cli",
-      }),
-      "v1.threads.$post": create,
-      "v1.threads.:id.$get": async () =>
-        fixtures.makeThread({
-          id: "thread-from-submission",
-          projectId: "proj-1",
-          providerId: "codex",
-        }),
-    });
-
-    await runCommand(
-      [
+    const { spies } = await runCliCase({
+      args: [
         "thread",
         "spawn",
         "--project",
@@ -188,10 +183,32 @@ describe("omnyo thread spawn command output", () => {
         "sub_0123456789abcdef0123456789abcdef",
       ],
       register,
-    );
+      api: {
+        "v1.submissions.$post": async ({ json }: { json: unknown }) => {
+          submitRequestSchema.parse(json);
 
-    expect(create).not.toHaveBeenCalled();
-    expect(submit).toHaveBeenCalledWith({
+          return {
+            version: 1,
+            submissionId: "sub_0123456789abcdef0123456789abcdef",
+            storeId: "store-cli",
+            action: "new-thread",
+            threadId: "thread-from-submission",
+            queuedMessageId: "qtm_1",
+            acceptedAt: 1,
+            replayed: false,
+          };
+        },
+        "v1.submissions.contract.$get": {
+          version: 1,
+          storeId: "store-cli",
+        },
+        "v1.threads.$post": defaultThread("unused"),
+        "v1.threads.:id.$get": defaultThread("thread-from-submission"),
+      },
+    });
+
+    expect(spies["v1.threads.$post"]).not.toHaveBeenCalled();
+    expect(spies["v1.submissions.$post"]).toHaveBeenCalledWith({
       json: expect.objectContaining({
         submissionId: "sub_0123456789abcdef0123456789abcdef",
         storeId: "store-cli",
@@ -235,34 +252,17 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn passes explicit lifecycle ownership independently of parent selection", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
-
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-1",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      env: { OMNYO_PROJECT_ID: "proj-1" },
+      args: [
         "--prompt",
         "hello",
         "--lifecycle-owner-thread",
         "owner-other-project",
       ],
-      register,
-    );
+    });
 
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: {
         lifecycleOwnerThreadId: "owner-other-project",
@@ -278,24 +278,9 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn links a handoff to its source thread", async () => {
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-handoff",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      thread: defaultThread("thread-handoff"),
+      args: [
         "--prompt",
         "Continue from @thread:thread-source",
         "--origin-kind",
@@ -303,9 +288,9 @@ describe("omnyo thread spawn command output", () => {
         "--source-thread",
         "thread-source",
       ],
-      register,
-    );
+    });
 
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({
         originKind: "handoff",
@@ -356,14 +341,6 @@ describe("omnyo thread spawn command output", () => {
         const bytes = new Uint8Array([137, 80, 78, 71]);
         await writeFile(attachmentPath, bytes);
 
-        const thread: domain.Thread = fixtures.makeThread({
-          id: "thread-attachments",
-          projectId: "proj-1",
-          providerId: "codex",
-        });
-
-        const post = vi.fn(async () => thread);
-        stubServerApi({ "v1.threads.$post": post });
         vi.mocked(globalThis.fetch).mockResolvedValue(
           new Response(
             JSON.stringify({
@@ -377,12 +354,9 @@ describe("omnyo thread spawn command output", () => {
           ),
         );
 
-        await runCommand(
-          [
-            "thread",
-            "spawn",
-            "--project",
-            "proj-1",
+        const { post } = await spawnCase({
+          thread: defaultThread("thread-attachments"),
+          args: [
             "--prompt",
             "review these",
             "--file",
@@ -390,8 +364,7 @@ describe("omnyo thread spawn command output", () => {
             "--" + flag,
             fileUrl ? pathToFileURL(attachmentPath).href : attachmentPath,
           ],
-          register,
-        );
+        });
 
         expect(globalThis.fetch).toHaveBeenCalledWith(
           "http://server/api/v1/projects/proj-1/attachments",
@@ -475,27 +448,10 @@ describe("omnyo thread spawn command output", () => {
   );
 
   it("omnyo thread spawn --plan opens the thread with the composer's /plan command mention", async () => {
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-plan",
-      projectId: "proj-1",
-      providerId: "claude-code",
+    const { post } = await spawnCase({
+      thread: defaultThread("thread-plan", { providerId: "claude-code" }),
+      args: ["--prompt", "add a README", "--plan"],
     });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
-        "--prompt",
-        "add a README",
-        "--plan",
-      ],
-      register,
-    );
 
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({
@@ -540,20 +496,8 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn lets the server resolve defaults for the personal project", async () => {
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-personal",
-      projectId: domain.PERSONAL_PROJECT_ID,
-      providerId: "codex",
-      status: "starting",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
+    const { lines, spies } = await runCliCase({
+      args: [
         "thread",
         "spawn",
         "--project",
@@ -562,10 +506,15 @@ describe("omnyo thread spawn command output", () => {
         "hello",
       ],
       register,
-    );
+      api: {
+        "v1.threads.$post": defaultThread("thread-personal", {
+          projectId: domain.PERSONAL_PROJECT_ID,
+        }),
+      },
+    });
 
     expect(resolveLocalHostIdMock).not.toHaveBeenCalled();
-    expect(post).toHaveBeenCalledWith({
+    expect(spies["v1.threads.$post"]).toHaveBeenCalledWith({
       json: {
         origin: "cli",
         startedOnBehalfOf: null,
@@ -575,30 +524,14 @@ describe("omnyo thread spawn command output", () => {
         environment: { type: "project-default" },
       },
     });
-    expect(collectLogLines(vi.mocked(console.log))).toContain("  Project:  -");
+    expect(lines()).toContain("  Project:  -");
   });
 
   it("omnyo thread spawn forwards explicit execution overrides", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
-
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-overrides",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      env: { OMNYO_PROJECT_ID: "proj-1" },
+      thread: defaultThread("thread-overrides"),
+      args: [
         "--prompt",
         "hello",
         "--provider",
@@ -612,9 +545,9 @@ describe("omnyo thread spawn command output", () => {
         "--permission-mode",
         "auto",
       ],
-      register,
-    );
+    });
 
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: {
         origin: "cli",
@@ -633,56 +566,25 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn forwards hidden visibility", async () => {
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-hidden",
-      projectId: "proj-1",
-      providerId: "codex",
-      visibility: "hidden",
+    const { lines, post, errors } = await spawnCase({
+      thread: defaultThread("thread-hidden", { visibility: "hidden" }),
+      args: ["--prompt", "background work", "--visibility", "hidden"],
     });
 
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
-        "--prompt",
-        "background work",
-        "--visibility",
-        "hidden",
-      ],
-      register,
-    );
-
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({ visibility: "hidden" }),
     });
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "  Visibility: hidden",
-    );
+    expect(lines()).toContain("  Visibility: hidden");
   });
 
   it("omnyo thread spawn combines sections and pinning for hidden workers", async () => {
-    const thread: domain.Thread = fixtures.makeThread({
-      sectionId: "sec_work",
-      id: "thread-hidden-section",
-      projectId: "proj-1",
-      providerId: "codex",
-      visibility: "hidden",
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      thread: defaultThread("thread-hidden-section", {
+        sectionId: "sec_work",
+        visibility: "hidden",
+      }),
+      args: [
         "--prompt",
         "background work",
         "--visibility",
@@ -691,9 +593,9 @@ describe("omnyo thread spawn command output", () => {
         "--section",
         "sec_work",
       ],
-      register,
-    );
+    });
 
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({
         sectionId: "sec_work",
@@ -733,56 +635,25 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn normalizes deprecated workspace-write to accept-edits", async () => {
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-legacy-permission",
-      projectId: "proj-1",
-      providerId: "codex",
+    const { post, errors } = await spawnCase({
+      thread: defaultThread("thread-legacy-permission"),
+      args: ["--prompt", "hello", "--permission-mode", "workspace-write"],
     });
 
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
-        "--prompt",
-        "hello",
-        "--permission-mode",
-        "workspace-write",
-      ],
-      register,
-    );
-
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({ permissionMode: "accept-edits" }),
     });
   });
 
   it("omnyo thread spawn --json prints the raw thread", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
+    const thread = defaultThread("thread-json-spawn");
 
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-json-spawn",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
+    const { json, errors } = await spawnCase({
+      env: { OMNYO_PROJECT_ID: "proj-1" },
+      thread,
+      args: [
         "--json",
-        "--project",
-        "proj-1",
         "--prompt",
         "hello",
         "--provider",
@@ -790,24 +661,21 @@ describe("omnyo thread spawn command output", () => {
         "--model",
         "gpt-5",
       ],
-      register,
-    );
+    });
 
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual(thread);
+    expect(errors()).toEqual([]);
+    expect(json()).toEqual(thread);
   });
 
   it("omnyo thread spawn prefixes model-catalog failures with context", async () => {
     vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
-
-    const post = vi.fn(async () => {
-      throw new Error(
-        "HTTP 503: Unable to load codex models to resolve the default",
-      );
+    stubServerApi({
+      "v1.threads.$post": async () => {
+        throw new Error(
+          "HTTP 503: Unable to load codex models to resolve the default",
+        );
+      },
     });
-
-    stubServerApi({ "v1.threads.$post": post });
 
     await expect(
       runCommand(
@@ -816,33 +684,16 @@ describe("omnyo thread spawn command output", () => {
       ),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogLines(vi.mocked(console.error))).toContain(
+    expect(vi.mocked(console.error).mock.calls.flat()).toContain(
       "Error: Failed to create thread: HTTP 503: Unable to load codex models to resolve the default",
     );
   });
 
   it("omnyo thread spawn with --parent-thread forwards parent thread id", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
-
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-2",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      parentThreadId: "thread-parent",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      env: { OMNYO_PROJECT_ID: "proj-1" },
+      thread: defaultThread("thread-2", { parentThreadId: "thread-parent" }),
+      args: [
         "--parent-thread",
         "thread-parent",
         "--prompt",
@@ -852,9 +703,9 @@ describe("omnyo thread spawn command output", () => {
         "--model",
         "gpt-5",
       ],
-      register,
-    );
+    });
 
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: {
         origin: "cli",
@@ -871,38 +722,18 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn does not default parent thread id from OMNYO_THREAD_ID", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
-    vi.stubEnv("OMNYO_THREAD_ID", "thread-context-parent");
-
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-2",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      parentThreadId: "thread-context-parent",
-      createdAt: 1,
-      updatedAt: 1,
+    const { post, errors } = await spawnCase({
+      env: {
+        OMNYO_PROJECT_ID: "proj-1",
+        OMNYO_THREAD_ID: "thread-context-parent",
+      },
+      thread: defaultThread("thread-2", {
+        parentThreadId: "thread-context-parent",
+      }),
+      args: ["--prompt", "hello", "--provider", "codex", "--model", "gpt-5"],
     });
 
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
-        "--prompt",
-        "hello",
-        "--provider",
-        "codex",
-        "--model",
-        "gpt-5",
-      ],
-      register,
-    );
-
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: {
         origin: "cli",
@@ -918,28 +749,15 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn with --parent-self forwards OMNYO_THREAD_ID as parent thread id", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
-    vi.stubEnv("OMNYO_THREAD_ID", "thread-context-parent");
-
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-2",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      parentThreadId: "thread-context-parent",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { lines, post, errors } = await spawnCase({
+      env: {
+        OMNYO_PROJECT_ID: "proj-1",
+        OMNYO_THREAD_ID: "thread-context-parent",
+      },
+      thread: defaultThread("thread-2", {
+        parentThreadId: "thread-context-parent",
+      }),
+      args: [
         "--parent-self",
         "--prompt",
         "hello",
@@ -948,104 +766,70 @@ describe("omnyo thread spawn command output", () => {
         "--model",
         "gpt-5",
       ],
-      register,
-    );
+    });
+
+    expect(errors()).toEqual([]);
 
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({
         parentThreadId: "thread-context-parent",
       }),
     });
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "You will be notified when this thread is done.",
-    );
+    expect(lines()).toContain("You will be notified when this thread is done.");
   });
 
-  it("omnyo thread spawn rejects --parent-self without OMNYO_THREAD_ID", async () => {
-    const post = vi.fn(async () =>
-      fixtures.makeThread({
-        id: "thread-parent-self-missing-context",
-        projectId: "proj-1",
-        providerId: "codex",
-      }),
-    );
-
-    stubServerApi({ "v1.threads.$post": post });
-
-    await expect(
-      runCommand(
-        [
-          "thread",
-          "spawn",
-          "--project",
-          "proj-1",
-          "--parent-self",
-          "--prompt",
-          "hello",
-          "--provider",
-          "codex",
-          "--model",
-          "gpt-5",
-        ],
-        register,
-      ),
-    ).rejects.toThrow("process.exit:1");
-
-    expect(console.error).toHaveBeenCalledWith(
+  it.each([
+    [
+      "rejects --parent-self without OMNYO_THREAD_ID",
+      {},
+      ["--parent-self", "--provider", "codex", "--model", "gpt-5"],
       "Error: --parent-self requires OMNYO_THREAD_ID to be set.",
-    );
-    expect(post).not.toHaveBeenCalled();
-  });
-
-  it("omnyo thread spawn rejects combining --parent-thread and --parent-self", async () => {
-    vi.stubEnv("OMNYO_THREAD_ID", "thread-context-parent");
-
-    const post = vi.fn(async () =>
-      fixtures.makeThread({
-        id: "thread-conflicting-parent",
-        projectId: "proj-1",
-        providerId: "codex",
-      }),
-    );
-
-    stubServerApi({ "v1.threads.$post": post });
-
-    await expect(
-      runCommand(
-        [
-          "thread",
-          "spawn",
-          "--project",
-          "proj-1",
-          "--parent-thread",
-          "thread-parent",
-          "--parent-self",
-          "--prompt",
-          "hello",
-          "--provider",
-          "codex",
-          "--model",
-          "gpt-5",
-        ],
-        register,
-      ),
-    ).rejects.toThrow("process.exit:1");
-
-    expect(console.error).toHaveBeenCalledWith(
+    ],
+    [
+      "rejects combining --parent-thread and --parent-self",
+      { OMNYO_THREAD_ID: "thread-context-parent" },
+      [
+        "--parent-thread",
+        "thread-parent",
+        "--parent-self",
+        "--provider",
+        "codex",
+        "--model",
+        "gpt-5",
+      ],
       "Error: Cannot combine --parent-thread with --parent-self.",
-    );
-    expect(post).not.toHaveBeenCalled();
-  });
+    ],
+    [
+      "rejects invalid parent-thread values",
+      {},
+      [
+        "--parent-thread",
+        "thread/invalid",
+        "--provider",
+        "codex",
+        "--model",
+        "gpt-5",
+      ],
+      'Error: Invalid ID from --parent-thread: "thread/invalid". IDs must contain only letters, digits, hyphens, and underscores.',
+    ],
+    [
+      "rejects invalid non-path --environment IDs",
+      { OMNYO_PROJECT_ID: "proj-1" },
+      ["--environment", "env:bad", "--provider", "codex", "--model", "gpt-5"],
+      'Error: Invalid ID from --environment flag: "env:bad". IDs must contain only letters, digits, hyphens, and underscores.',
+    ],
+    [
+      "rejects selecting a machine for a reused environment",
+      {},
+      ["--machine", "builder", "--environment", "env-existing"],
+      "Error: Cannot combine --machine or --host with an existing environment ID; that environment already selects its machine.",
+    ],
+  ])("omnyo thread spawn %s", async (_label, env, extraArgs, error) => {
+    for (const [key, value] of Object.entries(env)) {
+      vi.stubEnv(key, value);
+    }
 
-  it("omnyo thread spawn rejects invalid parent-thread values", async () => {
-    const post = vi.fn(async () =>
-      fixtures.makeThread({
-        id: "thread-invalid-parent",
-        projectId: "proj-1",
-        providerId: "codex",
-      }),
-    );
-
+    const post = vi.fn(async () => defaultThread("unused"));
     stubServerApi({ "v1.threads.$post": post });
 
     await expect(
@@ -1055,47 +839,25 @@ describe("omnyo thread spawn command output", () => {
           "spawn",
           "--project",
           "proj-1",
-          "--parent-thread",
-          "thread/invalid",
           "--prompt",
           "hello",
-          "--provider",
-          "codex",
-          "--model",
-          "gpt-5",
+          ...extraArgs,
         ],
         register,
       ),
     ).rejects.toThrow("process.exit:1");
 
-    expect(console.error).toHaveBeenCalledWith(
-      'Error: Invalid ID from --parent-thread: "thread/invalid". IDs must contain only letters, digits, hyphens, and underscores.',
-    );
+    expect(console.error).toHaveBeenCalledWith(error);
     expect(post).not.toHaveBeenCalled();
   });
 
   it("omnyo thread spawn forwards a valid --environment ID", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
-
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-env-1",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      environmentId: "env-worktree-001",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      env: { OMNYO_PROJECT_ID: "proj-1" },
+      thread: defaultThread("thread-env-1", {
+        environmentId: "env-worktree-001",
+      }),
+      args: [
         "--environment",
         "env-worktree-001",
         "--prompt",
@@ -1105,9 +867,9 @@ describe("omnyo thread spawn command output", () => {
         "--model",
         "gpt-5",
       ],
-      register,
-    );
+    });
 
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: {
         origin: "cli",
@@ -1123,28 +885,14 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn forwards an absolute --environment path as an unmanaged workspace", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
     const workspacePath = "/Users/michael/Projects/omnyo";
 
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-env-path-1",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      environmentId: "env-unmanaged-001",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      env: { OMNYO_PROJECT_ID: "proj-1" },
+      thread: defaultThread("thread-env-path-1", {
+        environmentId: "env-unmanaged-001",
+      }),
+      args: [
         "--environment",
         workspacePath,
         "--prompt",
@@ -1154,9 +902,9 @@ describe("omnyo thread spawn command output", () => {
         "--model",
         "gpt-5",
       ],
-      register,
-    );
+    });
 
+    expect(errors()).toEqual([]);
     expect(resolveLocalHostIdMock).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith({
       json: {
@@ -1176,59 +924,13 @@ describe("omnyo thread spawn command output", () => {
     });
   });
 
-  it("omnyo thread spawn rejects invalid non-path --environment IDs", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
-    const post = vi.fn();
-    stubServerApi({ "v1.threads.$post": post });
-
-    await expect(
-      runCommand(
-        [
-          "thread",
-          "spawn",
-          "--project",
-          "proj-1",
-          "--environment",
-          "env:bad",
-          "--prompt",
-          "hello",
-          "--provider",
-          "codex",
-          "--model",
-          "gpt-5",
-        ],
-        register,
-      ),
-    ).rejects.toThrow("process.exit:1");
-
-    expect(console.error).toHaveBeenCalledWith(
-      'Error: Invalid ID from --environment flag: "env:bad". IDs must contain only letters, digits, hyphens, and underscores.',
-    );
-    expect(post).not.toHaveBeenCalled();
-  });
-
   it("omnyo thread spawn forwards --new-environment", async () => {
-    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
-
-    const thread: domain.Thread = fixtures.makeThread({
-      id: "thread-env-1",
-      projectId: "proj-1",
-      providerId: "codex",
-      status: "starting",
-      environmentId: "env-worktree-001",
-      createdAt: 1,
-      updatedAt: 1,
-    });
-
-    const post = vi.fn(async () => thread);
-    stubServerApi({ "v1.threads.$post": post });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      env: { OMNYO_PROJECT_ID: "proj-1" },
+      thread: defaultThread("thread-env-1", {
+        environmentId: "env-worktree-001",
+      }),
+      args: [
         "--new-environment",
         "worktree",
         "--prompt",
@@ -1238,9 +940,9 @@ describe("omnyo thread spawn command output", () => {
         "--model",
         "gpt-5",
       ],
-      register,
-    );
+    });
 
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: {
         origin: "cli",
@@ -1264,41 +966,13 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn targets an unambiguous machine name", async () => {
-    const thread = fixtures.makeThread({
-      id: "thread-machine",
-      projectId: "proj-1",
-      providerId: "codex",
+    const { post, errors } = await spawnCase({
+      hosts: true,
+      thread: defaultThread("thread-machine"),
+      args: ["--machine", "builder", "--prompt", "hello"],
     });
 
-    const post = vi.fn(async () => thread);
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [
-        {
-          id: "host-remote",
-          name: "builder",
-          status: "connected",
-          lastSeenAt: 1,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      ]),
-      "v1.threads.$post": post,
-    });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
-        "--machine",
-        "builder",
-        "--prompt",
-        "hello",
-      ],
-      register,
-    );
-
+    expect(errors()).toEqual([]);
     expect(resolveLocalHostIdMock).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({
@@ -1312,34 +986,10 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn combines --host with an unmanaged path", async () => {
-    const post = vi.fn(async () =>
-      fixtures.makeThread({
-        id: "thread-machine-path",
-        projectId: "proj-1",
-        providerId: "codex",
-      }),
-    );
-
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [
-        {
-          id: "host-remote",
-          name: "builder",
-          status: "connected",
-          lastSeenAt: 1,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      ]),
-      "v1.threads.$post": post,
-    });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      hosts: true,
+      thread: defaultThread("thread-machine-path"),
+      args: [
         "--host",
         "host-remote",
         "--environment",
@@ -1347,9 +997,9 @@ describe("omnyo thread spawn command output", () => {
         "--prompt",
         "hello",
       ],
-      register,
-    );
+    });
 
+    expect(errors()).toEqual([]);
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({
         environment: {
@@ -1362,34 +1012,10 @@ describe("omnyo thread spawn command output", () => {
   });
 
   it("omnyo thread spawn creates a managed worktree on the selected machine", async () => {
-    const post = vi.fn(async () =>
-      fixtures.makeThread({
-        id: "thread-machine-worktree",
-        projectId: "proj-1",
-        providerId: "codex",
-      }),
-    );
-
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [
-        {
-          id: "host-remote",
-          name: "builder",
-          status: "connected",
-          lastSeenAt: 1,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      ]),
-      "v1.threads.$post": post,
-    });
-
-    await runCommand(
-      [
-        "thread",
-        "spawn",
-        "--project",
-        "proj-1",
+    const { post, errors } = await spawnCase({
+      hosts: true,
+      thread: defaultThread("thread-machine-worktree"),
+      args: [
         "--machine",
         "builder",
         "--new-environment",
@@ -1399,8 +1025,9 @@ describe("omnyo thread spawn command output", () => {
         "--prompt",
         "hello",
       ],
-      register,
-    );
+    });
+
+    expect(errors()).toEqual([]);
 
     expect(post).toHaveBeenCalledWith({
       json: expect.objectContaining({
@@ -1417,50 +1044,31 @@ describe("omnyo thread spawn command output", () => {
     });
   });
 
-  it("omnyo thread spawn rejects selecting a machine for a reused environment", async () => {
-    const post = vi.fn();
-    stubServerApi({ "v1.threads.$post": post });
-
-    await expect(
-      runCommand(
-        [
-          "thread",
-          "spawn",
-          "--project",
-          "proj-1",
-          "--machine",
-          "builder",
-          "--environment",
-          "env-existing",
-          "--prompt",
-          "hello",
-        ],
-        register,
-      ),
-    ).rejects.toThrow("process.exit:1");
-
-    expect(console.error).toHaveBeenCalledWith(
-      "Error: Cannot combine --machine or --host with an existing environment ID; that environment already selects its machine.",
-    );
-    expect(post).not.toHaveBeenCalled();
-  });
-
   describe("--environment-provider", () => {
+    const baseProvider = {
+      description: "Prepare a workspace for this thread.",
+      icon: "Folder",
+      machineAvailability: {},
+      availability: null,
+      requires: {
+        projectCheckout: false,
+        gitCheckout: false,
+        gitRemote: false,
+        projectless: false,
+      },
+    };
+
     const providers = [
       {
+        ...baseProvider,
         id: "git-worktree",
         displayName: "Worktree",
-        description: "Prepare a workspace for this thread.",
-        icon: "Folder",
         pluginId: "environment-git-worktree",
         acceptsEmptyInputs: false,
-        machineAvailability: {},
-        availability: null,
         requires: {
+          ...baseProvider.requires,
           projectCheckout: true,
           gitCheckout: true,
-          gitRemote: false,
-          projectless: false,
         },
         inputs: {
           type: "object",
@@ -1469,37 +1077,19 @@ describe("omnyo thread spawn command output", () => {
         },
       },
       {
+        ...baseProvider,
         id: "plain",
         displayName: "Plain",
-        description: "Prepare a workspace for this thread.",
-        icon: "Folder",
         pluginId: "plain",
         acceptsEmptyInputs: true,
-        machineAvailability: {},
-        availability: null,
-        requires: {
-          projectCheckout: false,
-          gitCheckout: false,
-          gitRemote: false,
-          projectless: false,
-        },
         inputs: null,
       },
       {
+        ...baseProvider,
         id: "optional",
         displayName: "Optional inputs",
-        description: "Prepare a workspace for this thread.",
-        icon: "Folder",
         pluginId: "optional",
         acceptsEmptyInputs: true,
-        machineAvailability: {},
-        availability: null,
-        requires: {
-          projectCheckout: false,
-          gitCheckout: false,
-          gitRemote: false,
-          projectless: false,
-        },
         inputs: {
           type: "object",
           properties: { region: { type: "string" } },
@@ -1516,121 +1106,63 @@ describe("omnyo thread spawn command output", () => {
       });
     }
 
-    it("sends parsed --environment-inputs with the default machine for a host provider", async () => {
-      const post = vi.fn(async () =>
-        fixtures.makeThread({
-          id: "thread-provider",
-          projectId: "proj-1",
-          providerId: "codex",
-        }),
-      );
-
-      stubProviders(post);
-
-      await runCommand(
+    it.each([
+      [
+        "sends parsed --environment-inputs with the default machine for a host provider",
         [
-          "thread",
-          "spawn",
-          "--project",
-          "proj-1",
-          "--prompt",
-          "hello",
           "--environment-provider",
           "git-worktree",
           "--environment-inputs",
           '{"branch":{"kind":"named","name":"release"}}',
         ],
-        register,
-      );
-
-      expect(post).toHaveBeenCalledWith({
-        json: expect.objectContaining({
-          environment: {
-            type: "provider",
-            environmentProviderId: "git-worktree",
-            machine: { type: "existing", hostId: "host-test-001" },
-            machineChoice: "default",
-            inputs: { branch: { kind: "named", name: "release" } },
+        "git-worktree",
+        { branch: { kind: "named", name: "release" } },
+      ],
+      [
+        "sends null inputs with the default machine for a provider without inputs",
+        ["--environment-provider", "plain"],
+        "plain",
+        null,
+      ],
+      [
+        "sends empty inputs when the server says the schema accepts them",
+        ["--environment-provider", "optional"],
+        "optional",
+        {},
+      ],
+    ] as const)(
+      "%s",
+      async (_label, extraArgs, environmentProviderId, inputs) => {
+        const { spies } = await runCliCase({
+          args: [
+            "thread",
+            "spawn",
+            "--project",
+            "proj-1",
+            "--prompt",
+            "hello",
+            ...extraArgs,
+          ],
+          register,
+          api: {
+            "v1.threads.$post": defaultThread("thread-provider"),
+            "v1.system.environment-providers.$get": { providers },
           },
-        }),
-      });
-    });
+        });
 
-    it("sends null inputs with the default machine for a provider without inputs", async () => {
-      const post = vi.fn(async () =>
-        fixtures.makeThread({
-          id: "thread-provider",
-          projectId: "proj-1",
-          providerId: "codex",
-        }),
-      );
-
-      stubProviders(post);
-
-      await runCommand(
-        [
-          "thread",
-          "spawn",
-          "--project",
-          "proj-1",
-          "--prompt",
-          "hello",
-          "--environment-provider",
-          "plain",
-        ],
-        register,
-      );
-
-      expect(post).toHaveBeenCalledWith({
-        json: expect.objectContaining({
-          environment: {
-            type: "provider",
-            environmentProviderId: "plain",
-            machine: { type: "existing", hostId: "host-test-001" },
-            machineChoice: "default",
-            inputs: null,
-          },
-        }),
-      });
-    });
-
-    it("sends empty inputs when the server says the schema accepts them", async () => {
-      const post = vi.fn(async () =>
-        fixtures.makeThread({
-          id: "thread-provider",
-          projectId: "proj-1",
-          providerId: "codex",
-        }),
-      );
-
-      stubProviders(post);
-
-      await runCommand(
-        [
-          "thread",
-          "spawn",
-          "--project",
-          "proj-1",
-          "--prompt",
-          "hello",
-          "--environment-provider",
-          "optional",
-        ],
-        register,
-      );
-
-      expect(post).toHaveBeenCalledWith({
-        json: expect.objectContaining({
-          environment: {
-            type: "provider",
-            environmentProviderId: "optional",
-            machine: { type: "existing", hostId: "host-test-001" },
-            machineChoice: "default",
-            inputs: {},
-          },
-        }),
-      });
-    });
+        expect(spies["v1.threads.$post"]).toHaveBeenCalledWith({
+          json: expect.objectContaining({
+            environment: {
+              type: "provider",
+              environmentProviderId,
+              machine: { type: "existing", hostId: "host-test-001" },
+              machineChoice: "default",
+              inputs,
+            },
+          }),
+        });
+      },
+    );
 
     it.each<[label: string, args: string[], error: string]>([
       [
