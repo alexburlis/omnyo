@@ -1,7 +1,7 @@
 import {
   CONNECT_SESSION_EXPIRES_IN_SECONDS,
   CONNECT_SESSION_UPDATE_AGE_SECONDS,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import { z } from "zod";
 import { GATE_COOKIE, hostCookie } from "./cookies.js";
 import { type PurposeKey, signToken, verifyToken } from "./signed-token.js";

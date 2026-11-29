@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { account, user } from "@omnyo/connect-db";
+import { account, user } from "../connect-db/index.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type RelayDatabase, openRelayDatabase } from "../db.js";
 import { sourceMigrationDirectories } from "../migrations.js";

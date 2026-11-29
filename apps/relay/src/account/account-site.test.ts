@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { SERVER_CREDENTIAL_HEADER, machine, user } from "@omnyo/connect-db";
+import {
+  SERVER_CREDENTIAL_HEADER,
+  machine,
+  user,
+} from "../connect-db/index.js";
 import { AuthFlowError, type RelayAuthService } from "../auth/auth-service.js";
 import {
   type GitHubOAuthStub,

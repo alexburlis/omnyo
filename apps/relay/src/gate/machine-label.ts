@@ -4,7 +4,7 @@ import {
   machine,
   sha256HexSync,
   validateLabel,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import type { RelayDb } from "../db.js";
 import {
   RelayLabelLimitError,

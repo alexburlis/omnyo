@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { SERVER_CREDENTIAL_HEADER } from "@omnyo/connect-db";
+import { SERVER_CREDENTIAL_HEADER } from "./connect-db/index.js";
 import { TunnelSession, type StreamOriginResult } from "@omnyo/tunnel-client";
 import {
   PROTOCOL_VERSION,

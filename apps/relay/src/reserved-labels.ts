@@ -1,4 +1,4 @@
-import { RESERVED_HANDLES } from "@omnyo/connect-db";
+import { RESERVED_HANDLES } from "./connect-db/index.js";
 
 export { RESERVED_HANDLES };
 

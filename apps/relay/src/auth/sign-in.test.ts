@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { account, auditLog, session, user } from "@omnyo/connect-db";
+import { account, auditLog, session, user } from "../connect-db/index.js";
 import { CLIENT_IP_HEADER } from "../contracts.js";
 import { openRelayDatabase, type RelayDatabase } from "../db.js";
 import { sourceMigrationDirectories } from "../migrations.js";

@@ -7,7 +7,7 @@ import {
   profile,
   server,
   sha256HexSync,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import type { TunnelOwner } from "../contracts.js";
 import type { RelayDb } from "../db.js";
 import { isUserBlocked } from "../user-blocks.js";

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { auditLog, machine } from "@omnyo/connect-db";
+import { auditLog, machine } from "../connect-db/index.js";
 import { eq } from "drizzle-orm";
 import { RELAY_RATE_LIMITS } from "../contracts.js";
 import {

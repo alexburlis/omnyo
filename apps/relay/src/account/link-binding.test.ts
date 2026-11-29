@@ -6,7 +6,7 @@ import {
   machine,
   server,
   user,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import type { GitHubOAuthStub } from "../../test/github-oauth-stub.js";
 import {
   type AccountSiteHarness,

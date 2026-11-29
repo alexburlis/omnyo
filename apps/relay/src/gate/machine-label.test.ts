@@ -5,7 +5,7 @@ import {
   machine,
   sha256HexSync,
   user,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import {
   RELAY_LABEL_LIMIT_PER_ACCOUNT,
   RELAY_LABEL_MIN_LENGTH,

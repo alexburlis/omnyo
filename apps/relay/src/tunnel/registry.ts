@@ -1,6 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { WebSocket, type RawData } from "ws";
-import { machine, server } from "@omnyo/connect-db";
+import { machine, server } from "../connect-db/index.js";
 import {
   ControlFrameTooLargeError,
   HEARTBEAT_REQUEST,

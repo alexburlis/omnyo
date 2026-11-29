@@ -1,7 +1,7 @@
 import { request as httpRequest } from "node:http";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { machine, server, sha256HexSync } from "@omnyo/connect-db";
+import { machine, server, sha256HexSync } from "../connect-db/index.js";
 import { deleteRelayUser, suspendUser, unsuspendUser } from "../user-blocks.js";
 import { ACCESS_REVOKED_REASON } from "./gate.js";
 import { issueGateCookie } from "./gate-cookie.js";

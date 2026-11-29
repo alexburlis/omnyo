@@ -1,4 +1,4 @@
-import { parseVisitorHost } from "@omnyo/connect-db";
+import { parseVisitorHost } from "../connect-db/index.js";
 import {
   HEALTHCHECK_LABEL,
   STAGING_LABEL,

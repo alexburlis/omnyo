@@ -5,7 +5,7 @@ import {
   CONNECT_SESSION_UPDATE_AGE_SECONDS,
   session,
   user,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import {
   type AuthenticatedSession,
   type AuthService,

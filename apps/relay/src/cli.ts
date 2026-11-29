@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import Database from "better-sqlite3";
 import { desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { auditLog, validateLabel } from "@omnyo/connect-db";
+import { auditLog, validateLabel } from "./connect-db/index.js";
 import { BACKUP_DIRECTORY, createRelayBackup } from "./backup.js";
 import { openRelayDatabase, type RelayDatabase } from "./db.js";
 import {

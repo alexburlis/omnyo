@@ -12,7 +12,7 @@ import {
   session,
   user,
   verification,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import {
   type GitHubConfig,
   isReservedTestDomain,

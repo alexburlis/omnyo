@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type IncomingMessage, STATUS_CODES } from "node:http";
 import { Socket } from "node:net";
 import type { Duplex } from "node:stream";
-import { auditLog } from "@omnyo/connect-db";
+import { auditLog } from "../connect-db/index.js";
 import { SPLIT_ASSET_ATTEMPT_HEADER } from "@omnyo/process-utils/error-reporting-privacy";
 import {
   createSplitAssetAttemptAdmission,

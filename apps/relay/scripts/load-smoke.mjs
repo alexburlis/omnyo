@@ -114,7 +114,7 @@ const relayEntry = fileURLToPath(
 const relayDirectory = fileURLToPath(new URL("..", import.meta.url));
 
 const connectDbMigrations = fileURLToPath(
-  new URL("../../../packages/connect-db/migrations/", import.meta.url),
+  new URL("../connect-db-migrations/", import.meta.url),
 );
 
 const relayMigrations = fileURLToPath(

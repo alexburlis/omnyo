@@ -63,7 +63,7 @@ const recordedRowSchema = z.object({
 export function sourceMigrationDirectories(): MigrationDirectories {
   return {
     connectDb: fileURLToPath(
-      new URL("../../../packages/connect-db/migrations/", import.meta.url),
+      new URL("../connect-db-migrations/", import.meta.url),
     ),
     relayLocal: fileURLToPath(new URL("../migrations/", import.meta.url)),
   };

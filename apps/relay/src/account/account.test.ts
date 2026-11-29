@@ -8,7 +8,7 @@ import {
   resolveServerCredential,
   server,
   sha256Hex,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import {
   LINK_EXPIRED_ROW_PRUNE_LIMIT,
   LINK_DELIVERY_GRACE_MS,

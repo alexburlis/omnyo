@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { session, user } from "@omnyo/connect-db";
+import { session, user } from "../connect-db/index.js";
 import { openRelayDatabase, type RelayDatabase } from "../db.js";
 import { sourceMigrationDirectories } from "../migrations.js";
 import {

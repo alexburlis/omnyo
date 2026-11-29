@@ -20,7 +20,7 @@ import {
   server,
   session,
   sha256HexSync,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import { z } from "zod";
 import type { RelayLogger, TunnelRegistry } from "../contracts.js";
 import type { RelayDb } from "../db.js";

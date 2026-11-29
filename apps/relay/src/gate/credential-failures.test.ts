@@ -1,5 +1,5 @@
 import { and, count, eq } from "drizzle-orm";
-import { auditLog } from "@omnyo/connect-db";
+import { auditLog } from "../connect-db/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RELAY_RATE_LIMITS } from "../contracts.js";
 import {

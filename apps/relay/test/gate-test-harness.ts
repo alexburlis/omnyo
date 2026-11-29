@@ -16,7 +16,7 @@ import {
   session,
   sha256HexSync,
   user,
-} from "@omnyo/connect-db";
+} from "../src/connect-db/index.js";
 import { WebSocket } from "ws";
 import { createRelayAuth } from "../src/auth/index.js";
 import { type RelayConfig, parseRelayConfig } from "../src/config.js";

@@ -5,7 +5,7 @@ vi.hoisted(() => {
   process.env.TEST = "false";
 });
 
-import { session } from "@omnyo/connect-db";
+import { session } from "../connect-db/index.js";
 import { createAccountApp } from "../account/routes.js";
 import { CLIENT_IP_HEADER, type RelayLogger } from "../contracts.js";
 import { openRelayDatabase, type RelayDatabase } from "../db.js";

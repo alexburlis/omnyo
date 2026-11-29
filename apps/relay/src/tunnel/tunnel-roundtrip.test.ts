@@ -9,7 +9,7 @@ import {
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { machineRoutingKey } from "@omnyo/connect-db";
+import { machineRoutingKey } from "../connect-db/index.js";
 import { TunnelSession, type StreamOriginResult } from "@omnyo/tunnel-client";
 import {
   HEARTBEAT_REQUEST,

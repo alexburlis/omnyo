@@ -16,12 +16,12 @@ import {
   server,
   sha256Hex,
   user,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import type {
   ConnectDb,
   LabelAvailability,
   TunnelConnectedLookup,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import { MAX_MACHINES_PER_USER, MAX_SERVERS_PER_USER } from "../contracts.js";
 import {
   type LabelWriteRefusal,

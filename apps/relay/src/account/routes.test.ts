@@ -1,6 +1,11 @@
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { connectCode, labelClaim, machine, server } from "@omnyo/connect-db";
+import {
+  connectCode,
+  labelClaim,
+  machine,
+  server,
+} from "../connect-db/index.js";
 import { weeklyContentFeedWorkflow } from "@omnyo/domain/workflow-catalog-release";
 import { CLIENT_IP_HEADER, type LogFieldValue } from "../contracts.js";
 import { openRelayDatabase, type RelayDatabase } from "../db.js";

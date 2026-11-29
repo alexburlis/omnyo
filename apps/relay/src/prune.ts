@@ -8,7 +8,7 @@ import {
   session,
   user,
   verification,
-} from "@omnyo/connect-db";
+} from "./connect-db/index.js";
 import { LINK_EXPIRED_ROW_RETENTION_MS } from "./account/account.js";
 import type { RelayLogger } from "./contracts.js";
 import type { RelayDb } from "./db.js";

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { account, machine, profile, server, user } from "@omnyo/connect-db";
+import { account, machine, profile, server, user } from "./connect-db/index.js";
 import { type Deps, createServer } from "./account/api.js";
 import {
   LABEL_VIOLATIONS_COMMAND,

@@ -13,9 +13,11 @@ import {
   user,
   resolveServerCredential,
   serverCredentialFromHeaders,
-} from "../src/index.js";
+} from "./index.js";
 
-const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
+const MIGRATIONS_DIR = fileURLToPath(
+  new URL("../../connect-db-migrations", import.meta.url),
+);
 
 function connectDbMigrationFiles(): string[] {
   return readdirSync(MIGRATIONS_DIR)

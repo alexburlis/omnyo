@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import type { ConnectDb } from "@omnyo/connect-db";
+import type { ConnectDb } from "./connect-db/index.js";
 import type { RelayDb } from "./db.js";
 
 export const SUSPENDED_ACTION = "operator.suspended";

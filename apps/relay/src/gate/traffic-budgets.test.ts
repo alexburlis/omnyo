@@ -1,5 +1,5 @@
 import { request as httpRequest } from "node:http";
-import { auditLog, server } from "@omnyo/connect-db";
+import { auditLog, server } from "../connect-db/index.js";
 import { count, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { RELAY_RATE_LIMITS } from "../contracts.js";

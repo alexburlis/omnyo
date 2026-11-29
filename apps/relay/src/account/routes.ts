@@ -9,7 +9,7 @@ import {
   SERVER_CREDENTIAL_HEADER,
   labelClaim,
   serverCredentialFromHeaders,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import type { RelayConfig } from "../config.js";
 import {
   MAX_SERVERS_PER_USER,

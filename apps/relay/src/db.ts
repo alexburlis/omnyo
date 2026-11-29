@@ -3,7 +3,7 @@ import {
   type BetterSQLite3Database,
   drizzle,
 } from "drizzle-orm/better-sqlite3";
-import { schema } from "@omnyo/connect-db";
+import { schema } from "./connect-db/index.js";
 import {
   type AppliedMigrations,
   type MigrationDirectories,

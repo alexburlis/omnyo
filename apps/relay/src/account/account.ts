@@ -10,7 +10,7 @@ import {
   sha256Hex,
   user,
   validateLabel,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import {
   type CreateServerError,
   type Deps,

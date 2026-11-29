@@ -7,7 +7,7 @@ import {
   server,
   sha256HexSync,
   user,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import {
   type Deps,
   checkAvailability,

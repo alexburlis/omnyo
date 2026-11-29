@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { machine, server, sha256HexSync } from "@omnyo/connect-db";
+import { machine, server, sha256HexSync } from "../connect-db/index.js";
 import {
   MACHINE_CREDENTIAL_PREFIX,
   SERVER_CREDENTIAL_PREFIX,

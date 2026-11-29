@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { session } from "@omnyo/connect-db";
+import { session } from "../connect-db/index.js";
 import { SESSION_EXPIRES_IN_MS } from "../auth/auth-service.js";
 import { GATE_COOKIE } from "./cookies.js";
 import { issueGateCookie } from "./gate-cookie.js";

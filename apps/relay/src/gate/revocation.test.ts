@@ -1,7 +1,7 @@
 import { request as httpRequest } from "node:http";
 import type { WebSocket } from "ws";
 import { eq } from "drizzle-orm";
-import { session } from "@omnyo/connect-db";
+import { session } from "../connect-db/index.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REVOCATION_SWEEP_INTERVAL_MS } from "../contracts.js";
 import {

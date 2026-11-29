@@ -23,7 +23,7 @@ import {
   session,
   sha256HexSync,
   user,
-} from "@omnyo/connect-db";
+} from "./connect-db/index.js";
 import { TunnelSession } from "@omnyo/tunnel-client";
 import {
   PROTOCOL_VERSION,

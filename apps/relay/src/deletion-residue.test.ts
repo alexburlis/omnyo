@@ -13,7 +13,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { account, profile, session, user } from "@omnyo/connect-db";
+import { account, profile, session, user } from "./connect-db/index.js";
 import {
   BACKUP_FILE_PATTERN,
   BACKUP_HOUR_UTC,

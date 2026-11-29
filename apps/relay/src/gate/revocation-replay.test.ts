@@ -10,7 +10,7 @@ import {
   session,
   sha256HexSync,
   user,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type Deps,

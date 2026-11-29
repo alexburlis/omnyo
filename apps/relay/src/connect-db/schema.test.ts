@@ -17,9 +17,11 @@ import {
   server,
   user,
   validateLabel,
-} from "../src/index.js";
+} from "./index.js";
 
-const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
+const MIGRATIONS_DIR = fileURLToPath(
+  new URL("../../connect-db-migrations", import.meta.url),
+);
 
 const LABEL_CLAIM_TRIGGERS = [
   "machine_label_claim_delete",

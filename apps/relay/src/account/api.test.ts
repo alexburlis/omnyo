@@ -7,7 +7,7 @@ import {
   machine,
   server,
   sha256Hex,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import {
   type AccountDepsHarness,
   createAccountDepsHarness,

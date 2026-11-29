@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLive } from "../src/index.js";
+import { isLive } from "./index.js";
 
 describe("isLive", () => {
   const base = { now: 1_000_000, offlineAfterMs: 90_000 };

@@ -1,7 +1,7 @@
 import {
   CONNECT_SESSION_EXPIRES_IN_SECONDS,
   CONNECT_SESSION_UPDATE_AGE_SECONDS,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import { z } from "zod";
 import type { RelayDb } from "../db.js";
 import { liveMachineByHash, liveServerByHash } from "./resolve.js";

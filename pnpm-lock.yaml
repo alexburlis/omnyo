@@ -1027,9 +1027,6 @@ importers:
       '@hono/node-server':
         specifier: 2.1.6
         version: 2.1.6(hono@4.13.18)
-      '@omnyo/connect-db':
-        specifier: workspace:*
-        version: link:../../packages/connect-db
       '@omnyo/domain':
         specifier: workspace:*
         version: link:../../packages/domain
@@ -1697,37 +1694,6 @@ importers:
         specifier: 4.1.11
         version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.19.10)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@22.19.10)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@22.19.10)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.1)(yaml@2.8.3))
 
-  packages/connect-db:
-    dependencies:
-      drizzle-orm:
-        specifier: 0.45.2
-        version: 0.45.2(@cloudflare/workers-types@4.20260702.1)(@opentelemetry/api@1.9.1)(@types/better-sqlite3@7.6.13)(better-sqlite3@12.10.0)(gel@2.2.0)(kysely@0.29.3)(postgres@3.4.9)
-    devDependencies:
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      '@types/better-sqlite3':
-        specifier: ^7.6.12
-        version: 7.6.13
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.10
-      better-sqlite3:
-        specifier: 12.10.0
-        version: 12.10.0
-      drizzle-kit:
-        specifier: ^0.30.0
-        version: 0.30.6
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-      vitest:
-        specifier: 4.1.11
-        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.19.10)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@22.19.10)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@22.19.10)(esbuild@0.25.0)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.1)(yaml@2.8.3))
-
   packages/db:
     dependencies:
       '@omnyo/config':
@@ -1766,7 +1732,7 @@ importers:
         version: typescript@7.0.2
       vitest:
         specifier: 4.1.11
-        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.19.10)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@22.19.10)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@22.19.10)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.1)(yaml@2.8.3))
+        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.19.10)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@22.19.10)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@22.19.10)(esbuild@0.25.0)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.1)(yaml@2.8.3))
 
   packages/desktop-contract:
     dependencies:

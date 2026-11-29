@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { machine } from "@omnyo/connect-db";
+import { machine } from "../connect-db/index.js";
 import { eq } from "drizzle-orm";
 import {
   createConnectCode,

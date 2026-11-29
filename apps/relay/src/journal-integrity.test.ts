@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { account, user } from "@omnyo/connect-db";
+import { account, user } from "./connect-db/index.js";
 import {
   COMMAND_FAILED_EXIT_CODE,
   type RelayCommandIo,

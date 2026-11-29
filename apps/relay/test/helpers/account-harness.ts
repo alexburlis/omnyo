@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { vi } from "vitest";
-import { user } from "@omnyo/connect-db";
+import { user } from "../../src/connect-db/index.js";
 import type { AccountRevocation, Deps } from "../../src/account/api.js";
 import { createAccountApp } from "../../src/account/routes.js";
 import type { RelayAuthService } from "../../src/auth/auth-service.js";

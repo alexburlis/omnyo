@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt } from "drizzle-orm";
-import { sha256HexSync, verification } from "@omnyo/connect-db";
+import { sha256HexSync, verification } from "../connect-db/index.js";
 import { z } from "zod";
 import type { RelayDb } from "../db.js";
 import { NONCE_COOKIE, hostCookieWithMaxAge } from "./cookies.js";

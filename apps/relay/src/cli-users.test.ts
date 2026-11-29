@@ -15,7 +15,7 @@ import {
   server,
   session,
   user,
-} from "@omnyo/connect-db";
+} from "./connect-db/index.js";
 import {
   DELETE_USER_COMMAND,
   type RelayCommandIo,

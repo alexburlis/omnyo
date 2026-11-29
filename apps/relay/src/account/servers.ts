@@ -5,7 +5,7 @@ import {
   SERVER_OFFLINE_AFTER_MS,
   server,
   type TunnelConnectedLookup,
-} from "@omnyo/connect-db";
+} from "../connect-db/index.js";
 import { type DeviceIdentity, deviceBelongsToServer } from "../gate/resolve.js";
 
 export interface AccountServerListing {
