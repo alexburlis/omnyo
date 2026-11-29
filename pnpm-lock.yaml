@@ -221,9 +221,6 @@ importers:
       '@omnyo/shared-ui':
         specifier: workspace:*
         version: link:../../packages/shared-ui
-      '@omnyo/templates':
-        specifier: workspace:*
-        version: link:../../packages/templates
       '@omnyo/text-utils':
         specifier: workspace:*
         version: link:../../packages/text-utils
@@ -435,6 +432,9 @@ importers:
       '@omnyo/plugin-registry':
         specifier: workspace:*
         version: link:../../packages/plugin-registry
+      '@omnyo/templates':
+        specifier: workspace:*
+        version: link:../../packages/templates
       '@omnyo/test-helpers':
         specifier: workspace:*
         version: link:../../packages/test-helpers
