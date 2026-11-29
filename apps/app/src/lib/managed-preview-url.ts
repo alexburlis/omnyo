@@ -26,7 +26,7 @@ export function parseManagedPreviewHref(
     if (!match) return null;
     const previewId = decodeURIComponent(match[1]);
 
-    if (!previewId || /[\/\\\u0000-\u001f\u007f]/u.test(previewId)) return null;
+    if (!previewId || /[/\\\u0000-\u001f\u007f]/u.test(previewId)) return null;
 
     return {
       previewId,

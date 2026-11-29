@@ -12,7 +12,10 @@ import {
   MarkdownPreview,
   type MarkdownThreadMentions,
 } from "../../ui/markdown-preview.js";
-import type { MarkdownLinkRouting } from "@/components/ui/markdown-link-routing.js";
+import {
+  buildMarkdownMessageLinkRouting,
+  type MarkdownLinkRouting,
+} from "@/components/ui/markdown-link-routing.js";
 import {
   parseLocalFileHref,
   resolveRelativeLocalFileHref,
@@ -87,7 +90,6 @@ import {
 import type { ThreadTimelinePluginMessageAction } from "./types.js";
 import { TurnGitPill } from "./TurnGitPill.js";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
-import { buildMarkdownMessageLinkRouting } from "@/components/ui/markdown-message-link-routing";
 
 type ConversationMessageRowIdentity = Pick<
   TimelineRowBase,

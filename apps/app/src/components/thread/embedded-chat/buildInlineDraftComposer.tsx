@@ -1,0 +1,89 @@
+import type { PromptDraftState } from "@omnyo/client-core";
+import {
+  FollowUpPromptBox,
+  type FollowUpComposerProps,
+  type FollowUpPromptBoxProps,
+  type FollowUpSubmitMode,
+} from "@/components/promptbox/FollowUpPromptBox";
+import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
+
+export interface InlineDraftComposerOptions {
+  attachments: FollowUpPromptBoxProps["attachments"];
+  canModifierSubmit: boolean;
+  compactPromptPlaceholder: string;
+  composerId?: string;
+  draft: PromptDraftState;
+  editFocusNonce: number;
+  execution: FollowUpPromptBoxProps["execution"];
+  focusSessionKey: string | number;
+  historyResetKey?: string;
+  isSubmitting: boolean;
+  onChangeMessage: FollowUpComposerProps["onChangeMessage"];
+  onEscape?: FollowUpComposerProps["onEscape"];
+  onSelectHistoryEntry: (draft: PromptDraftState) => void;
+  permission: FollowUpPromptBoxProps["permission"];
+  pluginComposerHost: PluginComposerHost | null;
+  promptActions: FollowUpPromptBoxProps["promptActions"];
+  promptPlaceholder: string;
+  submit: () => void;
+  submitMode: FollowUpSubmitMode;
+  submitTitle?: string;
+  suppressPluginComposerCustomizations?: boolean;
+  textEffects: FollowUpPromptBoxProps["textEffects"];
+  threadRuntimeDisplayStatus: FollowUpComposerProps["threadRuntimeDisplayStatus"];
+  typeahead: FollowUpPromptBoxProps["typeahead"];
+  collapseResetKey: string;
+}
+
+export function buildInlineDraftComposer(options: InlineDraftComposerOptions) {
+  return (
+    <FollowUpPromptBox
+      id={options.composerId}
+      attachments={options.attachments}
+      attention={null}
+      stack={null}
+      queuedMessageCount={0}
+      composer={{
+        history: {
+          currentDraft: options.draft,
+          entries: [],
+          onSelectEntry: options.onSelectHistoryEntry,
+          ...(options.historyResetKey !== undefined
+            ? { resetKey: options.historyResetKey }
+            : {}),
+        },
+        isFollowUpSubmitting: options.isSubmitting,
+        message: options.draft.text,
+        mentionRanges: options.draft.mentions,
+        onChangeMessage: options.onChangeMessage,
+        onModifierSubmit: options.submit,
+        onSubmit: options.submit,
+        onEscape: options.onEscape,
+        submitTitle: options.submitTitle,
+        compactPromptPlaceholder: options.compactPromptPlaceholder,
+        promptPlaceholder: options.promptPlaceholder,
+        canModifierSubmit: options.canModifierSubmit,
+        steerActiveThreadOnEnter: false,
+        submitMode: options.submitMode,
+        threadRuntimeDisplayStatus: options.threadRuntimeDisplayStatus,
+      }}
+      pluginComposerHost={options.pluginComposerHost}
+      pluginComposerScope={options.pluginComposerHost?.scope ?? null}
+      suppressPluginComposerCustomizations={
+        options.suppressPluginComposerCustomizations
+      }
+      textEffects={options.textEffects}
+      contextWindowUsage={null}
+      execution={options.execution}
+      executionReadOnly
+      permission={options.permission}
+      permissionReadOnly
+      typeahead={options.typeahead}
+      promptActions={options.promptActions}
+      collapseResetKey={options.collapseResetKey}
+      focusEndKey={`${options.focusSessionKey}:${options.editFocusNonce}`}
+      isPrimaryComposer={false}
+      showScrollToBottomButton={false}
+    />
+  );
+}

@@ -4,13 +4,10 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appSettingsSchema, type Host } from "@omnyo/domain";
 import { makeHost as makeHostFixture } from "@omnyo/test-helpers/domain-fixtures";
@@ -24,7 +21,6 @@ import {
   HOST_DAEMON_PROTOCOL_VERSION,
   type ProviderCliKey,
 } from "@omnyo/host-daemon-contract";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type {
   ProviderCliIssue,
   ProviderCliActionableIssue,
@@ -39,6 +35,7 @@ import { appToast } from "@/components/ui/app-toast";
 import { formatScheduledTime } from "@/lib/relative-time";
 import { sdk } from "@/lib/sdk";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { useDesktopUpdateInfo } from "@/hooks/useDesktopUpdateInfo";
 import {
   type UpdateInventory,
@@ -49,16 +46,9 @@ import {
   UpdatesSettingsSection,
 } from "./UpdatesSettingsSection";
 
-vi.mock("@/components/ui/app-toast", () => ({
-  appToast: {
-    dismiss: vi.fn(),
-    error: vi.fn(),
-    loading: vi.fn(),
-    message: vi.fn(),
-    success: vi.fn(),
-    warning: vi.fn(),
-  },
-}));
+vi.mock("@/components/ui/app-toast", async () =>
+  (await import("@/test/mocks/toast")).createAppToastMock(),
+);
 
 vi.mock("@/lib/sdk", async () => {
   const { makeProviderInfo } =
@@ -284,20 +274,30 @@ function makeMachine(args: {
   };
 }
 
-function makeInventory(overrides: Partial<UpdateInventory>): UpdateInventory {
+const DEFAULT_SYSTEM_VERSION: NonNullable<UpdateInventory["systemVersion"]> = {
+  currentVersion: "0.0.5",
+  latestVersion: "0.0.5",
+  currentCommit: null,
+  installKind: "npm",
+  source: "npm",
+  updateAvailable: false,
+  isDevelopment: false,
+  upgradeCommand: "npx omnyo-app@latest",
+};
+
+function makeSystemVersion(
+  overrides: Partial<NonNullable<UpdateInventory["systemVersion"]>> = {},
+): NonNullable<UpdateInventory["systemVersion"]> {
+  return { ...DEFAULT_SYSTEM_VERSION, ...overrides };
+}
+
+function makeInventory(
+  overrides: Partial<UpdateInventory> = {},
+): UpdateInventory {
   return {
     appUpdate: undefined,
     isLoading: false,
-    systemVersion: {
-      currentVersion: "0.0.5",
-      latestVersion: "0.0.5",
-      currentCommit: null,
-      installKind: "npm",
-      source: "npm",
-      updateAvailable: false,
-      isDevelopment: false,
-      upgradeCommand: "npx omnyo-app@latest",
-    },
+    systemVersion: DEFAULT_SYSTEM_VERSION,
     desktopInfo: null,
     desktopApi: null,
     isDesktop: false,
@@ -312,6 +312,40 @@ function makeInventory(overrides: Partial<UpdateInventory>): UpdateInventory {
   };
 }
 
+function setInventory(overrides: Partial<UpdateInventory> = {}): void {
+  useUpdateInventoryMock.mockReturnValue(makeInventory(overrides));
+}
+
+function makeDesktopInfo(
+  overrides: Partial<OmnyoDesktopInfo> = {},
+): OmnyoDesktopInfo {
+  return {
+    downloadState: "idle",
+    lastCheckedAt: null,
+    latestVersion: "0.0.6",
+    pendingVersion: null,
+    platform: "macos",
+    updateAvailable: false,
+    updateDownloaded: false,
+    version: "0.0.5",
+    ...overrides,
+  };
+}
+
+function setDesktopState(options: {
+  api?: Partial<OmnyoDesktopApi>;
+  info?: OmnyoDesktopInfo;
+  inventory?: Partial<UpdateInventory>;
+}): void {
+  const desktopApi = { ...options.api } as OmnyoDesktopApi;
+  useDesktopUpdateInfoMock.mockReturnValue({
+    desktopApi,
+    desktopInfo: options.info ?? null,
+    isDesktop: true,
+  });
+  setInventory({ desktopInfo: options.info ?? null, ...options.inventory });
+}
+
 function machineDetailIsClosed(row: Element): boolean {
   const detail = row.querySelector("[data-updates-machine-detail]");
 
@@ -322,19 +356,10 @@ function machineDetailIsClosed(row: Element): boolean {
 }
 
 function renderSection(): void {
-  render(
-    <MemoryRouter>
-      <TooltipProvider>
-        <QueryClientProvider
-          client={
-            new QueryClient({ defaultOptions: { queries: { retry: false } } })
-          }
-        >
-          <UpdatesSettingsSection />
-        </QueryClientProvider>
-      </TooltipProvider>
-    </MemoryRouter>,
-  );
+  renderWithProviders(<UpdatesSettingsSection />, {
+    router: true,
+    tooltip: true,
+  });
 }
 
 const useDesktopUpdateInfoMock = vi.mocked(useDesktopUpdateInfo);
@@ -364,26 +389,16 @@ function makeAppUpdateStatus(
   };
 }
 
-function useWebApp(): void {
+beforeEach(() => {
   useDesktopUpdateInfoMock.mockReturnValue({
     desktopApi: null,
     desktopInfo: null,
     isDesktop: false,
   });
-  useUpdateInventoryMock.mockReturnValue(makeInventory({}));
-  vi.mocked(sdk.system.version).mockResolvedValue({
-    currentVersion: "0.0.5",
-    isDevelopment: false,
-    latestVersion: "0.0.6",
-    currentCommit: null,
-    installKind: "npm",
-    source: "npm",
-    updateAvailable: true,
-    upgradeCommand: "npx omnyo-app@latest",
-  });
-}
-
-beforeEach(() => {
+  setInventory();
+  vi.mocked(sdk.system.version).mockResolvedValue(
+    makeSystemVersion({ latestVersion: "0.0.6", updateAvailable: true }),
+  );
   vi.mocked(sdk.system.config).mockResolvedValue(
     makeSystemConfig({ primaryHostId: "host_primary" }),
   );
@@ -415,7 +430,6 @@ afterEach(() => {
 
 describe("UpdatesSettingsSection", () => {
   it("saves the default-on startup CLI setting and reloads the saved choice", async () => {
-    useWebApp();
     let config = makeSystemConfig({ primaryHostId: "host_primary" });
     vi.mocked(sdk.system.config).mockImplementation(async () => config);
     vi.mocked(sdk.system.updateGeneralSettings).mockImplementation(
@@ -462,8 +476,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows a startup failure on the collapsed machine even when its CLIs are current", () => {
-    useWebApp();
-
     const machine = makeMachine({
       host: makeHost({ id: "host_primary", name: "workstation" }),
     });
@@ -485,7 +497,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("credits upstream bb and opens its repository externally", () => {
-    useWebApp();
     renderSection();
 
     const credit = document.querySelector("[data-upstream-credit]");
@@ -504,11 +515,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("checks for updates once when the view mounts", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({ machines: [makeMachine({ host })] }),
@@ -527,11 +533,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("places fleet-wide Update all beside the Provider CLIs heading", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
         machines: [
@@ -587,11 +588,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("keeps a recently checked healthy fleet quiet and accessible", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
         machines: [
@@ -654,12 +650,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("does not claim up to date when the latest version is unknown", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
-
     const machine = makeMachine({
       host: makeHost({ id: "host_1", name: "workstation" }),
     });
@@ -683,11 +673,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("does not call an offline fleet all in sync", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
         machines: [
@@ -730,12 +715,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("lists only machines that need attention and folds the rest into the footer", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
-
     const stalledHost = makeHost({
       id: "host_3",
       name: "homelab",
@@ -793,12 +772,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("treats a recent daemon protocol mismatch as an automatic update", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
-
     const host = makeHost({
       id: "host_1",
       name: "homelab",
@@ -837,12 +810,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("explains and retries a daemon update that has stalled", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
-
     const host = makeHost({
       id: "host_1",
       name: "homelab",
@@ -899,11 +866,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("names a machine running a newer Omnyo than the server", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
         machines: [
@@ -929,12 +891,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("sweeps every machine stalled on the same Omnyo update", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
-
     const stalled = ["workstation", "studio-mac", "homelab"].map(
       (name, index) =>
         makeHost({
@@ -976,11 +932,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows one line per machine and its installed CLIs when expanded", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     const codexIssue = makeUpdateIssue({ provider: "codex" });
     useUpdateInventoryMock.mockReturnValue(
@@ -1068,11 +1019,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("names the updater from the command the machine reports", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
 
     const withCommand = (
@@ -1117,11 +1063,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("badges the client-local daemon independently from the server machine", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const primary = makeHost({ id: "host_primary", name: "workstation" });
     const local = makeHost({ id: "host_local", name: "studio-mac" });
     hostDaemon.localDaemonHostId = local.id;
@@ -1163,11 +1104,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("badges a lone server machine without marking it as this machine", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const primary = makeHost({ id: "host_primary", name: "workstation" });
     hostDaemon.localDaemonHostId = primary.id;
     useUpdateInventoryMock.mockReturnValue(
@@ -1198,11 +1134,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("lists Cursor updates with the other provider CLIs", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     const cursorIssue = makeUpdateIssue({ provider: "acp-cursor" });
     useUpdateInventoryMock.mockReturnValue(
@@ -1230,11 +1161,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("piles every outdated CLI onto its machine's single line", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
@@ -1271,11 +1197,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows one quiet line while provider checks are still running", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
@@ -1294,15 +1215,14 @@ describe("UpdatesSettingsSection", () => {
 
   it("ignores repeat Retry clicks while the retry is running", () => {
     const onClick = vi.fn();
-    render(
-      <TooltipProvider>
-        <UpdateActionButton
-          label="Retry on homelab now"
-          icon="RotateCcw"
-          loading
-          onClick={onClick}
-        />
-      </TooltipProvider>,
+    renderWithProviders(
+      <UpdateActionButton
+        label="Retry on homelab now"
+        icon="RotateCcw"
+        loading
+        onClick={onClick}
+      />,
+      { tooltip: true },
     );
 
     fireEvent.click(
@@ -1313,11 +1233,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("keeps error red on the reason and off the recovery", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
@@ -1340,11 +1255,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("leaves never-installed CLIs off an update page", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     const missingCodex = makeUpdateIssue({ provider: "codex" });
     useUpdateInventoryMock.mockReturnValue(
@@ -1381,11 +1291,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("swaps Update all for progress while every job is running or queued", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     const codexIssue = makeUpdateIssue({ provider: "codex" });
     const claudeIssue = makeUpdateIssue({ provider: "claude-code" });
@@ -1431,11 +1336,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("counts progress through an Update all batch", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
@@ -1460,41 +1360,34 @@ describe("UpdatesSettingsSection", () => {
       startInstall: startInstallMock,
     });
 
-    const queryClient = new QueryClient();
-
-    const tree = () => (
-      <MemoryRouter>
-        <TooltipProvider>
-          <QueryClientProvider client={queryClient}>
-            <UpdatesSettingsSection />
-          </QueryClientProvider>
-        </TooltipProvider>
-      </MemoryRouter>
-    );
-
     const progress = () =>
       document.querySelector("[data-updates-progress]")?.textContent ?? null;
 
     useProviderCliInstallRunnerMock.mockReturnValue(
       runner("host_1:codex", ["host_1:claude-code", "host_1:acp-cursor"]),
     );
-    const view = render(tree());
+
+    const view = renderWithProviders(<UpdatesSettingsSection />, {
+      router: true,
+      tooltip: true,
+    });
+
     expect(progress()).toBe("Updating 1 of 3");
 
     useProviderCliInstallRunnerMock.mockReturnValue(
       runner("host_1:claude-code", ["host_1:acp-cursor"]),
     );
-    view.rerender(tree());
+    view.rerender(<UpdatesSettingsSection />);
     expect(progress()).toBe("Updating 2 of 3");
 
     useProviderCliInstallRunnerMock.mockReturnValue(
       runner("host_1:acp-cursor", []),
     );
-    view.rerender(tree());
+    view.rerender(<UpdatesSettingsSection />);
     expect(progress()).toBe("Updating 3 of 3");
 
     useProviderCliInstallRunnerMock.mockReturnValue(runner(null, []));
-    view.rerender(tree());
+    view.rerender(<UpdatesSettingsSection />);
     expect(progress()).toBeNull();
     expect(
       screen.getByRole("button", { name: "Update all 3 CLI tools now" }),
@@ -1502,11 +1395,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("keeps a provider update failure and its command log on the machine", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     const issue = makeUpdateIssue({ provider: "claude-code" });
 
@@ -1575,12 +1463,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("forces the web update check and shows the upgrade command inline", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
-
     const availableVersion = {
       currentVersion: "0.0.5",
       latestVersion: "0.0.6",
@@ -1628,7 +1510,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows private server release ownership without reporting an npm failure", async () => {
-    useWebApp();
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
         systemVersion: {
@@ -1670,33 +1551,20 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("checks for desktop updates through the desktop bridge", async () => {
-    const desktopInfo: OmnyoDesktopInfo = {
+    const desktopInfo = makeDesktopInfo({
       downloadState: "downloaded",
-      lastCheckedAt: null,
-      latestVersion: "0.0.6",
       pendingVersion: "0.0.6",
-      platform: "macos",
       updateAvailable: true,
       updateDownloaded: true,
-      version: "0.0.5",
-    };
+    });
 
     const checkForUpdates = vi.fn().mockResolvedValue(desktopInfo);
     const installUpdate = vi.fn().mockResolvedValue(undefined);
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: {
-        checkForUpdates,
-        installUpdate,
-      } as unknown as OmnyoDesktopApi,
-      desktopInfo,
-      isDesktop: true,
+    setDesktopState({
+      api: { checkForUpdates, installUpdate },
+      info: desktopInfo,
+      inventory: { desktopUpdateReady: true },
     });
-    useUpdateInventoryMock.mockReturnValue(
-      makeInventory({
-        desktopInfo,
-        desktopUpdateReady: true,
-      }),
-    );
 
     renderSection();
 
@@ -1718,24 +1586,13 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("explains an unknown desktop release and retries through the desktop bridge", async () => {
-    const desktopInfo: OmnyoDesktopInfo = {
-      downloadState: "idle",
+    const desktopInfo = makeDesktopInfo({
       lastCheckedAt: "2026-07-19T00:00:00.000Z",
       latestVersion: null,
-      pendingVersion: null,
-      platform: "macos",
-      updateAvailable: false,
-      updateDownloaded: false,
-      version: "0.0.5",
-    };
+    });
 
     const checkForUpdates = vi.fn().mockResolvedValue(desktopInfo);
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: { checkForUpdates } as unknown as OmnyoDesktopApi,
-      desktopInfo,
-      isDesktop: true,
-    });
-    useUpdateInventoryMock.mockReturnValue(makeInventory({ desktopInfo }));
+    setDesktopState({ api: { checkForUpdates }, info: desktopInfo });
 
     renderSection();
     await waitFor(() => {
@@ -1788,22 +1645,8 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("does not claim a legacy desktop shell is downloading an available update", () => {
-    const desktopInfo: OmnyoDesktopInfo = {
-      lastCheckedAt: null,
-      latestVersion: "0.0.6",
-      pendingVersion: null,
-      platform: "macos",
-      updateAvailable: true,
-      updateDownloaded: false,
-      version: "0.0.5",
-    };
-
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: {} as OmnyoDesktopApi,
-      desktopInfo,
-      isDesktop: true,
-    });
-    useUpdateInventoryMock.mockReturnValue(makeInventory({ desktopInfo }));
+    const desktopInfo = makeDesktopInfo({ updateAvailable: true });
+    setDesktopState({ info: desktopInfo });
 
     renderSection();
 
@@ -1812,24 +1655,13 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("retries a failed desktop download through the desktop bridge", async () => {
-    const desktopInfo: OmnyoDesktopInfo = {
+    const desktopInfo = makeDesktopInfo({
       downloadState: "failed",
-      lastCheckedAt: null,
-      latestVersion: "0.0.6",
-      pendingVersion: null,
-      platform: "macos",
       updateAvailable: true,
-      updateDownloaded: false,
-      version: "0.0.5",
-    };
+    });
 
     const checkForUpdates = vi.fn().mockResolvedValue(desktopInfo);
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: { checkForUpdates } as unknown as OmnyoDesktopApi,
-      desktopInfo,
-      isDesktop: true,
-    });
-    useUpdateInventoryMock.mockReturnValue(makeInventory({ desktopInfo }));
+    setDesktopState({ api: { checkForUpdates }, info: desktopInfo });
 
     renderSection();
     await waitFor(() => {
@@ -1845,11 +1677,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("runs every actionable provider update across machines from Update all", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const laptop = makeHost({ id: "host_1", name: "laptop" });
     const homelab = makeHost({ id: "host_2", name: "homelab" });
     const laptopIssue = makeUpdateIssue({ provider: "codex" });
@@ -1890,11 +1717,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows an external Claude installation as a manual update without an update button", () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     const host = makeHost({ id: "host_1", name: "workstation" });
     const issue = makeManualUpdateIssue({ provider: "claude-code" });
     useUpdateInventoryMock.mockReturnValue(
@@ -1924,11 +1746,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("omits an empty machine container", async () => {
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: null,
-      desktopInfo: null,
-      isDesktop: false,
-    });
     useUpdateInventoryMock.mockReturnValue(makeInventory({ machines: [] }));
 
     renderSection();
@@ -1939,7 +1756,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("updates Omnyo from the app when the launcher supports it", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(makeAppUpdateStatus());
     vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(
       makeAppUpdateStatus({
@@ -1972,7 +1788,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("asks before an update interrupts running threads", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
       makeAppUpdateStatus({ runningThreadCount: 2 }),
     );
@@ -2002,7 +1817,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("asks for confirmation when threads started after the status was fetched", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(makeAppUpdateStatus());
     vi.mocked(sdk.system.applyAppUpdate)
       .mockRejectedValueOnce(
@@ -2070,7 +1884,6 @@ describe("UpdatesSettingsSection", () => {
     });
 
   it("installs a private server update once running chats finish without interrupting them", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
       makePrivateUpdateStatus({ runningThreadCount: 2 }),
     );
@@ -2103,7 +1916,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("updates a waiting private update now, resuming chats, or cancels it", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
       makePrivateUpdateStatus({
         activity: waitingForThreads,
@@ -2157,8 +1969,6 @@ describe("UpdatesSettingsSection", () => {
   it.each(["idle", "preparing"] as const)(
     "can force an idle-only private offer in Settings when %s",
     async (phase) => {
-      useWebApp();
-
       const status = makePrivateUpdateStatus({
         available: {
           activation: "idle-only",
@@ -2208,7 +2018,6 @@ describe("UpdatesSettingsSection", () => {
   );
 
   it("retries an unavailable release check from the app row", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
       makeAppUpdateStatus({
         available: null,
@@ -2273,7 +2082,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows why a source checkout could not check for updates", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
       makeAppUpdateStatus({
         available: null,
@@ -2299,7 +2107,6 @@ describe("UpdatesSettingsSection", () => {
   it.each(["failed", "cancelled"] as const)(
     "renders the appropriate update controls for a %s result",
     async (outcome) => {
-      useWebApp();
       vi.mocked(sdk.system.appUpdate).mockResolvedValue(
         makeAppUpdateStatus({
           lastResult: {
@@ -2345,7 +2152,6 @@ describe("UpdatesSettingsSection", () => {
   );
 
   it("shows worker blockers and their code while waiting to restart", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
       makeAppUpdateStatus({
         activity: {
@@ -2370,7 +2176,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("shows uncertain handoff recovery details instead of ongoing worker progress", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
       makeAppUpdateStatus({
         activity: {
@@ -2402,7 +2207,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("keeps acknowledged update failures available for inspection and retry", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
       makeAppUpdateStatus({
         lastResult: {
@@ -2433,7 +2237,6 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("marks a failed update once when no retry is available", async () => {
-    useWebApp();
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(
       makeAppUpdateStatus({
         available: null,
@@ -2483,7 +2286,6 @@ describe("UpdatesSettingsSection", () => {
   ])(
     "does not claim freshness without a relevant check: %j",
     async (version) => {
-      useWebApp();
       useUpdateInventoryMock.mockReturnValue(
         makeInventory({
           machines: [
@@ -2542,7 +2344,6 @@ describe("UpdatesSettingsSection", () => {
   it.each([true, false])(
     "explains why a source checkout cannot update without an action (incoming: %s)",
     async (incoming) => {
-      useWebApp();
       useUpdateInventoryMock.mockReturnValue(
         makeInventory({
           systemVersion: {
@@ -2603,25 +2404,11 @@ describe("UpdatesSettingsSection", () => {
   );
 
   function useDesktopApp(): { checkForUpdates: ReturnType<typeof vi.fn> } {
-    const desktopInfo: OmnyoDesktopInfo = {
-      downloadState: "idle",
-      lastCheckedAt: null,
-      latestVersion: "0.0.5",
-      pendingVersion: null,
-      platform: "macos",
-      updateAvailable: false,
-      updateDownloaded: false,
-      version: "0.0.5",
-    };
-
+    const desktopInfo = makeDesktopInfo({ latestVersion: "0.0.5" });
     const checkForUpdates = vi.fn().mockResolvedValue(desktopInfo);
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: {
-        checkForUpdates,
-        installUpdate: vi.fn(),
-      } as unknown as OmnyoDesktopApi,
-      desktopInfo,
-      isDesktop: true,
+    setDesktopState({
+      api: { checkForUpdates, installUpdate: vi.fn() },
+      info: desktopInfo,
     });
 
     return { checkForUpdates };
@@ -2676,25 +2463,20 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("adds a Desktop row under Server only while the desktop needs an update", async () => {
-    const desktopInfo: OmnyoDesktopInfo = {
+    const desktopInfo = makeDesktopInfo({
       downloadState: "downloaded",
-      lastCheckedAt: null,
-      latestVersion: "0.0.6",
       pendingVersion: "0.0.6",
-      platform: "macos",
       updateAvailable: true,
       updateDownloaded: true,
-      version: "0.0.5",
-    };
+    });
 
     const installUpdate = vi.fn().mockResolvedValue(undefined);
-    useDesktopUpdateInfoMock.mockReturnValue({
-      desktopApi: {
+    setDesktopState({
+      api: {
         checkForUpdates: vi.fn().mockResolvedValue(desktopInfo),
         installUpdate,
-      } as unknown as OmnyoDesktopApi,
-      desktopInfo,
-      isDesktop: true,
+      },
+      info: desktopInfo,
     });
     useUpdateInventoryMock.mockReturnValue(desktopFleet());
     vi.mocked(sdk.system.appUpdate).mockResolvedValue(makeAppUpdateStatus());

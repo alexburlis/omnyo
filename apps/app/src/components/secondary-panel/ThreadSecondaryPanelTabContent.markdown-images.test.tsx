@@ -2,13 +2,7 @@
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  HostFilePreviewTabContent,
-  HostScopedFilePreviewTabContent,
-  ProjectFilePreviewTabContent,
-  ThreadStorageFilePreviewTabContent,
-  WorkspaceFilePreviewTabContent,
-} from "./ThreadSecondaryPanelTabContent";
+import { FilePreviewTabContent } from "./ThreadSecondaryPanelTabContent";
 import type { FilePreview } from "@omnyo/client-core";
 
 const projectPreviewQuery = vi.hoisted(() =>
@@ -94,7 +88,8 @@ it("renders project HTML through the selected host's file route", () => {
   });
 
   const view = render(
-    <ProjectFilePreviewTabContent
+    <FilePreviewTabContent
+      variant="project"
       activePath="docs/report.html"
       environmentId={null}
       hostId="host_preview"
@@ -113,7 +108,8 @@ it("renders project HTML through the selected host's file route", () => {
 describe("secondary-panel Markdown image routing", () => {
   it("routes workspace images when the preview caller supplies no routing", () => {
     render(
-      <WorkspaceFilePreviewTabContent
+      <FilePreviewTabContent
+        variant="workspace"
         activePath="docs/readme.md"
         environmentId="env_preview"
         isPanelOpen
@@ -135,7 +131,8 @@ describe("secondary-panel Markdown image routing", () => {
 
   it("routes project images through the selected project source", () => {
     render(
-      <ProjectFilePreviewTabContent
+      <FilePreviewTabContent
+        variant="project"
         activePath="docs/readme.md"
         environmentId={null}
         hostId="host_preview"
@@ -157,7 +154,8 @@ describe("secondary-panel Markdown image routing", () => {
 
   it("routes thread host-file images through the host content endpoint", () => {
     render(
-      <HostFilePreviewTabContent
+      <FilePreviewTabContent
+        variant="host"
         activePath="/workspace/docs/readme.md"
         copyPath="/workspace/docs/readme.md"
         environmentId="env_preview"
@@ -178,7 +176,8 @@ describe("secondary-panel Markdown image routing", () => {
 
   it("confines host-scoped relative images to the previewed folder", () => {
     render(
-      <HostScopedFilePreviewTabContent
+      <FilePreviewTabContent
+        variant="host-scoped"
         activePath="/workspace/docs/readme.md"
         hostId="host_preview"
         isPanelOpen
@@ -195,7 +194,8 @@ describe("secondary-panel Markdown image routing", () => {
 
   it("routes thread-storage images when the preview caller supplies no routing", () => {
     render(
-      <ThreadStorageFilePreviewTabContent
+      <FilePreviewTabContent
+        variant="thread-storage"
         activePath="docs/readme.md"
         isPanelOpen
         lineRange={null}

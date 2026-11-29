@@ -12,23 +12,11 @@ import { useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { ExpandablePanel } from "./disclosure";
 import { layoutAnimationInFlightCountAtom } from "./layoutAnimationAtoms.js";
 
-class ResizeObserverStub implements ResizeObserver {
-  static instances: ResizeObserverStub[] = [];
-
-  constructor(readonly callback: ResizeObserverCallback) {
-    ResizeObserverStub.instances.push(this);
-  }
-
-  observe: ResizeObserver["observe"] = vi.fn();
-  unobserve: ResizeObserver["unobserve"] = vi.fn();
-  disconnect: ResizeObserver["disconnect"] = vi.fn();
-}
-
 afterEach(() => {
-  ResizeObserverStub.instances.length = 0;
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -48,21 +36,9 @@ function renderPanel(isExpanded: boolean) {
   );
 }
 
-function fireResize(entries: ResizeObserverEntry[] = []): void {
-  const observer = ResizeObserverStub.instances.at(-1);
-
-  if (!observer) {
-    throw new Error("No ResizeObserver was installed");
-  }
-
-  act(() => {
-    observer.callback(entries, observer);
-  });
-}
-
 describe("ExpandablePanel body height", () => {
   it("lets resize observation measure mounting and streaming content without synchronous layout reads", () => {
-    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    const resizeObserver = installControlledResizeObserver();
     const readHeight = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get");
     const view = renderPanel(true);
     view.rerender(
@@ -81,21 +57,23 @@ describe("ExpandablePanel body height", () => {
       ?.parentElement;
 
     if (!target) throw new Error("Panel content was not rendered");
-    fireResize([
-      {
-        target,
-        borderBoxSize: [{ blockSize: 120, inlineSize: 320 }],
-        contentBoxSize: [{ blockSize: 120, inlineSize: 320 }],
-        devicePixelContentBoxSize: [],
-        contentRect: new DOMRect(0, 0, 320, 120),
-      },
-    ]);
+    act(() => {
+      resizeObserver.trigger([
+        {
+          target,
+          borderBoxSize: [{ blockSize: 120, inlineSize: 320 }],
+          contentBoxSize: [{ blockSize: 120, inlineSize: 320 }],
+          devicePixelContentBoxSize: [],
+          contentRect: new DOMRect(0, 0, 320, 120),
+        },
+      ]);
+    });
     expect(target.parentElement?.style.height).toBe("120px");
     expect(readHeight).not.toHaveBeenCalled();
   });
 
   it("snaps content growth inside an open body but eases the toggle", () => {
-    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    const resizeObserver = installControlledResizeObserver();
     const view = renderPanel(true);
 
     const region =
@@ -108,7 +86,7 @@ describe("ExpandablePanel body height", () => {
 
     expect(region.style.transitionDuration).toBe("0s");
 
-    fireResize();
+    act(() => resizeObserver.trigger());
     expect(region.style.transitionDuration).toBe("0s");
 
     view.rerender(
@@ -124,7 +102,7 @@ describe("ExpandablePanel body height", () => {
     expect(region.style.transitionDuration).toBe("");
 
     vi.spyOn(performance, "now").mockReturnValue(performance.now() + 10_000);
-    fireResize();
+    act(() => resizeObserver.trigger());
     expect(region.style.transitionDuration).toBe("0s");
   });
 });
@@ -188,7 +166,7 @@ describe("ExpandablePanel deferred body realization", () => {
   });
 
   it("keeps the preview, its height and the in-flight window until the body's commit", () => {
-    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    const resizeObserver = installControlledResizeObserver();
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
       function (this: HTMLElement) {
         return this.textContent?.length ?? 0;
@@ -209,7 +187,7 @@ describe("ExpandablePanel deferred body realization", () => {
       throw new Error("Panel body region was not rendered");
     }
 
-    fireResize();
+    act(() => resizeObserver.trigger());
     const previewHeight = `${"Collapsed summary".length}px`;
     const bodyHeight = `${"Expanded body".length}px`;
     expect(region.style.height).toBe(previewHeight);

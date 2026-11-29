@@ -22,8 +22,10 @@ import { RouteAnchor } from "@/components/ui/app-route-anchor.js";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import { sdk } from "@/lib/sdk";
 import { AUTOMATION_DETAIL_ROUTE_PATH } from "@/lib/route-paths";
-import type { MarkdownLinkRouting } from "@/components/ui/markdown-link-routing.js";
-import { buildMarkdownMessageLinkRouting } from "@/components/ui/markdown-message-link-routing";
+import {
+  buildMarkdownMessageLinkRouting,
+  type MarkdownLinkRouting,
+} from "@/components/ui/markdown-link-routing.js";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import {

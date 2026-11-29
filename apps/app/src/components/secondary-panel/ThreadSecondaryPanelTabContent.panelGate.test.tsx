@@ -12,9 +12,8 @@ import {
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
+  FilePreviewTabContent,
   GitDiffTabContent,
-  HostScopedFilePreviewTabContent,
-  WorkspaceFilePreviewTabContent,
 } from "./ThreadSecondaryPanelTabContent";
 
 vi.mock("@/lib/sdk", () => ({
@@ -115,7 +114,8 @@ describe("WorkspaceFilePreviewTabContent panel gating", () => {
 
     const renderTab = (isPanelOpen: boolean) => (
       <Wrapper>
-        <WorkspaceFilePreviewTabContent
+        <FilePreviewTabContent
+          variant="workspace"
           activePath={PREVIEW_PATH}
           environmentId={ENVIRONMENT_ID}
           isPanelOpen={isPanelOpen}
@@ -153,7 +153,8 @@ describe("HostScopedFilePreviewTabContent panel gating", () => {
 
     const renderTab = (isPanelOpen: boolean) => (
       <Wrapper>
-        <HostScopedFilePreviewTabContent
+        <FilePreviewTabContent
+          variant="host-scoped"
           activePath="/tmp/example.txt"
           hostId="host-1"
           isPanelOpen={isPanelOpen}

@@ -9,9 +9,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useContext, useLayoutEffect, useState } from "react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
+import { renderWithProviders } from "@/test/renderWithProviders";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { carryQueuedMessageRenderKey } from "@/hooks/cache-owners/queued-message-render-keys";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PromptInput, ThreadQueuedMessage } from "@omnyo/domain";
@@ -41,21 +43,43 @@ const bottomAnchorMocks = vi.hoisted(() => ({
   scrollElement: null as HTMLElement | null,
 }));
 
+type DefaultedQueuedProps =
+  | "attachedToComposer"
+  | "sendAction"
+  | "sendDisabled"
+  | "actionDisabled"
+  | "processingMessageId"
+  | "processingAction"
+  | "onSend"
+  | "onReorder"
+  | "onSetGroupBoundary"
+  | "onEdit"
+  | "onDelete";
+
 function QueuedMessagesList({
   attachedToComposer = true,
   sendAction = "send-now",
+  sendDisabled = false,
+  actionDisabled = false,
+  processingMessageId = null,
+  processingAction = null,
+  onSend = noop,
+  onReorder = noop,
+  onSetGroupBoundary = noop,
+  onEdit = noop,
+  onDelete = noop,
   defaultExpanded = false,
   onExpandedChange,
   ...props
 }: Omit<
   QueuedMessagesListProps,
-  "attachedToComposer" | "sendAction" | "expanded" | "onExpandedChange"
-> & {
-  attachedToComposer?: boolean;
-  sendAction?: QueuedMessagesListProps["sendAction"];
-  defaultExpanded?: boolean;
-  onExpandedChange?: QueuedMessagesListProps["onExpandedChange"];
-}) {
+  DefaultedQueuedProps | "expanded" | "onExpandedChange"
+> &
+  Partial<
+    Pick<QueuedMessagesListProps, DefaultedQueuedProps | "onExpandedChange">
+  > & {
+    defaultExpanded?: boolean;
+  }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   return (
@@ -63,6 +87,15 @@ function QueuedMessagesList({
       {...props}
       attachedToComposer={attachedToComposer}
       sendAction={sendAction}
+      sendDisabled={sendDisabled}
+      actionDisabled={actionDisabled}
+      processingMessageId={processingMessageId}
+      processingAction={processingAction}
+      onSend={onSend}
+      onReorder={onReorder}
+      onSetGroupBoundary={onSetGroupBoundary}
+      onEdit={onEdit}
+      onDelete={onDelete}
       expanded={expanded}
       onExpandedChange={(nextExpanded) => {
         setExpanded(nextExpanded);
@@ -140,15 +173,6 @@ function renderQueuedMessages(
     <QueuedMessagesList
       attachedToComposer={attachedToComposer}
       queuedMessages={queuedMessages}
-      sendDisabled={false}
-      actionDisabled={false}
-      processingMessageId={null}
-      processingAction={null}
-      onSend={noop}
-      onReorder={noop}
-      onSetGroupBoundary={noop}
-      onEdit={noop}
-      onDelete={noop}
     />,
   );
 }
@@ -159,18 +183,8 @@ function renderQueuedMessagesWithOptions(
 ) {
   return render(
     <QueuedMessagesList
-      attachedToComposer={true}
       queuedMessages={queuedMessages}
       resolveMentionLink={options.resolveMentionLink}
-      sendDisabled={false}
-      actionDisabled={false}
-      processingMessageId={null}
-      processingAction={null}
-      onSend={noop}
-      onReorder={noop}
-      onSetGroupBoundary={noop}
-      onEdit={noop}
-      onDelete={noop}
     />,
   );
 }
@@ -182,15 +196,6 @@ function renderQueuedMessagesWithExpandedSpy(
   return render(
     <QueuedMessagesList
       queuedMessages={queuedMessages}
-      sendDisabled={false}
-      actionDisabled={false}
-      processingMessageId={null}
-      processingAction={null}
-      onSend={noop}
-      onReorder={noop}
-      onSetGroupBoundary={noop}
-      onEdit={noop}
-      onDelete={noop}
       onExpandedChange={onExpandedChange}
     />,
   );
@@ -233,15 +238,7 @@ describe("QueuedMessagesList", () => {
             failureReason: "Provider unavailable",
           }),
         ]}
-        sendDisabled={false}
-        actionDisabled={false}
-        processingMessageId={null}
-        processingAction={null}
         onSend={onSend}
-        onReorder={noop}
-        onSetGroupBoundary={noop}
-        onEdit={noop}
-        onDelete={noop}
       />,
     );
 
@@ -433,26 +430,11 @@ describe("QueuedMessagesList", () => {
   });
 
   it("stays collapsed and bumps the count when a queued message arrives", () => {
-    const sharedProps = {
-      sendDisabled: false,
-      actionDisabled: false,
-      processingMessageId: null,
-      processingAction: null,
-      onSend: noop,
-      onReorder: noop,
-      onSetGroupBoundary: noop,
-      onEdit: noop,
-      onDelete: noop,
-    } as const;
-
     const firstMessage = makeQueuedMessage("q_one", "First queued message");
     const secondMessage = makeQueuedMessage("q_two", "Second queued message");
 
     const { container, rerender } = render(
-      <QueuedMessagesList
-        {...sharedProps}
-        queuedMessages={[firstMessage, secondMessage]}
-      />,
+      <QueuedMessagesList queuedMessages={[firstMessage, secondMessage]} />,
     );
 
     expect(
@@ -470,7 +452,6 @@ describe("QueuedMessagesList", () => {
     const thirdMessage = makeQueuedMessage("q_three", "Third queued message");
     rerender(
       <QueuedMessagesList
-        {...sharedProps}
         queuedMessages={[firstMessage, secondMessage, thirdMessage]}
       />,
     );
@@ -495,10 +476,7 @@ describe("QueuedMessagesList", () => {
     expect(count()?.lastElementChild?.textContent).toBe("3");
 
     rerender(
-      <QueuedMessagesList
-        {...sharedProps}
-        queuedMessages={[secondMessage, thirdMessage]}
-      />,
+      <QueuedMessagesList queuedMessages={[secondMessage, thirdMessage]} />,
     );
     expect(count()?.textContent).toBe("2");
     expect(
@@ -526,38 +504,24 @@ describe("QueuedMessagesList", () => {
     );
 
     try {
-      const sharedProps = {
-        sendDisabled: false,
-        actionDisabled: false,
-        processingMessageId: null,
-        processingAction: null,
-        onSend: noop,
-        onReorder: noop,
-        onSetGroupBoundary: noop,
-        onEdit: noop,
-        onDelete: noop,
-      } as const;
-
       const card = () =>
         container.querySelector<HTMLElement>(
           'section[aria-label="Queued messages"]',
         );
 
       const { container, rerender } = render(
-        <QueuedMessagesList {...sharedProps} queuedMessages={[]} />,
+        <QueuedMessagesList queuedMessages={[]} />,
       );
 
       expect(card()).toBeNull();
 
       const message = makeQueuedMessage("q_arrives", "Arrives later");
-      rerender(
-        <QueuedMessagesList {...sharedProps} queuedMessages={[message]} />,
-      );
+      rerender(<QueuedMessagesList queuedMessages={[message]} />);
 
       expect(card()?.classList.contains("omnyo-queue-card-enter")).toBe(true);
       expect(card()?.style.height).toBe("");
 
-      rerender(<QueuedMessagesList {...sharedProps} queuedMessages={[]} />);
+      rerender(<QueuedMessagesList queuedMessages={[]} />);
 
       expect(animate).toHaveBeenCalledTimes(1);
       expect(animate).toHaveBeenCalledWith(
@@ -581,15 +545,6 @@ describe("QueuedMessagesList", () => {
     const { container } = render(
       <QueuedMessagesList
         queuedMessages={[makeQueuedMessage("q_present", "Already queued")]}
-        sendDisabled={false}
-        actionDisabled={false}
-        processingMessageId={null}
-        processingAction={null}
-        onSend={noop}
-        onReorder={noop}
-        onSetGroupBoundary={noop}
-        onEdit={noop}
-        onDelete={noop}
       />,
     );
 
@@ -610,15 +565,9 @@ describe("QueuedMessagesList", () => {
           makeQueuedMessage("optimistic-queued-pending", "Pending"),
           makeQueuedMessage("q_real", "Ready"),
         ]}
-        sendDisabled={false}
-        actionDisabled={false}
-        processingMessageId={null}
-        processingAction={null}
         onSend={onSend}
         onEdit={onEdit}
         onDelete={onDelete}
-        onReorder={noop}
-        onSetGroupBoundary={noop}
         defaultExpanded={true}
       />,
     );
@@ -646,30 +595,15 @@ describe("QueuedMessagesList", () => {
 
   it("keeps a row mounted when its optimistic id is confirmed by the server", () => {
     const queryClient = new QueryClient();
-
-    const sharedProps = {
-      sendDisabled: false,
-      actionDisabled: false,
-      processingMessageId: null,
-      processingAction: null,
-      onSend: noop,
-      onReorder: noop,
-      onSetGroupBoundary: noop,
-      onEdit: noop,
-      onDelete: noop,
-      defaultExpanded: true,
-    } as const;
-
     const existing = makeQueuedMessage("q_existing", "Existing message");
     const optimistic = makeQueuedMessage("optimistic-queued-1", "Just sent");
 
-    const { container, rerender } = render(
-      <QueryClientProvider client={queryClient}>
-        <QueuedMessagesList
-          {...sharedProps}
-          queuedMessages={[existing, optimistic]}
-        />
-      </QueryClientProvider>,
+    const { container, rerender } = renderWithProviders(
+      <QueuedMessagesList
+        defaultExpanded
+        queuedMessages={[existing, optimistic]}
+      />,
+      { queryClient },
     );
 
     const row = (id: string) =>
@@ -682,28 +616,20 @@ describe("QueuedMessagesList", () => {
 
     carryQueuedMessageRenderKey(queryClient, "optimistic-queued-1", "q_server");
     rerender(
-      <QueryClientProvider client={queryClient}>
-        <QueuedMessagesList
-          {...sharedProps}
-          queuedMessages={[existing, { ...optimistic, id: "q_server" }]}
-        />
-      </QueryClientProvider>,
+      <QueuedMessagesList
+        defaultExpanded
+        queuedMessages={[existing, { ...optimistic, id: "q_server" }]}
+      />,
     );
 
     expect(row("q_server")).toBe(optimisticRow);
 
     const arrival = makeQueuedMessage("q_arrival", "Another one");
     rerender(
-      <QueryClientProvider client={queryClient}>
-        <QueuedMessagesList
-          {...sharedProps}
-          queuedMessages={[
-            existing,
-            { ...optimistic, id: "q_server" },
-            arrival,
-          ]}
-        />
-      </QueryClientProvider>,
+      <QueuedMessagesList
+        defaultExpanded
+        queuedMessages={[existing, { ...optimistic, id: "q_server" }, arrival]}
+      />,
     );
 
     expect(row("q_arrival")?.classList.contains("omnyo-queue-row-enter")).toBe(
@@ -715,25 +641,12 @@ describe("QueuedMessagesList", () => {
   });
 
   it("does not replay the arrival flash for restored or replaced messages", () => {
-    const sharedProps = {
-      sendDisabled: false,
-      actionDisabled: false,
-      processingMessageId: null,
-      processingAction: null,
-      onSend: noop,
-      onReorder: noop,
-      onSetGroupBoundary: noop,
-      onEdit: noop,
-      onDelete: noop,
-    } as const;
-
     const leadMessage = makeQueuedMessage("q_lead", "Lead queued message");
     const firstMessage = makeQueuedMessage("q_one", "First queued message");
     const secondMessage = makeQueuedMessage("q_two", "Second queued message");
 
     const { container, rerender } = render(
       <QueuedMessagesList
-        {...sharedProps}
         queuedMessages={[leadMessage, firstMessage, secondMessage]}
       />,
     );
@@ -744,14 +657,10 @@ describe("QueuedMessagesList", () => {
     const restingPill = count();
 
     rerender(
-      <QueuedMessagesList
-        {...sharedProps}
-        queuedMessages={[leadMessage, firstMessage]}
-      />,
+      <QueuedMessagesList queuedMessages={[leadMessage, firstMessage]} />,
     );
     rerender(
       <QueuedMessagesList
-        {...sharedProps}
         queuedMessages={[leadMessage, firstMessage, secondMessage]}
       />,
     );
@@ -760,7 +669,6 @@ describe("QueuedMessagesList", () => {
 
     rerender(
       <QueuedMessagesList
-        {...sharedProps}
         queuedMessages={[
           leadMessage,
           firstMessage,
@@ -774,7 +682,6 @@ describe("QueuedMessagesList", () => {
 
     rerender(
       <QueuedMessagesList
-        {...sharedProps}
         queuedMessages={[
           leadMessage,
           firstMessage,
@@ -788,18 +695,6 @@ describe("QueuedMessagesList", () => {
   });
 
   it("flags a failure hidden behind the collapsed tray on its count", () => {
-    const sharedProps = {
-      sendDisabled: false,
-      actionDisabled: false,
-      processingMessageId: null,
-      processingAction: null,
-      onSend: noop,
-      onReorder: noop,
-      onSetGroupBoundary: noop,
-      onEdit: noop,
-      onDelete: noop,
-    } as const;
-
     const plainMessage = makeQueuedMessage("q_plain", "Plain follow-up");
     const otherMessage = makeQueuedMessage("q_other", "Another follow-up");
 
@@ -810,7 +705,6 @@ describe("QueuedMessagesList", () => {
 
     const { container, rerender } = render(
       <QueuedMessagesList
-        {...sharedProps}
         queuedMessages={[plainMessage, otherMessage, failedMessage]}
       />,
     );
@@ -824,7 +718,6 @@ describe("QueuedMessagesList", () => {
 
     rerender(
       <QueuedMessagesList
-        {...sharedProps}
         queuedMessages={[failedMessage, plainMessage, otherMessage]}
       />,
     );
@@ -837,7 +730,6 @@ describe("QueuedMessagesList", () => {
 
     rerender(
       <QueuedMessagesList
-        {...sharedProps}
         queuedMessages={[plainMessage, otherMessage, failedMessage]}
       />,
     );
@@ -985,14 +877,6 @@ describe("QueuedMessagesList", () => {
         <QueuedMessagesList
           queuedMessages={[makeQueuedMessage("q_one", "First queued message")]}
           sendDisabled={sendDisabled}
-          actionDisabled={false}
-          processingMessageId={null}
-          processingAction={null}
-          onSend={noop}
-          onReorder={noop}
-          onSetGroupBoundary={noop}
-          onEdit={noop}
-          onDelete={noop}
         />,
       );
 
@@ -1048,15 +932,6 @@ describe("QueuedMessagesList", () => {
           content: <div data-testid="inline-queue-editor">Inline editor</div>,
           onDismiss,
         }}
-        sendDisabled={false}
-        actionDisabled={false}
-        processingMessageId={null}
-        processingAction={null}
-        onSend={noop}
-        onReorder={noop}
-        onSetGroupBoundary={noop}
-        onEdit={noop}
-        onDelete={noop}
       />,
     );
 
@@ -1109,15 +984,6 @@ describe("QueuedMessagesList", () => {
           content: <div>Inline editor</div>,
           onDismiss: noop,
         }}
-        sendDisabled={false}
-        actionDisabled={false}
-        processingMessageId={null}
-        processingAction={null}
-        onSend={noop}
-        onReorder={noop}
-        onSetGroupBoundary={noop}
-        onEdit={noop}
-        onDelete={noop}
       />,
     );
 
@@ -1142,23 +1008,10 @@ describe("QueuedMessagesList", () => {
       makeQueuedMessage(`q_${index}`, `Queued message ${index + 1}`),
     );
 
-    const sharedProps = {
-      queuedMessages,
-      defaultExpanded: true,
-      sendDisabled: false,
-      actionDisabled: false,
-      processingMessageId: null,
-      processingAction: null,
-      onSend: noop,
-      onReorder: noop,
-      onSetGroupBoundary: noop,
-      onEdit: noop,
-      onDelete: noop,
-    } as const;
-
     const { container, rerender } = render(
       <QueuedMessagesList
-        {...sharedProps}
+        queuedMessages={queuedMessages}
+        defaultExpanded
         inlineEditor={{
           queuedMessageId: "q_0",
           queuedMessageIndex: 0,
@@ -1174,7 +1027,9 @@ describe("QueuedMessagesList", () => {
 
     expect(surface?.style.height).toBe("216px");
 
-    rerender(<QueuedMessagesList {...sharedProps} />);
+    rerender(
+      <QueuedMessagesList queuedMessages={queuedMessages} defaultExpanded />,
+    );
 
     await waitFor(() => {
       expect(
@@ -1194,22 +1049,9 @@ describe("QueuedMessagesList", () => {
       makeQueuedMessage("q_two", "Second queued message"),
     ];
 
-    const sharedProps = {
-      queuedMessages,
-      sendDisabled: false,
-      actionDisabled: false,
-      processingMessageId: null,
-      processingAction: null,
-      onSend: noop,
-      onReorder: noop,
-      onSetGroupBoundary: noop,
-      onEdit: noop,
-      onDelete: noop,
-    } as const;
-
     const { container, getByRole, queryByRole, rerender } = render(
       <QueuedMessagesList
-        {...sharedProps}
+        queuedMessages={queuedMessages}
         inlineEditor={{
           queuedMessageId: "q_one",
           queuedMessageIndex: 0,
@@ -1227,7 +1069,7 @@ describe("QueuedMessagesList", () => {
     );
     expect(onDismiss).toHaveBeenCalledOnce();
 
-    rerender(<QueuedMessagesList {...sharedProps} />);
+    rerender(<QueuedMessagesList queuedMessages={queuedMessages} />);
 
     await waitFor(() => {
       expect(
@@ -1265,25 +1107,12 @@ describe("QueuedMessagesList", () => {
       makeQueuedMessage("q_two", "Second queued message"),
     ];
 
-    const sharedProps = {
-      queuedMessages,
-      defaultExpanded: true,
-      sendDisabled: false,
-      actionDisabled: false,
-      processingMessageId: null,
-      processingAction: null,
-      onSend: noop,
-      onReorder: noop,
-      onSetGroupBoundary: noop,
-      onEdit: noop,
-      onDelete: noop,
-    } as const;
-
     const renderSurface = (editing: boolean) => (
       <div data-queue-test-footer="">
         <div data-app-composer="">
           <QueuedMessagesList
-            {...sharedProps}
+            queuedMessages={queuedMessages}
+            defaultExpanded
             inlineEditor={
               editing
                 ? {
@@ -1382,15 +1211,6 @@ describe("QueuedMessagesList", () => {
               content: <div>Inline editor</div>,
               onDismiss: noop,
             }}
-            sendDisabled={false}
-            actionDisabled={false}
-            processingMessageId={null}
-            processingAction={null}
-            onSend={noop}
-            onReorder={noop}
-            onSetGroupBoundary={noop}
-            onEdit={noop}
-            onDelete={noop}
           />
           <div>Bottom composer</div>
         </div>
@@ -1405,19 +1225,7 @@ describe("QueuedMessagesList", () => {
   });
 
   it("realigns both neighbors as the edit surface finishes growing", async () => {
-    let notifyResize = noop;
-
-    class ResizeObserverMock {
-      constructor(callback: ResizeObserverCallback) {
-        notifyResize = () => callback([], this as unknown as ResizeObserver);
-      }
-
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-
-    vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+    const resizeObserver = installControlledResizeObserver();
 
     const viewport = document.createElement("div");
     Object.defineProperty(viewport, "clientHeight", { value: 500 });
@@ -1481,15 +1289,6 @@ describe("QueuedMessagesList", () => {
               content: <div>Inline editor</div>,
               onDismiss: noop,
             }}
-            sendDisabled={false}
-            actionDisabled={false}
-            processingMessageId={null}
-            processingAction={null}
-            onSend={noop}
-            onReorder={noop}
-            onSetGroupBoundary={noop}
-            onEdit={noop}
-            onDelete={noop}
           />
           <div>Bottom composer</div>
         </div>
@@ -1505,11 +1304,11 @@ describe("QueuedMessagesList", () => {
     if (!scroll) return;
     scroll.scrollTop = 100;
 
-    act(() => notifyResize());
+    act(() => resizeObserver.trigger([]));
     expect(scroll.scrollTop).toBe(100);
 
     queueViewportBottom = 300;
-    act(() => notifyResize());
+    act(() => resizeObserver.trigger([]));
     expect(scroll.scrollTop).toBe(60);
   });
 
@@ -1596,15 +1395,6 @@ describe("QueuedMessagesList", () => {
                 ),
                 onDismiss: noop,
               }}
-              sendDisabled={false}
-              actionDisabled={false}
-              processingMessageId={null}
-              processingAction={null}
-              onSend={noop}
-              onReorder={noop}
-              onSetGroupBoundary={noop}
-              onEdit={noop}
-              onDelete={noop}
             />
             <div>Bottom composer</div>
           </div>
@@ -1760,15 +1550,8 @@ describe("QueuedMessagesList", () => {
     const { getByRole, getByText } = render(
       <QueuedMessagesList
         queuedMessages={[queuedMessage]}
-        sendDisabled={false}
-        actionDisabled={false}
         processingMessageId={queuedMessage.id}
         processingAction="send"
-        onSend={noop}
-        onReorder={noop}
-        onSetGroupBoundary={noop}
-        onEdit={noop}
-        onDelete={noop}
       />,
     );
 
@@ -1791,30 +1574,20 @@ describe("QueuedMessagesList", () => {
       );
     }
 
-    render(
-      <MemoryRouter>
-        <RouteNavigationProvider>
-          <QueuedMessagesList
-            defaultExpanded
-            queuedMessages={[
-              makeQueuedMessage(
-                "q_link",
-                "[Source result](/projects/proj_other/threads/thr_source#msg=12)",
-              ),
-            ]}
-            sendDisabled={false}
-            actionDisabled={false}
-            processingMessageId={null}
-            processingAction={null}
-            onSend={noop}
-            onReorder={noop}
-            onSetGroupBoundary={noop}
-            onEdit={noop}
-            onDelete={noop}
-          />
-          <Location />
-        </RouteNavigationProvider>
-      </MemoryRouter>,
+    renderWithProviders(
+      <RouteNavigationProvider>
+        <QueuedMessagesList
+          defaultExpanded
+          queuedMessages={[
+            makeQueuedMessage(
+              "q_link",
+              "[Source result](/projects/proj_other/threads/thr_source#msg=12)",
+            ),
+          ]}
+        />
+        <Location />
+      </RouteNavigationProvider>,
+      { router: true },
     );
 
     fireEvent.click(screen.getByRole("link", { name: "Source result" }));
@@ -2211,15 +1984,6 @@ describe("QueuedMessagesList", () => {
           originalMessages[0]!,
           originalMessages[2]!,
         ]}
-        sendDisabled={false}
-        actionDisabled={false}
-        processingMessageId={null}
-        processingAction={null}
-        onSend={noop}
-        onReorder={noop}
-        onSetGroupBoundary={noop}
-        onEdit={noop}
-        onDelete={noop}
       />,
     );
     expect(
@@ -2232,20 +1996,7 @@ describe("QueuedMessagesList", () => {
       expect.stringContaining("Third queued message"),
     ]);
 
-    rerender(
-      <QueuedMessagesList
-        queuedMessages={originalMessages}
-        sendDisabled={false}
-        actionDisabled={false}
-        processingMessageId={null}
-        processingAction={null}
-        onSend={noop}
-        onReorder={noop}
-        onSetGroupBoundary={noop}
-        onEdit={noop}
-        onDelete={noop}
-      />,
-    );
+    rerender(<QueuedMessagesList queuedMessages={originalMessages} />);
 
     expect(
       Array.from(container.querySelectorAll("[data-queued-message-row]")).map(
@@ -2429,21 +2180,8 @@ describe("queued row affordances", () => {
       },
     });
 
-    const sharedProps = {
-      defaultExpanded: true,
-      sendDisabled: false,
-      actionDisabled: false,
-      processingMessageId: null,
-      processingAction: null,
-      onSend: noop,
-      onReorder: noop,
-      onSetGroupBoundary: noop,
-      onEdit: noop,
-      onDelete: noop,
-    } as const;
-
     const { getByText, queryByLabelText, rerender } = render(
-      <QueuedMessagesList {...sharedProps} queuedMessages={[held]} />,
+      <QueuedMessagesList defaultExpanded queuedMessages={[held]} />,
     );
 
     expect(
@@ -2453,7 +2191,7 @@ describe("queued row affordances", () => {
 
     rerender(
       <QueuedMessagesList
-        {...sharedProps}
+        defaultExpanded
         queuedMessages={[{ ...held, waitingOn: { kind: "server-update" } }]}
       />,
     );
@@ -2461,7 +2199,7 @@ describe("queued row affordances", () => {
     expect(getByText("Sending after the update")).toBeTruthy();
     expect(queryByLabelText("Send queued message 1 now")).toBeNull();
 
-    rerender(<QueuedMessagesList {...sharedProps} queuedMessages={[held]} />);
+    rerender(<QueuedMessagesList defaultExpanded queuedMessages={[held]} />);
 
     expect(
       getByText("Held by concurrency-limit · 4 of 4 running"),
@@ -2507,15 +2245,7 @@ describe("queued row affordances", () => {
             },
           ]}
           sendAction="steer-when-ready"
-          sendDisabled={false}
-          actionDisabled={false}
-          processingMessageId={null}
-          processingAction={null}
           onSend={onSend}
-          onReorder={noop}
-          onSetGroupBoundary={noop}
-          onEdit={noop}
-          onDelete={noop}
         />,
       );
 

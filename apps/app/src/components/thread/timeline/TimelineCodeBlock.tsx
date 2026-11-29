@@ -32,7 +32,7 @@ export function highlightCommand(command: string): string {
 }
 
 export function structuredOutputLanguage(output: string): "json" | null {
-  if (output.length > 128_000 || !/^[\s]*[\[{]/u.test(output)) return null;
+  if (output.length > 128_000 || !/^[\s]*[[{]/u.test(output)) return null;
 
   try {
     JSON.parse(output);

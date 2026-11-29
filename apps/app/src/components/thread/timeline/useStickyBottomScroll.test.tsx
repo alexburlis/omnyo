@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { useStickyBottomScroll } from "./useStickyBottomScroll";
 
 afterEach(() => {
@@ -78,29 +79,15 @@ describe("useStickyBottomScroll", () => {
   });
 
   it("refreshes the cached maximum when only the content grows", () => {
-    const observed: Element[] = [];
-    let fireResize: (() => void) | undefined;
-
-    class StubResizeObserver {
-      constructor(callback: ResizeObserverCallback) {
-        fireResize = () => callback([], this as unknown as ResizeObserver);
-      }
-      observe(element: Element) {
-        observed.push(element);
-      }
-      unobserve() {}
-      disconnect() {}
-    }
-
-    vi.stubGlobal("ResizeObserver", StubResizeObserver);
+    const resizeObserver = installControlledResizeObserver();
 
     const { getByTestId, rerender } = render(
       <StickyScrollProbe contentKey="first" />,
     );
 
     const scroll = getByTestId("scroll");
-    expect(observed).toContain(scroll);
-    expect(observed).toContain(getByTestId("content"));
+    expect(resizeObserver.observed).toContain(scroll);
+    expect(resizeObserver.observed).toContain(getByTestId("content"));
 
     let scrollHeight = 120;
     let scrollTop = 0;
@@ -136,7 +123,7 @@ describe("useStickyBottomScroll", () => {
     fireEvent.scroll(scroll);
 
     scrollHeight = 220;
-    fireResize?.();
+    resizeObserver.trigger();
     scrollTop = 100;
     fireEvent.wheel(scroll);
     fireEvent.scroll(scroll);

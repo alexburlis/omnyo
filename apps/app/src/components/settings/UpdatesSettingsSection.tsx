@@ -370,84 +370,77 @@ function RowStateControl({
   const srLabel = presentation.label;
   const explainOnHover = presentation.inFlight !== true;
 
-  if (onClick !== undefined && buttonLabel !== undefined) {
-    return (
-      <span className="flex min-w-0 items-center gap-1.5">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-label={[srLabel, actionLabel].filter(Boolean).join(" · ")}
-          aria-busy={loading}
-          disabled={loading}
-          className="h-6 shrink-0 gap-1.5 px-2 text-xs"
-          onClick={onClick}
-        >
-          {loading ? (
-            <Icon aria-hidden name="Loading" className="size-3 animate-spin" />
-          ) : (
-            buttonLeading
-          )}
-          {buttonLabel}
-        </Button>
-      </span>
-    );
-  }
+  const content =
+    onClick !== undefined && buttonLabel !== undefined ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={[srLabel, actionLabel].filter(Boolean).join(" · ")}
+        aria-busy={loading}
+        disabled={loading}
+        className="h-6 shrink-0 gap-1.5 px-2 text-xs"
+        onClick={onClick}
+      >
+        {loading ? (
+          <Icon aria-hidden name="Loading" className="size-3 animate-spin" />
+        ) : (
+          buttonLeading
+        )}
+        {buttonLabel}
+      </Button>
+    ) : onClick !== undefined && icon !== null ? (
+      <UpdateActionButton
+        label={[srLabel, actionLabel].filter(Boolean).join(" · ")}
+        tooltipLabel={actionTooltip ?? actionLabel ?? presentation.label}
+        icon={icon}
+        loading={loading}
+        onClick={onClick}
+      />
+    ) : icon === null ? null : (
+      (() => {
+        const mark = (
+          <span
+            role={live ? "status" : undefined}
+            aria-live={live ? "polite" : undefined}
+            data-update-state={state}
+            className="flex size-7 shrink-0 items-center justify-center"
+          >
+            <Icon
+              aria-hidden
+              name={icon}
+              className={cn(
+                "size-4",
+                spin && "animate-spin",
+                presentation.tone === "muted" &&
+                  (state === "up-to-date"
+                    ? "text-input"
+                    : "text-subtle-foreground"),
+                presentation.tone === "error" && "text-destructive",
+              )}
+            />
+            <span className="sr-only">{srLabel}</span>
+          </span>
+        );
 
-  if (onClick !== undefined && icon !== null) {
-    return (
-      <span className="flex min-w-0 items-center gap-1.5">
-        <UpdateActionButton
-          label={[srLabel, actionLabel].filter(Boolean).join(" · ")}
-          tooltipLabel={actionTooltip ?? actionLabel ?? presentation.label}
-          icon={icon}
-          loading={loading}
-          onClick={onClick}
-        />
-      </span>
-    );
-  }
+        if (!explainOnHover) return mark;
 
-  if (icon === null) {
+        return (
+          <TooltipProvider delayDuration={250}>
+            <Tooltip>
+              <TooltipTrigger asChild>{mark}</TooltipTrigger>
+              <TooltipContent>{presentation.label}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        );
+      })()
+    );
+
+  if (content === null) {
     return <span className="flex h-7 shrink-0 items-center" />;
   }
 
-  const mark = (
-    <span
-      role={live ? "status" : undefined}
-      aria-live={live ? "polite" : undefined}
-      data-update-state={state}
-      className="flex size-7 shrink-0 items-center justify-center"
-    >
-      <Icon
-        aria-hidden
-        name={icon}
-        className={cn(
-          "size-4",
-          spin && "animate-spin",
-          presentation.tone === "muted" &&
-            (state === "up-to-date" ? "text-input" : "text-subtle-foreground"),
-          presentation.tone === "error" && "text-destructive",
-        )}
-      />
-      <span className="sr-only">{srLabel}</span>
-    </span>
-  );
-
-  if (!explainOnHover) {
-    return <span className="flex min-w-0 items-center gap-1.5">{mark}</span>;
-  }
-
-  return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <TooltipProvider delayDuration={250}>
-        <Tooltip>
-          <TooltipTrigger asChild>{mark}</TooltipTrigger>
-          <TooltipContent>{presentation.label}</TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    </span>
-  );
+  return <span className="flex min-w-0 items-center gap-1.5">{content}</span>;
 }
 
 function RowActions({ children }: { children: ReactNode }) {

@@ -1,32 +1,24 @@
 // @vitest-environment jsdom
 
-import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { createStore, Provider } from "jotai";
+import { createStore } from "jotai";
 import { splitLayoutAtom, maximizedPaneIdAtom } from "@/lib/split-layout/atoms";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import {
-  MemoryRouter,
-  Route,
-  Routes,
-  useLocation,
-  useNavigate,
-} from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_PLUGIN_UPDATE_STATE,
   type PluginListItem,
 } from "@/hooks/queries/plugin-settings-queries";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
@@ -47,6 +39,7 @@ import { pluginSourceQueryKey } from "@/hooks/queries/query-keys";
 import { formatAbsoluteDate } from "@/components/plugin/management/plugin-ui";
 import type { PluginFrontendDiagnostic } from "@/lib/plugin-frontend";
 import {
+  makeCatalogPluginEntry,
   makeInstalledPlugin,
   makePluginListItem,
   makePluginRegistrationSet,
@@ -56,18 +49,11 @@ vi.mock("@/components/layout/AppLayout", () => ({
   AppLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
-vi.mock("react-resizable-panels", async () => {
-  const { createRequire } = await import("node:module");
-  const { dirname, join } = await import("node:path");
-  const require = createRequire(import.meta.url);
-
-  return require(
-    join(
-      dirname(require.resolve("react-resizable-panels/package.json")),
-      "dist/react-resizable-panels.browser.cjs.js",
-    ),
-  );
-});
+vi.mock("react-resizable-panels", async () =>
+  (await import("@/test/mocks/resizable-panels")).loadBrowserResizablePanels(
+    import.meta.url,
+  ),
+);
 
 const GITHUB_PLUGIN = makePluginListItem({
   id: "github",
@@ -84,31 +70,14 @@ const GITHUB_PLUGIN = makePluginListItem({
   sourceDisplay: "Omnyo Official · GitHub",
 });
 
-const GITHUB_CATALOG_ENTRY = {
+const GITHUB_CATALOG_ENTRY = makeCatalogPluginEntry({
   entryId: "github",
-  marketplace: "omnyo-official",
   pluginId: "github",
   displayName: "GitHub",
   description: "Browse GitHub issues and pull requests in Omnyo.",
   icon: "Github",
-  iconUrl: null,
-  iconTinted: false,
-  category: "Developer tools",
-  screenshots: [],
-  collections: [],
   source: "builtin:github",
-  repositoryUrl: null,
-  marketplaceDisplayName: "Omnyo Official",
-  publisherKey: "omnyo-official",
-  publisherLabel: "Omnyo Official",
-  official: true,
-  author: null,
-  installed: false,
-  conflictingInstallSource: null,
-  installedByDefault: false,
-  compatible: true,
-  incompatibleReason: null,
-} satisfies PluginCatalogSearchEntry;
+});
 
 function RoutedPluginsView() {
   const location = useLocation();
@@ -126,17 +95,15 @@ function RoutedPluginsView() {
 
   return (
     <>
-      <TooltipProvider>
-        {isSettings ? (
-          pluginId ? (
-            <PluginDetailPaneView pluginId={pluginId} />
-          ) : (
-            <PluginsOverview mode="installed" />
-          )
+      {isSettings ? (
+        pluginId ? (
+          <PluginDetailPaneView pluginId={pluginId} />
         ) : (
-          <PluginsView detailKey={detailKey} />
-        )}
-      </TooltipProvider>
+          <PluginsOverview mode="installed" />
+        )
+      ) : (
+        <PluginsView detailKey={detailKey} />
+      )}
       <LocationProbe />
     </>
   );
@@ -164,7 +131,96 @@ function HistoryBackButton() {
 }
 
 function renderWithQueryClient(ui: ReactNode) {
-  return render(ui, { wrapper: createQueryClientTestHarness().wrapper });
+  return renderWithProviders(ui, { router: true, tooltip: true });
+}
+
+type PluginDetailTestProps = Partial<ComponentProps<typeof PluginDetail>> & {
+  plugin: PluginListItem;
+};
+
+function renderPluginDetail(
+  props: PluginDetailTestProps,
+  options: {
+    catalogEntries?: PluginCatalogSearchEntry[];
+    queryClient?: ReturnType<
+      typeof createQueryClientTestHarness
+    >["queryClient"];
+    showBanners?: boolean;
+  } = {},
+) {
+  const detailProps: ComponentProps<typeof PluginDetail> = {
+    isLoading: false,
+    pending: false,
+    openSourceDisabled: true,
+    onToggle: () => {},
+    onEdit: () => {},
+    onOpenSource: () => {},
+    onDelete: () => {},
+    catalogEntries: options.catalogEntries ?? [],
+    onOpenPlugin: () => undefined,
+    ...props,
+  };
+
+  return renderWithProviders(
+    <>
+      {options.showBanners ? (
+        <PluginDetailBanners
+          plugin={props.plugin}
+          catalogEntries={detailProps.catalogEntries}
+          onOpenPlugin={detailProps.onOpenPlugin}
+        />
+      ) : null}
+      <PluginDetail {...detailProps} />
+    </>,
+    {
+      queryClient: options.queryClient,
+      router: true,
+      tooltip: true,
+    },
+  );
+}
+
+function stubPluginFetch(
+  options: {
+    catalog?: readonly unknown[];
+    plugins?: readonly unknown[];
+    settings?: {
+      schema: Record<string, unknown>;
+      values: Record<string, unknown>;
+    };
+    onDisable?: () => Response | Promise<Response>;
+  } = {},
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+
+      if (options.onDisable && url.includes("/disable")) {
+        return options.onDisable();
+      }
+
+      if (url === "/api/v1/plugins") {
+        return Response.json({
+          enabled: true,
+          plugins: options.plugins ?? [],
+        });
+      }
+
+      if (url.startsWith("/api/v1/plugin-catalog/search")) {
+        return Response.json({
+          results: options.catalog ?? [],
+          collections: [],
+        });
+      }
+
+      if (options.settings && url === "/api/v1/plugins/github/settings") {
+        return Response.json({ ok: true, ...options.settings });
+      }
+
+      return Response.json({ error: "not found" }, { status: 404 });
+    }),
+  );
 }
 
 afterEach(() => {
@@ -254,18 +310,16 @@ describe("PluginDetail official catalog lifecycle", () => {
 
   it("links the category from the byline and drops the duplicate official marketplace", () => {
     renderWithQueryClient(
-      <MemoryRouter>
-        <CatalogPluginDetail
-          entry={{
-            ...GITHUB_CATALOG_ENTRY,
-            categoryId: "code-and-reviews",
-            category: "Code & Reviews",
-          }}
-          onInstall={() => undefined}
-          catalogEntries={[]}
-          onOpenPlugin={() => undefined}
-        />
-      </MemoryRouter>,
+      <CatalogPluginDetail
+        entry={{
+          ...GITHUB_CATALOG_ENTRY,
+          categoryId: "code-and-reviews",
+          category: "Code & Reviews",
+        }}
+        onInstall={() => undefined}
+        catalogEntries={[]}
+        onOpenPlugin={() => undefined}
+      />,
     );
 
     const link = screen.getByRole("link", {
@@ -324,27 +378,15 @@ describe("PluginDetail official catalog lifecycle", () => {
   });
 
   it("keeps catalog provenance and release management in the unified detail taxonomy", async () => {
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
     const onDelete = vi.fn();
 
-    const { container } = render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={GITHUB_PLUGIN}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={onDelete}
-            catalogEntry={GITHUB_CATALOG_ENTRY}
-            catalogEntries={[GITHUB_CATALOG_ENTRY]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
+    const { container } = renderPluginDetail(
+      {
+        plugin: GITHUB_PLUGIN,
+        onDelete,
+        catalogEntry: GITHUB_CATALOG_ENTRY,
+      },
+      { catalogEntries: [GITHUB_CATALOG_ENTRY] },
     );
 
     expect(screen.getAllByText("Omnyo").length).toBeGreaterThan(0);
@@ -381,8 +423,6 @@ describe("PluginDetail official catalog lifecycle", () => {
   });
 
   it("keeps the update action separate from Details metadata", () => {
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-
     const plugin: PluginListItem = {
       ...GITHUB_PLUGIN,
       source: "npm:@example/github@^1.0.0",
@@ -395,24 +435,7 @@ describe("PluginDetail official catalog lifecycle", () => {
       },
     };
 
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail({ plugin });
 
     const version = screen.getByText(GITHUB_PLUGIN.version);
 
@@ -457,29 +480,9 @@ describe("PluginDetail official catalog lifecycle", () => {
       publisherLabel: null,
     };
 
-    const { queryClient, wrapper: QueryClientWrapper } =
-      createQueryClientTestHarness();
-
+    const { queryClient } = createQueryClientTestHarness();
     queryClient.setQueryData(pluginSourceQueryKey(plugin.id), null);
-
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail({ plugin }, { queryClient });
 
     expect(screen.getByText("Installed", { selector: "dt" })).toBeTruthy();
     expect(screen.getByText("Install date unavailable")).toBeTruthy();
@@ -512,25 +515,7 @@ describe("PluginDetail official catalog lifecycle", () => {
       publisherLabel: null,
     };
 
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail({ plugin });
 
     expect(
       await screen.findByText(formatAbsoluteDate(installedAt)),
@@ -566,32 +551,16 @@ describe("PluginDetail official catalog lifecycle", () => {
   ])(
     "places $state information below metadata and keeps its action in the section header",
     ({ updateState, expected, actionName }) => {
-      const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-      render(
-        <MemoryRouter>
-          <QueryClientWrapper>
-            <PluginDetail
-              isLoading={false}
-              plugin={{
-                ...GITHUB_PLUGIN,
-                source: "npm:@example/github@^1.0.0",
-                provenance: "direct",
-                catalogEntryId: null,
-                publisherLabel: null,
-                updateState,
-              }}
-              pending={false}
-              openSourceDisabled
-              onToggle={() => {}}
-              onEdit={() => {}}
-              onOpenSource={() => {}}
-              onDelete={() => {}}
-              catalogEntries={[]}
-              onOpenPlugin={() => undefined}
-            />
-          </QueryClientWrapper>
-        </MemoryRouter>,
-      );
+      renderPluginDetail({
+        plugin: {
+          ...GITHUB_PLUGIN,
+          source: "npm:@example/github@^1.0.0",
+          provenance: "direct",
+          catalogEntryId: null,
+          publisherLabel: null,
+          updateState,
+        },
+      });
 
       const updateLabel = screen.getByText("Update", { selector: "p" });
       const updateRow = updateLabel.parentElement;
@@ -614,36 +583,20 @@ describe("PluginDetail official catalog lifecycle", () => {
 
   it("uses a plugin-owned canonical icon when no rich logo is declared", () => {
     const compactIconUrl = "/api/v1/plugins/omega/assets/icon?h=abc";
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
 
-    const { container } = render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={{
-              ...GITHUB_PLUGIN,
-              id: "omega",
-              name: "Omegacode",
-              icon: null,
-              compactIconUrl,
-              source: "path:/plugins/omega",
-              provenance: "direct",
-              catalogEntryId: null,
-              publisherLabel: null,
-            }}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    const { container } = renderPluginDetail({
+      plugin: {
+        ...GITHUB_PLUGIN,
+        id: "omega",
+        name: "Omegacode",
+        icon: null,
+        compactIconUrl,
+        source: "path:/plugins/omega",
+        provenance: "direct",
+        catalogEntryId: null,
+        publisherLabel: null,
+      },
+    });
 
     const icon = container.querySelector(
       `[data-plugin-icon-asset="${compactIconUrl}"]`,
@@ -683,25 +636,7 @@ describe("PluginDetail official catalog lifecycle", () => {
       publisherLabel: "Omnyo Official",
     };
 
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={builtinPlugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={onDelete}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail({ plugin: builtinPlugin, onDelete });
 
     expect(screen.getAllByText("Omnyo").length).toBeGreaterThan(0);
     expect(screen.getByText("Official")).toBeTruthy();
@@ -757,30 +692,14 @@ describe("PluginDetail official catalog lifecycle", () => {
   });
 
   it("offers no marketplace link for an installed Acme Plugins plugin", async () => {
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={{
-              ...GITHUB_PLUGIN,
-              source: "github:acme/omnyo-github",
-              catalogEntryId: "acme-github",
-              catalogMarketplaceName: "acme-plugins",
-            }}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail({
+      plugin: {
+        ...GITHUB_PLUGIN,
+        source: "github:acme/omnyo-github",
+        catalogEntryId: "acme-github",
+        catalogMarketplaceName: "acme-plugins",
+      },
+    });
 
     fireEvent.pointerDown(
       screen.getByRole("button", { name: "GitHub actions" }),
@@ -814,49 +733,23 @@ describe("Omnyo Official plugin detail routing", () => {
         },
       ];
 
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: RequestInfo | URL) => {
-          const url = String(input);
-
-          if (url === "/api/v1/plugins")
-            return new Response(
-              JSON.stringify({
-                enabled: true,
-                plugins: [
-                  makeInstalledPlugin({
-                    id: "github",
-                    name: "GitHub",
-                    source: "builtin:github",
-                    provenance: "builtin",
-                    publisherLabel: "Omnyo Official",
-                  }),
-                ],
-              }),
-              { headers: { "content-type": "application/json" } },
-            );
-
-          if (url.startsWith("/api/v1/plugin-catalog/search"))
-            return new Response(
-              JSON.stringify({ results: entries, collections: [] }),
-              { headers: { "content-type": "application/json" } },
-            );
-
-          return new Response(JSON.stringify({ error: "not found" }), {
-            status: 404,
-            headers: { "content-type": "application/json" },
-          });
-        }),
-      );
-      const { wrapper } = createQueryClientTestHarness();
-      render(
-        <CompactViewportOverrideProvider isCompactViewport={compact}>
-          <MemoryRouter initialEntries={["/plugins/github?view=installed"]}>
-            <RoutedPluginsView />
-          </MemoryRouter>
-        </CompactViewportOverrideProvider>,
-        { wrapper },
-      );
+      stubPluginFetch({
+        plugins: [
+          makeInstalledPlugin({
+            id: "github",
+            name: "GitHub",
+            source: "builtin:github",
+            provenance: "builtin",
+            publisherLabel: "Omnyo Official",
+          }),
+        ],
+        catalog: entries,
+      });
+      renderWithProviders(<RoutedPluginsView />, {
+        compactViewport: compact,
+        router: { initialEntries: ["/plugins/github?view=installed"] },
+        tooltip: true,
+      });
 
       const title = await screen.findByRole("heading", {
         name: "GitHub",
@@ -1015,14 +908,11 @@ describe("Omnyo Official plugin detail routing", () => {
       }),
     );
 
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={["/plugins?q=canvas"]}>
-        <Routes>
-          <Route path="/plugins/*" element={<RoutedPluginsView />} />
-        </Routes>
-      </MemoryRouter>,
-      { wrapper: QueryClientWrapper },
+    renderWithProviders(
+      <Routes>
+        <Route path="/plugins/*" element={<RoutedPluginsView />} />
+      </Routes>,
+      { router: { initialEntries: ["/plugins?q=canvas"] }, tooltip: true },
     );
 
     fireEvent.click(
@@ -1096,58 +986,31 @@ describe("Omnyo Official plugin detail routing", () => {
       installed: true,
     };
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
+    stubPluginFetch({
+      plugins: [
+        {
+          ...GITHUB_PLUGIN,
+          catalogMarketplaceName: "partner-catalog",
+          publisherLabel: "Partner Catalog",
+          iconUrl: null,
+          screenshots: [],
+          collections: [],
+          providerIds: [],
+          icons: {},
+          updateState: {},
+        },
+      ],
+      catalog: [firstCatalogEntry, installedCatalogEntry],
+    });
 
-        if (url === "/api/v1/plugins") {
-          return new Response(
-            JSON.stringify({
-              enabled: true,
-              plugins: [
-                {
-                  ...GITHUB_PLUGIN,
-                  catalogMarketplaceName: "partner-catalog",
-                  publisherLabel: "Partner Catalog",
-                  iconUrl: null,
-                  screenshots: [],
-                  collections: [],
-                  providerIds: [],
-                  icons: {},
-                  updateState: {},
-                },
-              ],
-            }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-
-        if (url.startsWith("/api/v1/plugin-catalog/search")) {
-          return new Response(
-            JSON.stringify({
-              results: [firstCatalogEntry, installedCatalogEntry],
-              collections: [],
-            }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-
-        return new Response(JSON.stringify({ error: "not found" }), {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        });
-      }),
-    );
-
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={["/settings/plugins/github"]}>
-        <Routes>
-          <Route path="/settings/plugins/*" element={<RoutedPluginsView />} />
-        </Routes>
-      </MemoryRouter>,
-      { wrapper: QueryClientWrapper },
+    renderWithProviders(
+      <Routes>
+        <Route path="/settings/plugins/*" element={<RoutedPluginsView />} />
+      </Routes>,
+      {
+        router: { initialEntries: ["/settings/plugins/github"] },
+        tooltip: true,
+      },
     );
 
     await waitFor(() => {
@@ -1188,59 +1051,32 @@ describe("Omnyo Official plugin detail routing", () => {
       },
     };
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
+    stubPluginFetch({
+      plugins: [
+        {
+          ...GITHUB_PLUGIN,
+          description: "Description from installed metadata.",
+          catalogMarketplaceName: "partner-catalog",
+          publisherLabel: "Partner Catalog",
+          iconUrl: null,
+          screenshots: [],
+          collections: [],
+          providerIds: [],
+          icons: {},
+          updateState: {},
+        },
+      ],
+      catalog: [unrelatedCatalogEntry],
+    });
 
-        if (url === "/api/v1/plugins") {
-          return new Response(
-            JSON.stringify({
-              enabled: true,
-              plugins: [
-                {
-                  ...GITHUB_PLUGIN,
-                  description: "Description from installed metadata.",
-                  catalogMarketplaceName: "partner-catalog",
-                  publisherLabel: "Partner Catalog",
-                  iconUrl: null,
-                  screenshots: [],
-                  collections: [],
-                  providerIds: [],
-                  icons: {},
-                  updateState: {},
-                },
-              ],
-            }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-
-        if (url.startsWith("/api/v1/plugin-catalog/search")) {
-          return new Response(
-            JSON.stringify({
-              results: [unrelatedCatalogEntry],
-              collections: [],
-            }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-
-        return new Response(JSON.stringify({ error: "not found" }), {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        });
-      }),
-    );
-
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={["/settings/plugins/github"]}>
-        <Routes>
-          <Route path="/settings/plugins/*" element={<RoutedPluginsView />} />
-        </Routes>
-      </MemoryRouter>,
-      { wrapper: QueryClientWrapper },
+    renderWithProviders(
+      <Routes>
+        <Route path="/settings/plugins/*" element={<RoutedPluginsView />} />
+      </Routes>,
+      {
+        router: { initialEntries: ["/settings/plugins/github"] },
+        tooltip: true,
+      },
     );
 
     await waitFor(() => {
@@ -1251,47 +1087,16 @@ describe("Omnyo Official plugin detail routing", () => {
   });
 
   it("resolves an uninstalled catalog plugin and opens its install confirmation", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url === "/api/v1/plugins") {
-          return new Response(JSON.stringify({ enabled: true, plugins: [] }), {
-            headers: { "content-type": "application/json" },
-          });
-        }
+    stubPluginFetch({ catalog: [GITHUB_CATALOG_ENTRY] });
 
-        if (url === "/api/v1/plugin-catalog/search?q=") {
-          return new Response(
-            JSON.stringify({
-              results: [GITHUB_CATALOG_ENTRY],
-              collections: [],
-            }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-
-        return new Response(JSON.stringify({ error: "not found" }), {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        });
-      }),
-    );
-
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={["/plugins/github"]}>
-        <Routes>
-          <Route
-            path="/plugins/:pluginId"
-            element={
-              <TooltipProvider>
-                <PluginsView detailKey="github" />
-              </TooltipProvider>
-            }
-          />
-        </Routes>
-      </MemoryRouter>,
-      { wrapper: QueryClientWrapper },
+    renderWithProviders(
+      <Routes>
+        <Route
+          path="/plugins/:pluginId"
+          element={<PluginsView detailKey="github" />}
+        />
+      </Routes>,
+      { router: { initialEntries: ["/plugins/github"] }, tooltip: true },
     );
 
     expect(await screen.findByRole("heading", { name: "GitHub" })).toBeTruthy();
@@ -1326,51 +1131,27 @@ describe("Omnyo Official plugin detail routing", () => {
         },
       };
 
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: RequestInfo | URL) => {
-          const url = String(input);
+      stubPluginFetch({
+        plugins: installed
+          ? [makeInstalledPlugin({ id: "github", name: pluginName })]
+          : [],
+        catalog: [catalogEntry],
+      });
 
-          if (url === "/api/v1/plugins") {
-            return new Response(
-              JSON.stringify({
-                enabled: true,
-                plugins: installed
-                  ? [makeInstalledPlugin({ id: "github", name: pluginName })]
-                  : [],
-              }),
-              {
-                headers: { "content-type": "application/json" },
-              },
-            );
-          }
-
-          if (url.startsWith("/api/v1/plugin-catalog/search")) {
-            return new Response(
-              JSON.stringify({ results: [catalogEntry], collections: [] }),
-              { headers: { "content-type": "application/json" } },
-            );
-          }
-
-          return new Response(JSON.stringify({ error: "not found" }), {
-            status: 404,
-            headers: { "content-type": "application/json" },
-          });
-        }),
-      );
-
-      const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-      render(
-        <MemoryRouter
-          initialEntries={[installed ? "/plugins?view=installed" : "/plugins"]}
-        >
-          <TooltipProvider>
-            <AppRoutes />
-          </TooltipProvider>
+      renderWithProviders(
+        <>
+          <AppRoutes />
           <LocationProbe />
           <HistoryBackButton />
-        </MemoryRouter>,
-        { wrapper: QueryClientWrapper },
+        </>,
+        {
+          router: {
+            initialEntries: [
+              installed ? "/plugins?view=installed" : "/plugins",
+            ],
+          },
+          tooltip: true,
+        },
       );
 
       const card = await screen.findByRole("button", {
@@ -1454,55 +1235,28 @@ describe("Omnyo Official plugin detail routing", () => {
       },
     ];
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
+    stubPluginFetch({
+      plugins: [
+        {
+          ...GITHUB_PLUGIN,
+          catalogMarketplaceName: "omnyo-official",
+          iconUrl: null,
+          screenshots: [],
+          collections: [],
+          providerIds: [],
+          icons: {},
+          updateState: {},
+        },
+      ],
+      catalog: catalogEntries,
+    });
 
-        if (url === "/api/v1/plugins") {
-          return new Response(
-            JSON.stringify({
-              enabled: true,
-              plugins: [
-                {
-                  ...GITHUB_PLUGIN,
-                  catalogMarketplaceName: "omnyo-official",
-                  iconUrl: null,
-                  screenshots: [],
-                  collections: [],
-                  providerIds: [],
-                  icons: {},
-                  updateState: {},
-                },
-              ],
-            }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-
-        if (url.startsWith("/api/v1/plugin-catalog/search")) {
-          return new Response(
-            JSON.stringify({ results: catalogEntries, collections: [] }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-
-        return new Response(JSON.stringify({ error: "not found" }), {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        });
-      }),
-    );
-
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/plugins/*" element={<RoutedPluginsView />} />
-          <Route path="/settings/plugins/*" element={<RoutedPluginsView />} />
-        </Routes>
-      </MemoryRouter>,
-      { wrapper: QueryClientWrapper },
+    renderWithProviders(
+      <Routes>
+        <Route path="/plugins/*" element={<RoutedPluginsView />} />
+        <Route path="/settings/plugins/*" element={<RoutedPluginsView />} />
+      </Routes>,
+      { router: { initialEntries: [path] }, tooltip: true },
     );
 
     if (path === "/settings/plugins" || path === "/plugins?view=installed") {
@@ -1566,44 +1320,23 @@ describe("Omnyo Official plugin detail routing", () => {
       },
     ];
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
+    stubPluginFetch({ catalog: catalogEntries });
 
-        if (url === "/api/v1/plugins") {
-          return new Response(JSON.stringify({ enabled: true, plugins: [] }), {
-            headers: { "content-type": "application/json" },
-          });
-        }
-
-        if (url.startsWith("/api/v1/plugin-catalog/search")) {
-          return new Response(
-            JSON.stringify({ results: catalogEntries, collections: [] }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-
-        return new Response(JSON.stringify({ error: "not found" }), {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        });
-      }),
-    );
-
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter
-        initialEntries={[
-          "/plugins?category=code-and-reviews&sort=recently-added",
-        ]}
-      >
+    renderWithProviders(
+      <>
         <Routes>
           <Route path="/plugins/*" element={<RoutedPluginsView />} />
         </Routes>
         <HistoryBackButton />
-      </MemoryRouter>,
-      { wrapper: QueryClientWrapper },
+      </>,
+      {
+        router: {
+          initialEntries: [
+            "/plugins?category=code-and-reviews&sort=recently-added",
+          ],
+        },
+        tooltip: true,
+      },
     );
 
     fireEvent.click((await screen.findAllByRole("link", { name: "bb" }))[0]!);
@@ -1665,39 +1398,13 @@ describe("Omnyo Official plugin detail routing", () => {
       },
     ];
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
+    stubPluginFetch({ catalog: catalogEntries });
 
-        if (url === "/api/v1/plugins") {
-          return new Response(JSON.stringify({ enabled: true, plugins: [] }), {
-            headers: { "content-type": "application/json" },
-          });
-        }
-
-        if (url.startsWith("/api/v1/plugin-catalog/search")) {
-          return new Response(
-            JSON.stringify({ results: catalogEntries, collections: [] }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-
-        return new Response(JSON.stringify({ error: "not found" }), {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        });
-      }),
-    );
-
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={["/plugins/github"]}>
-        <Routes>
-          <Route path="/plugins/*" element={<RoutedPluginsView />} />
-        </Routes>
-      </MemoryRouter>,
-      { wrapper: QueryClientWrapper },
+    renderWithProviders(
+      <Routes>
+        <Route path="/plugins/*" element={<RoutedPluginsView />} />
+      </Routes>,
+      { router: { initialEntries: ["/plugins/github"] }, tooltip: true },
     );
 
     expect(
@@ -1727,25 +1434,7 @@ describe("Omnyo Official plugin detail routing", () => {
 
 describe("hosted plugin attribution", () => {
   function renderInstalled(plugin: PluginListItem) {
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled={false}
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail({ plugin, openSourceDisabled: false });
   }
 
   it("marks a local checkout of a hosted plugin Official and links its original author and source", () => {
@@ -1850,21 +1539,14 @@ describe("plugin removal confirmation", () => {
       }),
     );
 
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={["/plugins/github"]}>
-        <Routes>
-          <Route
-            path="/plugins/:pluginId"
-            element={
-              <TooltipProvider>
-                <PluginsView detailKey="github" />
-              </TooltipProvider>
-            }
-          />
-        </Routes>
-      </MemoryRouter>,
-      { wrapper: QueryClientWrapper },
+    renderWithProviders(
+      <Routes>
+        <Route
+          path="/plugins/:pluginId"
+          element={<PluginsView detailKey="github" />}
+        />
+      </Routes>,
+      { router: { initialEntries: ["/plugins/github"] }, tooltip: true },
     );
 
     expect(await screen.findByRole("heading", { name: "GitHub" })).toBeTruthy();
@@ -1918,14 +1600,12 @@ describe("PluginDetail banner precedence", () => {
   };
 
   it("renders only current health and keeps diagnostics out of user copy", () => {
-    const { wrapper } = createQueryClientTestHarness();
-    render(
+    renderWithProviders(
       <PluginDetailBanners
         plugin={collision}
         catalogEntries={[]}
         onOpenPlugin={vi.fn()}
       />,
-      { wrapper },
     );
 
     const alerts = screen.getAllByRole("alert");
@@ -1940,8 +1620,7 @@ describe("PluginDetail banner precedence", () => {
   });
 
   it("does not promote cumulative handler diagnostics into a page banner", () => {
-    const { wrapper } = createQueryClientTestHarness();
-    render(
+    renderWithProviders(
       <PluginDetailBanners
         plugin={{
           ...managedPlugin,
@@ -1950,7 +1629,6 @@ describe("PluginDetail banner precedence", () => {
         catalogEntries={[]}
         onOpenPlugin={vi.fn()}
       />,
-      { wrapper },
     );
 
     expect(screen.queryByRole("alert")).toBeNull();
@@ -2002,46 +1680,21 @@ describe("PluginDetail runtime health", () => {
     >,
     overrides: Partial<PluginListItem> = {},
   ) {
-    const { queryClient, wrapper: QueryClientWrapper } =
-      createQueryClientTestHarness();
-
-    const plugin = {
-      ...GITHUB_PLUGIN,
-      source: "builtin:github",
-      provenance: "builtin" as const,
-      catalogEntryId: null,
-      publisherKey: "omnyo-official",
-      publisherLabel: "Omnyo Official",
-      status,
-      statusDetail: "The runtime reported a problem.",
-      ...overrides,
-    };
-
-    const result = render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetailBanners
-            plugin={plugin}
-            catalogEntries={[]}
-            onOpenPlugin={vi.fn()}
-          />
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
+    return renderPluginDetail(
+      {
+        plugin: {
+          ...GITHUB_PLUGIN,
+          source: "builtin:github",
+          provenance: "builtin",
+          catalogEntryId: null,
+          publisherLabel: "Omnyo Official",
+          status,
+          statusDetail: "The runtime reported a problem.",
+          ...overrides,
+        },
+      },
+      { showBanners: true },
     );
-
-    return { ...result, queryClient };
   }
 
   it("shows startup as a neutral status without failure recovery", () => {
@@ -2361,26 +2014,7 @@ describe("PluginDetail capability inventory", () => {
       ],
     } satisfies PluginListItem;
 
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-
-    const { container } = render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    const { container } = renderPluginDetail({ plugin });
 
     const includes = container.querySelector(
       '[data-resource-detail-section="includes"]',
@@ -2532,30 +2166,15 @@ describe("PluginDetail capability inventory", () => {
         messageDirectives: [{ id: "docs", component: EmptySlot }],
       }),
     );
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={{
-              ...GITHUB_PLUGIN,
-              id: "simple-notes",
-              name: "Docs",
-              capabilities: [],
-            }}
-            pending={false}
-            openSourceDisabled
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={() => {}}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+
+    renderPluginDetail({
+      plugin: {
+        ...GITHUB_PLUGIN,
+        id: "simple-notes",
+        name: "Docs",
+        capabilities: [],
+      },
+    });
 
     expect(screen.getAllByText("Docs")).toHaveLength(2);
 
@@ -2588,40 +2207,24 @@ describe("detail disable workspace cleanup", () => {
       store.set(splitLayoutAtom, layout);
       store.set(maximizedPaneIdAtom, "github");
       let complete: ((response: Response) => void) | undefined;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: RequestInfo | URL) => {
-          const url = String(input);
-
-          if (url.includes("/github/disable"))
-            return new Promise<Response>((resolve) => {
-              complete = resolve;
-            });
-
-          if (url === "/api/v1/plugins")
-            return Response.json({
-              plugins: [makeInstalledPlugin({ id: "github", name: "GitHub" })],
-            });
-
-          if (url.includes("plugin-catalog/search"))
-            return Response.json({ results: [], collections: [] });
-
-          return Response.json({ error: "not found" }, { status: 404 });
-        }),
-      );
-      const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-      render(
-        <QueryClientWrapper>
-          <Provider store={store}>
-            <MemoryRouter initialEntries={["/skills", "/plugins/github/main"]}>
-              <TooltipProvider>
-                <PluginDetailPaneView pluginId="github" />
-              </TooltipProvider>
-              <LocationProbe />
-              <HistoryBackButton />
-            </MemoryRouter>
-          </Provider>
-        </QueryClientWrapper>,
+      stubPluginFetch({
+        plugins: [makeInstalledPlugin({ id: "github", name: "GitHub" })],
+        onDisable: () =>
+          new Promise<Response>((resolve) => {
+            complete = resolve;
+          }),
+      });
+      renderWithProviders(
+        <>
+          <PluginDetailPaneView pluginId="github" />
+          <LocationProbe />
+          <HistoryBackButton />
+        </>,
+        {
+          router: { initialEntries: ["/skills", "/plugins/github/main"] },
+          store,
+          tooltip: true,
+        },
       );
       fireEvent.click(
         await screen.findByRole("switch", { name: "Disable GitHub" }),
@@ -2684,25 +2287,7 @@ describe("plugin detail source and settings", () => {
       publisherLabel: null,
     };
 
-    const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter>
-        <QueryClientWrapper>
-          <PluginDetail
-            isLoading={false}
-            plugin={plugin}
-            pending={false}
-            openSourceDisabled={false}
-            onToggle={() => {}}
-            onEdit={() => {}}
-            onOpenSource={onOpenSource}
-            onDelete={() => {}}
-            catalogEntries={[]}
-            onOpenPlugin={() => undefined}
-          />
-        </QueryClientWrapper>
-      </MemoryRouter>,
-    );
+    renderPluginDetail({ plugin, openSourceDisabled: false, onOpenSource });
 
     const source = screen
       .getByRole("heading", { name: "Source" })
@@ -2740,16 +2325,16 @@ describe("plugin detail source and settings", () => {
 
   it("opens settings in place from the detail gear and returns to details", async () => {
     stubConfigurablePlugin("running");
-    const { wrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={["/plugins/github?view=installed"]}>
-        <TooltipProvider>
-          <PluginDetailPaneView pluginId="github" />
-        </TooltipProvider>
+    renderWithProviders(
+      <>
+        <PluginDetailPaneView pluginId="github" />
         <LocationProbe />
         <HistoryBackButton />
-      </MemoryRouter>,
-      { wrapper },
+      </>,
+      {
+        router: { initialEntries: ["/plugins/github?view=installed"] },
+        tooltip: true,
+      },
     );
 
     expect(
@@ -2781,53 +2366,28 @@ describe("plugin detail source and settings", () => {
   });
 
   function stubConfigurablePlugin(status: "running" | "needs-configuration") {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-
-        if (url === "/api/v1/plugins") {
-          return Response.json({
-            enabled: true,
-            plugins: [
-              makeInstalledPlugin({
-                id: "github",
-                name: "GitHub",
-                hasSettings: true,
-                status,
-              }),
-            ],
-          });
-        }
-
-        if (url.startsWith("/api/v1/plugin-catalog/search")) {
-          return Response.json({ results: [], collections: [] });
-        }
-
-        if (url === "/api/v1/plugins/github/settings") {
-          return Response.json({
-            ok: true,
-            schema: { repository: { type: "string", label: "Repository" } },
-            values: { repository: "get-bb/bb" },
-          });
-        }
-
-        return Response.json({ error: "not found" }, { status: 404 });
-      }),
-    );
+    stubPluginFetch({
+      plugins: [
+        makeInstalledPlugin({
+          id: "github",
+          name: "GitHub",
+          hasSettings: true,
+          status,
+        }),
+      ],
+      settings: {
+        schema: { repository: { type: "string", label: "Repository" } },
+        values: { repository: "get-bb/bb" },
+      },
+    });
   }
 
   it("points the needs-configuration banner at settings in place", async () => {
     stubConfigurablePlugin("needs-configuration");
-    const { wrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={["/plugins/github?view=installed"]}>
-        <TooltipProvider>
-          <PluginDetailPaneView pluginId="github" />
-        </TooltipProvider>
-      </MemoryRouter>,
-      { wrapper },
-    );
+    renderWithProviders(<PluginDetailPaneView pluginId="github" />, {
+      router: { initialEntries: ["/plugins/github?view=installed"] },
+      tooltip: true,
+    });
 
     const openSettings = await screen.findByRole("link", {
       name: "Open settings",
@@ -2840,17 +2400,17 @@ describe("plugin detail source and settings", () => {
 
   it("opens settings in place for a legacy #configuration link", async () => {
     stubConfigurablePlugin("running");
-    const { wrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter
-        initialEntries={["/plugins/github?view=installed#configuration"]}
-      >
-        <TooltipProvider>
-          <PluginDetailPaneView pluginId="github" />
-        </TooltipProvider>
+    renderWithProviders(
+      <>
+        <PluginDetailPaneView pluginId="github" />
         <LocationProbe />
-      </MemoryRouter>,
-      { wrapper },
+      </>,
+      {
+        router: {
+          initialEntries: ["/plugins/github?view=installed#configuration"],
+        },
+        tooltip: true,
+      },
     );
 
     expect(await screen.findByLabelText("Repository")).toHaveProperty(
@@ -2864,15 +2424,15 @@ describe("plugin detail source and settings", () => {
 
   it("keeps in-place settings out of the URL when the detail pane is embedded in a thread", async () => {
     stubConfigurablePlugin("running");
-    const { wrapper } = createQueryClientTestHarness();
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_1?panel=files"]}>
-        <TooltipProvider>
-          <PluginDetailPaneView pluginId="github" />
-        </TooltipProvider>
+    renderWithProviders(
+      <>
+        <PluginDetailPaneView pluginId="github" />
         <LocationProbe />
-      </MemoryRouter>,
-      { wrapper },
+      </>,
+      {
+        router: { initialEntries: ["/threads/thr_1?panel=files"] },
+        tooltip: true,
+      },
     );
 
     expect(

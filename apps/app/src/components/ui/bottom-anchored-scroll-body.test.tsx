@@ -9,25 +9,17 @@ import {
   type BottomAnchorContextValue,
 } from "@/components/ui/bottom-anchored-scroll-body";
 import { PAGE_SCROLL_TO_TOP_EVENT } from "@/lib/page-scroll-to-top";
+import {
+  installControlledResizeObserver,
+  stubMatchMedia,
+} from "@/test/mocks/browser-apis";
 
 const VIEWPORT_HEIGHT = 500;
 
-class ResizeObserverMock implements ResizeObserver {
-  static instances: ResizeObserverMock[] = [];
-  constructor(readonly callback: ResizeObserverCallback) {
-    ResizeObserverMock.instances.push(this);
-  }
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
+let resizeObserver: ReturnType<typeof installControlledResizeObserver>;
 
 function relayout() {
-  act(() => {
-    for (const observer of ResizeObserverMock.instances) {
-      observer.callback([], observer);
-    }
-  });
+  act(() => resizeObserver.trigger());
 }
 
 interface Layout {
@@ -206,9 +198,8 @@ function uniformHeights(ids: string[], height = 100) {
 }
 
 beforeEach(() => {
-  ResizeObserverMock.instances = [];
-  vi.stubGlobal("ResizeObserver", ResizeObserverMock);
-  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  resizeObserver = installControlledResizeObserver();
+  stubMatchMedia(() => false);
 });
 
 afterEach(() => {

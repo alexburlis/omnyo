@@ -19,7 +19,6 @@ import {
   act,
   cleanup,
   fireEvent,
-  render as renderWithoutQueryClient,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -30,6 +29,8 @@ import {
   useLocation,
 } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderWithProviders } from "@/test/renderWithProviders";
+import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import type {
   ExperimentalComposerSelection,
   NewThreadRequest,
@@ -91,14 +92,8 @@ function PanedRootComposeView() {
 }
 
 function render(element: ReactNode) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-
-  return renderWithoutQueryClient(element, {
-    wrapper: ({ children }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    ),
+  return renderWithProviders(element, {
+    queryDefaults: { queries: { gcTime: undefined } },
   });
 }
 
@@ -642,17 +637,33 @@ const BRANCH_INPUTS_SCHEMA = {
   required: ["branch"],
 };
 
-const CHECKOUT_PROVIDER: SystemEnvironmentProvider = {
-  machineProviderId: null,
+function makeEnvProvider(
+  overrides: Partial<SystemEnvironmentProvider> &
+    Pick<SystemEnvironmentProvider, "id" | "displayName" | "icon" | "pluginId">,
+): SystemEnvironmentProvider {
+  return {
+    machineProviderId: null,
+    description: "Prepare a workspace for this thread.",
+    logoUrl: null,
+    acceptsEmptyInputs: true,
+    machineAvailability: {},
+    availability: null,
+    requires: {
+      projectCheckout: false,
+      gitCheckout: false,
+      gitRemote: false,
+      projectless: false,
+    },
+    inputs: null,
+    ...overrides,
+  };
+}
+
+const CHECKOUT_PROVIDER = makeEnvProvider({
   id: "project-checkout",
   displayName: "Project checkout",
-  description: "Prepare a workspace for this thread.",
   icon: "Laptop",
-  logoUrl: null,
   pluginId: "environment-project-checkout",
-  acceptsEmptyInputs: true,
-  machineAvailability: {},
-  availability: null,
   requires: {
     projectCheckout: true,
     gitCheckout: false,
@@ -663,39 +674,27 @@ const CHECKOUT_PROVIDER: SystemEnvironmentProvider = {
     type: "object",
     properties: { branch: { type: "object" }, path: { type: "string" } },
   },
-};
+});
 
-const PERSONAL_WORKSPACE_PROVIDER: SystemEnvironmentProvider = {
-  machineProviderId: null,
+const PERSONAL_WORKSPACE_PROVIDER = makeEnvProvider({
   id: "personal-workspace",
   displayName: "Personal workspace",
-  description: "Prepare a workspace for this thread.",
   icon: "Folder",
-  logoUrl: null,
   pluginId: "environment-personal-workspace",
-  acceptsEmptyInputs: true,
-  machineAvailability: {},
-  availability: null,
   requires: {
     projectCheckout: false,
     gitCheckout: false,
     gitRemote: false,
     projectless: true,
   },
-  inputs: null,
-};
+});
 
-const MANAGED_WORKTREE_SUGAR_PROVIDER: SystemEnvironmentProvider = {
-  machineProviderId: null,
+const MANAGED_WORKTREE_SUGAR_PROVIDER = makeEnvProvider({
   id: "git-worktree",
   displayName: "Worktree",
-  description: "Prepare a workspace for this thread.",
   icon: "GitBranch",
-  logoUrl: null,
   pluginId: "environment-git-worktree",
   acceptsEmptyInputs: false,
-  machineAvailability: {},
-  availability: null,
   requires: {
     projectCheckout: true,
     gitCheckout: true,
@@ -703,17 +702,7 @@ const MANAGED_WORKTREE_SUGAR_PROVIDER: SystemEnvironmentProvider = {
     projectless: false,
   },
   inputs: BRANCH_INPUTS_SCHEMA,
-};
-
-const EMPTY_SLOT_REGISTRATIONS = {
-  homepageSections: [],
-  settingsSections: [],
-  navPanels: [],
-  threadPanelActions: [],
-  sidebarFooterActions: [],
-  fileOpeners: [],
-  messageDirectives: [],
-};
+});
 
 const DEFAULT_BRANCH_INPUTS = { branch: { kind: "default" } };
 
@@ -741,15 +730,17 @@ function WorktreeInputsControl({
 }
 
 function registerWorktreeInputsControl(): void {
-  setPluginSlotRegistrations("environment-git-worktree", {
-    ...EMPTY_SLOT_REGISTRATIONS,
-    environmentProviderInputs: [
-      {
-        environmentProviderId: "git-worktree",
-        component: WorktreeInputsControl,
-      },
-    ],
-  });
+  setPluginSlotRegistrations(
+    "environment-git-worktree",
+    makePluginRegistrationSet({
+      environmentProviderInputs: [
+        {
+          environmentProviderId: "git-worktree",
+          component: WorktreeInputsControl,
+        },
+      ],
+    }),
+  );
 }
 
 function CheckoutInputsControl({
@@ -764,15 +755,17 @@ function CheckoutInputsControl({
 }
 
 function registerCheckoutInputsControl(): void {
-  setPluginSlotRegistrations("environment-project-checkout", {
-    ...EMPTY_SLOT_REGISTRATIONS,
-    environmentProviderInputs: [
-      {
-        environmentProviderId: "project-checkout",
-        component: CheckoutInputsControl,
-      },
-    ],
-  });
+  setPluginSlotRegistrations(
+    "environment-project-checkout",
+    makePluginRegistrationSet({
+      environmentProviderInputs: [
+        {
+          environmentProviderId: "project-checkout",
+          component: CheckoutInputsControl,
+        },
+      ],
+    }),
+  );
 }
 
 const STORED_REQUEST: NewThreadRequest = {
@@ -1108,24 +1101,26 @@ describe("PluginNewThreadComposer seeding", () => {
 
   it("lets a mounted inputs control replace the default worktree inputs", async () => {
     const releaseInputs = { branch: { kind: "named", name: "release" } };
-    setPluginSlotRegistrations("environment-git-worktree", {
-      ...EMPTY_SLOT_REGISTRATIONS,
-      environmentProviderInputs: [
-        {
-          environmentProviderId: "git-worktree",
-          component: ({ onChange }: PluginEnvironmentProviderInputsProps) => (
-            <button
-              type="button"
-              onClick={() =>
-                onChange({ status: "ready", value: releaseInputs })
-              }
-            >
-              release branch
-            </button>
-          ),
-        },
-      ],
-    });
+    setPluginSlotRegistrations(
+      "environment-git-worktree",
+      makePluginRegistrationSet({
+        environmentProviderInputs: [
+          {
+            environmentProviderId: "git-worktree",
+            component: ({ onChange }: PluginEnvironmentProviderInputsProps) => (
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({ status: "ready", value: releaseInputs })
+                }
+              >
+                release branch
+              </button>
+            ),
+          },
+        ],
+      }),
+    );
     const submitted = vi.fn<(request: NewThreadRequest) => void>();
     render(seededEnvironmentElement(WORKTREE_WITHOUT_INPUTS, submitted, {}));
     await act(async () => {
@@ -1949,16 +1944,18 @@ describe("PluginNewThreadComposer seeding", () => {
   });
 
   it("opens a new-thread plugin panel from a command and reuses its tab", async () => {
-    setPluginSlotRegistrations("panel-probe", {
-      ...EMPTY_SLOT_REGISTRATIONS,
-      newThreadPanelActions: [
-        {
-          id: "inspect-project",
-          title: "Project inspector",
-          component: () => null,
-        },
-      ],
-    });
+    setPluginSlotRegistrations(
+      "panel-probe",
+      makePluginRegistrationSet({
+        newThreadPanelActions: [
+          {
+            id: "inspect-project",
+            title: "Project inspector",
+            component: () => null,
+          },
+        ],
+      }),
+    );
     window.localStorage.setItem("omnyo.root-compose.project-id", "proj_1");
 
     const router = createMemoryRouter(
@@ -3292,7 +3289,7 @@ describe("NewThreadComposer environment providers", () => {
   it("submits the value the provider's configuration slot produced", async () => {
     mocks.environmentProviders = [CHECKOUT_PROVIDER, SANDBOX_PROVIDER];
     setPluginSlotRegistrations("docker-sandbox", {
-      ...EMPTY_SLOT_REGISTRATIONS,
+      ...makePluginRegistrationSet(),
       environmentProviderInputs: [
         {
           environmentProviderId: "container",
@@ -3386,7 +3383,7 @@ describe("NewThreadComposer environment providers", () => {
   it("ignores a control registered by a plugin that does not own the provider", async () => {
     mocks.environmentProviders = [CHECKOUT_PROVIDER, SANDBOX_PROVIDER];
     setPluginSlotRegistrations("impostor", {
-      ...EMPTY_SLOT_REGISTRATIONS,
+      ...makePluginRegistrationSet(),
       environmentProviderInputs: [
         {
           environmentProviderId: "container",
@@ -3470,7 +3467,7 @@ describe("NewThreadComposer environment providers", () => {
   it("shows the plugin's blocked reason and prevents submit", async () => {
     mocks.environmentProviders = [CHECKOUT_PROVIDER, SANDBOX_PROVIDER];
     setPluginSlotRegistrations("docker-sandbox", {
-      ...EMPTY_SLOT_REGISTRATIONS,
+      ...makePluginRegistrationSet(),
       environmentProviderInputs: [
         {
           environmentProviderId: "container",

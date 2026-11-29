@@ -20,7 +20,7 @@ import {
   ThreadSecondaryPanel,
   type SecondaryPanelRenderableTab,
 } from "./ThreadSecondaryPanel";
-import { WorkspaceFilePreviewTabContent } from "./ThreadSecondaryPanelTabContent";
+import { FilePreviewTabContent } from "./ThreadSecondaryPanelTabContent";
 
 const loading = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -125,7 +125,8 @@ function Harness({
       },
       onSelect: () => setActiveId(document.id),
       renderContent: () => (
-        <WorkspaceFilePreviewTabContent
+        <FilePreviewTabContent
+          variant="workspace"
           activePath={document.path}
           environmentId={document.environmentId}
           isPanelOpen

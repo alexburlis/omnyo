@@ -16,6 +16,10 @@ import {
 import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import {
+  installControlledResizeObserver as installSharedControlledResizeObserver,
+  stubMatchMedia,
+} from "@/test/mocks/browser-apis";
+import {
   computeMessageActionRowLayout,
   findMessageActionTooltipCollisionBoundary,
   formatShortMessageTime,
@@ -34,53 +38,30 @@ afterEach(() => {
 });
 
 function installControlledResizeObserver() {
-  const observations: { callback: ResizeObserverCallback; node: Element }[] =
-    [];
-
-  class ControlledResizeObserver {
-    readonly #callback: ResizeObserverCallback;
-    constructor(callback: ResizeObserverCallback) {
-      this.#callback = callback;
-    }
-    observe(node: Element) {
-      observations.push({ callback: this.#callback, node });
-    }
-    unobserve() {}
-    disconnect() {}
-  }
-
-  vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
+  const observer = installSharedControlledResizeObserver();
 
   return {
     reportWidth(width: number) {
       act(() => {
-        for (const { callback, node } of observations) {
-          callback(
-            [
-              {
-                target: node,
-                contentRect: { width, height: 20 },
-              } as unknown as ResizeObserverEntry,
-            ],
-            undefined as unknown as ResizeObserver,
-          );
-        }
+        observer.trigger(
+          Array.from(observer.observed, (node) => ({
+            target: node,
+            contentRect: new DOMRect(0, 0, width, 20),
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+          })),
+        );
       });
     },
   };
 }
 
 function mockMobileCoarsePointer() {
-  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
-    matches: query === COMPACT_VIEWPORT_QUERY || query === POINTER_COARSE_QUERY,
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  }));
+  stubMatchMedia(
+    (query) =>
+      query === COMPACT_VIEWPORT_QUERY || query === POINTER_COARSE_QUERY,
+  );
 }
 
 function openDesktopMenu() {

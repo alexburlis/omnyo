@@ -1,30 +1,18 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import type { OpenInTargetContext } from "@omnyo/host-daemon-contract";
 import type { SidebarProject } from "@/hooks/queries/project-queries";
 import { findLocalPathProjectSourceForHost } from "@omnyo/domain";
 import type { PluginFileOpenerSource } from "@omnyo/plugin-sdk";
-import type {
-  PluginPanelFixedPanelTab,
-  SecondaryFileFixedPanelTab,
-} from "@/lib/fixed-panel-tabs-state";
+import type { SecondaryFileFixedPanelTab } from "@/lib/fixed-panel-tabs-state";
 import type { SecondaryPanelPaneRenderContext } from "@/components/secondary-panel/ThreadSecondaryPanel";
 import {
   LazyFilePreview,
-  LazyHostFilePreviewTabContent,
-  LazyNewTabPage,
-  LazyProjectFilePreviewTabContent,
-  LazyThreadStorageFilePreviewTabContent,
-  LazyAttachmentFilePreviewTabContent,
-  LazyThreadTerminalPanel,
-  LazyWorkspaceFilePreviewTabContent,
+  LazyFilePreviewTabContent,
 } from "@/components/secondary-panel/lazySecondaryPanelComponents";
+import { SecondaryPanelTabContentSwitch } from "@/components/secondary-panel/SecondaryPanelTabContentSwitch";
 import type { FileSearchSelection } from "@/components/secondary-panel/useThreadFileTabs";
+import type { PluginPanelActionEntry } from "@/components/plugin/PluginPanelActions";
 import {
-  PluginPanelTabContent,
-  type PluginPanelActionEntry,
-} from "@/components/plugin/PluginPanelActions";
-import {
-  createFileOpenerOriginalTab,
   parseFileOpenerParams,
   type FileOpenerOriginalTab,
 } from "@/components/plugin/file-opener-tabs";
@@ -80,10 +68,8 @@ interface RootComposeFilePreviewTabContentProps {
   currentProjectId: string;
   isFocused: boolean;
   isPanelOpen: boolean;
-  isProjectless: boolean;
   fileOpenerSource: PluginFileOpenerSource | null;
   onSelectionAddToChat: (text: string) => void;
-  pluginPanelTab?: PluginPanelFixedPanelTab;
   primaryHostId: string | null;
   projectSources: SidebarProject["sources"];
   projects: readonly SidebarProject[] | undefined;
@@ -163,82 +149,60 @@ export function RootComposePanelTabContent({
   tab,
   terminalTarget,
 }: RootComposePanelTabContentProps) {
-  switch (tab.kind) {
-    case "browser":
-      return null;
-    case "attachment-file-preview":
-      return (
-        <LazyAttachmentFilePreviewTabContent
-          isPanelOpen={isPanelOpen}
-          name={tab.name}
-          onSelectionAddToChat={onSelectionAddToChat}
-          path={tab.path}
-          projectId={tab.projectId}
-        />
-      );
-    case "terminal":
-      return terminalTarget === null ? null : (
-        <LazyThreadTerminalPanel
-          autoFocus={
-            pane.isFocused &&
-            tab.id === activeTabId &&
-            tab.terminalId === autoFocusTerminalId
-          }
-          isPanelOpen={isPanelOpen}
-          isPanelPersistedOpen={isPanelPersistedOpen}
-          onAutoFocusHandled={onAutoFocusTerminalHandled}
-          onOpenLink={onOpenPanelLink}
-          onSelectionAddToChat={onSelectionAddToChat}
-          target={terminalTarget}
-          terminalId={tab.terminalId}
-        />
-      );
-    case "new-tab":
-      return (
-        <LazyNewTabPage
-          autoFocus={
-            pane.isFocused && tab.id === activeTabId && shouldAutoFocusNewTab
-          }
-          projectId={isProjectless ? undefined : currentProjectId}
-          environmentId={rootPanelEnvironmentId}
-          hostId={rootProjectHostId}
-          currentThreadId={rootPanelThreadId ?? ""}
-          onAutoFocusHandled={onAutoFocusNewTabHandled}
-          onSelect={(selection) => {
-            onActivateTab(tab.id);
-            onSelectFileSearchResult(selection);
-          }}
-          recentItemsThreadId={ROOT_COMPOSE_FIXED_PANEL_STATE_ID}
-          onOpenBrowser={
-            onOpenBrowser === null
-              ? undefined
-              : () => {
-                  onActivateTab(tab.id);
-                  onOpenBrowser();
-                }
-          }
-          onStartTerminal={
-            canCreateTerminal
-              ? () => {
-                  onActivateTab(tab.id);
-                  onStartTerminal();
-                }
-              : undefined
-          }
-          pluginActions={pluginActions}
-          showFileSearch={!isProjectless}
-        />
-      );
-    case "workspace-file-preview":
-    case "host-file-preview":
-    case "thread-storage-file-preview":
-      return (
+  return (
+    <SecondaryPanelTabContentSwitch
+      activeTabId={activeTabId}
+      autoFocusTerminalId={autoFocusTerminalId}
+      getTerminalTarget={() => terminalTarget}
+      isPanelOpen={isPanelOpen}
+      isPanelPersistedOpen={isPanelPersistedOpen}
+      newTabProps={{
+        autoFocus:
+          pane.isFocused && tab.id === activeTabId && shouldAutoFocusNewTab,
+        projectId: isProjectless ? undefined : currentProjectId,
+        environmentId: rootPanelEnvironmentId,
+        hostId: rootProjectHostId,
+        currentThreadId: rootPanelThreadId ?? "",
+        onAutoFocusHandled: onAutoFocusNewTabHandled,
+        onSelect: (selection) => {
+          onActivateTab(tab.id);
+          onSelectFileSearchResult(selection);
+        },
+        recentItemsThreadId: ROOT_COMPOSE_FIXED_PANEL_STATE_ID,
+        onOpenBrowser:
+          onOpenBrowser === null
+            ? undefined
+            : () => {
+                onActivateTab(tab.id);
+                onOpenBrowser();
+              },
+        onStartTerminal: canCreateTerminal
+          ? () => {
+              onActivateTab(tab.id);
+              onStartTerminal();
+            }
+          : undefined,
+        pluginActions,
+        showFileSearch: !isProjectless,
+      }}
+      onAutoFocusTerminalHandled={onAutoFocusTerminalHandled}
+      onOpenLink={onOpenPanelLink}
+      onSelectionAddToChat={onSelectionAddToChat}
+      pluginContext={{
+        kind: "new-thread",
+        projectId: isProjectless ? null : currentProjectId,
+      }}
+      renderFilePreview={(fileTab, pluginPanelTab) => (
         <RootComposeFilePreviewTabContent
           currentProjectId={currentProjectId}
-          fileOpenerSource={null}
+          fileOpenerSource={
+            pluginPanelTab
+              ? (parseFileOpenerParams(pluginPanelTab.paramsJson)?.source ??
+                null)
+              : null
+          }
           isFocused={pane.isFocused}
           isPanelOpen={isPanelOpen}
-          isProjectless={isProjectless}
           onSelectionAddToChat={onSelectionAddToChat}
           primaryHostId={primaryHostId}
           projectSources={projectSources}
@@ -246,45 +210,12 @@ export function RootComposePanelTabContent({
           rootPanelEnvironmentId={rootPanelEnvironmentId}
           rootPanelThreadId={rootPanelThreadId}
           rootProjectHostId={rootProjectHostId}
-          tab={tab}
+          tab={fileTab}
         />
-      );
-    case "plugin-panel": {
-      const fileOpenerFile = parseFileOpenerParams(tab.paramsJson);
-      const originalTab = createFileOpenerOriginalTab(tab);
-
-      if (originalTab === null) {
-        return (
-          <PluginPanelTabContent
-            tab={tab}
-            context={{
-              kind: "new-thread",
-              projectId: isProjectless ? null : currentProjectId,
-            }}
-          />
-        );
-      }
-
-      return (
-        <RootComposeFilePreviewTabContent
-          currentProjectId={currentProjectId}
-          fileOpenerSource={fileOpenerFile?.source ?? null}
-          isFocused={pane.isFocused}
-          isPanelOpen={isPanelOpen}
-          isProjectless={isProjectless}
-          onSelectionAddToChat={onSelectionAddToChat}
-          pluginPanelTab={tab}
-          primaryHostId={primaryHostId}
-          projectSources={projectSources}
-          projects={projects}
-          rootPanelEnvironmentId={rootPanelEnvironmentId}
-          rootPanelThreadId={rootPanelThreadId}
-          rootProjectHostId={rootProjectHostId}
-          tab={originalTab}
-        />
-      );
-    }
-  }
+      )}
+      tab={tab}
+    />
+  );
 }
 
 function RootComposeFilePreviewTabContent({
@@ -292,9 +223,7 @@ function RootComposeFilePreviewTabContent({
   fileOpenerSource,
   isFocused,
   isPanelOpen,
-  isProjectless,
   onSelectionAddToChat,
-  pluginPanelTab,
   primaryHostId,
   projectSources,
   projects,
@@ -455,8 +384,6 @@ function RootComposeFilePreviewTabContent({
     return true;
   });
 
-  let original: ReactNode;
-
   switch (tab.kind) {
     case "workspace-file-preview": {
       const copyPath = resolveAbsoluteFilePath({
@@ -467,43 +394,43 @@ function RootComposeFilePreviewTabContent({
             : workspaceRootPath,
       });
 
-      original =
-        tab.environmentId !== null ? (
-          <LazyWorkspaceFilePreviewTabContent
-            activePath={tab.path}
-            copyPath={copyPath}
-            environmentId={tab.environmentId}
-            isPanelOpen={isPanelOpen}
-            lineRange={tab.lineRange}
-            onOpenInEditor={onOpenInEditor}
-            onSelectionAddToChat={onSelectionAddToChat}
-            source={tab.source}
-            statusLabel={tab.statusLabel}
-            threadId={imageThreadId}
-          />
-        ) : projectPreviewId !== null ? (
-          <LazyProjectFilePreviewTabContent
-            activePath={tab.path}
-            copyPath={copyPath}
-            environmentId={projectFilePreviewRouting.environmentId}
-            hostId={projectFilePreviewRouting.hostId}
-            isPanelOpen={isPanelOpen}
-            lineRange={tab.lineRange}
-            onOpenInEditor={onOpenInEditor}
-            onSelectionAddToChat={onSelectionAddToChat}
-            projectId={projectPreviewId}
-            rootPath={projectPreviewRootPath}
-            threadId={imageThreadId}
-          />
-        ) : (
-          <LazyFilePreview
-            path={tab.path}
-            copyPath={copyPath}
-            onOpenInEditor={onOpenInEditor}
-            state={{ kind: "loading" }}
-          />
-        );
-      break;
+      return tab.environmentId !== null ? (
+        <LazyFilePreviewTabContent
+          variant="workspace"
+          activePath={tab.path}
+          copyPath={copyPath}
+          environmentId={tab.environmentId}
+          isPanelOpen={isPanelOpen}
+          lineRange={tab.lineRange}
+          onOpenInEditor={onOpenInEditor}
+          onSelectionAddToChat={onSelectionAddToChat}
+          source={tab.source}
+          statusLabel={tab.statusLabel}
+          threadId={imageThreadId}
+        />
+      ) : projectPreviewId !== null ? (
+        <LazyFilePreviewTabContent
+          variant="project"
+          activePath={tab.path}
+          copyPath={copyPath}
+          environmentId={projectFilePreviewRouting.environmentId}
+          hostId={projectFilePreviewRouting.hostId}
+          isPanelOpen={isPanelOpen}
+          lineRange={tab.lineRange}
+          onOpenInEditor={onOpenInEditor}
+          onSelectionAddToChat={onSelectionAddToChat}
+          projectId={projectPreviewId}
+          rootPath={projectPreviewRootPath}
+          threadId={imageThreadId}
+        />
+      ) : (
+        <LazyFilePreview
+          path={tab.path}
+          copyPath={copyPath}
+          onOpenInEditor={onOpenInEditor}
+          state={{ kind: "loading" }}
+        />
+      );
     }
 
     case "host-file-preview": {
@@ -512,27 +439,26 @@ function RootComposeFilePreviewTabContent({
           ? (tab.threadId ?? rootPanelThreadId)
           : fileOpenerSource.threadId;
 
-      original =
-        threadId && environmentId ? (
-          <LazyHostFilePreviewTabContent
-            activePath={tab.path}
-            copyPath={tab.path}
-            environmentId={environmentId}
-            isPanelOpen={isPanelOpen}
-            lineRange={tab.lineRange}
-            onOpenInEditor={onOpenInEditor}
-            onSelectionAddToChat={onSelectionAddToChat}
-            threadId={threadId}
-          />
-        ) : (
-          <LazyFilePreview
-            path={tab.path}
-            copyPath={tab.path}
-            onOpenInEditor={onOpenInEditor}
-            state={{ kind: "loading" }}
-          />
-        );
-      break;
+      return threadId && environmentId ? (
+        <LazyFilePreviewTabContent
+          variant="host"
+          activePath={tab.path}
+          copyPath={tab.path}
+          environmentId={environmentId}
+          isPanelOpen={isPanelOpen}
+          lineRange={tab.lineRange}
+          onOpenInEditor={onOpenInEditor}
+          onSelectionAddToChat={onSelectionAddToChat}
+          threadId={threadId}
+        />
+      ) : (
+        <LazyFilePreview
+          path={tab.path}
+          copyPath={tab.path}
+          onOpenInEditor={onOpenInEditor}
+          state={{ kind: "loading" }}
+        />
+      );
     }
 
     case "thread-storage-file-preview": {
@@ -541,8 +467,9 @@ function RootComposeFilePreviewTabContent({
         rootPath: threadStorageRootPath,
       });
 
-      original = storageThreadId ? (
-        <LazyThreadStorageFilePreviewTabContent
+      return storageThreadId ? (
+        <LazyFilePreviewTabContent
+          variant="thread-storage"
           activePath={tab.path}
           copyPath={copyPath}
           isPanelOpen={isPanelOpen}
@@ -559,20 +486,6 @@ function RootComposeFilePreviewTabContent({
           state={{ kind: "loading" }}
         />
       );
-      break;
     }
   }
-
-  return pluginPanelTab === undefined ? (
-    original
-  ) : (
-    <PluginPanelTabContent
-      tab={pluginPanelTab}
-      context={{
-        kind: "new-thread",
-        projectId: isProjectless ? null : currentProjectId,
-      }}
-      fileOpenerOriginal={original}
-    />
-  );
 }

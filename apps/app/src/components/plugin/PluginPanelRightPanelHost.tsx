@@ -36,15 +36,12 @@ import {
 } from "@/components/layout/WindowRightPanelToggle";
 import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
 import {
-  LazyHostScopedFilePreviewTabContent,
-  LazyNewTabPage,
+  LazyFilePreviewTabContent,
   LazyThreadSecondaryPanel,
   preloadThreadSecondaryPanel,
-  LazyThreadStorageFilePreviewTabContent,
-  LazyAttachmentFilePreviewTabContent,
-  LazyThreadTerminalPanel,
-  LazyWorkspaceFilePreviewTabContent,
 } from "@/components/secondary-panel/lazySecondaryPanelComponents";
+import { buildSecondaryPanelRenderableTabs } from "@/components/secondary-panel/buildSecondaryPanelRenderableTabs";
+import { SecondaryPanelTabContentSwitch } from "@/components/secondary-panel/SecondaryPanelTabContentSwitch";
 import type {
   SecondaryPanelFixedTab,
   SecondaryPanelRenderableTab,
@@ -62,7 +59,6 @@ import {
   type SecondaryFileFixedPanelTab,
   type TerminalFixedPanelTab,
 } from "@/lib/fixed-panel-tabs-state";
-import { createFileOpenerOriginalTab } from "./file-opener-tabs";
 import { activateSecondaryPanelTabInState } from "@omnyo/client-core";
 import {
   terminalQueryScopeForTarget,
@@ -74,7 +70,6 @@ import { usePanelTerminals } from "@/components/secondary-panel/usePanelTerminal
 import { useHosts } from "@/hooks/queries/host-queries";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { isDesktopBrowserAvailable } from "@/lib/omnyo-desktop";
-import { getBrowserUrlHost } from "@/lib/browser-url";
 import { UrlOpenRoutingProvider } from "@/lib/url-open-routing";
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { AppNavigationHostProvider } from "@/lib/app-navigation-host";
@@ -91,7 +86,6 @@ import {
   TerminalHostSelector,
 } from "@/components/secondary-panel/TerminalHostSelector";
 import { getPluginPagePanelStateId } from "./plugin-page-panel-state";
-import { PluginPanelTabContent } from "./PluginPanelActions";
 import { PluginDetailRouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { usePluginCatalogSearch } from "@/hooks/queries/plugin-catalog-queries";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
@@ -103,6 +97,10 @@ import {
 const MARKETPLACE_PLUGIN_DETAIL_TAB_PREFIX = "marketplace-plugin:";
 
 const EMPTY_TERMINAL_HOSTS: readonly Host[] = [];
+
+const PLUGIN_PANEL_FILL_REGION_TAB_KINDS = new Set<
+  SecondaryFileFixedPanelTab["kind"]
+>(["terminal", "plugin-panel"]);
 
 const RIGHT_PANEL_TOGGLE_CLASS = `${COARSE_POINTER_HEADER_ICON_BUTTON_CLASS} ${CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS}`;
 
@@ -829,111 +827,89 @@ export function PluginPanelRightPanelHost({
 
   const renderPanelTabContent = useCallback(
     function renderTabContent(tab: SecondaryFileFixedPanelTab): ReactNode {
-      switch (tab.kind) {
-        case "browser":
-          return null;
-        case "terminal":
-          if (tab.target === undefined) return null;
-
-          return (
-            <LazyThreadTerminalPanel
-              autoFocus={tab.terminalId === terminals.autoFocusTerminalId}
-              isPanelOpen={isOpen}
-              isPanelPersistedOpen={panelState.secondary.isOpen}
-              onAutoFocusHandled={terminals.handleAutoFocusHandled}
-              target={tab.target}
-              terminalId={tab.terminalId}
-            />
-          );
-        case "new-tab":
-          return (
-            <LazyNewTabPage
-              autoFocus={false}
-              projectId={undefined}
-              environmentId={null}
-              currentThreadId=""
-              onAutoFocusHandled={() => undefined}
-              onSelect={() => undefined}
-              onOpenBrowser={
-                openBrowser === null
-                  ? undefined
-                  : () => {
-                      activateTab(tab.id);
-                      openBrowser?.();
-                    }
-              }
-              onStartTerminal={() => {
-                activateTab(tab.id);
-                terminals.start();
-              }}
-              showFileSearch={false}
-              startTerminalDisabled={!terminals.canStart}
-              startTerminalTrailing={
-                <TerminalHostSelector
-                  disabled={terminals.isStarting}
-                  hosts={terminalHosts}
-                  isLoading={hostsQuery.isLoading}
-                  onChange={setPreferredTerminalHostId}
-                  selectedHostId={selectedTerminalHost?.id ?? null}
-                />
-              }
-            />
-          );
-        case "workspace-file-preview":
-          return tab.environmentId === null ? null : (
-            <LazyWorkspaceFilePreviewTabContent
-              activePath={tab.path}
-              environmentId={tab.environmentId}
-              isPanelOpen={isOpen}
-              lineRange={tab.lineRange}
-              source={tab.source}
-              statusLabel={tab.statusLabel}
-            />
-          );
-        case "host-file-preview":
-          return tab.hostId === null ? null : (
-            <LazyHostScopedFilePreviewTabContent
-              activePath={tab.path}
-              hostId={tab.hostId}
-              isPanelOpen={isOpen}
-              lineRange={tab.lineRange}
-            />
-          );
-        case "attachment-file-preview":
-          return (
-            <LazyAttachmentFilePreviewTabContent
-              isPanelOpen={isOpen}
-              name={tab.name}
-              path={tab.path}
-              projectId={tab.projectId}
-            />
-          );
-        case "thread-storage-file-preview":
-          return tab.threadId === null ? null : (
-            <LazyThreadStorageFilePreviewTabContent
-              activePath={tab.path}
-              isPanelOpen={isOpen}
-              lineRange={tab.lineRange}
-              threadId={tab.threadId}
-            />
-          );
-        case "plugin-panel": {
-          const originalTab = createFileOpenerOriginalTab(tab);
-
-          return (
-            <PluginPanelTabContent
-              tab={tab}
-              context={{ kind: "new-thread", projectId: null }}
-              fileOpenerOriginal={
-                originalTab === null ? undefined : renderTabContent(originalTab)
-              }
-            />
-          );
-        }
-      }
+      return (
+        <SecondaryPanelTabContentSwitch
+          activeTabId={activeTab?.id ?? null}
+          autoFocusTerminalId={terminals.autoFocusTerminalId}
+          getTerminalTarget={(terminalTab) => terminalTab.target ?? null}
+          isPanelOpen={isOpen}
+          isPanelPersistedOpen={panelState.secondary.isOpen}
+          newTabProps={{
+            autoFocus: false,
+            projectId: undefined,
+            environmentId: null,
+            currentThreadId: "",
+            onAutoFocusHandled: () => undefined,
+            onSelect: () => undefined,
+            onOpenBrowser:
+              openBrowser === null
+                ? undefined
+                : () => {
+                    activateTab(tab.id);
+                    openBrowser?.();
+                  },
+            onStartTerminal: () => {
+              activateTab(tab.id);
+              terminals.start();
+            },
+            showFileSearch: false,
+            startTerminalDisabled: !terminals.canStart,
+            startTerminalTrailing: (
+              <TerminalHostSelector
+                disabled={terminals.isStarting}
+                hosts={terminalHosts}
+                isLoading={hostsQuery.isLoading}
+                onChange={setPreferredTerminalHostId}
+                selectedHostId={selectedTerminalHost?.id ?? null}
+              />
+            ),
+          }}
+          onAutoFocusTerminalHandled={terminals.handleAutoFocusHandled}
+          pluginContext={{ kind: "new-thread", projectId: null }}
+          renderFilePreview={(fileTab) => {
+            switch (fileTab.kind) {
+              case "workspace-file-preview":
+                return fileTab.environmentId === null ? null : (
+                  <LazyFilePreviewTabContent
+                    variant="workspace"
+                    activePath={fileTab.path}
+                    environmentId={fileTab.environmentId}
+                    isPanelOpen={isOpen}
+                    lineRange={fileTab.lineRange}
+                    source={fileTab.source}
+                    statusLabel={fileTab.statusLabel}
+                  />
+                );
+              case "host-file-preview":
+                return fileTab.hostId === null ? null : (
+                  <LazyFilePreviewTabContent
+                    variant="host-scoped"
+                    activePath={fileTab.path}
+                    hostId={fileTab.hostId}
+                    isPanelOpen={isOpen}
+                    lineRange={fileTab.lineRange}
+                  />
+                );
+              case "thread-storage-file-preview":
+                return fileTab.threadId === null ? null : (
+                  <LazyFilePreviewTabContent
+                    variant="thread-storage"
+                    activePath={fileTab.path}
+                    isPanelOpen={isOpen}
+                    lineRange={fileTab.lineRange}
+                    threadId={fileTab.threadId}
+                  />
+                );
+            }
+          }}
+          tab={tab}
+          terminalAutoFocusRequiresActiveTab={false}
+        />
+      );
     },
     [
       activateTab,
+      activeTab?.id,
       hostsQuery.isLoading,
       isOpen,
       openBrowser,
@@ -944,121 +920,42 @@ export function PluginPanelRightPanelHost({
     ],
   );
 
+  const handleActivatePanelTab = useCallback(
+    (tabId: string) => {
+      selectPersistedPanelTab();
+      activateTab(tabId);
+      revealPanel();
+    },
+    [activateTab, revealPanel, selectPersistedPanelTab],
+  );
+
+  const visibleSecondaryFileTabs = useMemo(
+    () =>
+      orderedSecondaryFileTabs.filter(
+        (tab) => !(tab.kind === "terminal" && tab.target === undefined),
+      ),
+    [orderedSecondaryFileTabs],
+  );
+
   const panelTabs = useMemo<readonly SecondaryPanelRenderableTab[]>(
     () =>
-      orderedSecondaryFileTabs.flatMap((tab): SecondaryPanelRenderableTab[] => {
-        const shared = {
-          onSelect: () => {
-            selectPersistedPanelTab();
-            activateTab(tab.id);
-            revealPanel();
-          },
-          renderContent: () => renderPanelTabContent(tab),
-          tab,
-        };
-
-        switch (tab.kind) {
-          case "browser": {
-            const label =
-              tab.title ??
-              (tab.url.length > 0 ? getBrowserUrlHost(tab.url) : "");
-
-            return [
-              {
-                ...shared,
-                label: label || "Browser",
-                leadingVisual: <Icon name="Globe" className="size-3.5" />,
-                statusLabel: null,
-                onClose: () => closeTab(tab.id),
-              },
-            ];
-          }
-
-          case "terminal": {
-            if (tab.target === undefined) return [];
-            const session = terminalsById.get(tab.terminalId);
-
-            return [
-              {
-                ...shared,
-                contentFillsRegion: true,
-                label: session?.title ?? "Terminal",
-                leadingVisual: <Icon name="Terminal" className="size-3.5" />,
-                statusLabel:
-                  session === undefined || session.status === "running"
-                    ? null
-                    : session.status,
-                onSelect: () => terminals.select(tab.terminalId, tab.target),
-                onClose: () => terminals.close(tab.terminalId),
-              },
-            ];
-          }
-
-          case "new-tab":
-            return [
-              {
-                ...shared,
-                label: "New tab",
-                leadingVisual: <Icon name="NewTab" className="size-3.5" />,
-                statusLabel: null,
-                onClose: () => closeTab(tab.id),
-              },
-            ];
-          case "workspace-file-preview":
-          case "host-file-preview":
-          case "thread-storage-file-preview":
-            return [
-              {
-                ...shared,
-                isPinned:
-                  tab.kind === "thread-storage-file-preview" && tab.isPinned,
-                label: tab.path.split(/[\\/]/u).at(-1) ?? tab.path,
-                leadingVisual: <Icon name="File" className="size-3.5" />,
-                statusLabel:
-                  tab.kind === "workspace-file-preview"
-                    ? tab.statusLabel
-                    : null,
-                onClose: () => closeTab(tab.id),
-              },
-            ];
-          case "attachment-file-preview":
-            return [
-              {
-                ...shared,
-                label: tab.name,
-                leadingVisual: <Icon name="File" className="size-3.5" />,
-                statusLabel: null,
-                onClose: () => closeTab(tab.id),
-              },
-            ];
-          case "plugin-panel":
-            return [
-              {
-                ...shared,
-                contentFillsRegion: true,
-                label: tab.title,
-                leadingVisual: (
-                  <PluginIcon
-                    pluginId={tab.pluginId}
-                    icon={null}
-                    className="size-3.5"
-                  />
-                ),
-                statusLabel: null,
-                onClose: () => closeTab(tab.id),
-              },
-            ];
-        }
+      buildSecondaryPanelRenderableTabs({
+        tabs: visibleSecondaryFileTabs,
+        pluginActions: [],
+        terminalsById,
+        terminals,
+        onActivateTab: handleActivatePanelTab,
+        onCloseTab: closeTab,
+        fillRegionTabKinds: PLUGIN_PANEL_FILL_REGION_TAB_KINDS,
+        renderTabContent: renderPanelTabContent,
       }),
     [
-      activateTab,
       closeTab,
-      orderedSecondaryFileTabs,
+      handleActivatePanelTab,
       renderPanelTabContent,
-      revealPanel,
-      selectPersistedPanelTab,
       terminals,
       terminalsById,
+      visibleSecondaryFileTabs,
     ],
   );
 

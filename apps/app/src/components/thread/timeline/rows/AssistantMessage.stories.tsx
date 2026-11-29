@@ -137,7 +137,7 @@ export function FilePathLink({
 ## Final state
 
 \`\`\`
-\$ git log --oneline main..HEAD
+$ git log --oneline main..HEAD
 d61c0cf8 chore: drop dead onOpenFileDiff prop in ThreadDetailView after rebase
 e0a3d934 test: switch FilePathLink tests to getByTitle after TruncateStart adoption
 9c876bd2 fix: tighten DelegationRow placeholder gate and dedupe FileEditRow link

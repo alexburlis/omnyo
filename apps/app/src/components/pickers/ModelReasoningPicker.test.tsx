@@ -4,12 +4,11 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { createStore, Provider as JotaiProvider } from "jotai";
+import { createStore } from "jotai";
 import {
   defaultUiPreferences,
   MODEL_PICKER_FAVORITES_MAX,
@@ -36,9 +35,9 @@ import {
   uiPreferencesQueryKey,
 } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
-import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { expectNonmodalPicker } from "@/test/nonmodal-picker";
-import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   PaneContext,
   type PaneContextValue,
@@ -79,42 +78,31 @@ const dispatchCommand = vi.hoisted(() =>
   vi.fn((_command: string, _target: EventTarget | null) => true),
 );
 
-vi.mock("@/lib/sdk", () => ({
-  sdk: {
-    system: {
-      executionOptions: vi.fn(() => new Promise<never>(() => undefined)),
-      uiPreferences: { list: vi.fn(() => new Promise<never>(() => undefined)) },
-      config: vi.fn(() => new Promise<never>(() => undefined)),
-    },
-    providers: { catalog: vi.fn(() => new Promise<never>(() => undefined)) },
-  },
-  OmnyoHttpError: class OmnyoHttpError extends Error {},
-}));
+vi.mock("@/lib/sdk", async () => {
+  const { createPendingMethod, MockOmnyoHttpError } =
+    await import("@/test/mocks/sdk");
 
-vi.mock("@/components/commands/AppCommandProvider", () => ({
-  useAppCommandContext: () => undefined,
-  useAppCommandHandler: (command: string, handler: CapturedCommandHandler) => {
-    commandHandlers.set(command, handler);
-  },
-  useIndexedAppCommandHandlers: (
-    commands: readonly string[],
-    handler: (
-      index: number,
-      invocation: { target: EventTarget | null },
-    ) => boolean,
-  ) => {
-    commands.forEach((command, index) => {
-      commandHandlers.set(command, (invocation) => handler(index, invocation));
-    });
-  },
-  useAppCommandRunner: () => ({
+  return {
+    sdk: {
+      system: {
+        executionOptions: createPendingMethod(),
+        uiPreferences: { list: createPendingMethod() },
+        config: createPendingMethod(),
+      },
+      providers: { catalog: createPendingMethod() },
+    },
+    OmnyoHttpError: MockOmnyoHttpError,
+  };
+});
+
+vi.mock("@/components/commands/AppCommandProvider", async () => {
+  const { createAppCommandMock } = await import("@/test/mocks/app-commands");
+
+  return createAppCommandMock({
+    handlers: commandHandlers,
     dispatch: dispatchCommand,
-    getShortcutCommand: () => null,
-    isCommandAvailable: () => false,
-  }),
-  useAppCommandShortcut: () => null,
-  useIsAppCommandModifierHeld: () => false,
-}));
+  });
+});
 
 const providerOptions: readonly ProviderPickerOption[] = [
   { value: "codex", label: "Codex", brandPrefix: "GPT-" },
@@ -348,8 +336,8 @@ function renderPicker({
   streamerMode?: boolean;
   allowFastServiceTier?: boolean;
 } = {}) {
-  const { queryClient, wrapper } = createQueryClientTestHarness();
-  queryClient.setQueryData(systemConfigQueryKey(), {
+  const harnessQueryClient = createQueryClientTestHarness().queryClient;
+  harnessQueryClient.setQueryData(systemConfigQueryKey(), {
     generalSettings: { streamerMode, allowFastServiceTier },
   });
 
@@ -358,7 +346,7 @@ function renderPicker({
     hostId: providerRouting?.hostId ?? null,
   };
 
-  queryClient.setQueryData(
+  harnessQueryClient.setQueryData(
     systemExecutionOptionsQueryKey({ ...routing, providerId: "claude-code" }),
     executionOptions({
       models: alternateProviderModels ?? [
@@ -387,13 +375,16 @@ function renderPicker({
   ];
 
   if (preferencesReady) {
-    queryClient.setQueryData(uiPreferencesQueryKey(), readyPreferences());
+    harnessQueryClient.setQueryData(
+      uiPreferencesQueryKey(),
+      readyPreferences(),
+    );
   }
 
-  const store = createStore();
-  store.set(modelPickerFavoritesAtom, favorites);
-  store.set(modelPickerHiddenModelsAtom, hiddenModels);
-  store.set(modelPickerFooterFavoritesAtom, footerFavorites);
+  const harnessStore = createStore();
+  harnessStore.set(modelPickerFavoritesAtom, favorites);
+  harnessStore.set(modelPickerHiddenModelsAtom, hiddenModels);
+  harnessStore.set(modelPickerFooterFavoritesAtom, footerFavorites);
 
   const pickerElement = (
     <>
@@ -435,36 +426,22 @@ function renderPicker({
     </>
   );
 
-  const picker = insideComposer ? (
-    <div data-app-composer>{pickerElement}</div>
-  ) : (
-    <div>{pickerElement}</div>
-  );
-
-  const pickerWithPane = splitPane ? (
-    <PaneContext.Provider value={splitPaneContext}>
-      {picker}
-    </PaneContext.Provider>
-  ) : (
-    picker
-  );
-
-  render(
-    <JotaiProvider store={store}>
-      {compact ? (
-        <CompactViewportOverrideProvider isCompactViewport>
-          {pickerWithPane}
-        </CompactViewportOverrideProvider>
-      ) : (
-        pickerWithPane
-      )}
-    </JotaiProvider>,
-    { wrapper },
+  const { store } = renderWithProviders(
+    <PaneContext.Provider value={splitPane ? splitPaneContext : null}>
+      <div {...(insideComposer ? { "data-app-composer": "" } : {})}>
+        {pickerElement}
+      </div>
+    </PaneContext.Provider>,
+    {
+      queryClient: harnessQueryClient,
+      store: harnessStore,
+      ...(compact ? { compactViewport: true } : {}),
+    },
   );
 
   return {
     store,
-    queryClient,
+    queryClient: harnessQueryClient,
     onSelectedProviderChange,
     onModelChange,
     onReasoningChange,
@@ -2974,7 +2951,9 @@ describe("ModelReasoningPicker favorites switcher", () => {
     const sonnetMedium = { ...sonnetHigh, reasoningLevel: "medium" };
 
     const switchToSonnet = async (reasoningValue: ReasoningLevel) => {
-      const onSelectionChange = vi.fn((_: ModelPickerSelection) => true);
+      const onSelectionChange = vi.fn<
+        (selection: ModelPickerSelection) => boolean
+      >(() => true);
 
       renderPicker({
         favorites: [current, sonnetHigh, sonnetMedium],

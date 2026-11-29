@@ -46,11 +46,7 @@ vi.mock("./ThreadSecondaryPanelTabContent", () => {
   imports.tabs();
 
   return {
-    WorkspaceFilePreviewTabContent: () => null,
-    HostFilePreviewTabContent: () => null,
-    HostScopedFilePreviewTabContent: () => null,
-    ProjectFilePreviewTabContent: () => null,
-    ThreadStorageFilePreviewTabContent: () => null,
+    FilePreviewTabContent: () => null,
   };
 });
 

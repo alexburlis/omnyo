@@ -24,9 +24,9 @@ import {
 } from "@/lib/split-layout";
 import { dimInactiveSplitsAtom } from "@/lib/split-layout/atoms";
 import {
-  createSplitResizeFlexPair,
-  createSplitResizeSnapSession,
-} from "@/lib/split-resize-snap";
+  SplitResizeDivider,
+  type SplitResizeCursor,
+} from "@/components/ui/SplitResizeDivider";
 import { IframeDragGuardOverlay } from "@/lib/iframe-drag-guard";
 import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import { withLocalStorage } from "@/lib/browser-storage";
@@ -66,8 +66,6 @@ import type { SecondaryPanelTabReorderRequest } from "./secondaryPanelTab";
 const PANE_DRAG_ENGAGE_DISTANCE_PX = 7;
 
 const PANE_EDGE_EPSILON = 1e-9;
-
-type SidebarSplitResizeCursor = "col-resize" | "row-resize";
 
 export interface SidebarSplitTabDescriptor {
   id: string;
@@ -168,8 +166,9 @@ export function SidebarSplitContainer({
   const previousFullScreen = useRef(isFullScreen);
   const dimsInactiveSplits = useAtomValue(dimInactiveSplitsAtom);
 
-  const [resizeCursor, setResizeCursor] =
-    useState<SidebarSplitResizeCursor | null>(null);
+  const [resizeCursor, setResizeCursor] = useState<SplitResizeCursor | null>(
+    null,
+  );
 
   const [resizePreviewLayout, setResizePreviewLayout] =
     useState<SplitLayout | null>(null);
@@ -739,7 +738,7 @@ interface SidebarSplitTrackTreeProps {
   maximizedPaneId: string | null;
   node: LayoutNode;
   onResize: (path: SplitPath, childIndex: number, fraction: number) => void;
-  onResizeDragChange: (cursor: SidebarSplitResizeCursor | null) => void;
+  onResizeDragChange: (cursor: SplitResizeCursor | null) => void;
   onPreviewResize: (
     path: SplitPath,
     childIndex: number,
@@ -766,9 +765,19 @@ function SidebarSplitTrackTree(props: SidebarSplitTrackTreeProps) {
       {node.children.map((child, index) => (
         <Fragment key={sidebarSplitSubtreeKey(child)}>
           {index > 0 ? (
-            <SidebarSplitDivider
+            <SplitResizeDivider
+              ariaHidden={props.maximizedPaneId !== null || undefined}
+              ariaLabel={
+                node.dir === "row"
+                  ? "Resize right panel panes"
+                  : "Resize stacked right panel panes"
+              }
               boundaryIndex={index}
               childCount={node.children.length}
+              className={cn(
+                MACOS_APP_REGION_NO_DRAG_CLASS,
+                "pointer-events-auto",
+              )}
               dir={node.dir}
               hidden={props.maximizedPaneId !== null}
               onResize={(fraction) =>
@@ -778,6 +787,7 @@ function SidebarSplitTrackTree(props: SidebarSplitTrackTreeProps) {
               onPreviewResize={(fraction) =>
                 props.onPreviewResize(props.path, index - 1, fraction)
               }
+              requirePointerMoveToCommit
             />
           ) : null}
           <div
@@ -916,200 +926,6 @@ function SidebarSplitLeaf(props: SidebarSplitLeafProps) {
         />
       </div>
     </PaneContext.Provider>
-  );
-}
-
-function SidebarSplitDivider({
-  boundaryIndex,
-  childCount,
-  dir,
-  hidden,
-  onResize,
-  onResizeDragChange,
-  onPreviewResize,
-}: {
-  boundaryIndex: number;
-  childCount: number;
-  dir: "row" | "col";
-  hidden: boolean;
-  onResize: (fraction: number) => void;
-  onResizeDragChange: (cursor: SidebarSplitResizeCursor | null) => void;
-  onPreviewResize: (fraction: number | null) => void;
-}) {
-  const horizontal = dir === "row";
-  const finishResizeRef = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      finishResizeRef.current?.();
-    },
-    [],
-  );
-
-  const handlePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      finishResizeRef.current?.();
-      const hitTarget = event.currentTarget;
-      const divider = hitTarget.parentElement;
-      const previous = divider?.previousElementSibling;
-      const next = divider?.nextElementSibling;
-
-      if (
-        !(divider instanceof HTMLElement) ||
-        !(previous instanceof HTMLElement) ||
-        !(next instanceof HTMLElement)
-      ) {
-        return;
-      }
-
-      const previousRect = previous.getBoundingClientRect();
-      const nextRect = next.getBoundingClientRect();
-      const pointerId = event.pointerId;
-      const start = horizontal ? previousRect.left : previousRect.top;
-      const end = horizontal ? nextRect.right : nextRect.bottom;
-      const pointerDownPosition = horizontal ? event.clientX : event.clientY;
-      const span = end - start;
-
-      if (span <= 0) return;
-      const pair = createSplitResizeFlexPair(previous, next);
-      hitTarget.setPointerCapture(pointerId);
-      divider.dataset.dragging = "true";
-
-      const snapSession = createSplitResizeSnapSession(
-        divider,
-        horizontal ? "x" : "y",
-        { boundaryIndex, childCount },
-      );
-
-      snapSession.resolve({ end, pointer: pointerDownPosition, start });
-      let pendingFraction: number | null = null;
-      let receivedPointerMove = false;
-      let finished = false;
-
-      const applyPointerPosition = (pointerEvent: PointerEvent) => {
-        const pointer = horizontal
-          ? pointerEvent.clientX
-          : pointerEvent.clientY;
-
-        const { fraction } = snapSession.resolve({
-          end,
-          pointer,
-          start,
-        });
-
-        pendingFraction = fraction;
-        pair.apply(fraction);
-        onPreviewResize(fraction);
-      };
-
-      const move = (moveEvent: PointerEvent) => {
-        if (moveEvent.pointerId !== pointerId) return;
-        receivedPointerMove = true;
-        applyPointerPosition(moveEvent);
-      };
-
-      const finish = (commit: boolean) => {
-        if (finished) return;
-        finished = true;
-        finishResizeRef.current = null;
-        delete divider.dataset.dragging;
-        hitTarget.removeEventListener("pointermove", move);
-        hitTarget.removeEventListener("pointerup", onUp);
-        hitTarget.removeEventListener("pointercancel", cancel);
-        hitTarget.removeEventListener("lostpointercapture", lostCapture);
-
-        if (hitTarget.hasPointerCapture?.(pointerId)) {
-          hitTarget.releasePointerCapture(pointerId);
-        }
-
-        snapSession.clear();
-        onResizeDragChange(null);
-        onPreviewResize(null);
-
-        if (commit && pendingFraction !== null) {
-          onResize(pendingFraction);
-
-          return;
-        }
-
-        pair.restore();
-      };
-
-      const onUp = (upEvent: PointerEvent) => {
-        if (upEvent.pointerId !== pointerId) return;
-
-        const pointerUpPosition = horizontal
-          ? upEvent.clientX
-          : upEvent.clientY;
-
-        if (!receivedPointerMove && pointerUpPosition === pointerDownPosition) {
-          finish(false);
-
-          return;
-        }
-
-        applyPointerPosition(upEvent);
-        finish(true);
-      };
-
-      const cancel = (cancelEvent: PointerEvent) => {
-        if (cancelEvent.pointerId !== pointerId) return;
-        finish(false);
-      };
-
-      const lostCapture = (lostEvent: PointerEvent) => {
-        if (lostEvent.pointerId !== pointerId) return;
-        finish(false);
-      };
-
-      hitTarget.addEventListener("pointermove", move);
-      hitTarget.addEventListener("pointerup", onUp);
-      hitTarget.addEventListener("pointercancel", cancel);
-      hitTarget.addEventListener("lostpointercapture", lostCapture);
-      finishResizeRef.current = () => finish(false);
-      onResizeDragChange(horizontal ? "col-resize" : "row-resize");
-    },
-    [
-      boundaryIndex,
-      childCount,
-      horizontal,
-      onPreviewResize,
-      onResize,
-      onResizeDragChange,
-    ],
-  );
-
-  return (
-    <div
-      role="separator"
-      data-split-resize-grid-boundary={boundaryIndex}
-      data-split-resize-grid-count={childCount}
-      aria-hidden={hidden || undefined}
-      aria-label={
-        horizontal
-          ? "Resize right panel panes"
-          : "Resize stacked right panel panes"
-      }
-      aria-orientation={horizontal ? "vertical" : "horizontal"}
-      className={cn(
-        "group relative z-[25] shrink-0 bg-border-seam transition-colors hover:bg-ring/40 data-[dragging]:bg-ring/40",
-        MACOS_APP_REGION_NO_DRAG_CLASS,
-        "pointer-events-auto",
-        hidden && "invisible pointer-events-none",
-        horizontal ? "w-px cursor-col-resize" : "h-px cursor-row-resize",
-      )}
-    >
-      <div
-        aria-hidden
-        onPointerDown={handlePointerDown}
-        className={cn(
-          "absolute z-10 touch-none bg-transparent",
-          horizontal
-            ? "-left-1.5 top-0 h-full w-3 cursor-col-resize"
-            : "left-0 -top-1.5 h-3 w-full cursor-row-resize",
-        )}
-      />
-    </div>
   );
 }
 

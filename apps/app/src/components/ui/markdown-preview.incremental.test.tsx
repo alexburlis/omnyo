@@ -32,7 +32,7 @@ import { threadQueryKey } from "@/hooks/queries/query-keys";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { RouteNavigationProvider } from "./app-route-anchor";
-import { buildMarkdownMessageLinkRouting } from "./markdown-message-link-routing";
+import { buildMarkdownMessageLinkRouting } from "./markdown-link-routing";
 import {
   buildMessageDirectiveRegistry,
   MESSAGE_DIRECTIVE_MOUNT_LIMIT,

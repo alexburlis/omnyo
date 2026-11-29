@@ -560,6 +560,37 @@ function withPluginThreadAttribution<
   return { ...args, ...attribution };
 }
 
+async function withSidebarGroupTransaction<T>(
+  queryClient: QueryClient,
+  mutation:
+    | Parameters<typeof beginSidebarGroupTransaction>[0]["mutation"]
+    | null,
+  run: () => Promise<T>,
+): Promise<T> {
+  const transaction =
+    mutation === null
+      ? undefined
+      : await beginSidebarGroupTransaction({ queryClient, mutation });
+
+  try {
+    return await run();
+  } catch (error) {
+    transaction?.rollback();
+    throw error;
+  } finally {
+    transaction?.settle();
+  }
+}
+
+async function withThreadOrderResult<
+  T extends Parameters<typeof applyThreadOrderResult>[0]["orderedRoots"],
+>(queryClient: QueryClient, run: () => Promise<T>): Promise<T> {
+  const orderedRoots = await run();
+  applyThreadOrderResult({ queryClient, orderedRoots });
+
+  return orderedRoots;
+}
+
 export function bindSdkToPlugin(
   sdk: OmnyoSdkAreas,
   pluginId: string,
@@ -646,63 +677,33 @@ export function bindSdkToPlugin(
     },
     projects: {
       ...sdk.projects,
-      async update(args) {
-        const transaction =
-          args.name === undefined
-            ? undefined
-            : await beginSidebarGroupTransaction({
-                queryClient,
-                mutation: {
-                  kind: "project",
-                  id: args.projectId,
-                  name: args.name,
-                },
-              });
-
-        try {
-          return await sdk.projects.update(args);
-        } catch (error) {
-          transaction?.rollback();
-          throw error;
-        } finally {
-          transaction?.settle();
-        }
-      },
-      async delete(args) {
-        const transaction = await beginSidebarGroupTransaction({
+      update(args) {
+        return withSidebarGroupTransaction(
           queryClient,
-          mutation: { kind: "project", id: args.projectId, name: null },
-        });
-
-        try {
-          return await sdk.projects.delete(args);
-        } catch (error) {
-          transaction.rollback();
-          throw error;
-        } finally {
-          transaction.settle();
-        }
+          args.name === undefined
+            ? null
+            : { kind: "project", id: args.projectId, name: args.name },
+          () => sdk.projects.update(args),
+        );
+      },
+      delete(args) {
+        return withSidebarGroupTransaction(
+          queryClient,
+          { kind: "project", id: args.projectId, name: null },
+          () => sdk.projects.delete(args),
+        );
       },
     },
     hosts: {
       ...sdk.hosts,
-      async update(args) {
-        const transaction =
+      update(args) {
+        return withSidebarGroupTransaction(
+          queryClient,
           args.name === undefined
-            ? undefined
-            : await beginSidebarGroupTransaction({
-                queryClient,
-                mutation: { kind: "host", id: args.hostId, name: args.name },
-              });
-
-        try {
-          return await sdk.hosts.update(args);
-        } catch (error) {
-          transaction?.rollback();
-          throw error;
-        } finally {
-          transaction?.settle();
-        }
+            ? null
+            : { kind: "host", id: args.hostId, name: args.name },
+          () => sdk.hosts.update(args),
+        );
       },
     },
     threadSections: {
@@ -713,35 +714,19 @@ export function bindSdkToPlugin(
 
         return section;
       },
-      async update(args) {
-        const transaction = await beginSidebarGroupTransaction({
+      update(args) {
+        return withSidebarGroupTransaction(
           queryClient,
-          mutation: { kind: "section", id: args.id, name: args.name },
-        });
-
-        try {
-          return await sdk.threadSections.update(args);
-        } catch (error) {
-          transaction.rollback();
-          throw error;
-        } finally {
-          transaction.settle();
-        }
+          { kind: "section", id: args.id, name: args.name },
+          () => sdk.threadSections.update(args),
+        );
       },
-      async delete(args) {
-        const transaction = await beginSidebarGroupTransaction({
+      delete(args) {
+        return withSidebarGroupTransaction(
           queryClient,
-          mutation: { kind: "section", id: args.id, name: null },
-        });
-
-        try {
-          return await sdk.threadSections.delete(args);
-        } catch (error) {
-          transaction.rollback();
-          throw error;
-        } finally {
-          transaction.settle();
-        }
+          { kind: "section", id: args.id, name: null },
+          () => sdk.threadSections.delete(args),
+        );
       },
     },
     threads: {
@@ -792,19 +777,15 @@ export function bindSdkToPlugin(
           sdk.threads.markUnread(args),
         );
       },
-      async reorderPinned(args) {
-        const orderedRoots = await sdk.threads.reorderPinned(args);
-        applyThreadOrderResult({ queryClient, orderedRoots });
-
-        return orderedRoots;
+      reorderPinned(args) {
+        return withThreadOrderResult(queryClient, () =>
+          sdk.threads.reorderPinned(args),
+        );
       },
-      async experimental_reorderShelved(args) {
-        const orderedRoots =
-          await sdk.threads.experimental_reorderShelved(args);
-
-        applyThreadOrderResult({ queryClient, orderedRoots });
-
-        return orderedRoots;
+      experimental_reorderShelved(args) {
+        return withThreadOrderResult(queryClient, () =>
+          sdk.threads.experimental_reorderShelved(args),
+        );
       },
       shelve(args) {
         return runThreadShelfMutation({

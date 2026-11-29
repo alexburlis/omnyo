@@ -22,10 +22,7 @@ import {
 import type { SendMessageDelivery } from "@omnyo/server-contract";
 import type { ComposerSubmitOptions, JsonValue } from "@omnyo/plugin-sdk";
 import type { ModelPickerSelection } from "@/components/pickers/model-picker-selection";
-import type {
-  AttachmentsConfig,
-  HistoryConfig,
-} from "@/components/promptbox/PromptBoxInternal";
+import type { HistoryConfig } from "@/components/promptbox/PromptBoxInternal";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
@@ -40,14 +37,9 @@ import {
   type PluginComposerHost,
 } from "@/components/plugin/plugin-composer-host";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
-import {
-  LazyQueuedMessagesList,
-  type QueuedMessageInlineEditor,
-} from "@/components/promptbox/banner/LazyQueuedMessagesList";
-import type {
-  ExecutionControlsProps,
-  ExecutionPermissionConfig,
-} from "@/components/promptbox/ExecutionControls";
+import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
+import type { ExecutionPermissionConfig } from "@/components/promptbox/ExecutionControls";
+import { buildExecutionControlsProps } from "@/components/promptbox/composer-execution-controls";
 import { OverflowFade } from "@/components/ui/overflow-fade";
 import {
   ThreadTimelinePanelContent,
@@ -92,14 +84,13 @@ import {
   SHORT_LIVED_STATUS_DELAY_MS,
   useSustainedFlag,
 } from "@/hooks/useSustainedFlag";
-import { useActiveComposerDraft } from "./useActiveComposerDraft";
-import { useComposerAttachmentUploads } from "./useComposerAttachmentUploads";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useComposerTypeahead } from "./useComposerTypeahead";
-import { useInlineQueuedMessageEditing } from "./useInlineQueuedMessageEditing";
+import {
+  useFollowUpComposerController,
+  useFollowUpInlineQueuedEditor,
+} from "./useFollowUpComposerController";
 import { useQueuedMessageActions } from "./useQueuedMessageActions";
-import { useQueuedMessageComposerHost } from "./useQueuedMessageComposerHost";
-import { inlineQueuedExecutionControls } from "./inline-queued-execution";
 
 function reportQueuedSendDelivery(delivery: SendMessageDelivery): void {
   if (delivery !== "queued") {
@@ -371,7 +362,6 @@ function EmbeddedThreadChatWithComposer({
   );
 
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
-  const [inlineComposerFocusNonce, setInlineComposerFocusNonce] = useState(0);
 
   const isTurnSubmitting =
     sendThreadMessage.isPending || createQueuedMessage.isPending;
@@ -381,61 +371,33 @@ function EmbeddedThreadChatWithComposer({
     queuedMessages: queuedMessagesData ?? null,
   });
 
-  const clearInlineAttachmentErrorRef = useRef<() => void>(() => {});
-
   const {
     inlineEditingQueuedMessage,
     inlineEditingQueuedMessageRef,
     updateInlineQueuedMessage,
     dismissInlineQueuedMessageEditor,
     beginEditQueuedMessage,
-    queuedMessageDraftSession,
-  } = useInlineQueuedMessageEditing({
-    ownerThreadId: threadId,
-    queuedMessages,
-    onBeginEdit: () => {
-      clearInlineAttachmentErrorRef.current();
-      setInlineComposerFocusNonce((nonce) => nonce + 1);
-    },
-  });
-
-  const inlineDraftSessionRef = useLatestRef(queuedMessageDraftSession);
-
-  const {
     promptDraft,
     currentPromptDraft,
     currentPromptDraftInput,
-    activeComposerDraft,
     activeComposerDraftInput,
     handleChangeMessage,
-    updateActiveComposerAttachments,
-  } = useActiveComposerDraft({
-    draftScope: composer.draftScope,
-    inlineDraft: inlineEditingQueuedMessage?.draft ?? null,
-    inlineSessionRef: inlineDraftSessionRef,
-  });
-
-  const {
     bottomAttachmentError,
     setBottomAttachmentError,
     handleAttachBottomFiles,
     isAttachingBottomFiles,
     bottomPendingUploads,
     captureBottomUploads,
-    inlineAttachmentError,
     setInlineAttachmentError,
-    handleAttachInlineFiles,
-    isAttachingInlineFiles,
-    inlinePendingUploads,
-  } = useComposerAttachmentUploads({
+    bottomAttachmentsConfig,
+    ...inlineEditorController
+  } = useFollowUpComposerController({
+    ownerThreadId: threadId,
     projectId,
-    draftKey: promptDraft.storageKey,
-    addDraftAttachment: promptDraft.addAttachment,
-    inlineEditSessionId: queuedMessageDraftSession?.editSessionId ?? null,
-    inlineSessionRef: inlineDraftSessionRef,
+    draftScope: composer.draftScope,
+    queuedMessages,
+    targetHostId: composer.executionEnvironmentHostId,
   });
-
-  clearInlineAttachmentErrorRef.current = () => setInlineAttachmentError(null);
 
   const { typeaheadConfig, promptActions } = useComposerTypeahead({
     projectId,
@@ -773,10 +735,6 @@ function EmbeddedThreadChatWithComposer({
     ],
   );
 
-  const handleInlineComposerSubmit = useCallback(() => {
-    void handleSaveInlineQueuedMessage();
-  }, [handleSaveInlineQueuedMessage]);
-
   const composerActions = useMemo(
     () =>
       createCoreComposerActions({
@@ -909,35 +867,6 @@ function EmbeddedThreadChatWithComposer({
     subscribeSelection,
   ]);
 
-  const handleSetInlineQueuedDraft = useCallback<
-    Parameters<typeof useQueuedMessageComposerHost>[0]["onSetDraft"]
-  >(
-    (draft, isCurrentSession) => {
-      updateInlineQueuedMessage((current) =>
-        isCurrentSession(current) ? { ...current, draft } : current,
-      );
-    },
-    [updateInlineQueuedMessage],
-  );
-
-  const handleFocusInlineQueuedComposer = useCallback(() => {
-    setInlineComposerFocusNonce((nonce) => nonce + 1);
-  }, []);
-
-  const {
-    host: queuedPluginComposerHost,
-    textEffects: queuedComposerTextEffects,
-    restoreHistoryDraft: restoreQueuedHistoryDraft,
-  } = useQueuedMessageComposerHost({
-    editState: inlineEditingQueuedMessage,
-    editStateRef: inlineEditingQueuedMessageRef,
-    selectedProviderId,
-    supportsServiceTier,
-    onSetDraft: handleSetInlineQueuedDraft,
-    onFocus: handleFocusInlineQueuedComposer,
-    uniqueOwnershipKey: true,
-  });
-
   const bottomComposerTextEffects = useComposerTextEffects(
     bottomPluginComposerHost?.textEffectKey ?? null,
   );
@@ -987,91 +916,6 @@ function EmbeddedThreadChatWithComposer({
     ],
   );
 
-  const inlineComposerConfig = useMemo<FollowUpComposerProps | null>(
-    () =>
-      inlineEditingQueuedMessage
-        ? {
-            history: {
-              currentDraft: activeComposerDraft,
-              entries: [],
-              onSelectEntry: restoreQueuedHistoryDraft,
-            } satisfies HistoryConfig,
-            isFollowUpSubmitting: isUpdateQueuedMessagePending,
-            message: activeComposerDraft.text,
-            mentionRanges: activeComposerDraft.mentions,
-            onChangeMessage: handleChangeMessage,
-            onModifierSubmit: handleInlineComposerSubmit,
-            onSubmit: handleInlineComposerSubmit,
-            compactPromptPlaceholder: composerPlaceholder,
-            promptPlaceholder: composerPlaceholder,
-            canModifierSubmit:
-              activeComposerDraftInput.length > 0 &&
-              !isUpdateQueuedMessagePending,
-            steerActiveThreadOnEnter: false,
-            submitMode: { kind: "ready" },
-            threadRuntimeDisplayStatus: displayStatus,
-          }
-        : null,
-    [
-      activeComposerDraft,
-      activeComposerDraftInput.length,
-      composerPlaceholder,
-      displayStatus,
-      handleChangeMessage,
-      handleInlineComposerSubmit,
-      inlineEditingQueuedMessage,
-      restoreQueuedHistoryDraft,
-      isUpdateQueuedMessagePending,
-    ],
-  );
-
-  const bottomAttachmentsConfig = useMemo<AttachmentsConfig>(
-    () => ({
-      acceptWhileUploading: true,
-      items: currentPromptDraft.attachments,
-      targetHostId: composer.executionEnvironmentHostId,
-      projectId,
-      isAttaching: isAttachingBottomFiles,
-      pendingUploads: bottomPendingUploads,
-      error: bottomAttachmentError,
-      onAttachFiles: handleAttachBottomFiles,
-      onUpdate: promptDraft.updateAttachments,
-    }),
-    [
-      bottomAttachmentError,
-      composer.executionEnvironmentHostId,
-      currentPromptDraft.attachments,
-      handleAttachBottomFiles,
-      isAttachingBottomFiles,
-      bottomPendingUploads,
-      projectId,
-      promptDraft.updateAttachments,
-    ],
-  );
-
-  const inlineAttachmentsConfig = useMemo<AttachmentsConfig>(
-    () => ({
-      items: activeComposerDraft.attachments,
-      targetHostId: composer.executionEnvironmentHostId,
-      projectId,
-      isAttaching: isAttachingInlineFiles,
-      pendingUploads: inlinePendingUploads,
-      error: inlineAttachmentError,
-      onAttachFiles: handleAttachInlineFiles,
-      onUpdate: updateActiveComposerAttachments,
-    }),
-    [
-      activeComposerDraft.attachments,
-      composer.executionEnvironmentHostId,
-      inlineAttachmentError,
-      handleAttachInlineFiles,
-      isAttachingInlineFiles,
-      inlinePendingUploads,
-      projectId,
-      updateActiveComposerAttachments,
-    ],
-  );
-
   const applySameProviderTuple = useCallback(
     (selection: ModelPickerSelection) => {
       if (selection.providerId !== selectedProviderId) return;
@@ -1080,71 +924,62 @@ function EmbeddedThreadChatWithComposer({
     [selectedProviderId, setProviderModelReasoning],
   );
 
-  const bottomExecutionConfig = useMemo<ExecutionControlsProps>(
-    () => ({
-      providerRouting: executionOptionsRouting,
-      catalog: {
+  const bottomExecutionConfig = useMemo(
+    () =>
+      buildExecutionControlsProps({
+        providerRouting: executionOptionsRouting,
         providers: executionProviders,
-        verified: modelCatalogIsVerified,
-        modelOptions: catalogModelOptions,
-      },
-      selection: { onChange: applySameProviderTuple },
-      provider: {
-        options: providerOptions,
-        selectedId: selectedProviderId,
-        hasMultiple: hasMultipleProviders,
-      },
-      model: {
-        active: activeModel,
-        selected: selectedModel,
-        options: modelOptions,
-        moreOptions: moreModelOptions,
-        loadError: modelLoadError,
-        notice: modelNotice,
-        isLoading: isLoadingModels || isDefaultExecutionOptionsLoading,
-        loadFailed: modelLoadFailed,
-        onChange: setSelectedModel,
-      },
-      serviceTier: {
-        value: serviceTier,
-        onChange: changeSessionSpeed,
-        supported: supportsServiceTier,
-        options: serviceTierOptions,
-      },
-      reasoning: {
-        value: reasoningLevel,
-        options: reasoningOptions,
-        isLoading: isLoadingReasoning,
-        onChange: setReasoningLevel,
-      },
-    }),
+        modelCatalogIsVerified,
+        catalogModelOptions,
+        onApplySelection: applySameProviderTuple,
+        providerOptions,
+        selectedProviderId,
+        hasMultipleProviders,
+        activeModel,
+        selectedModel,
+        modelOptions,
+        moreModelOptions,
+        isLoadingModels: isLoadingModels || isDefaultExecutionOptionsLoading,
+        modelLoadFailed,
+        modelLoadError,
+        modelNotice,
+        onModelChange: setSelectedModel,
+        serviceTier,
+        onServiceTierChange: changeSessionSpeed,
+        supportsServiceTier,
+        serviceTierOptions,
+        reasoningLevel,
+        reasoningOptions,
+        isLoadingReasoning,
+        onReasoningChange: setReasoningLevel,
+      }),
     [
       activeModel,
       applySameProviderTuple,
       catalogModelOptions,
+      changeSessionSpeed,
       executionOptionsRouting,
       executionProviders,
       hasMultipleProviders,
       isDefaultExecutionOptionsLoading,
       isLoadingModels,
+      isLoadingReasoning,
       modelCatalogIsVerified,
-      modelLoadFailed,
       modelLoadError,
+      modelLoadFailed,
       modelNotice,
       modelOptions,
       moreModelOptions,
       providerOptions,
       reasoningLevel,
       reasoningOptions,
-      isLoadingReasoning,
       selectedModel,
       selectedProviderId,
       serviceTier,
+      serviceTierOptions,
       setReasoningLevel,
       setSelectedModel,
-      changeSessionSpeed,
       supportsServiceTier,
-      serviceTierOptions,
     ],
   );
 
@@ -1173,83 +1008,44 @@ function EmbeddedThreadChatWithComposer({
     ],
   );
 
-  const inlineQueuedControls = useMemo(
-    () =>
-      inlineEditingQueuedMessage
-        ? inlineQueuedExecutionControls({
-            edit: inlineEditingQueuedMessage,
-            execution: bottomExecutionConfig,
-            permission: bottomPermissionConfig,
-            permissionLocked: composer.permissionPolicy === "snapshot",
-            providerId: selectedProviderId,
-            update: updateInlineQueuedMessage,
-          })
-        : null,
-    [
-      bottomExecutionConfig,
-      bottomPermissionConfig,
-      composer.permissionPolicy,
+  const { inlineEditor } = useFollowUpInlineQueuedEditor({
+    controller: {
       inlineEditingQueuedMessage,
-      selectedProviderId,
+      inlineEditingQueuedMessageRef,
       updateInlineQueuedMessage,
-    ],
-  );
-
-  const inlineExecutionConfig = inlineQueuedControls?.execution ?? null;
-  const inlinePermissionConfig = inlineQueuedControls?.permission ?? null;
-
-  const inlineEditor = useMemo<QueuedMessageInlineEditor | undefined>(() => {
-    if (
-      !inlineEditingQueuedMessage ||
-      !inlineComposerConfig ||
-      !inlineExecutionConfig ||
-      !inlinePermissionConfig
-    ) {
-      return undefined;
-    }
-
-    return {
-      queuedMessageId: inlineEditingQueuedMessage.queuedMessageId,
-      queuedMessageIndex: inlineEditingQueuedMessage.queuedMessageIndex,
-      onDismiss: dismissInlineQueuedMessageEditor,
-      content: (
-        <FollowUpPromptBox
-          attachments={inlineAttachmentsConfig}
-          attention={null}
-          stack={null}
-          queuedMessageCount={0}
-          composer={inlineComposerConfig}
-          pluginComposerHost={queuedPluginComposerHost}
-          pluginComposerScope={queuedPluginComposerHost?.scope ?? null}
-          textEffects={queuedComposerTextEffects}
-          contextWindowUsage={null}
-          execution={inlineExecutionConfig}
-          executionReadOnly
-          permission={inlinePermissionConfig}
-          permissionReadOnly
-          typeahead={typeaheadConfig}
-          promptActions={promptActions}
-          collapseResetKey={`${surfaceKey}:queued-message:${inlineEditingQueuedMessage.queuedMessageId}`}
-          focusEndKey={`${inlineEditingQueuedMessage.editSessionId}:${inlineComposerFocusNonce}`}
-          isPrimaryComposer={false}
-          showScrollToBottomButton={false}
-        />
-      ),
-    };
-  }, [
-    dismissInlineQueuedMessageEditor,
-    inlineAttachmentsConfig,
-    inlineComposerConfig,
-    inlineComposerFocusNonce,
-    inlineEditingQueuedMessage,
-    inlineExecutionConfig,
-    inlinePermissionConfig,
-    promptActions,
-    queuedComposerTextEffects,
-    queuedPluginComposerHost,
-    surfaceKey,
-    typeaheadConfig,
-  ]);
+      dismissInlineQueuedMessageEditor,
+      beginEditQueuedMessage,
+      promptDraft,
+      currentPromptDraft,
+      currentPromptDraftInput,
+      activeComposerDraftInput,
+      handleChangeMessage,
+      bottomAttachmentError,
+      setBottomAttachmentError,
+      handleAttachBottomFiles,
+      isAttachingBottomFiles,
+      bottomPendingUploads,
+      captureBottomUploads,
+      setInlineAttachmentError,
+      bottomAttachmentsConfig,
+      ...inlineEditorController,
+    },
+    queuedComposerProviderId: selectedProviderId,
+    supportsServiceTier,
+    bottomExecutionConfig,
+    bottomPermissionConfig,
+    permissionLocked: composer.permissionPolicy === "snapshot",
+    collapseResetKeyPrefix: `${surfaceKey}:queued-message`,
+    compactPromptPlaceholder: composerPlaceholder,
+    promptPlaceholder: composerPlaceholder,
+    runtimeDisplayStatus: displayStatus,
+    inlineTypeahead: typeaheadConfig,
+    inlinePromptActions: promptActions,
+    isUpdateQueuedMessagePending,
+    onSaveInlineQueuedMessage: handleSaveInlineQueuedMessage,
+    uniqueInlineHostOwnership: true,
+    useUpdaterCommitForInlineDraft: true,
+  });
 
   const queuedMessagesStack = useMemo(
     () =>

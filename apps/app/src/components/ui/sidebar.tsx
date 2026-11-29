@@ -23,12 +23,14 @@ import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { setCompactSidebarDrawerShowing } from "./sidebar-mobile-drawer-visibility.js";
 import { usePanelShelfState } from "./secondary-panel-shelf-visibility.js";
 import {
-  findTouchById,
   hasTextSelectionWithin,
   isHorizontallyScrollableElement,
-  listenToGesture,
 } from "./gesture-dom.js";
 import { useHorizontalDismissDrag } from "./use-horizontal-dismiss-drag.js";
+import {
+  useHorizontalSwipeGesture,
+  type HorizontalSwipeSession,
+} from "./use-horizontal-swipe-gesture.js";
 
 const SIDEBAR_WIDTH = "16rem";
 
@@ -84,22 +86,6 @@ type SidebarMobileWidthStyle = React.CSSProperties & {
   "--sidebar-width-mobile": string;
 };
 
-type SidebarInsetSwipeSession = {
-  kind: "pointer" | "touch";
-  id: number;
-  startX: number;
-  startY: number;
-  panelWidth: number;
-  lastProgress: number;
-  lastClientX: number;
-  lastTimeMs: number;
-  velocityX: number;
-  isDragging: boolean;
-  selectionRoot: Element | null;
-  startTarget: Element | null;
-  canPreventDefault: boolean;
-};
-
 const sidebarMobileWidthStyle: SidebarMobileWidthStyle = {
   "--sidebar-width-mobile": SIDEBAR_WIDTH_MOBILE,
 };
@@ -121,10 +107,6 @@ function getSidebarMobileSettleMs(remainingFraction: number): number {
     prefersReducedMotion(),
     MOTION_DURATION_MS.drawer,
   );
-}
-
-function clampSidebarMobileSwipeProgress(value: number): number {
-  return Math.min(1, Math.max(0, value));
 }
 
 function getSidebarMobileMotionNodes(): {
@@ -216,42 +198,6 @@ function clearSidebarMobileDragStyles() {
   }
 }
 
-function createSidebarInsetSwipeSession({
-  kind,
-  id,
-  startX,
-  startY,
-  startTimeMs,
-  selectionRoot,
-  startTarget,
-  canPreventDefault,
-}: {
-  kind: "pointer" | "touch";
-  id: number;
-  startX: number;
-  startY: number;
-  startTimeMs: number;
-  selectionRoot: Element | null;
-  startTarget: Element | null;
-  canPreventDefault: boolean;
-}): SidebarInsetSwipeSession {
-  return {
-    kind,
-    id,
-    startX,
-    startY,
-    panelWidth: getSidebarMobilePanelWidth(),
-    lastProgress: 0,
-    lastClientX: startX,
-    lastTimeMs: startTimeMs,
-    velocityX: 0,
-    isDragging: false,
-    selectionRoot,
-    startTarget,
-    canPreventDefault,
-  };
-}
-
 function isSidebarSwipeEdgeZoneTouch(clientX: number): boolean {
   return (
     clientX >= SIDEBAR_MOBILE_SWIPE_BROWSER_EDGE_GUARD_PX &&
@@ -260,15 +206,15 @@ function isSidebarSwipeEdgeZoneTouch(clientX: number): boolean {
 }
 
 function shouldOpenSidebarMobileSwipe(
-  session: SidebarInsetSwipeSession,
+  session: HorizontalSwipeSession,
   releaseTimeMs: number,
 ): boolean {
   return (
-    session.lastProgress >= SIDEBAR_MOBILE_SWIPE_OPEN_RATIO ||
-    (session.lastProgress >= SIDEBAR_MOBILE_SWIPE_OPEN_FLING_MIN_RATIO &&
+    session.progress >= SIDEBAR_MOBILE_SWIPE_OPEN_RATIO ||
+    (session.progress >= SIDEBAR_MOBILE_SWIPE_OPEN_FLING_MIN_RATIO &&
       session.velocityX >=
         SIDEBAR_MOBILE_SWIPE_OPEN_FLING_VELOCITY_PX_PER_SEC &&
-      releaseTimeMs - session.lastTimeMs <=
+      releaseTimeMs - session.lastTime <=
         SIDEBAR_MOBILE_SWIPE_OPEN_FLING_MAX_IDLE_MS)
   );
 }
@@ -353,16 +299,6 @@ function isSidebarInsetSwipeTarget(target: EventTarget | null): boolean {
     target.closest(
       '[data-sidebar="inset"], [data-sidebar-mobile-backdrop][data-state="closed"]',
     ) !== null
-  );
-}
-
-function getTrackedSwipeTouch(
-  event: TouchEvent,
-  identifier: number,
-): Touch | null {
-  return (
-    findTouchById(event.touches, identifier) ??
-    findTouchById(event.changedTouches, identifier)
   );
 }
 
@@ -1256,26 +1192,102 @@ const SidebarInset = React.forwardRef<
   } = useSidebar();
 
   const isFramed = useIsSidebarFramed();
-  const swipeSessionRef = React.useRef<SidebarInsetSwipeSession | null>(null);
-  const removeSwipeListenersRef = React.useRef<(() => void) | null>(null);
-  const removeSwipeClickSuppressorRef = React.useRef<(() => void) | null>(null);
-  const swipeClickSuppressorTimeoutRef = React.useRef<number | null>(null);
   const wheelSwipeDeltaRef = React.useRef(0);
   const wheelSwipeResetTimeoutRef = React.useRef<number | null>(null);
-  const mobileDragSettleTimeoutRef = React.useRef<number | null>(null);
 
-  const clearSwipeSession = React.useCallback(() => {
-    removeSwipeListenersRef.current?.();
-    removeSwipeListenersRef.current = null;
-    swipeSessionRef.current = null;
-  }, []);
+  const scheduleSettleRef = React.useRef<
+    ((settleMs: number, onSettled: () => void) => void) | null
+  >(null);
 
-  const clearMobileDragSettleTimeout = React.useCallback(() => {
-    if (mobileDragSettleTimeoutRef.current !== null) {
-      window.clearTimeout(mobileDragSettleTimeoutRef.current);
-      mobileDragSettleTimeoutRef.current = null;
+  const clearWheelSwipe = React.useCallback(() => {
+    wheelSwipeDeltaRef.current = 0;
+
+    if (wheelSwipeResetTimeoutRef.current !== null) {
+      window.clearTimeout(wheelSwipeResetTimeoutRef.current);
+      wheelSwipeResetTimeoutRef.current = null;
     }
   }, []);
+
+  const settleMobileSwipe = React.useCallback(
+    (shouldOpen: boolean, fromProgress: number) => {
+      const target = shouldOpen ? 1 : 0;
+
+      const settleMs = getSidebarMobileSettleMs(
+        Math.abs(target - fromProgress),
+      );
+
+      applySidebarMobileDragStyles({ progress: target, settleMs });
+      scheduleSettleRef.current?.(settleMs, () => {
+        if (shouldOpen) {
+          setSuppressMobileOpenAnimation(true);
+          clearSidebarMobileDragStyles();
+        } else {
+          flushSync(() => {
+            setSuppressMobileCloseAnimation(true);
+            setOpenMobile(false);
+          });
+          clearSidebarMobileDragAttributes();
+        }
+      });
+    },
+    [
+      setOpenMobile,
+      setSuppressMobileCloseAnimation,
+      setSuppressMobileOpenAnimation,
+    ],
+  );
+
+  const {
+    clearSession: clearSwipeSession,
+    clearSettle: clearMobileDragSettleTimeout,
+    scheduleSettle,
+    sessionRef: swipeSessionRef,
+    startSession: startSwipeSession,
+  } = useHorizontalSwipeGesture({
+    direction: "right",
+    intentPx: SIDEBAR_MOBILE_SWIPE_OPEN_INTENT_PX,
+    suppressClick: true,
+    useEventTimeStamp: true,
+    computeProgress: (deltaX, width) =>
+      Math.min(1, Math.max(0, deltaX / width)),
+    shouldAbortBeforeDrag: () => false,
+    isInsideHorizontalScroller: (session) =>
+      session.target !== null && isInsideHorizontalScrollRegion(session.target),
+    onDragStart: () => {
+      flushSync(() => {
+        setSuppressMobileOpenAnimation(true);
+        setSuppressMobileCloseAnimation(false);
+        setOpenMobile(true);
+      });
+    },
+    onDragMove: (session) => {
+      applySidebarMobileDragStyles({ progress: session.progress, settleMs: 0 });
+    },
+    onDragEnd: (session, event) => {
+      const shouldOpen = shouldOpenSidebarMobileSwipe(session, event.timeStamp);
+      settleMobileSwipe(shouldOpen, session.progress);
+
+      if (
+        shouldOpen &&
+        (event.type === "pointerup" || event.type === "touchend")
+      ) {
+        shellHaptic("impact-light");
+      }
+    },
+    onDragCancel: (session, event) => {
+      const shouldOpen = shouldOpenSidebarMobileSwipe(session, event.timeStamp);
+      settleMobileSwipe(shouldOpen, session.progress);
+    },
+    onAbortedBeforeDrag: clearSidebarMobileDragStyles,
+    onUnmount: () => {
+      clearWheelSwipe();
+      clearSidebarMobileDragStyles();
+    },
+  });
+
+  React.useLayoutEffect(() => {
+    scheduleSettleRef.current = scheduleSettle;
+  }, [scheduleSettle]);
 
   const recoverInterruptedMobileSwipe = React.useCallback(() => {
     clearSwipeSession();
@@ -1292,279 +1304,44 @@ const SidebarInset = React.forwardRef<
     setSuppressMobileCloseAnimation,
   ]);
 
-  const clearWheelSwipe = React.useCallback(() => {
-    wheelSwipeDeltaRef.current = 0;
-
-    if (wheelSwipeResetTimeoutRef.current !== null) {
-      window.clearTimeout(wheelSwipeResetTimeoutRef.current);
-      wheelSwipeResetTimeoutRef.current = null;
-    }
-  }, []);
-
-  const suppressNextSwipeClick = React.useCallback(() => {
-    removeSwipeClickSuppressorRef.current?.();
-
-    if (swipeClickSuppressorTimeoutRef.current !== null) {
-      window.clearTimeout(swipeClickSuppressorTimeoutRef.current);
-      swipeClickSuppressorTimeoutRef.current = null;
-    }
-
-    const suppressClick = (event: MouseEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      removeSwipeClickSuppressorRef.current?.();
-    };
-
-    const removeSuppressor = () => {
-      window.removeEventListener("click", suppressClick, {
-        capture: true,
-      });
-      removeSwipeClickSuppressorRef.current = null;
-
-      if (swipeClickSuppressorTimeoutRef.current !== null) {
-        window.clearTimeout(swipeClickSuppressorTimeoutRef.current);
-        swipeClickSuppressorTimeoutRef.current = null;
-      }
-    };
-
-    window.addEventListener("click", suppressClick, {
-      capture: true,
-      once: true,
-    });
-    removeSwipeClickSuppressorRef.current = removeSuppressor;
-    swipeClickSuppressorTimeoutRef.current = window.setTimeout(
-      removeSuppressor,
-      400,
-    );
-  }, []);
-
-  const settleMobileSwipe = React.useCallback(
-    (open: boolean, fromProgress: number) => {
-      clearMobileDragSettleTimeout();
-      const target = open ? 1 : 0;
-
-      const settleMs = getSidebarMobileSettleMs(
-        Math.abs(target - fromProgress),
-      );
-
-      applySidebarMobileDragStyles({ progress: target, settleMs });
-      mobileDragSettleTimeoutRef.current = window.setTimeout(() => {
-        mobileDragSettleTimeoutRef.current = null;
-
-        if (open) {
-          setSuppressMobileOpenAnimation(true);
-          clearSidebarMobileDragStyles();
-        } else {
-          flushSync(() => {
-            setSuppressMobileCloseAnimation(true);
-            setOpenMobile(false);
-          });
-          clearSidebarMobileDragAttributes();
-        }
-      }, settleMs);
-    },
-    [
-      clearMobileDragSettleTimeout,
-      setOpenMobile,
-      setSuppressMobileCloseAnimation,
-      setSuppressMobileOpenAnimation,
-    ],
-  );
-
-  const continueSwipe = React.useCallback(
-    (clientX: number, clientY: number, event: PointerEvent | TouchEvent) => {
-      const session = swipeSessionRef.current;
-
-      if (session === null) {
+  const beginSwipe = React.useCallback(
+    (args: {
+      input: "pointer" | "touch";
+      id: number;
+      x: number;
+      y: number;
+      timeStamp: number;
+      target: EventTarget | null;
+      canPreventDefault: boolean;
+    }) => {
+      if (args.x < SIDEBAR_MOBILE_SWIPE_BROWSER_EDGE_GUARD_PX) {
         return;
       }
 
-      const deltaX = clientX - session.startX;
-      const deltaY = clientY - session.startY;
-      const absDeltaX = Math.abs(deltaX);
-      const absDeltaY = Math.abs(deltaY);
+      if (openMobile) {
+        if (!swipeSessionRef.current?.dragging) {
+          return;
+        }
 
-      if (
-        !session.isDragging &&
-        absDeltaY > SIDEBAR_MOBILE_SWIPE_OPEN_INTENT_PX &&
-        absDeltaY > absDeltaX * 1.15
-      ) {
-        clearSidebarMobileDragStyles();
+        recoverInterruptedMobileSwipe();
+      } else {
         clearSwipeSession();
-
-        return;
       }
 
-      const progress = clampSidebarMobileSwipeProgress(
-        deltaX / session.panelWidth,
-      );
-
-      if (!session.isDragging) {
-        if (
-          deltaX < SIDEBAR_MOBILE_SWIPE_OPEN_INTENT_PX ||
-          absDeltaX <= absDeltaY * 1.25
-        ) {
-          return;
-        }
-
-        if (
-          session.startTarget !== null &&
-          (!session.startTarget.isConnected ||
-            isInsideHorizontalScrollRegion(session.startTarget))
-        ) {
-          clearSidebarMobileDragStyles();
-          clearSwipeSession();
-
-          return;
-        }
-
-        session.isDragging = true;
-        clearMobileDragSettleTimeout();
-        flushSync(() => {
-          setSuppressMobileOpenAnimation(true);
-          setSuppressMobileCloseAnimation(false);
-          setOpenMobile(true);
-        });
-      }
-
-      if (session.canPreventDefault && event.cancelable) {
-        event.preventDefault();
-      }
-
-      const elapsedMs = event.timeStamp - session.lastTimeMs;
-
-      if (elapsedMs > 0 && clientX !== session.lastClientX) {
-        session.velocityX =
-          ((clientX - session.lastClientX) / elapsedMs) * 1000;
-        session.lastClientX = clientX;
-        session.lastTimeMs = event.timeStamp;
-      }
-
-      session.lastProgress = progress;
-      applySidebarMobileDragStyles({ progress, settleMs: 0 });
+      startSwipeSession({
+        ...args,
+        width: getSidebarMobilePanelWidth(),
+        initialProgress: 0,
+        selectionRoot: getSidebarSwipeSelectionRoot(args.target),
+      });
     },
     [
-      clearMobileDragSettleTimeout,
       clearSwipeSession,
-      setOpenMobile,
-      setSuppressMobileCloseAnimation,
-      setSuppressMobileOpenAnimation,
+      openMobile,
+      recoverInterruptedMobileSwipe,
+      startSwipeSession,
+      swipeSessionRef,
     ],
-  );
-
-  const handleSwipeMove = React.useCallback(
-    (event: PointerEvent) => {
-      const session = swipeSessionRef.current;
-
-      if (
-        session === null ||
-        session.kind !== "pointer" ||
-        event.pointerId !== session.id
-      ) {
-        return;
-      }
-
-      continueSwipe(event.clientX, event.clientY, event);
-    },
-    [continueSwipe],
-  );
-
-  const finishMobileSwipe = React.useCallback(
-    (event: PointerEvent | TouchEvent) => {
-      const session = swipeSessionRef.current;
-
-      if (session === null) {
-        return;
-      }
-
-      clearSwipeSession();
-
-      if (!session.isDragging) {
-        clearSidebarMobileDragStyles();
-
-        return;
-      }
-
-      if (event.cancelable) {
-        event.preventDefault();
-      }
-
-      suppressNextSwipeClick();
-      const shouldOpen = shouldOpenSidebarMobileSwipe(session, event.timeStamp);
-
-      settleMobileSwipe(shouldOpen, session.lastProgress);
-
-      if (
-        shouldOpen &&
-        (event.type === "pointerup" || event.type === "touchend")
-      ) {
-        shellHaptic("impact-light");
-      }
-    },
-    [clearSwipeSession, settleMobileSwipe, suppressNextSwipeClick],
-  );
-
-  const handleSwipeEnd = React.useCallback(
-    (event: PointerEvent) => {
-      const session = swipeSessionRef.current;
-
-      if (
-        session === null ||
-        session.kind !== "pointer" ||
-        event.pointerId !== session.id
-      ) {
-        return;
-      }
-
-      if (event.type === "pointerup") {
-        continueSwipe(event.clientX, event.clientY, event);
-      }
-
-      finishMobileSwipe(event);
-    },
-    [continueSwipe, finishMobileSwipe],
-  );
-
-  const handleTouchMove = React.useCallback(
-    (event: TouchEvent) => {
-      const session = swipeSessionRef.current;
-
-      if (session === null || session.kind !== "touch") {
-        return;
-      }
-
-      const touch = getTrackedSwipeTouch(event, session.id);
-
-      if (touch == null) {
-        return;
-      }
-
-      continueSwipe(touch.clientX, touch.clientY, event);
-    },
-    [continueSwipe],
-  );
-
-  const handleTouchEnd = React.useCallback(
-    (event: TouchEvent) => {
-      const session = swipeSessionRef.current;
-
-      if (session === null || session.kind !== "touch") {
-        return;
-      }
-
-      const touch = findTouchById(event.changedTouches, session.id);
-
-      if (touch === null) {
-        return;
-      }
-
-      if (event.type === "touchend") {
-        continueSwipe(touch.clientX, touch.clientY, event);
-      }
-
-      finishMobileSwipe(event);
-    },
-    [continueSwipe, finishMobileSwipe],
   );
 
   const startTouchSwipe = React.useCallback(
@@ -1581,55 +1358,21 @@ const SidebarInset = React.forwardRef<
 
       const touch = event.touches.item(0);
 
-      if (
-        touch == null ||
-        touch.clientX < SIDEBAR_MOBILE_SWIPE_BROWSER_EDGE_GUARD_PX
-      ) {
+      if (touch == null) {
         return;
       }
 
-      if (openMobile) {
-        if (!swipeSessionRef.current?.isDragging) {
-          return;
-        }
-
-        recoverInterruptedMobileSwipe();
-      } else {
-        clearSwipeSession();
-      }
-
-      const canPreventDefault = isSidebarSwipeEdgeZoneTouch(touch.clientX);
-      swipeSessionRef.current = createSidebarInsetSwipeSession({
-        kind: "touch",
+      beginSwipe({
+        input: "touch",
         id: touch.identifier,
-        startX: touch.clientX,
-        startY: touch.clientY,
-        startTimeMs: event.timeStamp,
-        selectionRoot: getSidebarSwipeSelectionRoot(event.target),
-        startTarget: event.target instanceof Element ? event.target : null,
-        canPreventDefault,
+        x: touch.clientX,
+        y: touch.clientY,
+        timeStamp: event.timeStamp,
+        target: event.target,
+        canPreventDefault: isSidebarSwipeEdgeZoneTouch(touch.clientX),
       });
-
-      const removers = [
-        listenToGesture(event.target, "touchmove", handleTouchMove, {
-          passive: !canPreventDefault,
-        }),
-        listenToGesture(event.target, "touchend", handleTouchEnd),
-        listenToGesture(event.target, "touchcancel", handleTouchEnd),
-      ];
-
-      removeSwipeListenersRef.current = () => {
-        for (const remove of removers) remove();
-      };
     },
-    [
-      clearSwipeSession,
-      handleTouchEnd,
-      handleTouchMove,
-      isCompactViewport,
-      openMobile,
-      recoverInterruptedMobileSwipe,
-    ],
+    [beginSwipe, isCompactViewport],
   );
 
   const startPointerSwipe = React.useCallback(
@@ -1640,54 +1383,23 @@ const SidebarInset = React.forwardRef<
         event.pointerType !== "touch" ||
         !event.isPrimary ||
         event.button !== 0 ||
-        event.clientX < SIDEBAR_MOBILE_SWIPE_BROWSER_EDGE_GUARD_PX ||
         !isSidebarInsetSwipeTarget(event.target) ||
         shouldIgnoreSidebarSwipeTarget(event.target)
       ) {
         return;
       }
 
-      if (openMobile) {
-        if (!swipeSessionRef.current?.isDragging) {
-          return;
-        }
-
-        recoverInterruptedMobileSwipe();
-      } else {
-        clearSwipeSession();
-      }
-
-      swipeSessionRef.current = createSidebarInsetSwipeSession({
-        kind: "pointer",
+      beginSwipe({
+        input: "pointer",
         id: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
-        startTimeMs: event.timeStamp,
-        selectionRoot: getSidebarSwipeSelectionRoot(event.target),
-        startTarget: event.target instanceof Element ? event.target : null,
+        x: event.clientX,
+        y: event.clientY,
+        timeStamp: event.timeStamp,
+        target: event.target,
         canPreventDefault: true,
       });
-
-      const removers = [
-        listenToGesture(event.target, "pointermove", handleSwipeMove, {
-          passive: false,
-        }),
-        listenToGesture(event.target, "pointerup", handleSwipeEnd),
-        listenToGesture(event.target, "pointercancel", handleSwipeEnd),
-      ];
-
-      removeSwipeListenersRef.current = () => {
-        for (const remove of removers) remove();
-      };
     },
-    [
-      clearSwipeSession,
-      handleSwipeEnd,
-      handleSwipeMove,
-      isCompactViewport,
-      openMobile,
-      recoverInterruptedMobileSwipe,
-    ],
+    [beginSwipe, isCompactViewport],
   );
 
   React.useEffect(() => {
@@ -1701,7 +1413,7 @@ const SidebarInset = React.forwardRef<
         selectionRoot !== undefined &&
         hasTextSelectionWithin(selectionRoot)
       ) {
-        if (session.isDragging) {
+        if (session.dragging) {
           recoverInterruptedMobileSwipe();
         } else {
           clearSwipeSession();
@@ -1736,6 +1448,7 @@ const SidebarInset = React.forwardRef<
     recoverInterruptedMobileSwipe,
     startPointerSwipe,
     startTouchSwipe,
+    swipeSessionRef,
   ]);
 
   const handleWheelSwipe = React.useCallback(
@@ -1816,23 +1529,6 @@ const SidebarInset = React.forwardRef<
     };
   }, [clearWheelSwipe, handleWheelSwipe, isCompactViewport]);
 
-  React.useEffect(
-    () => () => {
-      clearSwipeSession();
-      removeSwipeClickSuppressorRef.current?.();
-
-      if (swipeClickSuppressorTimeoutRef.current !== null) {
-        window.clearTimeout(swipeClickSuppressorTimeoutRef.current);
-        swipeClickSuppressorTimeoutRef.current = null;
-      }
-
-      clearWheelSwipe();
-      clearMobileDragSettleTimeout();
-      clearSidebarMobileDragStyles();
-    },
-    [clearMobileDragSettleTimeout, clearSwipeSession, clearWheelSwipe],
-  );
-
   React.useEffect(() => {
     if (!isCompactViewport) {
       clearSwipeSession();
@@ -1844,7 +1540,7 @@ const SidebarInset = React.forwardRef<
     if (openMobile && swipeSessionRef.current === null) {
       clearSwipeSession();
     }
-  }, [clearSwipeSession, isCompactViewport, openMobile]);
+  }, [clearSwipeSession, isCompactViewport, openMobile, swipeSessionRef]);
 
   const shelfState = isCompactViewport
     ? openMobile
@@ -1888,22 +1584,6 @@ const SidebarInset = React.forwardRef<
 });
 
 SidebarInset.displayName = "SidebarInset";
-
-const SidebarFooter = React.forwardRef<
-  HTMLDivElement,
-  React.ComponentProps<"div">
->(({ className, ...props }, ref) => {
-  return (
-    <div
-      ref={ref}
-      data-sidebar="footer"
-      className={cn("flex flex-col gap-2 p-2", className)}
-      {...props}
-    />
-  );
-});
-
-SidebarFooter.displayName = "SidebarFooter";
 
 const SidebarContent = React.forwardRef<
   HTMLDivElement,
@@ -2001,7 +1681,6 @@ export {
   Sidebar,
   SidebarCollapsibleBody,
   SidebarContent,
-  SidebarFooter,
   SidebarInset,
   SidebarMenu,
   SidebarMenuButton,

@@ -1,9 +1,11 @@
 import { useCallback, useMemo } from "react";
 import type { MarkdownProps } from "@omnyo/plugin-sdk";
 import { MarkdownPreview } from "@/components/ui/markdown-preview";
-import type { MarkdownLinkRouting } from "@/components/ui/markdown-link-routing";
-import { buildMarkdownDocumentLinkRouting } from "@/components/ui/markdown-document-link-routing";
-import { buildMarkdownMessageLinkRouting } from "@/components/ui/markdown-message-link-routing";
+import {
+  buildMarkdownDocumentLinkRouting,
+  buildMarkdownMessageLinkRouting,
+  type MarkdownLinkRouting,
+} from "@/components/ui/markdown-link-routing";
 import type { MarkdownPreviewLinkHandler } from "@/components/ui/markdown-link";
 import { useThreadTimelineNavigation } from "@/components/thread/timeline/ThreadTimelineNavigationContext";
 import { useAppNavigationHost } from "@/lib/app-navigation-host";

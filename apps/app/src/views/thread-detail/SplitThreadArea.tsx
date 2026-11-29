@@ -49,10 +49,7 @@ import {
   setFocus,
   swapPanes,
 } from "@/lib/split-layout";
-import {
-  createSplitResizeFlexPair,
-  createSplitResizeSnapSession,
-} from "@/lib/split-resize-snap";
+import { SplitResizeDivider as SplitDivider } from "@/components/ui/SplitResizeDivider";
 import type {
   LayoutNode,
   PaneContent,
@@ -1143,6 +1140,8 @@ function SplitTree(props: SplitTreeProps) {
               childCount={node.children.length}
               dir={node.dir}
               hidden={props.maximizedPaneId !== null}
+              hitTargetDataAttr
+              onBeforeDrag={freezeOffscreenTimelineRows}
               onResize={(fraction) => props.onResize(path, index - 1, fraction)}
             />
           ) : null}
@@ -1660,14 +1659,6 @@ function NonThreadPaneContent({
   );
 }
 
-interface SplitDividerProps {
-  boundaryIndex: number;
-  childCount: number;
-  dir: "row" | "col";
-  hidden: boolean;
-  onResize: (fraction: number) => void;
-}
-
 interface FrozenTimelineRow {
   containIntrinsicBlockSize: string;
   contentVisibility: string;
@@ -1748,165 +1739,6 @@ function freezeOffscreenTimelineRows(
       element.style.contentVisibility = contentVisibility;
     }
   };
-}
-
-function SplitDivider({
-  boundaryIndex,
-  childCount,
-  dir,
-  hidden,
-  onResize,
-}: SplitDividerProps) {
-  const horizontal = dir === "row";
-  const finishResizeRef = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      finishResizeRef.current?.();
-    },
-    [],
-  );
-
-  const handlePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      finishResizeRef.current?.();
-      const hitTarget = event.currentTarget;
-      const divider = hitTarget.parentElement;
-
-      if (!(divider instanceof HTMLDivElement)) {
-        return;
-      }
-
-      const previous = divider.previousElementSibling;
-      const next = divider.nextElementSibling;
-
-      if (
-        !(previous instanceof HTMLElement) ||
-        !(next instanceof HTMLElement)
-      ) {
-        return;
-      }
-
-      const previousRect = previous.getBoundingClientRect();
-      const nextRect = next.getBoundingClientRect();
-      const start = horizontal ? previousRect.left : previousRect.top;
-      const end = horizontal ? nextRect.right : nextRect.bottom;
-      const span = end - start;
-
-      if (span <= 0) {
-        return;
-      }
-
-      hitTarget.setPointerCapture(event.pointerId);
-      divider.dataset.dragging = "true";
-      const pointerId = event.pointerId;
-
-      const snapSession = createSplitResizeSnapSession(
-        divider,
-        horizontal ? "x" : "y",
-        { boundaryIndex, childCount },
-      );
-
-      const pointerDownPosition = horizontal ? event.clientX : event.clientY;
-      snapSession.resolve({ end, pointer: pointerDownPosition, start });
-
-      const pair = createSplitResizeFlexPair(previous, next);
-      const restoreTimelineRows = freezeOffscreenTimelineRows(previous, next);
-      let pendingFraction: number | null = null;
-      let finished = false;
-
-      const onMove = (moveEvent: PointerEvent) => {
-        if (moveEvent.pointerId !== pointerId) return;
-        const pointer = horizontal ? moveEvent.clientX : moveEvent.clientY;
-
-        const { fraction } = snapSession.resolve({
-          end,
-          pointer,
-          start,
-        });
-
-        pendingFraction = fraction;
-
-        pair.apply(fraction);
-      };
-
-      const finish = (commit: boolean) => {
-        if (finished) return;
-        finished = true;
-        finishResizeRef.current = null;
-        delete divider.dataset.dragging;
-        hitTarget.removeEventListener("pointermove", onMove);
-        hitTarget.removeEventListener("pointerup", onUp);
-        hitTarget.removeEventListener("pointercancel", onCancel);
-        hitTarget.removeEventListener("lostpointercapture", onLostCapture);
-
-        if (hitTarget.hasPointerCapture?.(pointerId)) {
-          hitTarget.releasePointerCapture(pointerId);
-        }
-
-        snapSession.clear();
-        restoreTimelineRows();
-
-        if (commit && pendingFraction !== null) {
-          onResize(pendingFraction);
-
-          return;
-        }
-
-        pair.restore();
-      };
-
-      const onUp = (upEvent: PointerEvent) => {
-        if (upEvent.pointerId !== pointerId) return;
-        finish(true);
-      };
-
-      const onCancel = (cancelEvent: PointerEvent) => {
-        if (cancelEvent.pointerId !== pointerId) return;
-        finish(false);
-      };
-
-      const onLostCapture = (lostEvent: PointerEvent) => {
-        if (lostEvent.pointerId !== pointerId) return;
-        finish(false);
-      };
-
-      hitTarget.addEventListener("pointermove", onMove);
-      hitTarget.addEventListener("pointerup", onUp);
-      hitTarget.addEventListener("pointercancel", onCancel);
-      hitTarget.addEventListener("lostpointercapture", onLostCapture);
-      finishResizeRef.current = () => finish(false);
-    },
-    [boundaryIndex, childCount, horizontal, onResize],
-  );
-
-  return (
-    <div
-      role="separator"
-      data-split-resize-grid-boundary={boundaryIndex}
-      data-split-resize-grid-count={childCount}
-      aria-orientation={horizontal ? "vertical" : "horizontal"}
-      className={cn(
-        "group relative z-[25] flex-shrink-0 transition-colors",
-        "bg-border-seam",
-        "hover:bg-ring/40 data-[dragging]:bg-ring/40",
-        hidden && "invisible pointer-events-none",
-        horizontal ? "w-px cursor-col-resize" : "h-px cursor-row-resize",
-      )}
-    >
-      <div
-        aria-hidden
-        data-split-divider-hit-target=""
-        onPointerDown={handlePointerDown}
-        className={cn(
-          "absolute z-10 touch-none bg-transparent",
-          horizontal
-            ? "-left-1.5 top-0 h-full w-3 cursor-col-resize"
-            : "left-0 -top-1.5 h-3 w-full cursor-row-resize",
-        )}
-      />
-    </div>
-  );
 }
 
 interface PaneStaleWatcherProps {

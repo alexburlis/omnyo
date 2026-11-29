@@ -14,49 +14,13 @@ import {
   workflowRow,
 } from "@/test/fixtures/thread-timeline-rows";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { ThreadBackgroundCommandsCard } from "./ThreadBackgroundCommandsCard";
-
-let resizeObserverCallback: ResizeObserverCallback | null = null;
-
-let resizeObserver: TestResizeObserver | null = null;
-
-class TestResizeObserver implements ResizeObserver {
-  constructor(callback: ResizeObserverCallback) {
-    resizeObserverCallback = callback;
-    resizeObserver = this;
-  }
-
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-
-function reportCardWidth(target: Element, width: number): void {
-  if (!resizeObserverCallback || !resizeObserver) {
-    throw new Error("Expected the background card to observe its width.");
-  }
-
-  const callback = resizeObserverCallback;
-  const observer = resizeObserver;
-  const size: ResizeObserverSize = { inlineSize: width, blockSize: 32 };
-
-  const entry: ResizeObserverEntry = {
-    target,
-    contentRect: new DOMRect(0, 0, width, 32),
-    borderBoxSize: [size],
-    contentBoxSize: [size],
-    devicePixelContentBoxSize: [size],
-  };
-
-  act(() => callback([entry], observer));
-}
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  resizeObserverCallback = null;
-  resizeObserver = null;
 });
 
 describe("ThreadBackgroundCommandsCard", () => {
@@ -103,7 +67,7 @@ describe("ThreadBackgroundCommandsCard", () => {
 
   it("uses the card width when a narrow composer sits in a wide viewport", () => {
     const description = "Poll all CI runs for batching head until completion";
-    vi.stubGlobal("ResizeObserver", TestResizeObserver);
+    const resizeObserver = installControlledResizeObserver();
     render(
       <CompactViewportOverrideProvider isCompactViewport={false}>
         <ThreadBackgroundCommandsCard
@@ -124,7 +88,18 @@ describe("ThreadBackgroundCommandsCard", () => {
     const card = screen.getByRole("region", { name: "Background commands" });
     expect(screen.queryByRole("button")).toBeNull();
 
-    reportCardWidth(card, 320);
+    const size: ResizeObserverSize = { inlineSize: 320, blockSize: 32 };
+    act(() =>
+      resizeObserver.trigger([
+        {
+          target: card,
+          contentRect: new DOMRect(0, 0, 320, 32),
+          borderBoxSize: [size],
+          contentBoxSize: [size],
+          devicePixelContentBoxSize: [size],
+        },
+      ]),
+    );
 
     expect(
       screen.getByRole("button", { name: "Running 1 background command" }),

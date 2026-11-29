@@ -1,4 +1,5 @@
 import type { InstalledPlugin } from "@omnyo/server-contract";
+import type { PluginCatalogSearchEntry } from "@/hooks/queries/plugin-catalog-queries";
 import type { PluginListItem } from "@/hooks/queries/plugin-settings-queries";
 import type { PluginRegistrationSet } from "@/lib/plugin-slots";
 
@@ -151,5 +152,36 @@ export function makeInstalledPlugin(
     ...overrides,
     app: { ...plugin.app, ...overrides.app },
     handlerStats: { ...plugin.handlerStats, ...overrides.handlerStats },
+  };
+}
+
+export function makeCatalogPluginEntry(
+  overrides: Partial<PluginCatalogSearchEntry> = {},
+): PluginCatalogSearchEntry {
+  return {
+    entryId: "plugin-test",
+    marketplace: "omnyo-official",
+    pluginId: "plugin-test",
+    displayName: "Test plugin",
+    description: "Test plugin description",
+    icon: null,
+    iconUrl: null,
+    iconTinted: false,
+    category: "Developer tools",
+    screenshots: [],
+    collections: [],
+    source: "builtin:plugin-test",
+    repositoryUrl: null,
+    marketplaceDisplayName: "Omnyo Official",
+    publisherKey: "omnyo-official",
+    publisherLabel: "Omnyo Official",
+    official: true,
+    author: null,
+    installed: false,
+    conflictingInstallSource: null,
+    installedByDefault: false,
+    compatible: true,
+    incompatibleReason: null,
+    ...overrides,
   };
 }

@@ -1,179 +1,40 @@
-import type { WorkspaceDiffTarget } from "@omnyo/domain";
 import type {
+  EnvironmentFilePreviewSource,
   ThreadListFilters,
   ThreadSearchFilters,
 } from "@omnyo/client-core";
-import type { EnvironmentFilePreviewSource } from "@omnyo/client-core";
-import {
-  DEFAULT_THREAD_STORAGE_FILE_LIST_OPTIONS,
-  type ThreadStorageFileListOptions,
-} from "@/lib/thread-storage-files";
+import type { WorkspaceDiffTarget } from "@omnyo/domain";
 import {
   DEFAULT_FILE_ONLY_PATH_LIST_OPTIONS,
   type PathListOptions,
 } from "@/lib/path-list-options";
-
-const HOSTS_QUERY_KEY = "hosts";
-
-const HOST_QUERY_KEY = "host";
-
-const HOST_DIRECTORY_QUERY_KEY = "hostDirectory";
-
-const HOST_DISCOVERED_REPOS_QUERY_KEY = "hostDiscoveredRepos";
-
-const HOST_CLONE_DEFAULT_PATH_QUERY_KEY = "hostCloneDefaultPath";
-
-const PROJECTS_QUERY_KEY = "projects";
-
-const PROJECT_PATHS_QUERY_KEY = "projectPaths";
-
-const PROJECT_FILE_PREVIEW_QUERY_KEY = "projectFilePreview";
-
-const PROJECT_ATTACHMENT_PREVIEW_QUERY_KEY = "projectAttachmentPreview";
+import {
+  DEFAULT_THREAD_STORAGE_FILE_LIST_OPTIONS,
+  type ThreadStorageFileListOptions,
+} from "@/lib/thread-storage-files";
 
 export const PROJECT_SOURCE_BRANCHES_QUERY_KEY = "projectSourceBranches";
-
-const PROJECT_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY =
-  "projectDefaultExecutionOptions";
-
-const PROJECT_PROMPT_HISTORY_QUERY_KEY = "projectPromptHistory";
 
 export const SIDEBAR_NAVIGATION_QUERY_KEY = "sidebarNavigation";
 
 export const THREADS_QUERY_KEY = "threads";
 
-const THREAD_SEARCH_QUERY_KEY = "threadSearch";
-
-const THREADS_DISABLED_QUERY_KEY = "threadsDisabled";
-
 export const THREAD_QUERY_KEY = "thread";
 
-export function threadContinuationsQueryKey() {
-  return ["threadContinuations"] as const;
-}
-
-export function threadStartMachinesQueryKey(threadId: string) {
-  return ["threadStartMachines", threadId] as const;
-}
-
-export function managedPreviewsQueryKey(threadId: string) {
-  return ["managed-previews", threadId] as const;
-}
-
-export function managedPreviewStatusQueryKey(previewId: string | undefined) {
-  return ["managed-preview-status", previewId] as const;
-}
-
-const THREAD_TABS_QUERY_KEY = "threadTabs";
-
-const THREAD_DETAIL_BOOTSTRAP_QUERY_KEY = "threadDetailBootstrap";
-
-const THREAD_PLUGIN_BOOTSTRAP_QUERY_KEY = "threadPluginBootstrap";
-
-const THREAD_OPEN_RUNTIME_IDENTITY_QUERY_KEY = "threadOpenRuntimeIdentity";
-
-const THREAD_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY =
-  "threadDefaultExecutionOptions";
-
-const THREAD_QUEUED_MESSAGES_QUERY_KEY = "threadQueuedMessages";
-
-const THREAD_PROMPT_HISTORY_QUERY_KEY = "threadPromptHistory";
-
-const THREAD_PENDING_INTERACTIONS_QUERY_KEY = "threadPendingInteractions";
-
-const TERMINALS_QUERY_KEY = "terminals";
-
-const PROJECT_COMMAND_CATALOG_QUERY_KEY = "projectCommandCatalog";
-
-const THREAD_STORAGE_FILES_QUERY_KEY = "threadStorageFiles";
-
-const THREAD_STORAGE_LOCATION_QUERY_KEY = "threadStorageLocation";
-
-const THREAD_STORAGE_PATHS_QUERY_KEY = "threadStoragePaths";
-
-const THREAD_STORAGE_FILE_PREVIEW_QUERY_KEY = "threadStorageFilePreview";
-
-const THREAD_HOST_FILE_PREVIEW_QUERY_KEY = "threadHostFilePreview";
-
-const HOST_FILE_PREVIEW_QUERY_KEY = "hostFilePreview";
-
-const ENVIRONMENT_QUERY_KEY = "environment";
-
 export const ENVIRONMENT_WORK_STATUS_QUERY_KEY = "environmentWorkStatus";
-
-const ENVIRONMENT_PULL_REQUEST_QUERY_KEY = "environmentPullRequest";
 
 export const ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY =
   "environmentMergeBaseBranches";
 
 export const ENVIRONMENT_DIFF_FILES_QUERY_KEY = "environmentDiffFiles";
 
-const ENVIRONMENT_DIFF_PATCH_QUERY_KEY = "environmentDiffPatch";
-
-const ENVIRONMENT_DIFF_FILE_QUERY_KEY = "environmentDiffFile";
-
-const ENVIRONMENT_FILE_PREVIEW_QUERY_KEY = "environmentFilePreview";
-
-const ENVIRONMENT_PATHS_QUERY_KEY = "environmentPaths";
-
 export const THREAD_TIMELINE_QUERY_KEY = "threadTimeline";
-
-const THREAD_CONVERSATION_OUTLINE_QUERY_KEY = "threadConversationOutline";
-
-const THREAD_TIMELINE_TURN_SUMMARY_DETAILS_QUERY_KEY =
-  "threadTimelineTurnSummaryDetails";
-
-const SYSTEM_PROVIDERS_QUERY_KEY = "systemProviders";
-
-const SYSTEM_MACHINE_PROVIDERS_QUERY_KEY = "systemMachineProviders";
-
-const MACHINE_ENVIRONMENT_QUERY_KEY = "machine-environment";
-
-const SYSTEM_CONFIG_QUERY_KEY = "systemConfig";
-
-const SYSTEM_AI_SERVICES_QUERY_KEY = "systemAiServices";
-
-const UI_PREFERENCES_QUERY_KEY = "uiPreferences";
-
-const SYSTEM_THEME_QUERY_KEY = "systemTheme";
 
 export const SYSTEM_EXECUTION_OPTIONS_QUERY_KEY = "systemExecutionOptions";
 
-const SYSTEM_CLI_SKILLS_QUERY_KEY = "systemCliSkills";
+export const ARCHIVED_THREADS_LIST_KIND = "archivedList";
 
-const SYSTEM_VERSION_QUERY_KEY = "systemVersion";
-
-const SYSTEM_APP_UPDATE_QUERY_KEY = "systemAppUpdate";
-
-const SERVER_MOVE_STATUS_QUERY_KEY = "serverMoveStatus";
-
-const HOST_PROVIDER_CLI_STATUS_QUERY_KEY = "hostProviderCliStatus";
-
-const SYSTEM_PROVIDER_STATES_QUERY_KEY = "systemProviderStates";
-
-const HOST_PATH_EXISTENCE_QUERY_KEY = "hostPathExistence";
-
-const PROJECT_SKILLS_QUERY_KEY = "projectSkills";
-
-const PLUGIN_LIST_QUERY_KEY = "plugin-list";
-
-const PLUGIN_SAFE_MODE_QUERY_KEY = "plugin-safe-mode";
-
-const PLUGIN_SETTINGS_VIEW_QUERY_KEY = "plugin-settings-view";
-
-const PLUGIN_CONTRIBUTIONS_QUERY_KEY = "plugin-contributions";
-
-const PLUGIN_SDK_SETTINGS_QUERY_KEY = "plugin-settings";
-
-const PLUGIN_SOURCE_QUERY_KEY = "plugin-source";
-
-const PLUGIN_CATALOG_SEARCH_QUERY_KEY = "plugin-catalog-search";
-
-const PLUGIN_CATALOG_INSTALL_PLAN_QUERY_KEY = "plugin-catalog-install-plan";
-
-const PLUGIN_MARKETPLACES_QUERY_KEY = "plugin-marketplaces";
-
-const PLUGIN_INSTALL_JOBS_QUERY_KEY = "plugin-install-jobs";
+export const SHELVED_THREADS_LIST_KIND = "shelvedList";
 
 export interface ThreadListQueryFilters {
   projectId?: string;
@@ -198,341 +59,17 @@ export interface ArchivedThreadsListFilters {
   kind?: ArchivedThreadsKindFilter;
 }
 
-export const ARCHIVED_THREADS_LIST_KIND = "archivedList";
-
-export const SHELVED_THREADS_LIST_KIND = "shelvedList";
-
-type HostsQueryKey =
-  | readonly [typeof HOSTS_QUERY_KEY]
-  | readonly [typeof HOSTS_QUERY_KEY, true];
-
 type HostQueryId = string | null | undefined;
-
-type HostQueryKey = readonly [typeof HOST_QUERY_KEY, HostQueryId];
-
-type AllHostQueryKeyPrefix = readonly [typeof HOST_QUERY_KEY];
-
-type HostDirectoryQueryKey = readonly [
-  typeof HOST_DIRECTORY_QUERY_KEY,
-  HostQueryId,
-  string | null,
-];
-
-type HostCloneDefaultPathQueryKey = readonly [
-  typeof HOST_CLONE_DEFAULT_PATH_QUERY_KEY,
-  HostQueryId,
-  string | null,
-];
-
-type ProjectsQueryKey = readonly [typeof PROJECTS_QUERY_KEY];
-
-type AllProjectPathsQueryKeyPrefix = readonly [typeof PROJECT_PATHS_QUERY_KEY];
-
-type AllProjectSourceBranchesQueryKeyPrefix = readonly [
-  typeof PROJECT_SOURCE_BRANCHES_QUERY_KEY,
-];
-
-type ProjectSourceBranchesQueryKeyPrefix = readonly [
-  typeof PROJECT_SOURCE_BRANCHES_QUERY_KEY,
-  string,
-];
-
-type ProjectDefaultExecutionOptionsQueryKey = readonly [
-  typeof PROJECT_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY,
-  string,
-];
-
-type ProjectPromptHistoryQueryKeyPrefix = readonly [
-  typeof PROJECT_PROMPT_HISTORY_QUERY_KEY,
-];
-
-type ProjectPromptHistoryQueryKey = readonly [
-  typeof PROJECT_PROMPT_HISTORY_QUERY_KEY,
-  string | null | undefined,
-];
-
-type ProjectPathsQueryKey = readonly [
-  typeof PROJECT_PATHS_QUERY_KEY,
-  string | undefined,
-  string | null,
-  string | null,
-  string,
-  number,
-  boolean,
-  boolean,
-];
-
-type ProjectPathsQueryKeyPrefix = readonly [
-  typeof PROJECT_PATHS_QUERY_KEY,
-  string,
-];
-
-type ProjectFilePreviewQueryKey = readonly [
-  typeof PROJECT_FILE_PREVIEW_QUERY_KEY,
-  string | undefined,
-  string | null,
-  string | null,
-  string | null,
-];
-
-type ProjectAttachmentPreviewQueryKey = readonly [
-  typeof PROJECT_ATTACHMENT_PREVIEW_QUERY_KEY,
-  string,
-  string,
-];
-
-type ProjectSourceBranchesQueryKey = readonly [
-  typeof PROJECT_SOURCE_BRANCHES_QUERY_KEY,
-  string,
-  string,
-  string,
-  number,
-  string,
-];
-
-export type SidebarNavigationQueryKey = readonly [
-  typeof SIDEBAR_NAVIGATION_QUERY_KEY,
-];
-
-type ThreadsQueryKey = readonly [typeof THREADS_QUERY_KEY];
-
-type ThreadListQueryKey = readonly [
-  typeof THREADS_QUERY_KEY,
-  ThreadListQueryFilters,
-];
-
-type ThreadSearchQueryKey = readonly [
-  typeof THREAD_SEARCH_QUERY_KEY,
-  ThreadSearchQueryFilters,
-];
-
-type ThreadSearchQueryKeyPrefix = readonly [typeof THREAD_SEARCH_QUERY_KEY];
-
-type ArchivedThreadsListQueryKey = readonly [
-  typeof THREADS_QUERY_KEY,
-  typeof ARCHIVED_THREADS_LIST_KIND,
-  ArchivedThreadsListFilters,
-];
-
-type ShelvedThreadsListQueryKey = readonly [
-  typeof THREADS_QUERY_KEY,
-  typeof SHELVED_THREADS_LIST_KIND,
-  Record<string, never>,
-];
-
-type DisabledThreadListQueryKey = readonly [
-  typeof THREADS_DISABLED_QUERY_KEY,
-  ThreadListQueryFilters?,
-];
-
-type ThreadQueryKeyPrefix = readonly [typeof THREAD_QUERY_KEY];
-
-type ThreadQueryKey = readonly [typeof THREAD_QUERY_KEY, string];
-
-type ThreadTabsQueryKey = readonly [typeof THREAD_TABS_QUERY_KEY, string];
-
-type ThreadDetailBootstrapQueryKeyPrefix = readonly [
-  typeof THREAD_DETAIL_BOOTSTRAP_QUERY_KEY,
-];
-
-type ThreadDetailBootstrapQueryKey = readonly [
-  typeof THREAD_DETAIL_BOOTSTRAP_QUERY_KEY,
-  string,
-];
-
-type ThreadDefaultExecutionOptionsQueryKeyPrefix = readonly [
-  typeof THREAD_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY,
-];
-
-type ThreadDefaultExecutionOptionsQueryKey = readonly [
-  typeof THREAD_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY,
-  string,
-];
-
-type ThreadQueuedMessagesQueryKeyPrefix = readonly [
-  typeof THREAD_QUEUED_MESSAGES_QUERY_KEY,
-];
-
-type ThreadQueuedMessagesQueryKey = readonly [
-  typeof THREAD_QUEUED_MESSAGES_QUERY_KEY,
-  string,
-];
-
-type ThreadPromptHistoryQueryKeyPrefix = readonly [
-  typeof THREAD_PROMPT_HISTORY_QUERY_KEY,
-];
-
-type ThreadPromptHistoryQueryKey = readonly [
-  typeof THREAD_PROMPT_HISTORY_QUERY_KEY,
-  string,
-];
-
-type ThreadPendingInteractionsQueryKeyPrefix = readonly [
-  typeof THREAD_PENDING_INTERACTIONS_QUERY_KEY,
-];
-
-type ThreadPendingInteractionsQueryKey = readonly [
-  typeof THREAD_PENDING_INTERACTIONS_QUERY_KEY,
-  string,
-];
 
 export type TerminalQueryScope =
   | { kind: "thread"; threadId: string }
   | { kind: "environment"; environmentId: string }
   | { kind: "host_path"; cwd?: string; hostId: string };
 
-type AllTerminalsQueryKeyPrefix = readonly [typeof TERMINALS_QUERY_KEY];
-
-type TerminalsQueryKey = readonly [
-  typeof TERMINALS_QUERY_KEY,
-  TerminalQueryScope,
-];
-
-type ProjectCommandCatalogQueryKey = readonly [
-  typeof PROJECT_COMMAND_CATALOG_QUERY_KEY,
-  string | undefined,
-  string | undefined,
-  string | null,
-  string | null,
-];
-
-type AllProjectCommandCatalogQueryKeyPrefix = readonly [
-  typeof PROJECT_COMMAND_CATALOG_QUERY_KEY,
-];
-
-type ThreadStorageFilesQueryKey = readonly [
-  typeof THREAD_STORAGE_FILES_QUERY_KEY,
-  string,
-  ThreadStorageFileListOptions,
-];
-
-type ThreadStorageLocationQueryKey = readonly [
-  typeof THREAD_STORAGE_LOCATION_QUERY_KEY,
-  string,
-];
-
-type AllThreadStorageLocationsQueryKeyPrefix = readonly [
-  typeof THREAD_STORAGE_LOCATION_QUERY_KEY,
-];
-
-type ThreadStoragePathsQueryKey = readonly [
-  typeof THREAD_STORAGE_PATHS_QUERY_KEY,
-  string,
-  PathListOptions,
-];
-
-type AllThreadStorageFilesQueryKeyPrefix = readonly [
-  typeof THREAD_STORAGE_FILES_QUERY_KEY,
-];
-
-type AllThreadStoragePathsQueryKeyPrefix = readonly [
-  typeof THREAD_STORAGE_PATHS_QUERY_KEY,
-];
-
-type ThreadStorageFilesForThreadQueryKeyPrefix = readonly [
-  typeof THREAD_STORAGE_FILES_QUERY_KEY,
-  string,
-];
-
-type ThreadStoragePathsForThreadQueryKeyPrefix = readonly [
-  typeof THREAD_STORAGE_PATHS_QUERY_KEY,
-  string,
-];
-
-type AllThreadStorageFilePreviewQueryKeyPrefix = readonly [
-  typeof THREAD_STORAGE_FILE_PREVIEW_QUERY_KEY,
-];
-
-type ThreadStorageFilePreviewQueryKey = readonly [
-  typeof THREAD_STORAGE_FILE_PREVIEW_QUERY_KEY,
-  string,
-  string | null,
-];
-
-type ThreadStorageFilePreviewQueryKeyPrefix = readonly [
-  typeof THREAD_STORAGE_FILE_PREVIEW_QUERY_KEY,
-  string,
-];
-
-type ThreadHostFilePreviewQueryKey = readonly [
-  typeof THREAD_HOST_FILE_PREVIEW_QUERY_KEY,
-  string,
-  string | null | undefined,
-  string | null,
-];
-
-type AllThreadHostFilePreviewQueryKeyPrefix = readonly [
-  typeof THREAD_HOST_FILE_PREVIEW_QUERY_KEY,
-];
-
-type HostFilePreviewQueryKey = readonly [
-  typeof HOST_FILE_PREVIEW_QUERY_KEY,
-  string | null,
-  string | null,
-];
-
-type EnvironmentQueryKeyPrefix = readonly [typeof ENVIRONMENT_QUERY_KEY];
-
-type EnvironmentQueryKey = readonly [
-  typeof ENVIRONMENT_QUERY_KEY,
-  string | null | undefined,
-];
-
-type EnvironmentWorkStatusQueryKeyRootPrefix = readonly [
-  typeof ENVIRONMENT_WORK_STATUS_QUERY_KEY,
-];
-
 export type EnvironmentWorkStatusQueryKey = readonly [
   typeof ENVIRONMENT_WORK_STATUS_QUERY_KEY,
   string | null | undefined,
   string | null,
-];
-
-type EnvironmentWorkStatusQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_WORK_STATUS_QUERY_KEY,
-  string,
-];
-
-type EnvironmentPullRequestQueryKey = readonly [
-  typeof ENVIRONMENT_PULL_REQUEST_QUERY_KEY,
-  string | null | undefined,
-];
-
-type EnvironmentMergeBaseBranchesQueryKeyRootPrefix = readonly [
-  typeof ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY,
-];
-
-type EnvironmentMergeBaseBranchesQueryKey = readonly [
-  typeof ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY,
-  string,
-  string,
-  number,
-  string,
-];
-
-type EnvironmentMergeBaseBranchesQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY,
-  string,
-];
-
-type ThreadTimelineQueryKey = readonly [
-  typeof THREAD_TIMELINE_QUERY_KEY,
-  string,
-];
-
-type ThreadConversationOutlineQueryKey = readonly [
-  typeof THREAD_CONVERSATION_OUTLINE_QUERY_KEY,
-  string,
-  ThreadConversationOutlineRole,
-];
-
-type ThreadConversationOutlineQueryKeyPrefix = readonly [
-  typeof THREAD_CONVERSATION_OUTLINE_QUERY_KEY,
-  string,
-];
-
-type AllThreadConversationOutlineQueryKeyPrefix = readonly [
-  typeof THREAD_CONVERSATION_OUTLINE_QUERY_KEY,
 ];
 
 export interface ThreadTimelineTurnSummaryDetailsQueryIdentity {
@@ -543,246 +80,74 @@ export interface ThreadTimelineTurnSummaryDetailsQueryIdentity {
   turnId: string;
 }
 
-type ThreadTimelineTurnSummaryDetailsQueryKey = readonly [
-  typeof THREAD_TIMELINE_TURN_SUMMARY_DETAILS_QUERY_KEY,
-  string,
-  string,
-  number,
-  number,
-  string | null,
-];
+export type ThreadConversationOutlineRole = "user" | "assistant";
 
-type ThreadTimelineQueryKeyPrefix = readonly [
-  typeof THREAD_TIMELINE_QUERY_KEY,
-  string,
-];
-
-type AllThreadTimelineQueryKeyPrefix = readonly [
-  typeof THREAD_TIMELINE_QUERY_KEY,
-];
-
-type ThreadTimelineTurnSummaryDetailsQueryKeyPrefix = readonly [
-  typeof THREAD_TIMELINE_TURN_SUMMARY_DETAILS_QUERY_KEY,
-  string,
-];
-
-type AllThreadTimelineTurnSummaryDetailsQueryKeyPrefix = readonly [
-  typeof THREAD_TIMELINE_TURN_SUMMARY_DETAILS_QUERY_KEY,
-];
-
-type EnvironmentDiffFilesQueryKey = readonly [
-  typeof ENVIRONMENT_DIFF_FILES_QUERY_KEY,
-  string,
-  string | null,
-  string | null,
-];
-
-type EnvironmentDiffFilesQueryKeyRootPrefix = readonly [
-  typeof ENVIRONMENT_DIFF_FILES_QUERY_KEY,
-];
-
-type EnvironmentDiffFilesQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_DIFF_FILES_QUERY_KEY,
-  string,
-];
-
-type EnvironmentDiffPatchQueryKey = readonly [
-  typeof ENVIRONMENT_DIFF_PATCH_QUERY_KEY,
-  string,
-  string | null,
-  string | null,
-  string,
-];
-
-type EnvironmentDiffPatchQueryKeyRootPrefix = readonly [
-  typeof ENVIRONMENT_DIFF_PATCH_QUERY_KEY,
-];
-
-type EnvironmentDiffPatchQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_DIFF_PATCH_QUERY_KEY,
-  string,
-];
-
-type EnvironmentDiffFileQueryKey = readonly [
-  typeof ENVIRONMENT_DIFF_FILE_QUERY_KEY,
-  string,
-  string,
-  string | null,
-  string,
-  "old" | "new",
-];
-
-type EnvironmentFilePreviewQueryKey = readonly [
-  typeof ENVIRONMENT_FILE_PREVIEW_QUERY_KEY,
-  string | null | undefined,
-  string | null,
-  EnvironmentFilePreviewSource | null,
-];
-
-type EnvironmentFilePreviewQueryKeyRootPrefix = readonly [
-  typeof ENVIRONMENT_FILE_PREVIEW_QUERY_KEY,
-];
-
-type EnvironmentFilePreviewQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_FILE_PREVIEW_QUERY_KEY,
-  string,
-];
-
-type EnvironmentPathsQueryKey = readonly [
-  typeof ENVIRONMENT_PATHS_QUERY_KEY,
-  string | undefined,
-  string,
-  number,
-  boolean,
-  boolean,
-];
-
-type EnvironmentPathsQueryKeyPrefix = readonly [
-  typeof ENVIRONMENT_PATHS_QUERY_KEY,
-  string,
-];
-
-type SystemProvidersQueryKey = readonly [
-  typeof SYSTEM_PROVIDERS_QUERY_KEY,
-  string | null,
-  string | null,
-  "usage" | null,
-];
-
-type AllSystemProvidersQueryKeyPrefix = readonly [
-  typeof SYSTEM_PROVIDERS_QUERY_KEY,
-];
-
-type SystemMachineProvidersQueryKey = readonly [
-  typeof SYSTEM_MACHINE_PROVIDERS_QUERY_KEY,
-];
-
-type AllSystemMachineProvidersQueryKeyPrefix = readonly [
-  typeof SYSTEM_MACHINE_PROVIDERS_QUERY_KEY,
-];
-
-type MachineEnvironmentQueryKey = readonly [
-  typeof MACHINE_ENVIRONMENT_QUERY_KEY,
-  string | null,
-];
-
-type AllMachineEnvironmentQueryKeyPrefix = readonly [
-  typeof MACHINE_ENVIRONMENT_QUERY_KEY,
-];
-
-type SystemConfigQueryKey = readonly [typeof SYSTEM_CONFIG_QUERY_KEY];
-
-type SystemAiServicesQueryKey = readonly [typeof SYSTEM_AI_SERVICES_QUERY_KEY];
-
-type UiPreferencesQueryKey = readonly [typeof UI_PREFERENCES_QUERY_KEY];
-
-type SystemThemeQueryKey = readonly [typeof SYSTEM_THEME_QUERY_KEY, string];
-
-type AllSystemThemesQueryKeyPrefix = readonly [typeof SYSTEM_THEME_QUERY_KEY];
-
-type SystemCliSkillsQueryKey = readonly [typeof SYSTEM_CLI_SKILLS_QUERY_KEY];
-
-type SystemVersionQueryKey = readonly [typeof SYSTEM_VERSION_QUERY_KEY];
-
-type SystemAppUpdateQueryKey = readonly [typeof SYSTEM_APP_UPDATE_QUERY_KEY];
-
-type ServerMoveStatusQueryKey = readonly [typeof SERVER_MOVE_STATUS_QUERY_KEY];
-
-type HostProviderCliStatusQueryKey = readonly [
-  typeof HOST_PROVIDER_CLI_STATUS_QUERY_KEY,
-  string | null,
-];
-
-type SystemProviderStatesQueryKey = readonly [
-  typeof SYSTEM_PROVIDER_STATES_QUERY_KEY,
-  string | null,
-  string | null,
-];
-
-type SystemExecutionOptionsQueryKey = readonly [
-  typeof SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
-  string | null,
-  string | null,
-  string | null,
-  (string | undefined)?,
-  string?,
-];
-
-type AllSystemExecutionOptionsQueryKeyPrefix = readonly [
-  typeof SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
-];
-
-type SystemExecutionOptionsEnvironmentQueryKeyPrefix = readonly [
-  typeof SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
-  string | null,
-];
-
-type HostPathExistenceQueryKey = readonly [
-  typeof HOST_PATH_EXISTENCE_QUERY_KEY,
-  string | null,
-  readonly string[],
-];
-
-type HostPathExistenceQueryKeyPrefix = readonly [
-  typeof HOST_PATH_EXISTENCE_QUERY_KEY,
-];
-
-interface ProjectDefaultExecutionOptionsQueryKeyArgs {
-  projectId: string;
+interface SystemProvidersQueryKeyArgs {
+  capability?: "usage" | null;
+  environmentId?: string | null;
+  hostId?: string | null;
 }
 
-export function hostsQueryKey(includeCreating = false): HostsQueryKey {
-  return includeCreating ? [HOSTS_QUERY_KEY, true] : [HOSTS_QUERY_KEY];
+interface SystemExecutionOptionsQueryKeyArgs {
+  selectedModel?: string;
+  claudeProfileId?: string;
+  environmentId: string | null;
+  hostId: string | null;
+  providerId: string | null;
 }
 
-export function hostQueryKey(hostId: HostQueryId): HostQueryKey {
-  return [HOST_QUERY_KEY, hostId];
+export function threadContinuationsQueryKey() {
+  return ["threadContinuations"] as const;
 }
 
-export function allHostQueryKeyPrefix(): AllHostQueryKeyPrefix {
-  return [HOST_QUERY_KEY];
+export function threadStartMachinesQueryKey(threadId: string) {
+  return ["threadStartMachines", threadId] as const;
 }
 
-const TERMINAL_OUTPUT_TAIL_QUERY_KEY = "terminalOutputTail";
-
-type TerminalOutputTailQueryKey = readonly [
-  typeof TERMINAL_OUTPUT_TAIL_QUERY_KEY,
-  string,
-];
-
-export function terminalOutputTailQueryKey(
-  terminalId: string,
-): TerminalOutputTailQueryKey {
-  return [TERMINAL_OUTPUT_TAIL_QUERY_KEY, terminalId];
+export function managedPreviewsQueryKey(threadId: string) {
+  return ["managed-previews", threadId] as const;
 }
 
-type HostDiscoveredReposQueryKey = readonly [
-  typeof HOST_DISCOVERED_REPOS_QUERY_KEY,
-  HostQueryId,
-];
+export function managedPreviewStatusQueryKey(previewId: string | undefined) {
+  return ["managed-preview-status", previewId] as const;
+}
 
-export function hostDiscoveredReposQueryKey(
-  hostId: HostQueryId,
-): HostDiscoveredReposQueryKey {
-  return [HOST_DISCOVERED_REPOS_QUERY_KEY, hostId];
+export function hostsQueryKey(includeCreating = false) {
+  return includeCreating ? (["hosts", true] as const) : (["hosts"] as const);
+}
+
+export function hostQueryKey(hostId: HostQueryId) {
+  return ["host", hostId] as const;
+}
+
+export function allHostQueryKeyPrefix() {
+  return ["host"] as const;
+}
+
+export function terminalOutputTailQueryKey(terminalId: string) {
+  return ["terminalOutputTail", terminalId] as const;
+}
+
+export function hostDiscoveredReposQueryKey(hostId: HostQueryId) {
+  return ["hostDiscoveredRepos", hostId] as const;
 }
 
 export function hostDirectoryQueryKey(
   hostId: HostQueryId,
   path: string | null,
-): HostDirectoryQueryKey {
-  return [HOST_DIRECTORY_QUERY_KEY, hostId, path];
+) {
+  return ["hostDirectory", hostId, path] as const;
 }
 
 export function hostCloneDefaultPathQueryKey(
   hostId: HostQueryId,
   projectId: string | null,
-): HostCloneDefaultPathQueryKey {
-  return [HOST_CLONE_DEFAULT_PATH_QUERY_KEY, hostId, projectId];
+) {
+  return ["hostCloneDefaultPath", hostId, projectId] as const;
 }
 
-export function projectsQueryKey(): ProjectsQueryKey {
-  return [PROJECTS_QUERY_KEY];
+export function projectsQueryKey() {
+  return ["projects"] as const;
 }
 
 export function projectPathsQueryKey(
@@ -793,9 +158,9 @@ export function projectPathsQueryKey(
   limit: number,
   includeFiles: boolean,
   includeDirectories: boolean,
-): ProjectPathsQueryKey {
+) {
   return [
-    PROJECT_PATHS_QUERY_KEY,
+    "projectPaths",
     projectId,
     environmentId,
     hostId,
@@ -803,7 +168,7 @@ export function projectPathsQueryKey(
     limit,
     includeFiles,
     includeDirectories,
-  ];
+  ] as const;
 }
 
 export function projectFilePreviewQueryKey(
@@ -811,25 +176,25 @@ export function projectFilePreviewQueryKey(
   environmentId: string | null,
   hostId: string | null,
   path: string | null,
-): ProjectFilePreviewQueryKey {
+) {
   return [
-    PROJECT_FILE_PREVIEW_QUERY_KEY,
+    "projectFilePreview",
     projectId,
     environmentId,
     hostId,
     path,
-  ];
+  ] as const;
 }
 
 export function projectAttachmentPreviewQueryKey(
   projectId: string,
   path: string,
-): ProjectAttachmentPreviewQueryKey {
-  return [PROJECT_ATTACHMENT_PREVIEW_QUERY_KEY, projectId, path];
+) {
+  return ["projectAttachmentPreview", projectId, path] as const;
 }
 
-export function allProjectPathsQueryKeyPrefix(): AllProjectPathsQueryKeyPrefix {
-  return [PROJECT_PATHS_QUERY_KEY];
+export function allProjectPathsQueryKeyPrefix() {
+  return ["projectPaths"] as const;
 }
 
 export function environmentPathsQueryKey(
@@ -838,43 +203,41 @@ export function environmentPathsQueryKey(
   limit: number,
   includeFiles: boolean,
   includeDirectories: boolean,
-): EnvironmentPathsQueryKey {
+) {
   return [
-    ENVIRONMENT_PATHS_QUERY_KEY,
+    "environmentPaths",
     environmentId,
     query,
     limit,
     includeFiles,
     includeDirectories,
-  ];
+  ] as const;
 }
 
-export function environmentPathsQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentPathsQueryKeyPrefix {
-  return [ENVIRONMENT_PATHS_QUERY_KEY, environmentId];
+export function environmentPathsQueryKeyPrefix(environmentId: string) {
+  return ["environmentPaths", environmentId] as const;
 }
 
 export function projectPromptHistoryQueryKey(
   projectId: string | null | undefined,
-): ProjectPromptHistoryQueryKey {
-  return [PROJECT_PROMPT_HISTORY_QUERY_KEY, projectId];
+) {
+  return ["projectPromptHistory", projectId] as const;
 }
 
 export function projectDefaultExecutionOptionsQueryKey({
   projectId,
-}: ProjectDefaultExecutionOptionsQueryKeyArgs): ProjectDefaultExecutionOptionsQueryKey {
-  return [PROJECT_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY, projectId];
+}: {
+  projectId: string;
+}) {
+  return ["projectDefaultExecutionOptions", projectId] as const;
 }
 
-export function projectPromptHistoryQueryKeyPrefix(): ProjectPromptHistoryQueryKeyPrefix {
-  return [PROJECT_PROMPT_HISTORY_QUERY_KEY];
+export function projectPromptHistoryQueryKeyPrefix() {
+  return ["projectPromptHistory"] as const;
 }
 
-export function projectPathsQueryKeyPrefix(
-  projectId: string,
-): ProjectPathsQueryKeyPrefix {
-  return [PROJECT_PATHS_QUERY_KEY, projectId];
+export function projectPathsQueryKeyPrefix(projectId: string) {
+  return ["projectPaths", projectId] as const;
 }
 
 export function projectSourceBranchesQueryKey(
@@ -883,7 +246,7 @@ export function projectSourceBranchesQueryKey(
   query = "",
   limit = 50,
   selectedBranch = "",
-): ProjectSourceBranchesQueryKey {
+) {
   return [
     PROJECT_SOURCE_BRANCHES_QUERY_KEY,
     projectId,
@@ -891,143 +254,127 @@ export function projectSourceBranchesQueryKey(
     query,
     limit,
     selectedBranch,
-  ];
+  ] as const;
 }
 
-export function allProjectSourceBranchesQueryKeyPrefix(): AllProjectSourceBranchesQueryKeyPrefix {
-  return [PROJECT_SOURCE_BRANCHES_QUERY_KEY];
+export function allProjectSourceBranchesQueryKeyPrefix() {
+  return [PROJECT_SOURCE_BRANCHES_QUERY_KEY] as const;
 }
 
-export function projectSourceBranchesQueryKeyPrefix(
-  projectId: string,
-): ProjectSourceBranchesQueryKeyPrefix {
-  return [PROJECT_SOURCE_BRANCHES_QUERY_KEY, projectId];
+export function projectSourceBranchesQueryKeyPrefix(projectId: string) {
+  return [PROJECT_SOURCE_BRANCHES_QUERY_KEY, projectId] as const;
 }
 
-export function sidebarNavigationQueryKey(): SidebarNavigationQueryKey {
-  return [SIDEBAR_NAVIGATION_QUERY_KEY];
+export function sidebarNavigationQueryKey() {
+  return [SIDEBAR_NAVIGATION_QUERY_KEY] as const;
 }
 
-export function threadsQueryKey(): ThreadsQueryKey {
-  return [THREADS_QUERY_KEY];
+export function threadsQueryKey() {
+  return [THREADS_QUERY_KEY] as const;
 }
 
-export function threadListQueryKey(
-  filters: ThreadListQueryFilters,
-): ThreadListQueryKey {
-  return [THREADS_QUERY_KEY, filters];
+export function threadListQueryKey(filters: ThreadListQueryFilters) {
+  return [THREADS_QUERY_KEY, filters] as const;
 }
 
-export function threadSearchQueryKey(
-  filters: ThreadSearchQueryFilters,
-): ThreadSearchQueryKey {
-  return [THREAD_SEARCH_QUERY_KEY, filters];
+export function threadSearchQueryKey(filters: ThreadSearchQueryFilters) {
+  return ["threadSearch", filters] as const;
 }
 
-export function threadSearchQueryKeyPrefix(): ThreadSearchQueryKeyPrefix {
-  return [THREAD_SEARCH_QUERY_KEY];
+export function threadSearchQueryKeyPrefix() {
+  return ["threadSearch"] as const;
 }
 
 export function archivedThreadsListQueryKey(
   filters: ArchivedThreadsListFilters,
-): ArchivedThreadsListQueryKey {
-  return [THREADS_QUERY_KEY, ARCHIVED_THREADS_LIST_KIND, filters];
+) {
+  return [THREADS_QUERY_KEY, ARCHIVED_THREADS_LIST_KIND, filters] as const;
 }
 
-export function shelvedThreadsListQueryKey(): ShelvedThreadsListQueryKey {
-  return [THREADS_QUERY_KEY, SHELVED_THREADS_LIST_KIND, {}];
+export function shelvedThreadsListQueryKey() {
+  return [
+    THREADS_QUERY_KEY,
+    SHELVED_THREADS_LIST_KIND,
+    {} as Record<string, never>,
+  ] as const;
 }
 
-export function disabledThreadListQueryKey(
-  filters?: ThreadListQueryFilters,
-): DisabledThreadListQueryKey {
+export function disabledThreadListQueryKey(filters?: ThreadListQueryFilters) {
   return filters
-    ? [THREADS_DISABLED_QUERY_KEY, filters]
-    : [THREADS_DISABLED_QUERY_KEY];
+    ? (["threadsDisabled", filters] as const)
+    : (["threadsDisabled"] as const);
 }
 
-export function threadQueryKey(threadId: string): ThreadQueryKey {
-  return [THREAD_QUERY_KEY, threadId];
+export function threadQueryKey(threadId: string) {
+  return [THREAD_QUERY_KEY, threadId] as const;
 }
 
-export function threadTabsQueryKey(threadId: string): ThreadTabsQueryKey {
-  return [THREAD_TABS_QUERY_KEY, threadId];
+export function threadTabsQueryKey(threadId: string) {
+  return ["threadTabs", threadId] as const;
 }
 
-export function threadDetailBootstrapQueryKey(
-  threadId: string,
-): ThreadDetailBootstrapQueryKey {
-  return [THREAD_DETAIL_BOOTSTRAP_QUERY_KEY, threadId];
+export function threadDetailBootstrapQueryKey(threadId: string) {
+  return ["threadDetailBootstrap", threadId] as const;
 }
 
 export function threadPluginBootstrapQueryKey(threadId: string) {
-  return [THREAD_PLUGIN_BOOTSTRAP_QUERY_KEY, threadId] as const;
+  return ["threadPluginBootstrap", threadId] as const;
 }
 
 export function allThreadPluginBootstrapQueryKeyPrefix() {
-  return [THREAD_PLUGIN_BOOTSTRAP_QUERY_KEY] as const;
+  return ["threadPluginBootstrap"] as const;
 }
 
 export function threadOpenRuntimeIdentityQueryKey() {
-  return [THREAD_OPEN_RUNTIME_IDENTITY_QUERY_KEY] as const;
+  return ["threadOpenRuntimeIdentity"] as const;
 }
 
-export function allThreadDetailBootstrapQueryKeyPrefix(): ThreadDetailBootstrapQueryKeyPrefix {
-  return [THREAD_DETAIL_BOOTSTRAP_QUERY_KEY];
+export function allThreadDetailBootstrapQueryKeyPrefix() {
+  return ["threadDetailBootstrap"] as const;
 }
 
-export function allThreadQueryKeyPrefix(): ThreadQueryKeyPrefix {
-  return [THREAD_QUERY_KEY];
+export function allThreadQueryKeyPrefix() {
+  return [THREAD_QUERY_KEY] as const;
 }
 
-export function threadDefaultExecutionOptionsQueryKey(
-  threadId: string,
-): ThreadDefaultExecutionOptionsQueryKey {
-  return [THREAD_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY, threadId];
+export function threadDefaultExecutionOptionsQueryKey(threadId: string) {
+  return ["threadDefaultExecutionOptions", threadId] as const;
 }
 
-export function allThreadDefaultExecutionOptionsQueryKeyPrefix(): ThreadDefaultExecutionOptionsQueryKeyPrefix {
-  return [THREAD_DEFAULT_EXECUTION_OPTIONS_QUERY_KEY];
+export function allThreadDefaultExecutionOptionsQueryKeyPrefix() {
+  return ["threadDefaultExecutionOptions"] as const;
 }
 
-export function threadQueuedMessagesQueryKey(
-  threadId: string,
-): ThreadQueuedMessagesQueryKey {
-  return [THREAD_QUEUED_MESSAGES_QUERY_KEY, threadId];
+export function threadQueuedMessagesQueryKey(threadId: string) {
+  return ["threadQueuedMessages", threadId] as const;
 }
 
-export function allThreadQueuedMessagesQueryKeyPrefix(): ThreadQueuedMessagesQueryKeyPrefix {
-  return [THREAD_QUEUED_MESSAGES_QUERY_KEY];
+export function allThreadQueuedMessagesQueryKeyPrefix() {
+  return ["threadQueuedMessages"] as const;
 }
 
-export function threadPromptHistoryQueryKey(
-  threadId: string,
-): ThreadPromptHistoryQueryKey {
-  return [THREAD_PROMPT_HISTORY_QUERY_KEY, threadId];
+export function threadPromptHistoryQueryKey(threadId: string) {
+  return ["threadPromptHistory", threadId] as const;
 }
 
-export function threadPromptHistoryQueryKeyPrefix(): ThreadPromptHistoryQueryKeyPrefix {
-  return [THREAD_PROMPT_HISTORY_QUERY_KEY];
+export function threadPromptHistoryQueryKeyPrefix() {
+  return ["threadPromptHistory"] as const;
 }
 
-export function threadPendingInteractionsQueryKey(
-  threadId: string,
-): ThreadPendingInteractionsQueryKey {
-  return [THREAD_PENDING_INTERACTIONS_QUERY_KEY, threadId];
+export function threadPendingInteractionsQueryKey(threadId: string) {
+  return ["threadPendingInteractions", threadId] as const;
 }
 
-export function allThreadPendingInteractionsQueryKeyPrefix(): ThreadPendingInteractionsQueryKeyPrefix {
-  return [THREAD_PENDING_INTERACTIONS_QUERY_KEY];
+export function allThreadPendingInteractionsQueryKeyPrefix() {
+  return ["threadPendingInteractions"] as const;
 }
 
-export function terminalsQueryKey(
-  scope: TerminalQueryScope,
-): TerminalsQueryKey {
-  return [TERMINALS_QUERY_KEY, scope];
+export function terminalsQueryKey(scope: TerminalQueryScope) {
+  return ["terminals", scope] as const;
 }
 
-export function allTerminalsQueryKeyPrefix(): AllTerminalsQueryKeyPrefix {
-  return [TERMINALS_QUERY_KEY];
+export function allTerminalsQueryKeyPrefix() {
+  return ["terminals"] as const;
 }
 
 export function projectCommandCatalogQueryKey(
@@ -1035,108 +382,98 @@ export function projectCommandCatalogQueryKey(
   providerId: string | undefined,
   environmentId: string | null,
   hostId: string | null,
-): ProjectCommandCatalogQueryKey {
+) {
   return [
-    PROJECT_COMMAND_CATALOG_QUERY_KEY,
+    "projectCommandCatalog",
     projectId,
     providerId,
     environmentId,
     environmentId === null ? hostId : null,
-  ];
+  ] as const;
 }
 
-export function allProjectCommandCatalogQueryKeyPrefix(): AllProjectCommandCatalogQueryKeyPrefix {
-  return [PROJECT_COMMAND_CATALOG_QUERY_KEY];
+export function allProjectCommandCatalogQueryKeyPrefix() {
+  return ["projectCommandCatalog"] as const;
 }
 
 export function threadStorageFilesQueryKey(
   threadId: string,
   options: ThreadStorageFileListOptions = DEFAULT_THREAD_STORAGE_FILE_LIST_OPTIONS,
-): ThreadStorageFilesQueryKey {
-  return [THREAD_STORAGE_FILES_QUERY_KEY, threadId, options];
+) {
+  return ["threadStorageFiles", threadId, options] as const;
 }
 
-export function threadStorageLocationQueryKey(
-  threadId: string,
-): ThreadStorageLocationQueryKey {
-  return [THREAD_STORAGE_LOCATION_QUERY_KEY, threadId];
+export function threadStorageLocationQueryKey(threadId: string) {
+  return ["threadStorageLocation", threadId] as const;
 }
 
-export function allThreadStorageLocationsQueryKeyPrefix(): AllThreadStorageLocationsQueryKeyPrefix {
-  return [THREAD_STORAGE_LOCATION_QUERY_KEY];
+export function allThreadStorageLocationsQueryKeyPrefix() {
+  return ["threadStorageLocation"] as const;
 }
 
 export function threadStoragePathsQueryKey(
   threadId: string,
   options: PathListOptions = DEFAULT_FILE_ONLY_PATH_LIST_OPTIONS,
-): ThreadStoragePathsQueryKey {
-  return [THREAD_STORAGE_PATHS_QUERY_KEY, threadId, options];
+) {
+  return ["threadStoragePaths", threadId, options] as const;
 }
 
-export function allThreadStorageFilesQueryKeyPrefix(): AllThreadStorageFilesQueryKeyPrefix {
-  return [THREAD_STORAGE_FILES_QUERY_KEY];
+export function allThreadStorageFilesQueryKeyPrefix() {
+  return ["threadStorageFiles"] as const;
 }
 
-export function allThreadStoragePathsQueryKeyPrefix(): AllThreadStoragePathsQueryKeyPrefix {
-  return [THREAD_STORAGE_PATHS_QUERY_KEY];
+export function allThreadStoragePathsQueryKeyPrefix() {
+  return ["threadStoragePaths"] as const;
 }
 
-export function threadStorageFilesForThreadQueryKeyPrefix(
-  threadId: string,
-): ThreadStorageFilesForThreadQueryKeyPrefix {
-  return [THREAD_STORAGE_FILES_QUERY_KEY, threadId];
+export function threadStorageFilesForThreadQueryKeyPrefix(threadId: string) {
+  return ["threadStorageFiles", threadId] as const;
 }
 
-export function threadStoragePathsForThreadQueryKeyPrefix(
-  threadId: string,
-): ThreadStoragePathsForThreadQueryKeyPrefix {
-  return [THREAD_STORAGE_PATHS_QUERY_KEY, threadId];
+export function threadStoragePathsForThreadQueryKeyPrefix(threadId: string) {
+  return ["threadStoragePaths", threadId] as const;
 }
 
 export function threadStorageFilePreviewQueryKey(
   threadId: string,
   path: string | null,
-): ThreadStorageFilePreviewQueryKey {
-  return [THREAD_STORAGE_FILE_PREVIEW_QUERY_KEY, threadId, path];
+) {
+  return ["threadStorageFilePreview", threadId, path] as const;
 }
 
-export function allThreadStorageFilePreviewQueryKeyPrefix(): AllThreadStorageFilePreviewQueryKeyPrefix {
-  return [THREAD_STORAGE_FILE_PREVIEW_QUERY_KEY];
+export function allThreadStorageFilePreviewQueryKeyPrefix() {
+  return ["threadStorageFilePreview"] as const;
 }
 
-export function threadStorageFilePreviewQueryKeyPrefix(
-  threadId: string,
-): ThreadStorageFilePreviewQueryKeyPrefix {
-  return [THREAD_STORAGE_FILE_PREVIEW_QUERY_KEY, threadId];
+export function threadStorageFilePreviewQueryKeyPrefix(threadId: string) {
+  return ["threadStorageFilePreview", threadId] as const;
 }
 
 export function threadHostFilePreviewQueryKey(
   threadId: string,
   environmentId: string | null | undefined,
   path: string | null,
-): ThreadHostFilePreviewQueryKey {
-  return [THREAD_HOST_FILE_PREVIEW_QUERY_KEY, threadId, environmentId, path];
+) {
+  return ["threadHostFilePreview", threadId, environmentId, path] as const;
 }
 
 export function hostFilePreviewQueryKey(
   hostId: string | null,
   path: string | null,
-): HostFilePreviewQueryKey {
-  return [HOST_FILE_PREVIEW_QUERY_KEY, hostId, path];
+) {
+  return ["hostFilePreview", hostId, path] as const;
 }
 
-export function allThreadHostFilePreviewQueryKeyPrefix(): AllThreadHostFilePreviewQueryKeyPrefix {
-  return [THREAD_HOST_FILE_PREVIEW_QUERY_KEY];
+export function allThreadHostFilePreviewQueryKeyPrefix() {
+  return ["threadHostFilePreview"] as const;
 }
 
-export function allEnvironmentQueryKeyPrefix(): EnvironmentQueryKeyPrefix {
-  return [ENVIRONMENT_QUERY_KEY];
+export function allEnvironmentQueryKeyPrefix() {
+  return ["environment"] as const;
 }
 
-export function environmentQueryKey(
-  environmentId: string | null | undefined,
-): EnvironmentQueryKey {
-  return [ENVIRONMENT_QUERY_KEY, environmentId];
+export function environmentQueryKey(environmentId: string | null | undefined) {
+  return ["environment", environmentId] as const;
 }
 
 export function environmentWorkStatusQueryKey(
@@ -1146,20 +483,18 @@ export function environmentWorkStatusQueryKey(
   return [ENVIRONMENT_WORK_STATUS_QUERY_KEY, environmentId, mergeBaseBranch];
 }
 
-export function allEnvironmentWorkStatusQueryKeyPrefix(): EnvironmentWorkStatusQueryKeyRootPrefix {
-  return [ENVIRONMENT_WORK_STATUS_QUERY_KEY];
+export function allEnvironmentWorkStatusQueryKeyPrefix() {
+  return [ENVIRONMENT_WORK_STATUS_QUERY_KEY] as const;
 }
 
-export function environmentWorkStatusQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentWorkStatusQueryKeyPrefix {
-  return [ENVIRONMENT_WORK_STATUS_QUERY_KEY, environmentId];
+export function environmentWorkStatusQueryKeyPrefix(environmentId: string) {
+  return [ENVIRONMENT_WORK_STATUS_QUERY_KEY, environmentId] as const;
 }
 
 export function environmentPullRequestQueryKey(
   environmentId: string | null | undefined,
-): EnvironmentPullRequestQueryKey {
-  return [ENVIRONMENT_PULL_REQUEST_QUERY_KEY, environmentId];
+) {
+  return ["environmentPullRequest", environmentId] as const;
 }
 
 export function environmentMergeBaseBranchesQueryKey(
@@ -1167,49 +502,43 @@ export function environmentMergeBaseBranchesQueryKey(
   query = "",
   limit = 50,
   selectedBranch = "",
-): EnvironmentMergeBaseBranchesQueryKey {
+) {
   return [
     ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY,
     environmentId,
     query,
     limit,
     selectedBranch,
-  ];
+  ] as const;
 }
 
-export function allEnvironmentMergeBaseBranchesQueryKeyPrefix(): EnvironmentMergeBaseBranchesQueryKeyRootPrefix {
-  return [ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY];
+export function allEnvironmentMergeBaseBranchesQueryKeyPrefix() {
+  return [ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY] as const;
 }
 
 export function environmentMergeBaseBranchesQueryKeyPrefix(
   environmentId: string,
-): EnvironmentMergeBaseBranchesQueryKeyPrefix {
-  return [ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY, environmentId];
+) {
+  return [ENVIRONMENT_MERGE_BASE_BRANCHES_QUERY_KEY, environmentId] as const;
 }
 
-export function threadTimelineQueryKey(
-  threadId: string,
-): ThreadTimelineQueryKey {
-  return [THREAD_TIMELINE_QUERY_KEY, threadId];
+export function threadTimelineQueryKey(threadId: string) {
+  return [THREAD_TIMELINE_QUERY_KEY, threadId] as const;
 }
-
-export type ThreadConversationOutlineRole = "user" | "assistant";
 
 export function threadConversationOutlineQueryKey(
   threadId: string,
   role: ThreadConversationOutlineRole,
-): ThreadConversationOutlineQueryKey {
-  return [THREAD_CONVERSATION_OUTLINE_QUERY_KEY, threadId, role];
+) {
+  return ["threadConversationOutline", threadId, role] as const;
 }
 
-export function threadConversationOutlineQueryKeyPrefix(
-  threadId: string,
-): ThreadConversationOutlineQueryKeyPrefix {
-  return [THREAD_CONVERSATION_OUTLINE_QUERY_KEY, threadId];
+export function threadConversationOutlineQueryKeyPrefix(threadId: string) {
+  return ["threadConversationOutline", threadId] as const;
 }
 
-export function allThreadConversationOutlineQueryKeyPrefix(): AllThreadConversationOutlineQueryKeyPrefix {
-  return [THREAD_CONVERSATION_OUTLINE_QUERY_KEY];
+export function allThreadConversationOutlineQueryKeyPrefix() {
+  return ["threadConversationOutline"] as const;
 }
 
 export function threadTimelineTurnSummaryDetailsQueryKey({
@@ -1218,35 +547,33 @@ export function threadTimelineTurnSummaryDetailsQueryKey({
   sourceSeqStart,
   threadId,
   turnId,
-}: ThreadTimelineTurnSummaryDetailsQueryIdentity): ThreadTimelineTurnSummaryDetailsQueryKey {
+}: ThreadTimelineTurnSummaryDetailsQueryIdentity) {
   return [
-    THREAD_TIMELINE_TURN_SUMMARY_DETAILS_QUERY_KEY,
+    "threadTimelineTurnSummaryDetails",
     threadId,
     turnId,
     sourceSeqStart,
     sourceSeqEnd,
     itemId,
-  ];
+  ] as const;
 }
 
-export function threadTimelineQueryKeyPrefix(
-  threadId: string,
-): ThreadTimelineQueryKeyPrefix {
-  return [THREAD_TIMELINE_QUERY_KEY, threadId];
+export function threadTimelineQueryKeyPrefix(threadId: string) {
+  return [THREAD_TIMELINE_QUERY_KEY, threadId] as const;
 }
 
-export function allThreadTimelineQueryKeyPrefix(): AllThreadTimelineQueryKeyPrefix {
-  return [THREAD_TIMELINE_QUERY_KEY];
+export function allThreadTimelineQueryKeyPrefix() {
+  return [THREAD_TIMELINE_QUERY_KEY] as const;
 }
 
 export function threadTimelineTurnSummaryDetailsQueryKeyPrefix(
   threadId: string,
-): ThreadTimelineTurnSummaryDetailsQueryKeyPrefix {
-  return [THREAD_TIMELINE_TURN_SUMMARY_DETAILS_QUERY_KEY, threadId];
+) {
+  return ["threadTimelineTurnSummaryDetails", threadId] as const;
 }
 
-export function allThreadTimelineTurnSummaryDetailsQueryKeyPrefix(): AllThreadTimelineTurnSummaryDetailsQueryKeyPrefix {
-  return [THREAD_TIMELINE_TURN_SUMMARY_DETAILS_QUERY_KEY];
+export function allThreadTimelineTurnSummaryDetailsQueryKeyPrefix() {
+  return ["threadTimelineTurnSummaryDetails"] as const;
 }
 
 export function environmentDiffTargetKey(
@@ -1267,23 +594,21 @@ export function environmentDiffFilesQueryKey(
   environmentId: string,
   targetType: string | null,
   targetKey: string | null,
-): EnvironmentDiffFilesQueryKey {
+) {
   return [
     ENVIRONMENT_DIFF_FILES_QUERY_KEY,
     environmentId,
     targetType,
     targetKey,
-  ];
+  ] as const;
 }
 
-export function allEnvironmentDiffFilesQueryKeyPrefix(): EnvironmentDiffFilesQueryKeyRootPrefix {
-  return [ENVIRONMENT_DIFF_FILES_QUERY_KEY];
+export function allEnvironmentDiffFilesQueryKeyPrefix() {
+  return [ENVIRONMENT_DIFF_FILES_QUERY_KEY] as const;
 }
 
-export function environmentDiffFilesQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentDiffFilesQueryKeyPrefix {
-  return [ENVIRONMENT_DIFF_FILES_QUERY_KEY, environmentId];
+export function environmentDiffFilesQueryKeyPrefix(environmentId: string) {
+  return [ENVIRONMENT_DIFF_FILES_QUERY_KEY, environmentId] as const;
 }
 
 export function environmentDiffPatchQueryKey(
@@ -1291,24 +616,22 @@ export function environmentDiffPatchQueryKey(
   targetType: string | null,
   targetKey: string | null,
   path: string,
-): EnvironmentDiffPatchQueryKey {
+) {
   return [
-    ENVIRONMENT_DIFF_PATCH_QUERY_KEY,
+    "environmentDiffPatch",
     environmentId,
     targetType,
     targetKey,
     path,
-  ];
+  ] as const;
 }
 
-export function allEnvironmentDiffPatchQueryKeyPrefix(): EnvironmentDiffPatchQueryKeyRootPrefix {
-  return [ENVIRONMENT_DIFF_PATCH_QUERY_KEY];
+export function allEnvironmentDiffPatchQueryKeyPrefix() {
+  return ["environmentDiffPatch"] as const;
 }
 
-export function environmentDiffPatchQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentDiffPatchQueryKeyPrefix {
-  return [ENVIRONMENT_DIFF_PATCH_QUERY_KEY, environmentId];
+export function environmentDiffPatchQueryKeyPrefix(environmentId: string) {
+  return ["environmentDiffPatch", environmentId] as const;
 }
 
 export function environmentDiffFileQueryKey(
@@ -1317,128 +640,108 @@ export function environmentDiffFileQueryKey(
   targetKey: string | null,
   path: string,
   side: "old" | "new",
-): EnvironmentDiffFileQueryKey {
+) {
   return [
-    ENVIRONMENT_DIFF_FILE_QUERY_KEY,
+    "environmentDiffFile",
     environmentId,
     targetType,
     targetKey,
     path,
     side,
-  ];
+  ] as const;
 }
 
 export function environmentFilePreviewQueryKey(
   environmentId: string | null | undefined,
   path: string | null,
   source: EnvironmentFilePreviewSource | null,
-): EnvironmentFilePreviewQueryKey {
-  return [ENVIRONMENT_FILE_PREVIEW_QUERY_KEY, environmentId, path, source];
+) {
+  return ["environmentFilePreview", environmentId, path, source] as const;
 }
 
-export function allEnvironmentFilePreviewQueryKeyPrefix(): EnvironmentFilePreviewQueryKeyRootPrefix {
-  return [ENVIRONMENT_FILE_PREVIEW_QUERY_KEY];
+export function allEnvironmentFilePreviewQueryKeyPrefix() {
+  return ["environmentFilePreview"] as const;
 }
 
-export function environmentFilePreviewQueryKeyPrefix(
-  environmentId: string,
-): EnvironmentFilePreviewQueryKeyPrefix {
-  return [ENVIRONMENT_FILE_PREVIEW_QUERY_KEY, environmentId];
-}
-
-interface SystemProvidersQueryKeyArgs {
-  capability?: "usage" | null;
-  environmentId?: string | null;
-  hostId?: string | null;
+export function environmentFilePreviewQueryKeyPrefix(environmentId: string) {
+  return ["environmentFilePreview", environmentId] as const;
 }
 
 export function systemProvidersQueryKey(
   args: SystemProvidersQueryKeyArgs = {},
-): SystemProvidersQueryKey {
+) {
   return [
-    SYSTEM_PROVIDERS_QUERY_KEY,
+    "systemProviders",
     args.environmentId ?? null,
     args.hostId ?? null,
     args.capability ?? null,
-  ];
+  ] as const;
 }
 
-export function allSystemProvidersQueryKeyPrefix(): AllSystemProvidersQueryKeyPrefix {
-  return [SYSTEM_PROVIDERS_QUERY_KEY];
+export function allSystemProvidersQueryKeyPrefix() {
+  return ["systemProviders"] as const;
 }
 
-export function systemMachineProvidersQueryKey(): SystemMachineProvidersQueryKey {
-  return [SYSTEM_MACHINE_PROVIDERS_QUERY_KEY];
+export function systemMachineProvidersQueryKey() {
+  return ["systemMachineProviders"] as const;
 }
 
-export function allSystemMachineProvidersQueryKeyPrefix(): AllSystemMachineProvidersQueryKeyPrefix {
-  return [SYSTEM_MACHINE_PROVIDERS_QUERY_KEY];
+export function allSystemMachineProvidersQueryKeyPrefix() {
+  return ["systemMachineProviders"] as const;
 }
 
-export function machineEnvironmentQueryKey(
-  projectId: string | null,
-): MachineEnvironmentQueryKey {
-  return [MACHINE_ENVIRONMENT_QUERY_KEY, projectId];
+export function machineEnvironmentQueryKey(projectId: string | null) {
+  return ["machine-environment", projectId] as const;
 }
 
-export function allMachineEnvironmentQueryKeyPrefix(): AllMachineEnvironmentQueryKeyPrefix {
-  return [MACHINE_ENVIRONMENT_QUERY_KEY];
+export function allMachineEnvironmentQueryKeyPrefix() {
+  return ["machine-environment"] as const;
 }
 
-export function systemCliSkillsQueryKey(): SystemCliSkillsQueryKey {
-  return [SYSTEM_CLI_SKILLS_QUERY_KEY];
+export function systemCliSkillsQueryKey() {
+  return ["systemCliSkills"] as const;
 }
 
-export function systemConfigQueryKey(): SystemConfigQueryKey {
-  return [SYSTEM_CONFIG_QUERY_KEY];
+export function systemConfigQueryKey() {
+  return ["systemConfig"] as const;
 }
 
-export function systemAiServicesQueryKey(): SystemAiServicesQueryKey {
-  return [SYSTEM_AI_SERVICES_QUERY_KEY];
+export function systemAiServicesQueryKey() {
+  return ["systemAiServices"] as const;
 }
 
-export function uiPreferencesQueryKey(): UiPreferencesQueryKey {
-  return [UI_PREFERENCES_QUERY_KEY];
+export function uiPreferencesQueryKey() {
+  return ["uiPreferences"] as const;
 }
 
-export function systemThemeQueryKey(themeId: string): SystemThemeQueryKey {
-  return [SYSTEM_THEME_QUERY_KEY, themeId];
+export function systemThemeQueryKey(themeId: string) {
+  return ["systemTheme", themeId] as const;
 }
 
-export function allSystemThemesQueryKeyPrefix(): AllSystemThemesQueryKeyPrefix {
-  return [SYSTEM_THEME_QUERY_KEY];
+export function allSystemThemesQueryKeyPrefix() {
+  return ["systemTheme"] as const;
 }
 
-export function systemVersionQueryKey(): SystemVersionQueryKey {
-  return [SYSTEM_VERSION_QUERY_KEY];
+export function systemVersionQueryKey() {
+  return ["systemVersion"] as const;
 }
 
-export function systemAppUpdateQueryKey(): SystemAppUpdateQueryKey {
-  return [SYSTEM_APP_UPDATE_QUERY_KEY];
+export function systemAppUpdateQueryKey() {
+  return ["systemAppUpdate"] as const;
 }
 
-export function serverMoveStatusQueryKey(): ServerMoveStatusQueryKey {
-  return [SERVER_MOVE_STATUS_QUERY_KEY];
+export function serverMoveStatusQueryKey() {
+  return ["serverMoveStatus"] as const;
 }
 
-export function hostProviderCliStatusQueryKey(
-  hostId: string | null,
-): HostProviderCliStatusQueryKey {
-  return [HOST_PROVIDER_CLI_STATUS_QUERY_KEY, hostId];
+export function hostProviderCliStatusQueryKey(hostId: string | null) {
+  return ["hostProviderCliStatus", hostId] as const;
 }
 
 export function systemProviderStatesQueryKey(
   args: Pick<SystemExecutionOptionsQueryKeyArgs, "environmentId" | "hostId">,
-): SystemProviderStatesQueryKey {
-  return [SYSTEM_PROVIDER_STATES_QUERY_KEY, args.environmentId, args.hostId];
-}
-
-interface SystemExecutionOptionsQueryKeyArgs {
-  selectedModel?: string;
-  claudeProfileId?: string;
-  environmentId: string | null;
-  hostId: string | null;
-  providerId: string | null;
+) {
+  return ["systemProviderStates", args.environmentId, args.hostId] as const;
 }
 
 export function systemExecutionOptionsQueryKey({
@@ -1447,7 +750,7 @@ export function systemExecutionOptionsQueryKey({
   environmentId,
   hostId,
   providerId,
-}: SystemExecutionOptionsQueryKeyArgs): SystemExecutionOptionsQueryKey {
+}: SystemExecutionOptionsQueryKeyArgs) {
   const key = [
     SYSTEM_EXECUTION_OPTIONS_QUERY_KEY,
     environmentId,
@@ -1458,69 +761,69 @@ export function systemExecutionOptionsQueryKey({
   return selectedModel === undefined
     ? claudeProfileId === undefined
       ? key
-      : [...key, claudeProfileId]
-    : [...key, claudeProfileId, selectedModel];
+      : ([...key, claudeProfileId] as const)
+    : ([...key, claudeProfileId, selectedModel] as const);
 }
 
-export function allSystemExecutionOptionsQueryKeyPrefix(): AllSystemExecutionOptionsQueryKeyPrefix {
-  return [SYSTEM_EXECUTION_OPTIONS_QUERY_KEY];
+export function allSystemExecutionOptionsQueryKeyPrefix() {
+  return [SYSTEM_EXECUTION_OPTIONS_QUERY_KEY] as const;
 }
 
 export function systemExecutionOptionsEnvironmentQueryKeyPrefix(
   environmentId: string | null,
-): SystemExecutionOptionsEnvironmentQueryKeyPrefix {
-  return [SYSTEM_EXECUTION_OPTIONS_QUERY_KEY, environmentId];
+) {
+  return [SYSTEM_EXECUTION_OPTIONS_QUERY_KEY, environmentId] as const;
 }
 
 export function hostPathExistenceQueryKey(
   hostId: string | null,
   paths: readonly string[],
-): HostPathExistenceQueryKey {
-  return [HOST_PATH_EXISTENCE_QUERY_KEY, hostId, paths];
+) {
+  return ["hostPathExistence", hostId, paths] as const;
 }
 
-export function hostPathExistenceQueryKeyPrefix(): HostPathExistenceQueryKeyPrefix {
-  return [HOST_PATH_EXISTENCE_QUERY_KEY];
+export function hostPathExistenceQueryKeyPrefix() {
+  return ["hostPathExistence"] as const;
 }
 
 export function projectSkillsQueryKey(projectId: string) {
-  return [PROJECT_SKILLS_QUERY_KEY, projectId] as const;
+  return ["projectSkills", projectId] as const;
 }
 
 export function pluginListQueryKey(enabled: boolean) {
-  return [PLUGIN_LIST_QUERY_KEY, enabled] as const;
+  return ["plugin-list", enabled] as const;
 }
 
 export function allPluginListQueryKeyPrefix() {
-  return [PLUGIN_LIST_QUERY_KEY] as const;
+  return ["plugin-list"] as const;
 }
 
 export function pluginSafeModeQueryKey() {
-  return [PLUGIN_SAFE_MODE_QUERY_KEY] as const;
+  return ["plugin-safe-mode"] as const;
 }
 
 export function pluginSettingsViewQueryKey(pluginId: string) {
-  return [PLUGIN_SETTINGS_VIEW_QUERY_KEY, pluginId] as const;
+  return ["plugin-settings-view", pluginId] as const;
 }
 
 export function allPluginSettingsViewQueryKeyPrefix() {
-  return [PLUGIN_SETTINGS_VIEW_QUERY_KEY] as const;
+  return ["plugin-settings-view"] as const;
 }
 
 export function pluginContributionsQueryKey() {
-  return [PLUGIN_CONTRIBUTIONS_QUERY_KEY] as const;
+  return ["plugin-contributions"] as const;
 }
 
 export function allPluginContributionsQueryKeyPrefix() {
-  return [PLUGIN_CONTRIBUTIONS_QUERY_KEY] as const;
+  return ["plugin-contributions"] as const;
 }
 
 export function pluginSdkSettingsQueryKey(pluginId: string) {
-  return [PLUGIN_SDK_SETTINGS_QUERY_KEY, pluginId] as const;
+  return ["plugin-settings", pluginId] as const;
 }
 
 export function allPluginSettingsQueryKeyPrefix() {
-  return [PLUGIN_SDK_SETTINGS_QUERY_KEY] as const;
+  return ["plugin-settings"] as const;
 }
 
 export function pluginUpdateCheckQueryKey(pluginId: string | null) {
@@ -1528,19 +831,19 @@ export function pluginUpdateCheckQueryKey(pluginId: string | null) {
 }
 
 export function pluginSourceQueryKey(pluginId: string) {
-  return [PLUGIN_SOURCE_QUERY_KEY, pluginId] as const;
+  return ["plugin-source", pluginId] as const;
 }
 
 export function allPluginSourceQueryKeyPrefix() {
-  return [PLUGIN_SOURCE_QUERY_KEY] as const;
+  return ["plugin-source"] as const;
 }
 
 export function pluginCatalogSearchQueryKey(query: string) {
-  return [PLUGIN_CATALOG_SEARCH_QUERY_KEY, query] as const;
+  return ["plugin-catalog-search", query] as const;
 }
 
 export function allPluginCatalogSearchQueryKeyPrefix() {
-  return [PLUGIN_CATALOG_SEARCH_QUERY_KEY] as const;
+  return ["plugin-catalog-search"] as const;
 }
 
 export function pluginCatalogInstallPlanQueryKey(args: {
@@ -1548,18 +851,18 @@ export function pluginCatalogInstallPlanQueryKey(args: {
   marketplace?: string;
 }) {
   return [
-    PLUGIN_CATALOG_INSTALL_PLAN_QUERY_KEY,
+    "plugin-catalog-install-plan",
     args.marketplace ?? "",
     args.entryId,
   ] as const;
 }
 
 export function pluginMarketplacesQueryKey() {
-  return [PLUGIN_MARKETPLACES_QUERY_KEY] as const;
+  return ["plugin-marketplaces"] as const;
 }
 
 export function pluginInstallJobsQueryKey() {
-  return [PLUGIN_INSTALL_JOBS_QUERY_KEY] as const;
+  return ["plugin-install-jobs"] as const;
 }
 
 export function systemProviderCatalogQueryKey() {

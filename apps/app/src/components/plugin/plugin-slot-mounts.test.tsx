@@ -1,13 +1,7 @@
 // @vitest-environment jsdom
 
-import {
-  MemoryRouter,
-  Route,
-  Routes,
-  useNavigate,
-  useParams,
-} from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   act,
@@ -95,6 +89,24 @@ function composerTextEffectValues(storageKey: string | null) {
   return getComposerTextEffects(storageKey).map(({ effect }) => effect);
 }
 
+function renderRoute(initialEntry: string, ui: React.ReactElement) {
+  return renderWithProviders(ui, {
+    router: { initialEntries: [initialEntry] },
+  });
+}
+
+function renderPanelBody(route = "/plugins/demo/board") {
+  return renderRoute(
+    route,
+    <Routes>
+      <Route
+        path={PLUGIN_PANEL_ROUTE_PATH}
+        element={<RoutedPluginPanelView />}
+      />
+    </Routes>,
+  );
+}
+
 function RoutedPluginPanelView() {
   const params = useParams<{
     pluginId: string;
@@ -147,11 +159,7 @@ describe("PluginHomepageSections", () => {
         homepageSections: [{ id: "b", title: "Fine", component: Fine }],
       }),
     );
-    render(
-      <MemoryRouter initialEntries={["/"]}>
-        <PluginHomepageSections />
-      </MemoryRouter>,
-    );
+    renderRoute("/", <PluginHomepageSections />);
     expect(screen.getByText("plugin broken crashed")).toBeDefined();
     expect(screen.getByText("fine section body")).toBeDefined();
   });
@@ -449,10 +457,9 @@ describe("useComposer", () => {
       run: { isRunning: false, isSubmitting: false },
     };
 
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_quiet"]}>
-        <ComposerActionsSlot view={staticView} />
-      </MemoryRouter>,
+    renderRoute(
+      "/threads/thr_quiet",
+      <ComposerActionsSlot view={staticView} />,
     );
 
     const draft = getPromptDraftAccessor({
@@ -514,11 +521,7 @@ describe("useComposer", () => {
       run: { isRunning: false, isSubmitting: false },
     };
 
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_late"]}>
-        <ComposerActionsSlot view={staticView} />
-      </MemoryRouter>,
-    );
+    renderRoute("/threads/thr_late", <ComposerActionsSlot view={staticView} />);
 
     const draft = getPromptDraftAccessor({
       kind: "thread",
@@ -543,11 +546,12 @@ describe("useComposer", () => {
 
   it("writes quotes into the thread draft and fires the focus bus", () => {
     registerComposerProbe("t");
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_comp1"]}>
+    renderRoute(
+      "/threads/thr_comp1",
+      <>
         <ComposerCustomizationMount />
         <ThreadDraftViewer threadId="thr_comp1" />
-      </MemoryRouter>,
+      </>,
     );
     expect(screen.getByText("scope: thread")).toBeDefined();
 
@@ -571,11 +575,12 @@ describe("useComposer", () => {
     registerComposerProbe("legacy-runtime", (composer) => {
       runtimeComposer = composer;
     });
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_legacy_runtime"]}>
+    renderRoute(
+      "/threads/thr_legacy_runtime",
+      <>
         <ComposerCustomizationMount />
         <ThreadDraftViewer threadId="thr_legacy_runtime" />
-      </MemoryRouter>,
+      </>,
     );
 
     expect(runtimeComposer).toBeDefined();
@@ -586,14 +591,15 @@ describe("useComposer", () => {
 
   it("reads, replaces, functionally updates, and clears the latest thread text without leaking to the new-thread scope", () => {
     registerComposerProbe("edit-thread");
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_edit"]}>
+    renderRoute(
+      "/threads/thr_edit",
+      <>
         <ComposerCustomizationMount />
         <ThreadDraftSeeder threadId="thr_edit" />
         <ThreadDraftViewer threadId="thr_edit" />
         <NewThreadDraftSeeder />
         <NewThreadDraftViewer />
-      </MemoryRouter>,
+      </>,
     );
 
     fireEvent.click(screen.getByText("seed-thread"));
@@ -637,12 +643,13 @@ describe("useComposer", () => {
 
   it("preserves attachments and reconciles only mentions touched by plain-text edits", () => {
     registerComposerProbe("structured");
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_structured"]}>
+    renderRoute(
+      "/threads/thr_structured",
+      <>
         <ComposerCustomizationMount />
         <ThreadDraftSeeder threadId="thr_structured" />
         <ThreadDraftViewer threadId="thr_structured" />
-      </MemoryRouter>,
+      </>,
     );
     fireEvent.click(screen.getByText("seed-thread"));
 
@@ -739,11 +746,7 @@ describe("useComposer", () => {
       );
     }
 
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_queue"]}>
-        <QueuedComposerHarness />
-      </MemoryRouter>,
-    );
+    renderRoute("/threads/thr_queue", <QueuedComposerHarness />);
     expect(screen.getByText("scope: queued-message")).toBeDefined();
     expect(
       JSON.parse(
@@ -845,11 +848,7 @@ describe("useComposer", () => {
       );
     }
 
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_queue"]}>
-        <QueuedPaneHarness />
-      </MemoryRouter>,
-    );
+    renderRoute("/threads/thr_queue", <QueuedPaneHarness />);
 
     expect(screen.getByTestId("sibling-scope").textContent).toBe(
       "queued-message",
@@ -869,14 +868,15 @@ describe("useComposer", () => {
 
   it("targets the new-thread composer without leaking replacements to thread drafts", () => {
     registerComposerProbe("edit-new");
-    render(
-      <MemoryRouter initialEntries={["/"]}>
+    renderRoute(
+      "/",
+      <>
         <ComposerCustomizationMount />
         <NewThreadDraftSeeder />
         <NewThreadDraftViewer />
         <ThreadDraftSeeder threadId="thr_other" />
         <ThreadDraftViewer threadId="thr_other" />
-      </MemoryRouter>,
+      </>,
     );
     fireEvent.click(screen.getByText("seed-new-thread"));
     fireEvent.click(screen.getByText("seed-thread"));
@@ -961,11 +961,7 @@ describe("useComposer", () => {
       );
     }
 
-    render(
-      <MemoryRouter initialEntries={["/"]}>
-        <RootComposerHarness />
-      </MemoryRouter>,
-    );
+    renderRoute("/", <RootComposerHarness />);
 
     expect(screen.getByTestId("root-scope-project").textContent).toBe(
       "proj_selected",
@@ -1039,11 +1035,7 @@ describe("useComposer", () => {
       );
     }
 
-    render(
-      <MemoryRouter initialEntries={["/"]}>
-        <RootProjectStateHarness />
-      </MemoryRouter>,
-    );
+    renderRoute("/", <RootProjectStateHarness />);
 
     expect(
       screen.getByTestId("root-project-state-scope-project").textContent,
@@ -1058,11 +1050,12 @@ describe("useComposer", () => {
   it("scopes text effects to the composer and clears them on unmount", () => {
     registerComposerProbe("effect");
 
-    const view = render(
-      <MemoryRouter initialEntries={["/threads/thr_effect"]}>
+    const view = renderRoute(
+      "/threads/thr_effect",
+      <>
         <ComposerCustomizationMount />
         <ThreadDraftViewer threadId="thr_effect" />
-      </MemoryRouter>,
+      </>,
     );
 
     const storageKey = screen.getByTestId("draft-key").textContent ?? "";
@@ -1118,11 +1111,7 @@ describe("useComposer", () => {
       );
     }
 
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_shared_owner"]}>
-        <Harness />
-      </MemoryRouter>,
-    );
+    renderRoute("/threads/thr_shared_owner", <Harness />);
     const storageKey = screen.getByTestId("draft-key").textContent ?? "";
 
     fireEvent.click(screen.getByText("start-first"));
@@ -1197,11 +1186,7 @@ describe("useComposer", () => {
       );
     }
 
-    render(
-      <MemoryRouter>
-        <Harness />
-      </MemoryRouter>,
-    );
+    renderWithProviders(<Harness />, { router: true });
     expect(composerTextEffectValues("shared-scope-effect")).toEqual([
       { className: "test-text-effect" },
     ]);
@@ -1244,13 +1229,14 @@ describe("useComposer", () => {
       );
     }
 
-    const view = render(
-      <MemoryRouter initialEntries={["/threads/thr_owned"]}>
+    const view = renderRoute(
+      "/threads/thr_owned",
+      <>
         <ComposerCustomizationMount />
         <ThreadDraftViewer threadId="thr_owned" />
         <ThreadDraftViewer threadId="thr_owned_next" />
         <ChangeScope />
-      </MemoryRouter>,
+      </>,
     );
 
     const [initialStorageKey, nextStorageKey] = screen
@@ -1295,11 +1281,12 @@ describe("useComposer", () => {
 
   it("appends mention pills with offsets into the new-thread draft", () => {
     registerComposerProbe("n");
-    render(
-      <MemoryRouter initialEntries={["/"]}>
+    renderRoute(
+      "/",
+      <>
         <ComposerCustomizationMount />
         <NewThreadDraftViewer />
-      </MemoryRouter>,
+      </>,
     );
     expect(screen.getByText("scope: new-thread")).toBeDefined();
 
@@ -1337,11 +1324,12 @@ describe("useComposer", () => {
   it("rejects provider ids containing ':' without touching the draft", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     registerComposerProbe("b");
-    render(
-      <MemoryRouter initialEntries={["/"]}>
+    renderRoute(
+      "/",
+      <>
         <ComposerCustomizationMount />
         <NewThreadDraftViewer />
-      </MemoryRouter>,
+      </>,
     );
     fireEvent.click(screen.getByText("b-bad-mention"));
     expect(screen.getByTestId("draft-text").textContent).toBe("");
@@ -1411,11 +1399,7 @@ describe("useComposer", () => {
 
     publishComposerEditorBridge("thread:thr_submit", readyEditor);
 
-    const view = render(
-      <MemoryRouter initialEntries={["/threads/thr_submit"]}>
-        <Harness withSubmit />
-      </MemoryRouter>,
-    );
+    const view = renderRoute("/threads/thr_submit", <Harness withSubmit />);
 
     const sendAt = Date.now() + 3_600_000;
     await act(async () => {
@@ -1438,11 +1422,7 @@ describe("useComposer", () => {
     expect(submit).toHaveBeenCalledTimes(2);
 
     view.unmount();
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_submit"]}>
-        <Harness withSubmit={false} />
-      </MemoryRouter>,
-    );
+    renderRoute("/threads/thr_submit", <Harness withSubmit={false} />);
     await expect(captured!.experimental_submit({ sendAt })).rejects.toThrow(
       /cannot submit/,
     );
@@ -1598,11 +1578,7 @@ describe("useComposer().experimental_setSelection", () => {
 
     publishComposerEditorBridge("thread:thr_selection", editor);
 
-    const view = render(
-      <MemoryRouter initialEntries={["/threads/thr_selection"]}>
-        <Harness host={host} />
-      </MemoryRouter>,
-    );
+    const view = renderRoute("/threads/thr_selection", <Harness host={host} />);
 
     expect(reads.at(-1)?.selection).toEqual({
       providerId: "codex",
@@ -1663,11 +1639,7 @@ describe("useComposer().experimental_setSelection", () => {
       },
     } as const;
 
-    render(
-      <MemoryRouter initialEntries={["/threads/thr_own_selection"]}>
-        <Harness host={host} />
-      </MemoryRouter>,
-    );
+    renderRoute("/threads/thr_own_selection", <Harness host={host} />);
     expect(screen.getByTestId("own-selection").textContent).toBe("gpt-5");
 
     await act(async () => {
@@ -1694,16 +1666,15 @@ describe("useComposer().experimental_setSelection", () => {
       captured = composer;
     });
 
-    const threadView = render(
-      <MemoryRouter initialEntries={["/threads/thr_selection"]}>
-        <Harness
-          host={{
-            scope: { kind: "thread", threadId: "thr_selection" },
-            textEffectKey: "thread:thr_selection",
-            setSelection,
-          }}
-        />
-      </MemoryRouter>,
+    const threadView = renderRoute(
+      "/threads/thr_selection",
+      <Harness
+        host={{
+          scope: { kind: "thread", threadId: "thr_selection" },
+          textEffectKey: "thread:thr_selection",
+          setSelection,
+        }}
+      />,
     );
 
     await expect(
@@ -1747,10 +1718,9 @@ describe("useComposer().experimental_setSelection", () => {
         queuedMessageId: "qmsg_1",
       },
     ]) {
-      const view = render(
-        <MemoryRouter initialEntries={["/threads/thr_selection"]}>
-          <Harness host={{ scope, textEffectKey: `${scope.kind}:probe` }} />
-        </MemoryRouter>,
+      const view = renderRoute(
+        "/threads/thr_selection",
+        <Harness host={{ scope, textEffectKey: `${scope.kind}:probe` }} />,
       );
 
       await expect(
@@ -1830,17 +1800,14 @@ describe("PluginPanelView routes", () => {
       }),
     );
 
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={[graphPath]}>
-          <Routes>
-            <Route
-              path={PLUGIN_PANEL_ROUTE_PATH}
-              element={<RoutedPluginPanelView />}
-            />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
+    renderRoute(
+      graphPath,
+      <Routes>
+        <Route
+          path={PLUGIN_PANEL_ROUTE_PATH}
+          element={<RoutedPluginPanelView />}
+        />
+      </Routes>,
     );
 
     expect(screen.getByText("state-machines: m/mch_fixture")).toBeTruthy();
@@ -1901,21 +1868,20 @@ describe("PluginPanelView routes", () => {
       );
     }
 
-    render(
-      <MemoryRouter initialEntries={["/plugins/demo/board"]}>
-        <Routes>
-          <Route
-            path={PLUGIN_PANEL_ROUTE_PATH}
-            element={
-              <>
-                <LeavePanel />
-                <RoutedPluginPanelView />
-              </>
-            }
-          />
-          <Route path="/" element={<div>home</div>} />
-        </Routes>
-      </MemoryRouter>,
+    renderRoute(
+      "/plugins/demo/board",
+      <Routes>
+        <Route
+          path={PLUGIN_PANEL_ROUTE_PATH}
+          element={
+            <>
+              <LeavePanel />
+              <RoutedPluginPanelView />
+            </>
+          }
+        />
+        <Route path="/" element={<div>home</div>} />
+      </Routes>,
     );
     expect(
       document.head.querySelector('link[data-omnyo-plugin-css="demo"]'),
@@ -1937,16 +1903,7 @@ describe("PluginPanelView routes", () => {
 
   it("stays quiet for an unknown panel until plugin frontends have booted", () => {
     resetPluginFrontendBootStateForTest();
-    render(
-      <MemoryRouter initialEntries={["/plugins/ghost/board"]}>
-        <Routes>
-          <Route
-            path={PLUGIN_PANEL_ROUTE_PATH}
-            element={<RoutedPluginPanelView />}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
+    renderPanelBody("/plugins/ghost/board");
     expect(screen.queryByText(/This plugin panel is not available/)).toBeNull();
 
     act(() => markPluginFrontendsSettled());
@@ -1974,19 +1931,6 @@ describe("plugin panel shared title bar and full-bleed body", () => {
       generation: 1,
       ...overrides,
     };
-  }
-
-  function renderPanelBody(route = "/plugins/demo/board") {
-    return render(
-      <MemoryRouter initialEntries={[route]}>
-        <Routes>
-          <Route
-            path={PLUGIN_PANEL_ROUTE_PATH}
-            element={<RoutedPluginPanelView />}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
   }
 
   it("hides a throwing headerContent without breaking the header (no crash chip)", () => {

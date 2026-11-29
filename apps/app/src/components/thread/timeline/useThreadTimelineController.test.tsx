@@ -453,6 +453,146 @@ function markTimelineHasNewEvents(queryClient: QueryClient): void {
   });
 }
 
+function installIdleWriteQueue() {
+  const idleWrites: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback) => {
+    idleWrites.push(() =>
+      callback({ didTimeout: true, timeRemaining: () => 0 }),
+    );
+
+    return idleWrites.length;
+  });
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+
+  return {
+    idleWrites,
+    flush: () => {
+      for (const callback of idleWrites.splice(0)) {
+        callback();
+      }
+    },
+  };
+}
+
+function mountTimelineController(
+  options: {
+    initialData?: ThreadTimelineResponse;
+    staleTime?: number;
+    threadId?: string;
+  } = {},
+) {
+  const threadId = options.threadId ?? "thread-1";
+
+  const { queryClient, wrapper } = createQueryClientTestHarness(
+    options.staleTime !== undefined
+      ? { queries: { staleTime: options.staleTime } }
+      : undefined,
+  );
+
+  if (options.initialData !== undefined) {
+    queryClient.setQueryData(
+      threadTimelineQueryKey(threadId),
+      options.initialData,
+    );
+  }
+
+  const hook = renderHook(() => useThreadTimelineController({ threadId }), {
+    wrapper,
+  });
+
+  return { ...hook, queryClient, wrapper };
+}
+
+function mountProfiledWithSeed(
+  initialData: ThreadTimelineResponse,
+  options: { markUnseen?: boolean; updatedAt?: number } = {},
+) {
+  const { queryClient, wrapper } = createQueryClientTestHarness();
+  queryClient.setQueryData(
+    TIMELINE_QUERY_KEY,
+    initialData,
+    options.updatedAt !== undefined
+      ? { updatedAt: options.updatedAt }
+      : undefined,
+  );
+
+  if (options.markUnseen) {
+    markTimelineHasNewEvents(queryClient);
+  }
+
+  return { queryClient, wrapper, view: renderProfiledController(wrapper) };
+}
+
+function makeCursorTimeline(
+  rows: ThreadTimelineResponse["rows"],
+  maxSeq: number,
+  cursor: { anchorId: string; anchorSeq: number } | null,
+  options: {
+    historySnapshot?: string;
+    kind?: "latest" | "older";
+    segmentLimit?: number;
+  } = {},
+): ThreadTimelineResponse {
+  return makeTimelineResponse({
+    rows,
+    maxSeq,
+    timelinePage: {
+      ...(options.kind ? { kind: options.kind } : {}),
+      ...(options.historySnapshot
+        ? { historySnapshot: options.historySnapshot }
+        : {}),
+      ...(options.segmentLimit !== undefined
+        ? { segmentLimit: options.segmentLimit }
+        : {}),
+      hasOlderRows: cursor !== null,
+      olderCursor: cursor,
+    },
+  });
+}
+
+function mountSearchedController(
+  entry: string | { pathname: string; state: unknown },
+  initialData?: ThreadTimelineResponse,
+) {
+  const { queryClient, wrapper: queryWrapper } = createQueryClientTestHarness(
+    initialData !== undefined
+      ? { queries: { staleTime: Infinity } }
+      : undefined,
+  );
+
+  if (initialData !== undefined) {
+    queryClient.setQueryData(TIMELINE_QUERY_KEY, initialData);
+  }
+
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    queryWrapper({
+      children: (
+        <MemoryRouter initialEntries={[entry]}>
+          <SearchMessageLocationProvider threadId="thread-1">
+            {children}
+          </SearchMessageLocationProvider>
+        </MemoryRouter>
+      ),
+    });
+
+  const hook = renderHook(
+    () => {
+      const timeline = useThreadTimelineController({ threadId: "thread-1" });
+      useScrollToSearchedMessage(timeline.timelineRows, "thread-1", {
+        hasOlderRows: timeline.hasOlderTimelineRows,
+        isLoadingOlderRows: timeline.isLoadingOlderTimelineRows,
+        onLoadOlderRows: timeline.loadOlderTimelineRows,
+        reportsMissingTarget: true,
+      });
+
+      return timeline;
+    },
+    { wrapper },
+  );
+
+  return { ...hook, queryClient };
+}
+
 describe("mergeLatestTimelineRows", () => {
   it("still appends genuinely disjoint server rows to retained ones", () => {
     const older = makeUserRow("thread-1:user-seed:1", 1);
@@ -475,7 +615,7 @@ describe("persisted display preparation", () => {
     threadId: "thread-1",
   };
 
-  const idleWrites: Array<() => void> = [];
+  let idleWrites: Array<() => void> = [];
 
   function schedule(rows: ThreadTimelineResponse["rows"]) {
     schedulePersistedThreadTimelineDisplay({
@@ -490,15 +630,7 @@ describe("persisted display preparation", () => {
 
   beforeEach(() => {
     clearPersistedThreadTimelineDisplays();
-    idleWrites.length = 0;
-    vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback) => {
-      idleWrites.push(() =>
-        callback({ didTimeout: true, timeRemaining: () => 0 }),
-      );
-
-      return idleWrites.length;
-    });
-    vi.stubGlobal("cancelIdleCallback", vi.fn());
+    ({ idleWrites } = installIdleWriteQueue());
     readPersistedThreadTimelineDisplay(scope);
   });
 
@@ -661,10 +793,6 @@ describe("useThreadTimelineController", () => {
   it("shows a sent message once from send until the server row replaces it", async () => {
     const earlier = makeUserRow("thread-1:user-seed:10", 10);
 
-    const { queryClient, wrapper } = createQueryClientTestHarness({
-      queries: { staleTime: Infinity },
-    });
-
     const timeline = (rows: TimelineUserConversationRow[], maxSeq: number) =>
       makeTimelineResponse({
         rows,
@@ -672,12 +800,10 @@ describe("useThreadTimelineController", () => {
         timelinePage: { historySnapshot: "sent-once" },
       });
 
-    queryClient.setQueryData(TIMELINE_QUERY_KEY, timeline([earlier], 11));
-
-    const { result } = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
+    const { queryClient, result } = mountTimelineController({
+      initialData: timeline([earlier], 11),
+      staleTime: Infinity,
+    });
 
     expect(rowIds(result.current)).toEqual([earlier.id]);
 
@@ -729,19 +855,10 @@ describe("useThreadTimelineController", () => {
   });
 
   it("removes a pending message from the chat when its send fails", () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness({
-      queries: { staleTime: Infinity },
+    const { queryClient, result } = mountTimelineController({
+      initialData: makeTimelineResponse({ rows: [], maxSeq: 1 }),
+      staleTime: Infinity,
     });
-
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
-      makeTimelineResponse({ rows: [], maxSeq: 1 }),
-    );
-
-    const { result } = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
 
     const pending = makeUserRow("optimistic-user-a1", 0);
 
@@ -911,28 +1028,15 @@ describe("useThreadTimelineController", () => {
 
   it("shares an older request between load calls before the loading state renders", async () => {
     const olderPage = createDeferredPromise<ThreadTimelineResponse>();
-
-    const { queryClient, wrapper } = createQueryClientTestHarness({
-      queries: { staleTime: Infinity },
-    });
-
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
-      makeTimelineResponse({
-        rows: [newestLoadedRow],
-        maxSeq: 1,
-        timelinePage: {
-          hasOlderRows: true,
-          olderCursor: { anchorId: newestLoadedRow.id, anchorSeq: 1 },
-        },
-      }),
-    );
     vi.mocked(sdk.threads.timeline).mockReturnValue(olderPage.promise);
 
-    const { result } = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
+    const { result } = mountTimelineController({
+      initialData: makeCursorTimeline([newestLoadedRow], 1, {
+        anchorId: newestLoadedRow.id,
+        anchorSeq: 1,
+      }),
+      staleTime: Infinity,
+    });
 
     let first: Promise<void> = Promise.resolve();
     let second: Promise<void> = Promise.resolve();
@@ -959,17 +1063,12 @@ describe("useThreadTimelineController", () => {
   it.each([8, 20])(
     "prewarms and loads older pages with the latest page's content mode and segment limit %i",
     async (segmentLimit) => {
-      const { queryClient, wrapper } = createQueryClientTestHarness();
-
-      const latest = makeTimelineResponse({
-        rows: [newestLoadedRow],
-        maxSeq: 1,
-        timelinePage: {
-          segmentLimit,
-          hasOlderRows: true,
-          olderCursor: { anchorId: newestLoadedRow.id, anchorSeq: 1 },
-        },
-      });
+      const latest = makeCursorTimeline(
+        [newestLoadedRow],
+        1,
+        { anchorId: newestLoadedRow.id, anchorSeq: 1 },
+        { segmentLimit },
+      );
 
       const older = makeTimelineResponse({
         rows: [olderPageRow],
@@ -981,10 +1080,7 @@ describe("useThreadTimelineController", () => {
         .mockResolvedValueOnce(latest)
         .mockResolvedValue(older);
 
-      const { result } = renderHook(
-        () => useThreadTimelineController({ threadId: "thread-1" }),
-        { wrapper },
-      );
+      const { queryClient, result } = mountTimelineController();
 
       await waitFor(() => {
         expect(result.current.hasOlderTimelineRows).toBe(true);
@@ -1030,12 +1126,7 @@ describe("useThreadTimelineController", () => {
       makeTimelineResponse({ rows: [oldRow], maxSeq: 1 }),
     );
 
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
+    const { queryClient, result } = mountTimelineController();
 
     await waitFor(() => {
       expect(rowIds(result.current)).toEqual([oldRow.id]);
@@ -1062,10 +1153,6 @@ describe("useThreadTimelineController", () => {
     "keeps every visited page mounted in order without evicting history (nested=$nested)",
     async ({ nested }) => {
       const pages = 40;
-
-      const { queryClient, wrapper } = createQueryClientTestHarness({
-        queries: { staleTime: Infinity },
-      });
 
       const snapshot = JSON.stringify({
         version: 5,
@@ -1107,15 +1194,14 @@ describe("useThreadTimelineController", () => {
         });
       };
 
-      queryClient.setQueryData(TIMELINE_QUERY_KEY, page(200, false));
       vi.mocked(sdk.threads.timeline).mockImplementation(async (args) =>
         page(Number(args.beforeAnchorSeq) - 1),
       );
 
-      const { result } = renderHook(
-        () => useThreadTimelineController({ threadId: "thread-1" }),
-        { wrapper },
-      );
+      const { result } = mountTimelineController({
+        initialData: page(200, false),
+        staleTime: Infinity,
+      });
 
       for (let index = 0; index < pages; index += 1)
         await act(async () => result.current.loadOlderTimelineRows());
@@ -1180,16 +1266,12 @@ describe("useThreadTimelineController", () => {
     const latestRow = makeUserRow("thread-1:user-seed:10", 10);
     vi.mocked(sdk.threads.timeline)
       .mockResolvedValueOnce(
-        makeTimelineResponse({
-          completedTurnDisplay: "flat",
-          rows: [latestRow],
-          maxSeq: 10,
-          timelinePage: {
-            historySnapshot: "snapshot-flat",
-            hasOlderRows: true,
-            olderCursor: { anchorId: "cursor-10", anchorSeq: 10 },
-          },
-        }),
+        makeCursorTimeline(
+          [latestRow],
+          10,
+          { anchorId: "cursor-10", anchorSeq: 10 },
+          { historySnapshot: "snapshot-flat" },
+        ),
       )
       .mockResolvedValueOnce(
         makeTimelineResponse({
@@ -1200,12 +1282,7 @@ describe("useThreadTimelineController", () => {
         }),
       );
 
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
+    const { queryClient, result } = mountTimelineController();
 
     await waitFor(() => {
       expect(result.current.hasOlderTimelineRows).toBe(true);
@@ -1262,30 +1339,18 @@ describe("useThreadTimelineController", () => {
       new TextEncoder().encode(JSON.stringify(olderPages)).byteLength,
     ).toBeLessThan(64 * 1024);
 
-    const { queryClient, wrapper } = createQueryClientTestHarness({
-      queries: { staleTime: Infinity },
-    });
-
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
-      makeTimelineResponse({
-        rows: [latestRow],
-        maxSeq: 8,
-        timelinePage: {
-          historySnapshot: "mounted-pages-before",
-          hasOlderRows: true,
-          olderCursor: { anchorId: latestRow.id, anchorSeq: 8 },
-        },
-      }),
-    );
-
     for (const page of olderPages)
       vi.mocked(sdk.threads.timeline).mockResolvedValueOnce(page);
 
-    const { result } = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
+    const { queryClient, result } = mountTimelineController({
+      initialData: makeCursorTimeline(
+        [latestRow],
+        8,
+        { anchorId: latestRow.id, anchorSeq: 8 },
+        { historySnapshot: "mounted-pages-before" },
+      ),
+      staleTime: Infinity,
+    });
 
     for (const _page of olderPages)
       await act(async () => result.current.loadOlderTimelineRows());
@@ -1596,12 +1661,7 @@ describe("useThreadTimelineController", () => {
           }),
       );
 
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
+    const { queryClient, result } = mountTimelineController();
 
     await waitFor(() => {
       expect(result.current.hasOlderTimelineRows).toBe(true);
@@ -1685,12 +1745,7 @@ describe("useThreadTimelineController", () => {
       .mockRejectedValueOnce(makeServerError())
       .mockReturnValueOnce(refetch.promise);
 
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
+    const { queryClient, result } = mountTimelineController();
 
     await waitFor(() => {
       expect(result.current.timelineError).toBeInstanceOf(OmnyoHttpError);
@@ -1879,14 +1934,7 @@ describe("useThreadTimelineController", () => {
       window.clearTimeout(id),
     );
 
-    const firstHarness = createQueryClientTestHarness({
-      queries: { staleTime: Infinity },
-    });
-
-    const firstView = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper: firstHarness.wrapper },
-    );
+    const firstView = mountTimelineController({ staleTime: Infinity });
 
     await waitFor(() => {
       expect(rowIds(firstView.result.current)).toContain(persistedRow.id);
@@ -1901,14 +1949,7 @@ describe("useThreadTimelineController", () => {
       delayedLiveRead.promise,
     );
 
-    const secondHarness = createQueryClientTestHarness({
-      queries: { staleTime: Infinity },
-    });
-
-    const secondView = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper: secondHarness.wrapper },
-    );
+    const secondView = mountTimelineController({ staleTime: Infinity });
 
     await waitFor(() => {
       expect(rowIds(secondView.result.current)).toEqual([]);
@@ -1916,7 +1957,7 @@ describe("useThreadTimelineController", () => {
     });
     expect(rowIds(secondView.result.current)).not.toContain(pendingRow.id);
     expect(
-      secondHarness.queryClient.getQueryData(TIMELINE_QUERY_KEY),
+      secondView.queryClient.getQueryData(TIMELINE_QUERY_KEY),
     ).toBeUndefined();
 
     const firstLiveRead = vi
@@ -1941,7 +1982,7 @@ describe("useThreadTimelineController", () => {
     });
     expect(rowIds(secondView.result.current)).toContain(persistedRow.id);
     expect(
-      secondHarness.queryClient.getQueryData(TIMELINE_QUERY_KEY),
+      secondView.queryClient.getQueryData(TIMELINE_QUERY_KEY),
     ).toBeUndefined();
     secondView.unmount();
 
@@ -1950,14 +1991,7 @@ describe("useThreadTimelineController", () => {
     });
     vi.mocked(sdk.threads.timeline).mockRejectedValueOnce(makeServerError());
 
-    const restartedHarness = createQueryClientTestHarness({
-      queries: { staleTime: Infinity },
-    });
-
-    const restartedView = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper: restartedHarness.wrapper },
-    );
+    const restartedView = mountTimelineController({ staleTime: Infinity });
 
     await waitFor(() => {
       expect(restartedView.result.current.timelineError).toBeInstanceOf(
@@ -1967,7 +2001,7 @@ describe("useThreadTimelineController", () => {
     expect(rowIds(restartedView.result.current)).toContain(persistedRow.id);
     expect(rowIds(restartedView.result.current)).not.toContain(pendingRow.id);
     expect(
-      restartedHarness.queryClient.getQueryData(TIMELINE_QUERY_KEY),
+      restartedView.queryClient.getQueryData(TIMELINE_QUERY_KEY),
     ).toBeUndefined();
     restartedView.unmount();
   });
@@ -1990,23 +2024,7 @@ describe("useThreadTimelineController", () => {
       detail: null,
     });
 
-    const pendingIdleWrites: Array<() => void> = [];
-    vi.stubGlobal(
-      "requestIdleCallback",
-      (
-        callback: (deadline: {
-          didTimeout: boolean;
-          timeRemaining: () => number;
-        }) => void,
-      ) => {
-        pendingIdleWrites.push(() =>
-          callback({ didTimeout: true, timeRemaining: () => 0 }),
-        );
-
-        return pendingIdleWrites.length;
-      },
-    );
-    vi.stubGlobal("cancelIdleCallback", vi.fn());
+    const { idleWrites: pendingIdleWrites } = installIdleWriteQueue();
 
     const currentRuntimeRead = createDeferredPromise<ThreadTimelineResponse>();
     vi.mocked(sdk.threads.timeline)
@@ -2030,14 +2048,9 @@ describe("useThreadTimelineController", () => {
       )
       .mockReturnValueOnce(currentRuntimeRead.promise);
 
-    const { queryClient, wrapper } = createQueryClientTestHarness({
-      queries: { staleTime: Infinity },
+    const { queryClient, result, unmount } = mountTimelineController({
+      staleTime: Infinity,
     });
-
-    const { result, unmount } = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
 
     await waitFor(() => {
       expect(rowIds(result.current)).toEqual([oldRuntimeRow.id]);
@@ -2116,11 +2129,7 @@ describe("useThreadTimelineController", () => {
     const origin = window.location.origin;
     const snapshotRow = makeUserRow("snapshot-row", 1);
     const liveRow = makeUserRow("live-row", 2);
-    const idleWrites: Array<() => void> = [];
-
-    function flushIdleWrites() {
-      for (const write of idleWrites.splice(0)) write();
-    }
+    let flushIdleWrites = () => {};
 
     function persistEarlierRuntimeDisplay() {
       const scope = { origin, runtimeId: "runtime-old", threadId: "thread-1" };
@@ -2139,15 +2148,7 @@ describe("useThreadTimelineController", () => {
     }
 
     beforeEach(() => {
-      idleWrites.length = 0;
-      vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback) => {
-        idleWrites.push(() =>
-          callback({ didTimeout: true, timeRemaining: () => 0 }),
-        );
-
-        return idleWrites.length;
-      });
-      vi.stubGlobal("cancelIdleCallback", vi.fn());
+      ({ flush: flushIdleWrites } = installIdleWriteQueue());
       persistEarlierRuntimeDisplay();
     });
 
@@ -2157,14 +2158,9 @@ describe("useThreadTimelineController", () => {
       vi.mocked(sdk.server.runtimeIdentity).mockReturnValue(identity.promise);
       vi.mocked(sdk.threads.timeline).mockReturnValueOnce(liveRead.promise);
 
-      const { queryClient, wrapper } = createQueryClientTestHarness({
-        queries: { staleTime: Infinity },
+      const { queryClient, result, unmount } = mountTimelineController({
+        staleTime: Infinity,
       });
-
-      const { result, unmount } = renderHook(
-        () => useThreadTimelineController({ threadId: "thread-1" }),
-        { wrapper },
-      );
 
       expect(rowIds(result.current)).toEqual([]);
       expect(result.current.isReadOnlyDisplay).toBe(true);
@@ -2225,14 +2221,9 @@ describe("useThreadTimelineController", () => {
       );
       vi.mocked(sdk.threads.timeline).mockRejectedValue(makeServerError());
 
-      const { queryClient, wrapper } = createQueryClientTestHarness({
-        queries: { staleTime: Infinity },
+      const { queryClient, result, unmount } = mountTimelineController({
+        staleTime: Infinity,
       });
-
-      const { result, unmount } = renderHook(
-        () => useThreadTimelineController({ threadId: "thread-1" }),
-        { wrapper },
-      );
 
       await waitFor(() => {
         expect(result.current.timelineError).toBeInstanceOf(OmnyoHttpError);
@@ -2292,14 +2283,9 @@ describe("useThreadTimelineController", () => {
         }),
       );
 
-      const { wrapper } = createQueryClientTestHarness({
-        queries: { staleTime: Infinity },
+      const { result, unmount } = mountTimelineController({
+        staleTime: Infinity,
       });
-
-      const { result, unmount } = renderHook(
-        () => useThreadTimelineController({ threadId: "thread-1" }),
-        { wrapper },
-      );
 
       expect(rowIds(result.current)).toEqual([]);
       await waitFor(() => {
@@ -2315,24 +2301,7 @@ describe("useThreadTimelineController", () => {
   });
 
   it("does not let a delayed persistence write restore a deleted thread", async () => {
-    type PendingDisplayWrite = { run: (() => void) | null };
-
-    const idleWrite: PendingDisplayWrite = { run: null };
-    vi.stubGlobal("cancelIdleCallback", vi.fn());
-    vi.stubGlobal(
-      "requestIdleCallback",
-      (
-        callback: (deadline: {
-          didTimeout: boolean;
-          timeRemaining: () => number;
-        }) => void,
-      ) => {
-        idleWrite.run = () =>
-          callback({ didTimeout: true, timeRemaining: () => 0 });
-
-        return 1;
-      },
-    );
+    const { flush, idleWrites } = installIdleWriteQueue();
     const completedRow = makeUserRow("deleted-thread-row", 1);
     vi.mocked(sdk.threads.timeline).mockResolvedValueOnce(
       makeTimelineResponse({
@@ -2346,28 +2315,24 @@ describe("useThreadTimelineController", () => {
       }),
     );
 
-    const { queryClient, wrapper } = createQueryClientTestHarness({
-      queries: { staleTime: Infinity },
-    });
-
-    const firstView = renderHook(
-      () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
-    );
+    const firstView = mountTimelineController({ staleTime: Infinity });
 
     await waitFor(() => {
       expect(rowIds(firstView.result.current)).toContain(completedRow.id);
-      expect(idleWrite.run).not.toBeNull();
+      expect(idleWrites).toHaveLength(1);
     });
     firstView.unmount();
 
-    removeThreadScopedQueries({ queryClient, threadId: "thread-1" });
-    idleWrite.run?.();
+    removeThreadScopedQueries({
+      queryClient: firstView.queryClient,
+      threadId: "thread-1",
+    });
+    flush();
     vi.mocked(sdk.threads.timeline).mockRejectedValueOnce(makeServerError());
 
     const reopened = renderHook(
       () => useThreadTimelineController({ threadId: "thread-1" }),
-      { wrapper },
+      { wrapper: firstView.wrapper },
     );
 
     await waitFor(() => {
@@ -2376,7 +2341,9 @@ describe("useThreadTimelineController", () => {
       );
     });
     expect(rowIds(reopened.result.current)).not.toContain(completedRow.id);
-    expect(queryClient.getQueryData(TIMELINE_QUERY_KEY)).toBeUndefined();
+    expect(
+      firstView.queryClient.getQueryData(TIMELINE_QUERY_KEY),
+    ).toBeUndefined();
     reopened.unmount();
   });
 
@@ -2968,34 +2935,9 @@ describe("useThreadTimelineController", () => {
           },
         }),
       );
-    const { wrapper: queryWrapper } = createQueryClientTestHarness();
 
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      queryWrapper({
-        children: (
-          <MemoryRouter
-            initialEntries={["/projects/proj-1/threads/thread-1#msg=4"]}
-          >
-            <SearchMessageLocationProvider threadId="thread-1">
-              {children}
-            </SearchMessageLocationProvider>
-          </MemoryRouter>
-        ),
-      });
-
-    const { result } = renderHook(
-      () => {
-        const timeline = useThreadTimelineController({ threadId: "thread-1" });
-        useScrollToSearchedMessage(timeline.timelineRows, "thread-1", {
-          hasOlderRows: timeline.hasOlderTimelineRows,
-          isLoadingOlderRows: timeline.isLoadingOlderTimelineRows,
-          onLoadOlderRows: timeline.loadOlderTimelineRows,
-          reportsMissingTarget: true,
-        });
-
-        return timeline;
-      },
-      { wrapper },
+    const { result } = mountSearchedController(
+      "/projects/proj-1/threads/thread-1#msg=4",
     );
 
     await waitFor(() => {
@@ -3028,31 +2970,6 @@ describe("useThreadTimelineController", () => {
       },
     };
 
-    const { queryClient, wrapper: queryWrapper } = createQueryClientTestHarness(
-      { queries: { staleTime: Infinity } },
-    );
-
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
-      makeTimelineResponse({
-        rows: [makeUserRow("thread-1:user-seed:3", 3), steerRow],
-        maxSeq: 8,
-      }),
-    );
-
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      queryWrapper({
-        children: (
-          <MemoryRouter
-            initialEntries={["/projects/proj-1/threads/thread-1#msg=5"]}
-          >
-            <SearchMessageLocationProvider threadId="thread-1">
-              {children}
-            </SearchMessageLocationProvider>
-          </MemoryRouter>
-        ),
-      });
-
     const scrollIntoView = vi.fn();
     const renderedTarget = document.createElement("div");
     renderedTarget.setAttribute("data-timeline-row-id", steerRow.id);
@@ -3060,19 +2977,12 @@ describe("useThreadTimelineController", () => {
     document.body.appendChild(renderedTarget);
     onTestFinished(() => renderedTarget.remove());
 
-    renderHook(
-      () => {
-        const timeline = useThreadTimelineController({ threadId: "thread-1" });
-        useScrollToSearchedMessage(timeline.timelineRows, "thread-1", {
-          hasOlderRows: timeline.hasOlderTimelineRows,
-          isLoadingOlderRows: timeline.isLoadingOlderTimelineRows,
-          onLoadOlderRows: timeline.loadOlderTimelineRows,
-          reportsMissingTarget: true,
-        });
-
-        return timeline;
-      },
-      { wrapper },
+    mountSearchedController(
+      "/projects/proj-1/threads/thread-1#msg=5",
+      makeTimelineResponse({
+        rows: [makeUserRow("thread-1:user-seed:3", 3), steerRow],
+        maxSeq: 8,
+      }),
     );
 
     await waitFor(() => {
@@ -3085,45 +2995,12 @@ describe("useThreadTimelineController", () => {
   });
 
   it("retries revealing a searched row when a realtime update changes only top-level fields", async () => {
-    const { queryClient, wrapper: queryWrapper } = createQueryClientTestHarness(
-      { queries: { staleTime: Infinity } },
-    );
-
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
-      makeTimelineResponse({ rows: [newestLoadedRow], maxSeq: 1 }),
-    );
-
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      queryWrapper({
-        children: (
-          <MemoryRouter
-            initialEntries={[
-              {
-                pathname: "/thread",
-                state: { searchMessageSeq: 1, searchThreadId: "thread-1" },
-              },
-            ]}
-          >
-            <SearchMessageLocationProvider threadId="thread-1">
-              {children}
-            </SearchMessageLocationProvider>
-          </MemoryRouter>
-        ),
-      });
-
-    const { result } = renderHook(
-      () => {
-        const timeline = useThreadTimelineController({ threadId: "thread-1" });
-        useScrollToSearchedMessage(timeline.timelineRows, "thread-1", {
-          hasOlderRows: timeline.hasOlderTimelineRows,
-          isLoadingOlderRows: timeline.isLoadingOlderTimelineRows,
-          onLoadOlderRows: timeline.loadOlderTimelineRows,
-        });
-
-        return timeline;
+    const { queryClient, result } = mountSearchedController(
+      {
+        pathname: "/thread",
+        state: { searchMessageSeq: 1, searchThreadId: "thread-1" },
       },
-      { wrapper },
+      makeTimelineResponse({ rows: [newestLoadedRow], maxSeq: 1 }),
     );
 
     expect(rowIds(result.current)).toEqual([newestLoadedRow.id]);
@@ -3344,20 +3221,13 @@ describe("useThreadTimelineController commits", () => {
   });
 
   it("commits once on mount with a cached timeline and shows its rows and cursor", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
-      makeTimelineResponse({
-        maxSeq: 1,
-        rows: [newestLoadedRow],
-        timelinePage: {
-          hasOlderRows: true,
-          olderCursor: { anchorId: newestLoadedRow.id, anchorSeq: 1 },
-        },
+    const { view } = mountProfiledWithSeed(
+      makeCursorTimeline([newestLoadedRow], 1, {
+        anchorId: newestLoadedRow.id,
+        anchorSeq: 1,
       }),
     );
 
-    const view = renderProfiledController(wrapper);
     await flushQueryNotifications();
 
     expect(sdk.threads.timeline).not.toHaveBeenCalled();
@@ -3368,14 +3238,12 @@ describe("useThreadTimelineController commits", () => {
   it("reports catching up while the mount refetch of a timeline with new events runs", async () => {
     const refetch = createDeferredPromise<ThreadTimelineResponse>();
     vi.mocked(sdk.threads.timeline).mockReturnValueOnce(refetch.promise);
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
-      makeTimelineResponse({ maxSeq: 1, rows: [newestLoadedRow] }),
-    );
-    markTimelineHasNewEvents(queryClient);
 
-    const view = renderProfiledController(wrapper);
+    const { queryClient, view } = mountProfiledWithSeed(
+      makeTimelineResponse({ maxSeq: 1, rows: [newestLoadedRow] }),
+      { markUnseen: true },
+    );
+
     await waitFor(() => {
       expect(sdk.threads.timeline).toHaveBeenCalledTimes(1);
     });
@@ -3482,14 +3350,12 @@ describe("useThreadTimelineController commits", () => {
   });
   it("opens an aged cached timeline without fetching or reporting catch-up", async () => {
     vi.mocked(sdk.threads.timeline).mockReturnValueOnce(new Promise(() => {}));
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
+
+    const { view } = mountProfiledWithSeed(
       makeTimelineResponse({ maxSeq: 1, rows: [newestLoadedRow] }),
       { updatedAt: 0 },
     );
 
-    const view = renderProfiledController(wrapper);
     await flushQueryNotifications();
     expect(sdk.threads.timeline).not.toHaveBeenCalled();
     expect(view.latest().timelineRows).toEqual([newestLoadedRow]);
@@ -3519,13 +3385,12 @@ describe("useThreadTimelineController commits", () => {
     vi.mocked(sdk.threads.timeline).mockResolvedValueOnce(
       makeTimelineResponse({ maxSeq: 1, rows: [newestLoadedRow] }),
     );
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
+
+    const { queryClient, view } = mountProfiledWithSeed(
       makeTimelineResponse({ maxSeq: 1, rows: [newestLoadedRow] }),
+      { markUnseen: true },
     );
-    markTimelineHasNewEvents(queryClient);
-    const view = renderProfiledController(wrapper);
+
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(view.latest().isCatchingUpTimeline).toBe(false);
     expect(hasThreadTimelineUnseenEvents(queryClient, "thread-1")).toBe(true);
@@ -3540,13 +3405,12 @@ describe("useThreadTimelineController commits", () => {
     });
 
     vi.mocked(sdk.threads.timeline).mockRejectedValueOnce(failure);
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
+
+    const { queryClient, view } = mountProfiledWithSeed(
       makeTimelineResponse({ maxSeq: 1, rows: [newestLoadedRow] }),
+      { markUnseen: true },
     );
-    markTimelineHasNewEvents(queryClient);
-    const view = renderProfiledController(wrapper);
+
     await waitFor(() => {
       expect(view.latest().timelineError).toBe(failure);
     });
@@ -3580,14 +3444,12 @@ describe("useThreadTimelineController commits", () => {
         rows: [newestLoadedRow, realtimeRow],
       }),
     );
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    queryClient.setQueryData(
-      TIMELINE_QUERY_KEY,
-      makeTimelineResponse({ maxSeq: 1, rows: [newestLoadedRow] }),
-    );
-    markTimelineHasNewEvents(queryClient);
 
-    const view = renderProfiledController(wrapper);
+    const { queryClient, view } = mountProfiledWithSeed(
+      makeTimelineResponse({ maxSeq: 1, rows: [newestLoadedRow] }),
+      { markUnseen: true },
+    );
+
     await waitFor(() => {
       expect(rowIds(view.latest())).toEqual([
         newestLoadedRow.id,

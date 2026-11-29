@@ -232,24 +232,14 @@ import {
   getThreadConversationCollapsedAtom,
   widenSecondaryPanelForPreviewAtom,
 } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
-import {
-  LazyHostFilePreviewTabContent,
-  LazyNewTabPage,
-  LazyThreadStorageFilePreviewTabContent,
-  LazyAttachmentFilePreviewTabContent,
-  LazyThreadTerminalPanel,
-  LazyWorkspaceFilePreviewTabContent,
-} from "@/components/secondary-panel/lazySecondaryPanelComponents";
+import { LazyFilePreviewTabContent } from "@/components/secondary-panel/lazySecondaryPanelComponents";
+import { SecondaryPanelTabContentSwitch } from "@/components/secondary-panel/SecondaryPanelTabContentSwitch";
 import {
   SIDE_CHAT_PLUGIN_ID,
   SIDE_CHAT_PLUGIN_PANEL_ACTION_ID,
 } from "@/lib/side-chat-plugin";
 import { buildSecondaryPanelRenderableTabs } from "@/components/secondary-panel/buildSecondaryPanelRenderableTabs";
-import {
-  PluginPanelTabContent,
-  usePluginPanelActions,
-} from "@/components/plugin/PluginPanelActions";
-import { createFileOpenerOriginalTab } from "@/components/plugin/file-opener-tabs";
+import { usePluginPanelActions } from "@/components/plugin/PluginPanelActions";
 import { PluginThreadPanelNavigationProvider } from "@/components/plugin/plugin-thread-panel-navigation";
 import { ThreadTimelineNavigationProvider } from "@/components/thread/timeline/ThreadTimelineNavigationContext";
 import { AttachmentOpenerContext } from "@/components/secondary-panel/AttachmentOpenerContext";
@@ -1913,106 +1903,57 @@ function ThreadDetailViewInternal(
 
   const requestEnvironmentActionAsync = requestEnvironmentAction.mutateAsync;
 
-  const handlePullRequestReady = useCallback(async () => {
-    const environmentId = thread?.environmentId;
-
-    if (!environmentId) {
-      return;
-    }
-
-    const toastId = appToast.loading("Marking pull request ready");
-
-    try {
-      const response = await requestEnvironmentActionAsync({
-        id: environmentId,
-        action: "pull_request_ready",
-      });
-
-      if (response.action !== "pull_request_ready") {
-        throw new Error("Expected pull request ready action response.");
-      }
-
-      appToast.success(response.message, { id: toastId });
-    } catch (error) {
-      appToast.error("Failed to update pull request", {
-        id: toastId,
-        description: getMutationErrorMessage({
-          error,
-          fallbackMessage: "Pull request was not updated",
-        }),
-      });
-    }
-  }, [requestEnvironmentActionAsync, thread?.environmentId]);
-
-  const handlePullRequestDraft = useCallback(async () => {
-    const environmentId = thread?.environmentId;
-
-    if (!environmentId) {
-      return;
-    }
-
-    const toastId = appToast.loading("Converting pull request to draft");
-
-    try {
-      const response = await requestEnvironmentActionAsync({
-        id: environmentId,
-        action: "pull_request_draft",
-      });
-
-      if (response.action !== "pull_request_draft") {
-        throw new Error("Expected pull request draft action response.");
-      }
-
-      appToast.success(response.message, { id: toastId });
-    } catch (error) {
-      appToast.error("Failed to update pull request", {
-        id: toastId,
-        description: getMutationErrorMessage({
-          error,
-          fallbackMessage: "Pull request was not updated",
-        }),
-      });
-    }
-  }, [requestEnvironmentActionAsync, thread?.environmentId]);
-
-  const handlePullRequestMerge = useCallback(
-    async (method: PullRequestMergeMethod) => {
+  const runPullRequestAction = useCallback(
+    async ({
+      beforeStart,
+      errorTitle,
+      fallbackMessage,
+      loadingTitle,
+      payload,
+    }: {
+      beforeStart?: () => void;
+      errorTitle: string;
+      fallbackMessage: string;
+      loadingTitle: string;
+      payload:
+        | { action: "pull_request_ready" }
+        | { action: "pull_request_draft" }
+        | {
+            action: "pull_request_merge";
+            options: { method: PullRequestMergeMethod };
+          };
+    }) => {
       const environmentId = thread?.environmentId;
 
       if (!environmentId) {
         return;
       }
 
-      setPullRequestMergeMethod(method);
-      const toastId = appToast.loading(getPullRequestMergeLoadingTitle(method));
+      beforeStart?.();
+      const toastId = appToast.loading(loadingTitle);
 
       try {
         const response = await requestEnvironmentActionAsync({
           id: environmentId,
-          action: "pull_request_merge",
-          options: { method },
+          ...payload,
         });
 
-        if (response.action !== "pull_request_merge") {
-          throw new Error("Expected pull request merge action response.");
+        if (response.action !== payload.action) {
+          throw new Error(`Expected ${payload.action} action response.`);
         }
 
         appToast.success(response.message, { id: toastId });
       } catch (error) {
-        appToast.error("Failed to merge pull request", {
+        appToast.error(errorTitle, {
           id: toastId,
           description: getMutationErrorMessage({
             error,
-            fallbackMessage: "Pull request was not merged",
+            fallbackMessage,
           }),
         });
       }
     },
-    [
-      requestEnvironmentActionAsync,
-      setPullRequestMergeMethod,
-      thread?.environmentId,
-    ],
+    [requestEnvironmentActionAsync, thread?.environmentId],
   );
 
   const workspaceBranch = workspaceStatus?.branch;
@@ -2243,9 +2184,28 @@ function ThreadDetailViewInternal(
         pullRequestHandlers: {
           isPending: requestEnvironmentAction.isPending,
           mergeMethod: pullRequestMergeMethod,
-          onMarkReady: handlePullRequestReady,
-          onMerge: handlePullRequestMerge,
-          onConvertToDraft: handlePullRequestDraft,
+          onMarkReady: () =>
+            runPullRequestAction({
+              payload: { action: "pull_request_ready" },
+              loadingTitle: "Marking pull request ready",
+              errorTitle: "Failed to update pull request",
+              fallbackMessage: "Pull request was not updated",
+            }),
+          onMerge: (method) =>
+            runPullRequestAction({
+              payload: { action: "pull_request_merge", options: { method } },
+              beforeStart: () => setPullRequestMergeMethod(method),
+              loadingTitle: getPullRequestMergeLoadingTitle(method),
+              errorTitle: "Failed to merge pull request",
+              fallbackMessage: "Pull request was not merged",
+            }),
+          onConvertToDraft: () =>
+            runPullRequestAction({
+              payload: { action: "pull_request_draft" },
+              loadingTitle: "Converting pull request to draft",
+              errorTitle: "Failed to update pull request",
+              fallbackMessage: "Pull request was not updated",
+            }),
         },
         onCommit: gitActions.canCommit
           ? () => openThreadGitActionDialog({ kind: "commit" })
@@ -2256,14 +2216,13 @@ function ThreadDetailViewInternal(
     [
       gitActions.canCommit,
       handleChangedFileClick,
-      handlePullRequestDraft,
-      handlePullRequestMerge,
-      handlePullRequestReady,
       openSecondaryPanelDiffPanel,
       openThreadGitActionDialog,
       pullRequest,
       pullRequestMergeMethod,
       requestEnvironmentAction.isPending,
+      runPullRequestAction,
+      setPullRequestMergeMethod,
       threadGitPhase,
       workspaceStatus,
     ],
@@ -3111,173 +3070,142 @@ function ThreadDetailViewInternal(
 
   const renderSecondaryTabContent = (
     tab: SecondaryFileFixedPanelTab,
-  ): ReactNode => {
-    switch (tab.kind) {
-      case "browser":
-        return null;
-      case "terminal":
-        return (
-          <LazyThreadTerminalPanel
-            autoFocus={
-              tab.id === activeFixedSecondaryTabId &&
-              tab.terminalId === terminals.autoFocusTerminalId
-            }
-            isPanelOpen={isSecondaryPanelOpen}
-            isPanelPersistedOpen={isPersistedSecondaryPanelOpen}
-            onAutoFocusHandled={terminals.handleAutoFocusHandled}
-            onOpenLink={handleOpenTimelineLink}
-            onSelectionAddToChat={handleSelectionAddToChat}
-            target={{ kind: "thread", threadId: thread.id }}
-            terminalId={tab.terminalId}
-          />
-        );
-      case "new-tab":
-        return (
-          <LazyNewTabPage
-            autoFocus={
-              tab.id === activeFixedSecondaryTabId && shouldAutoFocusNewTab
-            }
-            projectId={projectId ?? undefined}
-            environmentId={thread.environmentId ?? null}
-            currentThreadId={thread.id}
-            onAutoFocusHandled={handleNewTabAutoFocusHandled}
-            onSelect={handleSelectFileSearchResult}
-            onOpenBrowser={() => {
+  ): ReactNode => (
+    <SecondaryPanelTabContentSwitch
+      activeTabId={activeFixedSecondaryTabId}
+      autoFocusTerminalId={terminals.autoFocusTerminalId}
+      getTerminalTarget={() => ({ kind: "thread", threadId: thread.id })}
+      isPanelOpen={isSecondaryPanelOpen}
+      isPanelPersistedOpen={isPersistedSecondaryPanelOpen}
+      newTabProps={{
+        autoFocus:
+          tab.id === activeFixedSecondaryTabId && shouldAutoFocusNewTab,
+        projectId: projectId ?? undefined,
+        environmentId: thread.environmentId ?? null,
+        currentThreadId: thread.id,
+        onAutoFocusHandled: handleNewTabAutoFocusHandled,
+        onSelect: handleSelectFileSearchResult,
+        onOpenBrowser: () => {
+          activateTab(tab.id);
+          openBrowser?.();
+        },
+        onStartTerminal: canCreateTerminal
+          ? () => {
               activateTab(tab.id);
-              openBrowser?.();
-            }}
-            onStartTerminal={
-              canCreateTerminal
-                ? () => {
-                    activateTab(tab.id);
-                    terminals.start();
-                  }
-                : undefined
+              terminals.start();
             }
-            pluginActions={pluginPanelActions}
-          />
-        );
-      case "workspace-file-preview": {
-        const copyPath = resolveAbsoluteFilePath({
-          path: tab.path,
-          rootPath: workspacePreviewRootPath,
-        });
-
-        return (
-          <LazyWorkspaceFilePreviewTabContent
-            activePath={tab.path}
-            copyPath={copyPath}
-            environmentId={tab.environmentId}
-            isPanelOpen={isSecondaryPanelOpen}
-            lineRange={tab.lineRange}
-            markdownLinkRouting={buildMarkdownPreviewLinkRouting({
-              baseDir: copyPath
-                ? getAbsoluteDirname({ path: copyPath })
-                : undefined,
-              onOpenLink: handleOpenTimelineLink,
-              onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
+          : undefined,
+        pluginActions: pluginPanelActions,
+      }}
+      onAutoFocusTerminalHandled={terminals.handleAutoFocusHandled}
+      onOpenLink={handleOpenTimelineLink}
+      onSelectionAddToChat={handleSelectionAddToChat}
+      pluginContext={{ kind: "thread", threadId: thread.id }}
+      renderFilePreview={(fileTab) => {
+        switch (fileTab.kind) {
+          case "workspace-file-preview": {
+            const copyPath = resolveAbsoluteFilePath({
+              path: fileTab.path,
               rootPath: workspacePreviewRootPath,
-            })}
-            onOpenInEditor={handleOpenFileInEditor}
-            onSelectionAddToChat={handleSelectionAddToChat}
-            source={tab.source}
-            statusLabel={tab.statusLabel}
-            threadId={thread.id}
-          />
-        );
-      }
+            });
 
-      case "host-file-preview": {
-        const baseDir = getAbsoluteDirname({ path: tab.path });
+            return (
+              <LazyFilePreviewTabContent
+                variant="workspace"
+                activePath={fileTab.path}
+                copyPath={copyPath}
+                environmentId={fileTab.environmentId}
+                isPanelOpen={isSecondaryPanelOpen}
+                lineRange={fileTab.lineRange}
+                markdownLinkRouting={buildMarkdownPreviewLinkRouting({
+                  baseDir: copyPath
+                    ? getAbsoluteDirname({ path: copyPath })
+                    : undefined,
+                  onOpenLink: handleOpenTimelineLink,
+                  onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
+                  rootPath: workspacePreviewRootPath,
+                })}
+                onOpenInEditor={handleOpenFileInEditor}
+                onSelectionAddToChat={handleSelectionAddToChat}
+                source={fileTab.source}
+                statusLabel={fileTab.statusLabel}
+                threadId={thread.id}
+              />
+            );
+          }
 
-        return (
-          <LazyHostFilePreviewTabContent
-            activePath={tab.path}
-            copyPath={tab.path}
-            environmentId={tab.environmentId}
-            isPanelOpen={isSecondaryPanelOpen}
-            lineRange={tab.lineRange}
-            markdownLinkRouting={buildMarkdownPreviewLinkRouting({
-              baseDir,
-              onOpenLink: handleOpenTimelineLink,
-              onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
-              rootPath: resolveHostFilePreviewLinkRootPath({
-                baseDir,
-                threadStorageRootPath,
-                workspaceRootPath: workspacePreviewRootPath,
-              }),
-            })}
-            onOpenInEditor={handleOpenHostFileInEditor}
-            onSelectionAddToChat={handleSelectionAddToChat}
-            threadId={thread.id}
-          />
-        );
-      }
+          case "host-file-preview": {
+            const baseDir = getAbsoluteDirname({ path: fileTab.path });
 
-      case "attachment-file-preview":
-        return (
-          <LazyAttachmentFilePreviewTabContent
-            isPanelOpen={isSecondaryPanelOpen}
-            name={tab.name}
-            onSelectionAddToChat={handleSelectionAddToChat}
-            path={tab.path}
-            projectId={tab.projectId}
-          />
-        );
-      case "thread-storage-file-preview": {
-        const copyPath = resolveAbsoluteFilePath({
-          path: tab.path,
-          rootPath: threadStorageRootPath,
-        });
+            return (
+              <LazyFilePreviewTabContent
+                variant="host"
+                activePath={fileTab.path}
+                copyPath={fileTab.path}
+                environmentId={fileTab.environmentId}
+                isPanelOpen={isSecondaryPanelOpen}
+                lineRange={fileTab.lineRange}
+                markdownLinkRouting={buildMarkdownPreviewLinkRouting({
+                  baseDir,
+                  onOpenLink: handleOpenTimelineLink,
+                  onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
+                  rootPath: resolveHostFilePreviewLinkRootPath({
+                    baseDir,
+                    threadStorageRootPath,
+                    workspaceRootPath: workspacePreviewRootPath,
+                  }),
+                })}
+                onOpenInEditor={handleOpenHostFileInEditor}
+                onSelectionAddToChat={handleSelectionAddToChat}
+                threadId={thread.id}
+              />
+            );
+          }
 
-        return (
-          <LazyThreadStorageFilePreviewTabContent
-            activePath={tab.path}
-            copyPath={copyPath}
-            isPanelOpen={isSecondaryPanelOpen}
-            lineRange={tab.lineRange}
-            markdownLinkRouting={buildMarkdownPreviewLinkRouting({
-              baseDir: copyPath
-                ? getAbsoluteDirname({ path: copyPath })
-                : undefined,
-              onOpenLink: handleOpenTimelineLink,
-              onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
+          case "thread-storage-file-preview": {
+            const copyPath = resolveAbsoluteFilePath({
+              path: fileTab.path,
               rootPath: threadStorageRootPath,
-            })}
-            onOpenInEditor={handleOpenStorageFileInEditor}
-            onSelectionAddToChat={handleSelectionAddToChat}
-            threadId={thread.id}
-          />
-        );
-      }
+            });
 
-      case "plugin-panel": {
-        const originalTab = createFileOpenerOriginalTab(tab);
-
-        const fileOpenerOriginal =
-          originalTab === null
-            ? undefined
-            : renderSecondaryTabContent(originalTab);
-
-        return (
-          <ThreadTimelineNavigationProvider
-            environmentId={thread.environmentId}
-            onOpenLink={handleOpenTimelineLink}
-            onOpenLocalFileLink={handleOpenTimelineLocalFileLink}
-            resolveMentionLink={resolveMentionLink}
-            threadId={thread.id}
-            workspaceRootPath={environment?.path ?? undefined}
-          >
-            <PluginPanelTabContent
-              tab={tab}
-              context={{ kind: "thread", threadId: thread.id }}
-              fileOpenerOriginal={fileOpenerOriginal}
-            />
-          </ThreadTimelineNavigationProvider>
-        );
-      }
-    }
-  };
+            return (
+              <LazyFilePreviewTabContent
+                variant="thread-storage"
+                activePath={fileTab.path}
+                copyPath={copyPath}
+                isPanelOpen={isSecondaryPanelOpen}
+                lineRange={fileTab.lineRange}
+                markdownLinkRouting={buildMarkdownPreviewLinkRouting({
+                  baseDir: copyPath
+                    ? getAbsoluteDirname({ path: copyPath })
+                    : undefined,
+                  onOpenLink: handleOpenTimelineLink,
+                  onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
+                  rootPath: threadStorageRootPath,
+                })}
+                onOpenInEditor={handleOpenStorageFileInEditor}
+                onSelectionAddToChat={handleSelectionAddToChat}
+                threadId={thread.id}
+              />
+            );
+          }
+        }
+      }}
+      tab={tab}
+      wrapPluginPanel={(content) => (
+        <ThreadTimelineNavigationProvider
+          environmentId={thread.environmentId}
+          onOpenLink={handleOpenTimelineLink}
+          onOpenLocalFileLink={handleOpenTimelineLocalFileLink}
+          resolveMentionLink={resolveMentionLink}
+          threadId={thread.id}
+          workspaceRootPath={environment?.path ?? undefined}
+        >
+          {content}
+        </ThreadTimelineNavigationProvider>
+      )}
+    />
+  );
 
   const panelTabs = buildSecondaryPanelRenderableTabs({
     tabs: orderedSecondaryFileTabs,

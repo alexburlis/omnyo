@@ -44,6 +44,7 @@ export interface MarkdownPieceRenderConfig {
   codeFenceRendererRegistry: CodeFenceRendererRegistry | null;
   components: Components;
   leadingRehypePlugins: MarkdownPluginList;
+  mediaConfig?: unknown;
   messageDirectiveRegistry: MessageDirectiveRegistry | null;
   rehypePlugins: MarkdownPluginList;
   remarkPlugins: MarkdownPluginList;

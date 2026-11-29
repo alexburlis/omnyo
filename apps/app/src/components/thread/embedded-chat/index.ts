@@ -1,3 +1,5 @@
+export { buildInlineDraftComposer } from "./buildInlineDraftComposer";
+
 export { EmbeddedThreadChat } from "./EmbeddedThreadChat";
 
 export {
@@ -15,6 +17,11 @@ export {
 } from "./useComposerAttachmentUploads";
 
 export { useComposerTypeahead } from "./useComposerTypeahead";
+
+export {
+  useFollowUpComposerController,
+  useFollowUpInlineQueuedEditor,
+} from "./useFollowUpComposerController";
 
 export { useQueuedMessageActions } from "./useQueuedMessageActions";
 

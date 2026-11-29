@@ -5,7 +5,8 @@ import type {
   ThreadTimelineResponse,
 } from "@omnyo/server-contract";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   makeThreadListEntry as makeThreadListEntryFixture,
   makeThreadQueuedMessage as makeThreadQueuedMessageFixture,
@@ -147,13 +148,31 @@ function withScheduledWork(
   };
 }
 
+const activeQueryClients = new Set<QueryClient>();
+
+function createCacheQueryClient(): QueryClient {
+  const { queryClient } = createQueryClientTestHarness({
+    queries: { gcTime: Infinity, retry: false },
+  });
+
+  activeQueryClients.add(queryClient);
+
+  return queryClient;
+}
+
+afterEach(() => {
+  for (const queryClient of activeQueryClients) {
+    queryClient.clear();
+  }
+
+  activeQueryClients.clear();
+});
+
 describe("thread runtime cache owner", () => {
   it.each(["top-level", "after-acknowledgment", "nested"] as const)(
     "shows each identical steer once while the server confirms them one at a time (%s)",
     async (echoKind) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       queryClient.setQueryData(
         threadQueryKey("thread-1"),
@@ -266,14 +285,11 @@ describe("thread runtime cache owner", () => {
       expect(displayed(bothConfirmed)).toEqual(bothConfirmed.rows);
       read(bothConfirmed, bothConfirmed.maxSeq);
       expect(getPendingSentMessages(queryClient, "thread-1")).toEqual([]);
-      queryClient.clear();
     },
   );
 
   it("clears queued sidebar state when overlapping new sends both fail", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const thread = makeThreadListEntryFixture({
       id: "thread-1",
@@ -325,15 +341,12 @@ describe("thread runtime cache owner", () => {
         sidebarNavigationQueryKey(),
       )?.projects[0]?.threads[0]?.queuedWork,
     ).toBe("none");
-    queryClient.clear();
   });
 
   it.each([false, true])(
     "settles overlapping optimistic starts that are both queued without losing real active state (realtime=%s)",
     async (realtime) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       const thread = makeThreadListEntryFixture({
         id: "thread-1",
@@ -432,16 +445,13 @@ describe("thread runtime cache owner", () => {
       expect(
         displayedTimelineRows(queryClient, threadTimelineQueryKey(thread.id)),
       ).toEqual([]);
-      queryClient.clear();
     },
   );
 
   it.each(["send", "queue"] as const)(
     "publishes a %s without waiting for an older read to finish",
     async (action) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       const timelineKey = threadTimelineQueryKey("thread-1");
       const queueKey = threadQueuedMessagesQueryKey("thread-1");
@@ -482,7 +492,6 @@ describe("thread runtime cache owner", () => {
           expect(displayedTimelineRows(queryClient, timelineKey)).toEqual([]);
         }
       } finally {
-        queryClient.clear();
       }
     },
   );
@@ -490,9 +499,7 @@ describe("thread runtime cache owner", () => {
   it.each([false, true])(
     "clears readiness across sidebar snapshots before Send settles and restores rejected sends (scheduled=%s)",
     async (scheduled) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       const thread = makeThreadListEntryFixture({
         id: "thread-1",
@@ -550,14 +557,11 @@ describe("thread runtime cache owner", () => {
         queryClient.getQueryData<ThreadListEntry[]>(listKey)?.[0]?.runtime
           .displayStatus,
       ).toBe("idle");
-      queryClient.clear();
     },
   );
 
   it("preserves newer authoritative sidebar state when a readiness-clearing send fails", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const thread = makeThreadListEntryFixture({
       id: "thread-1",
@@ -600,7 +604,6 @@ describe("thread runtime cache owner", () => {
         sidebarNavigationQueryKey(),
       )?.projects[0]?.threads[0],
     ).toEqual(newer);
-    queryClient.clear();
   });
 
   it.each([
@@ -609,9 +612,7 @@ describe("thread runtime cache owner", () => {
   ] as const)(
     "reconciles authoritative %s cancellation across banner caches while preserving independent state",
     (label, applyResult, clearedCount) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       const thread = makeThreadListEntry();
 
@@ -696,9 +697,7 @@ describe("thread runtime cache owner", () => {
   );
 
   it("omits agent-only text from optimistic user messages", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     queryClient.setQueryData(threadQueryKey("thread-1"), makeThreadListEntry());
     queryClient.setQueryData(
@@ -741,9 +740,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("optimistically appends queued messages and replaces them with the server row", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     queryClient.setQueryData(threadQueuedMessagesQueryKey("thread-1"), [
       makeQueuedMessage({ id: "qmsg-existing" }),
@@ -814,9 +811,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("rolls back optimistic queued message creation", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const previousQueue = [makeQueuedMessage({ id: "qmsg-existing" })];
     queryClient.setQueryData(
@@ -847,9 +842,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("updates queued message content without changing its queue position", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const previousQueue = [
       makeQueuedMessage({ id: "qmsg-first" }),
@@ -916,9 +909,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("rolls back only edited fields while preserving concurrent queue changes", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const first = makeQueuedMessage({ id: "qmsg-first" });
 
@@ -974,9 +965,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("does not roll back a newer update to the same queued message", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const edited = makeQueuedMessage({
       id: "qmsg-edit",
@@ -1022,9 +1011,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("does not resurrect an edited message removed before rollback", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const edited = makeQueuedMessage({ id: "qmsg-edit", updatedAt: 5 });
     const remaining = makeQueuedMessage({ id: "qmsg-remaining" });
@@ -1061,9 +1048,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("optimistically queues queue-if-active sends", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     queryClient.setQueryData(threadQueryKey("thread-1"), {
       status: "active",
@@ -1111,9 +1096,7 @@ describe("thread runtime cache owner", () => {
   ])(
     "predicts the server pausing an owner send behind a held automatic retry (sendNow $sendNow)",
     async ({ sendNow, kind }) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       queryClient.setQueryData(
         threadQueryKey("thread-1"),
@@ -1157,9 +1140,7 @@ describe("thread runtime cache owner", () => {
   );
 
   it("optimistically queues a scheduled send even when the cached thread is idle", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const sendAt = Date.now() + 3_600_000;
     queryClient.setQueryData(threadQueryKey("thread-1"), { status: "idle" });
@@ -1211,9 +1192,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("queues a submission its plugin expects to hold instead of showing it as sent", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     queryClient.setQueryData(threadQueryKey("thread-1"), { status: "idle" });
     queryClient.setQueryData(threadQueuedMessagesQueryKey("thread-1"), []);
@@ -1248,9 +1227,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("clears optimistic group edges when deleting a grouped successor", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const previousQueue = [
       makeQueuedMessage({ id: "qmsg-1", groupWithNext: true }),
@@ -1295,9 +1272,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("preserves grouping when optimistically reordering without a boundary", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const previousQueue = [
       makeQueuedMessage({ id: "qmsg-1", groupWithNext: true }),
@@ -1334,9 +1309,7 @@ describe("thread runtime cache owner", () => {
   it.each(["failed", "queued", "sent"] as const)(
     "starts Send now on an idle thread at once and reconciles a %s outcome",
     async (outcome) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       const thread = makeThreadListEntryFixture({
         id: "thread-1",
@@ -1484,15 +1457,11 @@ describe("thread runtime cache owner", () => {
           ).map((message) => message.id),
         ).toEqual(["qmsg-1", "qmsg-2", "qmsg-3"]);
       }
-
-      queryClient.clear();
     },
   );
 
   it("removes a deleted scheduled message's wait from the sidebar at once and restores it on failure", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const scheduled = makeQueuedMessage({
       id: "qmsg-1",
@@ -1547,13 +1516,10 @@ describe("thread runtime cache owner", () => {
     });
 
     expect(listed()).toEqual(thread);
-    queryClient.clear();
   });
 
   it("re-projects queued work instead of clearing it when a failed queued create rolls back", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const thread = makeThreadListEntryFixture({
       id: "thread-1",
@@ -1607,13 +1573,10 @@ describe("thread runtime cache owner", () => {
     expect(sidebarThread?.queuedWork).toBe("none");
     expect(sidebarThread?.work).not.toBeNull();
     expect(sidebarThread?.work?.activity).toEqual([]);
-    queryClient.clear();
   });
 
   it("keeps Send now in the queue until the server admits the message", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const queueKey = threadQueuedMessagesQueryKey("thread-1");
     const timelineKey = threadTimelineQueryKey("thread-1");
@@ -1643,13 +1606,10 @@ describe("thread runtime cache owner", () => {
     expect(queryClient.getQueryData(queueKey)).toEqual([]);
     expect(displayedTimelineRows(queryClient, timelineKey)).toEqual([]);
     expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
-    queryClient.clear();
   });
 
   it("updates the retained queue row when delivery remains queued", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const previousQueue = [
       makeQueuedMessage({
@@ -1721,9 +1681,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("does not duplicate a queued-row steer or overwrite newer thread state after realtime wins", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const queuedMessage = makeQueuedMessage({
       waitingOn: { kind: "thread-busy" },
@@ -1797,9 +1755,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("repairs group edges only after sending a grouped successor", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const previousQueue = [
       makeQueuedMessage({ id: "qmsg-1", groupWithNext: true }),
@@ -1842,14 +1798,10 @@ describe("thread runtime cache owner", () => {
       { id: "qmsg-1", groupWithNext: false },
       { id: "qmsg-3", groupWithNext: false },
     ]);
-
-    queryClient.clear();
   });
 
   it("confirms only the acknowledged member of a client-side group", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const previousQueue = [
       makeQueuedMessage({ id: "qmsg-1", groupWithNext: true }),
@@ -1909,16 +1861,12 @@ describe("thread runtime cache owner", () => {
     expect(
       displayedTimelineRows(queryClient, threadTimelineQueryKey("thread-1")),
     ).toEqual([]);
-
-    queryClient.clear();
   });
 
   it.each(["inline", "queued"] as const)(
     "preserves a confirmed timeline and newer idle state when %s admission is acknowledged late",
     async (kind) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       const threadKey = threadQueryKey("thread-1");
       const timelineKey = threadTimelineQueryKey("thread-1");
@@ -1993,14 +1941,11 @@ describe("thread runtime cache owner", () => {
       ]);
       expect(queryClient.getQueryData(threadKey)).toEqual(completed);
       expect(queryClient.getQueryData(queueKey)).toEqual([]);
-      queryClient.clear();
     },
   );
 
   it("immediately starts an idle send when cached readiness permits it", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const thread = makeThreadListEntryFixture({
       id: "thread-1",
@@ -2051,7 +1996,6 @@ describe("thread runtime cache owner", () => {
         threadQueuedMessagesQueryKey(thread.id),
       ) ?? [],
     ).toEqual([]);
-    queryClient.clear();
   });
 
   it.each([
@@ -2067,9 +2011,7 @@ describe("thread runtime cache owner", () => {
   ])(
     "uses only an explicit current readiness wait for %s admission",
     async (scenario) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       const status: ThreadListEntry["status"] =
         scenario === "steering"
@@ -2177,15 +2119,11 @@ describe("thread runtime cache owner", () => {
           },
         ]);
       }
-
-      queryClient.clear();
     },
   );
 
   it("keeps an idle send queued before the server confirms its hold", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     queryClient.setQueryData(threadQueryKey("thread-1"), {
       id: "thread-1",
@@ -2272,9 +2210,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("sends a sendNow message past plugin and time holds instead of queuing it", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     queryClient.setQueryData(threadQueryKey("thread-1"), {
       id: "thread-1",
@@ -2326,9 +2262,7 @@ describe("thread runtime cache owner", () => {
   it.each([false, true])(
     "keeps newer realtime queue and thread state when it arrives before send success (pending row=%s)",
     async (pendingRow) => {
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-      });
+      const queryClient = createCacheQueryClient();
 
       const previousThread = {
         id: "thread-1",
@@ -2438,9 +2372,7 @@ describe("thread runtime cache owner", () => {
   );
 
   it("keeps an accepted send local while realtime is connected: prompt history is prepended, not refetched, and default execution options only go stale", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     queryClient.setQueryData(threadQueryKey("thread-1"), {
       id: "thread-1",
@@ -2531,9 +2463,7 @@ describe("thread runtime cache owner", () => {
   });
 
   it("refreshes authoritative history after a queued send is admitted", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { gcTime: Infinity, retry: false } },
-    });
+    const queryClient = createCacheQueryClient();
 
     const activeThread = {
       status: "active",

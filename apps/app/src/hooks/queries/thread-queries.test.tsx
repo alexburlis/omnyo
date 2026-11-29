@@ -30,6 +30,7 @@ import {
   makeThreadListEntry,
 } from "@omnyo/test-helpers/domain-fixtures";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { stubMatchMedia } from "@/test/mocks/browser-apis";
 import { displayedTimelineRows } from "@/test/displayed-timeline-rows";
 import { makeEnvironment } from "@omnyo/test-helpers/domain-fixtures";
 import { ARCHIVED_THREADS_PAGE_SIZE } from "./archived-threads-page-size";
@@ -186,16 +187,84 @@ function makeSidebarNavigation(
 }
 
 function mockMatchMedia(matching: readonly string[]) {
-  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
-    matches: matching.includes(query),
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  }));
+  stubMatchMedia((query) => matching.includes(query));
+}
+
+function mountHook<T>(
+  renderCallback: () => T,
+  options?: Parameters<typeof createQueryClientTestHarness>[0],
+) {
+  const { queryClient, wrapper } = createQueryClientTestHarness(options);
+
+  return { queryClient, wrapper, ...renderHook(renderCallback, { wrapper }) };
+}
+
+function makeSystemRow(
+  overrides: {
+    id?: string;
+    sourceSeqStart?: number;
+    sourceSeqEnd?: number;
+    title?: string;
+  } = {},
+) {
+  return {
+    id: "row-1",
+    kind: "system" as const,
+    threadId: "thread-1",
+    turnId: null,
+    sourceSeqStart: 7,
+    sourceSeqEnd: 7,
+    startedAt: 1,
+    createdAt: 1,
+    systemKind: "debug" as const,
+    title: "Existing row",
+    detail: null,
+    status: null,
+    ...overrides,
+  };
+}
+
+function seedDeltaBaseTimeline(
+  timeline: ThreadTimelineResponse,
+  markUnseen = true,
+) {
+  const harness = createQueryClientTestHarness();
+  rememberThreadTimelineRuntimeId(
+    harness.queryClient,
+    "thread-1",
+    timeline.runtimeId ?? RUNTIME_IDENTITY.runtimeId,
+  );
+  harness.queryClient.setQueryData(
+    threadTimelineQueryKey("thread-1"),
+    timeline,
+    { updatedAt: 1 },
+  );
+
+  if (markUnseen) {
+    markThreadTimelineUnseenEvents(harness.queryClient, "thread-1", 8, true);
+  }
+
+  return harness;
+}
+
+function createPluginCardWrapper(
+  QueryWrapper: ReturnType<typeof createQueryClientTestHarness>["wrapper"],
+) {
+  return function PluginCardWrapper({
+    children,
+  }: {
+    children: React.ReactNode;
+  }) {
+    return (
+      <QueryWrapper>
+        <MemoryRouter initialEntries={["/threads/thread-1"]}>
+          <PluginContext.Provider value="card">
+            {children}
+          </PluginContext.Provider>
+        </MemoryRouter>
+      </QueryWrapper>
+    );
+  };
 }
 
 afterEach(() => {
@@ -246,11 +315,9 @@ describe("concurrent runtime and timeline reads", () => {
   });
 
   it("keeps a locally accepted message visible through a timeline refresh until its send settles", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(() => useThreadTimeline("thread-1"), {
-      wrapper,
-    });
+    const { queryClient, result } = mountHook(() =>
+      useThreadTimeline("thread-1"),
+    );
 
     await waitFor(() => expect(result.current.data?.rows).toEqual([]));
 
@@ -284,12 +351,14 @@ describe("concurrent runtime and timeline reads", () => {
   });
 
   it("recovers a fresh cached runtime and active timeline after a server reconnect", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, result, unmount } = mountHook(() =>
+      useThreadTimeline("thread-1"),
+    );
+
     const effects = createRealtimeCacheEffects({ queryClient });
-    const result = renderHook(() => useThreadTimeline("thread-1"), { wrapper });
 
     try {
-      await waitFor(() => expect(result.result.current.isSuccess).toBe(true));
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
       const disconnectedAt = Date.now();
       queryClient.setQueryData(
         threadOpenRuntimeIdentityQueryKey(),
@@ -298,7 +367,7 @@ describe("concurrent runtime and timeline reads", () => {
       );
       queryClient.setQueryData(
         threadTimelineQueryKey("thread-1"),
-        result.result.current.data,
+        result.current.data,
         { updatedAt: disconnectedAt - 1 },
       );
       const runtimeId = "replacement-runtime";
@@ -311,15 +380,15 @@ describe("concurrent runtime and timeline reads", () => {
       act(() => effects.handleConnected({ reconnected: true, disconnectedAt }));
 
       await waitFor(() =>
-        expect(result.result.current.data?.runtimeId).toBe(runtimeId),
+        expect(result.current.data?.runtimeId).toBe(runtimeId),
       );
-      expect(result.result.current.isError).toBe(false);
+      expect(result.current.isError).toBe(false);
       expect(sdk.server.runtimeIdentity).toHaveBeenCalledTimes(2);
       expect(getThreadTimelineRuntimeId(queryClient, "thread-1")).toBe(
         runtimeId,
       );
     } finally {
-      result.unmount();
+      unmount();
       effects.dispose();
       queryClient.clear();
     }
@@ -348,7 +417,10 @@ describe("concurrent runtime and timeline reads", () => {
 
         return current;
       });
-    const result = renderHook(() => useThreadTimeline("thread-1"), { wrapper });
+
+    const { result } = renderHook(() => useThreadTimeline("thread-1"), {
+      wrapper,
+    });
 
     try {
       await waitFor(() => expect(sdk.threads.timeline).toHaveBeenCalledOnce());
@@ -359,20 +431,23 @@ describe("concurrent runtime and timeline reads", () => {
       await act(async () => resolveIdentity(RUNTIME_IDENTITY));
     }
 
-    await waitFor(() => expect(result.result.current.data).toEqual(current));
+    await waitFor(() => expect(result.current.data).toEqual(current));
     expect(sdk.threads.timeline).toHaveBeenCalledTimes(2);
   });
 
   it("rejects a completed response when current runtime authority changes before admission", async () => {
     let resolveTimeline: (response: ThreadTimelineResponse) => void = () => {};
 
-    const response = new Promise<ThreadTimelineResponse>((resolve) => {
-      resolveTimeline = resolve;
-    });
+    vi.mocked(sdk.threads.timeline).mockReturnValue(
+      new Promise<ThreadTimelineResponse>((resolve) => {
+        resolveTimeline = resolve;
+      }),
+    );
 
-    vi.mocked(sdk.threads.timeline).mockReturnValue(response);
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    const result = renderHook(() => useThreadTimeline("thread-1"), { wrapper });
+    const { queryClient, result } = mountHook(() =>
+      useThreadTimeline("thread-1"),
+    );
+
     await waitFor(() =>
       expect(
         queryClient.getQueryData(threadOpenRuntimeIdentityQueryKey()),
@@ -383,7 +458,7 @@ describe("concurrent runtime and timeline reads", () => {
       "runtime-replaced",
     );
     await act(async () => resolveTimeline(makeThreadTimelineResponse()));
-    await waitFor(() => expect(result.result.current.isError).toBe(true));
+    await waitFor(() => expect(result.current.isError).toBe(true));
     expect(
       queryClient.getQueryData(threadTimelineQueryKey("thread-1")),
     ).toBeUndefined();
@@ -398,8 +473,10 @@ describe("concurrent runtime and timeline reads", () => {
         resolveIdentity = resolve;
       }),
     );
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    const result = renderHook(() => useThreadTimeline("thread-1"), { wrapper });
+
+    const { queryClient, result } = mountHook(() =>
+      useThreadTimeline("thread-1"),
+    );
 
     try {
       await waitFor(() => expect(sdk.threads.timeline).toHaveBeenCalledOnce());
@@ -408,7 +485,7 @@ describe("concurrent runtime and timeline reads", () => {
       await act(async () => resolveIdentity(RUNTIME_IDENTITY));
     }
 
-    await waitFor(() => expect(result.result.current.isError).toBe(true));
+    await waitFor(() => expect(result.current.isError).toBe(true));
     expect(
       queryClient.getQueryData(threadTimelineQueryKey("thread-1")),
     ).toBeUndefined();
@@ -423,11 +500,14 @@ describe("concurrent runtime and timeline reads", () => {
         resolveTimeline = resolve;
       }),
     );
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    const result = renderHook(() => useThreadTimeline("thread-1"), { wrapper });
+
+    const { queryClient, unmount } = mountHook(() =>
+      useThreadTimeline("thread-1"),
+    );
+
     await waitFor(() => expect(sdk.threads.timeline).toHaveBeenCalledOnce());
     const signal = vi.mocked(sdk.threads.timeline).mock.calls[0]?.[0].signal;
-    result.unmount();
+    unmount();
     removeThreadScopedQueries({ queryClient, threadId: "thread-1" });
     expect(signal?.aborted).toBe(true);
     await act(async () => resolveTimeline(makeThreadTimelineResponse()));
@@ -440,35 +520,34 @@ describe("concurrent runtime and timeline reads", () => {
   it("starts timeline HTTP while fresh identity is pending and waits for identity before admission", async () => {
     let resolveIdentity: (status: ServerRuntimeIdentity) => void = () => {};
 
-    const identity = new Promise<ServerRuntimeIdentity>((resolve) => {
-      resolveIdentity = resolve;
-    });
+    vi.mocked(sdk.server.runtimeIdentity).mockReturnValue(
+      new Promise<ServerRuntimeIdentity>((resolve) => {
+        resolveIdentity = resolve;
+      }),
+    );
 
-    vi.mocked(sdk.server.runtimeIdentity).mockReturnValue(identity);
-    const { wrapper } = createQueryClientTestHarness();
-    const result = renderHook(() => useThreadTimeline("thread-1"), { wrapper });
+    const { result } = mountHook(() => useThreadTimeline("thread-1"));
 
     try {
       await waitFor(() => expect(sdk.threads.timeline).toHaveBeenCalledOnce());
-      expect(result.result.current.isSuccess).toBe(false);
+      expect(result.current.isSuccess).toBe(false);
     } finally {
       await act(async () => resolveIdentity(RUNTIME_IDENTITY));
     }
 
-    await waitFor(() => expect(result.result.current.isSuccess).toBe(true));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 
   it("rejects a response stamped by a different server runtime", async () => {
-    const mismatched = {
+    vi.mocked(sdk.threads.timeline).mockResolvedValue({
       ...makeThreadTimelineResponse(),
       runtimeId: "different-runtime",
-    };
+    });
 
-    vi.mocked(sdk.threads.timeline).mockResolvedValue(mismatched);
-    const { wrapper } = createQueryClientTestHarness();
-    const result = renderHook(() => useThreadTimeline("thread-1"), { wrapper });
-    await waitFor(() => expect(result.result.current.isError).toBe(true));
-    expect(result.result.current.data).toBeUndefined();
+    const { result } = mountHook(() => useThreadTimeline("thread-1"));
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.data).toBeUndefined();
   });
 
   it("reconciles an unstamped server delta with a full response instead of admitting the old base", async () => {
@@ -481,20 +560,13 @@ describe("concurrent runtime and timeline reads", () => {
     vi.mocked(sdk.threads.timeline)
       .mockResolvedValueOnce({ ...full, rows: [], delta: { upsertRows: [] } })
       .mockResolvedValueOnce(full);
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    rememberThreadTimelineRuntimeId(
-      queryClient,
-      "thread-1",
-      previous.runtimeId,
-    );
-    queryClient.setQueryData(threadTimelineQueryKey("thread-1"), previous, {
-      updatedAt: 1,
-    });
+
+    const { queryClient, wrapper } = seedDeltaBaseTimeline(previous, false);
     await queryClient.invalidateQueries({
       queryKey: threadTimelineQueryKey("thread-1"),
     });
 
-    const result = renderHook(
+    const { result } = renderHook(
       () => {
         const query = useThreadTimeline("thread-1");
 
@@ -503,9 +575,9 @@ describe("concurrent runtime and timeline reads", () => {
       { wrapper },
     );
 
-    await waitFor(() => expect(result.result.current.isSuccess).toBe(true));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
     await waitFor(() => expect(sdk.threads.timeline).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(result.result.current.data).toEqual(full));
+    await waitFor(() => expect(result.current.data).toEqual(full));
     expect(
       vi.mocked(sdk.threads.timeline).mock.calls[1]?.[0].afterSequence,
     ).toBeUndefined();
@@ -536,23 +608,13 @@ describe("useThreadDetailBootstrap", () => {
       createQueryClientTestHarness();
 
     const result = renderHook(
-      ({ threadId }) => {
-        const thread = useThreadPluginBootstrap(threadId);
-        const card = experimental_useThreadBootstrapData(threadId, "read");
-
-        return { thread, card };
-      },
+      ({ threadId }) => ({
+        thread: useThreadPluginBootstrap(threadId),
+        card: experimental_useThreadBootstrapData(threadId, "read"),
+      }),
       {
         initialProps: { threadId: "thread-1" },
-        wrapper: ({ children }) => (
-          <QueryWrapper>
-            <MemoryRouter initialEntries={["/threads/thread-1"]}>
-              <PluginContext.Provider value="card">
-                {children}
-              </PluginContext.Provider>
-            </MemoryRouter>
-          </QueryWrapper>
-        ),
+        wrapper: createPluginCardWrapper(QueryWrapper),
       },
     );
 
@@ -648,17 +710,10 @@ describe("useThreadDetailBootstrap", () => {
       );
     }
 
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryWrapper>
-        <MemoryRouter initialEntries={["/threads/thread-1"]}>
-          <PluginContext.Provider value="card">
-            {children}
-          </PluginContext.Provider>
-        </MemoryRouter>
-      </QueryWrapper>
-    );
+    const result = render(<Conversation mounted={false} />, {
+      wrapper: createPluginCardWrapper(QueryWrapper),
+    });
 
-    const result = render(<Conversation mounted={false} />, { wrapper });
     await screen.findByText("Conversation ready");
     result.rerender(<Conversation mounted />);
     expect(
@@ -692,17 +747,7 @@ describe("useThreadDetailBootstrap", () => {
 
     const result = renderHook(
       () => experimental_useThreadBootstrapData("thread-1", "read"),
-      {
-        wrapper: ({ children }) => (
-          <QueryWrapper>
-            <MemoryRouter initialEntries={["/threads/thread-1"]}>
-              <PluginContext.Provider value="card">
-                {children}
-              </PluginContext.Provider>
-            </MemoryRouter>
-          </QueryWrapper>
-        ),
-      },
+      { wrapper: createPluginCardWrapper(QueryWrapper) },
     );
 
     expect(result.result.current).toMatchObject({
@@ -803,22 +848,7 @@ describe("useThreadDetailBootstrap", () => {
 
   it("uses the cached timeline sequence and merges a prefetched delta", async () => {
     const previousTimeline = makeThreadTimelineResponse({
-      rows: [
-        {
-          id: "row-1",
-          kind: "system",
-          threadId: "thread-1",
-          turnId: null,
-          sourceSeqStart: 7,
-          sourceSeqEnd: 7,
-          startedAt: 1,
-          createdAt: 1,
-          systemKind: "debug",
-          title: "Existing row",
-          detail: null,
-          status: null,
-        },
-      ],
+      rows: [makeSystemRow()],
       timelinePage: {
         kind: "latest",
         segmentLimit: 100,
@@ -837,18 +867,8 @@ describe("useThreadDetailBootstrap", () => {
       revision: "rev-8",
       delta: { baseRevision: "rev-7", upsertRows: [] },
     });
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    rememberThreadTimelineRuntimeId(
-      queryClient,
-      "thread-1",
-      RUNTIME_IDENTITY.runtimeId,
-    );
-    queryClient.setQueryData(
-      threadTimelineQueryKey("thread-1"),
-      previousTimeline,
-      { updatedAt: 1 },
-    );
-    markThreadTimelineUnseenEvents(queryClient, "thread-1", 8, true);
+
+    const { queryClient, wrapper } = seedDeltaBaseTimeline(previousTimeline);
 
     renderHook(
       () =>
@@ -884,20 +904,7 @@ describe("useThreadDetailBootstrap", () => {
   });
 
   it("falls back to a full append-format read when the returned revision does not match", async () => {
-    const priorRow = {
-      id: "row-1",
-      kind: "system" as const,
-      threadId: "thread-1",
-      turnId: null,
-      sourceSeqStart: 7,
-      sourceSeqEnd: 7,
-      startedAt: 1,
-      createdAt: 1,
-      systemKind: "debug" as const,
-      title: "Existing row",
-      detail: null,
-      status: null,
-    };
+    const priorRow = makeSystemRow();
 
     const previousTimeline = makeThreadTimelineResponse({
       rows: [priorRow],
@@ -923,18 +930,8 @@ describe("useThreadDetailBootstrap", () => {
         delta: { baseRevision: "evicted-rev", upsertRows: [] },
       })
       .mockResolvedValueOnce(fullTimeline);
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    rememberThreadTimelineRuntimeId(
-      queryClient,
-      "thread-1",
-      RUNTIME_IDENTITY.runtimeId,
-    );
-    queryClient.setQueryData(
-      threadTimelineQueryKey("thread-1"),
-      previousTimeline,
-      { updatedAt: 1 },
-    );
-    markThreadTimelineUnseenEvents(queryClient, "thread-1", 8, true);
+
+    const { queryClient, wrapper } = seedDeltaBaseTimeline(previousTimeline);
 
     renderHook(
       () =>
@@ -972,21 +969,7 @@ describe("useThreadDetailBootstrap", () => {
   });
 
   it("keeps whole-row deltas compatible when the server has no revision support", async () => {
-    const priorRow = {
-      id: "row-1",
-      kind: "system" as const,
-      threadId: "thread-1",
-      turnId: null,
-      sourceSeqStart: 7,
-      sourceSeqEnd: 7,
-      startedAt: 1,
-      createdAt: 1,
-      systemKind: "debug" as const,
-      title: "Existing row",
-      detail: null,
-      status: null,
-    };
-
+    const priorRow = makeSystemRow();
     const updatedRow = { ...priorRow, title: "Updated row", sourceSeqEnd: 8 };
 
     const previousTimeline = makeThreadTimelineResponse({
@@ -1000,18 +983,8 @@ describe("useThreadDetailBootstrap", () => {
       maxSeq: 8,
       delta: { upsertRows: [updatedRow] },
     });
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    rememberThreadTimelineRuntimeId(
-      queryClient,
-      "thread-1",
-      RUNTIME_IDENTITY.runtimeId,
-    );
-    queryClient.setQueryData(
-      threadTimelineQueryKey("thread-1"),
-      previousTimeline,
-      { updatedAt: 1 },
-    );
-    markThreadTimelineUnseenEvents(queryClient, "thread-1", 8, true);
+
+    const { queryClient, wrapper } = seedDeltaBaseTimeline(previousTimeline);
 
     renderHook(
       () =>
@@ -1042,15 +1015,7 @@ describe("useThreadDetailBootstrap", () => {
 
   it("opens a cached timeline without a read when no newer event arrived", async () => {
     const cached = makeThreadTimelineResponse({ maxSeq: 7, revision: "rev-7" });
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    rememberThreadTimelineRuntimeId(
-      queryClient,
-      "thread-1",
-      RUNTIME_IDENTITY.runtimeId,
-    );
-    queryClient.setQueryData(threadTimelineQueryKey("thread-1"), cached, {
-      updatedAt: 1,
-    });
+    const { queryClient, wrapper } = seedDeltaBaseTimeline(cached, false);
 
     renderHook(
       () =>
@@ -1384,9 +1349,7 @@ describe("useArchivedThreads", () => {
   });
 
   it("loads archived threads across all projects when no scope is selected", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    renderHook(() => useArchivedThreads({}), { wrapper });
+    mountHook(() => useArchivedThreads({}));
 
     await waitFor(() => {
       expect(sdk.threads.list).toHaveBeenCalled();
@@ -1400,9 +1363,7 @@ describe("useArchivedThreads", () => {
   });
 
   it("maps the archived kind filter to the parent-thread query", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    renderHook(() => useArchivedThreads({ kind: "child" }), { wrapper });
+    mountHook(() => useArchivedThreads({ kind: "child" }));
 
     await waitFor(() => {
       expect(sdk.threads.list).toHaveBeenCalled();
@@ -1417,11 +1378,7 @@ describe("useArchivedThreads", () => {
   });
 
   it("keeps project scope for project archived lists", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    renderHook(() => useArchivedThreads({ projectId: "proj_1" }), {
-      wrapper,
-    });
+    mountHook(() => useArchivedThreads({ projectId: "proj_1" }));
 
     await waitFor(() => {
       expect(sdk.threads.list).toHaveBeenCalled();
@@ -1438,11 +1395,9 @@ describe("useArchivedThreads", () => {
 
 describe("useThreadQueuedMessages", () => {
   it("keeps a locally queued message through a queue refresh until creation settles", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(() => useThreadQueuedMessages("thread-1"), {
-      wrapper,
-    });
+    const { queryClient, result } = mountHook(() =>
+      useThreadQueuedMessages("thread-1"),
+    );
 
     await waitFor(() => expect(result.current.data).toEqual([]));
 
@@ -1475,9 +1430,9 @@ describe("useThreadQueuedMessages", () => {
   });
 
   it("refetches stale queue data on window focus", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    renderHook(() => useThreadQueuedMessages("thread-1"), { wrapper });
+    const { queryClient } = mountHook(() =>
+      useThreadQueuedMessages("thread-1"),
+    );
 
     await waitFor(() => {
       expect(sdk.threads.queuedMessages.list).toHaveBeenCalledTimes(1);
@@ -1498,22 +1453,20 @@ describe("useThreadQueuedMessages", () => {
 
 describe("useThreadPendingInteractions", () => {
   it("reuses the first owner's fresh baseline when a second owner mounts", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    const first = renderHook(() => useThreadPendingInteractions("thread-1"), {
-      wrapper,
-    });
+    const first = mountHook(() => useThreadPendingInteractions("thread-1"));
 
     await waitFor(() => {
       expect(first.result.current.isSuccess).toBe(true);
     });
-    queryClient.setQueryData(
+    first.queryClient.setQueryData(
       threadPendingInteractionsQueryKey("thread-1"),
       [],
       { updatedAt: Date.now() - 1_000 },
     );
 
-    renderHook(() => useThreadPendingInteractions("thread-1"), { wrapper });
+    renderHook(() => useThreadPendingInteractions("thread-1"), {
+      wrapper: first.wrapper,
+    });
     await act(async () => {
       await Promise.resolve();
     });
@@ -1522,11 +1475,7 @@ describe("useThreadPendingInteractions", () => {
   });
 
   it("refreshes the baseline after every zero-owner interval", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    const first = renderHook(() => useThreadPendingInteractions("thread-1"), {
-      wrapper,
-    });
+    const first = mountHook(() => useThreadPendingInteractions("thread-1"));
 
     await waitFor(() => {
       expect(first.result.current.isSuccess).toBe(true);
@@ -1563,7 +1512,7 @@ describe("useThreadPendingInteractions", () => {
     ]);
 
     const second = renderHook(() => useThreadPendingInteractions("thread-1"), {
-      wrapper,
+      wrapper: first.wrapper,
     });
 
     await waitFor(() => {
@@ -1573,23 +1522,21 @@ describe("useThreadPendingInteractions", () => {
   });
 
   it("refetches the interaction baseline when a stale owner remounts", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    const first = renderHook(() => useThreadPendingInteractions("thread-1"), {
-      wrapper,
-    });
+    const first = mountHook(() => useThreadPendingInteractions("thread-1"));
 
     await waitFor(() => {
       expect(first.result.current.isSuccess).toBe(true);
     });
     first.unmount();
-    queryClient.setQueryData(
+    first.queryClient.setQueryData(
       threadPendingInteractionsQueryKey("thread-1"),
       [],
       { updatedAt: Date.now() - 2_500 },
     );
 
-    renderHook(() => useThreadPendingInteractions("thread-1"), { wrapper });
+    renderHook(() => useThreadPendingInteractions("thread-1"), {
+      wrapper: first.wrapper,
+    });
 
     await waitFor(() => {
       expect(sdk.threads.interactions.list).toHaveBeenCalledTimes(2);
@@ -1599,11 +1546,8 @@ describe("useThreadPendingInteractions", () => {
 
 describe("useThreadHostFilePreview", () => {
   it("refetches stale host file previews on focus and reconnect", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-
-    renderHook(
-      () => useThreadHostFilePreview("thread-1", "env-1", "/tmp/log.txt"),
-      { wrapper },
+    const { queryClient } = mountHook(() =>
+      useThreadHostFilePreview("thread-1", "env-1", "/tmp/log.txt"),
     );
 
     await waitFor(() => {
@@ -1770,8 +1714,6 @@ describe("useChildThreads", () => {
   });
 
   it("falls back to the parent-keyed list request without a sidebar cache", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
     const child = makeThreadListEntry({
       id: "child-1",
       parentThreadId: "parent-1",
@@ -1779,9 +1721,8 @@ describe("useChildThreads", () => {
 
     vi.mocked(sdk.threads.list).mockResolvedValue([child]);
 
-    const { result } = renderHook(
-      () => useChildThreads({ enabled: true, parentThreadId: "parent-1" }),
-      { wrapper },
+    const { result } = mountHook(() =>
+      useChildThreads({ enabled: true, parentThreadId: "parent-1" }),
     );
 
     await waitFor(() => {
@@ -1830,13 +1771,11 @@ describe("useThreadMentionCandidates", () => {
   });
 
   it("falls back to the capped list request without a sidebar cache", async () => {
-    const { wrapper } = createQueryClientTestHarness();
     const thread = makeThreadListEntry({ id: "thread-1" });
     vi.mocked(sdk.threads.list).mockResolvedValue([thread]);
 
-    const { result } = renderHook(
-      () => useThreadMentionCandidates({ enabled: true }),
-      { wrapper },
+    const { result } = mountHook(() =>
+      useThreadMentionCandidates({ enabled: true }),
     );
 
     await waitFor(() => {
@@ -1852,11 +1791,7 @@ describe("useThreadMentionCandidates", () => {
 
 describe("useThreadStorageLocation", () => {
   it("requests only the storage location for the thread", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(() => useThreadStorageLocation("thread-1"), {
-      wrapper,
-    });
+    const { result } = mountHook(() => useThreadStorageLocation("thread-1"));
 
     await waitFor(() => {
       expect(result.current.data).toEqual({
@@ -1874,11 +1809,10 @@ describe("useThreadStorageLocation", () => {
 describe("useThreadTimeline segment limit", () => {
   it("asks for the compact first window on compact viewports and keeps it for deltas", async () => {
     mockMatchMedia([COMPACT_VIEWPORT_QUERY]);
-    const { queryClient, wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(() => useThreadTimeline("thread-1"), {
-      wrapper,
-    });
+    const { queryClient, result } = mountHook(() =>
+      useThreadTimeline("thread-1"),
+    );
 
     await waitFor(() => {
       expect(result.current.isSuccess).toBe(true);
@@ -1909,11 +1843,7 @@ describe("useThreadTimeline segment limit", () => {
 
   it("keeps the server default window on wide viewports", async () => {
     mockMatchMedia([]);
-    const { wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(() => useThreadTimeline("thread-1"), {
-      wrapper,
-    });
+    const { result } = mountHook(() => useThreadTimeline("thread-1"));
 
     await waitFor(() => {
       expect(result.current.isSuccess).toBe(true);
@@ -1979,16 +1909,12 @@ describe("thread open cache retention", () => {
   }
 
   it("keeps timeline and bootstrap queries for an hour", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness({
-      queries: { gcTime: 0 },
-    });
-
-    const { result } = renderHook(
+    const { queryClient, result } = mountHook(
       () => ({
         bootstrap: useThreadDetailBootstrap("thread-1"),
         timeline: useThreadTimeline("thread-1"),
       }),
-      { wrapper },
+      { queries: { gcTime: 0 } },
     );
 
     await waitFor(() => {
@@ -2009,28 +1935,14 @@ describe("thread open cache retention", () => {
   it("reopens an invalidated retained timeline with a delta from its cached sequence", async () => {
     mockMatchMedia([]);
 
-    const existingRow = {
-      id: "row-1",
-      kind: "system",
-      threadId: "thread-1",
-      turnId: null,
-      sourceSeqStart: 7,
-      sourceSeqEnd: 7,
-      startedAt: 1,
-      createdAt: 1,
-      systemKind: "debug",
-      title: "Existing row",
-      detail: null,
-      status: null,
-    } satisfies ThreadTimelineResponse["rows"][number];
+    const existingRow = makeSystemRow();
 
-    const appendedRow = {
-      ...existingRow,
+    const appendedRow = makeSystemRow({
       id: "row-2",
       sourceSeqStart: 9,
       sourceSeqEnd: 9,
       title: "Appended row",
-    } satisfies ThreadTimelineResponse["rows"][number];
+    });
 
     const firstTimeline = makeThreadTimelineResponse({
       rows: [existingRow],
@@ -2056,12 +1968,8 @@ describe("thread open cache retention", () => {
         },
       });
 
-    const { queryClient, wrapper } = createQueryClientTestHarness({
+    const first = mountHook(() => useThreadTimeline("thread-1"), {
       queries: { gcTime: 0, staleTime: 0 },
-    });
-
-    const first = renderHook(() => useThreadTimeline("thread-1"), {
-      wrapper,
     });
 
     await waitFor(() => {
@@ -2069,13 +1977,13 @@ describe("thread open cache retention", () => {
     });
     first.unmount();
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(hasTimeline(queryClient, "thread-1")).toBe(true);
-    await queryClient.invalidateQueries({
+    expect(hasTimeline(first.queryClient, "thread-1")).toBe(true);
+    await first.queryClient.invalidateQueries({
       queryKey: threadTimelineQueryKey("thread-1"),
     });
 
     const reopened = renderHook(() => useThreadTimeline("thread-1"), {
-      wrapper,
+      wrapper: first.wrapper,
     });
 
     expect(reopened.result.current.data?.rows).toEqual([existingRow]);

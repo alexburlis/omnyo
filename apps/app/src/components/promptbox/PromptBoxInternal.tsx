@@ -1,12 +1,28 @@
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
-import { registerLocalAttachmentPreview } from "@/lib/attachment-local-previews";
+import { useLatestRef } from "@/hooks/useLatestRef";
 import { VoiceInputButton } from "./VoiceInputButton";
-import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
 import {
-  uploadedAttachmentSource,
-  type PendingAttachmentUpload,
-} from "./usePendingAttachmentUploads";
+  useVoiceActionTransition,
+  type PromptVoiceConfig,
+} from "./useVoiceActionTransition";
+import { useComposerSuggestionController } from "./useComposerSuggestionController";
+import {
+  recordPastedTextHistory,
+  UNCLEAR_IMAGE_MESSAGE,
+  useAttachmentHistory,
+} from "./useAttachmentHistory";
+import {
+  FIND_SKILLS_SUGGESTION_KEY,
+  INERT_TYPEAHEAD_COMMAND_CONFIG,
+  useComposerTypeaheadMenu,
+  type DismissedTriggerRange,
+  type TypeaheadCommandConfig,
+  type TypeaheadConfig,
+  type TypeaheadMentionConfig,
+} from "./useComposerTypeaheadMenu";
+import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
+import type { PendingAttachmentUpload } from "./usePendingAttachmentUploads";
 import { registerThreadMentionDropTarget } from "@/lib/thread-mention-drop";
 import type {
   PromptMentionCommandTrigger,
@@ -21,12 +37,8 @@ import { threadQueryKey } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
-import { CommandManager } from "@tiptap/core";
-import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
-import type { EditorView } from "@tiptap/pm/view";
 import { useEditor, type Editor } from "@tiptap/react";
-import { nanoid } from "nanoid";
 import {
   useCallback,
   useContext,
@@ -46,14 +58,8 @@ import {
 import {
   commandPillDismissedRangeEnd,
   findActiveTrigger,
-  orderCommandSuggestions,
-  type ActiveTrigger,
-  type CommandMenuState,
-  type MentionMenuState,
-  type OrderedMentionSuggestions,
-  type ProviderCommandSuggestion,
   type PromptMentionSuggestion,
-  type TypeaheadMenuState,
+  type ProviderCommandSuggestion,
   type TypeaheadTrigger,
 } from "@omnyo/client-core";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
@@ -61,17 +67,10 @@ import {
   useAppCommandKeyDispatch,
   useAppCommandShortcut,
 } from "@/components/commands/AppCommandProvider";
-import { canLoadMoreCommandResults } from "@/components/promptbox/mentions/mention-menu-scroll";
-import {
-  voiceUnsupportedMessage,
-  type VoiceUnsupportedReason,
-} from "@/hooks/voice-input-support";
+import { voiceUnsupportedMessage } from "@/hooks/voice-input-support";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
-import {
-  MOTION_DURATION_MS,
-  prefersReducedMotion,
-} from "@omnyo/shared-ui/motion";
+import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import {
   Tooltip,
   TooltipContent,
@@ -80,10 +79,7 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import { ComposerActionsSlot } from "@/components/plugin/PluginComposerActions";
 import { ComposerRailExtras } from "./ComposerRailExtras";
-import {
-  useResolvedComposerEditor,
-  useResolvedComposerPopups,
-} from "@/components/plugin/composer-slot-hooks";
+import { useResolvedComposerEditor } from "@/components/plugin/composer-slot-hooks";
 import { PluginComposerPopup } from "@/components/plugin/PluginComposerPopup";
 import { PluginComposerCommands } from "@/components/plugin/PluginComposerCommands";
 import {
@@ -108,12 +104,7 @@ import { useComposerInputLock } from "@/lib/plugin-sdk-hooks";
 import { COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
-import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { blurActiveKeyboardInputWithin } from "@omnyo/shared-ui/overlay-trigger";
-import {
-  DEFAULT_PLUGIN_MENTION_TRIGGER,
-  type PluginMentionTrigger,
-} from "@omnyo/client-core";
 import {
   clearComposerEditorBridge,
   publishComposerEditorBridge,
@@ -127,19 +118,12 @@ import {
   hasAmbiguousPromptImageAnchors,
   isPromptDraftEmpty,
   isPromptImageAnchorMention,
-  isSamePromptDraftAttachment,
-  nextPromptImageAlias,
   resolvePromptImageAnchor,
   type PromptDraftAttachment,
   type PromptDraftState,
 } from "@omnyo/client-core";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { useComposerSuggestion } from "@/lib/composer-suggestions";
-import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
-import {
-  COMPOSER_SUGGESTION_ACTION_SELECTOR,
-  ComposerSuggestion,
-} from "./ComposerSuggestion";
+import { ComposerSuggestion } from "./ComposerSuggestion";
 import {
   COMPOSER_SUGGESTION_CARD_SELECTOR,
   ComposerSuggestionCard,
@@ -147,7 +131,6 @@ import {
 import { PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS } from "./banner/PromptStackCard";
 import {
   AttachmentPreview,
-  isImageAttachment,
   resolveAttachmentPreviewSrc,
 } from "./AttachmentPreview";
 import {
@@ -157,10 +140,6 @@ import {
 } from "./attachment-anchor-focus";
 import { useAttachmentOpener } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { isProjectAttachmentPath } from "@/lib/file-content-urls";
-import {
-  withAttachmentMentionSuggestions,
-  type AttachmentMentionSuggestion,
-} from "@/hooks/promptMentionCandidates";
 import { VoiceRecordingBar } from "./VoiceRecordingBar";
 import {
   ComposerPlusMenuSlot,
@@ -175,22 +154,11 @@ import {
 } from "./editor/prompt-decoration-extension";
 import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { promptEditorExtensions } from "./editor/prompt-editor-extensions";
+import { AttachmentHistory } from "./editor/attachment-history";
 import {
-  AttachmentHistory,
-  AttachmentHistoryStep,
-  attachmentHistoryTransaction,
-} from "./editor/attachment-history";
-import {
-  collectPromptImageAnchors,
   IMAGE_ANCHOR_DRAG_TYPE,
   isPendingImageAnchorPath,
-  markPromptImageAnchorSync,
-  pendingImageAnchorPath,
-  promptImageAnchorContent,
   PromptImageAnchorSync,
-  registerPendingImageAnchorFile,
-  type PromptImageAnchorRef,
-  type PromptImageAnchorSyncHandlers,
 } from "./editor/prompt-image-anchor";
 import {
   cancelPromptThreadLinkPaste,
@@ -219,7 +187,6 @@ import {
   typeaheadSuggestionKey,
   type TypeaheadSuggestion,
 } from "./mentions/MentionMenu";
-import { useTypeaheadMenuMaxHeight } from "./useTypeaheadMenuMaxHeight";
 import { parsePromptMentionClipboardElement } from "./mentions/prompt-mention-clipboard";
 import {
   readMessageClipboardHtml,
@@ -230,11 +197,7 @@ import {
   getNativeFileResolver,
   partitionNativeFiles,
 } from "@/lib/native-files";
-import {
-  carryAttachmentObservation,
-  noteAttachmentNativePath,
-  observePastedFiles,
-} from "@/lib/attachment-diagnostics";
+import { observePastedFiles } from "@/lib/attachment-diagnostics";
 import { appLinkOrigins } from "@/lib/canonical-app-origin";
 import { findPastedThreadLinkCandidates } from "./mentions/pasted-thread-link-candidates";
 import {
@@ -337,64 +300,14 @@ function mentionPillTrailingText(
   return hasWhitespaceAfterPosition(doc, position) ? "" : " ";
 }
 
-const VOICE_ACTION_EXIT_MS = MOTION_DURATION_MS.fast;
-
 const PROMPTBOX_HEIGHT_TRANSITION_MS = MOTION_DURATION_MS.slow;
 
 const PASTED_TEXT_ATTACHMENT_MIN_LENGTH = 5_000;
-
-function uniqueAttachmentName(
-  name: string,
-  takenNames: ReadonlySet<string>,
-): string {
-  const extensionStart = name.lastIndexOf(".");
-  const stem = extensionStart > 0 ? name.slice(0, extensionStart) : name;
-  const extension = extensionStart > 0 ? name.slice(extensionStart) : "";
-  let candidate = name;
-
-  for (let index = 2; takenNames.has(candidate); index += 1) {
-    candidate = `${stem} ${index}${extension}`;
-  }
-
-  return candidate;
-}
-
-function withUniqueAttachmentNames(
-  files: readonly File[],
-  existingNames: ReadonlySet<string>,
-): File[] {
-  const takenNames = new Set(existingNames);
-
-  return files.map((file) => {
-    const name = uniqueAttachmentName(file.name, takenNames);
-    takenNames.add(name);
-
-    if (name === file.name) return file;
-
-    const renamed = new File([file], name, {
-      type: file.type,
-      lastModified: file.lastModified,
-    });
-
-    carryAttachmentObservation(file, renamed);
-
-    return renamed;
-  });
-}
-
-type VoiceActionTransition = "entering" | "active" | "exiting";
 
 export const DEFAULT_COMPOSER_SCOPE = {
   kind: "new-thread",
   projectId: null,
 } as const;
-
-function shouldFinishVoiceCompletionTransitionImmediately(): boolean {
-  return (
-    prefersReducedMotion() ||
-    (typeof document !== "undefined" && document.visibilityState === "hidden")
-  );
-}
 
 export interface PromptSubmitOptions {
   sendNow?: true;
@@ -574,49 +487,12 @@ function PromptSubmitButton({
   );
 }
 
-export interface TypeaheadMentionConfig {
-  triggers?: readonly PluginMentionTrigger[];
-  results: OrderedMentionSuggestions;
-  isLoading: boolean;
-  isRefreshing: boolean;
-  isError: boolean;
-  onQueryChange: (
-    query: string | null,
-    trigger: PluginMentionTrigger | null,
-  ) => void;
-  resolveLink?: PromptMentionLinkResolver;
-}
-
-export interface TypeaheadCommandConfig {
-  errorMessage?: string | null;
-  isUpdating?: boolean;
-  triggers: readonly PromptMentionCommandTrigger[];
-  suggestions: readonly ProviderCommandSuggestion[];
-  isLoading: boolean;
-  isError: boolean;
-  hasMore: boolean;
-  isLoadingMore: boolean;
-  loadMore: () => void;
-  onQueryChange: (
-    query: string | null,
-    trigger: PromptMentionCommandTrigger | null,
-  ) => void;
-}
-
-export interface TypeaheadConfig {
-  mention: TypeaheadMentionConfig;
-  command: TypeaheadCommandConfig;
-}
-
-export const INERT_TYPEAHEAD_COMMAND_CONFIG: TypeaheadCommandConfig = {
-  triggers: [],
-  suggestions: [],
-  isLoading: false,
-  isError: false,
-  hasMore: false,
-  isLoadingMore: false,
-  loadMore: () => {},
-  onQueryChange: () => {},
+export {
+  INERT_TYPEAHEAD_COMMAND_CONFIG,
+  type PromptVoiceConfig,
+  type TypeaheadCommandConfig,
+  type TypeaheadConfig,
+  type TypeaheadMentionConfig,
 };
 
 export interface AttachmentsConfig {
@@ -633,120 +509,6 @@ export interface AttachmentsConfig {
   projectId?: string;
 }
 
-interface AttachmentHistoryEntry {
-  attachments: PromptDraftAttachment[] | null;
-  aliases: string[];
-  pendingPath?: string;
-  draftKey: string | null;
-  positions: number[];
-  present: boolean;
-}
-
-function recordAttachmentHistory(
-  view: EditorView,
-  id: string,
-  present: boolean,
-): void {
-  view.dispatch(attachmentHistoryTransaction(view.state.tr, id, present));
-  view.dispatch(closeHistory(view.state.tr));
-}
-
-function reservedImageAliases(
-  entries: ReadonlyMap<string, AttachmentHistoryEntry>,
-): string[] {
-  return [...entries.values()].flatMap((entry) => [
-    ...entry.aliases,
-    ...(entry.attachments ?? []).flatMap((attachment) =>
-      attachment.alias === undefined ? [] : [attachment.alias],
-    ),
-  ]);
-}
-
-function pendingImageAnchorBatch(path: string): string | null {
-  return isPendingImageAnchorPath(path) ? (path.split(":")[1] ?? null) : null;
-}
-
-function recordImageAnchorHistory(
-  editor: Editor,
-  id: string,
-  anchors: readonly PromptImageAnchorRef[],
-  position: number | undefined,
-): void {
-  const { view } = editor;
-  const tr = closeHistory(view.state.tr);
-
-  if (position !== undefined)
-    tr.setSelection(
-      TextSelection.near(
-        tr.doc.resolve(Math.min(Math.max(position, 0), tr.doc.content.size)),
-      ),
-    );
-
-  const { $from, $to } = tr.selection;
-  const before = $from.nodeBefore;
-  const after = $to.nodeAfter;
-
-  const touches = (node: ProseMirrorNode | null | undefined, edge: RegExp) =>
-    node !== null &&
-    node !== undefined &&
-    (node.type.name === "mention" ||
-      (node.isText && !edge.test(node.text ?? "")));
-
-  const content = [
-    ...(touches(before, /\s$/u) ? [{ type: "text", text: " " }] : []),
-    ...anchors.flatMap((anchor, index) => [
-      ...(index > 0 ? [{ type: "text", text: " " }] : []),
-      promptImageAnchorContent(anchor),
-    ]),
-    ...(touches(after, /^\s/u) ? [{ type: "text", text: " " }] : []),
-  ];
-
-  new CommandManager({ editor })
-    .createChain(tr, true)
-    .insertContent(content)
-    .run();
-  tr.step(new AttachmentHistoryStep(id, true));
-  view.dispatch(markPromptImageAnchorSync(tr));
-  view.dispatch(closeHistory(view.state.tr));
-}
-
-const settledPendingImageAnchors = new Map<
-  string,
-  PromptImageAnchorRef | "failed"
->();
-
-const livePendingImageBatches = new Set<string>();
-
-const pendingImageAnchorListeners = new Set<() => void>();
-
-const UNCLEAR_IMAGE_MESSAGE =
-  "An image link is unclear. Remove it and add the image again.";
-
-function recordPastedTextHistory(
-  editor: Editor,
-  id: string,
-  value: PromptEditorValue,
-): void {
-  const { view } = editor;
-  const insert = closeHistory(view.state.tr);
-  const from = view.state.selection.from;
-  new CommandManager({ editor })
-    .createChain(insert, true)
-    .insertContent(promptEditorInlineContentFromValue(value))
-    .run();
-  const inserted = view.state.applyTransaction(insert).state;
-
-  const replaced = inserted.applyTransaction(
-    attachmentHistoryTransaction(
-      inserted.tr.delete(insert.mapping.map(from, -1), inserted.selection.from),
-      id,
-      true,
-    ),
-  ).state;
-
-  view.updateState(replaced.applyTransaction(closeHistory(replaced.tr)).state);
-}
-
 interface PromptBoxCompactConfig {
   isCompact: boolean;
   placeholder?: string;
@@ -757,25 +519,6 @@ export interface HistoryConfig {
   entries: readonly PromptDraftState[];
   onSelectEntry: (draft: PromptDraftState) => void;
   resetKey?: string | number;
-}
-
-type PromptVoiceState =
-  | "idle"
-  | "starting"
-  | "recording"
-  | "transcribing"
-  | "error";
-
-export interface PromptVoiceConfig {
-  state: PromptVoiceState;
-  microphoneWarning: string | null;
-  isSupported: boolean;
-  unsupportedReason?: VoiceUnsupportedReason | null;
-  stream: MediaStream | null;
-  start: () => void | Promise<void>;
-  stop: () => void;
-  send: () => void;
-  cancel: () => void;
 }
 
 export interface PromptBoxHandle {
@@ -796,13 +539,6 @@ export type { PromptBoxAction } from "./PromptBoxActionsMenu";
 export type MentionMenuPlacement = "top" | "bottom";
 
 export type PromptBoxPlusMenu = "inline" | "none";
-
-const FIND_SKILLS_SUGGESTION_KEY = "find-curated-skills";
-
-type ComposerMenuState =
-  | { kind: "suggestions"; trigger: ActiveTrigger; revealOnMatch: boolean }
-  | { kind: "plugin"; key: string; open: boolean; initialSkillQuery?: string }
-  | null;
 
 export type PromptBoxSurface = "raised" | "flat";
 
@@ -846,21 +582,10 @@ interface PromptBoxInternalProps {
   focusEndKey?: string | number;
 }
 
-interface DismissedTriggerRange {
-  start: number;
-  end: number;
-  hasLeftRange: boolean;
-  reopenBeforeOffset: number | null;
-}
-
 interface PromptEditorValueKey {
   text: string;
   mentions: readonly PromptTextMention[];
 }
-
-const DEFAULT_TYPEAHEAD_MENTION_TRIGGERS = [
-  DEFAULT_PLUGIN_MENTION_TRIGGER,
-] as const satisfies readonly PluginMentionTrigger[];
 
 interface PromptEditorSelectionRevealArgs {
   editor: Editor;
@@ -1594,21 +1319,11 @@ export function PromptBoxInternal({
   const { onSubmit: onModifierSubmit } = modifierSubmitAction;
 
   const {
-    triggers: mentionTriggerChars = DEFAULT_TYPEAHEAD_MENTION_TRIGGERS,
-    results: mentionResults,
-    isLoading: mentionLoading,
-    isRefreshing: mentionRefreshing,
-    isError: mentionError,
     onQueryChange: onMentionQueryChange,
     resolveLink: mentionResolveLink,
   } = typeahead.mention;
 
   const {
-    triggers: commandTriggerChars,
-    suggestions: commandSuggestions,
-    isLoading: commandLoading,
-    isUpdating: commandUpdating = false,
-    isError: commandError,
     errorMessage: commandErrorMessage,
     onQueryChange: onCommandQueryChange,
   } = typeahead.command;
@@ -1626,11 +1341,6 @@ export function PromptBoxInternal({
   } = attachmentConfig;
 
   const { localHostId } = useHostDaemon();
-  const attachmentTargetHostIdRef = useRef(attachmentTargetHostId);
-  attachmentTargetHostIdRef.current = attachmentTargetHostId;
-  const localAttachmentHostIdRef = useRef(localHostId);
-  localAttachmentHostIdRef.current = localHostId;
-  const nativeFilePathsRef = useRef(new WeakMap<File, string | null>());
   const openAttachment = useAttachmentOpener();
 
   const resolveEditorMentionLink: PromptMentionLinkResolver = (resource) => {
@@ -1705,20 +1415,23 @@ export function PromptBoxInternal({
   const pasteWithoutFormattingRef = useRef(false);
   const threadTitleResources = useThreadTitleMentionResources();
   const queryClient = useContext(QueryClientContext);
-  const threadLinkCacheRef = useRef({ threadTitleResources, queryClient });
-  threadLinkCacheRef.current = { threadTitleResources, queryClient };
+
+  const threadLinkCacheRef = useLatestRef({
+    threadTitleResources,
+    queryClient,
+  });
+
   const editorScrollContainerRef = useRef<HTMLDivElement>(null);
   const revealSelectionFrameRef = useRef<number | null>(null);
   const promptActionFocusFrameRef = useRef<number | null>(null);
   const pendingFocusEndRef = useRef(false);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
-  const valueRef = useRef(value);
-  const mentionRangesRef = useRef<readonly PromptTextMention[]>(mentionRanges);
-  const placeholderRef = useRef(placeholder);
+  const valueRef = useLatestRef(value);
+  const mentionRangesRef = useLatestRef(mentionRanges);
+  const onChangeRef = useLatestRef(onChange);
   const skipEditorChangeRef = useRef(false);
   const lastSyncedEditorValueRef = useRef<PromptEditorValueKey | null>(null);
   const lastSyncedEditorRef = useRef<Editor | null>(null);
-  const triggerKeyRef = useRef("");
 
   const handleEditorKeyDownRef = useRef<
     (event: KeyboardEvent, isOriginalIPadHardwareEnter?: boolean) => boolean
@@ -1727,59 +1440,7 @@ export function PromptBoxInternal({
   const compositionEndedAtRef = useRef(Number.NEGATIVE_INFINITY);
   const postCompositionKeyDownEvents = usePostCompositionKeyDownEvents();
   const dispatchAppCommandKey = useAppCommandKeyDispatch();
-  const syncTriggerStateRef = useRef<(editor: Editor) => void>(() => {});
-  const onAttachFilesRef = useRef(onAttachFiles);
-  const attachmentNamesRef = useRef<ReadonlySet<string>>(new Set());
-  const attachmentItemsRef = useRef<PromptDraftAttachment[]>([]);
-  const onUpdateAttachmentsRef = useRef(onUpdateAttachments);
-  const attachmentDraftKeyRef = useRef<string | null>(null);
-
-  const attachmentHistoryRef = useRef(
-    new Map<string, AttachmentHistoryEntry>(),
-  );
-
-  const imageAliasHighWaterRef = useRef(
-    history?.currentDraft.imageAliasHighWater ?? 0,
-  );
-
-  imageAliasHighWaterRef.current =
-    history?.currentDraft.imageAliasHighWater ?? 0;
-
-  const pendingImageAnchorsRef = useRef(settledPendingImageAnchors);
-
   const [activeImageKey, setActiveImageKey] = useState<string | null>(null);
-
-  const setAttachmentPresenceRef = useRef<
-    (id: string, present: boolean) => void
-  >(() => {});
-
-  const attachFilesWithHistoryRef = useRef<
-    (
-      files: File[],
-      recordHistory?: (id: string, editor: Editor) => void,
-      anchorPosition?: number,
-    ) => void
-  >(() => {});
-
-  const dismissedTriggerRef = useRef<DismissedTriggerRange | null>(null);
-  const isRestoringAppliedMentionRef = useRef(false);
-
-  const [composerMenu, setComposerMenuState] =
-    useState<ComposerMenuState>(null);
-
-  const composerMenuRef = useRef<ComposerMenuState>(null);
-
-  const setComposerMenu = useCallback((next: ComposerMenuState) => {
-    composerMenuRef.current = next;
-    setComposerMenuState(next);
-  }, []);
-
-  const activeTrigger =
-    composerMenu?.kind === "suggestions" ? composerMenu.trigger : null;
-
-  const [selectedSuggestionKey, setSelectedSuggestionKey] = useState<
-    string | null
-  >(null);
 
   const [expandedImageIndex, setExpandedImageIndex] = useState<number | null>(
     null,
@@ -1796,161 +1457,16 @@ export function PromptBoxInternal({
     useState<PromptDraftState | null>(null);
 
   const hasActiveHistorySessionRef = useRef(false);
-  const isVoiceStarting = voice?.state === "starting";
-  const isVoiceRecording = voice?.state === "recording";
-  const isVoiceProcessing = voice?.state === "transcribing";
 
-  const showVoiceActionGroup =
-    isVoiceStarting || isVoiceRecording || isVoiceProcessing;
-
-  const voiceActionState = isVoiceStarting
-    ? "starting"
-    : isVoiceRecording
-      ? "recording"
-      : isVoiceProcessing
-        ? "transcribing"
-        : null;
-
-  const lastVoiceActionStateRef = useRef<
-    "starting" | "recording" | "transcribing"
-  >(voiceActionState ?? "recording");
-
-  const renderedVoiceActionState =
-    voiceActionState ?? lastVoiceActionStateRef.current;
-
-  useLayoutEffect(() => {
-    if (voiceActionState !== null) {
-      lastVoiceActionStateRef.current = voiceActionState;
-    }
-  }, [voiceActionState]);
-
-  const [isVoiceActionPresent, setIsVoiceActionPresent] =
-    useState(showVoiceActionGroup);
-
-  const [voiceActionTransition, setVoiceActionTransition] =
-    useState<VoiceActionTransition>(
-      showVoiceActionGroup ? "active" : "exiting",
-    );
-
-  const isVoiceActionVisible = voiceActionTransition === "active";
-  const wasVoiceActionShownRef = useRef(showVoiceActionGroup);
-  const voiceActionRevealFrameRef = useRef<number | null>(null);
-  const voiceActionRemovalTimeoutRef = useRef<number | null>(null);
-  const voiceCompletionTimeoutRef = useRef<number | null>(null);
-  const voiceCompletionPromiseRef = useRef<Promise<void> | null>(null);
-  const voiceCompletionResolveRef = useRef<(() => void) | null>(null);
-
-  useLayoutEffect(() => {
-    const wasVoiceActionShown = wasVoiceActionShownRef.current;
-    wasVoiceActionShownRef.current = showVoiceActionGroup;
-
-    if (voiceActionRevealFrameRef.current !== null) {
-      window.cancelAnimationFrame(voiceActionRevealFrameRef.current);
-      voiceActionRevealFrameRef.current = null;
-    }
-
-    if (voiceActionRemovalTimeoutRef.current !== null) {
-      window.clearTimeout(voiceActionRemovalTimeoutRef.current);
-      voiceActionRemovalTimeoutRef.current = null;
-    }
-
-    if (showVoiceActionGroup) {
-      setIsVoiceActionPresent(true);
-
-      if (wasVoiceActionShown || prefersReducedMotion()) {
-        setVoiceActionTransition("active");
-
-        return;
-      }
-
-      setVoiceActionTransition("entering");
-      voiceActionRevealFrameRef.current = window.requestAnimationFrame(() => {
-        voiceActionRevealFrameRef.current = null;
-        setVoiceActionTransition("active");
-      });
-
-      return;
-    }
-
-    setVoiceActionTransition("exiting");
-
-    if (!wasVoiceActionShown) {
-      setIsVoiceActionPresent(false);
-
-      return;
-    }
-
-    if (prefersReducedMotion()) {
-      setIsVoiceActionPresent(false);
-
-      return;
-    }
-
-    voiceActionRemovalTimeoutRef.current = window.setTimeout(() => {
-      voiceActionRemovalTimeoutRef.current = null;
-      setIsVoiceActionPresent(false);
-    }, VOICE_ACTION_EXIT_MS);
-  }, [showVoiceActionGroup]);
-
-  useEffect(
-    () => () => {
-      if (voiceActionRevealFrameRef.current !== null) {
-        window.cancelAnimationFrame(voiceActionRevealFrameRef.current);
-      }
-
-      if (voiceActionRemovalTimeoutRef.current !== null) {
-        window.clearTimeout(voiceActionRemovalTimeoutRef.current);
-      }
-
-      if (voiceCompletionTimeoutRef.current !== null) {
-        window.clearTimeout(voiceCompletionTimeoutRef.current);
-      }
-
-      voiceCompletionResolveRef.current?.();
-    },
-    [],
-  );
-
-  const playVoiceCompletionTransition = useCallback((): Promise<void> => {
-    if (voiceActionRevealFrameRef.current !== null) {
-      window.cancelAnimationFrame(voiceActionRevealFrameRef.current);
-      voiceActionRevealFrameRef.current = null;
-    }
-
-    setVoiceActionTransition("exiting");
-
-    if (shouldFinishVoiceCompletionTransitionImmediately()) {
-      if (voiceCompletionTimeoutRef.current !== null) {
-        window.clearTimeout(voiceCompletionTimeoutRef.current);
-        voiceCompletionTimeoutRef.current = null;
-      }
-
-      const resolvePendingTransition = voiceCompletionResolveRef.current;
-      voiceCompletionPromiseRef.current = null;
-      voiceCompletionResolveRef.current = null;
-      resolvePendingTransition?.();
-
-      return Promise.resolve();
-    }
-
-    if (voiceCompletionPromiseRef.current) {
-      return voiceCompletionPromiseRef.current;
-    }
-
-    const transition = new Promise<void>((resolve) => {
-      voiceCompletionResolveRef.current = resolve;
-      voiceCompletionTimeoutRef.current = window.setTimeout(() => {
-        voiceCompletionTimeoutRef.current = null;
-        voiceCompletionPromiseRef.current = null;
-        voiceCompletionResolveRef.current = null;
-        resolve();
-      }, VOICE_ACTION_EXIT_MS);
-    });
-
-    voiceCompletionPromiseRef.current = transition;
-
-    return transition;
-  }, []);
+  const {
+    showVoiceActionGroup,
+    renderedVoiceActionState,
+    isVoiceActionPresent,
+    isVoiceActionVisible,
+    voiceActionTransition,
+    exitVoiceAction,
+    playVoiceCompletionTransition,
+  } = useVoiceActionTransition(voice);
 
   const showCompactLayout =
     compact?.isCompact === true &&
@@ -1969,110 +1485,38 @@ export function PromptBoxInternal({
     pluginComposerHost?.textEffectKey ?? null,
   );
 
-  const suggestionKey = pluginComposerHost?.textEffectKey ?? null;
-  const suggestion = useComposerSuggestion(suggestionKey);
-  const isCompactViewport = useIsCompactViewport();
-  const suggestionCardMode = isCompactViewport || showCompactLayout;
-
-  const [suggestionEngagedKey, setSuggestionEngagedKey] = useState<
-    string | null
-  >(null);
-
-  const suggestionEngagedKeyRef = useRef(suggestionEngagedKey);
-  suggestionEngagedKeyRef.current = suggestionEngagedKey;
-
-  const suggestionEngaged =
-    suggestionKey !== null && suggestionEngagedKey === suggestionKey;
-
-  const [sentSuggestion, setSentSuggestion] = useState<{
-    key: string;
-    text: string;
-  } | null>(null);
-
-  const suggestionSent =
-    sentSuggestion !== null &&
-    sentSuggestion.key === suggestionKey &&
-    suggestion?.status === "ready" &&
-    suggestion.text === sentSuggestion.text;
-
-  if (sentSuggestion !== null && !suggestionSent) setSentSuggestion(null);
-
-  const suggestionAvailable =
-    suggestion !== null &&
-    !suggestionSent &&
-    value === "" &&
-    attachments.length === 0 &&
-    !pendingUploads?.length &&
-    !composerInputLocked &&
-    !showVoiceActionGroup;
-
-  const suggestionShown = suggestionAvailable && !suggestionEngaged;
-
-  const readySuggestion =
-    suggestionAvailable && suggestion.status === "ready" ? suggestion : null;
-
-  const suggestionVisible = suggestionCardMode
-    ? suggestionAvailable
-    : suggestionShown || (suggestionEngaged && readySuggestion !== null);
-
-  const suggestionOverlayShown = !suggestionCardMode && suggestionVisible;
-
   const focusScopeKey = history?.resetKey;
 
-  const [suggestionReveal, setSuggestionReveal] = useState({
-    scopeKey: focusScopeKey,
-    suggestionKey,
-    shown: suggestionVisible,
-    animate: false,
+  const {
+    suggestion,
+    suggestionCardMode,
+    suggestionEngaged,
+    engageSuggestion,
+    setSuggestionEngagedKey,
+    setSentSuggestion,
+    suggestionAvailable,
+    suggestionShown,
+    readySuggestion,
+    suggestionVisible,
+    suggestionOverlayShown,
+    suggestionReveal,
+    handleEditorScrollPointerDown,
+    insertSuggestion,
+  } = useComposerSuggestionController({
+    suggestionKey: pluginComposerHost?.textEffectKey ?? null,
+    pluginComposerHost,
+    value,
+    attachments,
+    pendingUploads,
+    composerInputLocked,
+    showVoiceActionGroup,
+    showCompactLayout,
+    focusScopeKey,
   });
 
-  if (
-    suggestionReveal.scopeKey !== focusScopeKey ||
-    suggestionReveal.suggestionKey !== suggestionKey
-  ) {
-    setSuggestionReveal({
-      scopeKey: focusScopeKey,
-      suggestionKey,
-      shown: suggestionVisible,
-      animate: false,
-    });
-  } else if (suggestionReveal.shown !== suggestionVisible) {
-    setSuggestionReveal({
-      scopeKey: focusScopeKey,
-      suggestionKey,
-      shown: suggestionVisible,
-      animate: suggestionVisible,
-    });
-  }
-
-  const engageSuggestion = useCallback(() => {
-    setSuggestionEngagedKey(suggestionKey);
-  }, [suggestionKey]);
-
-  useEffect(() => {
-    if (value !== "" && suggestionEngagedKeyRef.current !== suggestionKey)
-      setSuggestionEngagedKey(suggestionKey);
-  }, [suggestionKey, value]);
-
-  const handleEditorScrollPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (
-        event.target instanceof Element &&
-        event.target.closest(COMPOSER_SUGGESTION_ACTION_SELECTOR) !== null
-      )
-        return;
-      engageSuggestion();
-    },
-    [engageSuggestion],
+  const placeholderRef = useLatestRef(
+    suggestionOverlayShown ? "" : effectivePlaceholder,
   );
-
-  const insertSuggestion = useCallback(() => {
-    if (readySuggestion === null || pluginComposerHost === null) return;
-    engageSuggestion();
-    const actions = createCoreComposerActions(pluginComposerHost);
-    actions.replace({ text: readySuggestion.text, mentions: [] });
-    actions.focus();
-  }, [engageSuggestion, pluginComposerHost, readySuggestion]);
 
   const composerLayout = showCompactLayout ? "compact" : "expanded";
 
@@ -2086,8 +1530,7 @@ export function PromptBoxInternal({
   });
 
   const composerView = useOptionalPluginComposerView() ?? localComposerView;
-  const composerViewRef = useRef(composerView);
-  composerViewRef.current = composerView;
+  const composerViewRef = useLatestRef(composerView);
   const composerScopeKey = composerScopeIdentity(composerView.scope);
 
   const resolvedComposerEditor = useResolvedComposerEditor(
@@ -2139,591 +1582,81 @@ export function PromptBoxInternal({
     }
 
     return { sources, observers };
-  }, [resolvedComposerEditor, textEffects]);
+  }, [composerViewRef, resolvedComposerEditor, textEffects]);
 
-  const pluginDecorationSourcesRef = useRef(
+  const pluginDecorationSourcesRef = useLatestRef(
     pluginRichTextContributions.sources,
   );
 
-  pluginDecorationSourcesRef.current = pluginRichTextContributions.sources;
-  const pluginDraftObserversRef = useRef(pluginRichTextContributions.observers);
-  pluginDraftObserversRef.current = pluginRichTextContributions.observers;
-  const onChangeRef = useRef(onChange);
-
-  useEffect(() => {
-    onChangeRef.current = onChange;
-  }, [onChange]);
-
-  useEffect(() => {
-    onAttachFilesRef.current = onAttachFiles;
-  }, [onAttachFiles]);
-
-  useEffect(() => {
-    attachmentItemsRef.current = attachments;
-    attachmentNamesRef.current = new Set([
-      ...attachments.map((attachment) => attachment.name),
-      ...(pendingUploads ?? []).map((upload) => upload.file.name),
-    ]);
-  }, [attachments, pendingUploads]);
-
-  useEffect(() => {
-    onUpdateAttachmentsRef.current = onUpdateAttachments;
-  }, [onUpdateAttachments]);
-
-  useEffect(() => {
-    attachmentDraftKeyRef.current = pluginComposerHost?.textEffectKey ?? null;
-  }, [pluginComposerHost?.textEffectKey]);
-
-  const removeHistoryAttachments = useCallback(
-    (entry: AttachmentHistoryEntry, attachments: PromptDraftAttachment[]) => {
-      const update = onUpdateAttachmentsRef.current;
-
-      if (!update || attachments.length === 0) return;
-      entry.positions = attachments.map((attachment) =>
-        attachmentItemsRef.current.findIndex((item) =>
-          isSamePromptDraftAttachment(item, attachment),
-        ),
-      );
-      update((current) =>
-        current.filter(
-          (item) =>
-            !attachments.some((attachment) =>
-              isSamePromptDraftAttachment(item, attachment),
-            ),
-        ),
-      );
-    },
-    [],
+  const pluginDraftObserversRef = useLatestRef(
+    pluginRichTextContributions.observers,
   );
 
-  const restoreHistoryAttachments = useCallback(
-    (entry: AttachmentHistoryEntry, attachments: PromptDraftAttachment[]) => {
-      const update = onUpdateAttachmentsRef.current;
-
-      if (!update || attachments.length === 0) return;
-
-      const restored = attachments
-        .map((attachment, index) => ({
-          attachment,
-          position: entry.positions[index] ?? -1,
-        }))
-        .sort((left, right) => left.position - right.position);
-
-      update((current) => {
-        const next = current.filter(
-          (item) =>
-            !restored.some(({ attachment }) =>
-              isSamePromptDraftAttachment(attachment, item),
-            ),
-        );
-
-        for (const { attachment, position } of restored) {
-          next.splice(
-            position < 0 ? next.length : Math.min(position, next.length),
-            0,
-            attachment,
-          );
-        }
-
-        return next;
-      });
-    },
-    [],
-  );
-
-  const setAttachmentPresence = useCallback(
-    (id: string, present: boolean) => {
-      const entry = attachmentHistoryRef.current.get(id);
-
-      if (
-        !entry ||
-        entry.present === present ||
-        entry.draftKey !== attachmentDraftKeyRef.current
-      )
-        return;
-      entry.present = present;
-
-      if (entry.attachments === null) return;
-
-      if (present) restoreHistoryAttachments(entry, entry.attachments);
-      else removeHistoryAttachments(entry, entry.attachments);
-    },
-    [removeHistoryAttachments, restoreHistoryAttachments],
-  );
-
-  const attachFilesWithHistory = useCallback(
-    (
-      files: File[],
-      recordHistory?: (id: string, editor: Editor) => void,
-      anchorPosition?: number,
-    ) => {
-      const attach = onAttachFilesRef.current;
-
-      if (!attach || files.length === 0) return;
-      const id = nanoid();
-      const currentEditor = editorRef.current;
-
-      const canAnchor =
-        !recordHistory &&
-        currentEditor !== null &&
-        !currentEditor.isDestroyed &&
-        onUpdateAttachmentsRef.current !== undefined;
-
-      const anchors: (PromptImageAnchorRef | null)[] = files.map(() => null);
-
-      if (canAnchor) {
-        const reserved = reservedImageAliases(attachmentHistoryRef.current);
-        const text = promptEditorValueFromDoc(currentEditor.state.doc).text;
-
-        files.forEach((file, index) => {
-          if (!file.type.startsWith("image/")) return;
-
-          const label = nextPromptImageAlias({
-            text,
-            attachments: attachmentItemsRef.current,
-            highWater: imageAliasHighWaterRef.current,
-            reservedAliases: reserved,
-          });
-
-          reserved.push(label);
-          anchors[index] = { label, path: pendingImageAnchorPath(id, index) };
-        });
-      }
-
-      const entry: AttachmentHistoryEntry = {
-        attachments: null,
-        aliases: anchors.flatMap((anchor) => (anchor ? [anchor.label] : [])),
-        draftKey: attachmentDraftKeyRef.current,
-        positions: [],
-        present: true,
-      };
-
-      attachmentHistoryRef.current.set(id, entry);
-
-      if (anchors.some(Boolean)) livePendingImageBatches.add(id);
-
-      if (currentEditor && !currentEditor.isDestroyed) {
-        const placed = anchors.flatMap((anchor) => (anchor ? [anchor] : []));
-
-        if (recordHistory) recordHistory(id, currentEditor);
-        else if (placed.length > 0)
-          recordImageAnchorHistory(currentEditor, id, placed, anchorPosition);
-        else recordAttachmentHistory(currentEditor.view, id, true);
-      }
-
-      const settleAnchors = (
-        settled: readonly {
-          index: number;
-          attachment: PromptDraftAttachment;
-        }[],
-        finished: boolean,
-      ) => {
-        for (const { index, attachment } of settled) {
-          const anchor = anchors[index];
-
-          if (!anchor) continue;
-          pendingImageAnchorsRef.current.set(anchor.path, {
-            label: anchor.label,
-            path: attachment.path,
-          });
-
-          const removals = [...attachmentHistoryRef.current.values()].filter(
-            (candidate) => candidate.pendingPath === anchor.path,
-          );
-
-          for (const removal of removals) removal.attachments = [attachment];
-          const latest = removals.at(-1);
-
-          if (latest && !latest.present)
-            removeHistoryAttachments(latest, [attachment]);
-        }
-
-        if (finished)
-          anchors.forEach((anchor) => {
-            if (anchor && !pendingImageAnchorsRef.current.has(anchor.path))
-              pendingImageAnchorsRef.current.set(anchor.path, "failed");
-          });
-
-        if (finished) livePendingImageBatches.delete(id);
-
-        for (const listener of pendingImageAnchorListeners) listener();
-      };
-
-      const targetHostId = attachmentTargetHostIdRef.current;
-      const nativeHostId = localAttachmentHostIdRef.current;
-
-      const addFiles = async () => {
-        const resolver = getNativeFileResolver();
-
-        if (
-          resolver !== null &&
-          files.some((file) => !nativeFilePathsRef.current.has(file))
-        ) {
-          const resolved = partitionNativeFiles(
-            files,
-            await resolver.resolve(files),
-          );
-
-          for (const file of resolved.files)
-            nativeFilePathsRef.current.set(
-              file,
-              resolved.paths.get(file) ?? null,
-            );
-        }
-
-        if (
-          entry.draftKey !== attachmentDraftKeyRef.current ||
-          targetHostId !== attachmentTargetHostIdRef.current ||
-          nativeHostId !== localAttachmentHostIdRef.current
-        ) {
-          appToast.error("The draft changed. Attach the files again.");
-          settleAnchors([], true);
-
-          return [];
-        }
-
-        const named = withUniqueAttachmentNames(
-          files,
-          attachmentNamesRef.current,
-        );
-
-        const local: PromptDraftAttachment[] = [];
-        const localIndexes: number[] = [];
-        const uploads: File[] = [];
-        const uploadIndexes: number[] = [];
-        files.forEach((file, index) => {
-          const path = nativeFilePathsRef.current.get(file);
-
-          if (
-            path &&
-            targetHostId !== null &&
-            targetHostId === nativeHostId &&
-            onUpdateAttachmentsRef.current
-          ) {
-            const alias = anchors[index]?.label;
-
-            const attachment: PromptDraftAttachment = {
-              type: file.type.startsWith("image/") ? "localImage" : "localFile",
-              path,
-              hostId: targetHostId,
-              name: named[index]!.name,
-              sizeBytes: file.size,
-              mimeType: file.type || undefined,
-              ...(alias === undefined ? {} : { alias }),
-            };
-
-            if (attachment.type === "localImage")
-              registerLocalAttachmentPreview(path, file);
-            local.push(attachment);
-            localIndexes.push(index);
-          } else {
-            const anchor = anchors[index];
-            noteAttachmentNativePath(named[index]!, Boolean(path));
-
-            if (anchor)
-              registerPendingImageAnchorFile(named[index]!, anchor.path);
-            uploads.push(named[index]!);
-            uploadIndexes.push(index);
-          }
-        });
-        entry.attachments = local;
-
-        if (local.length > 0 && entry.present)
-          onUpdateAttachmentsRef.current?.((current) => [...current, ...local]);
-        settleAnchors(
-          local.map((attachment, position) => ({
-            index: localIndexes[position]!,
-            attachment,
-          })),
-          uploads.length === 0,
-        );
-
-        if (uploads.length === 0) return local;
-        const uploaded = await attach(uploads);
-
-        const settled = uploaded.flatMap((attachment) => {
-          const source = uploadedAttachmentSource(attachment);
-
-          const index =
-            source === null
-              ? undefined
-              : uploadIndexes[uploads.indexOf(source)];
-
-          return index === undefined ? [] : [{ index, attachment }];
-        });
-
-        if (
-          anchors.some(Boolean) &&
-          uploaded.some(
-            (attachment) =>
-              !settled.some((item) => item.attachment === attachment),
-          )
-        )
-          appToast.error(
-            "An uploaded image could not be matched to its label. Add it again.",
-          );
-
-        const aliased = uploaded.map((attachment) => {
-          const index = settled.find(
-            (item) => item.attachment === attachment,
-          )?.index;
-
-          const alias = index === undefined ? undefined : anchors[index]?.label;
-
-          return alias === undefined || attachment.type !== "localImage"
-            ? attachment
-            : { ...attachment, alias };
-        });
-
-        if (aliased.some((attachment, index) => attachment !== uploaded[index]))
-          onUpdateAttachmentsRef.current?.((current) =>
-            current.map((item) => {
-              const match = uploaded.findIndex((attachment) =>
-                isSamePromptDraftAttachment(item, attachment),
-              );
-
-              return match < 0 ? item : aliased[match]!;
-            }),
-          );
-
-        settleAnchors(
-          settled.map(({ index, attachment }) => ({
-            index,
-            attachment: aliased[uploaded.indexOf(attachment)] ?? attachment,
-          })),
-          true,
-        );
-
-        return [...local, ...aliased];
-      };
-
-      void addFiles()
-        .then((added) => {
-          entry.attachments = added;
-
-          if (!entry.present) removeHistoryAttachments(entry, added);
-        })
-        .catch(() => {
-          settleAnchors([], true);
-          appToast.error("The files could not be attached. Try again.");
-        });
-    },
-    [removeHistoryAttachments],
-  );
-
-  const removeAttachment = useCallback(
-    (target: PromptDraftAttachment) => {
-      const items = attachmentItemsRef.current;
-
-      const attachment = items.find((item) =>
-        isSamePromptDraftAttachment(item, target),
-      );
-
-      if (!attachment) return;
-      const id = nanoid();
-
-      const entry: AttachmentHistoryEntry = {
-        attachments: [attachment],
-        aliases: [],
-        draftKey: attachmentDraftKeyRef.current,
-        positions: [],
-        present: false,
-      };
-
-      attachmentHistoryRef.current.set(id, entry);
-      removeHistoryAttachments(entry, [attachment]);
-      const currentEditor = editorRef.current;
-
-      if (!currentEditor || currentEditor.isDestroyed) return;
-      const { view } = currentEditor;
-      const tr = closeHistory(view.state.tr);
-
-      for (const { pos, node, anchor } of collectPromptImageAnchors(
-        tr.doc,
-      ).reverse()) {
-        const binding = resolvePromptImageAnchor(items, anchor);
-
-        if (
-          binding.status === "bound" &&
-          isSamePromptDraftAttachment(binding.attachment, attachment)
-        )
-          tr.delete(pos, pos + node.nodeSize);
-      }
-
-      tr.step(new AttachmentHistoryStep(id, false));
-      view.dispatch(markPromptImageAnchorSync(tr));
-      view.dispatch(closeHistory(view.state.tr));
-    },
-    [removeHistoryAttachments],
-  );
-
-  const imageAnchorHandlersRef = useRef<PromptImageAnchorSyncHandlers>({
-    resolvePending: () => null,
-    onAnchorsRemoved: () => [],
-    onAnchorsAdded: () => [],
+  const {
+    nativeFilePathsRef,
+    attachmentTargetHostIdRef,
+    attachmentDraftKeyRef,
+    onAttachFilesRef,
+    setAttachmentPresenceRef,
+    attachFilesWithHistory,
+    attachFilesWithHistoryRef,
+    removeAttachment,
+    imageAnchorHandlersRef,
+    insertImageAnchorAtPointRef,
+  } = useAttachmentHistory({
+    editorRef,
+    skipEditorChangeRef,
+    attachments,
+    pendingUploads,
+    attachmentTargetHostId,
+    localHostId,
+    draftKey: pluginComposerHost?.textEffectKey ?? null,
+    highWater: history?.currentDraft.imageAliasHighWater ?? 0,
+    onAttachFiles,
+    onUpdateAttachments,
   });
 
-  imageAnchorHandlersRef.current = {
-    resolvePending: (path) => {
-      const settled = pendingImageAnchorsRef.current.get(path);
-
-      if (settled !== undefined) return settled;
-      const batch = pendingImageAnchorBatch(path);
-
-      return batch !== null && livePendingImageBatches.has(batch)
-        ? null
-        : "failed";
-    },
-    onAnchorsRemoved: (anchors) => {
-      if (skipEditorChangeRef.current || !onUpdateAttachmentsRef.current)
-        return [];
-
-      return anchors.flatMap((anchor) => {
-        if (isPendingImageAnchorPath(anchor.path)) {
-          const id = nanoid();
-          attachmentHistoryRef.current.set(id, {
-            attachments: null,
-            aliases: [anchor.label],
-            pendingPath: anchor.path,
-            draftKey: attachmentDraftKeyRef.current,
-            positions: [],
-            present: true,
-          });
-
-          return [id];
-        }
-
-        const binding = resolvePromptImageAnchor(
-          attachmentItemsRef.current,
-          anchor,
-        );
-
-        if (binding.status !== "bound") return [];
-        const id = nanoid();
-        attachmentHistoryRef.current.set(id, {
-          attachments: [binding.attachment],
-          aliases: [],
-          draftKey: attachmentDraftKeyRef.current,
-          positions: [],
-          present: true,
-        });
-
-        return [id];
-      });
-    },
-    onAnchorsAdded: (anchors) => {
-      if (skipEditorChangeRef.current || !onUpdateAttachmentsRef.current)
-        return [];
-
-      return anchors.flatMap((anchor) => {
-        if (isPendingImageAnchorPath(anchor.path)) {
-          const latest = [...attachmentHistoryRef.current.values()]
-            .filter((entry) => entry.pendingPath === anchor.path)
-            .at(-1);
-
-          if (!latest || latest.present) return [];
-          const id = nanoid();
-          attachmentHistoryRef.current.set(id, {
-            ...latest,
-            positions: [],
-            present: false,
-          });
-
-          return [id];
-        }
-
-        if (
-          resolvePromptImageAnchor(attachmentItemsRef.current, anchor)
-            .status !== "missing"
-        )
-          return [];
-
-        const removed = [...attachmentHistoryRef.current.values()]
-          .filter(
-            (entry) =>
-              !entry.present &&
-              entry.draftKey === attachmentDraftKeyRef.current,
-          )
-          .flatMap((entry) => entry.attachments ?? [])
-          .find(
-            (attachment) =>
-              attachment.type === "localImage" &&
-              attachment.alias === anchor.label &&
-              attachment.path === anchor.path,
-          );
-
-        if (!removed) return [];
-        const id = nanoid();
-        attachmentHistoryRef.current.set(id, {
-          attachments: [removed],
-          aliases: [],
-          draftKey: attachmentDraftKeyRef.current,
-          positions: [],
-          present: false,
-        });
-
-        return [id];
-      });
-    },
-  };
-
-  const insertImageAnchorAtPoint = useCallback(
-    (key: string, left: number, top: number) => {
-      const currentEditor = editorRef.current;
-
-      const attachment = attachmentItemsRef.current.find(
-        (item) =>
-          item.type === "localImage" &&
-          item.alias !== undefined &&
-          promptAttachmentKey(item) === key,
-      );
-
-      if (!currentEditor || currentEditor.isDestroyed || !attachment?.alias)
-        return false;
-      const position = currentEditor.view.posAtCoords({ left, top })?.pos;
-
-      if (position === undefined) return false;
-
-      currentEditor
-        .chain()
-        .focus()
-        .setTextSelection(position)
-        .insertContent([
-          promptImageAnchorContent({
-            label: attachment.alias,
-            path: attachment.path,
-          }),
-          { type: "text", text: " " },
-        ])
-        .run();
-
-      return true;
-    },
-    [],
-  );
-
-  useEffect(() => {
-    const resolvePendingAnchors = () => {
-      const editor = editorRef.current;
-
-      if (editor && !editor.isDestroyed)
-        editor.view.dispatch(markPromptImageAnchorSync(editor.state.tr));
-    };
-
-    pendingImageAnchorListeners.add(resolvePendingAnchors);
-
-    return () => {
-      pendingImageAnchorListeners.delete(resolvePendingAnchors);
-    };
-  }, []);
-
-  const insertImageAnchorAtPointRef = useRef(insertImageAnchorAtPoint);
-  insertImageAnchorAtPointRef.current = insertImageAnchorAtPoint;
-
-  useEffect(() => {
-    setAttachmentPresenceRef.current = setAttachmentPresence;
-    attachFilesWithHistoryRef.current = attachFilesWithHistory;
-  }, [attachFilesWithHistory, setAttachmentPresence]);
+  const {
+    triggerKeyRef,
+    dismissedTriggerRef,
+    isRestoringAppliedMentionRef,
+    composerMenu,
+    composerMenuRef,
+    setComposerMenu,
+    activeTrigger,
+    setSelectedSuggestionKey,
+    triggers,
+    dismissComposerMenu,
+    syncTriggerState,
+    syncTriggerStateRef,
+    activeTriggerKind,
+    activeSuggestions,
+    selectedIndex,
+    popups,
+    skillSearchPopup,
+    canFindSkills,
+    isFindSkillsSelected,
+    commandError,
+    commandHasMore,
+    commandIsLoadingMore,
+    canLoadMoreCommands,
+    loadMoreCommands,
+    showTypeaheadMenu,
+    popupContribution,
+    popupOpen,
+    composerMenuOpen,
+    typeaheadMenuState,
+  } = useComposerTypeaheadMenu({
+    editorRef,
+    typeahead,
+    attachments,
+    suppressPluginComposerCustomizations,
+    composerScopeKind: composerView.scope.kind,
+    showVoiceActionGroup,
+    mentionMenuPlacement,
+    typeaheadMenuRef,
+    reportQueuedEditorTypeaheadLayout,
+  });
 
   const revealEditorSelection = useCallback(() => {
     const currentEditor = editorRef.current;
@@ -2768,194 +1701,6 @@ export function PromptBoxInternal({
     };
   }, []);
 
-  const triggers = useMemo<TypeaheadTrigger[]>(() => {
-    const mentionTriggers = mentionTriggerChars.map((char) => ({
-      char,
-      kind: "mention" as const,
-    }));
-
-    if (commandTriggerChars.length === 0) {
-      return mentionTriggers;
-    }
-
-    return [
-      ...mentionTriggers,
-      ...commandTriggerChars.map((char) => ({
-        char,
-        kind: "command" as const,
-      })),
-    ];
-  }, [commandTriggerChars, mentionTriggerChars]);
-
-  const dispatchTriggerQuery = useCallback(
-    (active: ActiveTrigger | null) => {
-      if (active?.kind === "mention") {
-        onMentionQueryChange(active.query, active.char);
-        onCommandQueryChange(null, null);
-
-        return;
-      }
-
-      if (active?.kind === "command") {
-        onCommandQueryChange(active.query, active.char);
-        onMentionQueryChange(null, null);
-
-        return;
-      }
-
-      onMentionQueryChange(null, null);
-      onCommandQueryChange(null, null);
-    },
-    [onCommandQueryChange, onMentionQueryChange],
-  );
-
-  const dismissComposerMenu = useCallback(
-    (restoreFocus = false) => {
-      const current = composerMenuRef.current;
-      triggerKeyRef.current = "";
-
-      if (current?.kind === "suggestions") {
-        dismissedTriggerRef.current = {
-          start: current.trigger.from,
-          end: current.trigger.to,
-          hasLeftRange: false,
-          reopenBeforeOffset: null,
-        };
-      }
-
-      setComposerMenu(
-        current?.kind === "plugin" ? { ...current, open: false } : null,
-      );
-      dispatchTriggerQuery(null);
-      const currentEditor = editorRef.current;
-
-      if (
-        restoreFocus &&
-        currentEditor &&
-        !currentEditor.isDestroyed &&
-        !currentEditor.isFocused
-      )
-        currentEditor.commands.focus();
-    },
-    [dispatchTriggerQuery, setComposerMenu],
-  );
-
-  const dismissUnmatchedMention = useCallback(() => {
-    const current = composerMenuRef.current;
-
-    if (current?.kind !== "suggestions") return;
-    triggerKeyRef.current = "";
-    dismissedTriggerRef.current = {
-      start: current.trigger.from,
-      end: current.trigger.to,
-      hasLeftRange: false,
-      reopenBeforeOffset: current.trigger.to - current.trigger.from,
-    };
-    setComposerMenu(null);
-    dispatchTriggerQuery(null);
-  }, [dispatchTriggerQuery, setComposerMenu]);
-
-  const syncTriggerState = useCallback(
-    (editor: Editor) => {
-      if (
-        composerMenuRef.current?.kind === "plugin" &&
-        composerMenuRef.current.open
-      )
-        return;
-      const caretPosition = editor.state.selection.from;
-      let dismissedTrigger = dismissedTriggerRef.current;
-
-      const isRestoringAppliedMention =
-        isRestoringAppliedMentionRef.current && dismissedTrigger !== null;
-
-      const detectedTrigger = findActiveTrigger(editor, triggers);
-
-      const reopensUnmatchedTrigger =
-        dismissedTrigger !== null &&
-        !isRestoringAppliedMention &&
-        !dismissedTrigger.hasLeftRange &&
-        dismissedTrigger.reopenBeforeOffset !== null &&
-        detectedTrigger?.from === dismissedTrigger.start &&
-        caretPosition - dismissedTrigger.start <
-          dismissedTrigger.reopenBeforeOffset;
-
-      if (reopensUnmatchedTrigger) {
-        dismissedTrigger = null;
-        dismissedTriggerRef.current = null;
-      }
-
-      if (dismissedTrigger && !isRestoringAppliedMention) {
-        if (
-          !dismissedTrigger.hasLeftRange &&
-          detectedTrigger?.from === dismissedTrigger.start
-        ) {
-          dismissedTrigger = {
-            ...dismissedTrigger,
-            end: Math.max(dismissedTrigger.end, caretPosition),
-          };
-          dismissedTriggerRef.current = dismissedTrigger;
-        }
-
-        const isWithinDismissedRange =
-          caretPosition >= dismissedTrigger.start &&
-          caretPosition <= dismissedTrigger.end;
-
-        if (!isWithinDismissedRange) {
-          dismissedTriggerRef.current = {
-            ...dismissedTrigger,
-            hasLeftRange: true,
-          };
-        } else if (dismissedTrigger.hasLeftRange) {
-          dismissedTriggerRef.current = null;
-        }
-      }
-
-      const shouldSuppressTrigger = Boolean(
-        dismissedTriggerRef.current &&
-        !dismissedTriggerRef.current.hasLeftRange &&
-        (isRestoringAppliedMention ||
-          (caretPosition >= dismissedTriggerRef.current.start &&
-            caretPosition <= dismissedTriggerRef.current.end)),
-      );
-
-      const nextTrigger = shouldSuppressTrigger ? null : detectedTrigger;
-
-      const nextKey = nextTrigger
-        ? `${nextTrigger.kind}:${nextTrigger.from}:${nextTrigger.to}:${nextTrigger.query}`
-        : "";
-
-      if (nextKey !== triggerKeyRef.current) {
-        triggerKeyRef.current = nextKey;
-        setSelectedSuggestionKey(null);
-      }
-
-      const previousMenu = composerMenuRef.current;
-
-      setComposerMenu(
-        nextTrigger
-          ? {
-              kind: "suggestions",
-              trigger: nextTrigger,
-              revealOnMatch:
-                reopensUnmatchedTrigger ||
-                (previousMenu?.kind === "suggestions" &&
-                  previousMenu.revealOnMatch &&
-                  previousMenu.trigger.from === nextTrigger.from),
-            }
-          : previousMenu?.kind === "plugin"
-            ? previousMenu
-            : null,
-      );
-
-      dispatchTriggerQuery(nextTrigger);
-    },
-    [dispatchTriggerQuery, setComposerMenu, triggers],
-  );
-
-  useEffect(() => {
-    syncTriggerStateRef.current = syncTriggerState;
-  }, [syncTriggerState]);
-
   const editorExtensions = useMemo(
     () => [
       ...promptEditorExtensions({
@@ -2991,16 +1736,32 @@ export function PromptBoxInternal({
       }),
       PromptImageAnchorSync.configure({
         handlers: {
-          resolvePending: (path) =>
-            imageAnchorHandlersRef.current.resolvePending(path),
-          onAnchorsRemoved: (anchors) =>
-            imageAnchorHandlersRef.current.onAnchorsRemoved(anchors),
-          onAnchorsAdded: (anchors) =>
-            imageAnchorHandlersRef.current.onAnchorsAdded(anchors),
+          resolvePending: (path) => {
+            const handlers = imageAnchorHandlersRef.current;
+
+            return handlers.resolvePending(path);
+          },
+          onAnchorsRemoved: (anchors) => {
+            const handlers = imageAnchorHandlersRef.current;
+
+            return handlers.onAnchorsRemoved(anchors);
+          },
+          onAnchorsAdded: (anchors) => {
+            const handlers = imageAnchorHandlersRef.current;
+
+            return handlers.onAnchorsAdded(anchors);
+          },
         },
       }),
     ],
-    [],
+    [
+      imageAnchorHandlersRef,
+      placeholderRef,
+      pluginDecorationSourcesRef,
+      pluginDraftObserversRef,
+      setAttachmentPresenceRef,
+      threadLinkCacheRef,
+    ],
   );
 
   const initialEditorContent = useMemo(
@@ -3562,8 +2323,6 @@ export function PromptBoxInternal({
   }, [editor, isPointerCoarse, scheduleRevealEditorSelection]);
 
   useLayoutEffect(() => {
-    placeholderRef.current = suggestionOverlayShown ? "" : effectivePlaceholder;
-
     if (!editor || editor.isDestroyed) return;
 
     editor.view.dom.setAttribute("aria-label", effectivePlaceholder);
@@ -3580,10 +2339,7 @@ export function PromptBoxInternal({
     suggestionOverlayShown,
   ]);
 
-  const yieldsExistingFocusRef = useRef(yieldsExistingFocus);
-  useLayoutEffect(() => {
-    yieldsExistingFocusRef.current = yieldsExistingFocus;
-  }, [yieldsExistingFocus]);
+  const yieldsExistingFocusRef = useLatestRef(yieldsExistingFocus);
 
   useLayoutEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -3627,15 +2383,8 @@ export function PromptBoxInternal({
     focusScopeKey,
     scheduleRevealEditorSelection,
     isPointerCoarse,
+    yieldsExistingFocusRef,
   ]);
-
-  useEffect(() => {
-    mentionRangesRef.current = mentionRanges;
-  }, [mentionRanges]);
-
-  useEffect(() => {
-    valueRef.current = value;
-  }, [value]);
 
   useLayoutEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -3668,10 +2417,12 @@ export function PromptBoxInternal({
     syncTriggerState(editor);
     scheduleRevealEditorSelection();
   }, [
+    dismissedTriggerRef,
     editor,
     mentionRanges,
     scheduleRevealEditorSelection,
     syncTriggerState,
+    triggerKeyRef,
     value,
   ]);
 
@@ -3830,262 +2581,6 @@ export function PromptBoxInternal({
     [activeImageKey, attachmentProjectId, attachments],
   );
 
-  const activeTriggerKind = activeTrigger?.kind ?? null;
-  const commandHasMore = typeahead.command.hasMore;
-  const commandIsLoadingMore = typeahead.command.isLoadingMore;
-  const loadMoreCommands = typeahead.command.loadMore;
-
-  const canLoadMoreCommands =
-    activeTriggerKind === "command" &&
-    canLoadMoreCommandResults({
-      hasMore: commandHasMore,
-      isError: commandError,
-      isLoadingMore: commandIsLoadingMore,
-    });
-
-  const activeCommandQuery =
-    activeTrigger?.kind === "command" ? activeTrigger.query : "";
-
-  const orderedCommandSuggestions = useMemo(
-    () => orderCommandSuggestions(commandSuggestions, activeCommandQuery),
-    [activeCommandQuery, commandSuggestions],
-  );
-
-  const activeMentionQuery =
-    activeTrigger?.kind === "mention" ? activeTrigger.query.trim() : "";
-
-  const isDefaultMentionTrigger =
-    activeTrigger?.kind === "mention" &&
-    activeTrigger.char === DEFAULT_PLUGIN_MENTION_TRIGGER;
-
-  const attachmentMentionSuggestions = useMemo(
-    () =>
-      attachments
-        .filter((attachment) => !isImageAttachment(attachment))
-        .map((attachment): AttachmentMentionSuggestion => ({
-          kind: "attachment",
-          path: attachment.path,
-          name: attachment.name,
-          replacement: `@${attachment.name}`,
-        })),
-    [attachments],
-  );
-
-  const composerMentionResults = useMemo(
-    () =>
-      isDefaultMentionTrigger
-        ? withAttachmentMentionSuggestions({
-            attachments: attachmentMentionSuggestions,
-            query: activeMentionQuery,
-            results: mentionResults,
-          })
-        : mentionResults,
-    [
-      activeMentionQuery,
-      attachmentMentionSuggestions,
-      isDefaultMentionTrigger,
-      mentionResults,
-    ],
-  );
-
-  const activeSuggestions = useMemo<readonly TypeaheadSuggestion[]>(
-    () =>
-      activeTriggerKind === "command"
-        ? orderedCommandSuggestions
-        : activeTriggerKind === "mention"
-          ? composerMentionResults.suggestions
-          : [],
-    [
-      activeTriggerKind,
-      composerMentionResults.suggestions,
-      orderedCommandSuggestions,
-    ],
-  );
-
-  const selectedSuggestionIndex = useMemo(() => {
-    if (selectedSuggestionKey === null) return -1;
-
-    return activeSuggestions.findIndex(
-      (suggestion) =>
-        typeaheadSuggestionKey(suggestion) === selectedSuggestionKey,
-    );
-  }, [activeSuggestions, selectedSuggestionKey]);
-
-  const selectedIndex = Math.max(0, selectedSuggestionIndex);
-
-  const popups = useResolvedComposerPopups(
-    suppressPluginComposerCustomizations ? null : composerView.scope.kind,
-  );
-
-  const skillSearchPopup = popups.find(
-    ({ pluginId, popup }) =>
-      pluginId === "skill-discovery" && popup.id === "find-skills",
-  );
-
-  const canFindSkills =
-    activeTrigger?.kind === "command" &&
-    activeTrigger.char === "/" &&
-    skillSearchPopup !== undefined;
-
-  const isFindSkillsSelected =
-    canFindSkills &&
-    (selectedSuggestionKey === FIND_SKILLS_SUGGESTION_KEY ||
-      (activeSuggestions.length === 0 && activeTrigger.query.length === 0));
-
-  const mentionMenuState: MentionMenuState =
-    composerMentionResults !== mentionResults
-      ? {
-          kind: "results",
-          results: composerMentionResults,
-          refreshing: mentionRefreshing,
-        }
-      : activeMentionQuery.length === 0
-        ? { kind: "hint" }
-        : mentionLoading
-          ? { kind: "loading" }
-          : mentionError
-            ? { kind: "error" }
-            : {
-                kind: "results",
-                results: mentionResults,
-                refreshing: mentionRefreshing,
-              };
-
-  const commandMenuState: CommandMenuState = commandLoading
-    ? { kind: "loading" }
-    : commandError
-      ? { kind: "error" }
-      : {
-          kind: "results",
-          suggestions: orderedCommandSuggestions,
-          isUpdating: commandUpdating,
-        };
-
-  const isCommandTriggerLiteral =
-    activeTriggerKind === "command" &&
-    !canFindSkills &&
-    !commandLoading &&
-    !commandUpdating &&
-    !commandError &&
-    commandSuggestions.length === 0;
-
-  const isBareNonDefaultMentionTrigger =
-    activeTrigger?.kind === "mention" &&
-    activeTrigger.char !== DEFAULT_PLUGIN_MENTION_TRIGGER &&
-    activeMentionQuery.length === 0;
-
-  const isUnmatchedMultiwordMention =
-    activeTriggerKind === "mention" &&
-    activeMentionQuery.includes(" ") &&
-    !mentionLoading &&
-    !mentionError &&
-    !mentionRefreshing &&
-    activeSuggestions.length === 0;
-
-  useEffect(() => {
-    if (isUnmatchedMultiwordMention) dismissUnmatchedMention();
-  }, [dismissUnmatchedMention, isUnmatchedMultiwordMention]);
-
-  const isHiddenUntilMatch =
-    composerMenu?.kind === "suggestions" &&
-    composerMenu.revealOnMatch &&
-    !canFindSkills &&
-    activeSuggestions.length === 0;
-
-  const showTypeaheadMenu =
-    !showVoiceActionGroup &&
-    activeTrigger !== null &&
-    !isCommandTriggerLiteral &&
-    !isUnmatchedMultiwordMention &&
-    !isHiddenUntilMatch &&
-    !isBareNonDefaultMentionTrigger;
-
-  useTypeaheadMenuMaxHeight(
-    typeaheadMenuRef,
-    showTypeaheadMenu && mentionMenuPlacement === "top",
-  );
-
-  const popupContribution =
-    composerMenu?.kind === "plugin"
-      ? (popups.find((popup) => popup.key === composerMenu.key) ?? null)
-      : null;
-
-  const popupOpen =
-    composerMenu?.kind === "plugin" &&
-    composerMenu.open &&
-    popupContribution !== null;
-
-  const composerMenuOpen = popupOpen || showTypeaheadMenu;
-
-  const typeaheadMenuState: TypeaheadMenuState =
-    activeTriggerKind === "command"
-      ? { trigger: "command", state: commandMenuState }
-      : { trigger: "mention", state: mentionMenuState };
-
-  useLayoutEffect(() => {
-    if (reportQueuedEditorTypeaheadLayout === null) return;
-    const menu = typeaheadMenuRef.current;
-
-    if (!composerMenuOpen || menu === null) {
-      reportQueuedEditorTypeaheadLayout({ height: 0, isOpen: false });
-
-      return;
-    }
-
-    const reportOpenLayout = () => {
-      reportQueuedEditorTypeaheadLayout({
-        height: menu.getBoundingClientRect().height,
-        isOpen: true,
-      });
-    };
-
-    reportOpenLayout();
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(reportOpenLayout);
-
-    resizeObserver?.observe(menu);
-
-    return () => {
-      resizeObserver?.disconnect();
-      reportQueuedEditorTypeaheadLayout({ height: 0, isOpen: false });
-    };
-  }, [reportQueuedEditorTypeaheadLayout, composerMenuOpen]);
-
-  useEffect(() => {
-    if (
-      selectedSuggestionKey !== null &&
-      selectedSuggestionIndex === -1 &&
-      !(canFindSkills && selectedSuggestionKey === FIND_SKILLS_SUGGESTION_KEY)
-    ) {
-      setSelectedSuggestionKey(null);
-    }
-  }, [canFindSkills, selectedSuggestionIndex, selectedSuggestionKey]);
-
-  useEffect(() => {
-    if (
-      activeTriggerKind !== "command" ||
-      !canLoadMoreCommands ||
-      activeSuggestions.length === 0
-    ) {
-      return;
-    }
-
-    const prefetchIndex = Math.max(0, activeSuggestions.length - 3);
-
-    if (selectedIndex >= prefetchIndex) {
-      loadMoreCommands();
-    }
-  }, [
-    activeSuggestions.length,
-    activeTriggerKind,
-    canLoadMoreCommands,
-    loadMoreCommands,
-    selectedIndex,
-  ]);
-
   const finishApply = useCallback(
     (appliedEditor: Editor) => {
       const nextValue = promptEditorValueFromDoc(appliedEditor.state.doc);
@@ -4107,7 +2602,12 @@ export function PromptBoxInternal({
         isRestoringAppliedMentionRef.current = false;
       });
     },
-    [scheduleRevealEditorSelection, syncTriggerState],
+    [
+      isRestoringAppliedMentionRef,
+      onChangeRef,
+      scheduleRevealEditorSelection,
+      syncTriggerState,
+    ],
   );
 
   const insertPromptMentionPill = useCallback(
@@ -4158,7 +2658,14 @@ export function PromptBoxInternal({
 
       finishApply(targetEditor);
     },
-    [finishApply, setComposerMenu],
+    [
+      dismissedTriggerRef,
+      finishApply,
+      isRestoringAppliedMentionRef,
+      setComposerMenu,
+      setSelectedSuggestionKey,
+      triggerKeyRef,
+    ],
   );
 
   useEffect(() => {
@@ -4358,7 +2865,12 @@ export function PromptBoxInternal({
       dismissedTriggerRef.current = null;
       currentEditor.commands.deleteRange({ from, to });
     }
-  }, [openPopupForPlugin, skillSearchPopup]);
+  }, [
+    composerMenuRef,
+    dismissedTriggerRef,
+    openPopupForPlugin,
+    skillSearchPopup,
+  ]);
 
   const closePopupForPlugin = useCallback(
     (pluginId: string) => {
@@ -4376,7 +2888,7 @@ export function PromptBoxInternal({
 
       return true;
     },
-    [dismissComposerMenu, popups],
+    [composerMenuRef, dismissComposerMenu, popups],
   );
 
   const focusEnd = useCallback(() => {
@@ -4446,7 +2958,13 @@ export function PromptBoxInternal({
 
       if (!isPointerCoarse) scheduleRevealEditorSelection();
     },
-    [isPointerCoarse, scheduleRevealEditorSelection],
+    [
+      isPointerCoarse,
+      mentionRangesRef,
+      onChangeRef,
+      scheduleRevealEditorSelection,
+      valueRef,
+    ],
   );
 
   const insertTypedText = useCallback(
@@ -4467,7 +2985,13 @@ export function PromptBoxInternal({
 
       if (!isPointerCoarse) scheduleRevealEditorSelection();
     },
-    [isPointerCoarse, scheduleRevealEditorSelection],
+    [
+      isPointerCoarse,
+      mentionRangesRef,
+      onChangeRef,
+      scheduleRevealEditorSelection,
+      valueRef,
+    ],
   );
 
   const focusAfterPromptAction = useCallback(
@@ -4551,7 +3075,17 @@ export function PromptBoxInternal({
         .run();
       finishApply(currentEditor);
     },
-    [finishApply, focusAfterPromptAction, triggers],
+    [
+      dismissedTriggerRef,
+      finishApply,
+      focusAfterPromptAction,
+      mentionRangesRef,
+      onChangeRef,
+      setSelectedSuggestionKey,
+      triggerKeyRef,
+      triggers,
+      valueRef,
+    ],
   );
 
   const getTextBeforeCursor = useCallback((): string | undefined => {
@@ -4569,7 +3103,7 @@ export function PromptBoxInternal({
       .trim();
 
     return beforeCursor.length > 0 ? beforeCursor : undefined;
-  }, []);
+  }, [valueRef]);
 
   const [voiceSubmitBaseline, setVoiceSubmitBaseline] = useState<string | null>(
     null,
@@ -4580,7 +3114,7 @@ export function PromptBoxInternal({
       setVoiceSubmitBaseline(valueRef.current);
       insertTextAtCursor(text);
     },
-    [insertTextAtCursor],
+    [insertTextAtCursor, valueRef],
   );
 
   useImperativeHandle(
@@ -4734,6 +3268,7 @@ export function PromptBoxInternal({
           },
     [
       composerEditorState,
+      composerMenuRef,
       insertAtCursorForPlugin,
       openPopupForPlugin,
       closePopupForPlugin,
@@ -4819,14 +3354,9 @@ export function PromptBoxInternal({
   }, [isPointerCoarse, voice]);
 
   const cancelVoiceInput = useCallback(() => {
-    if (voiceActionRevealFrameRef.current !== null) {
-      window.cancelAnimationFrame(voiceActionRevealFrameRef.current);
-      voiceActionRevealFrameRef.current = null;
-    }
-
-    setVoiceActionTransition("exiting");
+    exitVoiceAction();
     voice?.cancel();
-  }, [voice]);
+  }, [exitVoiceAction, voice]);
 
   const attachmentUploadTitle = "Uploading attachments...";
 
@@ -4866,7 +3396,12 @@ export function PromptBoxInternal({
         );
       })
       .finally(() => reservation?.cancel());
-  }, [pluginComposerHost, readySuggestion, suggestionSendable]);
+  }, [
+    pluginComposerHost,
+    readySuggestion,
+    setSentSuggestion,
+    suggestionSendable,
+  ]);
 
   const submitPrompt = useCallback(() => {
     const shouldBlurAfterSubmit = blurAfterPointerSubmitRef.current;
@@ -4882,7 +3417,7 @@ export function PromptBoxInternal({
     if (shouldBlurAfterSubmit) {
       blurPromptEditor(editorRef.current);
     }
-  }, [canPrimarySubmit, onSubmit]);
+  }, [canPrimarySubmit, onSubmit, setSuggestionEngagedKey]);
 
   useEffect(() => {
     if (
@@ -5327,6 +3862,7 @@ export function PromptBoxInternal({
       postCompositionKeyDownEvents,
       resetHistorySession,
       selectedIndex,
+      setSelectedSuggestionKey,
       readySuggestion,
       setPendingCommandSubmit,
       showTypeaheadMenu,

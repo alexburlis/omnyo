@@ -159,30 +159,10 @@ function executionOptionsResponse(): SystemExecutionOptionsResponse {
       }),
     ],
     models: [
-      {
-        id: "global-model",
-        model: "global-model",
-        displayName: "Global Model",
-        description: "",
-        supportedReasoningEfforts: [
-          { reasoningEffort: "medium", description: "" },
-          { reasoningEffort: "high", description: "" },
-        ],
-        defaultReasoningEffort: "medium",
+      makeModelEntry("global-model", "Global Model", ["medium", "high"], {
         isDefault: true,
-      },
-      {
-        id: "project-model",
-        model: "project-model",
-        displayName: "Project Model",
-        description: "",
-        supportedReasoningEfforts: [
-          { reasoningEffort: "medium", description: "" },
-          { reasoningEffort: "high", description: "" },
-        ],
-        defaultReasoningEffort: "medium",
-        isDefault: false,
-      },
+      }),
+      makeModelEntry("project-model", "Project Model", ["medium", "high"]),
     ],
     selectedOnlyModels: [],
     permissionCeiling: "full",
@@ -201,31 +181,19 @@ function providerExecutionOptionsResponse(
   return {
     ...base,
     models: [
-      {
-        id: `${modelPrefix}-default`,
-        model: `${modelPrefix}-default`,
-        displayName: `${modelPrefix} default`,
-        description: "",
-        supportedReasoningEfforts: [
-          { reasoningEffort: "low", description: "" },
-          { reasoningEffort: "medium", description: "" },
-          { reasoningEffort: "high", description: "" },
-        ],
-        defaultReasoningEffort: isProjectProvider ? "high" : "low",
-        isDefault: true,
-      },
-      {
-        id: `${modelPrefix}-remembered`,
-        model: `${modelPrefix}-remembered`,
-        displayName: `${modelPrefix} remembered`,
-        description: "",
-        supportedReasoningEfforts: [
-          { reasoningEffort: "medium", description: "" },
-          { reasoningEffort: "high", description: "" },
-        ],
-        defaultReasoningEffort: "medium",
-        isDefault: false,
-      },
+      makeModelEntry(
+        `${modelPrefix}-default`,
+        `${modelPrefix} default`,
+        ["low", "medium", "high"],
+        {
+          defaultReasoningEffort: isProjectProvider ? "high" : "low",
+          isDefault: true,
+        },
+      ),
+      makeModelEntry(`${modelPrefix}-remembered`, `${modelPrefix} remembered`, [
+        "medium",
+        "high",
+      ]),
     ],
   };
 }
@@ -278,30 +246,16 @@ function claudeExecutionOptionsResponse(): SystemExecutionOptionsResponse {
       }),
     ],
     models: [
-      {
-        id: "claude-opus-4-8[1m]",
-        model: "claude-opus-4-8[1m]",
-        displayName: "Opus 4.8 (1M)",
-        description: "",
-        supportedReasoningEfforts: [
-          { reasoningEffort: "medium", description: "" },
-          { reasoningEffort: "high", description: "" },
-        ],
-        defaultReasoningEffort: "high",
-        isDefault: true,
-      },
-      {
-        id: "claude-sonnet-5",
-        model: "claude-sonnet-5",
-        displayName: "Sonnet 5",
-        description: "",
-        supportedReasoningEfforts: [
-          { reasoningEffort: "medium", description: "" },
-          { reasoningEffort: "high", description: "" },
-        ],
-        defaultReasoningEffort: "medium",
-        isDefault: false,
-      },
+      makeModelEntry(
+        "claude-opus-4-8[1m]",
+        "Opus 4.8 (1M)",
+        ["medium", "high"],
+        {
+          defaultReasoningEffort: "high",
+          isDefault: true,
+        },
+      ),
+      makeModelEntry("claude-sonnet-5", "Sonnet 5", ["medium", "high"]),
     ],
     selectedOnlyModels: [],
     permissionCeiling: "full",
@@ -326,6 +280,47 @@ function setProjectScopedValue(baseKey: string, value: string): void {
     getProjectScopedStorageKey(baseKey, PROJECT_ID),
     value,
   );
+}
+
+function makeModelEntry(
+  id: string,
+  displayName: string,
+  efforts: readonly ("low" | "medium" | "high" | "xhigh" | "max")[],
+  overrides: Partial<SystemExecutionOptionsResponse["models"][number]> = {},
+): SystemExecutionOptionsResponse["models"][number] {
+  return {
+    id,
+    model: id,
+    displayName,
+    description: "",
+    supportedReasoningEfforts: efforts.map((reasoningEffort) => ({
+      reasoningEffort,
+      description: "",
+    })),
+    defaultReasoningEffort: "medium",
+    isDefault: false,
+    ...overrides,
+  };
+}
+
+function mountCreationOptions(
+  options?: Parameters<typeof useThreadCreationOptions>[0],
+  setupQueryClient?: (queryClient: QueryClient) => void,
+) {
+  const { queryClient, wrapper } = createQueryClientTestHarness();
+  setupQueryClient?.(queryClient);
+
+  return {
+    queryClient,
+    wrapper,
+    ...renderHook(
+      () =>
+        options === undefined
+          ? useThreadCreationOptions()
+          : useThreadCreationOptions(options),
+      { wrapper },
+    ),
+  };
 }
 
 beforeEach(() => {
@@ -384,18 +379,13 @@ describe("useThreadCreationOptions", () => {
           ? discovery.promise
           : Promise.resolve(unknown),
       );
-      const { wrapper } = createQueryClientTestHarness();
 
-      const { result } = renderHook(
-        () =>
-          useThreadCreationOptions({
-            scope,
-            initialProviderId: GLOBAL_PROVIDER_ID,
-            initialModel: "global-model",
-            initialReasoningLevel: "high",
-          }),
-        { wrapper },
-      );
+      const { result } = mountCreationOptions({
+        scope,
+        initialProviderId: GLOBAL_PROVIDER_ID,
+        initialModel: "global-model",
+        initialReasoningLevel: "high",
+      });
 
       await waitFor(() =>
         expect(sdk.system.executionOptions).toHaveBeenCalledWith(
@@ -453,18 +443,13 @@ describe("useThreadCreationOptions", () => {
         args?.selectedModel ? { ...unknown, modelNotice: notice } : unknown,
       ),
     );
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "global-model",
-          initialReasoningLevel: "high",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: "global-model",
+      initialReasoningLevel: "high",
+    });
 
     await waitFor(() => expect(result.current.modelNotice).toEqual(notice));
     expect(result.current.selectedModel).toBe("global-model");
@@ -485,17 +470,12 @@ describe("useThreadCreationOptions", () => {
     vi.mocked(sdk.system.executionOptions).mockResolvedValue(
       claudeExecutionOptionsResponse(),
     );
-    const { wrapper } = createQueryClientTestHarness();
     const profileId = "11111111-1111-4111-8111-111111111111";
-    renderHook(
-      () =>
-        useThreadCreationOptions({
-          ...claudeThreadCreationArgs("profile-thread", "claude-opus-4-8[1m]"),
-          environmentHostId: "host-native",
-          claudeProjectId: PROJECT_ID,
-        }),
-      { wrapper },
-    );
+    mountCreationOptions({
+      ...claudeThreadCreationArgs("profile-thread", "claude-opus-4-8[1m]"),
+      environmentHostId: "host-native",
+      claudeProjectId: PROJECT_ID,
+    });
 
     await waitFor(() =>
       expect(sdk.providers.claudeProfiles.list).toHaveBeenCalled(),
@@ -527,25 +507,23 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("shows each new model's approval default and keeps explicit choices local to that model", async () => {
-    const { wrapper, queryClient } = createQueryClientTestHarness();
-    queryClient.setQueryData(systemConfigQueryKey(), {
-      generalSettings: {
-        ...defaultAppSettings,
-        defaultPermissionMode: "accept-edits",
-        modelPermissionModes: {
-          [GLOBAL_PROVIDER_ID]: { "project-model": "full" },
-        },
+    const { result } = mountCreationOptions(
+      {
+        scope: "new-thread",
+        initialProviderId: GLOBAL_PROVIDER_ID,
+        initialModel: "global-model",
       },
-    });
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "global-model",
-        }),
-      { wrapper },
+      (queryClient) => {
+        queryClient.setQueryData(systemConfigQueryKey(), {
+          generalSettings: {
+            ...defaultAppSettings,
+            defaultPermissionMode: "accept-edits",
+            modelPermissionModes: {
+              [GLOBAL_PROVIDER_ID]: { "project-model": "full" },
+            },
+          },
+        });
+      },
     );
 
     await waitFor(() =>
@@ -558,20 +536,21 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("does not apply new-chat approval defaults to an existing chat", async () => {
-    const { wrapper, queryClient } = createQueryClientTestHarness();
-    queryClient.setQueryData(systemConfigQueryKey(), {
-      generalSettings: { ...defaultAppSettings, defaultPermissionMode: "full" },
-    });
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "global-model",
-          initialPermissionMode: "accept-edits",
-        }),
-      { wrapper },
+    const { result } = mountCreationOptions(
+      {
+        scope: "component-local",
+        initialProviderId: GLOBAL_PROVIDER_ID,
+        initialModel: "global-model",
+        initialPermissionMode: "accept-edits",
+      },
+      (queryClient) => {
+        queryClient.setQueryData(systemConfigQueryKey(), {
+          generalSettings: {
+            ...defaultAppSettings,
+            defaultPermissionMode: "full",
+          },
+        });
+      },
     );
 
     await waitFor(() =>
@@ -590,10 +569,7 @@ describe("useThreadCreationOptions", () => {
       () => new Promise(() => undefined),
     );
 
-    const { result } = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const { result } = mountCreationOptions({ scope: "new-thread" });
 
     expect(result.current.isLoadingModels).toBe(true);
     expect(result.current.selectedProviderId).toBe("codex");
@@ -622,10 +598,7 @@ describe("useThreadCreationOptions", () => {
 
     vi.mocked(sdk.system.executionOptions).mockReturnValue(optionsPromise);
 
-    const { result } = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const { result } = mountCreationOptions({ scope: "new-thread" });
 
     act(() => {
       result.current.setSelectedProviderId("codex");
@@ -679,10 +652,7 @@ describe("useThreadCreationOptions", () => {
       providerExecutionOptionsResponse(args?.providerId),
     );
 
-    const { result } = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const { result } = mountCreationOptions({ scope: "new-thread" });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("global-default");
@@ -703,47 +673,22 @@ describe("useThreadCreationOptions", () => {
     vi.mocked(sdk.system.executionOptions).mockResolvedValue({
       ...response,
       models: [
-        {
-          id: "wide-model",
-          model: "wide-model",
-          displayName: "Wide Model",
-          description: "",
-          supportedReasoningEfforts: [
-            { reasoningEffort: "low", description: "" },
-            { reasoningEffort: "medium", description: "" },
-            { reasoningEffort: "high", description: "" },
-            { reasoningEffort: "xhigh", description: "" },
-            { reasoningEffort: "max", description: "" },
-          ],
-          defaultReasoningEffort: "medium",
-          isDefault: true,
-        },
-        {
-          id: "short-model",
-          model: "short-model",
-          displayName: "Short Model",
-          description: "",
-          supportedReasoningEfforts: [
-            { reasoningEffort: "low", description: "" },
-            { reasoningEffort: "medium", description: "" },
-            { reasoningEffort: "high", description: "" },
-          ],
-          defaultReasoningEffort: "medium",
-          isDefault: false,
-        },
+        makeModelEntry(
+          "wide-model",
+          "Wide Model",
+          ["low", "medium", "high", "xhigh", "max"],
+          { isDefault: true },
+        ),
+        makeModelEntry("short-model", "Short Model", ["low", "medium", "high"]),
       ],
     });
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "wide-model",
-          initialReasoningLevel: "max",
-        }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "new-thread",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: "wide-model",
+      initialReasoningLevel: "max",
+    });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("wide-model");
@@ -777,10 +722,7 @@ describe("useThreadCreationOptions", () => {
       providerExecutionOptionsResponse(args?.providerId),
     );
 
-    const { result } = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const { result } = mountCreationOptions({ scope: "new-thread" });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("global-default");
@@ -826,10 +768,7 @@ describe("useThreadCreationOptions", () => {
       providerExecutionOptionsResponse(args?.providerId),
     );
 
-    const { result } = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const { result } = mountCreationOptions({ scope: "new-thread" });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("global-default");
@@ -888,16 +827,12 @@ describe("useThreadCreationOptions", () => {
       };
     });
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          resetKey: "thr_tiers",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialServiceTier: "default",
-        }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      resetKey: "thr_tiers",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialServiceTier: "default",
+    });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("global-default");
@@ -1002,10 +937,7 @@ describe("useThreadCreationOptions", () => {
       JSON.stringify({ daybreak: true }),
     );
 
-    const { result } = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const { result } = mountCreationOptions({ scope: "new-thread" });
 
     await waitFor(() => {
       expect(result.current.providerOptions).toHaveLength(2);
@@ -1017,15 +949,11 @@ describe("useThreadCreationOptions", () => {
       result.current.sessionOptionSelectionsForProvider(GLOBAL_PROVIDER_ID),
     ).toEqual({});
 
-    const overridden = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          sessionOptionSelections: { daybreak: false },
-        }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const overridden = mountCreationOptions({
+      scope: "component-local",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      sessionOptionSelections: { daybreak: false },
+    });
 
     await waitFor(() => {
       expect(overridden.result.current.providerOptions).toHaveLength(2);
@@ -1042,12 +970,8 @@ describe("useThreadCreationOptions", () => {
     vi.mocked(sdk.system.executionOptions).mockImplementation(async (args) =>
       providerExecutionOptionsResponse(args?.providerId),
     );
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result, unmount } = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper },
-    );
+    const { result, unmount } = mountCreationOptions({ scope: "new-thread" });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("global-default");
@@ -1091,10 +1015,7 @@ describe("useThreadCreationOptions", () => {
 
     unmount();
 
-    const reloaded = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const reloaded = mountCreationOptions({ scope: "new-thread" });
 
     await waitFor(() => {
       expect(reloaded.result.current.selectedProviderId).toBe(
@@ -1117,12 +1038,8 @@ describe("useThreadCreationOptions", () => {
     vi.mocked(sdk.system.executionOptions).mockImplementation(async (args) =>
       daybreakExecutionOptionsResponse(args?.providerId),
     );
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result, unmount } = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper },
-    );
+    const { result, unmount } = mountCreationOptions({ scope: "new-thread" });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("global-default");
@@ -1158,10 +1075,7 @@ describe("useThreadCreationOptions", () => {
 
     unmount();
 
-    const reloaded = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper: createQueryClientTestHarness().wrapper },
-    );
+    const reloaded = mountCreationOptions({ scope: "new-thread" });
 
     act(() => {
       reloaded.result.current.setSelectedProviderId(GLOBAL_PROVIDER_ID);
@@ -1182,18 +1096,12 @@ describe("useThreadCreationOptions", () => {
     vi.mocked(sdk.system.executionOptions).mockImplementation(async (args) =>
       daybreakExecutionOptionsResponse(args?.providerId),
     );
-    const threadSelections = { daybreak: false };
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          sessionOptionSelections: threadSelections,
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      sessionOptionSelections: { daybreak: false },
+    });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("global-default");
@@ -1261,18 +1169,13 @@ describe("useThreadCreationOptions", () => {
         { ...untiered, supportedServiceTiers: [] },
       ],
     });
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: tiered.model,
-          initialServiceTier: "ultrafast",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: tiered.model,
+      initialServiceTier: "ultrafast",
+    });
 
     await waitFor(() =>
       expect(result.current.serviceTierOptions).toEqual([
@@ -1303,20 +1206,16 @@ describe("useThreadCreationOptions", () => {
   ])(
     "hides saved fast choices when the selected provider disallows them: %j",
     async (generalSettings) => {
-      const { wrapper, queryClient } = createQueryClientTestHarness();
-      queryClient.setQueryData(systemConfigQueryKey(), {
-        generalSettings,
-      });
-
-      const { result } = renderHook(
-        () =>
-          useThreadCreationOptions({
-            scope: "component-local",
-            initialProviderId: GLOBAL_PROVIDER_ID,
-            initialModel: "global-model",
-            initialServiceTier: "fast",
-          }),
-        { wrapper },
+      const { result } = mountCreationOptions(
+        {
+          scope: "component-local",
+          initialProviderId: GLOBAL_PROVIDER_ID,
+          initialModel: "global-model",
+          initialServiceTier: "fast",
+        },
+        (queryClient) => {
+          queryClient.setQueryData(systemConfigQueryKey(), { generalSettings });
+        },
       );
 
       await waitFor(() =>
@@ -1334,16 +1233,11 @@ describe("useThreadCreationOptions", () => {
     vi.mocked(sdk.system.executionOptions).mockImplementation(async (args) =>
       providerExecutionOptionsResponse(args?.providerId),
     );
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+    });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("global-default");
@@ -1386,17 +1280,12 @@ describe("useThreadCreationOptions", () => {
         ...response.models.slice(1),
       ],
     });
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "global-model",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: "global-model",
+    });
 
     await waitFor(() => {
       expect(result.current.modelOptions[0]).toMatchObject({
@@ -1437,26 +1326,18 @@ describe("useThreadCreationOptions", () => {
       "host:project-host:local",
     );
 
-    const { wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          preferenceProjectId: PROJECT_ID,
-          resolveProviderRouting: (value) =>
-            value === "provider:project-checkout"
-              ? { hostId: "project-host" }
-              : {},
-          initialProviderId: "initial-provider",
-          initialModel: "initial-model",
-          initialServiceTier: "fast",
-          initialReasoningLevel: "medium",
-          initialPermissionMode: "full",
-          initialEnvironmentSelectionValue: "provider:git-worktree",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "new-thread",
+      preferenceProjectId: PROJECT_ID,
+      resolveProviderRouting: (value) =>
+        value === "provider:project-checkout" ? { hostId: "project-host" } : {},
+      initialProviderId: "initial-provider",
+      initialModel: "initial-model",
+      initialServiceTier: "fast",
+      initialReasoningLevel: "medium",
+      initialPermissionMode: "full",
+      initialEnvironmentSelectionValue: "provider:git-worktree",
+    });
 
     await waitFor(() => {
       expect(sdk.system.executionOptions).toHaveBeenCalledWith(
@@ -1499,20 +1380,15 @@ describe("useThreadCreationOptions", () => {
       ...executionOptionsResponse(),
       permissionCeiling: "auto",
     });
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          preferenceProjectId: PROJECT_ID,
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "global-model",
-          initialPermissionMode: "full",
-          initialEnvironmentSelectionValue: "host:capped-host:local",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "new-thread",
+      preferenceProjectId: PROJECT_ID,
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: "global-model",
+      initialPermissionMode: "full",
+      initialEnvironmentSelectionValue: "host:capped-host:local",
+    });
 
     await waitFor(() => {
       expect(
@@ -1544,32 +1420,31 @@ describe("useThreadCreationOptions", () => {
         resolveExecutionOptions = resolve;
       }),
     );
-    const { wrapper, queryClient } = createQueryClientTestHarness();
-    queryClient.setQueryData(hostsQueryKey(), [
-      {
-        id: "capped-host",
-        name: "capped",
-        type: "persistent",
-        status: "connected",
-        maxPermissionMode: "accept-edits",
-        lastSeenAt: null,
-        lastRejectedProtocolVersion: null,
-        runtimeVersion: null,
-        createdAt: 0,
-        updatedAt: 0,
-      },
-    ]);
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          preferenceProjectId: PROJECT_ID,
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialPermissionMode: "full",
-          initialEnvironmentSelectionValue: "host:capped-host:local",
-        }),
-      { wrapper },
+    const { result } = mountCreationOptions(
+      {
+        scope: "new-thread",
+        preferenceProjectId: PROJECT_ID,
+        initialProviderId: GLOBAL_PROVIDER_ID,
+        initialPermissionMode: "full",
+        initialEnvironmentSelectionValue: "host:capped-host:local",
+      },
+      (queryClient) => {
+        queryClient.setQueryData(hostsQueryKey(), [
+          {
+            id: "capped-host",
+            name: "capped",
+            type: "persistent",
+            status: "connected",
+            maxPermissionMode: "accept-edits",
+            lastSeenAt: null,
+            lastRejectedProtocolVersion: null,
+            runtimeVersion: null,
+            createdAt: 0,
+            updatedAt: 0,
+          },
+        ]);
+      },
     );
 
     await waitFor(() => {
@@ -1583,16 +1458,10 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("persists new-thread environment selection under the project key", () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          preferenceProjectId: PROJECT_ID,
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "new-thread",
+      preferenceProjectId: PROJECT_ID,
+    });
 
     act(() => {
       result.current.setEnvironmentSelectionValue("host:project-host:worktree");
@@ -1609,20 +1478,15 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("migrates a stored legacy worktree selection to the worktree provider", () => {
-    const { wrapper } = createQueryClientTestHarness();
     window.localStorage.setItem(
       getProjectScopedStorageKey("omnyo.promptbox.environment", PROJECT_ID),
       "host:project-host:worktree",
     );
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          preferenceProjectId: PROJECT_ID,
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "new-thread",
+      preferenceProjectId: PROJECT_ID,
+    });
 
     expect(result.current.environmentSelectionValue).toBe(
       "provider:git-worktree",
@@ -1630,22 +1494,20 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("routes a host-scoped component-local catalog by the environment's host", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    seedDeclaredCatalogScope(queryClient, "claude-code", "host");
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          environmentId: "env_follow_up",
-          environmentHostId: "host_follow_up",
-          resetKey: "thr_host_scoped",
-          initialProviderId: "claude-code",
-          initialModel: "claude-opus-5",
-          initialReasoningLevel: "medium",
-          initialPermissionMode: "full",
-        }),
-      { wrapper },
+    const { result } = mountCreationOptions(
+      {
+        scope: "component-local",
+        environmentId: "env_follow_up",
+        environmentHostId: "host_follow_up",
+        resetKey: "thr_host_scoped",
+        initialProviderId: "claude-code",
+        initialModel: "claude-opus-5",
+        initialReasoningLevel: "medium",
+        initialPermissionMode: "full",
+      },
+      (queryClient) => {
+        seedDeclaredCatalogScope(queryClient, "claude-code", "host");
+      },
     );
 
     await waitFor(() => {
@@ -1717,22 +1579,20 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("keeps a workspace-scoped component-local catalog routed by environment", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
-    seedDeclaredCatalogScope(queryClient, "pi", "workspace");
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          environmentId: "env_follow_up",
-          environmentHostId: "host_follow_up",
-          resetKey: "thr_workspace_scoped",
-          initialProviderId: "pi",
-          initialModel: "anthropic/opus",
-          initialReasoningLevel: "medium",
-          initialPermissionMode: "full",
-        }),
-      { wrapper },
+    const { result } = mountCreationOptions(
+      {
+        scope: "component-local",
+        environmentId: "env_follow_up",
+        environmentHostId: "host_follow_up",
+        resetKey: "thr_workspace_scoped",
+        initialProviderId: "pi",
+        initialModel: "anthropic/opus",
+        initialReasoningLevel: "medium",
+        initialPermissionMode: "full",
+      },
+      (queryClient) => {
+        seedDeclaredCatalogScope(queryClient, "pi", "workspace");
+      },
     );
 
     await waitFor(() => {
@@ -1750,22 +1610,16 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("loads provider composer actions for environmentless component-local threads", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          environmentId: undefined,
-          resetKey: "thr_environmentless",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "global-model",
-          initialServiceTier: "default",
-          initialReasoningLevel: "medium",
-          initialPermissionMode: "accept-edits",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      environmentId: undefined,
+      resetKey: "thr_environmentless",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: "global-model",
+      initialServiceTier: "default",
+      initialReasoningLevel: "medium",
+      initialPermissionMode: "accept-edits",
+    });
 
     await waitFor(() => {
       expect(sdk.system.executionOptions).toHaveBeenCalledWith(
@@ -1786,20 +1640,14 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("keeps a missing component-local model explicit instead of choosing a fallback", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          resetKey: "thr_stale_model",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "claude-mythos-5",
-          initialReasoningLevel: "high",
-          initialPermissionMode: "full",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      resetKey: "thr_stale_model",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: "claude-mythos-5",
+      initialReasoningLevel: "high",
+      initialPermissionMode: "full",
+    });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("claude-mythos-5");
@@ -1808,20 +1656,14 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("preserves a stale project model default instead of silently replacing it", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          preferenceProjectId: PROJECT_ID,
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "removed-project-default",
-          initialReasoningLevel: "high",
-          initialPermissionMode: "full",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "new-thread",
+      preferenceProjectId: PROJECT_ID,
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: "removed-project-default",
+      initialReasoningLevel: "high",
+      initialPermissionMode: "full",
+    });
 
     await waitFor(() => {
       expect(result.current.selectedModel).toBe("removed-project-default");
@@ -1838,20 +1680,15 @@ describe("useThreadCreationOptions", () => {
         detail: null,
       },
     });
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          resetKey: "thr_model_discovery_failure",
-          initialProviderId: GLOBAL_PROVIDER_ID,
-          initialModel: "still-valid-model",
-          initialReasoningLevel: "high",
-          initialPermissionMode: "full",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      resetKey: "thr_model_discovery_failure",
+      initialProviderId: GLOBAL_PROVIDER_ID,
+      initialModel: "still-valid-model",
+      initialReasoningLevel: "high",
+      initialPermissionMode: "full",
+    });
 
     await waitFor(() => {
       expect(result.current.modelLoadFailed).toBe(true);
@@ -1870,20 +1707,15 @@ describe("useThreadCreationOptions", () => {
         resolveOptions = resolve;
       }),
     );
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "component-local",
-          resetKey: "thr_claude_preload",
-          initialProviderId: "claude-code",
-          initialModel: "claude-mythos-5",
-          initialReasoningLevel: "high",
-          initialPermissionMode: "full",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "component-local",
+      resetKey: "thr_claude_preload",
+      initialProviderId: "claude-code",
+      initialModel: "claude-mythos-5",
+      initialReasoningLevel: "high",
+      initialPermissionMode: "full",
+    });
 
     expect(result.current.modelOptions).toEqual([]);
     expect(result.current.selectedModel).toBe("claude-mythos-5");
@@ -1904,12 +1736,8 @@ describe("useThreadCreationOptions", () => {
       claudeExecutionOptionsResponse(),
     );
 
-    const first = renderHook(
-      () =>
-        useThreadCreationOptions(
-          claudeThreadCreationArgs("thr_cached_first", "claude-opus-4-8[1m]"),
-        ),
-      { wrapper: createQueryClientTestHarness().wrapper },
+    const first = mountCreationOptions(
+      claudeThreadCreationArgs("thr_cached_first", "claude-opus-4-8[1m]"),
     );
 
     await waitFor(() => {
@@ -1929,12 +1757,8 @@ describe("useThreadCreationOptions", () => {
       }),
     );
 
-    const second = renderHook(
-      () =>
-        useThreadCreationOptions(
-          claudeThreadCreationArgs("thr_cached_second", "claude-sonnet-5"),
-        ),
-      { wrapper: createQueryClientTestHarness().wrapper },
+    const second = mountCreationOptions(
+      claudeThreadCreationArgs("thr_cached_second", "claude-sonnet-5"),
     );
 
     await waitFor(() => {
@@ -1955,9 +1779,7 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("lets the server resolve the catalog default when no selection exists", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    renderHook(() => useThreadCreationOptions(), { wrapper });
+    mountCreationOptions();
 
     await waitFor(() => {
       expect(sdk.system.executionOptions).toHaveBeenCalledWith(
@@ -1980,22 +1802,17 @@ describe("useThreadCreationOptions", () => {
         ? readyProviderStates(PROJECT_PROVIDER_ID)
         : readyProviderStates(GLOBAL_PROVIDER_ID),
     );
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          preferReadyProviderWhenUnset: true,
-          resolveProviderRouting: (value) =>
-            value === "provider:project-checkout"
-              ? { hostId: "remote-host" }
-              : value === "provider:git-worktree"
-                ? { hostId: "second-host" }
-                : {},
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "new-thread",
+      preferReadyProviderWhenUnset: true,
+      resolveProviderRouting: (value) =>
+        value === "provider:project-checkout"
+          ? { hostId: "remote-host" }
+          : value === "provider:git-worktree"
+            ? { hostId: "second-host" }
+            : {},
+    });
 
     await waitFor(() => {
       expect(sdk.system.providerStates).toHaveBeenCalledWith({
@@ -2045,12 +1862,8 @@ describe("useThreadCreationOptions", () => {
           }
         : providerExecutionOptionsResponse(args?.providerId),
     );
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () => useThreadCreationOptions({ scope: "new-thread" }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({ scope: "new-thread" });
 
     await waitFor(() => {
       expect(sdk.system.executionOptions).toHaveBeenCalledWith(
@@ -2090,17 +1903,12 @@ describe("useThreadCreationOptions", () => {
           }
         : providerExecutionOptionsResponse(args?.providerId),
     );
-    const { wrapper } = createQueryClientTestHarness();
 
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-          initialProviderId: PROJECT_PROVIDER_ID,
-          initialModel: "project-remembered",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({
+      scope: "new-thread",
+      initialProviderId: PROJECT_PROVIDER_ID,
+      initialModel: "project-remembered",
+    });
 
     await waitFor(() => {
       expect(result.current.selectedProviderId).toBe(GLOBAL_PROVIDER_ID);
@@ -2113,15 +1921,7 @@ describe("useThreadCreationOptions", () => {
   });
 
   it("routes reusable root-composer worktrees through their environment", async () => {
-    const { wrapper } = createQueryClientTestHarness();
-
-    const { result } = renderHook(
-      () =>
-        useThreadCreationOptions({
-          scope: "new-thread",
-        }),
-      { wrapper },
-    );
+    const { result } = mountCreationOptions({ scope: "new-thread" });
 
     act(() => {
       result.current.setEnvironmentSelectionValue("reuse:env-remote");

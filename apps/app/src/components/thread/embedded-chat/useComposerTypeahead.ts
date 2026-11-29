@@ -10,11 +10,13 @@ import { usePromptMentions } from "@/hooks/usePromptMentions";
 
 interface UseComposerTypeaheadArgs {
   projectId: string;
-  mentionsProjectId?: string;
+  mentionsProjectId?: string | null;
   providerId: string;
   commandScope?: "new-thread" | "thread";
   environmentId: string | null;
-  currentThreadId: string;
+  hostId?: string | null;
+  currentThreadId?: string;
+  threadStorageThreadId?: string;
   selectedProviderComposerActions:
     | readonly ProviderComposerAction[]
     | undefined;
@@ -33,16 +35,26 @@ export function useComposerTypeahead({
   providerId,
   commandScope = "thread",
   environmentId,
+  hostId,
   currentThreadId,
+  threadStorageThreadId,
   selectedProviderComposerActions,
   threadProviderCommands,
   resolveMentionLink,
 }: UseComposerTypeaheadArgs): UseComposerTypeaheadResult {
-  const promptMentions = usePromptMentions(mentionsProjectId ?? projectId, {
-    currentThreadId,
-    environmentId,
-    threadStorageThreadId: currentThreadId,
-  });
+  const promptMentions = usePromptMentions(
+    mentionsProjectId === null ? undefined : (mentionsProjectId ?? projectId),
+    {
+      ...(currentThreadId !== undefined ? { currentThreadId } : {}),
+      environmentId,
+      ...(hostId !== undefined ? { hostId } : {}),
+      ...(threadStorageThreadId !== undefined
+        ? { threadStorageThreadId }
+        : currentThreadId !== undefined
+          ? { threadStorageThreadId: currentThreadId }
+          : {}),
+    },
+  );
 
   const [commandState, setCommandState] = useState<{
     query: string | null;
@@ -65,6 +77,7 @@ export function useComposerTypeahead({
     promptActions,
     threadProviderCommands: threadProviderCommands ?? null,
     environmentId,
+    ...(hostId !== undefined ? { hostId } : {}),
     query: commandState.query,
   });
 

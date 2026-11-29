@@ -7,7 +7,9 @@ vi.mock("@/hooks/useHostDaemon", () => ({ useHostDaemon: () => nativeHost }));
 import { buildMessageClipboardHtml } from "../../lib/message-clipboard";
 
 import { MOTION_DURATION_MS, MOTION_EASE } from "@omnyo/shared-ui/motion";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import { renderWithProviders } from "@/test/renderWithProviders";
+import { createVoiceConfigMock } from "@/test/mocks/composer";
+import { stubMatchMedia } from "@/test/mocks/browser-apis";
 import { focusPaneComposer } from "@/lib/pane-composer-focus";
 import {
   AttachmentOpenerContext,
@@ -104,9 +106,11 @@ import type {
 const render = (
   ui: Parameters<typeof renderWithoutProviders>[0],
   options?: Parameters<typeof renderWithoutProviders>[1],
-) => renderWithoutProviders(ui, { wrapper: TooltipProvider, ...options });
+) => renderWithProviders(ui, { tooltip: true, ...options });
 
 type PromptBoxProps = ComponentProps<typeof PromptBoxInternal>;
+
+const voiceConfig = createVoiceConfigMock;
 
 function pluginRegistrationSet(
   composerCustomizations: NonNullable<
@@ -158,6 +162,49 @@ function createPromptBoxProps(
     },
     ...overrides,
   };
+}
+
+function renderBox(overrides: Partial<PromptBoxProps> = {}) {
+  return render(<PromptBoxInternal {...createPromptBoxProps(overrides)} />);
+}
+
+function rerenderBox(
+  view: ReturnType<typeof render>,
+  overrides: Partial<PromptBoxProps> = {},
+) {
+  view.rerender(<PromptBoxInternal {...createPromptBoxProps(overrides)} />);
+}
+
+function VoiceTranscriptHarness({
+  disabled = false,
+  onSubmit,
+  promptBoxRef,
+}: {
+  disabled?: boolean;
+  onSubmit: (value: string) => void;
+  promptBoxRef: RefObject<PromptBoxHandle | null>;
+}) {
+  const [value, setValue] = useState("Existing prompt");
+
+  const [state, setState] = useState<"transcribing" | "idle">("transcribing");
+
+  return (
+    <>
+      <PromptBoxInternal
+        {...createPromptBoxProps({
+          value,
+          onChange: (next) => setValue(next),
+          onSubmit: () => onSubmit(value),
+          submission: disabled ? { disabled: true } : undefined,
+          voice: voiceConfig({ state }),
+        })}
+        promptBoxRef={promptBoxRef}
+      />
+      <button type="button" onClick={() => setState("idle")}>
+        Finish transcription
+      </button>
+    </>
+  );
 }
 
 interface MentionStatus {
@@ -628,21 +675,7 @@ function pasteClipboard({
 }
 
 function mockPointerCoarse(matches: boolean): () => void {
-  const originalMatchMedia = window.matchMedia;
-  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches,
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  }));
-
-  return () => {
-    window.matchMedia = originalMatchMedia;
-  };
+  return stubMatchMedia(() => matches);
 }
 
 function mockNavigatorIdentity({
@@ -718,11 +751,7 @@ afterEach(async () => {
 
 describe("suppressPromptEditorAnchorActivation", () => {
   it("restores the editor selection when pane navigation returns focus", async () => {
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({ value: "Retained draft" })}
-      />,
-    );
+    renderBox({ value: "Retained draft" });
     const element = getPromptEditorElement() as TiptapEditorHTMLElement;
     const editor = element.editor;
 
@@ -1646,7 +1675,7 @@ describe("PromptBoxInternal controlled value sync", () => {
     const restoreMatchMedia = mockPointerCoarse(true);
 
     try {
-      render(<PromptBoxInternal {...createPromptBoxProps()} />);
+      renderBox();
 
       await waitFor(() =>
         expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
@@ -1822,11 +1851,7 @@ describe("PromptBoxInternal controlled value sync", () => {
     try {
       const onChange = vi.fn();
       const promptBoxRef = createRef<PromptBoxHandle>();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({ onChange, promptBoxRef })}
-        />,
-      );
+      renderBox({ onChange, promptBoxRef });
 
       await waitFor(() => expect(promptBoxRef.current).not.toBeNull());
       const outsideTarget = document.createElement("button");
@@ -1849,23 +1874,10 @@ describe("PromptBoxInternal controlled value sync", () => {
     try {
       const start = vi.fn();
       const promptBoxRef = createRef<PromptBoxHandle>();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            promptBoxRef,
-            voice: {
-              state: "idle",
-              microphoneWarning: null,
-              isSupported: true,
-              stream: null,
-              start,
-              stop: vi.fn(),
-              send: vi.fn(),
-              cancel: vi.fn(),
-            },
-          })}
-        />,
-      );
+      renderBox({
+        promptBoxRef,
+        voice: voiceConfig({ state: "idle", start }),
+      });
 
       await waitFor(() => expect(promptBoxRef.current).not.toBeNull());
       const editor = getPromptEditorElement();
@@ -2060,20 +2072,16 @@ describe("PromptBoxInternal controlled value sync", () => {
 describe("PromptBoxInternal submit shortcuts", () => {
   it("accepts a file-only draft while uploads prepare its immutable send", () => {
     const onSubmit = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          onSubmit,
-          attachments: {
-            isAttaching: true,
-            acceptWhileUploading: true,
-            pendingUploads: [
-              { id: "pending", file: new File(["pending"], "pending.txt") },
-            ],
-          },
-        })}
-      />,
-    );
+    renderBox({
+      onSubmit,
+      attachments: {
+        isAttaching: true,
+        acceptWhileUploading: true,
+        pendingUploads: [
+          { id: "pending", file: new File(["pending"], "pending.txt") },
+        ],
+      },
+    });
     const submit = screen.getByRole("button", { name: "Submit (Enter)" });
     expect(submit.hasAttribute("disabled")).toBe(false);
     fireEvent.click(submit);
@@ -2081,14 +2089,10 @@ describe("PromptBoxInternal submit shortcuts", () => {
   });
   it("exposes the disabled submit reason as its label and hover tooltip", async () => {
     const reason = "Loading models from the selected machine...";
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value: "Investigate this",
-          submission: { disabled: true, disabledReason: reason },
-        })}
-      />,
-    );
+    renderBox({
+      value: "Investigate this",
+      submission: { disabled: true, disabledReason: reason },
+    });
 
     const submit = screen.getByRole("button", { name: reason });
     expect(submit.hasAttribute("disabled")).toBe(true);
@@ -2110,14 +2114,10 @@ describe("PromptBoxInternal submit shortcuts", () => {
 
     try {
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Run this",
-            onSubmit,
-          })}
-        />,
-      );
+      renderBox({
+        value: "Run this",
+        onSubmit,
+      });
 
       const wasNotCanceled = fireEvent.keyDown(getPromptEditorElement(), {
         key: "Enter",
@@ -2137,16 +2137,12 @@ describe("PromptBoxInternal submit shortcuts", () => {
     try {
       const onChange = vi.fn();
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Run this",
-            onChange,
-            onSubmit,
-            blurOnPointerSubmit: true,
-          })}
-        />,
-      );
+      renderBox({
+        value: "Run this",
+        onChange,
+        onSubmit,
+        blurOnPointerSubmit: true,
+      });
 
       const editor = getPromptEditorElement();
       act(() => editor.focus());
@@ -2182,15 +2178,11 @@ describe("PromptBoxInternal submit shortcuts", () => {
     try {
       const onChange = vi.fn();
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "First line",
-            onChange,
-            onSubmit,
-          })}
-        />,
-      );
+      renderBox({
+        value: "First line",
+        onChange,
+        onSubmit,
+      });
 
       fireEvent.keyDown(getPromptEditorElement(), {
         key: "Enter",
@@ -2222,15 +2214,11 @@ describe("PromptBoxInternal submit shortcuts", () => {
     try {
       const onChange = vi.fn();
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "First line",
-            onChange,
-            onSubmit,
-          })}
-        />,
-      );
+      renderBox({
+        value: "First line",
+        onChange,
+        onSubmit,
+      });
 
       fireEvent.keyDown(getPromptEditorElement(), {
         key: "Enter",
@@ -2254,15 +2242,11 @@ describe("PromptBoxInternal submit shortcuts", () => {
     try {
       const onChange = vi.fn();
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "First line",
-            onChange,
-            onSubmit,
-          })}
-        />,
-      );
+      renderBox({
+        value: "First line",
+        onChange,
+        onSubmit,
+      });
 
       fireEvent.keyDown(getPromptEditorElement(), {
         key: "Enter",
@@ -2289,20 +2273,16 @@ describe("PromptBoxInternal submit shortcuts", () => {
           const onSubmit = vi.fn();
           const onModifierSubmit = vi.fn();
           const onStop = vi.fn();
-          render(
-            <PromptBoxInternal
-              {...createPromptBoxProps({
-                value,
-                onSubmit,
-                submission: {
-                  onModifierSubmit,
-                  swapSubmitActions,
-                  isRunning: true,
-                  onStop,
-                },
-              })}
-            />,
-          );
+          renderBox({
+            value,
+            onSubmit,
+            submission: {
+              onModifierSubmit,
+              swapSubmitActions,
+              isRunning: true,
+              onStop,
+            },
+          });
 
           const editor = getPromptEditorElement();
           fireEvent.keyDown(editor, {
@@ -2528,16 +2508,12 @@ describe("PromptBoxInternal submit shortcuts", () => {
 
       try {
         const save = vi.fn();
-        render(
-          <PromptBoxInternal
-            {...createPromptBoxProps({
-              value: "Edit the queued message",
-              onSubmit: save,
-              submission: { onModifierSubmit: save },
-              compact: { isCompact: true, placeholder: "Edit message" },
-            })}
-          />,
-        );
+        renderBox({
+          value: "Edit the queued message",
+          onSubmit: save,
+          submission: { onModifierSubmit: save },
+          compact: { isCompact: true, placeholder: "Edit message" },
+        });
         expect(
           screen.queryByRole("button", { name: "Send options" }),
         ).toBeNull();
@@ -2576,19 +2552,15 @@ describe("PromptBoxInternal submit shortcuts", () => {
   it("blocks both swapped actions while disabled", () => {
     const onSubmit = vi.fn();
     const onModifierSubmit = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value: "Follow up",
-          onSubmit,
-          submission: {
-            onModifierSubmit,
-            swapSubmitActions: true,
-            disabled: true,
-          },
-        })}
-      />,
-    );
+    renderBox({
+      value: "Follow up",
+      onSubmit,
+      submission: {
+        onModifierSubmit,
+        swapSubmitActions: true,
+        disabled: true,
+      },
+    });
 
     const editor = getPromptEditorElement();
     fireEvent.keyDown(editor, { key: "Enter" });
@@ -2604,16 +2576,12 @@ describe("PromptBoxInternal submit shortcuts", () => {
     try {
       const onModifierSubmit = vi.fn();
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Follow up",
-            onSubmit,
-            submission: { onModifierSubmit },
-            blurOnPointerSubmit: true,
-          })}
-        />,
-      );
+      renderBox({
+        value: "Follow up",
+        onSubmit,
+        submission: { onModifierSubmit },
+        blurOnPointerSubmit: true,
+      });
 
       const editor = getPromptEditorElement();
       act(() => editor.focus());
@@ -2640,15 +2608,11 @@ describe("PromptBoxInternal submit shortcuts", () => {
     try {
       const onModifierSubmit = vi.fn();
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Follow up",
-            onSubmit,
-            submission: { onModifierSubmit },
-          })}
-        />,
-      );
+      renderBox({
+        value: "Follow up",
+        onSubmit,
+        submission: { onModifierSubmit },
+      });
 
       const editor = getPromptEditorElement();
       expect(editor.getAttribute("aria-keyshortcuts")).toBe("Control+Enter");
@@ -2672,14 +2636,10 @@ describe("PromptBoxInternal submit shortcuts", () => {
       .mockReturnValue("MacIntel");
 
     try {
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Follow up",
-            submission: { onModifierSubmit: vi.fn() },
-          })}
-        />,
-      );
+      renderBox({
+        value: "Follow up",
+        submission: { onModifierSubmit: vi.fn() },
+      });
       expect(getPromptEditorElement().getAttribute("aria-keyshortcuts")).toBe(
         "Meta+Enter",
       );
@@ -2694,14 +2654,10 @@ describe("PromptBoxInternal submit shortcuts", () => {
 
     try {
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Composing",
-            onSubmit,
-          })}
-        />,
-      );
+      renderBox({
+        value: "Composing",
+        onSubmit,
+      });
 
       fireEvent.keyDown(getPromptEditorElement(), {
         key: "Enter",
@@ -2722,14 +2678,10 @@ describe("PromptBoxInternal submit shortcuts", () => {
 
     try {
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Composed candidate",
-            onSubmit,
-          })}
-        />,
-      );
+      renderBox({
+        value: "Composed candidate",
+        onSubmit,
+      });
 
       const editor = getPromptEditorElement();
       fireEvent.compositionStart(editor, { data: "候補" });
@@ -2753,14 +2705,10 @@ describe("PromptBoxInternal submit shortcuts", () => {
 
     try {
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Run this",
-            onSubmit,
-          })}
-        />,
-      );
+      renderBox({
+        value: "Run this",
+        onSubmit,
+      });
 
       const editor = getPromptEditorElement();
       fireEvent.compositionEnd(editor, { data: "候補" });
@@ -2868,11 +2816,7 @@ describe("PromptBoxInternal size controls", () => {
   ] as const)(
     "caps the %s editor at its intended viewport height or the host's available space",
     (layout, maxHeight) => {
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({ editorLayout: layout })}
-        />,
-      );
+      renderBox({ editorLayout: layout });
 
       const editorScroll = document.querySelector<HTMLElement>(
         "[data-promptbox-editor-scroll]",
@@ -2884,13 +2828,9 @@ describe("PromptBoxInternal size controls", () => {
 
   it("offers only the collapse action and releases editor focus", async () => {
     const onCollapse = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          onCollapse,
-        })}
-      />,
-    );
+    renderBox({
+      onCollapse,
+    });
     await waitForPromptFocus();
 
     const collapseButton = screen.getByRole("button", {
@@ -2945,22 +2885,9 @@ describe("PromptBoxInternal plugin composer actions", () => {
       ]),
     );
 
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          voice: {
-            state: "idle",
-            microphoneWarning: null,
-            isSupported: true,
-            stream: null,
-            start: vi.fn(),
-            stop: vi.fn(),
-            send: vi.fn(),
-            cancel: vi.fn(),
-          },
-        })}
-      />,
-    );
+    renderBox({
+      voice: voiceConfig({ state: "idle" }),
+    });
 
     expect(
       Array.from(
@@ -3243,11 +3170,7 @@ describe("PromptBoxInternal plugin composer actions", () => {
         },
       ]),
     );
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({ compact: { isCompact: true } })}
-      />,
-    );
+    renderBox({ compact: { isCompact: true } });
 
     expect(screen.queryByRole("button", { name: "Plugin action" })).toBeNull();
     expect(screen.getByRole("button", { name: "Submit (Enter)" })).toBeTruthy();
@@ -3306,27 +3229,14 @@ describe("PromptBoxInternal compact layout", () => {
     const restoreMatchMedia = mockPointerCoarse(true);
 
     try {
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            attachments: { isAttaching: true },
-            compact: {
-              isCompact: true,
-              placeholder: "Ask a follow-up",
-            },
-            voice: {
-              state: "idle",
-              microphoneWarning: null,
-              isSupported: true,
-              stream: null,
-              start: vi.fn(),
-              stop: vi.fn(),
-              send: vi.fn(),
-              cancel: vi.fn(),
-            },
-          })}
-        />,
-      );
+      renderBox({
+        attachments: { isAttaching: true },
+        compact: {
+          isCompact: true,
+          placeholder: "Ask a follow-up",
+        },
+        voice: voiceConfig({ state: "idle" }),
+      });
 
       const submit = screen.getByRole("button", {
         name: "Uploading attachments...",
@@ -3450,22 +3360,18 @@ describe("PromptBoxInternal compact layout", () => {
       cancel: vi.fn(),
     };
 
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value:
-            "A compact follow-up that is much wider than the available mobile space\nA hidden second line",
-          attachments: { onAttachFiles: vi.fn() },
-          footerStart: <button type="button">Model selector</button>,
-          compact: {
-            isCompact: true,
-            placeholder: "Ask a follow-up",
-          },
-          promptActions,
-          voice,
-        })}
-      />,
-    );
+    renderBox({
+      value:
+        "A compact follow-up that is much wider than the available mobile space\nA hidden second line",
+      attachments: { onAttachFiles: vi.fn() },
+      footerStart: <button type="button">Model selector</button>,
+      compact: {
+        isCompact: true,
+        placeholder: "Ask a follow-up",
+      },
+      promptActions,
+      voice,
+    });
 
     const form = document.querySelector("[data-promptbox]");
     expect(form?.getAttribute("data-promptbox-compact")).toBe("");
@@ -3495,26 +3401,13 @@ describe("PromptBoxInternal compact layout", () => {
 
     try {
       const start = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            compact: {
-              isCompact: true,
-              placeholder: "Ask a follow-up",
-            },
-            voice: {
-              state: "idle",
-              microphoneWarning: null,
-              isSupported: true,
-              stream: null,
-              start,
-              stop: vi.fn(),
-              send: vi.fn(),
-              cancel: vi.fn(),
-            },
-          })}
-        />,
-      );
+      renderBox({
+        compact: {
+          isCompact: true,
+          placeholder: "Ask a follow-up",
+        },
+        voice: voiceConfig({ state: "idle", start }),
+      });
 
       const voiceButton = screen.getByRole("button", {
         name: "Start voice input",
@@ -3551,24 +3444,11 @@ describe("PromptBoxInternal compact layout", () => {
       try {
         const start = vi.fn();
         const onStop = vi.fn();
-        render(
-          <PromptBoxInternal
-            {...createPromptBoxProps({
-              submission: { isRunning: true, onStop },
-              compact: { isCompact, placeholder: "Ask a follow-up" },
-              voice: {
-                state: "idle",
-                microphoneWarning: null,
-                isSupported: true,
-                stream: null,
-                start,
-                stop: vi.fn(),
-                send: vi.fn(),
-                cancel: vi.fn(),
-              },
-            })}
-          />,
-        );
+        renderBox({
+          submission: { isRunning: true, onStop },
+          compact: { isCompact, placeholder: "Ask a follow-up" },
+          voice: voiceConfig({ state: "idle", start }),
+        });
 
         const voiceButton = screen.getByRole("button", {
           name: "Start voice input",
@@ -3604,26 +3484,13 @@ describe("PromptBoxInternal compact layout", () => {
       try {
         const start = vi.fn();
         const onSubmit = vi.fn();
-        render(
-          <PromptBoxInternal
-            {...createPromptBoxProps({
-              value: "Please also check the mobile layout.",
-              onSubmit,
-              submission: { isRunning, onStop: vi.fn() },
-              compact: { isCompact: true, placeholder: "Ask a follow-up" },
-              voice: {
-                state: "idle",
-                microphoneWarning: null,
-                isSupported: true,
-                stream: null,
-                start,
-                stop: vi.fn(),
-                send: vi.fn(),
-                cancel: vi.fn(),
-              },
-            })}
-          />,
-        );
+        renderBox({
+          value: "Please also check the mobile layout.",
+          onSubmit,
+          submission: { isRunning, onStop: vi.fn() },
+          compact: { isCompact: true, placeholder: "Ask a follow-up" },
+          voice: voiceConfig({ state: "idle", start }),
+        });
 
         const voiceButton = screen.getByRole("button", {
           name: "Start voice input",
@@ -3654,29 +3521,15 @@ describe("PromptBoxInternal compact layout", () => {
     try {
       const start = vi.fn();
 
-      const voice = {
-        state: "idle" as const,
-        microphoneWarning: null,
-        isSupported: true,
-        stream: null,
-        start,
-        stop: vi.fn(),
-        send: vi.fn(),
-        cancel: vi.fn(),
-      };
-
+      const voice = voiceConfig({ start });
       const onSubmit = vi.fn();
 
-      const { rerender } = render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Send this",
-            onSubmit,
-            voice,
-            compact: { isCompact: true, placeholder: "Ask a follow-up" },
-          })}
-        />,
-      );
+      const view = renderBox({
+        value: "Send this",
+        onSubmit,
+        voice,
+        compact: { isCompact: true, placeholder: "Ask a follow-up" },
+      });
 
       const submit = screen.getByRole("button", { name: "Submit (Enter)" });
       vi.spyOn(submit, "getBoundingClientRect").mockReturnValue(
@@ -3696,16 +3549,12 @@ describe("PromptBoxInternal compact layout", () => {
       fireEvent.pointerUp(submit, touch);
       expect(onSubmit).toHaveBeenCalledOnce();
 
-      rerender(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "",
-            onSubmit,
-            voice,
-            compact: { isCompact: true, placeholder: "Ask a follow-up" },
-          })}
-        />,
-      );
+      rerenderBox(view, {
+        value: "",
+        onSubmit,
+        voice,
+        compact: { isCompact: true, placeholder: "Ask a follow-up" },
+      });
 
       const replacement = screen.getByRole("button", {
         name: "Start voice input",
@@ -3784,13 +3633,9 @@ describe("PromptBoxInternal compact layout", () => {
     "stops a run for deliberate %s activation",
     (input) => {
       const onStop = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            submission: { isRunning: true, onStop },
-          })}
-        />,
-      );
+      renderBox({
+        submission: { isRunning: true, onStop },
+      });
       const stop = screen.getByRole("button", { name: "Stop run" });
 
       if (input !== "keyboard") {
@@ -3808,23 +3653,10 @@ describe("PromptBoxInternal compact layout", () => {
 
     try {
       const start = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            compact: { isCompact: true, placeholder: "Ask a follow-up" },
-            voice: {
-              state: "idle",
-              microphoneWarning: null,
-              isSupported: true,
-              stream: null,
-              start,
-              stop: vi.fn(),
-              send: vi.fn(),
-              cancel: vi.fn(),
-            },
-          })}
-        />,
-      );
+      renderBox({
+        compact: { isCompact: true, placeholder: "Ask a follow-up" },
+        voice: voiceConfig({ state: "idle", start }),
+      });
 
       const voiceButton = screen.getByRole("button", {
         name: "Start voice input",
@@ -3852,23 +3684,10 @@ describe("PromptBoxInternal compact layout", () => {
 
     try {
       const start = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            compact: { isCompact: true, placeholder: "Ask a follow-up" },
-            voice: {
-              state: "idle",
-              microphoneWarning: null,
-              isSupported: true,
-              stream: null,
-              start,
-              stop: vi.fn(),
-              send: vi.fn(),
-              cancel: vi.fn(),
-            },
-          })}
-        />,
-      );
+      renderBox({
+        compact: { isCompact: true, placeholder: "Ask a follow-up" },
+        voice: voiceConfig({ state: "idle", start }),
+      });
 
       fireEvent.click(
         screen.getByRole("button", { name: "Start voice input" }),
@@ -3888,18 +3707,14 @@ describe("PromptBoxInternal compact layout", () => {
 
     try {
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Transcript ready to send",
-            onSubmit,
-            compact: {
-              isCompact: true,
-              placeholder: "Ask a follow-up",
-            },
-          })}
-        />,
-      );
+      renderBox({
+        value: "Transcript ready to send",
+        onSubmit,
+        compact: {
+          isCompact: true,
+          placeholder: "Ask a follow-up",
+        },
+      });
 
       expect(document.activeElement).not.toBe(getPromptEditorElement());
       const submit = screen.getByRole("button", { name: "Submit (Enter)" });
@@ -3924,15 +3739,11 @@ describe("PromptBoxInternal compact layout", () => {
         expect(document.activeElement).toBe(getPromptEditorElement());
       });
 
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Send with the keyboard open",
-            onSubmit,
-            blurOnPointerSubmit: true,
-          })}
-        />,
-      );
+      renderBox({
+        value: "Send with the keyboard open",
+        onSubmit,
+        blurOnPointerSubmit: true,
+      });
 
       const editor = getPromptEditorElement();
       act(() => editor.focus());
@@ -3956,15 +3767,11 @@ describe("PromptBoxInternal compact layout", () => {
 
   it("submits on touch release without waiting for or duplicating the click", () => {
     const onSubmit = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value: "Send immediately",
-          onSubmit,
-          blurOnPointerSubmit: true,
-        })}
-      />,
-    );
+    renderBox({
+      value: "Send immediately",
+      onSubmit,
+      blurOnPointerSubmit: true,
+    });
     const editor = getPromptEditorElement();
     act(() => editor.focus());
     const submit = screen.getByRole("button", { name: "Submit (Enter)" });
@@ -4072,11 +3879,7 @@ describe("PromptBoxInternal compact layout", () => {
     "does not send after a touch %s",
     (gesture) => {
       const onSubmit = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({ value: "Keep this draft", onSubmit })}
-        />,
-      );
+      renderBox({ value: "Keep this draft", onSubmit });
       const submit = screen.getByRole("button", { name: "Submit (Enter)" });
       vi.spyOn(submit, "getBoundingClientRect").mockReturnValue(
         new DOMRect(0, 0, 40, 40),
@@ -4110,18 +3913,14 @@ describe("PromptBoxInternal compact layout", () => {
 
   it("keeps the editor focused through a pointer submit", async () => {
     const onSubmit = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value: "Send this follow-up",
-          onSubmit,
-          compact: {
-            isCompact: true,
-            placeholder: "Ask a follow-up",
-          },
-        })}
-      />,
-    );
+    renderBox({
+      value: "Send this follow-up",
+      onSubmit,
+      compact: {
+        isCompact: true,
+        placeholder: "Ask a follow-up",
+      },
+    });
 
     await waitForPromptFocus();
     const editor = getPromptEditorElement();
@@ -4138,11 +3937,7 @@ describe("PromptBoxInternal compact layout", () => {
   });
 
   it("keeps DOM focus through submit when TipTap focus state is stale", async () => {
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({ value: "Send this follow-up" })}
-      />,
-    );
+    renderBox({ value: "Send this follow-up" });
 
     await waitForPromptFocus();
     const editor = getPromptEditorElement();
@@ -4159,19 +3954,15 @@ describe("PromptBoxInternal compact layout", () => {
 
   it("blurs the editor after a pointer submit when requested", async () => {
     const onSubmit = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value: "Send this follow-up",
-          onSubmit,
-          blurOnPointerSubmit: true,
-          compact: {
-            isCompact: true,
-            placeholder: "Ask a follow-up",
-          },
-        })}
-      />,
-    );
+    renderBox({
+      value: "Send this follow-up",
+      onSubmit,
+      blurOnPointerSubmit: true,
+      compact: {
+        isCompact: true,
+        placeholder: "Ask a follow-up",
+      },
+    });
 
     await waitForPromptFocus();
     const editor = getPromptEditorElement();
@@ -4200,30 +3991,26 @@ describe("PromptBoxInternal compact layout", () => {
 
     const mentionStart = value.indexOf(mentionToken);
 
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value,
-          mentionRanges: [
-            {
-              start: mentionStart,
-              end: mentionStart + mentionToken.length,
-              resource: {
-                kind: "path",
-                source: "workspace",
-                entryKind: "file",
-                path: "apps/app/src/components/promptbox/PromptBoxInternal.tsx",
-                label: "PromptBoxInternal.tsx",
-              },
-            },
-          ],
-          compact: {
-            isCompact: true,
-            placeholder: "Ask a follow-up",
+    renderBox({
+      value,
+      mentionRanges: [
+        {
+          start: mentionStart,
+          end: mentionStart + mentionToken.length,
+          resource: {
+            kind: "path",
+            source: "workspace",
+            entryKind: "file",
+            path: "apps/app/src/components/promptbox/PromptBoxInternal.tsx",
+            label: "PromptBoxInternal.tsx",
           },
-        })}
-      />,
-    );
+        },
+      ],
+      compact: {
+        isCompact: true,
+        placeholder: "Ask a follow-up",
+      },
+    });
 
     const compactContent = document.querySelector(
       "[data-promptbox-compact-content]",
@@ -4241,22 +4028,9 @@ describe("PromptBoxInternal compact layout", () => {
   });
 
   it("anchors only the primary action during a container-driven reveal", () => {
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          voice: {
-            state: "idle",
-            microphoneWarning: null,
-            isSupported: true,
-            stream: null,
-            start: vi.fn(),
-            stop: vi.fn(),
-            send: vi.fn(),
-            cancel: vi.fn(),
-          },
-        })}
-      />,
-    );
+    renderBox({
+      voice: voiceConfig({ state: "idle" }),
+    });
 
     const submitGroup = document.querySelector("[data-promptbox-submit-group]");
     const submit = screen.getByRole("button", { name: "Submit (Enter)" });
@@ -4280,28 +4054,20 @@ describe("PromptBoxInternal compact layout", () => {
       cancel: vi.fn(),
     };
 
-    const view = render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value: "Keep this prompt visible while I dictate",
-          onChange,
-          voice,
-        })}
-      />,
-    );
+    const view = renderBox({
+      value: "Keep this prompt visible while I dictate",
+      onChange,
+      voice,
+    });
 
     const editor = getPromptEditorElement();
     expect(editor.textContent).toBe("Keep this prompt visible while I dictate");
 
-    view.rerender(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value: "Keep this prompt visible while I dictate",
-          onChange,
-          voice: { ...voice, state: "recording" },
-        })}
-      />,
-    );
+    rerenderBox(view, {
+      value: "Keep this prompt visible while I dictate",
+      onChange,
+      voice: { ...voice, state: "recording" },
+    });
 
     expect(getPromptEditorElement()).toBe(editor);
     expect(editor.textContent).toBe("Keep this prompt visible while I dictate");
@@ -4317,24 +4083,20 @@ describe("PromptBoxInternal compact layout", () => {
     "keeps the visible draft keyboard-read-only and standard controls inert while %s",
     async (state) => {
       const onChange = vi.fn();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            value: "Keep this prompt unchanged",
-            onChange,
-            voice: {
-              state,
-              microphoneWarning: null,
-              isSupported: true,
-              stream: null,
-              start: vi.fn(),
-              stop: vi.fn(),
-              send: vi.fn(),
-              cancel: vi.fn(),
-            },
-          })}
-        />,
-      );
+      renderBox({
+        value: "Keep this prompt unchanged",
+        onChange,
+        voice: {
+          state,
+          microphoneWarning: null,
+          isSupported: true,
+          stream: null,
+          start: vi.fn(),
+          stop: vi.fn(),
+          send: vi.fn(),
+          cancel: vi.fn(),
+        },
+      });
 
       const editor = getPromptEditorElement();
       await waitFor(() =>
@@ -4372,42 +4134,12 @@ describe("PromptBoxInternal compact layout", () => {
   it("sends the complete updated draft through the primary submit action once after voice completion", async () => {
     const promptBoxRef = createRef<PromptBoxHandle>();
     const onSubmit = vi.fn();
-
-    function Harness() {
-      const [value, setValue] = useState("Existing prompt");
-
-      const [state, setState] = useState<"transcribing" | "idle">(
-        "transcribing",
-      );
-
-      return (
-        <>
-          <PromptBoxInternal
-            {...createPromptBoxProps({
-              value,
-              onChange: (next) => setValue(next),
-              onSubmit: () => onSubmit(value),
-              voice: {
-                state,
-                microphoneWarning: null,
-                isSupported: true,
-                stream: null,
-                start: vi.fn(),
-                stop: vi.fn(),
-                send: vi.fn(),
-                cancel: vi.fn(),
-              },
-            })}
-            promptBoxRef={promptBoxRef}
-          />
-          <button type="button" onClick={() => setState("idle")}>
-            Finish transcription
-          </button>
-        </>
-      );
-    }
-
-    render(<Harness />);
+    render(
+      <VoiceTranscriptHarness
+        onSubmit={onSubmit}
+        promptBoxRef={promptBoxRef}
+      />,
+    );
     act(() => promptBoxRef.current?.sendVoiceTranscript("more words"));
     expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.click(
@@ -4423,43 +4155,13 @@ describe("PromptBoxInternal compact layout", () => {
   it("keeps the transcribed draft without submitting when primary submission is unavailable", async () => {
     const promptBoxRef = createRef<PromptBoxHandle>();
     const onSubmit = vi.fn();
-
-    function Harness() {
-      const [value, setValue] = useState("Existing prompt");
-
-      const [state, setState] = useState<"transcribing" | "idle">(
-        "transcribing",
-      );
-
-      return (
-        <>
-          <PromptBoxInternal
-            {...createPromptBoxProps({
-              value,
-              onChange: (next) => setValue(next),
-              onSubmit,
-              submission: { disabled: true },
-              voice: {
-                state,
-                microphoneWarning: null,
-                isSupported: true,
-                stream: null,
-                start: vi.fn(),
-                stop: vi.fn(),
-                send: vi.fn(),
-                cancel: vi.fn(),
-              },
-            })}
-            promptBoxRef={promptBoxRef}
-          />
-          <button type="button" onClick={() => setState("idle")}>
-            Finish transcription
-          </button>
-        </>
-      );
-    }
-
-    render(<Harness />);
+    render(
+      <VoiceTranscriptHarness
+        disabled
+        onSubmit={onSubmit}
+        promptBoxRef={promptBoxRef}
+      />,
+    );
     act(() => promptBoxRef.current?.sendVoiceTranscript("more words"));
     fireEvent.click(
       screen.getByRole("button", { name: "Finish transcription" }),
@@ -4477,16 +4179,7 @@ describe("PromptBoxInternal compact layout", () => {
     (state) => {
       const props = createPromptBoxProps({
         compact: { isCompact: true, placeholder: "Ask a follow-up" },
-        voice: {
-          state,
-          microphoneWarning: null,
-          isSupported: true,
-          stream: null,
-          start: vi.fn(),
-          stop: vi.fn(),
-          send: vi.fn(),
-          cancel: vi.fn(),
-        },
+        voice: voiceConfig({ state }),
       });
 
       const view = render(<PromptBoxInternal {...props} />);
@@ -4525,23 +4218,10 @@ describe("PromptBoxInternal compact layout", () => {
     const stop = vi.fn();
     const send = vi.fn();
     const cancel = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          value: "Keep this prompt visible while I dictate",
-          voice: {
-            state: "recording",
-            microphoneWarning: null,
-            isSupported: true,
-            stream: null,
-            start: vi.fn(),
-            stop,
-            send,
-            cancel,
-          },
-        })}
-      />,
-    );
+    renderBox({
+      value: "Keep this prompt visible while I dictate",
+      voice: voiceConfig({ state: "recording", stop, send, cancel }),
+    });
 
     const main = document.querySelector("[data-promptbox-main]");
 
@@ -4618,17 +4298,11 @@ describe("PromptBoxInternal compact layout", () => {
         cancel: vi.fn(),
       };
 
-      const view = render(
-        <PromptBoxInternal {...createPromptBoxProps({ voice: idleVoice })} />,
-      );
+      const view = renderBox({ voice: idleVoice });
 
-      view.rerender(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            voice: { ...idleVoice, state: "recording" },
-          })}
-        />,
-      );
+      rerenderBox(view, {
+        voice: { ...idleVoice, state: "recording" },
+      });
 
       const voiceControls = document.querySelector<HTMLElement>(
         "[data-promptbox-voice-controls]",
@@ -4657,24 +4331,11 @@ describe("PromptBoxInternal compact layout", () => {
 
     try {
       const promptBoxRef = createRef<PromptBoxHandle>();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            promptBoxRef,
-            value: "Existing draft",
-            voice: {
-              state: "transcribing",
-              microphoneWarning: null,
-              isSupported: true,
-              stream: null,
-              start: vi.fn(),
-              stop: vi.fn(),
-              send: vi.fn(),
-              cancel: vi.fn(),
-            },
-          })}
-        />,
-      );
+      renderBox({
+        promptBoxRef,
+        value: "Existing draft",
+        voice: voiceConfig({ state: "transcribing" }),
+      });
 
       let transitionFinished = false;
       let transition: Promise<void> | undefined;
@@ -4736,22 +4397,14 @@ describe("PromptBoxInternal compact layout", () => {
         cancel,
       };
 
-      const view = render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({ voice: recordingVoice })}
-        />,
-      );
+      const view = renderBox({ voice: recordingVoice });
 
       fireEvent.click(screen.getByRole("button", { name: "Cancel recording" }));
       expect(cancel).toHaveBeenCalledOnce();
 
-      view.rerender(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            voice: { ...recordingVoice, state: "idle" },
-          })}
-        />,
-      );
+      rerenderBox(view, {
+        voice: { ...recordingVoice, state: "idle" },
+      });
       expect(
         document
           .querySelector("[data-promptbox-voice-controls]")
@@ -4798,23 +4451,10 @@ describe("PromptBoxInternal compact layout", () => {
 
     try {
       const promptBoxRef = createRef<PromptBoxHandle>();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            promptBoxRef,
-            voice: {
-              state: "transcribing",
-              microphoneWarning: null,
-              isSupported: true,
-              stream: null,
-              start: vi.fn(),
-              stop: vi.fn(),
-              send: vi.fn(),
-              cancel: vi.fn(),
-            },
-          })}
-        />,
-      );
+      renderBox({
+        promptBoxRef,
+        voice: voiceConfig({ state: "transcribing" }),
+      });
 
       await expect(
         promptBoxRef.current?.playVoiceCompletionTransition(),
@@ -4833,56 +4473,31 @@ describe("PromptBoxInternal compact layout", () => {
   });
 
   it("does not delay transcript insertion for reduced motion", async () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === "(prefers-reduced-motion: reduce)",
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }));
+    const restoreMatchMedia = stubMatchMedia(
+      (query) => query === "(prefers-reduced-motion: reduce)",
+    );
 
     try {
       const promptBoxRef = createRef<PromptBoxHandle>();
-      render(
-        <PromptBoxInternal
-          {...createPromptBoxProps({
-            promptBoxRef,
-            voice: {
-              state: "transcribing",
-              microphoneWarning: null,
-              isSupported: true,
-              stream: null,
-              start: vi.fn(),
-              stop: vi.fn(),
-              send: vi.fn(),
-              cancel: vi.fn(),
-            },
-          })}
-        />,
-      );
+      renderBox({
+        promptBoxRef,
+        voice: voiceConfig({ state: "transcribing" }),
+      });
 
       await expect(
         promptBoxRef.current?.playVoiceCompletionTransition(),
       ).resolves.toBeUndefined();
     } finally {
-      window.matchMedia = originalMatchMedia;
+      restoreMatchMedia();
     }
   });
 
   it("keeps prompt actions in the full mobile layout", () => {
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          attachments: { onAttachFiles: vi.fn() },
-          compact: { isCompact: false },
-          promptActions,
-        })}
-      />,
-    );
+    renderBox({
+      attachments: { onAttachFiles: vi.fn() },
+      compact: { isCompact: false },
+      promptActions,
+    });
 
     expect(screen.getByRole("button", { name: "Prompt actions" })).toBeTruthy();
   });
@@ -6612,14 +6227,10 @@ describe("PromptBoxInternal prompt actions", () => {
 
   it("opens the file picker from the prompt actions menu", async () => {
     const onAttachFiles = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          attachments: { onAttachFiles },
-          promptActions,
-        })}
-      />,
-    );
+    renderBox({
+      attachments: { onAttachFiles },
+      promptActions,
+    });
 
     const attachmentInput = document.querySelector('input[type="file"]');
 
@@ -7204,22 +6815,6 @@ describe("PromptBoxInternal command typeahead navigation", () => {
 });
 
 describe("voice recording escape", () => {
-  function voiceConfig(
-    overrides: Partial<PromptVoiceConfig> = {},
-  ): PromptVoiceConfig {
-    return {
-      state: "recording",
-      microphoneWarning: null,
-      isSupported: true,
-      stream: null,
-      start: vi.fn(),
-      stop: vi.fn(),
-      send: vi.fn(),
-      cancel: vi.fn(),
-      ...overrides,
-    };
-  }
-
   function pressEscape(): KeyboardEvent {
     const event = new KeyboardEvent("keydown", {
       key: "Escape",
@@ -7236,11 +6831,7 @@ describe("voice recording escape", () => {
 
   it("cancels the recording on Escape and consumes the event before the composer's dismiss", () => {
     const cancel = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({ voice: voiceConfig({ cancel }) })}
-      />,
-    );
+    renderBox({ voice: voiceConfig({ state: "recording", cancel }) });
 
     const dismiss = vi.fn();
 
@@ -7259,13 +6850,9 @@ describe("voice recording escape", () => {
 
   it("cancels on Escape while transcribing too", () => {
     const cancel = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          voice: voiceConfig({ state: "transcribing", cancel }),
-        })}
-      />,
-    );
+    renderBox({
+      voice: voiceConfig({ state: "transcribing", cancel }),
+    });
 
     expect(pressEscape().defaultPrevented).toBe(true);
     expect(cancel).toHaveBeenCalledTimes(1);
@@ -7273,13 +6860,9 @@ describe("voice recording escape", () => {
 
   it("leaves Escape alone when not recording", () => {
     const cancel = vi.fn();
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          voice: voiceConfig({ state: "idle", cancel }),
-        })}
-      />,
-    );
+    renderBox({
+      voice: voiceConfig({ state: "idle", cancel }),
+    });
 
     expect(pressEscape().defaultPrevented).toBe(false);
     expect(cancel).not.toHaveBeenCalled();
@@ -7620,15 +7203,11 @@ describe("PromptBoxInternal launcher slots", () => {
   });
 
   it("renders the leading slot before the editor and can hide the inline plus menu", () => {
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          leading: <span data-testid="project-icon" />,
-          plusMenu: "none",
-          promptActions: [{ kind: "plan", text: "/plan" }],
-        })}
-      />,
-    );
+    renderBox({
+      leading: <span data-testid="project-icon" />,
+      plusMenu: "none",
+      promptActions: [{ kind: "plan", text: "/plan" }],
+    });
 
     expect(
       screen.getByTestId("project-icon").closest("[data-promptbox-leading]"),
@@ -7637,13 +7216,9 @@ describe("PromptBoxInternal launcher slots", () => {
   });
 
   it("keeps the inline plus menu by default", () => {
-    render(
-      <PromptBoxInternal
-        {...createPromptBoxProps({
-          promptActions: [{ kind: "plan", text: "/plan" }],
-        })}
-      />,
-    );
+    renderBox({
+      promptActions: [{ kind: "plan", text: "/plan" }],
+    });
 
     expect(
       screen.getByRole("button", { name: "Prompt actions" }),

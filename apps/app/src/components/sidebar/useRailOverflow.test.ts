@@ -2,35 +2,13 @@
 
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { railFadeMaskStyle, useRailScrollFades } from "./useRailOverflow";
 
-const observers: { callback: () => void; targets: Element[] }[] = [];
-
-class ControlledResizeObserver {
-  private readonly entry: { callback: () => void; targets: Element[] };
-
-  constructor(callback: () => void) {
-    this.entry = { callback, targets: [] };
-    observers.push(this.entry);
-  }
-
-  observe(target: Element) {
-    this.entry.targets.push(target);
-  }
-
-  unobserve() {}
-
-  disconnect() {
-    this.entry.targets = [];
-  }
-}
+let resizeObserver: ReturnType<typeof installControlledResizeObserver>;
 
 function resize() {
-  act(() => {
-    for (const observer of observers) {
-      if (observer.targets.length > 0) observer.callback();
-    }
-  });
+  act(() => resizeObserver.triggerObserved());
 }
 
 function setMetrics(
@@ -43,8 +21,7 @@ function setMetrics(
 }
 
 beforeEach(() => {
-  observers.length = 0;
-  vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
+  resizeObserver = installControlledResizeObserver();
 });
 
 afterEach(() => {

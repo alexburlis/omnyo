@@ -26,6 +26,7 @@ interface BuildSecondaryPanelRenderableTabsArgs {
   terminals: Pick<PanelTerminals, "select" | "close">;
   onActivateTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
+  fillRegionTabKinds?: ReadonlySet<SecondaryFileFixedPanelTab["kind"]>;
   renderTabContent: (
     tab: SecondaryFileFixedPanelTab,
     pane: SecondaryPanelPaneRenderContext,
@@ -39,6 +40,7 @@ export function buildSecondaryPanelRenderableTabs({
   terminals,
   onActivateTab,
   onCloseTab,
+  fillRegionTabKinds,
   renderTabContent,
 }: BuildSecondaryPanelRenderableTabsArgs): SecondaryPanelRenderableTab[] {
   const filenameOf = (path: string) => path.split("/").at(-1) ?? path;
@@ -54,8 +56,10 @@ export function buildSecondaryPanelRenderableTabs({
 
     const shared = {
       contentFillsRegion:
-        tab.kind === "plugin-panel" &&
-        (tab.fileOpenerOwner !== undefined || pluginAction?.layout === "flush"),
+        Boolean(fillRegionTabKinds?.has(tab.kind)) ||
+        (tab.kind === "plugin-panel" &&
+          (tab.fileOpenerOwner !== undefined ||
+            pluginAction?.layout === "flush")),
       onClose: () => onCloseTab(tab.id),
       onSelect: () => onActivateTab(tab.id),
       renderContent: (pane: SecondaryPanelPaneRenderContext) =>
@@ -99,7 +103,10 @@ export function buildSecondaryPanelRenderableTabs({
             session === undefined || session.status === "running"
               ? null
               : session.status,
-          onSelect: () => terminals.select(tab.terminalId),
+          onSelect: () =>
+            tab.target === undefined
+              ? terminals.select(tab.terminalId)
+              : terminals.select(tab.terminalId, tab.target),
           onClose: () => terminals.close(tab.terminalId),
         };
       }
