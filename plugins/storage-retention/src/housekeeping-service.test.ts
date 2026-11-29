@@ -1,5 +1,4 @@
 import fs from "node:fs/promises";
-import path from "node:path";
 import { scratchDirectory } from "./managed-test-fixture.js";
 import { afterEach, expect, it } from "vitest";
 import {

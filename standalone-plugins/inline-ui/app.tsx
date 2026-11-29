@@ -6,11 +6,9 @@ import { RecordFence } from "./fences";
 import { recordFenceLanguages } from "./record-fields";
 import { FileCard, StatusTable } from "./records";
 import { OrderedSteps } from "./steps";
-import { registerVisualizations } from "./visualizations";
 import "./app.css";
 
 export default definePluginApp((app) => {
-  registerVisualizations(app);
   app.slots.messageDirective({ id: "metric-row", component: MetricRow });
   app.slots.messageDirective({ id: "mini-chart", component: MiniChart });
   app.slots.messageDirective({ id: "comparison-bars", component: ComparisonBars });

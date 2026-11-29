@@ -927,58 +927,52 @@ export function createTasksStore(db: PluginDatabase) {
     const clauses: string[] = [];
     const parameters: Record<string, SqlParameter> = {};
 
+    const addInClause = (
+      values: readonly string[] | undefined,
+      prefix: string,
+      build: (placeholders: string) => string,
+    ): void => {
+      if (values === undefined) return;
+
+      if (values.length === 0) {
+        clauses.push("0 = 1");
+
+        return;
+      }
+
+      const names = values.map((value, index) => {
+        const name = `${prefix}${index}`;
+        parameters[name] = value;
+
+        return `@${name}`;
+      });
+
+      clauses.push(build(names.join(", ")));
+    };
+
     if (filters.projectId !== undefined) {
       clauses.push("t.project_id = @projectId");
       parameters.projectId = filters.projectId;
     }
 
-    if (filters.statuses !== undefined) {
-      if (filters.statuses.length === 0) {
-        clauses.push("0 = 1");
-      } else {
-        const names = filters.statuses.map((status, index) => {
-          const name = `status${index}`;
-          parameters[name] = status;
-
-          return `@${name}`;
-        });
-
-        clauses.push(`t.status IN (${names.join(", ")})`);
-      }
-    }
-
-    if (filters.priorities !== undefined) {
-      if (filters.priorities.length === 0) {
-        clauses.push("0 = 1");
-      } else {
-        const names = filters.priorities.map((priority, index) => {
-          const name = `priority${index}`;
-          parameters[name] = priority;
-
-          return `@${name}`;
-        });
-
-        clauses.push(`t.priority IN (${names.join(", ")})`);
-      }
-    }
-
-    if (filters.labelIds !== undefined) {
-      if (filters.labelIds.length === 0) {
-        clauses.push("0 = 1");
-      } else {
-        const names = filters.labelIds.map((labelId, index) => {
-          const name = `label${index}`;
-          parameters[name] = labelId;
-
-          return `@${name}`;
-        });
-
-        clauses.push(`EXISTS (
-          SELECT 1 FROM task_labels tl
-          WHERE tl.task_id = t.id AND tl.label_id IN (${names.join(", ")})
-        )`);
-      }
-    }
+    addInClause(
+      filters.statuses,
+      "status",
+      (names) => `t.status IN (${names})`,
+    );
+    addInClause(
+      filters.priorities,
+      "priority",
+      (names) => `t.priority IN (${names})`,
+    );
+    addInClause(
+      filters.labelIds,
+      "label",
+      (names) => `EXISTS (
+        SELECT 1 FROM task_labels tl
+        WHERE tl.task_id = t.id AND tl.label_id IN (${names})
+      )`,
+    );
 
     if (filters.activeOnly === true) {
       clauses.push(`EXISTS (

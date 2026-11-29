@@ -28,6 +28,7 @@ import {
   type PromptScope,
   type PromptSnippet,
   type RecentPromptRow,
+  type SavedPromptRow,
   type StarredPromptRow,
   type promptLibraryRpcContract,
 } from "./contract.js";
@@ -43,6 +44,7 @@ type ComposerKind = "new-thread" | "follow-up";
 type Row =
   | { kind: "star-draft"; key: string }
   | { kind: "starred"; key: string; row: StarredPromptRow }
+  | { kind: "saved"; key: string; row: SavedPromptRow }
   | { kind: "recent"; key: string; row: RecentPromptRow };
 
 const TWO_PANE_MIN_WIDTH = 560;
@@ -294,7 +296,9 @@ function PromptLibraryPopup() {
 
       return row.kind === "starred"
         ? { kind: "starred", key, row }
-        : { kind: "recent", key, row };
+        : row.kind === "saved"
+          ? { kind: "saved", key, row }
+          : { kind: "recent", key, row };
     }),
   ];
 
@@ -435,21 +439,26 @@ function PromptLibraryPopup() {
 
   const isStarred = (row: Row) =>
     row.kind === "starred" ||
-    (row.kind === "recent" && row.row.starredId !== null);
+    ((row.kind === "recent" || row.kind === "saved") &&
+      row.row.starredId !== null);
 
   const metaFor = (row: Row) =>
-    row.kind === "recent"
-      ? [
-          row.row.projectId !== targets.projectId ? row.row.projectName : null,
-          formatAge(row.row.createdAt, now),
-        ]
-          .filter((part) => part !== null)
-          .join(" · ")
-      : row.kind === "starred"
-        ? row.row.lastUsedAt === null
-          ? `Starred ${formatAge(row.row.createdAt, now)}`
-          : `Used ${formatAge(row.row.lastUsedAt, now)}`
-        : null;
+    row.kind === "saved"
+      ? row.row.title
+      : row.kind === "recent"
+        ? [
+            row.row.projectId !== targets.projectId
+              ? row.row.projectName
+              : null,
+            formatAge(row.row.createdAt, now),
+          ]
+            .filter((part) => part !== null)
+            .join(" · ")
+        : row.kind === "starred"
+          ? row.row.lastUsedAt === null
+            ? `Starred ${formatAge(row.row.createdAt, now)}`
+            : `Used ${formatAge(row.row.lastUsedAt, now)}`
+          : null;
 
   const renderRow = (row: Row, index: number) => {
     const selected = index === activeIndex;
@@ -517,6 +526,10 @@ function PromptLibraryPopup() {
   const starredStart = ranked
     ? -1
     : rows.findIndex((row) => row.kind === "starred");
+
+  const savedStart = ranked
+    ? -1
+    : rows.findIndex((row) => row.kind === "saved");
 
   const recentStart = ranked
     ? -1
@@ -720,6 +733,9 @@ function PromptLibraryPopup() {
                 <Fragment key={row.key}>
                   {index === starredStart ? (
                     <SectionHeader>Starred</SectionHeader>
+                  ) : null}
+                  {index === savedStart ? (
+                    <SectionHeader>Saved</SectionHeader>
                   ) : null}
                   {index === recentStart ? (
                     <SectionHeader>Recent</SectionHeader>

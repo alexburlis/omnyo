@@ -7,7 +7,6 @@ import {
   type Workspace,
 } from "./library-contract.ts";
 import { applyLibraryOperation, emptyLibrary } from "./library-model.ts";
-import { STARRED_PROMPT_MIGRATIONS } from "./prompt-store.ts";
 import { curatedReferenceMigration } from "./curated-references.ts";
 
 const storedLibrary = z.object({ content: z.string() });
@@ -24,7 +23,6 @@ export function createLibraryStore(api: PluginApi) {
     "CREATE TABLE skill_library (project_id TEXT NOT NULL, environment_id TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (project_id, environment_id))",
     "CREATE TABLE skill_library_packs (project_id TEXT NOT NULL, environment_id TEXT NOT NULL, digest TEXT NOT NULL, collection_id TEXT NOT NULL, PRIMARY KEY (project_id, environment_id, digest))",
     curatedReferenceMigration,
-    ...STARRED_PROMPT_MIGRATIONS,
   ]);
 
   const selectLibrary = db.prepare(

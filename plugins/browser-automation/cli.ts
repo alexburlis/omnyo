@@ -2,6 +2,7 @@ import {
   PluginCliError,
   cliCommand,
   defineCli,
+  experimental_cliJsonOption,
   type PluginCliContext,
   type PluginCliRegistration,
   type PluginCliResult,
@@ -56,10 +57,7 @@ const THREAD_OPTION = {
     "Thread that owns the session; defaults to the invoking thread and cannot name another",
 } as const;
 
-const JSON_OPTION = {
-  type: "boolean",
-  description: "Emit machine-readable JSON",
-} as const;
+const JSON_OPTION = experimental_cliJsonOption;
 
 const REOPEN_HINT =
   "Open a new session with `omnyo browser-automation open --backend <desktop|local> --machine <host-id>`.";

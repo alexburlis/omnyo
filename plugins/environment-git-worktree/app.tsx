@@ -7,32 +7,10 @@ import {
   useState,
 } from "react";
 import {
-  BRANCH_PICKER_CONTENT_CLASS_NAME,
+  BranchPickerPopover,
   BranchPickerRow,
-  BranchPickerSearch,
   BranchPickerSectionHeader,
 } from "@omnyo/shared-ui/branch-picker-primitives";
-import { Button } from "@omnyo/shared-ui/button";
-import {
-  COARSE_POINTER_COMPACT_ICON_SIZE_CLASS,
-  COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
-} from "@omnyo/shared-ui/coarse-pointer-sizing";
-import { Icon } from "@omnyo/shared-ui/icon";
-import { cn } from "@omnyo/shared-ui/lib/utils";
-import { MenuHoverProvider } from "@omnyo/shared-ui/menu-item-hover";
-import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
-import {
-  OPTION_BASE_CLASS_NAME,
-  OPTION_INTERACTIVE_CLASS_NAME,
-  OPTION_MUTED_CLASS_NAME,
-  OPTION_TRIGGER_CONTENT_CLASS_NAME,
-} from "@omnyo/shared-ui/option-display";
-import { blurActiveKeyboardInputWithin } from "@omnyo/shared-ui/overlay-trigger";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@omnyo/shared-ui/popover";
 import {
   definePluginApp,
   experimental_useBranches,
@@ -259,10 +237,8 @@ function WorktreeInputsControl({
     existingPath ?? `Create a worktree from ${baseBranchLabel}`;
 
   const updateOpen = (nextOpen: boolean) => {
-    if (!nextOpen) {
-      blurActiveKeyboardInputWithin(inputRef.current);
-      setQuery("");
-    } else {
+    if (!nextOpen) setQuery("");
+    else {
       void branchState
         .refresh()
         .then(() => setBaseRefresh((value) => value + 1))
@@ -278,198 +254,139 @@ function WorktreeInputsControl({
   };
 
   return (
-    <Popover open={open} onOpenChange={updateOpen}>
-      <PopoverTrigger asChild disabled={projectId === null}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={projectId === null}
-          aria-label="Worktree"
-          role="combobox"
-          aria-expanded={open}
-          className={cn(
-            LIST_HOVER_TRANSITION,
-            OPTION_BASE_CLASS_NAME,
-            OPTION_INTERACTIVE_CLASS_NAME,
-            OPTION_MUTED_CLASS_NAME,
-          )}
-        >
-          <span
-            className={OPTION_TRIGGER_CONTENT_CLASS_NAME}
-            title={triggerTitle}
-          >
-            <Icon
-              name="GitMerge"
-              className={COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS}
-            />
-            <span className="flex min-w-0 items-baseline gap-1 truncate">
-              <span
-                data-promptbox-hide-compact=""
-                className="shrink-0 text-muted-foreground"
-              >
-                {triggerPrefix}
-              </span>
-              <span className="min-w-0 truncate font-medium text-foreground">
-                {triggerValue}
-              </span>
-            </span>
-          </span>
-          <Icon
-            name="ChevronDown"
-            className={cn(
-              "shrink-0 text-muted-foreground",
-              COARSE_POINTER_COMPACT_ICON_SIZE_CLASS,
-            )}
-          />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        sideOffset={6}
-        collisionPadding={16}
-        mobileTitle="Work in:"
-        autoFocusRef={inputRef}
-        className={cn(BRANCH_PICKER_CONTENT_CLASS_NAME, "md:w-72")}
+    <BranchPickerPopover
+      open={open}
+      onOpenChange={updateOpen}
+      disabled={projectId === null}
+      triggerAriaLabel="Worktree"
+      triggerTitle={triggerTitle}
+      triggerPrefix={triggerPrefix}
+      triggerValue={triggerValue}
+      mobileTitle="Work in:"
+      contentClassName="md:w-72"
+      inputRef={inputRef}
+      query={query}
+      onQueryChange={setQuery}
+      enterSelection={
+        intent === "new"
+          ? branchOptions[0]
+          : worktreeOptions.find((worktree) => !worktree.prunable)?.path
+      }
+      onEnterSelection={(selection) =>
+        submit(
+          intent === "new"
+            ? { branch: { kind: "named", name: selection } }
+            : { kind: "existing", path: selection },
+        )
+      }
+      searchAriaLabel={
+        intent === "new" ? "Search branches" : "Search worktrees"
+      }
+      searchPlaceholder={
+        intent === "new" ? "Search branches" : "Search worktrees"
+      }
+      scrollRef={optionsScrollRef}
+    >
+      <BranchPickerSectionHeader label="Work in:" sticky={false} />
+      <BranchPickerRow
+        icon="Plus"
+        selected={intent === "new"}
+        title="Create a worktree for this thread"
+        onSelect={() => {
+          setIntent("new");
+          setQuery("");
+        }}
       >
-        <MenuHoverProvider>
-          <BranchPickerSearch
-            inputRef={inputRef}
-            query={query}
-            enterSelection={
-              intent === "new"
-                ? branchOptions[0]
-                : worktreeOptions.find((worktree) => !worktree.prunable)?.path
-            }
-            onEnterSelection={(selection) =>
-              submit(
-                intent === "new"
-                  ? { branch: { kind: "named", name: selection } }
-                  : { kind: "existing", path: selection },
-              )
-            }
-            onQueryChange={setQuery}
-            ariaLabel={
-              intent === "new" ? "Search branches" : "Search worktrees"
-            }
-            placeholder={
-              intent === "new" ? "Search branches" : "Search worktrees"
-            }
-          />
-          <div
-            ref={optionsScrollRef}
-            className="min-h-0 max-h-[60vh] overflow-y-auto overscroll-contain px-1 pb-1 pt-0 md:h-80"
-            onWheel={(event) => event.stopPropagation()}
+        <span className="min-w-0 flex-1 truncate">{NEW_WORKTREE_LABEL}</span>
+      </BranchPickerRow>
+      <BranchPickerRow
+        icon="FolderGit"
+        disabled={projectId === null || hostId === null}
+        selected={intent === "existing"}
+        title="Use a worktree you already have"
+        onSelect={() => {
+          setIntent("existing");
+          setQuery("");
+          void refreshWorktrees();
+        }}
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {EXISTING_WORKTREE_LABEL}
+        </span>
+      </BranchPickerRow>
+      <div className="my-1 h-px bg-border/60" />
+      {intent === "new" ? (
+        <>
+          <BranchPickerSectionHeader label="Branch from:" />
+          <BranchPickerRow
+            icon="GitMerge"
+            selected={existingPath === null && branchName === null}
+            title="Use the repository's default branch"
+            onSelect={() => submit(DEFAULT_INPUTS)}
           >
-            <BranchPickerSectionHeader label="Work in:" sticky={false} />
+            <span className="min-w-0 flex-1 truncate">Default branch</span>
+          </BranchPickerRow>
+          {branchOptions.map((branch) => (
             <BranchPickerRow
-              icon="Plus"
-              selected={intent === "new"}
-              title="Create a worktree for this thread"
-              onSelect={() => {
-                setIntent("new");
-                setQuery("");
-              }}
+              key={branch}
+              icon="GitMerge"
+              selected={branch === branchName}
+              title={branch}
+              onSelect={() =>
+                submit({ branch: { kind: "named", name: branch } })
+              }
             >
-              <span className="min-w-0 flex-1 truncate">
-                {NEW_WORKTREE_LABEL}
-              </span>
+              <span className="min-w-0 flex-1 truncate">{branch}</span>
             </BranchPickerRow>
+          ))}
+          {branchOptions.length === 0 ? (
+            <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+              {branchState.isLoading
+                ? "Loading branches..."
+                : "No branches found."}
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <BranchPickerSectionHeader label="Existing worktree:" />
+          {worktreeOptions.length === 0 ? (
+            <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+              {scopedWorktreeResult?.loading
+                ? "Loading worktrees..."
+                : scopedWorktreeResult?.error
+                  ? "Could not load worktrees. Select Existing worktree to retry."
+                  : scopedWorktreeResult === null
+                    ? "Select Existing worktree to load worktrees."
+                    : worktrees.length === 0
+                      ? "No existing worktrees found."
+                      : "No matching worktrees found."}
+            </p>
+          ) : null}
+          {worktreeOptions.map((worktree) => (
             <BranchPickerRow
+              key={worktree.path}
               icon="FolderGit"
-              disabled={projectId === null || hostId === null}
-              selected={intent === "existing"}
-              title="Use a worktree you already have"
-              onSelect={() => {
-                setIntent("existing");
-                setQuery("");
-                void refreshWorktrees();
-              }}
+              selected={worktree.path === existingPath}
+              disabled={worktree.prunable}
+              title={worktree.path}
+              onSelect={() => submit({ kind: "existing", path: worktree.path })}
             >
-              <span className="min-w-0 flex-1 truncate">
-                {EXISTING_WORKTREE_LABEL}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="min-w-0 truncate text-left [direction:rtl]">
+                  <bdi dir="ltr">{worktree.path}</bdi>
+                </span>
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                  {worktree.branch ?? "Detached HEAD"}
+                  {worktree.locked ? " · locked" : ""}
+                  {worktree.prunable ? " · prunable" : ""}
+                </span>
               </span>
             </BranchPickerRow>
-            <div className="my-1 h-px bg-border/60" />
-            {intent === "new" ? (
-              <>
-                <BranchPickerSectionHeader label="Branch from:" />
-                <BranchPickerRow
-                  icon="GitMerge"
-                  selected={existingPath === null && branchName === null}
-                  title="Use the repository's default branch"
-                  onSelect={() => submit(DEFAULT_INPUTS)}
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    Default branch
-                  </span>
-                </BranchPickerRow>
-                {branchOptions.map((branch) => (
-                  <BranchPickerRow
-                    key={branch}
-                    icon="GitMerge"
-                    selected={branch === branchName}
-                    title={branch}
-                    onSelect={() =>
-                      submit({ branch: { kind: "named", name: branch } })
-                    }
-                  >
-                    <span className="min-w-0 flex-1 truncate">{branch}</span>
-                  </BranchPickerRow>
-                ))}
-                {branchOptions.length === 0 ? (
-                  <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                    {branchState.isLoading
-                      ? "Loading branches..."
-                      : "No branches found."}
-                  </p>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <BranchPickerSectionHeader label="Existing worktree:" />
-                {worktreeOptions.length === 0 ? (
-                  <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                    {scopedWorktreeResult?.loading
-                      ? "Loading worktrees..."
-                      : scopedWorktreeResult?.error
-                        ? "Could not load worktrees. Select Existing worktree to retry."
-                        : scopedWorktreeResult === null
-                          ? "Select Existing worktree to load worktrees."
-                          : worktrees.length === 0
-                            ? "No existing worktrees found."
-                            : "No matching worktrees found."}
-                  </p>
-                ) : null}
-                {worktreeOptions.map((worktree) => (
-                  <BranchPickerRow
-                    key={worktree.path}
-                    icon="FolderGit"
-                    selected={worktree.path === existingPath}
-                    disabled={worktree.prunable}
-                    title={worktree.path}
-                    onSelect={() =>
-                      submit({ kind: "existing", path: worktree.path })
-                    }
-                  >
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="min-w-0 truncate text-left [direction:rtl]">
-                        <bdi dir="ltr">{worktree.path}</bdi>
-                      </span>
-                      <span className="min-w-0 truncate text-xs text-muted-foreground">
-                        {worktree.branch ?? "Detached HEAD"}
-                        {worktree.locked ? " · locked" : ""}
-                        {worktree.prunable ? " · prunable" : ""}
-                      </span>
-                    </span>
-                  </BranchPickerRow>
-                ))}
-              </>
-            )}
-          </div>
-        </MenuHoverProvider>
-      </PopoverContent>
-    </Popover>
+          ))}
+        </>
+      )}
+    </BranchPickerPopover>
   );
 }
 

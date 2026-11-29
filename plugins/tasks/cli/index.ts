@@ -5,6 +5,7 @@ import {
   defineCli,
   type PluginApi,
   type PluginCliContext,
+  experimental_cliJsonOption,
   type PluginCliResult,
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -23,7 +24,6 @@ import {
 import { delegationRpcContract } from "../delegate/contract";
 import { handlers as delegationHandlers } from "../delegate";
 import {
-  presetReasoningLevelSchema,
   tasksRpcContract,
   PRESET_PERMISSION_MODES,
   TASK_PRIORITIES,
@@ -60,10 +60,7 @@ const DEFAULT_LABEL_COLOR = "gray";
 
 const PRESET_ENVIRONMENTS = ["project-default", "worktree"] as const;
 
-const JSON_OPTION = {
-  type: "boolean",
-  description: "Emit machine-readable JSON",
-} as const;
+const JSON_OPTION = experimental_cliJsonOption;
 
 const MACHINE_OPTION = {
   type: "string",
@@ -96,6 +93,22 @@ interface PluginStatus {
 }
 
 type TasksDomain = ReturnType<typeof registerHandlers>;
+
+type DomainMethod = keyof TasksDomain & keyof typeof tasksRpcContract;
+
+async function callDomain<K extends DomainMethod>(
+  domain: TasksDomain,
+  method: K,
+  raw: z.input<(typeof tasksRpcContract)[K]["input"]>,
+): Promise<z.output<(typeof tasksRpcContract)[K]["output"]>> {
+  const entry = tasksRpcContract[method];
+  const input = entry.input.parse(raw);
+  const handler = domain[method] as (arg: typeof input) => Promise<unknown>;
+
+  return entry.output.parse(await handler(input)) as z.output<
+    (typeof tasksRpcContract)[K]["output"]
+  >;
+}
 
 type ListTasksInput = Parameters<TasksDomain["listTasks"]>[0];
 
@@ -283,9 +296,7 @@ function derivePrefix(name: string, projects: readonly Project[]): string {
 }
 
 async function listProjects(domain: TasksDomain): Promise<Project[]> {
-  return tasksRpcContract.listProjects.output.parse(
-    await domain.listProjects(tasksRpcContract.listProjects.input.parse({})),
-  ).projects;
+  return (await callDomain(domain, "listProjects", {})).projects;
 }
 
 function omnyoProjectIdHint(
@@ -404,9 +415,7 @@ async function resolveFolder(
   domain: TasksDomain,
   address: string,
 ): Promise<Folder> {
-  const folders = tasksRpcContract.listFolders.output.parse(
-    await domain.listFolders(tasksRpcContract.listFolders.input.parse(null)),
-  ).folders;
+  const folders = (await callDomain(domain, "listFolders", null)).folders;
 
   const normalizedId = address.trim().toUpperCase();
   const byId = folders.find((folder) => folder.id === normalizedId);
@@ -439,11 +448,7 @@ async function resolveTask(
   const normalized = address.trim().toUpperCase();
 
   if (ULID_PATTERN.test(normalized)) {
-    const result = tasksRpcContract.getTask.output.parse(
-      await domain.getTask(
-        tasksRpcContract.getTask.input.parse({ taskId: normalized }),
-      ),
-    );
+    const result = await callDomain(domain, "getTask", { taskId: normalized });
 
     if (!result.task) throw taskNotFound(address);
 
@@ -452,11 +457,9 @@ async function resolveTask(
 
   if (!TASK_KEY_PATTERN.test(normalized)) throw taskNotFound(address);
 
-  const result = tasksRpcContract.getTaskByKey.output.parse(
-    await domain.getTaskByKey(
-      tasksRpcContract.getTaskByKey.input.parse({ taskKey: normalized }),
-    ),
-  );
+  const result = await callDomain(domain, "getTaskByKey", {
+    taskKey: normalized,
+  });
 
   if (!result.task) throw taskNotFound(address);
 
@@ -475,15 +478,11 @@ async function listAllTasks(
   let cursor = input.cursor;
 
   do {
-    const page = tasksRpcContract.listTasks.output.parse(
-      await domain.listTasks(
-        tasksRpcContract.listTasks.input.parse({
-          ...input,
-          limit: TASKS_PAGE_MAX_LIMIT,
-          ...(cursor === undefined ? {} : { cursor }),
-        }),
-      ),
-    );
+    const page = await callDomain(domain, "listTasks", {
+      ...input,
+      limit: TASKS_PAGE_MAX_LIMIT,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
 
     tasks.push(...page.tasks);
     cursor = page.nextCursor ?? undefined;
@@ -522,21 +521,15 @@ async function listTaskAttachments(
   comments: readonly { id: string }[],
 ): Promise<Attachment[]> {
   const attachments = [
-    ...tasksRpcContract.listAttachments.output.parse(
-      await domain.listAttachments(
-        tasksRpcContract.listAttachments.input.parse({ taskId }),
-      ),
-    ).attachments,
+    ...(await callDomain(domain, "listAttachments", { taskId })).attachments,
   ];
 
   for (const comment of comments) {
     attachments.push(
-      ...tasksRpcContract.listAttachments.output.parse(
-        await domain.listAttachments(
-          tasksRpcContract.listAttachments.input.parse({
-            commentId: comment.id,
-          }),
-        ),
+      ...(
+        await callDomain(domain, "listAttachments", {
+          commentId: comment.id,
+        })
       ).attachments,
     );
   }
@@ -545,9 +538,7 @@ async function listTaskAttachments(
 }
 
 async function listPresets(domain: TasksDomain): Promise<Preset[]> {
-  return tasksRpcContract.listPresets.output.parse(
-    await domain.listPresets(tasksRpcContract.listPresets.input.parse(null)),
-  ).presets;
+  return (await callDomain(domain, "listPresets", null)).presets;
 }
 
 function presetEnvironmentLabel(preset: Preset): string {
@@ -582,9 +573,7 @@ async function resolveMachineId(
   domain: TasksDomain,
   address: string,
 ): Promise<string> {
-  const machines = tasksRpcContract.listMachines.output.parse(
-    await domain.listMachines(tasksRpcContract.listMachines.input.parse({})),
-  ).machines;
+  const machines = (await callDomain(domain, "listMachines", {})).machines;
 
   const normalized = address.trim().toLocaleLowerCase();
 
@@ -629,11 +618,7 @@ async function projectLabels(
   domain: TasksDomain,
   projectId: string,
 ): Promise<Label[]> {
-  return tasksRpcContract.listLabels.output.parse(
-    await domain.listLabels(
-      tasksRpcContract.listLabels.input.parse({ projectId }),
-    ),
-  ).labels;
+  return (await callDomain(domain, "listLabels", { projectId })).labels;
 }
 
 function resolveLabel(labels: readonly Label[], address: string): Label {
@@ -832,20 +817,15 @@ export function registerTasksCli(
                 ? await resolveFolder(domain, folderAddress)
                 : undefined;
 
-              const result = tasksRpcContract.createProject.output.parse(
-                await domain.createProject(
-                  tasksRpcContract.createProject.input.parse({
-                    name,
-                    prefix: input.options.prefix
-                      ? normalizePrefix(input.options.prefix)
-                      : derivePrefix(name, projects),
-                    color: input.options.color,
-                    folderId: folder?.id ?? null,
-                    linkedAppProjectId:
-                      input.options["link-omnyo-project"] ?? null,
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "createProject", {
+                name,
+                prefix: input.options.prefix
+                  ? normalizePrefix(input.options.prefix)
+                  : derivePrefix(name, projects),
+                color: input.options.color,
+                folderId: folder?.id ?? null,
+                linkedAppProjectId: input.options["link-omnyo-project"] ?? null,
+              });
 
               return input.options.json
                 ? JSON.stringify(result)
@@ -860,11 +840,7 @@ export function registerTasksCli(
             return guard(async () => {
               const projects = await listProjects(domain);
 
-              const folders = tasksRpcContract.listFolders.output.parse(
-                await domain.listFolders(
-                  tasksRpcContract.listFolders.input.parse(null),
-                ),
-              ).folders;
+              const { folders } = await callDomain(domain, "listFolders", null);
 
               return input.options.json
                 ? JSON.stringify({ projects })
@@ -1074,14 +1050,10 @@ export function registerTasksCli(
                 ? await resolveFolder(domain, parentAddress)
                 : undefined;
 
-              const result = tasksRpcContract.createFolder.output.parse(
-                await domain.createFolder(
-                  tasksRpcContract.createFolder.input.parse({
-                    name: input.options.name,
-                    parentFolderId: parent?.id ?? null,
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "createFolder", {
+                name: input.options.name,
+                parentFolderId: parent?.id ?? null,
+              });
 
               return input.options.json
                 ? JSON.stringify(result)
@@ -1094,11 +1066,7 @@ export function registerTasksCli(
           options: { json: JSON_OPTION },
           run(input) {
             return guard(async () => {
-              const result = tasksRpcContract.listFolders.output.parse(
-                await domain.listFolders(
-                  tasksRpcContract.listFolders.input.parse(null),
-                ),
-              );
+              const result = await callDomain(domain, "listFolders", null);
 
               const names = new Map(
                 result.folders.map((folder) => [folder.id, folder.name]),
@@ -1219,13 +1187,9 @@ export function registerTasksCli(
               const address = input.positionals["id-or-name"];
               const folder = await resolveFolder(domain, address);
 
-              const result = tasksRpcContract.deleteFolder.output.parse(
-                await domain.deleteFolder(
-                  tasksRpcContract.deleteFolder.input.parse({
-                    folderId: folder.id,
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "deleteFolder", {
+                folderId: folder.id,
+              });
 
               if (!result.deleted) {
                 throw new CliError(
@@ -1557,39 +1521,34 @@ export function registerTasksCli(
 
               const limit = input.options.limit;
 
-              const result = tasksRpcContract.listTasks.output.parse(
-                await domain.listTasks(
-                  tasksRpcContract.listTasks.input.parse({
-                    projectId: project?.id,
-                    statuses:
-                      input.options.status.length > 0
-                        ? input.options.status
-                        : undefined,
-                    priorities:
-                      input.options.priority.length > 0
-                        ? input.options.priority
-                        : undefined,
-                    labelIds: labelIds.length > 0 ? labelIds : undefined,
-                    activeOnly: input.options.active,
-                    search: input.options.search,
-                    sort: input.options.sort,
-                    limit,
-                    cursor: input.options.cursor,
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "listTasks", {
+                projectId: project?.id,
+                statuses:
+                  input.options.status.length > 0
+                    ? input.options.status
+                    : undefined,
+                priorities:
+                  input.options.priority.length > 0
+                    ? input.options.priority
+                    : undefined,
+                labelIds: labelIds.length > 0 ? labelIds : undefined,
+                activeOnly: input.options.active,
+                search: input.options.search,
+                sort: input.options.sort,
+                limit,
+                cursor: input.options.cursor,
+              });
 
               const tasks = [];
 
               for (const task of result.tasks) {
-                const threadResult =
-                  tasksRpcContract.listTaskThreads.output.parse(
-                    await domain.listTaskThreads(
-                      tasksRpcContract.listTaskThreads.input.parse({
-                        taskId: task.id,
-                      }),
-                    ),
-                  );
+                const threadResult = await callDomain(
+                  domain,
+                  "listTaskThreads",
+                  {
+                    taskId: task.id,
+                  },
+                );
 
                 tasks.push({
                   ...task,
@@ -1670,12 +1629,10 @@ export function registerTasksCli(
                 }),
               );
 
-              const comments = tasksRpcContract.listComments.output.parse(
-                await domain.listComments(
-                  tasksRpcContract.listComments.input.parse({
-                    taskId: task.id,
-                  }),
-                ),
+              const comments = (
+                await callDomain(domain, "listComments", {
+                  taskId: task.id,
+                })
               ).comments;
 
               const attachments = await listTaskAttachments(
@@ -1684,22 +1641,19 @@ export function registerTasksCli(
                 comments,
               );
 
-              const taskThreads = tasksRpcContract.listTaskThreads.output.parse(
-                await domain.listTaskThreads(
-                  tasksRpcContract.listTaskThreads.input.parse({
-                    taskId: task.id,
-                  }),
-                ),
+              const taskThreads = (
+                await callDomain(domain, "listTaskThreads", {
+                  taskId: task.id,
+                })
               ).taskThreads;
 
-              const { pullRequests, unavailableThreadIds } =
-                tasksRpcContract.listTaskPullRequests.output.parse(
-                  await domain.listTaskPullRequests(
-                    tasksRpcContract.listTaskPullRequests.input.parse({
-                      taskId: task.id,
-                    }),
-                  ),
-                );
+              const { pullRequests, unavailableThreadIds } = await callDomain(
+                domain,
+                "listTaskPullRequests",
+                {
+                  taskId: task.id,
+                },
+              );
 
               if (input.options.json) {
                 return JSON.stringify({
@@ -1941,24 +1895,20 @@ export function registerTasksCli(
                 });
               }
 
-              const result = tasksRpcContract.updateTask.output.parse(
-                await domain.updateTask(
-                  tasksRpcContract.updateTask.input.parse({
-                    taskId: task.id,
-                    status: input.options.status,
-                    priority: input.options.priority,
-                    title: input.options.title,
-                    description,
-                    dueDate: noDue ? null : dueDate,
-                    parentTaskId:
-                      parentAddress === undefined && !noParent
-                        ? undefined
-                        : (parent?.id ?? null),
-                    labelIds: labelsChanged ? [...nextLabels] : undefined,
-                    authorName: taskAuthor(ctx),
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "updateTask", {
+                taskId: task.id,
+                status: input.options.status,
+                priority: input.options.priority,
+                title: input.options.title,
+                description,
+                dueDate: noDue ? null : dueDate,
+                parentTaskId:
+                  parentAddress === undefined && !noParent
+                    ? undefined
+                    : (parent?.id ?? null),
+                labelIds: labelsChanged ? [...nextLabels] : undefined,
+                authorName: taskAuthor(ctx),
+              });
 
               const updated = unwrapTask(result);
 
@@ -1991,15 +1941,11 @@ export function registerTasksCli(
                 input.options.project,
               );
 
-              const result = tasksRpcContract.moveTaskToProject.output.parse(
-                await domain.moveTaskToProject(
-                  tasksRpcContract.moveTaskToProject.input.parse({
-                    taskId: task.id,
-                    projectId: project.id,
-                    authorName: taskAuthor(ctx),
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "moveTaskToProject", {
+                taskId: task.id,
+                projectId: project.id,
+                authorName: taskAuthor(ctx),
+              });
 
               const moved = unwrapTask(result);
 
@@ -2130,15 +2076,11 @@ export function registerTasksCli(
                 input.options.project,
               );
 
-              const result = tasksRpcContract.createLabel.output.parse(
-                await domain.createLabel(
-                  tasksRpcContract.createLabel.input.parse({
-                    projectId: project.id,
-                    name: input.options.name,
-                    color: input.options.color,
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "createLabel", {
+                projectId: project.id,
+                name: input.options.name,
+                color: input.options.color,
+              });
 
               return input.options.json
                 ? JSON.stringify(result)
@@ -2192,13 +2134,9 @@ export function registerTasksCli(
                 input.positionals["name-or-id"],
               );
 
-              const result = tasksRpcContract.deleteLabel.output.parse(
-                await domain.deleteLabel(
-                  tasksRpcContract.deleteLabel.input.parse({
-                    labelId: label.id,
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "deleteLabel", {
+                labelId: label.id,
+              });
 
               return input.options.json
                 ? JSON.stringify({ ...result, label })
@@ -2365,12 +2303,10 @@ export function registerTasksCli(
                 input.positionals["key-or-id"],
               );
 
-              const comments = tasksRpcContract.listComments.output.parse(
-                await domain.listComments(
-                  tasksRpcContract.listComments.input.parse({
-                    taskId: task.id,
-                  }),
-                ),
+              const comments = (
+                await callDomain(domain, "listComments", {
+                  taskId: task.id,
+                })
               ).comments;
 
               const attachments = await listTaskAttachments(
@@ -2415,15 +2351,10 @@ export function registerTasksCli(
             return guard(async () => {
               const attachmentId = input.positionals["attachment-id"];
 
-              const result = tasksRpcContract.deleteAttachment.output.parse(
-                await domain.deleteAttachment(
-                  tasksRpcContract.deleteAttachment.input.parse({
-                    attachmentId: attachmentId.trim(),
-                    removeDescriptionReferences:
-                      input.options["remove-references"],
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "deleteAttachment", {
+                attachmentId: attachmentId.trim(),
+                removeDescriptionReferences: input.options["remove-references"],
+              });
 
               if (!result.ok) throw new CliError(result.error.message);
 
@@ -2612,29 +2543,25 @@ export function registerTasksCli(
                 machine,
               });
 
-              const result = tasksRpcContract.createPreset.output.parse(
-                await domain.createPreset(
-                  tasksRpcContract.createPreset.input.parse({
-                    name: input.options.name,
-                    providerId: input.options.provider,
-                    modelId: input.options.model,
-                    reasoningLevel: input.options.reasoning,
-                    serviceTier:
-                      presetServiceTier(
-                        input.options["service-tier"],
-                        input.options["clear-service-tier"],
-                      ) ?? null,
-                    permissionMode: input.options.permission,
-                    environmentKind,
-                    baseBranch: baseBranch ?? null,
-                    machineId:
-                      machine === undefined
-                        ? null
-                        : await resolveMachineId(domain, machine),
-                    instructions: input.options.instructions ?? "",
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "createPreset", {
+                name: input.options.name,
+                providerId: input.options.provider,
+                modelId: input.options.model,
+                reasoningLevel: input.options.reasoning,
+                serviceTier:
+                  presetServiceTier(
+                    input.options["service-tier"],
+                    input.options["clear-service-tier"],
+                  ) ?? null,
+                permissionMode: input.options.permission,
+                environmentKind,
+                baseBranch: baseBranch ?? null,
+                machineId:
+                  machine === undefined
+                    ? null
+                    : await resolveMachineId(domain, machine),
+                instructions: input.options.instructions ?? "",
+              });
 
               return input.options.json
                 ? JSON.stringify(result)
@@ -2728,39 +2655,33 @@ export function registerTasksCli(
                 machine,
               });
 
-              const result = tasksRpcContract.updatePreset.output.parse(
-                await domain.updatePreset(
-                  tasksRpcContract.updatePreset.input.parse({
-                    presetId: preset.id,
-                    name: input.options.name,
-                    providerId: input.options.provider,
-                    modelId: input.options.model,
-                    reasoningLevel: input.options.reasoning,
-                    serviceTier: presetServiceTier(
-                      input.options["service-tier"],
-                      input.options["clear-service-tier"],
-                    ),
-                    permissionMode: input.options.permission,
-                    environmentKind:
-                      environmentOption === undefined
-                        ? undefined
-                        : environmentKind,
-                    baseBranch:
-                      environmentOption !== undefined &&
-                      environmentKind === "project-default"
-                        ? null
-                        : baseBranch,
-                    machineId:
-                      environmentOption !== undefined &&
-                      environmentKind === "project-default"
-                        ? null
-                        : machine === undefined
-                          ? undefined
-                          : await resolveMachineId(domain, machine),
-                    instructions: input.options.instructions,
-                  }),
+              const result = await callDomain(domain, "updatePreset", {
+                presetId: preset.id,
+                name: input.options.name,
+                providerId: input.options.provider,
+                modelId: input.options.model,
+                reasoningLevel: input.options.reasoning,
+                serviceTier: presetServiceTier(
+                  input.options["service-tier"],
+                  input.options["clear-service-tier"],
                 ),
-              );
+                permissionMode: input.options.permission,
+                environmentKind:
+                  environmentOption === undefined ? undefined : environmentKind,
+                baseBranch:
+                  environmentOption !== undefined &&
+                  environmentKind === "project-default"
+                    ? null
+                    : baseBranch,
+                machineId:
+                  environmentOption !== undefined &&
+                  environmentKind === "project-default"
+                    ? null
+                    : machine === undefined
+                      ? undefined
+                      : await resolveMachineId(domain, machine),
+                instructions: input.options.instructions,
+              });
 
               return input.options.json
                 ? JSON.stringify(result)
@@ -2785,13 +2706,9 @@ export function registerTasksCli(
                 input.positionals["name-or-id"],
               );
 
-              const result = tasksRpcContract.deletePreset.output.parse(
-                await domain.deletePreset(
-                  tasksRpcContract.deletePreset.input.parse({
-                    presetId: preset.id,
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "deletePreset", {
+                presetId: preset.id,
+              });
 
               return input.options.json
                 ? JSON.stringify({ ...result, preset })
@@ -2945,13 +2862,9 @@ export function registerTasksCli(
                 input.positionals["key-or-id"],
               );
 
-              const result = tasksRpcContract.listTaskThreads.output.parse(
-                await domain.listTaskThreads(
-                  tasksRpcContract.listTaskThreads.input.parse({
-                    taskId: task.id,
-                  }),
-                ),
-              );
+              const result = await callDomain(domain, "listTaskThreads", {
+                taskId: task.id,
+              });
 
               return input.options.json
                 ? JSON.stringify({ task, taskThreads: result.taskThreads })

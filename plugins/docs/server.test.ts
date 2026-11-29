@@ -1,37 +1,31 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { experimental_isRecord as isRecord } from "@omnyo/plugin-sdk";
 import {
   createFakePluginHost,
+  createTempDirTracker,
   makeHostResponse,
 } from "@omnyo/plugin-sdk/testing";
 import simpleNotes from "./server";
 
-const temporaryDirectories: string[] = [];
+const tempDirs = createTempDirTracker("omnyo-simple-notes-");
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+let lastNotebookDir = "";
 
-afterEach(async () => {
-  await Promise.all(
-    temporaryDirectories
-      .splice(0)
-      .map((directory) => rm(directory, { recursive: true, force: true })),
-  );
+afterEach(() => {
+  lastNotebookDir = "";
+  tempDirs.cleanup();
 });
 
 async function loadNotebook(
   notes: Record<string, string>,
   watchVault?: NonNullable<Parameters<typeof simpleNotes>[1]>,
 ) {
-  const directory = await mkdtemp(
-    path.join(os.tmpdir(), "omnyo-simple-notes-"),
-  );
-
-  temporaryDirectories.push(directory);
+  const directory = tempDirs.create();
+  lastNotebookDir = directory;
   await Promise.all(
     Object.entries(notes).map(([name, content]) =>
       writeFile(path.join(directory, name), content),
@@ -884,8 +878,8 @@ describe("Docs mention provider", () => {
     expect(harness.sdk.callsTo("files.read")).toEqual([
       [
         {
-          path: path.join(temporaryDirectories[0]!, "ideas.md"),
-          rootPath: temporaryDirectories[0],
+          path: path.join(lastNotebookDir!, "ideas.md"),
+          rootPath: lastNotebookDir,
         },
       ],
     ]);
@@ -1411,7 +1405,7 @@ describe("Docs vault operations", () => {
 
   it("keeps CLI removal non-recursive unless --recursive is passed", async () => {
     const { harness } = await loadNotebook({ "plan.md": "# Plan" });
-    const rootPath = temporaryDirectories[0]!;
+    const rootPath = lastNotebookDir!;
 
     await expect(harness.runCli(["remove", "empty"])).resolves.toMatchObject({
       exitCode: 0,
@@ -1460,7 +1454,7 @@ describe("Docs vault operations", () => {
 
   it("keeps nested mutations confined to the selected vault root", async () => {
     const { harness } = await loadNotebook({ "draft.md": "# Draft" });
-    const rootPath = temporaryDirectories[0]!;
+    const rootPath = lastNotebookDir!;
 
     await expect(
       harness.callRpc("createFolder", {
@@ -1498,7 +1492,7 @@ describe("Docs vault operations", () => {
 
   it("opens and saves absolute host Markdown files for the file opener", async () => {
     const { harness } = await loadNotebook({ "plan.md": "# Plan" });
-    const rootPath = temporaryDirectories[0]!;
+    const rootPath = lastNotebookDir!;
     const filePath = path.join(rootPath, "plan.md");
 
     const source = {
@@ -1895,7 +1889,7 @@ describe("Docs vault operations", () => {
     const service = harness.runService("watch-vaults");
 
     try {
-      expect(watchedRoots).toEqual([temporaryDirectories[0]]);
+      expect(watchedRoots).toEqual([lastNotebookDir]);
       const notifyChange = changeListeners[0];
 
       if (!notifyChange) {
@@ -1912,10 +1906,7 @@ describe("Docs vault operations", () => {
       };
 
       expect(await provider.search(context)).toMatchObject([{ title: "Plan" }]);
-      await writeFile(
-        path.join(temporaryDirectories[0]!, "plan.md"),
-        "# Updated",
-      );
+      await writeFile(path.join(lastNotebookDir!, "plan.md"), "# Updated");
       notifyChange();
       expect(await provider.search(context)).toMatchObject([
         { title: "Updated" },
@@ -2196,5 +2187,78 @@ describe("Docs proposals", () => {
       version: 2,
     });
     await harness.lifecycle.dispose();
+  });
+
+  it.each([
+    [["--help"], 0],
+    [["proposal"], 2],
+    [["propose"], 2],
+    [["read"], 2],
+    [["unknown-subcommand"], 2],
+  ])(
+    "handles docs CLI help and usage validation for %j",
+    async (argv, code) => {
+      const { harness } = await loadNotebook({
+        "letter.md": "Initial body",
+      });
+
+      const result = await harness.behavior.runCli(argv);
+
+      expect(result.exitCode).toBe(code);
+
+      if (code === 0) {
+        expect(result.stdout).toContain("proposal");
+        expect(result.stdout).toContain("propose");
+      } else {
+        expect(result.stderr.trim().length).toBeGreaterThan(0);
+      }
+    },
+  );
+
+  it("answers docs CLI --json vaults, list, read, proposal, and missing path queries", async () => {
+    const { harness } = await loadNotebook({
+      "letter.md": "Initial body",
+    });
+
+    const vaultsJson = await harness.behavior.runCli(["vaults", "--json"]);
+    const listJson = await harness.behavior.runCli(["list", "--json"]);
+
+    const readJson = await harness.behavior.runCli([
+      "read",
+      "letter.md",
+      "--json",
+    ]);
+
+    const proposal = await harness.behavior.runCli([
+      "proposal",
+      "letter.md",
+      "--json",
+    ]);
+
+    const missingRead = await harness.behavior.runCli([
+      "read",
+      "missing.md",
+      "--json",
+    ]);
+
+    expect(vaultsJson.exitCode).toBe(0);
+    expect(JSON.parse(vaultsJson.stdout)).toEqual([
+      expect.objectContaining({ id: "personal" }),
+    ]);
+    expect(listJson.exitCode).toBe(0);
+    expect(JSON.parse(listJson.stdout)).toMatchObject({
+      entries: expect.arrayContaining([
+        expect.objectContaining({ path: "letter.md" }),
+      ]),
+    });
+    expect(readJson.exitCode).toBe(0);
+    expect(JSON.parse(readJson.stdout)).toMatchObject({
+      path: "letter.md",
+      content: "Initial body",
+    });
+    expect(proposal.exitCode).toBe(0);
+    expect(JSON.parse(proposal.stdout)).toBeNull();
+    expect(missingRead.exitCode).toBe(1);
+    expect(missingRead.stderr.length).toBeGreaterThan(0);
   });
 });

@@ -7,6 +7,7 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
+import { Icon, type IconName } from "@/components/ui/icon";
 import {
   CONTROL_HOVER_TRANSITION,
   CONTROL_PRESS_FEEDBACK,
@@ -94,7 +95,7 @@ const TONES = {
     ring: "stroke-attention",
     glow: "bg-[radial-gradient(130%_70%_at_0%_0%,color-mix(in_oklab,var(--attention)_15%,transparent),transparent_62%)]",
     edge: "bg-[linear-gradient(90deg,transparent,color-mix(in_oklab,var(--attention)_70%,transparent)_30%,transparent)]",
-    Glyph: QuestionGlyph,
+    icon: "HelpCircle",
   },
   failed: {
     label: "Failed",
@@ -103,7 +104,7 @@ const TONES = {
     ring: "stroke-destructive",
     glow: "bg-[radial-gradient(130%_70%_at_0%_0%,color-mix(in_oklab,var(--destructive)_15%,transparent),transparent_62%)]",
     edge: "bg-[linear-gradient(90deg,transparent,color-mix(in_oklab,var(--destructive)_70%,transparent)_30%,transparent)]",
-    Glyph: AlertGlyph,
+    icon: "AlertCircle",
   },
 } satisfies Record<
   ChatNoticeTone,
@@ -114,7 +115,7 @@ const TONES = {
     ring: string;
     glow: string;
     edge: string;
-    Glyph: () => ReactNode;
+    icon: IconName;
   }
 >;
 
@@ -337,7 +338,7 @@ function ChatNoticeCard({
           aria-hidden
           className={`grid size-[26px] shrink-0 place-items-center rounded-[9px] ${tone.tile}`}
         >
-          <tone.Glyph />
+          <Icon name={tone.icon} className="size-3.5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold leading-snug">
@@ -363,7 +364,7 @@ function ChatNoticeCard({
           {countdown === null ? null : (
             <CountdownRing countdown={countdown} className={tone.ring} />
           )}
-          <CloseGlyph />
+          <Icon name="X" className="relative size-3" aria-hidden />
         </button>
       </div>
       <div className="pointer-events-none relative">
@@ -604,7 +605,7 @@ function NoticeOutcome({
         role="status"
         className="relative ml-9 mt-2.5 flex items-center gap-1.5 text-xs font-semibold text-success"
       >
-        <CheckGlyph />
+        <Icon name="Check" className="size-2.5" aria-hidden />
         {phase.detail}
       </p>
     );
@@ -893,61 +894,4 @@ function noticeAge(since: number, now: number): string {
   const hours = Math.floor(minutes / 60);
 
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-}
-
-function QuestionGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
-      <path
-        d="M5.6 6.1a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.9.7-.9 1.3v.4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.7}
-        strokeLinecap="round"
-      />
-      <circle cx="8" cy="12.6" r="1" fill="currentColor" />
-    </svg>
-  );
-}
-
-function AlertGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
-      <path
-        d="M8 3.6v5.3"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-      />
-      <circle cx="8" cy="12" r="1.05" fill="currentColor" />
-    </svg>
-  );
-}
-
-function CloseGlyph() {
-  return (
-    <svg viewBox="0 0 12 12" className="relative size-3" aria-hidden>
-      <path
-        d="M3 3l6 6M9 3 3 9"
-        stroke="currentColor"
-        strokeWidth={1.5}
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function CheckGlyph() {
-  return (
-    <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden>
-      <path
-        d="M2 5.2 4.1 7.2 8 3"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }

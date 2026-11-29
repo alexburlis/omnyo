@@ -2,61 +2,16 @@ import { zstdDecompressSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
+import {
+  experimental_telemetryReportSchema,
+  type ExperimentalTelemetryReport,
+} from "@omnyo/plugin-sdk/provider-usage";
 import { z } from "zod";
 import type { AccountQuota } from "./contracts.js";
 
-const nullableNumber = z.number().nullable();
+export const telemetryReportSchema = experimental_telemetryReportSchema;
 
-export const telemetryReportSchema = z.object({
-  from: z.number(),
-  to: z.number(),
-  collectionErrors: z.number(),
-  truncated: z.boolean(),
-  rows: z.array(
-    z.object({
-      accountId: z.string(),
-      model: z.string(),
-      requestedTier: z.string(),
-      servedTier: z.string().nullable(),
-      effort: z.string().nullable(),
-      requests: z.number(),
-      completed: z.number(),
-      failed: z.number(),
-      unmeasured: z.number(),
-      inputTokens: z.number(),
-      cachedInputTokens: z.number(),
-      outputTokens: z.number(),
-      reasoningTokens: z.number(),
-      medianTps: nullableNumber,
-      medianFirstEventMs: nullableNumber,
-    }),
-  ),
-  windows: z.array(
-    z.object({
-      model: z.string().nullable(),
-      requestedTier: z.string().nullable(),
-      servedTier: z.string().nullable(),
-      effort: z.string().nullable(),
-      outputTokens: nullableNumber,
-      accountId: z.string(),
-      slot: z.string(),
-      windowMinutes: nullableNumber,
-      resetAt: nullableNumber,
-      from: z.number(),
-      to: z.number(),
-      deltaPercent: nullableNumber,
-      attribution: z.enum([
-        "observed-account",
-        "mixed",
-        "reset",
-        "unattributed",
-      ]),
-      requests: z.number(),
-    }),
-  ),
-});
-
-export type TelemetryReport = z.infer<typeof telemetryReportSchema>;
+export type TelemetryReport = ExperimentalTelemetryReport;
 
 export const telemetryRpcContract = defineRpcContract({
   "experimental_telemetry.v1.report": {

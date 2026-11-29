@@ -15,6 +15,48 @@ const ARCHIVE_CLEANUP_RAN_AT_KEY = "archiveStorageCleanupRanAt";
 
 const ARCHIVE_CLEANUP_INTERVAL_MS = 24 * 60 * 60_000;
 
+function registerRecoveryService(
+  api: PluginApi,
+  name: string,
+  recover: (signal: AbortSignal) => Promise<unknown>,
+  onHostChanged?: (event: { id?: string; changes: readonly string[] }) => void,
+) {
+  api.background.service(name, {
+    async start(signal) {
+      if (signal.aborted) return;
+
+      const unsubscribeHost = api.sdk.subscribe({
+        event: "host:changed",
+        callback: (event) => {
+          if (onHostChanged) return onHostChanged(event);
+
+          if (event.changes.includes("host-connected")) return recover(signal);
+        },
+      });
+
+      const unsubscribeConnection = api.sdk.subscribe({
+        event: "realtime:connection",
+        callback: (event) => {
+          if (event.state === "connected" && event.reconnected)
+            return recover(signal);
+        },
+      });
+
+      try {
+        await recover(signal);
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else
+            signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      } finally {
+        unsubscribeHost();
+        unsubscribeConnection();
+      }
+    },
+  });
+}
+
 export default function plugin(api: PluginApi) {
   const service = createService(api);
   const managed = createManagedService(api);
@@ -35,38 +77,9 @@ export default function plugin(api: PluginApi) {
   api.background.schedule("housekeeping", "* * * * *", () =>
     housekeeping.reconcile(),
   );
-  api.background.service("housekeeping-recovery", {
-    async start(signal) {
-      if (signal.aborted) return;
-      const recover = () => housekeeping.reconcile();
-
-      const unsubscribeHost = api.sdk.subscribe({
-        event: "host:changed",
-        callback: async (event) => {
-          if (event.changes.includes("host-connected")) await recover();
-        },
-      });
-
-      const unsubscribeConnection = api.sdk.subscribe({
-        event: "realtime:connection",
-        callback: async (event) => {
-          if (event.state === "connected" && event.reconnected) await recover();
-        },
-      });
-
-      try {
-        await recover();
-        await new Promise<void>((resolve) => {
-          if (signal.aborted) resolve();
-          else
-            signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-      } finally {
-        unsubscribeHost();
-        unsubscribeConnection();
-      }
-    },
-  });
+  registerRecoveryService(api, "housekeeping-recovery", () =>
+    housekeeping.reconcile(),
+  );
   api.rpc.register(managedRpc, {
     managedState: () => managed.state(),
     managedRequest: (input, context) =>
@@ -84,38 +97,9 @@ export default function plugin(api: PluginApi) {
   api.background.schedule("managed-scratch-cleanup", "0 * * * *", async () => {
     await managed.reconcile();
   });
-  api.background.service("managed-scratch-recovery", {
-    async start(signal) {
-      if (signal.aborted) return;
-      const recover = () => managed.reconcile(signal);
-
-      const unsubscribeHost = api.sdk.subscribe({
-        event: "host:changed",
-        callback: async (event) => {
-          if (event.changes.includes("host-connected")) await recover();
-        },
-      });
-
-      const unsubscribeConnection = api.sdk.subscribe({
-        event: "realtime:connection",
-        callback: async (event) => {
-          if (event.state === "connected" && event.reconnected) await recover();
-        },
-      });
-
-      try {
-        await recover();
-        await new Promise<void>((resolve) => {
-          if (signal.aborted) resolve();
-          else
-            signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-      } finally {
-        unsubscribeHost();
-        unsubscribeConnection();
-      }
-    },
-  });
+  registerRecoveryService(api, "managed-scratch-recovery", (signal) =>
+    managed.reconcile(signal),
+  );
 
   const devCleanupEnabled = async () =>
     (await service.state()).policy.deleteDevDataOnCheckoutRemoval;
@@ -141,47 +125,23 @@ export default function plugin(api: PluginApi) {
     "0 * * * *",
     storage.reconcileDevelopmentStorage,
   );
-  api.background.service("development-storage-recovery", {
-    async start(signal) {
-      if (signal.aborted) return;
+  registerRecoveryService(
+    api,
+    "development-storage-recovery",
+    () => storage.reconcileDevelopmentStorage(),
+    (event) => {
+      if (event.changes.includes("host-connected"))
+        void (event.id === undefined
+          ? storage.reconcileDevelopmentStorage()
+          : storage.reconcileHostDevelopmentStorage(event.id));
 
-      const unsubscribe = api.sdk.subscribe({
-        event: "host:changed",
-        callback: (event) => {
-          if (event.changes.includes("host-connected"))
-            void (event.id === undefined
-              ? storage.reconcileDevelopmentStorage()
-              : storage.reconcileHostDevelopmentStorage(event.id));
-
-          if (
-            event.changes.includes("host-connected") ||
-            event.changes.includes("host-disconnected")
-          )
-            api.realtime.publish("changed", null);
-        },
-      });
-
-      const unsubscribeConnection = api.sdk.subscribe({
-        event: "realtime:connection",
-        callback: (event) => {
-          if (event.state === "connected" && event.reconnected)
-            void storage.reconcileDevelopmentStorage();
-        },
-      });
-
-      try {
-        await storage.reconcileDevelopmentStorage();
-        await new Promise<void>((resolve) => {
-          if (signal.aborted) resolve();
-          else
-            signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-      } finally {
-        unsubscribe();
-        unsubscribeConnection();
-      }
+      if (
+        event.changes.includes("host-connected") ||
+        event.changes.includes("host-disconnected")
+      )
+        api.realtime.publish("changed", null);
     },
-  });
+  );
 
   const cleanupEnabled = async () =>
     (await service.state()).policy.deleteStorageOnArchive;

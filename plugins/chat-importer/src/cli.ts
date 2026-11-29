@@ -1,6 +1,7 @@
 import {
   cliCommand,
   defineCli,
+  experimental_cliJsonOption,
   PLUGIN_CLI_OUTPUT_MAX_BYTES,
   PluginCliError,
   type PluginApi,
@@ -40,10 +41,7 @@ const HOST_OPTION = {
   description: "Machine id to scan; defaults to the server machine",
 } as const;
 
-const JSON_OPTION = {
-  type: "boolean",
-  description: "Emit machine-readable JSON",
-} as const;
+const JSON_OPTION = experimental_cliJsonOption;
 
 const STATUS_LABELS: Record<PreviewChat["status"], string> = {
   ready: "ready",

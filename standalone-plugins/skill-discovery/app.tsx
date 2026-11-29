@@ -1,5 +1,4 @@
 import { definePluginApp } from "@omnyo/plugin-sdk/app";
-import { registerPromptPicker } from "./prompt-picker";
 import { SkillLibraryPage } from "./library-page";
 import { CuratedPicker, curatedPopupId } from "./curated-picker";
 import "./app.css";
@@ -41,7 +40,6 @@ function RefreshArtwork({ className }: IconArtworkProps) {
 }
 
 export default definePluginApp((app) => {
-  registerPromptPicker(app);
   app.experimental_icons.register({ name: "skill-discovery-library", component: LibraryArtwork });
   app.experimental_icons.register({ name: "skill-discovery-refresh", component: RefreshArtwork });
   app.composer.customize({

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createCleanupStack,
   createFakePluginHost,
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
@@ -41,24 +42,33 @@ const AS_CONNECT = {
 
 let stub: StubGetOmnyo;
 
-const hosts: FakePluginHost[] = [];
+const cleanups = createCleanupStack();
 
 beforeEach(async () => {
   stub = await StubGetOmnyo.start();
 });
 
 afterEach(async () => {
-  for (const host of hosts.splice(0)) await host.harness.dispose();
+  await cleanups.run();
   await stub.close();
   vi.useRealTimers();
   vi.unstubAllEnvs();
 });
 
+const rpc = (
+  host: FakePluginHost,
+  method: string,
+  input?: unknown,
+  options?: Parameters<FakePluginHost["harness"]["callRpc"]>[2],
+) => host.harness.callRpc(method, input, options);
+
+const cli = (host: FakePluginHost, args: string[]) => host.harness.runCli(args);
+
 async function loadAccount(
   seed?: (host: FakePluginHost) => Promise<void>,
 ): Promise<FakePluginHost> {
   const host = createFakePluginHost({ pluginId: "omnyo-account" });
-  hosts.push(host);
+  cleanups.add(() => host.harness.dispose());
   await seed?.(host);
   await createOmnyoAccountPlugin(TEST_OPTIONS)(host.api);
 
@@ -72,13 +82,13 @@ async function storedCredential(host: FakePluginHost): Promise<unknown> {
 }
 
 async function status(host: FakePluginHost): Promise<AccountStatus> {
-  return (await host.harness.callRpc(STATUS_METHOD, {})) as AccountStatus;
+  return (await rpc(host, STATUS_METHOD, {})) as AccountStatus;
 }
 
 async function signInWithCode(host: FakePluginHost): Promise<AccountStatus> {
   stub.issueRedeemCode("ABCD-EFGH");
 
-  return (await host.harness.callRpc("redeemCode", {
+  return (await rpc(host, "redeemCode", {
     code: "ABCD-EFGH",
     baseUrl: stub.apexUrl,
   })) as AccountStatus;
@@ -117,7 +127,7 @@ async function waitForLogin(
   let view: LoginView | null = null;
   await vi.waitFor(
     async () => {
-      const result = (await host.harness.callRpc("login.poll", {
+      const result = (await rpc(host, "login.poll", {
         loginId,
       })) as { login: LoginView | null };
 
@@ -181,7 +191,8 @@ describe("Omnyo account sign-in", () => {
       account: null,
     });
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         FETCH_METHOD,
         {
           target: "api",
@@ -244,27 +255,27 @@ describe("Omnyo account sign-in", () => {
   it("maps redeem failures to typed codes without storing anything", async () => {
     const host = await loadAccount();
     stub.issueRedeemCode("USED-CODE");
-    await host.harness.callRpc("redeemCode", {
+    await rpc(host, "redeemCode", {
       code: "USED-CODE",
       baseUrl: stub.apexUrl,
     });
-    await host.harness.callRpc("signOut", null);
+    await rpc(host, "signOut", null);
     stub.issueRedeemCode("OLD1-CODE", { expired: true });
 
     await expect(
-      host.harness.callRpc("redeemCode", {
+      rpc(host, "redeemCode", {
         code: "USED-CODE",
         baseUrl: stub.apexUrl,
       }),
     ).rejects.toThrow("already_used");
     await expect(
-      host.harness.callRpc("redeemCode", {
+      rpc(host, "redeemCode", {
         code: "OLD1-CODE",
         baseUrl: stub.apexUrl,
       }),
     ).rejects.toThrow("expired_code");
     await expect(
-      host.harness.callRpc("redeemCode", {
+      rpc(host, "redeemCode", {
         code: "NOPE-NOPE",
         baseUrl: stub.apexUrl,
       }),
@@ -275,7 +286,7 @@ describe("Omnyo account sign-in", () => {
   it("signs in through a browser link once omnyo.link approves it", async () => {
     const host = await loadAccount();
 
-    const view = (await host.harness.callRpc("login.start", {
+    const view = (await rpc(host, "login.start", {
       baseUrl: stub.apexUrl,
     })) as LoginView;
 
@@ -306,11 +317,11 @@ describe("Omnyo account sign-in", () => {
   it("reuses a pending link and reports denial and expiry", async () => {
     const host = await loadAccount();
 
-    const first = (await host.harness.callRpc("login.start", {
+    const first = (await rpc(host, "login.start", {
       baseUrl: stub.apexUrl,
     })) as LoginView;
 
-    const again = (await host.harness.callRpc("login.start", {
+    const again = (await rpc(host, "login.start", {
       baseUrl: stub.apexUrl,
     })) as LoginView;
 
@@ -320,7 +331,7 @@ describe("Omnyo account sign-in", () => {
     const denied = await waitForLogin(host, first.id, "denied");
     expect(denied.message).toContain("denied");
 
-    const second = (await host.harness.callRpc("login.start", {
+    const second = (await rpc(host, "login.start", {
       baseUrl: stub.apexUrl,
     })) as LoginView;
 
@@ -336,7 +347,7 @@ describe("Omnyo account sign-in", () => {
     let slowDowns = 2;
     stub.linkIntervalMs = 10;
 
-    const view = (await host.harness.callRpc("login.start", {
+    const view = (await rpc(host, "login.start", {
       baseUrl: stub.apexUrl,
     })) as LoginView;
 
@@ -362,7 +373,7 @@ describe("Omnyo account sign-in", () => {
 
     expect(gaps[0]).toBeGreaterThanOrEqual(150);
     expect(gaps[1]).toBeGreaterThanOrEqual(300);
-    await host.harness.callRpc("login.cancel", { loginId: view.id });
+    await rpc(host, "login.cancel", { loginId: view.id });
   });
 
   it("tells a throttled sign-in apart from omnyo.link being unreachable", async () => {
@@ -372,25 +383,25 @@ describe("Omnyo account sign-in", () => {
       body: { error: "rate-limited" },
     }));
     await expect(
-      host.harness.callRpc("login.start", { baseUrl: stub.apexUrl }),
+      rpc(host, "login.start", { baseUrl: stub.apexUrl }),
     ).rejects.toThrow("rate_limited");
     stub.route("POST", "/api/account/link/start", () => ({
       status: 404,
       body: { error: "not-found" },
     }));
     await expect(
-      host.harness.callRpc("login.start", { baseUrl: stub.apexUrl }),
+      rpc(host, "login.start", { baseUrl: stub.apexUrl }),
     ).rejects.toThrow("unavailable");
   });
 
   it("cancels a pending link", async () => {
     const host = await loadAccount();
 
-    const view = (await host.harness.callRpc("login.start", {
+    const view = (await rpc(host, "login.start", {
       baseUrl: stub.apexUrl,
     })) as LoginView;
 
-    const cancelled = (await host.harness.callRpc("login.cancel", {
+    const cancelled = (await rpc(host, "login.cancel", {
       loginId: view.id,
     })) as { login: LoginView };
 
@@ -423,7 +434,8 @@ describe("omnyo-account.v1.fetch", () => {
       body: { echoed: request.body },
     }));
 
-    const gate = await host.harness.callRpc(
+    const gate = await rpc(
+      host,
       FETCH_METHOD,
       {
         target: "gate",
@@ -434,7 +446,8 @@ describe("omnyo-account.v1.fetch", () => {
       AS_CONNECT,
     );
 
-    const api = await host.harness.callRpc(
+    const api = await rpc(
+      host,
       FETCH_METHOD,
       {
         target: "api",
@@ -486,7 +499,8 @@ describe("omnyo-account.v1.fetch", () => {
     await signInWithCode(host);
     const requestsBefore = stub.requests.length;
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         FETCH_METHOD,
         { target: "api", method: "GET", path, body: null },
         AS_CONNECT,
@@ -505,7 +519,8 @@ describe("omnyo-account.v1.fetch", () => {
     stub.route("GET", "/api/connect/redirect", () => ({ status: 302 }));
 
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         FETCH_METHOD,
         {
           target: "api",
@@ -518,14 +533,16 @@ describe("omnyo-account.v1.fetch", () => {
     ).rejects.toThrow("16 MB");
     expect(stub.requestsTo("/api/connect/echo")).toEqual([]);
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         FETCH_METHOD,
         { target: "api", method: "GET", path: "/api/connect/huge", body: null },
         AS_CONNECT,
       ),
     ).rejects.toThrow("1 MB");
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         FETCH_METHOD,
         {
           target: "api",
@@ -550,11 +567,12 @@ describe("omnyo-account.v1.fetch", () => {
 
     stub.revoke(credential);
 
-    const waiting = host.harness.callRpc(WAIT_FOR_STATUS_CHANGE_METHOD, {
+    const waiting = rpc(host, WAIT_FOR_STATUS_CHANGE_METHOD, {
       afterRevision: signedIn.revision,
     });
 
-    const result = await host.harness.callRpc(
+    const result = await rpc(
+      host,
       FETCH_METHOD,
       {
         target: "api",
@@ -573,7 +591,8 @@ describe("omnyo-account.v1.fetch", () => {
     expect(await host.api.storage.kv.get(PROFILE_KV_KEY)).toBeUndefined();
     const requests = stub.requests.length;
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         FETCH_METHOD,
         {
           target: "api",
@@ -593,12 +612,12 @@ describe("omnyo-account.v1.waitForStatusChange", () => {
     const host = await loadAccount();
     const current = await status(host);
     await expect(
-      host.harness.callRpc(WAIT_FOR_STATUS_CHANGE_METHOD, {
+      rpc(host, WAIT_FOR_STATUS_CHANGE_METHOD, {
         afterRevision: current.revision - 1,
       }),
     ).resolves.toEqual(current);
 
-    const waiting = host.harness.callRpc(WAIT_FOR_STATUS_CHANGE_METHOD, {
+    const waiting = rpc(host, WAIT_FOR_STATUS_CHANGE_METHOD, {
       afterRevision: current.revision,
     });
 
@@ -617,7 +636,7 @@ describe("omnyo-account.v1.waitForStatusChange", () => {
     const current = await status(host);
     vi.useFakeTimers();
 
-    const waiting = host.harness.callRpc(WAIT_FOR_STATUS_CHANGE_METHOD, {
+    const waiting = rpc(host, WAIT_FOR_STATUS_CHANGE_METHOD, {
       afterRevision: current.revision,
     });
 
@@ -640,12 +659,9 @@ describe("omnyo-account.v1.waitForStatusChange", () => {
       createOmnyoAccountPlugin(TEST_OPTIONS),
     );
 
-    hosts.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
 
-    const second = (await reloaded.harness.callRpc(
-      STATUS_METHOD,
-      {},
-    )) as AccountStatus;
+    const second = (await rpc(reloaded, STATUS_METHOD, {})) as AccountStatus;
 
     expect(second.revision).toBeGreaterThan(first.revision);
     expect(await reloaded.api.storage.kv.get(REVISION_KV_KEY)).toBe(
@@ -665,7 +681,7 @@ describe("sign-out, profile refresh, and adoption", () => {
       }
     ).credential;
 
-    const after = (await host.harness.callRpc("signOut", null)) as {
+    const after = (await rpc(host, "signOut", null)) as {
       revocation: string;
       status: AccountStatus;
     };
@@ -690,7 +706,7 @@ describe("sign-out, profile refresh, and adoption", () => {
     const apexUrl = stub.apexUrl;
     await stub.close();
 
-    const after = (await host.harness.callRpc("signOut", null)) as {
+    const after = (await rpc(host, "signOut", null)) as {
       revocation: string;
       status: AccountStatus;
       dashboardUrl: string;
@@ -748,7 +764,8 @@ describe("sign-out, profile refresh, and adoption", () => {
     const legacy = stub.issueCredential();
 
     const adopt = (credential: string, replaces: string | null) =>
-      host.harness.callRpc(
+      rpc(
+        host,
         ADOPT_CONNECT_CREDENTIAL_METHOD,
         { credential, baseUrl: stub.apexUrl, replaces },
         AS_CONNECT,
@@ -789,7 +806,7 @@ describe("sign-out, profile refresh, and adoption", () => {
   it("hands the raw server credential to connect and to no one else", async () => {
     const host = await loadAccount();
     await expect(
-      host.harness.callRpc(CONNECT_CREDENTIAL_METHOD, {}, AS_CONNECT),
+      rpc(host, CONNECT_CREDENTIAL_METHOD, {}, AS_CONNECT),
     ).resolves.toEqual({ credential: null });
 
     await signInWithCode(host);
@@ -800,7 +817,7 @@ describe("sign-out, profile refresh, and adoption", () => {
     };
 
     await expect(
-      host.harness.callRpc(CONNECT_CREDENTIAL_METHOD, {}, AS_CONNECT),
+      rpc(host, CONNECT_CREDENTIAL_METHOD, {}, AS_CONNECT),
     ).resolves.toEqual({
       credential: {
         baseUrl: stub.apexUrl,
@@ -817,7 +834,7 @@ describe("sign-out, profile refresh, and adoption", () => {
       } as const,
     ]) {
       await expect(
-        host.harness.callRpc(CONNECT_CREDENTIAL_METHOD, {}, caller),
+        rpc(host, CONNECT_CREDENTIAL_METHOD, {}, caller),
       ).rejects.toThrow("only the connect plugin");
     }
   });
@@ -834,7 +851,8 @@ describe("sign-out, profile refresh, and adoption", () => {
 
     const checksBefore = stub.requestsTo("/api/account/me").length;
 
-    const stillValid = (await host.harness.callRpc(
+    const stillValid = (await rpc(
+      host,
       CONFIRM_REFUSED_CREDENTIAL_METHOD,
       { credential },
       AS_CONNECT,
@@ -845,7 +863,8 @@ describe("sign-out, profile refresh, and adoption", () => {
     expect(checks).toBe(checksBefore + 1);
 
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         CONFIRM_REFUSED_CREDENTIAL_METHOD,
         { credential: "bbcred_an_older_pairing" },
         AS_CONNECT,
@@ -855,7 +874,8 @@ describe("sign-out, profile refresh, and adoption", () => {
 
     stub.revoke(credential);
 
-    const signedOut = (await host.harness.callRpc(
+    const signedOut = (await rpc(
+      host,
       CONFIRM_REFUSED_CREDENTIAL_METHOD,
       { credential },
       AS_CONNECT,
@@ -872,11 +892,7 @@ describe("sign-out, profile refresh, and adoption", () => {
       } as const,
     ]) {
       await expect(
-        host.harness.callRpc(
-          CONFIRM_REFUSED_CREDENTIAL_METHOD,
-          { credential },
-          caller,
-        ),
+        rpc(host, CONFIRM_REFUSED_CREDENTIAL_METHOD, { credential }, caller),
       ).rejects.toThrow("only the connect plugin");
     }
   });
@@ -888,7 +904,8 @@ describe("sign-out, profile refresh, and adoption", () => {
       body: { error: "not-found" },
     }));
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         ADOPT_CONNECT_CREDENTIAL_METHOD,
         {
           credential: stub.issueCredential(),
@@ -927,12 +944,12 @@ describe("sign-out, profile refresh, and adoption", () => {
 describe("Omnyo account CLI", () => {
   it("reports status, pairs with a code, and signs out", async () => {
     const host = await loadAccount();
-    const signedOut = await host.harness.runCli(["status"]);
+    const signedOut = await cli(host, ["status"]);
     expect(signedOut.stdout).toContain("Not signed in");
 
     stub.issueRedeemCode("CODE-1234");
 
-    const paired = await host.harness.runCli([
+    const paired = await cli(host, [
       "login",
       "--code",
       "CODE-1234",
@@ -944,14 +961,14 @@ describe("Omnyo account CLI", () => {
     expect(paired.stdout).toContain("Signed in as Sawyer Hood (@sawyerhood)");
     expect(paired.stdout).toContain("sawyer-desktop");
 
-    const json = await host.harness.runCli(["status", "--json"]);
+    const json = await cli(host, ["status", "--json"]);
     expect(JSON.parse(json.stdout)).toMatchObject({
       state: "signed-in",
       account: { handle: "sawyer" },
       login: null,
     });
 
-    const logout = await host.harness.runCli(["logout"]);
+    const logout = await cli(host, ["logout"]);
     expect(logout.stdout).toContain("Signed out");
     expect((await status(host)).state).toBe("signed-out");
   });
@@ -959,7 +976,7 @@ describe("Omnyo account CLI", () => {
   it("prints a link and code, then waits for approval with --wait", async () => {
     const host = await loadAccount();
 
-    const started = await host.harness.runCli([
+    const started = await cli(host, [
       "login",
       "--base-url",
       stub.apexUrl,
@@ -968,17 +985,13 @@ describe("Omnyo account CLI", () => {
 
     const { login } = JSON.parse(started.stdout) as { login: LoginView };
 
-    const text = await host.harness.runCli([
-      "login",
-      "--base-url",
-      stub.apexUrl,
-    ]);
+    const text = await cli(host, ["login", "--base-url", stub.apexUrl]);
 
     expect(text.stdout).toContain(login.verificationUrl);
     expect(text.stdout).toContain(login.userCode);
     expect(text.stdout).toContain("omnyo account login --wait");
 
-    const waiting = host.harness.runCli(["login", "--wait"]);
+    const waiting = cli(host, ["login", "--wait"]);
     await vi.waitFor(() =>
       expect(stub.linkPolls(login.userCode)).toBeGreaterThan(0),
     );
@@ -990,19 +1003,19 @@ describe("Omnyo account CLI", () => {
 
   it("fails --wait clearly when nothing is pending or the link is denied", async () => {
     const host = await loadAccount();
-    const nothing = await host.harness.runCli(["login", "--wait"]);
+    const nothing = await cli(host, ["login", "--wait"]);
     expect(nothing.exitCode).toBe(1);
     expect(nothing.stderr).toContain("no sign-in is in progress");
 
-    await host.harness.runCli(["login", "--base-url", stub.apexUrl]);
+    await cli(host, ["login", "--base-url", stub.apexUrl]);
 
     const view = (
-      (await host.harness.callRpc("login.poll", { loginId: null })) as {
+      (await rpc(host, "login.poll", { loginId: null })) as {
         login: LoginView;
       }
     ).login;
 
-    const waiting = host.harness.runCli(["login", "--wait", "--json"]);
+    const waiting = cli(host, ["login", "--wait", "--json"]);
     stub.denyLink(view.userCode);
     const denied = await waiting;
     expect(denied.exitCode).toBe(1);
@@ -1015,7 +1028,7 @@ describe("Omnyo account CLI", () => {
   it("rejects a bad code with the dashboard hint", async () => {
     const host = await loadAccount();
 
-    const result = await host.harness.runCli([
+    const result = await cli(host, [
       "login",
       "--code",
       "BAD0-CODE",
@@ -1047,11 +1060,12 @@ describe("who may use Omnyo account", () => {
         experimental_caller: { kind: "plugin", pluginId: "other-plugin" },
       } as const,
     ]) {
+      await expect(rpc(host, FETCH_METHOD, request, caller)).rejects.toThrow(
+        "only the connect plugin",
+      );
       await expect(
-        host.harness.callRpc(FETCH_METHOD, request, caller),
-      ).rejects.toThrow("only the connect plugin");
-      await expect(
-        host.harness.callRpc(
+        rpc(
+          host,
           FETCH_METHOD,
           { ...request, path: "/api/ai/v1/complete" },
           caller,
@@ -1060,7 +1074,8 @@ describe("who may use Omnyo account", () => {
     }
 
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         FETCH_METHOD,
         { ...request, path: "/api/ai/v1/complete" },
         AS_CONNECT,
@@ -1071,9 +1086,9 @@ describe("who may use Omnyo account", () => {
     );
     expect(stub.requestsTo("/api/connect/machine-code-lookup")).toEqual([]);
 
-    await expect(
-      host.harness.callRpc(FETCH_METHOD, request, AS_CONNECT),
-    ).resolves.toEqual({ status: 404, body: { error: "invalid-code" } });
+    await expect(rpc(host, FETCH_METHOD, request, AS_CONNECT)).resolves.toEqual(
+      { status: 404, body: { error: "invalid-code" } },
+    );
     expect(stub.requestsTo("/api/connect/machine-code-lookup")).toHaveLength(1);
   });
 
@@ -1088,7 +1103,8 @@ describe("who may use Omnyo account", () => {
       } as const,
     ]) {
       await expect(
-        host.harness.callRpc(
+        rpc(
+          host,
           ADOPT_CONNECT_CREDENTIAL_METHOD,
           { credential: legacy, baseUrl: stub.apexUrl, replaces: null },
           caller,
@@ -1106,7 +1122,8 @@ describe("who may use Omnyo account", () => {
     const release = stub.hold("GET", "/api/connect/slow");
     const started = Date.now();
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         FETCH_METHOD,
         {
           target: "api",
@@ -1123,7 +1140,8 @@ describe("who may use Omnyo account", () => {
 
     for (const timeoutMs of [999, 65_001, 1_500.5]) {
       await expect(
-        host.harness.callRpc(
+        rpc(
+          host,
           FETCH_METHOD,
           {
             target: "api",
@@ -1150,7 +1168,8 @@ describe("who may use Omnyo account", () => {
     const meBefore = stub.requestsTo("/api/account/me").length;
 
     await expect(
-      host.harness.callRpc(
+      rpc(
+        host,
         FETCH_METHOD,
         { target: "api", method: "GET", path: "/api/connect/typo", body: null },
         AS_CONNECT,
@@ -1197,10 +1216,10 @@ describe("base URL overrides", () => {
 
   it("refuses to sign in to another origin before any request", async () => {
     const host = createFakePluginHost({ pluginId: "omnyo-account" });
-    hosts.push(host);
+    cleanups.add(() => host.harness.dispose());
     await createOmnyoAccountPlugin()(host.api);
 
-    const cli = await host.harness.runCli([
+    const result = await cli(host, [
       "login",
       "--code",
       "ABCD-EFGH",
@@ -1208,12 +1227,12 @@ describe("base URL overrides", () => {
       stub.apexUrl,
     ]);
 
-    expect(cli.exitCode).toBe(1);
-    expect(cli.stderr).toContain(
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain(
       "https://omnyo.link or https://stg.omnyo.link",
     );
     await expect(
-      host.harness.callRpc("login.start", { baseUrl: "https://evil.test" }),
+      rpc(host, "login.start", { baseUrl: "https://evil.test" }),
     ).rejects.toThrow("https://omnyo.link or https://stg.omnyo.link");
     expect(stub.requests).toEqual([]);
   });
@@ -1224,7 +1243,7 @@ describe("sign-in races", () => {
     view: LoginView;
     release: () => void;
   }> {
-    const view = (await host.harness.callRpc("login.start", {
+    const view = (await rpc(host, "login.start", {
       baseUrl: stub.apexUrl,
     })) as LoginView;
 
@@ -1248,7 +1267,7 @@ describe("sign-in races", () => {
     const { view, release } = await approvedLoginWaitingOnProfile(host);
     const minted = mintedLinkCredential();
 
-    const cancelled = (await host.harness.callRpc("login.cancel", {
+    const cancelled = (await rpc(host, "login.cancel", {
       loginId: view.id,
     })) as { login: LoginView };
 
@@ -1259,7 +1278,7 @@ describe("sign-in races", () => {
     expect((await status(host)).state).toBe("signed-out");
     expect(await storedCredential(host)).toBeUndefined();
 
-    const poll = (await host.harness.callRpc("login.poll", {
+    const poll = (await rpc(host, "login.poll", {
       loginId: view.id,
     })) as { login: LoginView };
 
@@ -1270,7 +1289,7 @@ describe("sign-in races", () => {
     const host = await loadAccount();
     const { view, release } = await approvedLoginWaitingOnProfile(host);
 
-    await expect(host.harness.callRpc("signOut", null)).resolves.toMatchObject({
+    await expect(rpc(host, "signOut", null)).resolves.toMatchObject({
       revocation: "not-signed-in",
     });
     release();
@@ -1286,11 +1305,11 @@ describe("sign-in races", () => {
     const host = await loadAccount();
     await signInWithCode(host);
 
-    const view = (await host.harness.callRpc("login.start", {
+    const view = (await rpc(host, "login.start", {
       baseUrl: stub.apexUrl,
     })) as LoginView;
 
-    await host.harness.callRpc("signOut", null);
+    await rpc(host, "signOut", null);
     await waitForLogin(host, view.id, "cancelled");
     const polls = stub.linkPolls(view.userCode);
     stub.approveLink(view.userCode);
@@ -1303,7 +1322,7 @@ describe("sign-in races", () => {
   it("keeps a newer code sign-in when an older link sign-in finishes after it", async () => {
     const host = await loadAccount();
 
-    const view = (await host.harness.callRpc("login.start", {
+    const view = (await rpc(host, "login.start", {
       baseUrl: stub.apexUrl,
     })) as LoginView;
 
@@ -1323,7 +1342,7 @@ describe("sign-in races", () => {
 
     stub.issueRedeemCode("NEWR-CODE", { server: { serverId: "srv_3" } });
     await expect(
-      host.harness.callRpc("redeemCode", {
+      rpc(host, "redeemCode", {
         code: "NEWR-CODE",
         baseUrl: stub.apexUrl,
       }),
@@ -1345,13 +1364,13 @@ describe("sign-in races", () => {
     const host = await loadAccount();
 
     const [first, second] = (await Promise.all([
-      host.harness.callRpc("login.start", { baseUrl: stub.apexUrl }),
-      host.harness.callRpc("login.start", { baseUrl: stub.apexUrl }),
+      rpc(host, "login.start", { baseUrl: stub.apexUrl }),
+      rpc(host, "login.start", { baseUrl: stub.apexUrl }),
     ])) as [LoginView, LoginView];
 
     expect(second.id).toBe(first.id);
     expect(stub.requestsTo("/api/account/link/start")).toHaveLength(1);
-    await host.harness.callRpc("login.cancel", { loginId: first.id });
+    await rpc(host, "login.cancel", { loginId: first.id });
   });
 
   it("stops the replaced poll loop when concurrent starts target different sites", async () => {
@@ -1360,8 +1379,8 @@ describe("sign-in races", () => {
 
     try {
       const [first, second] = (await Promise.all([
-        host.harness.callRpc("login.start", { baseUrl: stub.apexUrl }),
-        host.harness.callRpc("login.start", { baseUrl: other.apexUrl }),
+        rpc(host, "login.start", { baseUrl: stub.apexUrl }),
+        rpc(host, "login.start", { baseUrl: other.apexUrl }),
       ])) as [LoginView, LoginView];
 
       expect(second.id).not.toBe(first.id);
@@ -1392,7 +1411,7 @@ describe("pairings without a profile, and replaced servers", () => {
     }));
     stub.issueRedeemCode("PEND-CODE");
 
-    const cli = await host.harness.runCli([
+    const result = await cli(host, [
       "login",
       "--code",
       "PEND-CODE",
@@ -1400,14 +1419,14 @@ describe("pairings without a profile, and replaced servers", () => {
       stub.apexUrl,
     ]);
 
-    expect(cli.exitCode).toBe(1);
-    expect(cli.stderr).toContain("Omnyo saved the new pairing");
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Omnyo saved the new pairing");
 
     expect(await status(host)).toMatchObject({
       state: "profile-pending",
       account: null,
     });
-    const text = await host.harness.runCli(["status"]);
+    const text = await cli(host, ["status"]);
     expect(text.stdout).toContain("hasn't loaded the account yet");
     expect(text.stdout).not.toContain("Not signed in");
 
@@ -1449,7 +1468,7 @@ describe("pairings without a profile, and replaced servers", () => {
 
     stub.issueRedeemCode("SRV2-CODE", { server: { serverId: "srv_2" } });
     await expect(
-      host.harness.callRpc("redeemCode", {
+      rpc(host, "redeemCode", {
         code: "SRV2-CODE",
         baseUrl: stub.apexUrl,
       }),
@@ -1481,9 +1500,7 @@ it("publishes the canonical account RPC methods", async () => {
   expect(CONFIRM_REFUSED_CREDENTIAL_METHOD).toBe(
     "omnyo-account.v1.confirmRefusedCredential",
   );
-  expect(
-    await host.harness.callRpc("omnyo-account.v1.status", {}),
-  ).toMatchObject({
+  expect(await rpc(host, "omnyo-account.v1.status", {})).toMatchObject({
     state: "signed-out",
     account: null,
   });
@@ -1567,7 +1584,7 @@ describe("credential storage", () => {
 
   it("keeps the plugin storage row when the secret does not read back", async () => {
     const host = createFakePluginHost({ pluginId: "omnyo-account" });
-    hosts.push(host);
+    cleanups.add(() => host.harness.dispose());
     const credential = await seedSignedIn(host);
     vi.spyOn(host.api.experimental_secrets, "get").mockResolvedValueOnce("{}");
 
@@ -1593,7 +1610,7 @@ describe("credential storage", () => {
       createOmnyoAccountPlugin(TEST_OPTIONS)(api),
     );
 
-    hosts.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
     expect(await status(reloaded)).toMatchObject({ state: "signed-in" });
     expect(await storedCredential(reloaded)).toEqual(stored);
   });
@@ -1615,11 +1632,49 @@ describe("RPC caller authorization", () => {
       ["signOut", null],
     ] as const) {
       await expect(
-        host.harness.callRpc(method, input, asOtherPlugin),
+        rpc(host, method, input, asOtherPlugin),
         method,
       ).rejects.toThrow(/can only be called by a client/u);
     }
 
     expect(stub.requests).toEqual([]);
+  });
+
+  it("handles unknown login sessions, signed-out signOut, and JSON status output", async () => {
+    const host = await loadAccount();
+
+    await expect(
+      rpc(host, "login.poll", { loginId: "missing-login-id" }),
+    ).resolves.toMatchObject({
+      login: null,
+      status: { state: "signed-out" },
+    });
+    await expect(
+      rpc(host, "login.cancel", { loginId: "missing-login-id" }),
+    ).resolves.toEqual({ login: null });
+    await expect(rpc(host, "signOut", null)).resolves.toMatchObject({
+      revocation: "not-signed-in",
+      status: { state: "signed-out", account: null },
+    });
+
+    const cliJson = await cli(host, ["status", "--json"]);
+
+    expect(cliJson.exitCode).toBe(0);
+    expect(JSON.parse(cliJson.stdout)).toMatchObject({
+      state: "signed-out",
+      account: null,
+    });
+
+    const badCli = await cli(host, ["unknown-command"]);
+
+    expect(badCli.exitCode).not.toBe(0);
+
+    expect(
+      isAllowedBaseUrl("https://omnyo.link", { NODE_ENV: "production" }),
+    ).toBe(true);
+    expect(
+      isAllowedBaseUrl("http://evil.example", { NODE_ENV: "production" }),
+    ).toBe(false);
+    expect(resolveDefaultBaseUrl({ NODE_ENV: "production" })).toBeTruthy();
   });
 });

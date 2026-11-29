@@ -159,10 +159,13 @@ export const storedStarredPromptSchema = z
   })
   .strict();
 
-export const legacyPromptImportSchema = z
+export const savedPromptTransferSchema = z
   .object({
-    sourceId: z.literal("omnyo--prompt-library"),
-    prompts: z.array(storedStarredPromptSchema),
+    id: z.string(),
+    title: z.string(),
+    body: z.string(),
+    projectId: z.string(),
+    environmentId: z.string().nullable(),
   })
   .strict();
 
@@ -182,16 +185,7 @@ export const searchPromptsInputSchema = z
 export type SearchPromptsInput = z.infer<typeof searchPromptsInputSchema>;
 
 export const promptLibraryRpcContract = defineRpcContract({
-  promptLibraryStatus: { input: z.null(), output: z.object({ version: z.literal(1) }).strict() },
-  importLegacyPrompts: {
-    input: legacyPromptImportSchema,
-    output: z.object({ imported: z.number().int().nonnegative() }).strict(),
-  },
   listStarred: { input: z.null(), output: z.array(storedStarredPromptSchema) },
-  searchLegacy: {
-    input: searchPromptsInputSchema,
-    output: z.object({ prompts: z.array(promptRowSchema) }).strict(),
-  },
   search: {
     input: searchPromptsInputSchema,
     output: z
@@ -215,5 +209,12 @@ export const promptLibraryRpcContract = defineRpcContract({
   markUsed: {
     input: z.object({ id: z.string().min(1) }).strict(),
     output: z.null(),
+  },
+});
+
+export const savedPromptsRpcContract = defineRpcContract({
+  listSavedPrompts: {
+    input: z.null(),
+    output: z.array(savedPromptTransferSchema),
   },
 });

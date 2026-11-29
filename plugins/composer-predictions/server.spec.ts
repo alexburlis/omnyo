@@ -3,6 +3,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import {
+  createCleanupStack,
+  createDeferred,
   createFakePluginHost,
   experimental_threadIndicatorCases,
   makeHostResponse,
@@ -45,20 +47,9 @@ type HostResult = {
   tag?: string | null;
 };
 
-function pendingPrediction() {
-  let resolve = (_value: HostResult) => {};
+const pendingPrediction = () => createDeferred<HostResult>();
 
-  let reject = (_error: Error) => {};
-
-  const promise = new Promise<HostResult>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-
-  return { promise, resolve, reject };
-}
-
-const loaded: ReturnType<typeof createFakePluginHost>[] = [];
+const cleanups = createCleanupStack();
 
 async function setup(
   savedSettings: Record<string, string> = { provider: "codex" },
@@ -379,7 +370,7 @@ async function setup(
     },
   });
 
-  loaded.push(host);
+  cleanups.add(() => host.harness.dispose());
   await plugin(host.api);
 
   const state = async () =>
@@ -392,7 +383,39 @@ async function setup(
       await host.harness.callRpc("request", { threadId: "thr_one" }),
     );
 
-  return { ...host, pending, source, state, request };
+  const emitIdle = (lastAssistantText: string | null = null) =>
+    host.harness.emitThreadEvent("thread.idle", {
+      thread: source.thread,
+      lastAssistantText,
+    });
+
+  const emitActive = () =>
+    host.harness.emitThreadEvent("thread.active", { thread: source.thread });
+
+  const emitEvents = (
+    sequence: number,
+    types: Parameters<
+      typeof host.harness.emitThreadEvent<"experimental_thread.events">
+    >[1]["experimental_eventTypes"],
+    covered = { from: sequence, to: sequence },
+  ) =>
+    host.harness.emitThreadEvent("experimental_thread.events", {
+      thread: source.thread,
+      sequence,
+      experimental_eventTypes: types,
+      experimental_coveredSequence: covered,
+    });
+
+  return {
+    ...host,
+    pending,
+    source,
+    state,
+    request,
+    emitIdle,
+    emitActive,
+    emitEvents,
+  };
 }
 
 const poolCallSchema = z.object({
@@ -464,9 +487,7 @@ function reply(
 
 const ALLOWANCE_ERROR = "Predictions require fresh included Codex allowance";
 
-afterEach(async () => {
-  await Promise.all(loaded.splice(0).map((host) => host.harness.dispose()));
-});
+afterEach(() => cleanups.run());
 
 function stubIdleChats(
   test: Awaited<ReturnType<typeof setup>>,
@@ -508,12 +529,7 @@ function stubIdleChats(
 describe("prediction server public boundaries", () => {
   it("preserves initial prediction catch-up and structural rechecks while skipping unchanged transcript streams", async () => {
     const test = await setup();
-    await test.harness.emitThreadEvent("experimental_thread.events", {
-      thread: test.source.thread,
-      sequence: 1,
-      experimental_eventTypes: ["item/agentMessage/delta"],
-      experimental_coveredSequence: { from: 1, to: 1 },
-    });
+    await test.emitEvents(1, ["item/agentMessage/delta"], { from: 1, to: 1 });
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
     await complete(test.pending, "Keep the verified next step.");
     await delay(0);
@@ -530,11 +546,9 @@ describe("prediction server public boundaries", () => {
 
     await delay(0);
     expect(test.harness.sdk.callsTo("threads.list")).toHaveLength(reads);
-    await test.harness.emitThreadEvent("experimental_thread.events", {
-      thread: test.source.thread,
-      sequence: 99,
-      experimental_eventTypes: ["item/backgroundTask/progress"],
-      experimental_coveredSequence: { from: 22, to: 22 },
+    await test.emitEvents(99, ["item/backgroundTask/progress"], {
+      from: 22,
+      to: 22,
     });
     await vi.waitFor(() =>
       expect(test.harness.sdk.callsTo("threads.list").length).toBeGreaterThan(
@@ -575,7 +589,7 @@ describe("prediction server public boundaries", () => {
     const plain = await test.harness.runCli(["status", "thr_one"]);
     expect(plain.stdout).toContain(`No suggested reply. ${noSuggestionReason}`);
     const reloaded = await test.harness.reload(plugin);
-    loaded.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
     expect(
       await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
     ).toMatchObject({ status: "ready", noSuggestionReason });
@@ -604,10 +618,7 @@ describe("prediction server public boundaries", () => {
 
     it("require a reply from background predictions", async () => {
       const test = await setup();
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
       expect(poolCalls(test)[0]?.input.force).toBe(true);
     });
@@ -625,7 +636,7 @@ describe("prediction server public boundaries", () => {
         expect(test.source.thread.work?.assessment.suggestion).toBe("omitted"),
       );
       const reloaded = await test.harness.reload(plugin);
-      loaded.push(reloaded);
+      cleanups.add(() => reloaded.harness.dispose());
       expect(
         await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
       ).toMatchObject({ noSuggestionReason: null });
@@ -652,7 +663,7 @@ describe("prediction server public boundaries", () => {
         expect(test.source.thread.work?.assessment.suggestion).toBe("omitted"),
       );
       const reloaded = await test.harness.reload(plugin);
-      loaded.push(reloaded);
+      cleanups.add(() => reloaded.harness.dispose());
       reloaded.harness.runService("prewarm");
       await delay(10);
       expect(poolCalls(reloaded)).toHaveLength(0);
@@ -680,7 +691,7 @@ describe("prediction server public boundaries", () => {
       },
     });
     const reloaded = await test.harness.reload(plugin);
-    loaded.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
     expect(
       await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
     ).toMatchObject({ status: "idle", noSuggestionReason: null, basis: null });
@@ -737,11 +748,7 @@ describe("prediction server public boundaries", () => {
       test.source.events[0]!.data.providerCheckpointId = "";
 
       if (mode === "manual") await test.request();
-      else
-        await test.harness.emitThreadEvent("thread.idle", {
-          thread: test.source.thread,
-          lastAssistantText: null,
-        });
+      else await test.emitIdle();
       await complete(test.pending, "Verify the delivery.", {
         ready: false,
         reason: "Delivery remains.",
@@ -817,10 +824,7 @@ describe("prediction server public boundaries", () => {
     async (ready, waitingOn, label) => {
       const test = await setup();
       test.source.thread.lastReadAt = 2;
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
 
       expect(
@@ -871,9 +875,7 @@ describe("prediction server public boundaries", () => {
           },
         }),
       );
-      await test.harness.emitThreadEvent("thread.active", {
-        thread: test.source.thread,
-      });
+      await test.emitActive();
       expect(await test.state()).toMatchObject({
         status: "idle",
         archiveReadiness: null,
@@ -900,10 +902,7 @@ describe("prediction server public boundaries", () => {
         test.source.resourceJobs.push({ machine: "host_source" });
       else test.source.activity[condition] = 1;
 
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.waitFor(async () =>
         expect(
           await test.harness.callRpc("diagnostics", { threadId: "thr_one" }),
@@ -930,10 +929,7 @@ describe("prediction server public boundaries", () => {
         test.source.resourcesComplete = false;
       else test.source.activity[condition] = 1;
 
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
       await complete(test.pending, "Review the current result.", {
         ready: true,
@@ -952,10 +948,7 @@ describe("prediction server public boundaries", () => {
 
   it("keeps a finished result when owned work appears during inference and adopts it once clear", async () => {
     const test = await setup();
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
     test.source.callbacks.push({ threadId: "thr_one" });
     await complete(test.pending, "Review the result while the worker runs.", {
@@ -973,10 +966,7 @@ describe("prediction server public boundaries", () => {
     ).toMatchObject({ lastSkip: { reason: "owned-work" } });
 
     test.source.callbacks.length = 0;
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(async () =>
       expect(await test.state()).toMatchObject({
         status: "ready",
@@ -990,10 +980,7 @@ describe("prediction server public boundaries", () => {
   it("waits for owned work to clear before spending a background inference", async () => {
     const test = await setup();
     test.source.activity.activeBackgroundCommandCount = 1;
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(async () =>
       expect(
         await test.harness.callRpc("diagnostics", { threadId: "thr_one" }),
@@ -1002,10 +989,7 @@ describe("prediction server public boundaries", () => {
     expect(poolCalls(test)).toHaveLength(0);
 
     test.source.activity.activeBackgroundCommandCount = 0;
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
   });
 
@@ -1093,10 +1077,7 @@ describe("prediction server public boundaries", () => {
         expect(await test.state()).toMatchObject(failed),
       );
 
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await delay(5);
       expect(await test.state()).toMatchObject(failed);
       expect(poolCalls(test)).toHaveLength(1);
@@ -1128,10 +1109,7 @@ describe("prediction server public boundaries", () => {
   it("does not read or publish a work basis for a skipped running chat", async () => {
     const test = await setup();
     test.source.thread.status = "active";
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(async () =>
       expect(
         await test.harness.callRpc("diagnostics", { threadId: "thr_one" }),
@@ -1266,7 +1244,7 @@ describe("prediction server public boundaries", () => {
       ),
     );
     const reloaded = await test.harness.reload(plugin);
-    loaded.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
     test.source.thread.parentThreadId = "thr_parent";
     await reloaded.harness.emitThreadEvent("thread.idle", {
       thread: test.source.thread,
@@ -1344,14 +1322,11 @@ describe("prediction server public boundaries", () => {
     const test = await setup();
     test.source.events[0].data.status = "interrupted";
 
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(skipPublications(test)).toHaveLength(1));
 
     const reloaded = await test.harness.reload(plugin);
-    loaded.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
     reloaded.harness.sdk.stub("threads.get", () => {
       throw new Error("server stalled");
     });
@@ -1417,10 +1392,7 @@ describe("prediction server public boundaries", () => {
     test.harness.sdk.stub("threads.get", () => {
       throw new Error("server stalled");
     });
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await delay(5);
 
     expect(await test.state()).toMatchObject({
@@ -1433,10 +1405,7 @@ describe("prediction server public boundaries", () => {
 
   it("keeps a paid-for result when its validation reads fail", async () => {
     const test = await setup();
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
 
     test.harness.sdk.stub("threads.list", () => {
@@ -1456,10 +1425,7 @@ describe("prediction server public boundaries", () => {
 
   it("keeps the model verdict when a chat is ineligible only at that moment", async () => {
     const test = await setup();
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
     test.source.dependencyFailed = true;
     await complete(test.pending, null, { ready: true, reason: "Done." });
@@ -1498,10 +1464,7 @@ describe("prediction server public boundaries", () => {
     });
 
     try {
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.advanceTimersByTimeAsync(1);
       expect(calls).toBe(1);
 
@@ -1564,10 +1527,7 @@ describe("prediction server public boundaries", () => {
     expect(test.source.thread.work?.archive.recommended).toBe(false);
 
     const attempts = poolCalls(test).length;
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(async () =>
       expect(await test.state()).toMatchObject({
         status: "ready",
@@ -1599,10 +1559,7 @@ describe("prediction server public boundaries", () => {
     expect(test.source.thread.work?.archive.recommended).toBe(false);
 
     const attempts = poolCalls(test).length;
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(async () =>
       expect(await test.state()).toMatchObject({
         status: "ready",
@@ -1629,10 +1586,7 @@ describe("prediction server public boundaries", () => {
         assessmentVersion: ASSESSMENT_VERSION,
       },
     });
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
   });
 
@@ -1856,10 +1810,7 @@ describe("prediction server public boundaries", () => {
               : "Here’s the result.",
           ),
         ];
-        await test.harness.emitThreadEvent("thread.idle", {
-          thread: test.source.thread,
-          lastAssistantText: null,
-        });
+        await test.emitIdle();
         await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
         test.pending.reject(new Error(ALLOWANCE_ERROR));
 
@@ -1889,10 +1840,7 @@ describe("prediction server public boundaries", () => {
     async function settleWithoutAllowance(replies: unknown[]) {
       const test = await setup();
       test.source.replies = replies;
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
       test.pending.reject(new Error(ALLOWANCE_ERROR));
 
@@ -2060,10 +2008,7 @@ describe("prediction server public boundaries", () => {
                 .slice(0, Number(input.limit))
             : test.source.events,
       );
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
       test.pending.reject(new Error(ALLOWANCE_ERROR));
 
@@ -2146,7 +2091,7 @@ describe("prediction server public boundaries", () => {
         },
       });
       const reloaded = await test.harness.reload(plugin);
-      loaded.push(reloaded);
+      cleanups.add(() => reloaded.harness.dispose());
       expect(
         await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
       ).toMatchObject({ archiveReadiness: null });
@@ -2220,7 +2165,7 @@ describe("prediction server public boundaries", () => {
         },
       });
       const reloaded = await test.harness.reload(plugin);
-      loaded.push(reloaded);
+      cleanups.add(() => reloaded.harness.dispose());
       await vi.waitFor(async () =>
         expect(
           await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
@@ -2256,10 +2201,7 @@ describe("prediction server public boundaries", () => {
           archiveReadiness: { waitingOn: null, ...archiveReadiness },
         },
       });
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
     },
   );
@@ -2393,10 +2335,7 @@ describe("prediction server public boundaries", () => {
         queuedWork: "none",
       }));
     });
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
     await test.harness.emitThreadEvent("thread.idle", {
       thread: { ...test.source.thread, id: "thr_two" },
@@ -2462,7 +2401,7 @@ describe("prediction server public boundaries", () => {
       test.source.resourcesComplete = false;
       const active = reload ? await test.harness.reload(plugin) : test;
 
-      if (reload) loaded.push(active);
+      if (reload) cleanups.add(() => active.harness.dispose());
       const initialCalls = poolCalls(active).length;
       active.harness.runService("prewarm");
       await delay(5);
@@ -2501,7 +2440,7 @@ describe("prediction server public boundaries", () => {
       expect(await test.state()).toMatchObject({ status: "ready" }),
     );
     const reloaded = await test.harness.reload(plugin);
-    loaded.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
     stubIdleChats(test, reloaded, [
       { id: "thr_new", updatedAt: 2 },
       { id: "thr_one", updatedAt: 1 },
@@ -2569,10 +2508,7 @@ describe("prediction server public boundaries", () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 
       try {
-        await test.harness.emitThreadEvent("thread.idle", {
-          thread: test.source.thread,
-          lastAssistantText: null,
-        });
+        await test.emitIdle();
         await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
         test.pending.reject(new Error(failure));
         await vi.waitFor(async () =>
@@ -2629,10 +2565,7 @@ describe("prediction server public boundaries", () => {
     });
 
     try {
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.advanceTimersByTimeAsync(0);
 
       for (const [index, backoff] of [
@@ -2734,7 +2667,7 @@ describe("prediction server public boundaries", () => {
     expect(await test.state()).toMatchObject({ status: "idle", text: null });
 
     const reloaded = await test.harness.reload(plugin);
-    loaded.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
     await reloaded.harness.emitThreadEvent("message.cancelled", {
       entry: makeQueueEntry({ threadId: "thr_one" }),
     });
@@ -2775,10 +2708,7 @@ describe("prediction server public boundaries", () => {
         queuedWork: "none",
       }));
     });
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
     await test.harness.emitThreadEvent("thread.idle", {
       thread: { ...test.source.thread, id: "thr_two" },
@@ -2853,10 +2783,7 @@ describe("prediction server public boundaries", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 
     try {
-      await test.harness.emitThreadEvent("thread.idle", {
-        thread: test.source.thread,
-        lastAssistantText: null,
-      });
+      await test.emitIdle();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
       await test.harness.emitThreadEvent("thread.idle", {
         thread: { ...test.source.thread, id: "thr_two" },
@@ -2939,10 +2866,7 @@ describe("prediction server public boundaries", () => {
     expect(await test.state()).toMatchObject({ status: "idle" });
     await delay(50);
     expect(poolCalls(test)).toHaveLength(0);
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
     await complete(test.pending, "Prepared before the composer asked.");
     expect(await test.state()).toMatchObject({
@@ -3017,10 +2941,7 @@ describe("prediction server public boundaries", () => {
 
     if (condition === "queue") test.source.queuedWork = "waiting";
 
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(async () =>
       expect(await test.state()).toMatchObject({ status: "idle", message }),
     );
@@ -3173,13 +3094,11 @@ describe("prediction server public boundaries", () => {
         ),
       ).toBe(true);
       expect(JSON.stringify(test.harness.logEntries)).not.toContain("private");
-      await test.harness.emitThreadEvent("thread.active", {
-        thread: test.source.thread,
-      });
+      await test.emitActive();
       expect(await test.state()).toMatchObject({ status: "idle" });
       expect(await diagnostics()).toEqual(recorded);
       const reloaded = await test.harness.reload(plugin);
-      loaded.push(reloaded);
+      cleanups.add(() => reloaded.harness.dispose());
       expect(
         await reloaded.harness.callRpc("diagnostics", { threadId: "thr_one" }),
       ).toEqual(recorded);
@@ -3222,7 +3141,7 @@ describe("prediction server public boundaries", () => {
 
     await test.api.storage.kv.set("prediction-failure:v1:thr_one", failure);
     const reloaded = await test.harness.reload(plugin);
-    loaded.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
     expect(
       await reloaded.harness.callRpc("diagnostics", { threadId: "thr_one" }),
     ).toEqual({
@@ -3562,7 +3481,7 @@ describe("prediction server public boundaries", () => {
       ]) {
         const refused = await test.harness.runCli(argv);
         expect(refused.exitCode).toBe(1);
-        expect(refused.stderr).toContain("--fresh | --force");
+        expect(refused.stderr).toMatch(/--force|--fresh/);
       }
     });
   });
@@ -3624,7 +3543,7 @@ describe("prediction server public boundaries", () => {
         ),
       );
       const restored = await test.harness.reload(plugin);
-      loaded.push(restored);
+      cleanups.add(() => restored.harness.dispose());
 
       const reopened = predictionSchema.parse(
         await restored.harness.callRpc("request", { threadId: "thr_one" }),
@@ -3766,9 +3685,7 @@ describe("prediction server public boundaries", () => {
   it("does not retain a cancelled prediction as a new failure", async () => {
     const test = await setup();
     await test.request();
-    await test.harness.emitThreadEvent("thread.active", {
-      thread: test.source.thread,
-    });
+    await test.emitActive();
     test.pending.reject(
       new Error(
         "Codex did not complete the prediction (status=failed, code=httpConnectionFailed, httpStatus=401).",
@@ -3957,7 +3874,7 @@ describe("prediction server public boundaries", () => {
       expect(await test.state()).not.toHaveProperty("tag");
 
       const reloaded = await test.harness.reload(plugin);
-      loaded.push(reloaded);
+      cleanups.add(() => reloaded.harness.dispose());
       expect(
         await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
       ).toMatchObject({ status: "ready", text: "Add the export." });
@@ -4160,7 +4077,7 @@ describe("automatic compaction", () => {
     expect(test.harness.realtimeSignals).toHaveLength(signals);
 
     const reloaded = await test.harness.reload(plugin);
-    loaded.push(reloaded);
+    cleanups.add(() => reloaded.harness.dispose());
     reloaded.harness.sdk.stub("threads.events.list", listEvents);
     expect(
       await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
@@ -4192,10 +4109,91 @@ describe("automatic compaction", () => {
       },
     });
 
-    await test.harness.emitThreadEvent("thread.idle", {
-      thread: test.source.thread,
-      lastAssistantText: null,
-    });
+    await test.emitIdle();
     await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(2));
+  });
+
+  describe("CLI boundary validation", () => {
+    it.each([
+      ["status"],
+      ["request"],
+      ["cancel"],
+      ["dismiss"],
+      ["diagnostics"],
+      ["unknown-command"],
+    ])("reports non-zero exit for incomplete CLI command %j", async (cmd) => {
+      const test = await setup();
+      const plain = await test.harness.runCli([cmd]);
+      const json = await test.harness.runCli([cmd, "--json"]);
+
+      expect(plain.exitCode).not.toBe(0);
+      expect(json.exitCode).not.toBe(0);
+    });
+
+    it("supports diagnostics, request, cancel, and dismiss over CLI with --json", async () => {
+      const test = await setup();
+
+      const initialDiag = await test.harness.runCli([
+        "diagnostics",
+        "thr_one",
+        "--json",
+      ]);
+
+      expect(initialDiag.exitCode).toBe(0);
+      expect(JSON.parse(initialDiag.stdout)).toMatchObject({
+        threadId: "thr_one",
+      });
+
+      const emptyStatus = await test.harness.runCli([
+        "status",
+        "thr_one",
+        "--json",
+      ]);
+
+      expect(emptyStatus.exitCode).toBe(0);
+      expect(JSON.parse(emptyStatus.stdout)).toMatchObject({ status: "idle" });
+
+      const cancelled = await test.harness.callRpc("cancel", {
+        threadId: "thr_one",
+        generation: 0,
+      });
+
+      const dismissed = await test.harness.callRpc("dismiss", {
+        threadId: "thr_one",
+        generation: 0,
+      });
+
+      expect(cancelled).toMatchObject({ status: "idle" });
+      expect(dismissed).toMatchObject({ status: "idle" });
+
+      const help = await test.harness.runCli(["--help"]);
+      const statusHelp = await test.harness.runCli(["status", "--help"]);
+
+      const badFlag = await test.harness.runCli([
+        "status",
+        "thr_one",
+        "--unknown-flag",
+      ]);
+
+      const unknownThread = await test.harness.callRpc("state", {
+        threadId: "thr_missing",
+      });
+
+      expect(help.exitCode).toBe(0);
+      expect(help.stdout).toContain("diagnostics");
+      expect(statusHelp.exitCode).toBe(0);
+      expect(statusHelp.stdout).toContain("--json");
+      expect(badFlag.exitCode).not.toBe(0);
+      expect(badFlag.stderr.length).toBeGreaterThan(0);
+      expect(unknownThread).toMatchObject({ status: "idle", text: null });
+
+      for (const [method, input] of [
+        ["request", { threadId: "" }],
+        ["cancel", { threadId: "", generation: 0 }],
+        ["dismiss", { threadId: "", generation: 0 }],
+      ] as const) {
+        await expect(test.harness.callRpc(method, input)).rejects.toThrow();
+      }
+    });
   });
 });

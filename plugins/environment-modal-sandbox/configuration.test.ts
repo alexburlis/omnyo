@@ -29,5 +29,53 @@ describe("idle hibernation", () => {
       message:
         "idleMinutes must be a whole number between 0 and 1440, not 1.5.",
     });
+    expect(resolveSettings(settings({ idleMinutes: -1 })).ok).toBe(false);
+    expect(resolveSettings(settings({ idleMinutes: 1441 })).ok).toBe(false);
+    expect(resolveSettings(settings({ idleMinutes: Number.NaN })).ok).toBe(
+      false,
+    );
+    expect(resolveSettings(settings({ idleMinutes: 1440 }))).toEqual({
+      ok: true,
+      settings: {
+        tokenId: "token-id",
+        tokenSecret: "token-secret",
+        appName: "omnyo-sandboxes",
+        idleMs: 1440 * 60_000,
+      },
+    });
+  });
+
+  it("trims valid credentials and rejects missing credentials or app names", () => {
+    expect(
+      resolveSettings(
+        settings({
+          tokenId: "  id-trimmed  ",
+          tokenSecret: "  secret-trimmed  ",
+          appName: "  my-app  ",
+        }),
+      ),
+    ).toEqual({
+      ok: true,
+      settings: {
+        tokenId: "id-trimmed",
+        tokenSecret: "secret-trimmed",
+        appName: "my-app",
+        idleMs: 15 * 60_000,
+      },
+    });
+
+    expect(resolveSettings(settings({ tokenId: undefined })).ok).toBe(false);
+    expect(resolveSettings(settings({ tokenId: "   " })).ok).toBe(false);
+    expect(resolveSettings(settings({ tokenSecret: undefined })).ok).toBe(
+      false,
+    );
+    expect(resolveSettings(settings({ tokenSecret: "  " })).ok).toBe(false);
+    expect(resolveSettings(settings({ appName: "   " })).ok).toBe(false);
+    expect(
+      resolveSettings(settings({ tokenId: "", tokenSecret: "", appName: "" })),
+    ).toEqual({
+      ok: false,
+      message: expect.stringContaining("tokenId"),
+    });
   });
 });

@@ -581,6 +581,76 @@ function useGroupedModeThreadDnd({
   });
 }
 
+function GroupedModeSections({
+  visibilityGroups,
+  order,
+  persistedOrder,
+  onOrderChange,
+  label,
+  selectedThreadId,
+  threadDnd,
+  builtInSections,
+  reorderDisabled,
+  collapsedSectionIds,
+  onToggleCollapsed,
+  showPinnedSection,
+  renderEntitySection,
+}: {
+  visibilityGroups: ThreadListVisibilityGroup[];
+  order: readonly SidebarSectionId[];
+  persistedOrder: readonly SidebarSectionId[];
+  onOrderChange: (order: SidebarSectionId[]) => void;
+  label: string;
+  selectedThreadId?: string;
+  threadDnd: ReturnType<typeof useGroupedModeThreadDnd>;
+  builtInSections: BuiltInSidebarSectionOptionsById;
+  reorderDisabled: boolean;
+  collapsedSectionIds: BuiltInSectionRenderState["collapsedSectionIds"];
+  onToggleCollapsed: BuiltInSectionRenderState["onToggleCollapsed"];
+  showPinnedSection: boolean;
+  renderEntitySection: (
+    sectionId: SidebarSectionId,
+    consumeClickSuppression: () => boolean,
+  ) => ReactNode;
+}) {
+  return (
+    <ThreadListVisibility
+      groups={visibilityGroups}
+      order={persistedOrder}
+      onOrderChange={onOrderChange}
+      label={label}
+      selectedThreadId={selectedThreadId}
+    >
+      <ReorderableSidebarSectionOrderList order={order} threadDnd={threadDnd}>
+        {(sectionId, consumeClickSuppression) => {
+          const builtInSection = renderBuiltInSidebarSection({
+            sectionId,
+            sections: builtInSections,
+            disabled: reorderDisabled,
+            collapsedSectionIds,
+            onToggleCollapsed,
+            consumeClickSuppression,
+            showPinnedSection,
+          });
+
+          if (builtInSection !== undefined) {
+            return sectionId === "threads" ? (
+              <ThreadListVisibilityGroupScope key={sectionId} id={sectionId}>
+                {builtInSection}
+              </ThreadListVisibilityGroupScope>
+            ) : (
+              builtInSection
+            );
+          }
+
+          return renderEntitySection(sectionId, consumeClickSuppression);
+        }}
+      </ReorderableSidebarSectionOrderList>
+      <ThreadListMore />
+    </ThreadListVisibility>
+  );
+}
+
 interface ProjectModeSectionsProps
   extends BuiltInSectionRenderState, GroupedModePinnedProps {
   collapsedEnvironmentIds: Set<string>;
@@ -903,64 +973,47 @@ function ProjectModeSections({
   ];
 
   return (
-    <ThreadListVisibility
-      groups={visibilityGroups}
-      order={persistedOrder}
+    <GroupedModeSections
+      visibilityGroups={visibilityGroups}
+      order={order}
+      persistedOrder={persistedOrder}
       onOrderChange={onOrderChange}
       label="Projects"
       selectedThreadId={selectedThreadId}
-    >
-      <ReorderableSidebarSectionOrderList order={order} threadDnd={threadDnd}>
-        {(sectionId, consumeClickSuppression) => {
-          const builtInSection = renderBuiltInSidebarSection({
-            sectionId,
-            sections: builtInSections,
-            disabled: reorderDisabled,
-            collapsedSectionIds,
-            onToggleCollapsed,
-            consumeClickSuppression,
-            showPinnedSection,
-          });
+      threadDnd={threadDnd}
+      builtInSections={builtInSections}
+      reorderDisabled={reorderDisabled}
+      collapsedSectionIds={collapsedSectionIds}
+      onToggleCollapsed={onToggleCollapsed}
+      showPinnedSection={showPinnedSection}
+      renderEntitySection={(sectionId, consumeClickSuppression) => {
+        const row = projectRowsBySectionId.get(sectionId);
 
-          if (builtInSection !== undefined) {
-            return sectionId === "threads" ? (
-              <ThreadListVisibilityGroupScope key={sectionId} id={sectionId}>
-                {builtInSection}
-              </ThreadListVisibilityGroupScope>
-            ) : (
-              builtInSection
-            );
-          }
+        if (!row) return null;
 
-          const row = projectRowsBySectionId.get(sectionId);
-
-          if (!row) return null;
-
-          return (
-            <ThreadListVisibilityGroupScope key={sectionId} id={sectionId}>
-              <SortableProjectRow
-                sortableId={sectionId}
-                project={row.project}
-                rootItems={projectItemsByProjectId.get(row.project.id)}
-                threadListState={row.threadListState}
-                selectedThreadId={selectedThreadId}
-                isActive={row.isActive}
-                isCollapsed={collapsedProjectIds.has(row.project.id)}
-                collapsedEnvironmentIds={collapsedEnvironmentIds}
-                compareThreads={compareThreads}
-                onProjectSelect={onProjectSelect}
-                onCreateProjectThread={onCreateProjectThread}
-                onToggleProjectCollapsed={toggleProjectCollapsed}
-                onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
-                reorderDisabled={reorderDisabled}
-                consumeProjectClickSuppression={consumeClickSuppression}
-              />
-            </ThreadListVisibilityGroupScope>
-          );
-        }}
-      </ReorderableSidebarSectionOrderList>
-      <ThreadListMore />
-    </ThreadListVisibility>
+        return (
+          <ThreadListVisibilityGroupScope key={sectionId} id={sectionId}>
+            <SortableProjectRow
+              sortableId={sectionId}
+              project={row.project}
+              rootItems={projectItemsByProjectId.get(row.project.id)}
+              threadListState={row.threadListState}
+              selectedThreadId={selectedThreadId}
+              isActive={row.isActive}
+              isCollapsed={collapsedProjectIds.has(row.project.id)}
+              collapsedEnvironmentIds={collapsedEnvironmentIds}
+              compareThreads={compareThreads}
+              onProjectSelect={onProjectSelect}
+              onCreateProjectThread={onCreateProjectThread}
+              onToggleProjectCollapsed={toggleProjectCollapsed}
+              onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
+              reorderDisabled={reorderDisabled}
+              consumeProjectClickSuppression={consumeClickSuppression}
+            />
+          </ThreadListVisibilityGroupScope>
+        );
+      }}
+    />
   );
 }
 
@@ -1377,82 +1430,65 @@ export function MachineModeSections({
   ];
 
   return (
-    <ThreadListVisibility
-      groups={visibilityGroups}
-      order={persistedOrder}
+    <GroupedModeSections
+      visibilityGroups={visibilityGroups}
+      order={order}
+      persistedOrder={persistedOrder}
       onOrderChange={onOrderChange}
       label="Machines"
       selectedThreadId={selectedThreadId}
-    >
-      <ReorderableSidebarSectionOrderList order={order} threadDnd={threadDnd}>
-        {(sectionId, consumeClickSuppression) => {
-          const builtInSection = renderBuiltInSidebarSection({
-            sectionId,
-            sections: builtInSections,
-            disabled: reorderDisabled,
-            collapsedSectionIds,
-            onToggleCollapsed,
-            consumeClickSuppression,
-            showPinnedSection,
-          });
+      threadDnd={threadDnd}
+      builtInSections={builtInSections}
+      reorderDisabled={reorderDisabled}
+      collapsedSectionIds={collapsedSectionIds}
+      onToggleCollapsed={onToggleCollapsed}
+      showPinnedSection={showPinnedSection}
+      renderEntitySection={(sectionId, consumeClickSuppression) => {
+        const section = machineSectionsById.get(sectionId);
 
-          if (builtInSection !== undefined) {
-            return sectionId === "threads" ? (
-              <ThreadListVisibilityGroupScope key={sectionId} id={sectionId}>
-                {builtInSection}
-              </ThreadListVisibilityGroupScope>
-            ) : (
-              builtInSection
-            );
-          }
+        if (!section) return null;
 
-          const section = machineSectionsById.get(sectionId);
-
-          if (!section) return null;
-
-          return (
-            <ThreadListVisibilityGroupScope key={sectionId} id={sectionId}>
-              <MachineSidebarSection
-                hostId={section.key}
-                canRename={hostsById.has(section.key)}
-                renderActions={renderSectionDisplayOptions}
-                id={sectionId}
-                label={section.label}
-                disabled={reorderDisabled}
-                actions={renderSectionDisplayOptions(
-                  sectionId,
-                  section.label,
-                  undefined,
-                  hostsById.has(section.key) ? section.key : undefined,
-                )}
-                actionsOpen={isSectionDisplayOptionsOpen(sectionId)}
-                actionsMobileAlways
-                collapsedActivity={section.activity}
-                collapsedThreads={section.threadListState.threads}
-                collapseControl={{
-                  isCollapsed: collapsedMachineKeys.has(section.key),
-                  onToggleCollapsed: () => toggleMachineCollapsed(section.key),
-                }}
-                consumeClickSuppression={consumeClickSuppression}
-                dropParentKey={sectionId}
-              >
-                <ProjectThreadTree
-                  dndParentKey={sectionId}
-                  rootItems={machineItemsBySectionId.get(sectionId)}
-                  threadListState={section.threadListState}
-                  compareThreads={compareThreads}
-                  selectedThreadId={selectedThreadId}
-                  collapsedEnvironmentIds={collapsedEnvironmentIds}
-                  onProjectSelect={onProjectSelect}
-                  onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
-                />
-              </MachineSidebarSection>
-            </ThreadListVisibilityGroupScope>
-          );
-        }}
-      </ReorderableSidebarSectionOrderList>
-      <ThreadListMore />
-    </ThreadListVisibility>
+        return (
+          <ThreadListVisibilityGroupScope key={sectionId} id={sectionId}>
+            <MachineSidebarSection
+              hostId={section.key}
+              canRename={hostsById.has(section.key)}
+              renderActions={renderSectionDisplayOptions}
+              id={sectionId}
+              label={section.label}
+              disabled={reorderDisabled}
+              actions={renderSectionDisplayOptions(
+                sectionId,
+                section.label,
+                undefined,
+                hostsById.has(section.key) ? section.key : undefined,
+              )}
+              actionsOpen={isSectionDisplayOptionsOpen(sectionId)}
+              actionsMobileAlways
+              collapsedActivity={section.activity}
+              collapsedThreads={section.threadListState.threads}
+              collapseControl={{
+                isCollapsed: collapsedMachineKeys.has(section.key),
+                onToggleCollapsed: () => toggleMachineCollapsed(section.key),
+              }}
+              consumeClickSuppression={consumeClickSuppression}
+              dropParentKey={sectionId}
+            >
+              <ProjectThreadTree
+                dndParentKey={sectionId}
+                rootItems={machineItemsBySectionId.get(sectionId)}
+                threadListState={section.threadListState}
+                compareThreads={compareThreads}
+                selectedThreadId={selectedThreadId}
+                collapsedEnvironmentIds={collapsedEnvironmentIds}
+                onProjectSelect={onProjectSelect}
+                onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
+              />
+            </MachineSidebarSection>
+          </ThreadListVisibilityGroupScope>
+        );
+      }}
+    />
   );
 }
 

@@ -1,10 +1,14 @@
 import type { PluginApi, PluginThreadEventPayloads } from "@omnyo/plugin-sdk";
 import {
+  createCleanupStack,
   createFakePluginHost,
+  makeAttentionQuestion,
+  makePendingInteraction,
+  makeThreadIdleEvent,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
 import { EnvHttpProxyAgent } from "undici";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_NOTIFICATION_CHANNEL,
   clientNotificationSchema,
@@ -22,6 +26,10 @@ import {
   type ExpoPushMessage,
   type PushSenderFetch,
 } from "./sender.js";
+
+const cleanups = createCleanupStack();
+
+afterEach(() => cleanups.run());
 
 type ThreadResponse = PluginThreadEventPayloads["thread.idle"]["thread"];
 
@@ -123,37 +131,7 @@ function createFakeExpo(): FakeExpo {
 }
 
 function pendingQuestion(threadId: string, prompt: string): PendingInteraction {
-  return {
-    id: `interaction-${threadId}`,
-    threadId,
-    status: "pending",
-    statusReason: null,
-    createdAt: 1,
-    expiresAt: null,
-    resolvedAt: null,
-    turnId: `turn-${threadId}`,
-    providerId: "codex",
-    providerThreadId: `provider-${threadId}`,
-    providerRequestId: `request-${threadId}`,
-    origin: {
-      kind: "provider",
-      providerId: "codex",
-      providerThreadId: `provider-${threadId}`,
-      providerRequestId: `request-${threadId}`,
-    },
-    payload: {
-      kind: "user_question",
-      questions: [
-        {
-          id: "question-1",
-          prompt,
-          multiSelect: false,
-          allowFreeText: true,
-        },
-      ],
-    },
-    resolution: null,
-  };
+  return makePendingInteraction({ threadId, prompt });
 }
 
 function nativeQuestion(
@@ -163,32 +141,13 @@ function nativeQuestion(
     mode?: AttentionQuestion["question"]["mode"];
   } = {},
 ): AttentionQuestion {
-  const { mode = "optional", ...rest } = change;
-
-  return {
-    id: `question-${threadId}`,
+  return makeAttentionQuestion({
     threadId,
-    revision: 1,
-    question: {
-      key: null,
-      prompt,
-      context: null,
-      shortLabel: "Choice",
-      mode,
-      multiSelect: false,
-      allowFreeText: true,
-      additiveNotes: true,
-      delegable: false,
-      options: [],
-    },
-    state: "open",
-    answer: null,
-    queuedMessageId: null,
-    answeredBy: null,
+    prompt,
     createdAt: Date.now(),
     updatedAt: Date.now(),
-    ...rest,
-  };
+    ...change,
+  });
 }
 
 interface SetupOptions {
@@ -408,6 +367,18 @@ async function setup(options: SetupOptions = {}) {
     await fake.harness.lifecycle.dispose();
   }
 
+  cleanups.add(cleanup);
+
+  function emitIdle(
+    thread: ThreadResponse,
+    lastAssistantText: string | null = null,
+  ) {
+    return fake.harness.behavior.emitThreadEvent(
+      "thread.idle",
+      makeThreadIdleEvent({ thread, lastAssistantText }),
+    );
+  }
+
   function storedLevel(threadId: string): NotificationLevel | null {
     return parseStoredNotificationLevel(metadata.get(threadId) ?? {});
   }
@@ -471,6 +442,7 @@ async function setup(options: SetupOptions = {}) {
     addSubscription,
     attentionChanged,
     attentionHistory,
+    emitIdle,
     cleanup,
     clientSignals: () => signals(CLIENT_NOTIFICATION_CHANNEL),
     levelUpdates: () =>
@@ -529,302 +501,261 @@ function workWith(availability: Availability): ThreadResponse["work"] {
 describe("push subscription RPC and CLI", () => {
   it("upserts by token, redacts lists, and reports stable RPC errors", async () => {
     const host = await setup();
+    await expect(host.addSubscription()).resolves.toEqual({
+      id: "subscription-1",
+      created: true,
+    });
+    await expect(
+      host.addSubscription("ExponentPushToken[phone]", "New phone name"),
+    ).resolves.toEqual({ id: "subscription-1", created: false });
 
-    try {
-      await expect(host.addSubscription()).resolves.toEqual({
-        id: "subscription-1",
-        created: true,
-      });
-      await expect(
-        host.addSubscription("ExponentPushToken[phone]", "New phone name"),
-      ).resolves.toEqual({ id: "subscription-1", created: false });
+    const listed = await host.harness.behavior.callRpc(
+      "pushSubscriptions.list",
+      {},
+    );
 
-      const listed = await host.harness.behavior.callRpc(
-        "pushSubscriptions.list",
-        {},
-      );
-
-      expect(listed).toEqual({
-        subscriptions: [
-          expect.objectContaining({
-            id: "subscription-1",
-            deviceLabel: "New phone name",
-            tokenSuffix: "phone]",
-          }),
-        ],
-      });
-      expect(JSON.stringify(listed)).not.toContain("ExponentPushToken");
-
-      await expect(
-        host.harness.behavior.callRpc("pushSubscriptions.add", {
-          expoPushToken: "token",
-          platform: "windows",
-          deviceLabel: "PC",
-        }),
-      ).rejects.toMatchObject({ code: "invalid_input" });
-      await expect(
-        host.harness.behavior.callRpc("pushSubscriptions.remove", {
-          id: "missing",
-        }),
-      ).rejects.toMatchObject({
-        code: "handler_error",
-        message: "Push subscription not found: missing",
-      });
-      await expect(
-        host.harness.behavior.callRpc("pushSubscriptions.remove", {
+    expect(listed).toEqual({
+      subscriptions: [
+        expect.objectContaining({
           id: "subscription-1",
+          deviceLabel: "New phone name",
+          tokenSuffix: "phone]",
         }),
-      ).resolves.toEqual({ ok: true });
-    } finally {
-      await host.cleanup();
-    }
+      ],
+    });
+    expect(JSON.stringify(listed)).not.toContain("ExponentPushToken");
+
+    await expect(
+      host.harness.behavior.callRpc("pushSubscriptions.add", {
+        expoPushToken: "token",
+        platform: "windows",
+        deviceLabel: "PC",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      host.harness.behavior.callRpc("pushSubscriptions.remove", {
+        id: "missing",
+      }),
+    ).rejects.toMatchObject({
+      code: "handler_error",
+      message: "Push subscription not found: missing",
+    });
+    await expect(
+      host.harness.behavior.callRpc("pushSubscriptions.remove", {
+        id: "subscription-1",
+      }),
+    ).resolves.toEqual({ ok: true });
   });
 
   it("provides list, add, remove, and status commands", async () => {
     const host = await setup();
-
-    try {
-      await expect(
-        host.harness.behavior.runCli([
-          "add",
-          "--platform",
-          "ios",
-          "--label",
-          "Phone",
-          "--token",
-          "ExponentPushToken[phone]",
-        ]),
-      ).resolves.toMatchObject({
-        exitCode: 0,
-        stdout: "Registered push device subscription-1",
-      });
-      const list = await host.harness.behavior.runCli(["list", "--json"]);
-      expect(JSON.parse(list.stdout)).toEqual({
-        subscriptions: [
-          expect.objectContaining({
-            id: "subscription-1",
-            tokenSuffix: "phone]",
-          }),
-        ],
-      });
-      expect(list.stdout).not.toContain("ExponentPushToken");
-      const status = await host.harness.behavior.runCli(["status", "--json"]);
-      expect(JSON.parse(status.stdout)).toEqual({
-        enabled: true,
-        mobileEnabled: true,
-        mobileOnlyWhenAway: true,
-        desktopPresence: "away",
-        heldMobileCount: 0,
-        webEnabled: true,
-        desktopEnabled: true,
-        defaultLevel: "all",
-        childLevel: "input-only",
-        subscriptionCount: 1,
-        relayUrl: EXPO_URL,
-        lastSendOutcome: { status: "never" },
-      });
-      await expect(
-        host.harness.behavior.runCli(["remove", "subscription-1"]),
-      ).resolves.toMatchObject({
-        exitCode: 0,
-        stdout: "Removed push device subscription-1",
-      });
-    } finally {
-      await host.cleanup();
-    }
+    await expect(
+      host.harness.behavior.runCli([
+        "add",
+        "--platform",
+        "ios",
+        "--label",
+        "Phone",
+        "--token",
+        "ExponentPushToken[phone]",
+      ]),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: "Registered push device subscription-1",
+    });
+    const list = await host.harness.behavior.runCli(["list", "--json"]);
+    expect(JSON.parse(list.stdout)).toEqual({
+      subscriptions: [
+        expect.objectContaining({
+          id: "subscription-1",
+          tokenSuffix: "phone]",
+        }),
+      ],
+    });
+    expect(list.stdout).not.toContain("ExponentPushToken");
+    const status = await host.harness.behavior.runCli(["status", "--json"]);
+    expect(JSON.parse(status.stdout)).toEqual({
+      enabled: true,
+      mobileEnabled: true,
+      mobileOnlyWhenAway: true,
+      desktopPresence: "away",
+      heldMobileCount: 0,
+      webEnabled: true,
+      desktopEnabled: true,
+      defaultLevel: "all",
+      childLevel: "input-only",
+      subscriptionCount: 1,
+      relayUrl: EXPO_URL,
+      lastSendOutcome: { status: "never" },
+    });
+    await expect(
+      host.harness.behavior.runCli(["remove", "subscription-1"]),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: "Removed push device subscription-1",
+    });
   });
 
   it("documents limits in help, validates options, and reports errors as JSON", async () => {
     const host = await setup();
+    const help = (await host.harness.behavior.runCli(["add", "--help"])).stdout;
 
-    try {
-      const help = (await host.harness.behavior.runCli(["add", "--help"]))
-        .stdout;
+    expect(help).toContain("omnyo push-notifications add");
+    expect(help).toContain("at most 512 characters");
 
-      expect(help).toContain("omnyo push-notifications add");
-      expect(help).toContain("at most 512 characters");
+    const badPlatform = await host.harness.behavior.runCli([
+      "add",
+      "--token",
+      "ExponentPushToken[watch]",
+      "--platform",
+      "watchos",
+      "--label",
+      "Watch",
+    ]);
 
-      const badPlatform = await host.harness.behavior.runCli([
-        "add",
-        "--token",
-        "ExponentPushToken[watch]",
-        "--platform",
-        "watchos",
-        "--label",
-        "Watch",
-      ]);
+    expect(badPlatform.exitCode).toBe(1);
+    expect(badPlatform.stderr).toContain(
+      "invalid value 'watchos' for --platform. Expected one of: ios, android",
+    );
 
-      expect(badPlatform.exitCode).toBe(1);
-      expect(badPlatform.stderr).toContain(
-        "invalid value 'watchos' for --platform. Expected one of: ios, android",
-      );
+    const guessed = await host.harness.behavior.runCli([
+      "add",
+      "--expo-token",
+      "ExponentPushToken[tablet]",
+      "--os",
+      "android",
+      "--device",
+      "Tablet",
+      "--json",
+    ]);
 
-      const guessed = await host.harness.behavior.runCli([
-        "add",
-        "--expo-token",
-        "ExponentPushToken[tablet]",
-        "--os",
-        "android",
-        "--device",
-        "Tablet",
-        "--json",
-      ]);
+    expect(guessed.exitCode, guessed.stderr).toBe(0);
+    expect(JSON.parse(guessed.stdout)).toEqual({
+      id: "subscription-1",
+      created: true,
+    });
 
-      expect(guessed.exitCode, guessed.stderr).toBe(0);
-      expect(JSON.parse(guessed.stdout)).toEqual({
-        id: "subscription-1",
-        created: true,
-      });
+    const envelope = await host.harness.behavior.runCli([
+      "remove",
+      "missing",
+      "--json",
+    ]);
 
-      const envelope = await host.harness.behavior.runCli([
-        "remove",
-        "missing",
-        "--json",
-      ]);
+    expect(envelope.exitCode).toBe(1);
+    expect(JSON.parse(envelope.stdout)).toMatchObject({
+      ok: false,
+      error: {
+        code: "subscription_not_found",
+        message: "Push subscription not found: missing",
+      },
+    });
+    expect(envelope.stderr).toContain("Push subscription not found: missing");
 
-      expect(envelope.exitCode).toBe(1);
-      expect(JSON.parse(envelope.stdout)).toMatchObject({
-        ok: false,
-        error: {
-          code: "subscription_not_found",
-          message: "Push subscription not found: missing",
-        },
-      });
-      expect(envelope.stderr).toContain("Push subscription not found: missing");
-
-      const badChannel = await host.harness.behavior.runCli(["test", "sms"]);
-      expect(badChannel.exitCode).toBe(1);
-      expect(badChannel.stderr).toContain("Use web or desktop");
-    } finally {
-      await host.cleanup();
-    }
+    const badChannel = await host.harness.behavior.runCli(["test", "sms"]);
+    expect(badChannel.exitCode).toBe(1);
+    expect(badChannel.stderr).toContain("Use web or desktop");
   });
 });
 
 describe("push sender", () => {
   it("holds a finished-turn notice until its reply prediction is ready", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread({ work: workWith("checking") });
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread({ work: workWith("checking") });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Done.",
+    });
+    await new Promise((resolve) => setTimeout(resolve, COALESCE_MS * 20));
+    expect(host.expo.requests).toEqual([]);
+    expect(host.clientSignals()).toEqual([]);
 
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Done.",
-      });
-      await new Promise((resolve) => setTimeout(resolve, COALESCE_MS * 20));
-      expect(host.expo.requests).toEqual([]);
-      expect(host.clientSignals()).toEqual([]);
-
-      host.threads.set(thread.id, { ...thread, work: workWith("available") });
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.clientSignals()).toHaveLength(1);
-    } finally {
-      await host.cleanup();
-    }
+    host.threads.set(thread.id, { ...thread, work: workWith("available") });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.clientSignals()).toHaveLength(1);
   });
 
   it("sends a finished-turn notice once the prediction wait expires", async () => {
     const host = await setup({ assessmentWaitMs: COALESCE_MS * 15 });
+    await host.addSubscription();
+    const thread = host.setThread({ work: workWith("checking") });
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread({ work: workWith("checking") });
-
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Done.",
-      });
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-    } finally {
-      await host.cleanup();
-    }
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Done.",
+    });
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
   });
 
   it("waits only briefly when no prediction has started", async () => {
     const host = await setup({ assessmentWaitMs: 60_000 });
+    await host.addSubscription();
+    const thread = host.setThread({ work: workWith("stale") });
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread({ work: workWith("stale") });
-
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Done.",
-      });
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-    } finally {
-      await host.cleanup();
-    }
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Done.",
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
   });
 
   it("drops a held notice when the chat is read before the prediction lands", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread({ work: workWith("checking") });
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread({ work: workWith("checking") });
-
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Done.",
-      });
-      await waitForCoalesce();
-      host.threads.set(thread.id, {
-        ...thread,
-        lastReadAt: thread.latestAttentionAt,
-        work: workWith("available"),
-      });
-      await new Promise((resolve) => setTimeout(resolve, COALESCE_MS * 10));
-      expect(host.expo.requests).toEqual([]);
-      expect(host.clientSignals()).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Done.",
+    });
+    await waitForCoalesce();
+    host.threads.set(thread.id, {
+      ...thread,
+      lastReadAt: thread.latestAttentionAt,
+      work: workWith("available"),
+    });
+    await new Promise((resolve) => setTimeout(resolve, COALESCE_MS * 10));
+    expect(host.expo.requests).toEqual([]);
+    expect(host.clientSignals()).toEqual([]);
   });
 
   it.each(["activePlanModeCount", "activeGoalCount"] as const)(
     "waits for idle work with %s to finish",
     async (counter) => {
       const host = await setup();
+      await host.addSubscription();
+      const thread = host.setThread();
 
-      try {
-        await host.addSubscription();
-        const thread = host.setThread();
+      const activity = {
+        activeWorkflowCount: 0,
+        activeBackgroundAgentCount: 0,
+        activeBackgroundCommandCount: 0,
+        activePlanModeCount: 0,
+        activeGoalCount: 0,
+        activeSubagentCount: 0,
+        [counter]: 1,
+      };
 
-        const activity = {
-          activeWorkflowCount: 0,
-          activeBackgroundAgentCount: 0,
-          activeBackgroundCommandCount: 0,
-          activePlanModeCount: 0,
-          activeGoalCount: 0,
-          activeSubagentCount: 0,
-          [counter]: 1,
-        };
+      await host.harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "The background work is still running.",
+      });
+      host.listState.set(thread.id, { activity });
+      await waitForCoalesce();
+      expect(host.expo.requests).toEqual([]);
+      expect(host.harness.realtimeSignals).toEqual([]);
 
-        await host.harness.behavior.emitThreadEvent("thread.idle", {
-          thread,
-          lastAssistantText: "The background work is still running.",
-        });
-        host.listState.set(thread.id, { activity });
-        await waitForCoalesce();
-        expect(host.expo.requests).toEqual([]);
-        expect(host.harness.realtimeSignals).toEqual([]);
-
-        host.listState.delete(thread.id);
-        await host.harness.behavior.emitThreadEvent("thread.idle", {
-          thread,
-          lastAssistantText: "All work is finished.",
-        });
-        await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-        expect(host.harness.realtimeSignals).toHaveLength(1);
-        expect(host.expo.requests[0]?.[0]?.body).toBe("All work is finished.");
-      } finally {
-        await host.cleanup();
-      }
+      host.listState.delete(thread.id);
+      await host.harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "All work is finished.",
+      });
+      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+      expect(host.harness.realtimeSignals).toHaveLength(1);
+      expect(host.expo.requests[0]?.[0]?.body).toBe("All work is finished.");
     },
   );
 
@@ -836,734 +767,608 @@ describe("push sender", () => {
     "withholds completion while %s keeps running",
     async (counter) => {
       const host = await setup();
+      await host.addSubscription();
+      const thread = host.setThread();
 
-      try {
-        await host.addSubscription();
-        const thread = host.setThread();
-
-        host.listState.set(thread.id, {
-          activity: {
-            activeWorkflowCount: 0,
-            activeBackgroundAgentCount: 0,
-            activeBackgroundCommandCount: 0,
-            activePlanModeCount: 0,
-            activeGoalCount: 0,
-            activeSubagentCount: 0,
-            [counter]: 1,
-          },
-        });
-        host.threads.set(thread.id, {
-          ...thread,
-          activeBackgroundAgentCount:
-            counter === "activeBackgroundAgentCount" ? 1 : 0,
-        });
-        await host.harness.behavior.emitThreadEvent("thread.idle", {
-          thread,
-          lastAssistantText: "My background check reports back.",
-        });
-        await waitForCoalesce();
-        expect(host.expo.requests).toEqual([]);
-        expect(host.harness.realtimeSignals).toEqual([]);
-      } finally {
-        await host.cleanup();
-      }
+      host.listState.set(thread.id, {
+        activity: {
+          activeWorkflowCount: 0,
+          activeBackgroundAgentCount: 0,
+          activeBackgroundCommandCount: 0,
+          activePlanModeCount: 0,
+          activeGoalCount: 0,
+          activeSubagentCount: 0,
+          [counter]: 1,
+        },
+      });
+      host.threads.set(thread.id, {
+        ...thread,
+        activeBackgroundAgentCount:
+          counter === "activeBackgroundAgentCount" ? 1 : 0,
+      });
+      await host.harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "My background check reports back.",
+      });
+      await waitForCoalesce();
+      expect(host.expo.requests).toEqual([]);
+      expect(host.harness.realtimeSignals).toEqual([]);
     },
   );
 
   it("withholds completion while its follow-up is held", async () => {
     const host = await setup();
-
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
-      host.threads.set(thread.id, { ...thread, queuedMessageCount: 1 });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "A check-back runs after the update.",
-      });
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.harness.realtimeSignals).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    await host.addSubscription();
+    const thread = host.setThread();
+    host.threads.set(thread.id, { ...thread, queuedMessageCount: 1 });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "A check-back runs after the update.",
+    });
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(host.harness.realtimeSignals).toEqual([]);
   });
 
   it("withholds completion while a callback is waiting", async () => {
     const host = await setup();
-
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
-      host.listState.set(thread.id, {
-        attention: {
-          kind: "callback-waiting",
-          requiredCount: 0,
-          optionalCount: 0,
-          callback: null,
-        },
-      });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Waiting for another chat to return.",
-      });
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.harness.realtimeSignals).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    await host.addSubscription();
+    const thread = host.setThread();
+    host.listState.set(thread.id, {
+      attention: {
+        kind: "callback-waiting",
+        requiredCount: 0,
+        optionalCount: 0,
+        callback: null,
+      },
+    });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Waiting for another chat to return.",
+    });
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(host.harness.realtimeSignals).toEqual([]);
   });
 
   it("suppresses completion when a queued follow-up starts the next turn", async () => {
     const host = await setup();
-
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "An intermediate answer.",
-      });
-      host.threads.set(thread.id, {
-        ...thread,
-        status: "active",
-        queuedMessageCount: 0,
-      });
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.harness.realtimeSignals).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    await host.addSubscription();
+    const thread = host.setThread();
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "An intermediate answer.",
+    });
+    host.threads.set(thread.id, {
+      ...thread,
+      status: "active",
+      queuedMessageCount: 0,
+    });
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(host.harness.realtimeSignals).toEqual([]);
   });
 
   it.each(["pending", "starting", "active", "stopping"] as const)(
     "suppresses completion while a hidden child is %s",
     async (status) => {
       const host = await setup();
-
-      try {
-        await host.addSubscription();
-        const thread = host.setThread();
-        host.setThread({
-          parentThreadId: thread.id,
-          visibility: "hidden",
-          status,
-        });
-        await host.harness.behavior.emitThreadEvent("thread.idle", {
-          thread,
-          lastAssistantText: "Waiting for the child.",
-        });
-        await waitForCoalesce();
-        expect(host.expo.requests).toEqual([]);
-        expect(host.harness.realtimeSignals).toEqual([]);
-      } finally {
-        await host.cleanup();
-      }
+      await host.addSubscription();
+      const thread = host.setThread();
+      host.setThread({
+        parentThreadId: thread.id,
+        visibility: "hidden",
+        status,
+      });
+      await host.harness.behavior.emitThreadEvent("thread.idle", {
+        thread,
+        lastAssistantText: "Waiting for the child.",
+      });
+      await waitForCoalesce();
+      expect(host.expo.requests).toEqual([]);
+      expect(host.harness.realtimeSignals).toEqual([]);
     },
   );
 
   it("checks child turns past the first page", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread();
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
-
-      for (let index = 0; index < 101; index += 1) {
-        host.setThread({ id: `child-${index}`, parentThreadId: thread.id });
-      }
-
-      host.listState.set("child-100", { status: "active" });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Waiting for the last child.",
-      });
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.harness.realtimeSignals).toEqual([]);
-    } finally {
-      await host.cleanup();
+    for (let index = 0; index < 101; index += 1) {
+      host.setThread({ id: `child-${index}`, parentThreadId: thread.id });
     }
+
+    host.listState.set("child-100", { status: "active" });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Waiting for the last child.",
+    });
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(host.harness.realtimeSignals).toEqual([]);
   });
 
   it("checks work in nested child chats", async () => {
     const host = await setup();
-
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
-      const child = host.setThread({ parentThreadId: thread.id });
-      host.setThread({ parentThreadId: child.id, status: "active" });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Waiting for the grandchild.",
-      });
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.harness.realtimeSignals).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    await host.addSubscription();
+    const thread = host.setThread();
+    const child = host.setThread({ parentThreadId: thread.id });
+    host.setThread({ parentThreadId: child.id, status: "active" });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Waiting for the grandchild.",
+    });
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(host.harness.realtimeSignals).toEqual([]);
   });
 
   it("finds the finishing chat past the first activity page", async () => {
     const host = await setup();
+    await host.addSubscription();
 
-    try {
-      await host.addSubscription();
-
-      for (let index = 0; index < 101; index += 1) {
-        host.setThread({ id: `older-${index}` });
-      }
-
-      const thread = host.setThread({ id: "finishing-thread" });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Finished after reading all activity pages.",
-      });
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
-    } finally {
-      await host.cleanup();
+    for (let index = 0; index < 101; index += 1) {
+      host.setThread({ id: `older-${index}` });
     }
+
+    const thread = host.setThread({ id: "finishing-thread" });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Finished after reading all activity pages.",
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
   });
 
   it("withholds completion when its activity cannot be checked", async () => {
     const host = await setup();
-
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
-      host.harness.sdk.stub("threads.list", async () => {
-        throw new Error("Activity unavailable");
-      });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "An unverified completion.",
-      });
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.harness.realtimeSignals).toEqual([]);
-      expect(host.harness.logEntries).toEqual(
-        expect.arrayContaining([expect.objectContaining({ level: "error" })]),
-      );
-    } finally {
-      await host.cleanup();
-    }
+    await host.addSubscription();
+    const thread = host.setThread();
+    host.harness.sdk.stub("threads.list", async () => {
+      throw new Error("Activity unavailable");
+    });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "An unverified completion.",
+    });
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(host.harness.realtimeSignals).toEqual([]);
+    expect(host.harness.logEntries).toEqual(
+      expect.arrayContaining([expect.objectContaining({ level: "error" })]),
+    );
   });
 
   it("still delivers pending input while background work continues", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread({ queuedMessageCount: 1 });
+    host.listState.set(thread.id, {
+      activity: {
+        activeWorkflowCount: 1,
+        activeBackgroundAgentCount: 0,
+        activeBackgroundCommandCount: 0,
+        activePlanModeCount: 0,
+        activeGoalCount: 0,
+        activeSubagentCount: 0,
+      },
+    });
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread({ queuedMessageCount: 1 });
-      host.listState.set(thread.id, {
-        activity: {
-          activeWorkflowCount: 1,
-          activeBackgroundAgentCount: 0,
-          activeBackgroundCommandCount: 0,
-          activePlanModeCount: 0,
-          activeGoalCount: 0,
-          activeSubagentCount: 0,
-        },
-      });
+    const interaction = pendingQuestion(
+      thread.id,
+      "Which result should I use?",
+    );
 
-      const interaction = pendingQuestion(
-        thread.id,
-        "Which result should I use?",
-      );
-
-      host.interactions.set(thread.id, [interaction]);
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Waiting for the workflow.",
-      });
-      await host.harness.behavior.emitThreadEvent("interaction.pending", {
-        thread,
-        interaction,
-      });
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]?.[0]?.data.kind).toBe("pending-interaction");
-      expect(host.harness.realtimeSignals).toHaveLength(1);
-    } finally {
-      await host.cleanup();
-    }
+    host.interactions.set(thread.id, [interaction]);
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Waiting for the workflow.",
+    });
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction,
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]?.[0]?.data.kind).toBe("pending-interaction");
+    expect(host.harness.realtimeSignals).toHaveLength(1);
   });
 
   it("sends a root idle preview to each device and reads the relay setting at flush", async () => {
     const host = await setup();
+    await host.addSubscription();
+    await host.addSubscription("ExponentPushToken[tablet]", "Tablet");
+    const thread = host.setThread();
 
-    try {
-      await host.addSubscription();
-      await host.addSubscription("ExponentPushToken[tablet]", "Tablet");
-      const thread = host.setThread();
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Done: the timer race is fixed.\nMore details.",
+    });
+    await host.harness.behavior.setSettings({
+      expoPushUrl: "https://staging.exp.host/--/api/v2/push/send",
+    });
 
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Done: the timer race is fixed.\nMore details.",
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.urls).toEqual([
+      "https://staging.exp.host/--/api/v2/push/send",
+    ]);
+    expect(host.expo.requests[0]).toHaveLength(2);
+    expect(host.expo.requests[0]?.[0]).toMatchObject({
+      title: "Fix the flaky test",
+      body: "Done: the timer race is fixed. More details.",
+      data: {
+        kind: "turn-finished",
+        projectId: "project-1",
+        threadId: thread.id,
+      },
+      sound: "default",
+      channelId: "threads",
+      priority: "high",
+    });
+    expect(host.expo.requests[0]?.[0]?.data).not.toHaveProperty("serverUrl");
+    await vi.waitFor(async () => {
+      const result = await host.harness.behavior.runCli(["status", "--json"]);
+      expect(JSON.parse(result.stdout).lastSendOutcome).toMatchObject({
+        status: "sent",
+        sentCount: 2,
       });
-      await host.harness.behavior.setSettings({
-        expoPushUrl: "https://staging.exp.host/--/api/v2/push/send",
-      });
-
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.urls).toEqual([
-        "https://staging.exp.host/--/api/v2/push/send",
-      ]);
-      expect(host.expo.requests[0]).toHaveLength(2);
-      expect(host.expo.requests[0]?.[0]).toMatchObject({
-        title: "Fix the flaky test",
-        body: "Done: the timer race is fixed. More details.",
-        data: {
-          kind: "turn-finished",
-          projectId: "project-1",
-          threadId: thread.id,
-        },
-        sound: "default",
-        channelId: "threads",
-        priority: "high",
-      });
-      expect(host.expo.requests[0]?.[0]?.data).not.toHaveProperty("serverUrl");
-      await vi.waitFor(async () => {
-        const result = await host.harness.behavior.runCli(["status", "--json"]);
-        expect(JSON.parse(result.stdout).lastSendOutcome).toMatchObject({
-          status: "sent",
-          sentCount: 2,
-        });
-      });
-    } finally {
-      await host.cleanup();
-    }
+    });
   });
 
   it("sends the first paragraph as plain text with thread references named", async () => {
     const host = await setup();
+    await host.addSubscription();
+    host.setThread({ id: "thr_aedn9u3q8i", title: "Fix scroll jumps" });
+    host.setThread({
+      id: "thr_23456789ab",
+      title:
+        "Compare Omnyo in-app terminal against Moshi, Termius, and Blink Shell",
+    });
+    const thread = host.setThread({ title: "Discord Dude" });
 
-    try {
-      await host.addSubscription();
-      host.setThread({ id: "thr_aedn9u3q8i", title: "Fix scroll jumps" });
-      host.setThread({
-        id: "thr_23456789ab",
-        title:
-          "Compare Omnyo in-app terminal against Moshi, Termius, and Blink Shell",
-      });
-      const thread = host.setThread({ title: "Discord Dude" });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: [
+        "## Summary",
+        "",
+        "@thread:thr_aedn9u3q8i fixed **[#4793](https://github.com/get-bb/bb/issues/4793)**",
+        "as `9579549809`; thr_8quy6y32b5 and snake_case_name remain.",
+        "Then see @thread:thr_23456789ab.",
+        "",
+        "Second paragraph.",
+      ].join("\n"),
+    });
 
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: [
-          "## Summary",
-          "",
-          "@thread:thr_aedn9u3q8i fixed **[#4793](https://github.com/get-bb/bb/issues/4793)**",
-          "as `9579549809`; thr_8quy6y32b5 and snake_case_name remain.",
-          "Then see @thread:thr_23456789ab.",
-          "",
-          "Second paragraph.",
-        ].join("\n"),
-      });
-
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]?.[0]).toMatchObject({
-        title: "Discord Dude",
-        body: "“Fix scroll jumps” fixed #4793 as 9579549809; thr_8quy6y32b5 and snake_case_name remain. Then see “Compare Omnyo in-app terminal against M…”.",
-      });
-    } finally {
-      await host.cleanup();
-    }
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]?.[0]).toMatchObject({
+      title: "Discord Dude",
+      body: "“Fix scroll jumps” fixed #4793 as 9579549809; thr_8quy6y32b5 and snake_case_name remain. Then see “Compare Omnyo in-app terminal against M…”.",
+    });
   });
 
   it("skips directives, tables, and raw JSON in the preview", async () => {
     const host = await setup();
+    await host.addSubscription();
 
-    try {
-      await host.addSubscription();
+    const previews = {
+      Directive: [
+        '::page{id="2d98aecf" version="e4d24dd2" display="inline"}',
+        "",
+        "Pick one icon and press Ship.",
+      ],
+      Table: [
+        "## Result",
+        "",
+        "| Step | Before | After |",
+        "|---|---|---|",
+        "| Template | Unset | Set |",
+        "The deployment did not change.",
+      ],
+      Json: [
+        "{",
+        '  "ok": true,',
+        '  "enrolled": 9',
+        "}",
+        "",
+        "All nine people are enrolled.",
+      ],
+      "Directive only": ['::page{id="2d98aecf" version="e4d24dd2"}'],
+    };
 
-      const previews = {
-        Directive: [
-          '::page{id="2d98aecf" version="e4d24dd2" display="inline"}',
-          "",
-          "Pick one icon and press Ship.",
-        ],
-        Table: [
-          "## Result",
-          "",
-          "| Step | Before | After |",
-          "|---|---|---|",
-          "| Template | Unset | Set |",
-          "The deployment did not change.",
-        ],
-        Json: [
-          "{",
-          '  "ok": true,',
-          '  "enrolled": 9',
-          "}",
-          "",
-          "All nine people are enrolled.",
-        ],
-        "Directive only": ['::page{id="2d98aecf" version="e4d24dd2"}'],
-      };
-
-      for (const [title, lines] of Object.entries(previews)) {
-        await host.harness.behavior.emitThreadEvent("thread.idle", {
-          thread: host.setThread({ title }),
-          lastAssistantText: lines.join("\n"),
-        });
-      }
-
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(4));
-
-      const bodies = Object.fromEntries(
-        host.expo.requests.map((request) => [
-          request[0]?.title,
-          request[0]?.body,
-        ]),
-      );
-
-      expect(bodies).toEqual({
-        Directive: "Pick one icon and press Ship.",
-        Table: "The deployment did not change.",
-        Json: "All nine people are enrolled.",
-        "Directive only": "Finished and waiting for you",
-      });
-    } finally {
-      await host.cleanup();
+    for (const [title, lines] of Object.entries(previews)) {
+      await host.emitIdle(host.setThread({ title }), lines.join("\n"));
     }
+
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(4));
+
+    const bodies = Object.fromEntries(
+      host.expo.requests.map((request) => [
+        request[0]?.title,
+        request[0]?.body,
+      ]),
+    );
+
+    expect(bodies).toEqual({
+      Directive: "Pick one icon and press Ship.",
+      Table: "The deployment did not change.",
+      Json: "All nine people are enrolled.",
+      "Directive only": "Finished and waiting for you",
+    });
   });
 
   it("includes the configured public server URL", async () => {
     const host = await setup({ appUrl: "https://omnyo.example.test" });
+    await host.addSubscription();
+    const thread = host.setThread();
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Done",
+    });
 
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Done",
-      });
-
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]?.[0]?.data).toEqual({
-        kind: "turn-finished",
-        projectId: "project-1",
-        serverUrl: "https://omnyo.example.test",
-        threadId: thread.id,
-      });
-    } finally {
-      await host.cleanup();
-    }
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]?.[0]?.data).toEqual({
+      kind: "turn-finished",
+      projectId: "project-1",
+      serverUrl: "https://omnyo.example.test",
+      threadId: thread.id,
+    });
   });
 
   it("sends nothing for a finished turn that raised no new attention", async () => {
     let now = 1_000;
     const host = await setup({ now: () => now });
-
-    try {
-      await host.addSubscription();
-      const checked = host.setThread({ id: "thread-negative-check" });
-      host.threads.set(checked.id, {
-        ...checked,
-        latestAttentionAt: 500,
-        lastReadAt: 900,
-      });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: checked,
-        lastAssistantText: "Nothing changed yet",
-      });
-      now += 2;
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.clientSignals()).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    await host.addSubscription();
+    const checked = host.setThread({ id: "thread-negative-check" });
+    host.threads.set(checked.id, {
+      ...checked,
+      latestAttentionAt: 500,
+      lastReadAt: 900,
+    });
+    await host.emitIdle(checked, "Nothing changed yet");
+    now += 2;
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(host.clientSignals()).toEqual([]);
   });
 
   it("drops child, read, hidden, archived, and stale-status events", async () => {
     let now = 1_000;
     const host = await setup({ now: () => now });
+    await host.addSubscription();
+    const child = host.setThread({ parentThreadId: "parent-1" });
+    await host.emitIdle(child, "Child done");
 
-    try {
-      await host.addSubscription();
-      const child = host.setThread({ parentThreadId: "parent-1" });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: child,
-        lastAssistantText: "Child done",
-      });
+    const read = host.setThread({ id: "thread-read" });
+    await host.emitIdle(read, "Read done");
+    host.threads.set(read.id, {
+      ...read,
+      latestAttentionAt: now + 1,
+      lastReadAt: now + 1,
+    });
 
-      const read = host.setThread({ id: "thread-read" });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: read,
-        lastAssistantText: "Read done",
-      });
-      host.threads.set(read.id, {
-        ...read,
-        latestAttentionAt: now + 1,
-        lastReadAt: now + 1,
-      });
+    const stale = host.setThread({ id: "thread-stale" });
+    await host.emitIdle(stale, "Stale done");
+    host.threads.set(stale.id, { ...stale, status: "active" });
 
-      const stale = host.setThread({ id: "thread-stale" });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: stale,
-        lastAssistantText: "Stale done",
-      });
-      host.threads.set(stale.id, { ...stale, status: "active" });
+    const hidden = host.setThread({ id: "thread-hidden" });
+    await host.harness.behavior.emitThreadEvent("thread.failed", {
+      thread: hidden,
+      error: "Failed",
+    });
+    host.threads.set(hidden.id, {
+      ...hidden,
+      status: "error",
+      visibility: "hidden",
+    });
 
-      const hidden = host.setThread({ id: "thread-hidden" });
-      await host.harness.behavior.emitThreadEvent("thread.failed", {
-        thread: hidden,
-        error: "Failed",
-      });
-      host.threads.set(hidden.id, {
-        ...hidden,
-        status: "error",
-        visibility: "hidden",
-      });
-
-      const archived = host.setThread({ id: "thread-archived" });
-      await host.harness.behavior.emitThreadEvent("thread.failed", {
-        thread: archived,
-        error: "Failed",
-      });
-      host.threads.set(archived.id, {
-        ...archived,
-        status: "error",
-        archivedAt: now,
-      });
-      now += 2;
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.clientSignals()).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    const archived = host.setThread({ id: "thread-archived" });
+    await host.harness.behavior.emitThreadEvent("thread.failed", {
+      thread: archived,
+      error: "Failed",
+    });
+    host.threads.set(archived.id, {
+      ...archived,
+      status: "error",
+      archivedAt: now,
+    });
+    now += 2;
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(host.clientSignals()).toEqual([]);
   });
 
   it("notifies once when a running chat opens an Omnyo question", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread({ status: "active", title: "Release" });
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread({ status: "active", title: "Release" });
+    host.questions.set(thread.id, [
+      nativeQuestion(thread.id, "Which cleanup should the plan include?"),
+    ]);
+    host.attentionChanged(thread.id);
+    host.attentionChanged(thread.id);
 
-      host.questions.set(thread.id, [
-        nativeQuestion(thread.id, "Which cleanup should the plan include?"),
-      ]);
-      host.attentionChanged(thread.id);
-      host.attentionChanged(thread.id);
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]).toEqual([
+      expect.objectContaining({
+        title: "Release",
+        body: "Which cleanup should the plan include?",
+        data: expect.objectContaining({ kind: "pending-interaction" }),
+      }),
+    ]);
+    expect(
+      host
+        .clientSignals()
+        .map((signal) => clientNotificationSchema.parse(signal.payload)),
+    ).toEqual([
+      expect.objectContaining({
+        threadId: thread.id,
+        kind: "pending-interaction",
+        body: "Which cleanup should the plan include?",
+        channels: ["web", "desktop"],
+      }),
+    ]);
 
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]).toEqual([
-        expect.objectContaining({
-          title: "Release",
-          body: "Which cleanup should the plan include?",
-          data: expect.objectContaining({ kind: "pending-interaction" }),
-        }),
-      ]);
-      expect(
-        host
-          .clientSignals()
-          .map((signal) => clientNotificationSchema.parse(signal.payload)),
-      ).toEqual([
-        expect.objectContaining({
-          threadId: thread.id,
-          kind: "pending-interaction",
-          body: "Which cleanup should the plan include?",
-          channels: ["web", "desktop"],
-        }),
-      ]);
-
-      host.attentionChanged(thread.id);
-      await waitForCoalesce();
-      expect(host.expo.requests).toHaveLength(1);
-      expect(host.clientSignals()).toHaveLength(1);
-    } finally {
-      await host.cleanup();
-    }
+    host.attentionChanged(thread.id);
+    await waitForCoalesce();
+    expect(host.expo.requests).toHaveLength(1);
+    expect(host.clientSignals()).toHaveLength(1);
   });
 
   it("names the question that triggered the notice, not an older open one", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread({ status: "active", title: "Release" });
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread({ status: "active", title: "Release" });
+    host.questions.set(thread.id, [
+      nativeQuestion(thread.id, "An older required question", {
+        id: "older",
+        mode: "required",
+        createdAt: Date.now() - 10 * 60_000,
+      }),
+      nativeQuestion(thread.id, "The new optional question", { id: "new" }),
+    ]);
+    host.attentionChanged(thread.id);
 
-      host.questions.set(thread.id, [
-        nativeQuestion(thread.id, "An older required question", {
-          id: "older",
-          mode: "required",
-          createdAt: Date.now() - 10 * 60_000,
-        }),
-        nativeQuestion(thread.id, "The new optional question", { id: "new" }),
-      ]);
-      host.attentionChanged(thread.id);
-
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]?.[0]?.body).toBe(
-        "The new optional question",
-      );
-    } finally {
-      await host.cleanup();
-    }
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]?.[0]?.body).toBe("The new optional question");
   });
 
   it("drops a resolved interaction even while an older question stays open", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread({ status: "active" });
+    const interaction = pendingQuestion(thread.id, "Approve the deploy?");
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread({ status: "active" });
-      const interaction = pendingQuestion(thread.id, "Approve the deploy?");
+    host.questions.set(thread.id, [
+      nativeQuestion(thread.id, "An older question", {
+        createdAt: Date.now() - 10 * 60_000,
+      }),
+    ]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction,
+    });
 
-      host.questions.set(thread.id, [
-        nativeQuestion(thread.id, "An older question", {
-          createdAt: Date.now() - 10 * 60_000,
-        }),
-      ]);
-      await host.harness.behavior.emitThreadEvent("interaction.pending", {
-        thread,
-        interaction,
-      });
-
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.clientSignals()).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(host.clientSignals()).toEqual([]);
   });
 
   it("skips Omnyo questions that are old or closed before delivery", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const stale = host.setThread({ status: "active" });
 
-    try {
-      await host.addSubscription();
-      const stale = host.setThread({ status: "active" });
+    host.questions.set(stale.id, [
+      nativeQuestion(stale.id, "Asked before the restart", {
+        createdAt: Date.now() - 10 * 60_000,
+      }),
+    ]);
+    host.attentionChanged(stale.id);
 
-      host.questions.set(stale.id, [
-        nativeQuestion(stale.id, "Asked before the restart", {
-          createdAt: Date.now() - 10 * 60_000,
-        }),
-      ]);
-      host.attentionChanged(stale.id);
+    const withdrawn = host.setThread({ status: "active" });
+    host.questions.set(withdrawn.id, [
+      nativeQuestion(withdrawn.id, "Withdrawn right away", {
+        mode: "required",
+      }),
+    ]);
+    host.attentionChanged(withdrawn.id);
 
-      const withdrawn = host.setThread({ status: "active" });
-      host.questions.set(withdrawn.id, [
-        nativeQuestion(withdrawn.id, "Withdrawn right away", {
-          mode: "required",
-        }),
-      ]);
-      host.attentionChanged(withdrawn.id);
+    const reads = () =>
+      host.attentionHistory.mock.calls.filter(
+        ([args]) => args.threadId === withdrawn.id,
+      ).length;
 
-      const reads = () =>
-        host.attentionHistory.mock.calls.filter(
-          ([args]) => args.threadId === withdrawn.id,
-        ).length;
+    await vi.waitFor(() => expect(reads()).toBe(1));
+    host.questions.set(withdrawn.id, [
+      nativeQuestion(withdrawn.id, "Withdrawn right away", {
+        mode: "required",
+        state: "withdrawn",
+      }),
+    ]);
 
-      await vi.waitFor(() => expect(reads()).toBe(1));
-      host.questions.set(withdrawn.id, [
-        nativeQuestion(withdrawn.id, "Withdrawn right away", {
-          mode: "required",
-          state: "withdrawn",
-        }),
-      ]);
-
-      await waitForCoalesce();
-      expect(reads()).toBe(2);
-      expect(host.expo.requests).toEqual([]);
-      expect(host.clientSignals()).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    await waitForCoalesce();
+    expect(reads()).toBe(2);
+    expect(host.expo.requests).toEqual([]);
+    expect(host.clientSignals()).toEqual([]);
   });
 
   it("coalesces interaction and idle events, prefers the interaction, and checks it again", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread({ status: "active", title: "Release" });
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread({ status: "active", title: "Release" });
+    const interaction = pendingQuestion(
+      thread.id,
+      "Ship to staging or production?",
+    );
 
-      const interaction = pendingQuestion(
-        thread.id,
-        "Ship to staging or production?",
-      );
+    host.interactions.set(thread.id, [interaction]);
 
-      host.interactions.set(thread.id, [interaction]);
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread: { ...thread, status: "idle" },
+      lastAssistantText: "Done",
+    });
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction,
+    });
 
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: { ...thread, status: "idle" },
-        lastAssistantText: "Done",
-      });
-      await host.harness.behavior.emitThreadEvent("interaction.pending", {
-        thread,
-        interaction,
-      });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]).toEqual([
+      expect.objectContaining({
+        title: "Release",
+        body: "Ship to staging or production?",
+        data: expect.objectContaining({ kind: "pending-interaction" }),
+      }),
+    ]);
 
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]).toEqual([
-        expect.objectContaining({
-          title: "Release",
-          body: "Ship to staging or production?",
-          data: expect.objectContaining({ kind: "pending-interaction" }),
-        }),
-      ]);
-
-      const answered = host.setThread({ id: "thread-answered" });
-      const answeredInteraction = pendingQuestion(answered.id, "Continue?");
-      host.interactions.set(answered.id, [answeredInteraction]);
-      await host.harness.behavior.emitThreadEvent("interaction.pending", {
-        thread: answered,
-        interaction: answeredInteraction,
-      });
-      host.interactions.set(answered.id, []);
-      await waitForCoalesce();
-      expect(host.expo.requests).toHaveLength(1);
-    } finally {
-      await host.cleanup();
-    }
+    const answered = host.setThread({ id: "thread-answered" });
+    const answeredInteraction = pendingQuestion(answered.id, "Continue?");
+    host.interactions.set(answered.id, [answeredInteraction]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread: answered,
+      interaction: answeredInteraction,
+    });
+    host.interactions.set(answered.id, []);
+    await waitForCoalesce();
+    expect(host.expo.requests).toHaveLength(1);
   });
 
   it("batches devices and removes rows that Expo rejects as unregistered", async () => {
     const host = await setup();
 
-    try {
-      for (let index = 0; index < 101; index += 1) {
-        await host.addSubscription(
-          `ExponentPushToken[device-${index}]`,
-          `Device ${index}`,
-        );
-      }
-
-      host.expo.ticketErrors.set(
-        "ExponentPushToken[device-100]",
-        "DeviceNotRegistered",
+    for (let index = 0; index < 101; index += 1) {
+      await host.addSubscription(
+        `ExponentPushToken[device-${index}]`,
+        `Device ${index}`,
       );
-      const thread = host.setThread({ status: "error" });
-      await host.harness.behavior.emitThreadEvent("thread.failed", {
-        thread,
-        error: "Provider exited with code 1\nStack",
-      });
-
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(2));
-      expect(host.expo.requests.map((batch) => batch.length)).toEqual([100, 1]);
-      await vi.waitFor(async () => {
-        const listed = listPushSubscriptionsOutputSchema.parse(
-          await host.harness.behavior.callRpc("pushSubscriptions.list", {}),
-        );
-
-        expect(listed.subscriptions).toHaveLength(100);
-      });
-      expect(JSON.stringify(host.harness.logEntries)).not.toContain(
-        "ExponentPushToken",
-      );
-    } finally {
-      await host.cleanup();
     }
+
+    host.expo.ticketErrors.set(
+      "ExponentPushToken[device-100]",
+      "DeviceNotRegistered",
+    );
+    const thread = host.setThread({ status: "error" });
+    await host.harness.behavior.emitThreadEvent("thread.failed", {
+      thread,
+      error: "Provider exited with code 1\nStack",
+    });
+
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(2));
+    expect(host.expo.requests.map((batch) => batch.length)).toEqual([100, 1]);
+    await vi.waitFor(async () => {
+      const listed = listPushSubscriptionsOutputSchema.parse(
+        await host.harness.behavior.callRpc("pushSubscriptions.list", {}),
+      );
+
+      expect(listed.subscriptions).toHaveLength(100);
+    });
+    expect(JSON.stringify(host.harness.logEntries)).not.toContain(
+      "ExponentPushToken",
+    );
   });
 
   it("warns once per hour for network failures and logs only row ids", async () => {
@@ -1576,81 +1381,72 @@ describe("push sender", () => {
       },
     });
 
-    try {
-      await host.addSubscription();
+    await host.addSubscription();
 
-      const trigger = async (id: string) => {
-        const thread = host.setThread({ id, status: "error" });
-        await host.harness.behavior.emitThreadEvent("thread.failed", {
-          thread,
-          error: "Provider failed",
-        });
-        await waitForCoalesce();
-      };
-
-      await trigger("thread-first");
-      now += 3_599_999;
-      await trigger("thread-second");
-      now += 1;
-      await trigger("thread-third");
-
-      const warnings = host.harness.logEntries.filter(
-        (entry) =>
-          entry.level === "warn" &&
-          entry.message.startsWith("Expo push request failed"),
-      );
-
-      expect(warnings).toHaveLength(2);
-      expect(warnings[0]?.message).toContain("subscription-1");
-      expect(JSON.stringify(host.harness.logEntries)).not.toContain(
-        "ExponentPushToken",
-      );
-      expect(host.harness.errorReports).toEqual([
-        {
-          message: "Expo push send failed: network",
-          operation: "expo.send",
-          code: "network",
-        },
-        {
-          message: "Expo push send failed: network",
-          operation: "expo.send",
-          code: "network",
-        },
-      ]);
-    } finally {
-      await host.cleanup();
-    }
-  });
-
-  it("reports rejected tickets without checking their receipts", async () => {
-    const host = await setup({ receiptDelayMs: 10 });
-
-    try {
-      await host.addSubscription("ExponentPushToken[limited]", "Limited");
-      host.expo.ticketErrors.set(
-        "ExponentPushToken[limited]",
-        "MessageRateExceeded",
-      );
-      const thread = host.setThread({ status: "error" });
+    const trigger = async (id: string) => {
+      const thread = host.setThread({ id, status: "error" });
       await host.harness.behavior.emitThreadEvent("thread.failed", {
         thread,
         error: "Provider failed",
       });
-
-      await vi.waitFor(() =>
-        expect(host.harness.errorReports).toEqual([
-          {
-            message: "Expo push ticket failed: MessageRateExceeded",
-            operation: "expo.ticket",
-            code: "MessageRateExceeded",
-          },
-        ]),
-      );
       await waitForCoalesce();
-      expect(host.expo.receiptRequests).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    };
+
+    await trigger("thread-first");
+    now += 3_599_999;
+    await trigger("thread-second");
+    now += 1;
+    await trigger("thread-third");
+
+    const warnings = host.harness.logEntries.filter(
+      (entry) =>
+        entry.level === "warn" &&
+        entry.message.startsWith("Expo push request failed"),
+    );
+
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]?.message).toContain("subscription-1");
+    expect(JSON.stringify(host.harness.logEntries)).not.toContain(
+      "ExponentPushToken",
+    );
+    expect(host.harness.errorReports).toEqual([
+      {
+        message: "Expo push send failed: network",
+        operation: "expo.send",
+        code: "network",
+      },
+      {
+        message: "Expo push send failed: network",
+        operation: "expo.send",
+        code: "network",
+      },
+    ]);
+  });
+
+  it("reports rejected tickets without checking their receipts", async () => {
+    const host = await setup({ receiptDelayMs: 10 });
+    await host.addSubscription("ExponentPushToken[limited]", "Limited");
+    host.expo.ticketErrors.set(
+      "ExponentPushToken[limited]",
+      "MessageRateExceeded",
+    );
+    const thread = host.setThread({ status: "error" });
+    await host.harness.behavior.emitThreadEvent("thread.failed", {
+      thread,
+      error: "Provider failed",
+    });
+
+    await vi.waitFor(() =>
+      expect(host.harness.errorReports).toEqual([
+        {
+          message: "Expo push ticket failed: MessageRateExceeded",
+          operation: "expo.ticket",
+          code: "MessageRateExceeded",
+        },
+      ]),
+    );
+    await waitForCoalesce();
+    expect(host.expo.receiptRequests).toEqual([]);
   });
 
   it("retries a failed receipt read without reporting recovery or resending the push", async () => {
@@ -1671,22 +1467,18 @@ describe("push sender", () => {
       },
     });
 
-    try {
-      await host.addSubscription();
-      await host.harness.behavior.emitThreadEvent("thread.failed", {
-        thread: host.setThread({ status: "error" }),
-        error: "Provider failed",
-      });
-      await vi.waitFor(() => expect(expo.receiptRequests).toHaveLength(1));
-      expect(receiptAttempts).toBe(2);
-      expect(expo.requests).toHaveLength(1);
-      expect(host.harness.errorReports).toEqual([]);
-      expect(JSON.stringify(host.harness.logEntries)).not.toContain(
-        "private network detail",
-      );
-    } finally {
-      await host.cleanup();
-    }
+    await host.addSubscription();
+    await host.harness.behavior.emitThreadEvent("thread.failed", {
+      thread: host.setThread({ status: "error" }),
+      error: "Provider failed",
+    });
+    await vi.waitFor(() => expect(expo.receiptRequests).toHaveLength(1));
+    expect(receiptAttempts).toBe(2);
+    expect(expo.requests).toHaveLength(1);
+    expect(host.harness.errorReports).toEqual([]);
+    expect(JSON.stringify(host.harness.logEntries)).not.toContain(
+      "private network detail",
+    );
   });
 
   it.each(["ECONNRESET", "ENOTFOUND", "CUSTOM_PROVIDER_FAILURE"])(
@@ -1710,44 +1502,40 @@ describe("push sender", () => {
         },
       });
 
-      try {
-        await host.addSubscription();
-        await host.harness.behavior.emitThreadEvent("thread.failed", {
-          thread: host.setThread({ status: "error" }),
-          error: "Provider failed",
-        });
-        await vi.waitFor(() => expect(receiptAttempts).toBe(3));
-        await host.harness.behavior.runCli(["status", "--json"]);
-        expect(expo.requests).toHaveLength(1);
-        expect(host.harness.errorReports).toHaveLength(1);
-        expect(host.harness.errorReports[0]).toMatchObject({
-          operation: "expo.receipts",
-          code,
-          experimental_diagnostic: {
-            stage: "receive",
-            failureClass: "connection",
-            outcome: "terminal",
-            retryable: true,
-            attempt: 3,
-            itemCount: 1,
-            ...(code === "CUSTOM_PROVIDER_FAILURE"
-              ? {}
-              : { transportCode: code }),
-          },
-        });
+      await host.addSubscription();
+      await host.harness.behavior.emitThreadEvent("thread.failed", {
+        thread: host.setThread({ status: "error" }),
+        error: "Provider failed",
+      });
+      await vi.waitFor(() => expect(receiptAttempts).toBe(3));
+      await host.harness.behavior.runCli(["status", "--json"]);
+      expect(expo.requests).toHaveLength(1);
+      expect(host.harness.errorReports).toHaveLength(1);
+      expect(host.harness.errorReports[0]).toMatchObject({
+        operation: "expo.receipts",
+        code,
+        experimental_diagnostic: {
+          stage: "receive",
+          failureClass: "connection",
+          outcome: "terminal",
+          retryable: true,
+          attempt: 3,
+          itemCount: 1,
+          ...(code === "CUSTOM_PROVIDER_FAILURE"
+            ? {}
+            : { transportCode: code }),
+        },
+      });
 
-        if (code === "CUSTOM_PROVIDER_FAILURE") {
-          expect(
-            host.harness.errorReports[0]?.experimental_diagnostic,
-          ).not.toHaveProperty("transportCode");
-        }
-
-        expect(JSON.stringify(host.harness.errorReports)).not.toContain(
-          "private network detail",
-        );
-      } finally {
-        await host.cleanup();
+      if (code === "CUSTOM_PROVIDER_FAILURE") {
+        expect(
+          host.harness.errorReports[0]?.experimental_diagnostic,
+        ).not.toHaveProperty("transportCode");
       }
+
+      expect(JSON.stringify(host.harness.errorReports)).not.toContain(
+        "private network detail",
+      );
     },
   );
 
@@ -1804,31 +1592,25 @@ describe("push sender", () => {
         },
       });
 
-      try {
-        await host.addSubscription();
-        await host.harness.behavior.emitThreadEvent("thread.failed", {
-          thread: host.setThread({ status: "error" }),
-          error: "Provider failed",
-        });
-        await vi.waitFor(() =>
-          expect(host.harness.errorReports).toHaveLength(1),
-        );
-        expect(receiptAttempts).toBe(attempts);
-        expect(expo.requests).toHaveLength(1);
-        expect(host.harness.errorReports[0]).toMatchObject({
-          operation: "expo.receipts",
-          code,
-          experimental_diagnostic: {
-            stage,
-            failureClass,
-            outcome: "terminal",
-            attempt: attempts,
-            itemCount: 1,
-          },
-        });
-      } finally {
-        await host.cleanup();
-      }
+      await host.addSubscription();
+      await host.harness.behavior.emitThreadEvent("thread.failed", {
+        thread: host.setThread({ status: "error" }),
+        error: "Provider failed",
+      });
+      await vi.waitFor(() => expect(host.harness.errorReports).toHaveLength(1));
+      expect(receiptAttempts).toBe(attempts);
+      expect(expo.requests).toHaveLength(1);
+      expect(host.harness.errorReports[0]).toMatchObject({
+        operation: "expo.receipts",
+        code,
+        experimental_diagnostic: {
+          stage,
+          failureClass,
+          outcome: "terminal",
+          attempt: attempts,
+          itemCount: 1,
+        },
+      });
     },
   );
 
@@ -1860,324 +1642,289 @@ describe("push sender", () => {
       },
     });
 
-    try {
-      await host.addSubscription("ExponentPushToken[broken]", "Broken");
-      await host.addSubscription("ExponentPushToken[missing]", "Missing");
-      await host.harness.behavior.emitThreadEvent("thread.failed", {
-        thread: host.setThread({ status: "error" }),
-        error: "Provider failed",
-      });
-      await vi.waitFor(() =>
-        expect(expo.receiptRequests).toEqual([
-          ["ticket-ExponentPushToken[missing]"],
-        ]),
-      );
-      expect(expo.requests).toHaveLength(1);
-      expect(host.harness.errorReports).toEqual([
-        {
-          message: "Expo push receipt failed: InvalidCredentials",
-          operation: "expo.receipt",
-          code: "InvalidCredentials",
-        },
-      ]);
-    } finally {
-      await host.cleanup();
-    }
+    await host.addSubscription("ExponentPushToken[broken]", "Broken");
+    await host.addSubscription("ExponentPushToken[missing]", "Missing");
+    await host.harness.behavior.emitThreadEvent("thread.failed", {
+      thread: host.setThread({ status: "error" }),
+      error: "Provider failed",
+    });
+    await vi.waitFor(() =>
+      expect(expo.receiptRequests).toEqual([
+        ["ticket-ExponentPushToken[missing]"],
+      ]),
+    );
+    expect(expo.requests).toHaveLength(1);
+    expect(host.harness.errorReports).toEqual([
+      {
+        message: "Expo push receipt failed: InvalidCredentials",
+        operation: "expo.receipt",
+        code: "InvalidCredentials",
+      },
+    ]);
   });
 
   it("checks receipts, removes unregistered devices and reports delivery failures", async () => {
     const host = await setup({ receiptDelayMs: 10 });
+    await host.addSubscription("ExponentPushToken[broken]", "Broken");
+    await host.addSubscription("ExponentPushToken[gone]", "Gone");
+    await host.addSubscription("ExponentPushToken[fine]", "Fine");
+    host.expo.receiptErrors.set(
+      "ticket-ExponentPushToken[broken]",
+      "InvalidCredentials",
+    );
+    host.expo.receiptErrors.set(
+      "ticket-ExponentPushToken[gone]",
+      "DeviceNotRegistered",
+    );
+    const thread = host.setThread({ status: "error" });
+    await host.harness.behavior.emitThreadEvent("thread.failed", {
+      thread,
+      error: "Provider failed",
+    });
 
-    try {
-      await host.addSubscription("ExponentPushToken[broken]", "Broken");
-      await host.addSubscription("ExponentPushToken[gone]", "Gone");
-      await host.addSubscription("ExponentPushToken[fine]", "Fine");
-      host.expo.receiptErrors.set(
+    await vi.waitFor(async () => {
+      const listed = listPushSubscriptionsOutputSchema.parse(
+        await host.harness.behavior.callRpc("pushSubscriptions.list", {}),
+      );
+
+      expect(listed.subscriptions.map((row) => row.deviceLabel).sort()).toEqual(
+        ["Broken", "Fine"],
+      );
+    });
+    expect(host.expo.receiptRequests).toEqual([
+      [
         "ticket-ExponentPushToken[broken]",
-        "InvalidCredentials",
-      );
-      host.expo.receiptErrors.set(
         "ticket-ExponentPushToken[gone]",
-        "DeviceNotRegistered",
-      );
-      const thread = host.setThread({ status: "error" });
-      await host.harness.behavior.emitThreadEvent("thread.failed", {
-        thread,
-        error: "Provider failed",
-      });
+        "ticket-ExponentPushToken[fine]",
+      ],
+    ]);
+    await vi.waitFor(async () => {
+      const result = await host.harness.behavior.runCli(["status", "--json"]);
 
-      await vi.waitFor(async () => {
-        const listed = listPushSubscriptionsOutputSchema.parse(
-          await host.harness.behavior.callRpc("pushSubscriptions.list", {}),
-        );
-
-        expect(
-          listed.subscriptions.map((row) => row.deviceLabel).sort(),
-        ).toEqual(["Broken", "Fine"]);
+      expect(JSON.parse(result.stdout).lastSendOutcome).toMatchObject({
+        status: "failed",
+        reason: "delivery failed: InvalidCredentials",
       });
-      expect(host.expo.receiptRequests).toEqual([
-        [
-          "ticket-ExponentPushToken[broken]",
-          "ticket-ExponentPushToken[gone]",
-          "ticket-ExponentPushToken[fine]",
-        ],
-      ]);
-      await vi.waitFor(async () => {
-        const result = await host.harness.behavior.runCli(["status", "--json"]);
-
-        expect(JSON.parse(result.stdout).lastSendOutcome).toMatchObject({
-          status: "failed",
-          reason: "delivery failed: InvalidCredentials",
-        });
-      });
-      expect(host.harness.errorReports).toEqual([
-        {
-          message: "Expo push receipt failed: InvalidCredentials",
-          operation: "expo.receipt",
-          code: "InvalidCredentials",
-        },
-      ]);
-      expect(JSON.stringify(host.harness.logEntries)).not.toContain(
-        "ExponentPushToken",
-      );
-    } finally {
-      await host.cleanup();
-    }
+    });
+    expect(host.harness.errorReports).toEqual([
+      {
+        message: "Expo push receipt failed: InvalidCredentials",
+        operation: "expo.receipt",
+        code: "InvalidCredentials",
+      },
+    ]);
+    expect(JSON.stringify(host.harness.logEntries)).not.toContain(
+      "ExponentPushToken",
+    );
   });
 });
 
 describe("web and desktop delivery", () => {
   it("retains a thread notice until a delayed desktop consumer accepts it", async () => {
     const host = await setup();
+    const thread = host.setThread();
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Ready while the window was closed",
+    });
+    await waitForCoalesce();
 
-    try {
-      const thread = host.setThread();
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Ready while the window was closed",
-      });
-      await waitForCoalesce();
+    const pending = await host.harness.behavior.callRpc(
+      "notifications.pending",
+      {},
+    );
 
-      const pending = await host.harness.behavior.callRpc(
-        "notifications.pending",
-        {},
-      );
-
-      expect(pending).toMatchObject({
-        messages: [
-          {
-            threadId: thread.id,
-            body: "Ready while the window was closed",
-            channels: ["web", "desktop"],
-          },
-        ],
-      });
-      await host.harness.behavior.setSettings({ desktopEnabled: false });
-      expect(
-        await host.harness.behavior.callRpc("notifications.pending", {
-          channel: "desktop",
-        }),
-      ).toEqual({ messages: [] });
-      expect(
-        await host.harness.behavior.callRpc("notifications.pending", {
-          channel: "web",
-        }),
-      ).toEqual(pending);
-      await host.harness.behavior.setSettings({ desktopEnabled: true });
-      expect(
-        await host.harness.behavior.callRpc("notifications.pending", {
-          channel: "desktop",
-        }),
-      ).toEqual(pending);
-
-      const message = clientNotificationSchema.parse(
-        host.clientSignals()[0]?.payload,
-      );
-
-      const acknowledgment = {
-        id: message.id,
-        clientId: "desktop-owner",
+    expect(pending).toMatchObject({
+      messages: [
+        {
+          threadId: thread.id,
+          body: "Ready while the window was closed",
+          channels: ["web", "desktop"],
+        },
+      ],
+    });
+    await host.harness.behavior.setSettings({ desktopEnabled: false });
+    expect(
+      await host.harness.behavior.callRpc("notifications.pending", {
         channel: "desktop",
-      };
+      }),
+    ).toEqual({ messages: [] });
+    expect(
+      await host.harness.behavior.callRpc("notifications.pending", {
+        channel: "web",
+      }),
+    ).toEqual(pending);
+    await host.harness.behavior.setSettings({ desktopEnabled: true });
+    expect(
+      await host.harness.behavior.callRpc("notifications.pending", {
+        channel: "desktop",
+      }),
+    ).toEqual(pending);
 
-      expect(
-        await host.api.storage.kv.get(
-          `pending-automatic-notification:${message.id}`,
-        ),
-      ).toMatchObject({ message });
+    const message = clientNotificationSchema.parse(
+      host.clientSignals()[0]?.payload,
+    );
 
-      expect(
-        await host.harness.behavior.callRpc(
-          "notifications.ack",
-          acknowledgment,
-        ),
-      ).toEqual({ ok: true, acceptedTargetCount: 1 });
-      expect(
-        await host.harness.behavior.callRpc(
-          "notifications.ack",
-          acknowledgment,
-        ),
-      ).toEqual({ ok: true, acceptedTargetCount: 1 });
-      expect(
-        await host.harness.behavior.callRpc("notifications.pending", {
-          channel: "desktop",
-        }),
-      ).toEqual({ messages: [] });
-      expect(
-        await host.harness.behavior.callRpc("notifications.pending", {
-          channel: "web",
-        }),
-      ).toEqual(pending);
-      const webAcknowledgment = { ...acknowledgment, channel: "web" };
-      expect(
-        await host.harness.behavior.callRpc(
-          "notifications.ack",
-          webAcknowledgment,
-        ),
-      ).toEqual({ ok: true, acceptedTargetCount: 2 });
-      expect(
-        await host.api.storage.kv.get(
-          `pending-automatic-notification:${message.id}`,
-        ),
-      ).toBeUndefined();
-      expect(
-        await host.harness.behavior.callRpc(
-          "notifications.ack",
-          webAcknowledgment,
-        ),
-      ).toEqual({ ok: true, acceptedTargetCount: 2 });
-    } finally {
-      await host.cleanup();
-    }
+    const acknowledgment = {
+      id: message.id,
+      clientId: "desktop-owner",
+      channel: "desktop",
+    };
+
+    expect(
+      await host.api.storage.kv.get(
+        `pending-automatic-notification:${message.id}`,
+      ),
+    ).toMatchObject({ message });
+
+    expect(
+      await host.harness.behavior.callRpc("notifications.ack", acknowledgment),
+    ).toEqual({ ok: true, acceptedTargetCount: 1 });
+    expect(
+      await host.harness.behavior.callRpc("notifications.ack", acknowledgment),
+    ).toEqual({ ok: true, acceptedTargetCount: 1 });
+    expect(
+      await host.harness.behavior.callRpc("notifications.pending", {
+        channel: "desktop",
+      }),
+    ).toEqual({ messages: [] });
+    expect(
+      await host.harness.behavior.callRpc("notifications.pending", {
+        channel: "web",
+      }),
+    ).toEqual(pending);
+    const webAcknowledgment = { ...acknowledgment, channel: "web" };
+    expect(
+      await host.harness.behavior.callRpc(
+        "notifications.ack",
+        webAcknowledgment,
+      ),
+    ).toEqual({ ok: true, acceptedTargetCount: 2 });
+    expect(
+      await host.api.storage.kv.get(
+        `pending-automatic-notification:${message.id}`,
+      ),
+    ).toBeUndefined();
+    expect(
+      await host.harness.behavior.callRpc(
+        "notifications.ack",
+        webAcknowledgment,
+      ),
+    ).toEqual({ ok: true, acceptedTargetCount: 2 });
   });
 
   it("delivers without mobile subscriptions and applies channel changes immediately", async () => {
     const host = await setup();
-
-    try {
-      const thread = host.setThread();
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Done",
-      });
-      await waitForCoalesce();
-      expect(host.clientSignals()).toEqual([
-        {
-          channel: CLIENT_NOTIFICATION_CHANNEL,
-          payload: expect.objectContaining({
-            title: thread.title,
-            body: "Done",
-            threadId: thread.id,
-            kind: "turn-finished",
-            channels: ["web", "desktop"],
-          }),
-        },
-      ]);
-      await host.addSubscription();
-      await host.harness.behavior.setSettings({
-        mobileEnabled: false,
-        webEnabled: false,
-      });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Desktop only",
-      });
-      await waitForCoalesce();
-      expect(host.clientSignals().at(-1)?.payload).toMatchObject({
-        channels: ["desktop"],
-      });
-      expect(host.expo.requests).toHaveLength(0);
-      await host.harness.behavior.setSettings({ desktopEnabled: false });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Disabled",
-      });
-      await waitForCoalesce();
-      expect(host.clientSignals()).toHaveLength(2);
-    } finally {
-      await host.cleanup();
-    }
+    const thread = host.setThread();
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Done",
+    });
+    await waitForCoalesce();
+    expect(host.clientSignals()).toEqual([
+      {
+        channel: CLIENT_NOTIFICATION_CHANNEL,
+        payload: expect.objectContaining({
+          title: thread.title,
+          body: "Done",
+          threadId: thread.id,
+          kind: "turn-finished",
+          channels: ["web", "desktop"],
+        }),
+      },
+    ]);
+    await host.addSubscription();
+    await host.harness.behavior.setSettings({
+      mobileEnabled: false,
+      webEnabled: false,
+    });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Desktop only",
+    });
+    await waitForCoalesce();
+    expect(host.clientSignals().at(-1)?.payload).toMatchObject({
+      channels: ["desktop"],
+    });
+    expect(host.expo.requests).toHaveLength(0);
+    await host.harness.behavior.setSettings({ desktopEnabled: false });
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Disabled",
+    });
+    await waitForCoalesce();
+    expect(host.clientSignals()).toHaveLength(2);
   });
 
   it("routes CLI and RPC tests only to the selected enabled channel", async () => {
     const host = await setup();
-
-    try {
-      expect(await host.harness.behavior.runCli(["test", "web"])).toMatchObject(
-        { exitCode: 0 },
-      );
-      expect(host.clientSignals().at(-1)?.payload).toMatchObject({
-        channels: ["web"],
-        threadId: null,
-        kind: null,
-      });
-      await host.harness.behavior.callRpc("notifications.test", {
+    expect(await host.harness.behavior.runCli(["test", "web"])).toMatchObject({
+      exitCode: 0,
+    });
+    expect(host.clientSignals().at(-1)?.payload).toMatchObject({
+      channels: ["web"],
+      threadId: null,
+      kind: null,
+    });
+    await host.harness.behavior.callRpc("notifications.test", {
+      channel: "desktop",
+    });
+    expect(host.clientSignals().at(-1)?.payload).toMatchObject({
+      channels: ["desktop"],
+    });
+    await host.harness.behavior.setSettings({ desktopEnabled: false });
+    expect(
+      await host.harness.behavior.runCli(["test", "desktop"]),
+    ).toMatchObject({ exitCode: 1 });
+    await expect(
+      host.harness.behavior.callRpc("notifications.test", {
         channel: "desktop",
-      });
-      expect(host.clientSignals().at(-1)?.payload).toMatchObject({
-        channels: ["desktop"],
-      });
-      await host.harness.behavior.setSettings({ desktopEnabled: false });
-      expect(
-        await host.harness.behavior.runCli(["test", "desktop"]),
-      ).toMatchObject({ exitCode: 1 });
-      await expect(
-        host.harness.behavior.callRpc("notifications.test", {
-          channel: "desktop",
-        }),
-      ).rejects.toThrow("disabled");
-      await expect(
-        host.harness.behavior.callRpc("notifications.test", { channel: "ios" }),
-      ).rejects.toMatchObject({ code: "invalid_input" });
-      expect(host.clientSignals()).toHaveLength(2);
-    } finally {
-      await host.cleanup();
-    }
+      }),
+    ).rejects.toThrow("disabled");
+    await expect(
+      host.harness.behavior.callRpc("notifications.test", { channel: "ios" }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(host.clientSignals()).toHaveLength(2);
   });
 });
 
 describe("thread notification levels", () => {
   it("reads the same effective notification owner through RPC and CLI", async () => {
     const host = await setup();
+    const root = host.setThread({ id: "rpc-owner-root" });
 
-    try {
-      const root = host.setThread({ id: "rpc-owner-root" });
+    const child = host.setThread({
+      id: "rpc-owner-child",
+      parentThreadId: root.id,
+    });
 
-      const child = host.setThread({
-        id: "rpc-owner-child",
-        parentThreadId: root.id,
-      });
+    await host.setLevel(root.id, "muted");
+    await host.setLevel(child.id, "all");
 
-      await host.setLevel(root.id, "muted");
-      await host.setLevel(child.id, "all");
+    const limited = await host.harness.behavior.callRpc(
+      "threadNotifications.get",
+      {
+        threadId: child.id,
+      },
+    );
 
-      const limited = await host.harness.behavior.callRpc(
-        "threadNotifications.get",
-        {
-          threadId: child.id,
-        },
-      );
-
-      expect(limited).toEqual({
-        own: "all",
-        effective: "muted",
-        source: "parent",
-      });
-      expect(limited).toEqual(await host.getLevel(child.id));
-      await host.setLevel(root.id, "inherit");
-      await expect(
-        host.harness.behavior.callRpc("threadNotifications.get", {
-          threadId: child.id,
-        }),
-      ).resolves.toEqual({ own: "all", effective: "all", source: "self" });
-      await expect(
-        host.harness.behavior.callRpc("threadNotifications.get", {
-          threadId: "",
-        }),
-      ).rejects.toMatchObject({ code: "invalid_input" });
-    } finally {
-      await host.cleanup();
-    }
+    expect(limited).toEqual({
+      own: "all",
+      effective: "muted",
+      source: "parent",
+    });
+    expect(limited).toEqual(await host.getLevel(child.id));
+    await host.setLevel(root.id, "inherit");
+    await expect(
+      host.harness.behavior.callRpc("threadNotifications.get", {
+        threadId: child.id,
+      }),
+    ).resolves.toEqual({ own: "all", effective: "all", source: "self" });
+    await expect(
+      host.harness.behavior.callRpc("threadNotifications.get", {
+        threadId: "",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
   });
 
   it.each([
@@ -2249,198 +1996,176 @@ describe("thread notification levels", () => {
     },
   ])("$name", async ({ grandparent, parent, worker, childLevel, expected }) => {
     const host = await setup();
-
-    try {
-      await host.harness.behavior.setSettings({ childLevel });
-      const root = host.setThread({ id: "root" });
-      const middle = host.setThread({ id: "middle", parentThreadId: root.id });
-      const leaf = host.setThread({ id: "leaf", parentThreadId: middle.id });
-      await host.setLevel(leaf.id, worker);
-      await host.setLevel(middle.id, parent);
-      await host.setLevel(root.id, grandparent);
-      await expect(host.getLevel(middle.id)).resolves.toEqual({
-        own: parent,
-        ...expected.parent,
-      });
-      await expect(host.getLevel(leaf.id)).resolves.toEqual({
-        own: worker,
-        ...expected.worker,
-      });
-    } finally {
-      await host.cleanup();
-    }
+    await host.harness.behavior.setSettings({ childLevel });
+    const root = host.setThread({ id: "root" });
+    const middle = host.setThread({ id: "middle", parentThreadId: root.id });
+    const leaf = host.setThread({ id: "leaf", parentThreadId: middle.id });
+    await host.setLevel(leaf.id, worker);
+    await host.setLevel(middle.id, parent);
+    await host.setLevel(root.id, grandparent);
+    await expect(host.getLevel(middle.id)).resolves.toEqual({
+      own: parent,
+      ...expected.parent,
+    });
+    await expect(host.getLevel(leaf.id)).resolves.toEqual({
+      own: worker,
+      ...expected.worker,
+    });
   });
 
   it("stores only each thread's own level and resolves limits from the current tree", async () => {
     const host = await setup();
+    const root = host.setThread({ id: "root" });
+    const child = host.setThread({ id: "child", parentThreadId: root.id });
 
-    try {
-      const root = host.setThread({ id: "root" });
-      const child = host.setThread({ id: "child", parentThreadId: root.id });
+    const grandchild = host.setThread({
+      id: "grandchild",
+      parentThreadId: child.id,
+    });
 
-      const grandchild = host.setThread({
-        id: "grandchild",
-        parentThreadId: child.id,
-      });
+    const other = host.setThread({ id: "other" });
 
-      const other = host.setThread({ id: "other" });
+    await host.setLevel(root.id, "muted");
+    expect(host.storedLevel(root.id)).toBe("muted");
+    expect(host.storedLevel(child.id)).toBeNull();
+    expect(host.storedLevel(grandchild.id)).toBeNull();
+    expect(host.storedLevel(other.id)).toBeNull();
+    await expect(host.getLevel(grandchild.id)).resolves.toEqual({
+      own: "inherit",
+      effective: "muted",
+      source: "ancestor",
+    });
 
-      await host.setLevel(root.id, "muted");
-      expect(host.storedLevel(root.id)).toBe("muted");
-      expect(host.storedLevel(child.id)).toBeNull();
-      expect(host.storedLevel(grandchild.id)).toBeNull();
-      expect(host.storedLevel(other.id)).toBeNull();
-      await expect(host.getLevel(grandchild.id)).resolves.toEqual({
-        own: "inherit",
-        effective: "muted",
-        source: "ancestor",
-      });
+    await host.setLevel(child.id, "all");
+    expect(host.storedLevel(child.id)).toBe("all");
+    await expect(host.getLevel(child.id)).resolves.toEqual({
+      own: "all",
+      effective: "muted",
+      source: "parent",
+    });
+    await expect(host.getLevel(grandchild.id)).resolves.toEqual({
+      own: "inherit",
+      effective: "muted",
+      source: "ancestor",
+    });
 
-      await host.setLevel(child.id, "all");
-      expect(host.storedLevel(child.id)).toBe("all");
-      await expect(host.getLevel(child.id)).resolves.toEqual({
-        own: "all",
-        effective: "muted",
-        source: "parent",
-      });
-      await expect(host.getLevel(grandchild.id)).resolves.toEqual({
-        own: "inherit",
-        effective: "muted",
-        source: "ancestor",
-      });
+    await host.setLevel(root.id, "inherit");
+    expect(host.storedLevel(root.id)).toBeNull();
+    await expect(host.getLevel(child.id)).resolves.toEqual({
+      own: "all",
+      effective: "all",
+      source: "self",
+    });
+    await expect(host.getLevel(grandchild.id)).resolves.toEqual({
+      own: "inherit",
+      effective: "input-only",
+      source: "child-default",
+    });
 
-      await host.setLevel(root.id, "inherit");
-      expect(host.storedLevel(root.id)).toBeNull();
-      await expect(host.getLevel(child.id)).resolves.toEqual({
-        own: "all",
-        effective: "all",
-        source: "self",
-      });
-      await expect(host.getLevel(grandchild.id)).resolves.toEqual({
-        own: "inherit",
-        effective: "input-only",
-        source: "child-default",
-      });
+    await host.setLevel(child.id, "inherit");
+    expect(host.storedLevel(child.id)).toBeNull();
 
-      await host.setLevel(child.id, "inherit");
-      expect(host.storedLevel(child.id)).toBeNull();
+    await host.harness.behavior.setSettings({ defaultLevel: "muted" });
+    await expect(host.getLevel(root.id)).resolves.toEqual({
+      own: "inherit",
+      effective: "muted",
+      source: "global",
+    });
+    await host.harness.behavior.setSettings({ childLevel: "inherit" });
+    await expect(host.getLevel(grandchild.id)).resolves.toEqual({
+      own: "inherit",
+      effective: "muted",
+      source: "global",
+    });
 
-      await host.harness.behavior.setSettings({ defaultLevel: "muted" });
-      await expect(host.getLevel(root.id)).resolves.toEqual({
-        own: "inherit",
-        effective: "muted",
-        source: "global",
-      });
-      await host.harness.behavior.setSettings({ childLevel: "inherit" });
-      await expect(host.getLevel(grandchild.id)).resolves.toEqual({
-        own: "inherit",
-        effective: "muted",
-        source: "global",
-      });
-
-      await expect(host.getLevel("missing")).rejects.toThrow(
-        "Thread not found",
-      );
-      await expect(host.setLevel("missing", "muted")).rejects.toThrow(
-        "Thread not found",
-      );
-    } finally {
-      await host.cleanup();
-    }
+    await expect(host.getLevel("missing")).rejects.toThrow("Thread not found");
+    await expect(host.setLevel("missing", "muted")).rejects.toThrow(
+      "Thread not found",
+    );
   });
 
   it("follows a thread nested under a new parent or released from an archived one", async () => {
     const host = await setup();
+    const muted = host.setThread({ id: "muted" });
+    const loud = host.setThread({ id: "loud" });
+    const worker = host.setThread({ id: "worker", parentThreadId: muted.id });
 
-    try {
-      const muted = host.setThread({ id: "muted" });
-      const loud = host.setThread({ id: "loud" });
-      const worker = host.setThread({ id: "worker", parentThreadId: muted.id });
+    const subWorker = host.setThread({
+      id: "sub-worker",
+      parentThreadId: worker.id,
+      status: "active",
+    });
 
-      const subWorker = host.setThread({
-        id: "sub-worker",
-        parentThreadId: worker.id,
-        status: "active",
-      });
+    await host.setLevel(muted.id, "muted");
+    await host.setLevel(loud.id, "all");
+    await expect(host.getLevel(subWorker.id)).resolves.toMatchObject({
+      effective: "muted",
+      source: "ancestor",
+    });
 
-      await host.setLevel(muted.id, "muted");
-      await host.setLevel(loud.id, "all");
-      await expect(host.getLevel(subWorker.id)).resolves.toMatchObject({
-        effective: "muted",
-        source: "ancestor",
-      });
+    host.moveThread(worker.id, loud.id);
+    await expect(host.getLevel(subWorker.id)).resolves.toEqual({
+      own: "inherit",
+      effective: "input-only",
+      source: "child-default",
+    });
+    const question = pendingQuestion(subWorker.id, "Ship it?");
+    host.interactions.set(subWorker.id, [question]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread: host.threads.get(subWorker.id)!,
+      interaction: question,
+    });
+    await waitForCoalesce();
+    expect(host.clientSignals().map((signal) => signal.payload)).toEqual([
+      expect.objectContaining({ threadId: subWorker.id, body: "Ship it?" }),
+    ]);
 
-      host.moveThread(worker.id, loud.id);
-      await expect(host.getLevel(subWorker.id)).resolves.toEqual({
-        own: "inherit",
-        effective: "input-only",
-        source: "child-default",
-      });
-      const question = pendingQuestion(subWorker.id, "Ship it?");
-      host.interactions.set(subWorker.id, [question]);
-      await host.harness.behavior.emitThreadEvent("interaction.pending", {
-        thread: host.threads.get(subWorker.id)!,
-        interaction: question,
-      });
-      await waitForCoalesce();
-      expect(host.clientSignals().map((signal) => signal.payload)).toEqual([
-        expect.objectContaining({ threadId: subWorker.id, body: "Ship it?" }),
-      ]);
-
-      host.moveThread(worker.id, muted.id);
-      await expect(host.getLevel(subWorker.id)).resolves.toMatchObject({
-        effective: "muted",
-        source: "ancestor",
-      });
-      host.moveThread(worker.id, null);
-      await expect(host.getLevel(worker.id)).resolves.toEqual({
-        own: "inherit",
-        effective: "all",
-        source: "global",
-      });
-      await expect(host.getLevel(subWorker.id)).resolves.toEqual({
-        own: "inherit",
-        effective: "input-only",
-        source: "child-default",
-      });
-    } finally {
-      await host.cleanup();
-    }
+    host.moveThread(worker.id, muted.id);
+    await expect(host.getLevel(subWorker.id)).resolves.toMatchObject({
+      effective: "muted",
+      source: "ancestor",
+    });
+    host.moveThread(worker.id, null);
+    await expect(host.getLevel(worker.id)).resolves.toEqual({
+      own: "inherit",
+      effective: "all",
+      source: "global",
+    });
+    await expect(host.getLevel(subWorker.id)).resolves.toEqual({
+      own: "inherit",
+      effective: "input-only",
+      source: "child-default",
+    });
   });
 
   it("publishes a moved thread's subtree when its parent changes", async () => {
     const host = await setup();
+    const muted = host.setThread({ id: "muted" });
+    const worker = host.setThread({ id: "worker" });
 
-    try {
-      const muted = host.setThread({ id: "muted" });
-      const worker = host.setThread({ id: "worker" });
+    const subWorker = host.setThread({
+      id: "sub-worker",
+      parentThreadId: worker.id,
+    });
 
-      const subWorker = host.setThread({
-        id: "sub-worker",
-        parentThreadId: worker.id,
-      });
+    host.setThread({ id: "other" });
+    await host.setLevel(muted.id, "muted");
+    const published = host.levelUpdates().length;
 
-      host.setThread({ id: "other" });
-      await host.setLevel(muted.id, "muted");
-      const published = host.levelUpdates().length;
+    host.moveThread(worker.id, muted.id);
+    await host.harness.behavior.emitThreadEvent(
+      "experimental_thread.parentChanged",
+      { thread: host.threads.get(worker.id)!, previousParentThreadId: null },
+    );
 
-      host.moveThread(worker.id, muted.id);
-      await host.harness.behavior.emitThreadEvent(
-        "experimental_thread.parentChanged",
-        { thread: host.threads.get(worker.id)!, previousParentThreadId: null },
-      );
+    const capped = {
+      own: "inherit",
+      ancestorCap: { level: "muted", threadId: muted.id },
+    };
 
-      const capped = {
-        own: "inherit",
-        ancestorCap: { level: "muted", threadId: muted.id },
-      };
-
-      expect(host.levelUpdates().slice(published)).toEqual([
-        { threads: { [worker.id]: capped, [subWorker.id]: capped } },
-      ]);
-    } finally {
-      await host.cleanup();
-    }
+    expect(host.levelUpdates().slice(published)).toEqual([
+      { threads: { [worker.id]: capped, [subWorker.id]: capped } },
+    ]);
   });
 
   it.each([false, true])(
@@ -2508,325 +2233,281 @@ describe("thread notification levels", () => {
 
   it("publishes only live, visible descendants and republishes a thread when it is unarchived", async () => {
     const host = await setup();
+    const root = host.setThread({ id: "root" });
 
-    try {
-      const root = host.setThread({ id: "root" });
+    const archived = host.setThread({
+      id: "archived",
+      parentThreadId: root.id,
+      archivedAt: 1,
+    });
 
-      const archived = host.setThread({
-        id: "archived",
-        parentThreadId: root.id,
-        archivedAt: 1,
-      });
+    const worker = host.setThread({
+      id: "worker",
+      parentThreadId: archived.id,
+    });
 
-      const worker = host.setThread({
-        id: "worker",
-        parentThreadId: archived.id,
-      });
+    host.setThread({
+      id: "hidden",
+      parentThreadId: root.id,
+      visibility: "hidden",
+    });
 
-      host.setThread({
-        id: "hidden",
-        parentThreadId: root.id,
-        visibility: "hidden",
-      });
+    const capped = {
+      own: "inherit",
+      ancestorCap: { level: "muted", threadId: root.id },
+    };
 
-      const capped = {
-        own: "inherit",
-        ancestorCap: { level: "muted", threadId: root.id },
-      };
-
-      await host.setLevel(root.id, "muted");
-      expect(host.levelUpdates()).toEqual([
-        {
-          threads: {
-            [root.id]: { own: "muted", ancestorCap: null },
-            [worker.id]: capped,
-          },
+    await host.setLevel(root.id, "muted");
+    expect(host.levelUpdates()).toEqual([
+      {
+        threads: {
+          [root.id]: { own: "muted", ancestorCap: null },
+          [worker.id]: capped,
         },
-      ]);
+      },
+    ]);
 
-      const unarchived = { ...archived, archivedAt: null };
-      host.threads.set(archived.id, unarchived);
-      await host.harness.behavior.emitThreadEvent("thread.unarchived", {
-        thread: unarchived,
-      });
-      expect(host.levelUpdates().at(-1)).toEqual({
-        threads: { [archived.id]: capped, [worker.id]: capped },
-      });
-    } finally {
-      await host.cleanup();
-    }
+    const unarchived = { ...archived, archivedAt: null };
+    host.threads.set(archived.id, unarchived);
+    await host.harness.behavior.emitThreadEvent("thread.unarchived", {
+      thread: unarchived,
+    });
+    expect(host.levelUpdates().at(-1)).toEqual({
+      threads: { [archived.id]: capped, [worker.id]: capped },
+    });
   });
 
   it("lists resolved levels in one call and publishes the written thread's subtree", async () => {
     const host = await setup();
+    const root = host.setThread({ id: "root" });
+    host.setThread({ id: "child", parentThreadId: root.id });
+    host.setThread({ id: "other" });
 
-    try {
-      const root = host.setThread({ id: "root" });
-      host.setThread({ id: "child", parentThreadId: root.id });
-      host.setThread({ id: "other" });
+    await host.setLevel(root.id, "muted");
 
-      await host.setLevel(root.id, "muted");
+    const capped = {
+      own: "inherit",
+      ancestorCap: { level: "muted", threadId: root.id },
+    };
 
-      const capped = {
-        own: "inherit",
-        ancestorCap: { level: "muted", threadId: root.id },
-      };
-
-      await expect(
-        host.listLevels(["root", "child", "other"]),
-      ).resolves.toEqual({
-        threads: { root: { own: "muted", ancestorCap: null }, child: capped },
-      });
-      expect(host.levelUpdates()).toEqual([
-        {
-          threads: {
-            root: { own: "muted", ancestorCap: null },
-            child: capped,
-          },
+    await expect(host.listLevels(["root", "child", "other"])).resolves.toEqual({
+      threads: { root: { own: "muted", ancestorCap: null }, child: capped },
+    });
+    expect(host.levelUpdates()).toEqual([
+      {
+        threads: {
+          root: { own: "muted", ancestorCap: null },
+          child: capped,
         },
-      ]);
+      },
+    ]);
 
-      await host.setLevel(root.id, "inherit");
-      const unset = { own: "inherit", ancestorCap: null };
-      expect(host.levelUpdates().at(-1)).toEqual({
-        threads: { root: unset, child: unset },
-      });
-      await expect(
-        host.listLevels(["root", "child", "other"]),
-      ).resolves.toEqual({ threads: {} });
-    } finally {
-      await host.cleanup();
-    }
+    await host.setLevel(root.id, "inherit");
+    const unset = { own: "inherit", ancestorCap: null };
+    expect(host.levelUpdates().at(-1)).toEqual({
+      threads: { root: unset, child: unset },
+    });
+    await expect(host.listLevels(["root", "child", "other"])).resolves.toEqual({
+      threads: {},
+    });
   });
 
   it("lists the requested threads' rows, archived ones included", async () => {
     const host = await setup();
-
-    try {
-      const archived = host.setThread({ id: "archived", archivedAt: 1 });
-      const plain = host.setThread({ id: "plain" });
-      host.setThread({ id: "unrequested" });
-      await host.setLevel(archived.id, "muted");
-      await host.setLevel("unrequested", "all");
-      await expect(
-        host.listLevels([archived.id, plain.id, "missing"]),
-      ).resolves.toEqual({
-        threads: { archived: { own: "muted", ancestorCap: null } },
-      });
-      await expect(host.listLevels([])).rejects.toMatchObject({
-        code: "invalid_input",
-      });
-    } finally {
-      await host.cleanup();
-    }
+    const archived = host.setThread({ id: "archived", archivedAt: 1 });
+    const plain = host.setThread({ id: "plain" });
+    host.setThread({ id: "unrequested" });
+    await host.setLevel(archived.id, "muted");
+    await host.setLevel("unrequested", "all");
+    await expect(
+      host.listLevels([archived.id, plain.id, "missing"]),
+    ).resolves.toEqual({
+      threads: { archived: { own: "muted", ancestorCap: null } },
+    });
+    await expect(host.listLevels([])).rejects.toMatchObject({
+      code: "invalid_input",
+    });
   });
 
   it("prints and sets levels from the CLI", async () => {
     const host = await setup();
+    const root = host.setThread({ id: "root" });
+    const child = host.setThread({ id: "child", parentThreadId: root.id });
 
-    try {
-      const root = host.setThread({ id: "root" });
-      const child = host.setThread({ id: "child", parentThreadId: root.id });
+    const grandchild = host.setThread({
+      id: "grandchild",
+      parentThreadId: child.id,
+    });
 
-      const grandchild = host.setThread({
-        id: "grandchild",
-        parentThreadId: child.id,
-      });
+    await expect(
+      host.harness.behavior.runCli(["thread", root.id]),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: "Notifications for root: all (default)",
+    });
+    await expect(
+      host.harness.behavior.runCli(["thread", root.id, "--level", "muted"]),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: "Notifications for root: muted (set on this thread)",
+    });
+    await expect(
+      host.harness.behavior.runCli(["thread", child.id, "--level", "all"]),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: "Notifications for child: muted (limited by parent)",
+    });
+    await expect(
+      host.harness.behavior.runCli(["thread", grandchild.id]),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: "Notifications for grandchild: muted (limited by an ancestor)",
+    });
 
-      await expect(
-        host.harness.behavior.runCli(["thread", root.id]),
-      ).resolves.toMatchObject({
-        exitCode: 0,
-        stdout: "Notifications for root: all (default)",
-      });
-      await expect(
-        host.harness.behavior.runCli(["thread", root.id, "--level", "muted"]),
-      ).resolves.toMatchObject({
-        exitCode: 0,
-        stdout: "Notifications for root: muted (set on this thread)",
-      });
-      await expect(
-        host.harness.behavior.runCli(["thread", child.id, "--level", "all"]),
-      ).resolves.toMatchObject({
-        exitCode: 0,
-        stdout: "Notifications for child: muted (limited by parent)",
-      });
-      await expect(
-        host.harness.behavior.runCli(["thread", grandchild.id]),
-      ).resolves.toMatchObject({
-        exitCode: 0,
-        stdout: "Notifications for grandchild: muted (limited by an ancestor)",
-      });
+    const inherited = await host.harness.behavior.runCli([
+      "thread",
+      child.id,
+      "--json",
+    ]);
 
-      const inherited = await host.harness.behavior.runCli([
-        "thread",
-        child.id,
-        "--json",
-      ]);
+    expect(JSON.parse(inherited.stdout)).toEqual({
+      threadId: "child",
+      own: "all",
+      effective: "muted",
+      source: "parent",
+    });
 
-      expect(JSON.parse(inherited.stdout)).toEqual({
-        threadId: "child",
-        own: "all",
-        effective: "muted",
-        source: "parent",
-      });
+    const invalid = await host.harness.behavior.runCli([
+      "thread",
+      child.id,
+      "--level",
+      "loud",
+    ]);
 
-      const invalid = await host.harness.behavior.runCli([
-        "thread",
-        child.id,
-        "--level",
-        "loud",
-      ]);
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.stderr).toContain("invalid value 'loud' for --level");
 
-      expect(invalid.exitCode).toBe(1);
-      expect(invalid.stderr).toContain("invalid value 'loud' for --level");
+    const missing = await host.harness.behavior.runCli([
+      "thread",
+      "missing",
+      "--json",
+    ]);
 
-      const missing = await host.harness.behavior.runCli([
-        "thread",
-        "missing",
-        "--json",
-      ]);
-
-      expect(missing.exitCode).toBe(1);
-      expect(JSON.parse(missing.stdout)).toMatchObject({
-        ok: false,
-        error: { code: "thread_not_found" },
-      });
-    } finally {
-      await host.cleanup();
-    }
+    expect(missing.exitCode).toBe(1);
+    expect(JSON.parse(missing.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "thread_not_found" },
+    });
   });
 
   it("applies the resolved level at send time", async () => {
     const host = await setup();
+    const muted = host.setThread({ id: "muted", status: "active" });
+    await host.setLevel(muted.id, "muted");
+    const mutedQuestion = pendingQuestion(muted.id, "Continue?");
+    host.interactions.set(muted.id, [mutedQuestion]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread: muted,
+      interaction: mutedQuestion,
+    });
 
-    try {
-      const muted = host.setThread({ id: "muted", status: "active" });
-      await host.setLevel(muted.id, "muted");
-      const mutedQuestion = pendingQuestion(muted.id, "Continue?");
-      host.interactions.set(muted.id, [mutedQuestion]);
-      await host.harness.behavior.emitThreadEvent("interaction.pending", {
-        thread: muted,
-        interaction: mutedQuestion,
-      });
+    const quiet = host.setThread({ id: "quiet" });
+    await host.setLevel(quiet.id, "input-only");
+    await host.emitIdle(quiet, "Finished quietly");
+    await waitForCoalesce();
+    expect(host.clientSignals()).toEqual([]);
 
-      const quiet = host.setThread({ id: "quiet" });
-      await host.setLevel(quiet.id, "input-only");
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: quiet,
-        lastAssistantText: "Finished quietly",
-      });
-      await waitForCoalesce();
-      expect(host.clientSignals()).toEqual([]);
+    host.threads.set(quiet.id, { ...quiet, status: "active" });
+    const quietQuestion = pendingQuestion(quiet.id, "Deploy now?");
+    host.interactions.set(quiet.id, [quietQuestion]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread: quiet,
+      interaction: quietQuestion,
+    });
+    await waitForCoalesce();
+    expect(host.clientSignals().map((signal) => signal.payload)).toEqual([
+      expect.objectContaining({ threadId: quiet.id, body: "Deploy now?" }),
+    ]);
 
-      host.threads.set(quiet.id, { ...quiet, status: "active" });
-      const quietQuestion = pendingQuestion(quiet.id, "Deploy now?");
-      host.interactions.set(quiet.id, [quietQuestion]);
-      await host.harness.behavior.emitThreadEvent("interaction.pending", {
-        thread: quiet,
-        interaction: quietQuestion,
-      });
-      await waitForCoalesce();
-      expect(host.clientSignals().map((signal) => signal.payload)).toEqual([
-        expect.objectContaining({ threadId: quiet.id, body: "Deploy now?" }),
-      ]);
+    const failing = host.setThread({ id: "failing", status: "error" });
+    await host.setLevel(failing.id, "input-only");
+    await host.harness.behavior.emitThreadEvent("thread.failed", {
+      thread: failing,
+      error: "Provider crashed",
+    });
 
-      const failing = host.setThread({ id: "failing", status: "error" });
-      await host.setLevel(failing.id, "input-only");
-      await host.harness.behavior.emitThreadEvent("thread.failed", {
-        thread: failing,
-        error: "Provider crashed",
-      });
+    const inheritedQuiet = host.setThread({
+      id: "inherited-quiet",
+      parentThreadId: quiet.id,
+      status: "active",
+    });
 
-      const inheritedQuiet = host.setThread({
-        id: "inherited-quiet",
-        parentThreadId: quiet.id,
-        status: "active",
-      });
+    const inheritedQuestion = pendingQuestion(inheritedQuiet.id, "Merge?");
+    host.interactions.set(inheritedQuiet.id, [inheritedQuestion]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread: inheritedQuiet,
+      interaction: inheritedQuestion,
+    });
+    await waitForCoalesce();
+    expect(host.clientSignals().map((signal) => signal.payload)).toEqual([
+      expect.objectContaining({ threadId: quiet.id }),
+      expect.objectContaining({
+        threadId: failing.id,
+        body: "Provider crashed",
+      }),
+      expect.objectContaining({
+        threadId: inheritedQuiet.id,
+        body: "Merge?",
+      }),
+    ]);
 
-      const inheritedQuestion = pendingQuestion(inheritedQuiet.id, "Merge?");
-      host.interactions.set(inheritedQuiet.id, [inheritedQuestion]);
-      await host.harness.behavior.emitThreadEvent("interaction.pending", {
-        thread: inheritedQuiet,
-        interaction: inheritedQuestion,
-      });
-      await waitForCoalesce();
-      expect(host.clientSignals().map((signal) => signal.payload)).toEqual([
-        expect.objectContaining({ threadId: quiet.id }),
-        expect.objectContaining({
-          threadId: failing.id,
-          body: "Provider crashed",
-        }),
-        expect.objectContaining({
-          threadId: inheritedQuiet.id,
-          body: "Merge?",
-        }),
-      ]);
-
-      await host.harness.behavior.setSettings({ defaultLevel: "input-only" });
-      const plain = host.setThread({ id: "plain" });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: plain,
-        lastAssistantText: "Done",
-      });
-      await waitForCoalesce();
-      expect(host.clientSignals()).toHaveLength(3);
-    } finally {
-      await host.cleanup();
-    }
+    await host.harness.behavior.setSettings({ defaultLevel: "input-only" });
+    const plain = host.setThread({ id: "plain" });
+    await host.emitIdle(plain, "Done");
+    await waitForCoalesce();
+    expect(host.clientSignals()).toHaveLength(3);
   });
 
   it("notifies only chosen trees under a muted default, their workers no louder than the child level", async () => {
     const host = await setup();
+    await host.harness.behavior.setSettings({ defaultLevel: "muted" });
+    const plain = host.setThread({ id: "plain" });
+    const chosen = host.setThread({ id: "chosen" });
+    await host.setLevel(chosen.id, "all");
 
-    try {
-      await host.harness.behavior.setSettings({ defaultLevel: "muted" });
-      const plain = host.setThread({ id: "plain" });
-      const chosen = host.setThread({ id: "chosen" });
-      await host.setLevel(chosen.id, "all");
+    const chosenWorker = host.setThread({
+      id: "chosen-worker",
+      parentThreadId: chosen.id,
+    });
 
-      const chosenWorker = host.setThread({
-        id: "chosen-worker",
-        parentThreadId: chosen.id,
-      });
-
-      for (const thread of [plain, chosen, chosenWorker]) {
-        await host.harness.behavior.emitThreadEvent("thread.idle", {
-          thread,
-          lastAssistantText: `${thread.id} done`,
-        });
-      }
-
-      await waitForCoalesce();
-      expect(host.clientSignals().map((signal) => signal.payload)).toEqual([
-        expect.objectContaining({ threadId: chosen.id }),
-      ]);
-
-      const plainWorker = host.setThread({
-        id: "plain-worker",
-        parentThreadId: plain.id,
-      });
-
+    for (const thread of [plain, chosen, chosenWorker]) {
       await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: plainWorker,
-        lastAssistantText: "Worker done",
+        thread,
+        lastAssistantText: `${thread.id} done`,
       });
-      await waitForCoalesce();
-      expect(host.clientSignals()).toHaveLength(1);
-
-      await host.harness.behavior.setSettings({ childLevel: "all" });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: plainWorker,
-        lastAssistantText: "Worker done again",
-      });
-      await waitForCoalesce();
-      expect(host.clientSignals().at(-1)?.payload).toMatchObject({
-        threadId: plainWorker.id,
-        body: "Worker done again",
-      });
-    } finally {
-      await host.cleanup();
     }
+
+    await waitForCoalesce();
+    expect(host.clientSignals().map((signal) => signal.payload)).toEqual([
+      expect.objectContaining({ threadId: chosen.id }),
+    ]);
+
+    const plainWorker = host.setThread({
+      id: "plain-worker",
+      parentThreadId: plain.id,
+    });
+
+    await host.emitIdle(plainWorker, "Worker done");
+    await waitForCoalesce();
+    expect(host.clientSignals()).toHaveLength(1);
+
+    await host.harness.behavior.setSettings({ childLevel: "all" });
+    await host.emitIdle(plainWorker, "Worker done again");
+    await waitForCoalesce();
+    expect(host.clientSignals().at(-1)?.payload).toMatchObject({
+      threadId: plainWorker.id,
+      body: "Worker done again",
+    });
   });
 });
 
@@ -3114,56 +2795,51 @@ describe("durable automation notifications", () => {
 
   it("retires accepted automatic payloads without losing delayed acknowledgments or explicit receipts", async () => {
     const host = await setup();
+    await host.harness.behavior.callRpc("notifications.send", notice);
+    await host.harness.behavior.callRpc("notifications.ack", {
+      id: notice.id,
+      clientId: "desktop-owner",
+      channel: "desktop",
+    });
+    let firstId = "";
 
-    try {
-      await host.harness.behavior.callRpc("notifications.send", notice);
+    for (let index = 0; index < 102; index += 1) {
+      await host.harness.behavior.callRpc("notifications.test", {
+        channel: "desktop",
+      });
+
+      const message = clientNotificationSchema.parse(
+        host.clientSignals().at(-1)?.payload,
+      );
+
+      if (index === 0) firstId = message.id;
       await host.harness.behavior.callRpc("notifications.ack", {
-        id: notice.id,
+        id: message.id,
         clientId: "desktop-owner",
         channel: "desktop",
       });
-      let firstId = "";
-
-      for (let index = 0; index < 102; index += 1) {
-        await host.harness.behavior.callRpc("notifications.test", {
-          channel: "desktop",
-        });
-
-        const message = clientNotificationSchema.parse(
-          host.clientSignals().at(-1)?.payload,
-        );
-
-        if (index === 0) firstId = message.id;
-        await host.harness.behavior.callRpc("notifications.ack", {
-          id: message.id,
-          clientId: "desktop-owner",
-          channel: "desktop",
-        });
-      }
-
-      expect(await host.api.storage.kv.list("queued-notification:")).toEqual([
-        `queued-notification:${notice.id}`,
-      ]);
-      expect(
-        await host.api.storage.kv.list("pending-automatic-notification:"),
-      ).toEqual([]);
-      expect(
-        await host.harness.behavior.callRpc("notifications.ack", {
-          id: firstId,
-          clientId: "desktop-owner",
-          channel: "desktop",
-        }),
-      ).toEqual({ ok: true, acceptedTargetCount: 1 });
-      expect(
-        await host.harness.behavior.callRpc("notifications.send", notice),
-      ).toMatchObject({
-        duplicate: true,
-        status: "dispatched",
-        acceptedTargetCount: 1,
-      });
-    } finally {
-      await host.cleanup();
     }
+
+    expect(await host.api.storage.kv.list("queued-notification:")).toEqual([
+      `queued-notification:${notice.id}`,
+    ]);
+    expect(
+      await host.api.storage.kv.list("pending-automatic-notification:"),
+    ).toEqual([]);
+    expect(
+      await host.harness.behavior.callRpc("notifications.ack", {
+        id: firstId,
+        clientId: "desktop-owner",
+        channel: "desktop",
+      }),
+    ).toEqual({ ok: true, acceptedTargetCount: 1 });
+    expect(
+      await host.harness.behavior.callRpc("notifications.send", notice),
+    ).toMatchObject({
+      duplicate: true,
+      status: "dispatched",
+      acceptedTargetCount: 1,
+    });
   });
 
   it("stops offering notices nobody accepted within a day", async () => {
@@ -3388,44 +3064,39 @@ describe("durable automation notifications", () => {
 
   it("counts only actual client acknowledgments and deduplicates each target", async () => {
     const host = await setup();
+    await host.harness.behavior.callRpc("notifications.send", notice);
 
-    try {
-      await host.harness.behavior.callRpc("notifications.send", notice);
+    const ack = {
+      id: notice.id,
+      clientId: "client-owner-browser",
+      channel: "web",
+    };
 
-      const ack = {
-        id: notice.id,
-        clientId: "client-owner-browser",
-        channel: "web",
-      };
-
-      expect(
-        await host.harness.behavior.callRpc("notifications.ack", ack),
-      ).toEqual({ ok: true, acceptedTargetCount: 1 });
-      expect(
-        await host.harness.behavior.callRpc("notifications.ack", ack),
-      ).toEqual({ ok: true, acceptedTargetCount: 1 });
-      expect(
-        await host.harness.behavior.callRpc("notifications.pending", {}),
-      ).toEqual({ messages: [] });
-      expect(
-        await host.harness.behavior.callRpc("notifications.send", notice),
-      ).toEqual({
-        id: notice.id,
-        status: "dispatched",
-        duplicate: true,
-        durable: true,
-        acceptedTargetCount: 1,
-      });
-      await expect(
-        host.harness.behavior.callRpc("notifications.ack", {
-          ...ack,
-          id: "missing",
-        }),
-      ).rejects.toThrow("not found");
-      expect(host.expo.requests).toHaveLength(0);
-    } finally {
-      await host.cleanup();
-    }
+    expect(
+      await host.harness.behavior.callRpc("notifications.ack", ack),
+    ).toEqual({ ok: true, acceptedTargetCount: 1 });
+    expect(
+      await host.harness.behavior.callRpc("notifications.ack", ack),
+    ).toEqual({ ok: true, acceptedTargetCount: 1 });
+    expect(
+      await host.harness.behavior.callRpc("notifications.pending", {}),
+    ).toEqual({ messages: [] });
+    expect(
+      await host.harness.behavior.callRpc("notifications.send", notice),
+    ).toEqual({
+      id: notice.id,
+      status: "dispatched",
+      duplicate: true,
+      durable: true,
+      acceptedTargetCount: 1,
+    });
+    await expect(
+      host.harness.behavior.callRpc("notifications.ack", {
+        ...ack,
+        id: "missing",
+      }),
+    ).rejects.toThrow("not found");
+    expect(host.expo.requests).toHaveLength(0);
   });
 
   it("uses the canonical event epoch without replaying retained legacy notice work", async () => {
@@ -3447,65 +3118,55 @@ describe("durable automation notifications", () => {
       queuedAt: Date.now(),
     };
 
-    try {
-      await host.api.storage.kv.set(key, record);
-      host.api.realtime.publish("notification", legacy);
-      const historicalSignals = host.harness.realtimeSignals.length;
+    await host.api.storage.kv.set(key, record);
+    host.api.realtime.publish("notification", legacy);
+    const historicalSignals = host.harness.realtimeSignals.length;
 
-      const pending = await host.harness.behavior.callRpc(
-        "notifications.pending",
-        { channel: "web" },
-      );
+    const pending = await host.harness.behavior.callRpc(
+      "notifications.pending",
+      { channel: "web" },
+    );
 
-      expect(pending).toEqual({ messages: [{ ...legacy, kind: null }] });
-      expect(await host.api.storage.kv.get(key)).toEqual(record);
-      expect(host.harness.realtimeSignals).toHaveLength(historicalSignals);
-      expect(CLIENT_NOTIFICATION_CHANNEL).toBe("omnyo-notification-v1");
-      await host.harness.behavior.callRpc("notifications.send", {
-        id: "fresh-canonical-event",
-        title: "Fresh work",
-        body: "The current producer owns this event",
-      });
-      expect(
-        host.harness.realtimeSignals.filter(
-          (signal) => signal.channel === "notification",
-        ),
-      ).toEqual([{ channel: "notification", payload: legacy }]);
-      expect(host.clientSignals()).toEqual([
-        {
-          channel: CLIENT_NOTIFICATION_CHANNEL,
-          payload: expect.objectContaining({ id: "fresh-canonical-event" }),
-        },
-      ]);
-      expect(await host.api.storage.kv.get(key)).toEqual(record);
+    expect(pending).toEqual({ messages: [{ ...legacy, kind: null }] });
+    expect(await host.api.storage.kv.get(key)).toEqual(record);
+    expect(host.harness.realtimeSignals).toHaveLength(historicalSignals);
+    expect(CLIENT_NOTIFICATION_CHANNEL).toBe("omnyo-notification-v1");
+    await host.harness.behavior.callRpc("notifications.send", {
+      id: "fresh-canonical-event",
+      title: "Fresh work",
+      body: "The current producer owns this event",
+    });
+    expect(
+      host.harness.realtimeSignals.filter(
+        (signal) => signal.channel === "notification",
+      ),
+    ).toEqual([{ channel: "notification", payload: legacy }]);
+    expect(host.clientSignals()).toEqual([
+      {
+        channel: CLIENT_NOTIFICATION_CHANNEL,
+        payload: expect.objectContaining({ id: "fresh-canonical-event" }),
+      },
+    ]);
+    expect(await host.api.storage.kv.get(key)).toEqual(record);
 
-      const acknowledgment = {
-        id: legacy.id,
-        clientId: "preserved-client-id",
+    const acknowledgment = {
+      id: legacy.id,
+      clientId: "preserved-client-id",
+      channel: "web",
+    };
+
+    expect(
+      await host.harness.behavior.callRpc("notifications.ack", acknowledgment),
+    ).toEqual({ ok: true, acceptedTargetCount: 1 });
+    expect(
+      await host.harness.behavior.callRpc("notifications.ack", acknowledgment),
+    ).toEqual({ ok: true, acceptedTargetCount: 1 });
+    expect(
+      await host.harness.behavior.callRpc("notifications.pending", {
         channel: "web",
-      };
-
-      expect(
-        await host.harness.behavior.callRpc(
-          "notifications.ack",
-          acknowledgment,
-        ),
-      ).toEqual({ ok: true, acceptedTargetCount: 1 });
-      expect(
-        await host.harness.behavior.callRpc(
-          "notifications.ack",
-          acknowledgment,
-        ),
-      ).toEqual({ ok: true, acceptedTargetCount: 1 });
-      expect(
-        await host.harness.behavior.callRpc("notifications.pending", {
-          channel: "web",
-        }),
-      ).toMatchObject({ messages: [{ id: "fresh-canonical-event" }] });
-      expect(host.expo.requests).toHaveLength(0);
-    } finally {
-      await host.cleanup();
-    }
+      }),
+    ).toMatchObject({ messages: [{ id: "fresh-canonical-event" }] });
+    expect(host.expo.requests).toHaveLength(0);
   });
 });
 
@@ -3523,83 +3184,68 @@ describe("phone only when away", () => {
 
   it("notifies only the computer while it is in use and reaches the phone when it locks", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread();
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
+    await host.reportPresence(5);
+    await finishTurn(host, thread);
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
+    expect(await host.status()).toMatchObject({
+      desktopPresence: "active",
+      heldMobileCount: 1,
+    });
 
-      await host.reportPresence(5);
-      await finishTurn(host, thread);
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(await host.status()).toMatchObject({
-        desktopPresence: "active",
-        heldMobileCount: 1,
-      });
-
-      await host.reportPresence(0, true);
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]?.[0]).toMatchObject({
-        title: "Fix the flaky test",
-        body: "The migration is ready for review.",
-        data: { kind: "turn-finished", threadId: thread.id },
-      });
-      expect(await host.status()).toMatchObject({
-        desktopPresence: "away",
-        heldMobileCount: 0,
-      });
-    } finally {
-      await host.cleanup();
-    }
+    await host.reportPresence(0, true);
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]?.[0]).toMatchObject({
+      title: "Fix the flaky test",
+      body: "The migration is ready for review.",
+      data: { kind: "turn-finished", threadId: thread.id },
+    });
+    expect(await host.status()).toMatchObject({
+      desktopPresence: "away",
+      heldMobileCount: 0,
+    });
   });
 
   it("drops the held phone push when the chat was read on the computer", async () => {
     const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread();
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
+    await host.reportPresence(0);
+    await finishTurn(host, thread);
+    await vi.waitFor(async () =>
+      expect(await host.status()).toMatchObject({ heldMobileCount: 1 }),
+    );
+    host.threads.set(thread.id, { ...thread, lastReadAt: 200 });
 
-      await host.reportPresence(0);
-      await finishTurn(host, thread);
-      await vi.waitFor(async () =>
-        expect(await host.status()).toMatchObject({ heldMobileCount: 1 }),
-      );
-      host.threads.set(thread.id, { ...thread, lastReadAt: 200 });
-
-      await host.reportPresence(0, true);
-      await vi.waitFor(async () =>
-        expect(await host.status()).toMatchObject({ heldMobileCount: 0 }),
-      );
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-    } finally {
-      await host.cleanup();
-    }
+    await host.reportPresence(0, true);
+    await vi.waitFor(async () =>
+      expect(await host.status()).toMatchObject({ heldMobileCount: 0 }),
+    );
+    await waitForCoalesce();
+    expect(host.expo.requests).toEqual([]);
   });
 
   it("reaches the phone once the computer stops reporting", async () => {
     const host = await setup({ presenceStaleMs: 400 });
+    await host.addSubscription();
+    const thread = host.setThread();
 
-    try {
-      await host.addSubscription();
-      const thread = host.setThread();
-
-      await host.reportPresence(0);
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread,
-        lastAssistantText: "Done.",
-      });
-      await vi.waitFor(async () =>
-        expect(await host.status()).toMatchObject({ heldMobileCount: 1 }),
-      );
-      expect(host.expo.requests).toEqual([]);
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1), {
-        timeout: 2_000,
-      });
-    } finally {
-      await host.cleanup();
-    }
+    await host.reportPresence(0);
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Done.",
+    });
+    await vi.waitFor(async () =>
+      expect(await host.status()).toMatchObject({ heldMobileCount: 1 }),
+    );
+    expect(host.expo.requests).toEqual([]);
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1), {
+      timeout: 2_000,
+    });
   });
 
   it("keeps a held phone push across a restart and sends it once no computer reports in", async () => {
@@ -3669,41 +3315,27 @@ describe("phone only when away", () => {
 
   it("sends to the phone at once when the computer is idle, locked or the option is off", async () => {
     const host = await setup();
+    await host.addSubscription();
 
-    try {
-      await host.addSubscription();
+    await host.reportPresence(600);
+    await finishTurn(host, host.setThread());
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
 
-      await host.reportPresence(600);
-      await finishTurn(host, host.setThread());
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    await host.reportPresence(0, true);
+    await host.emitIdle(host.setThread(), "Locked.");
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(2));
 
-      await host.reportPresence(0, true);
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: host.setThread(),
-        lastAssistantText: "Locked.",
-      });
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(2));
+    await host.reportPresence(0);
+    await host.harness.behavior.setSettings({ mobileOnlyWhenAway: false });
+    await host.emitIdle(host.setThread(), "Option off.");
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(3));
 
-      await host.reportPresence(0);
-      await host.harness.behavior.setSettings({ mobileOnlyWhenAway: false });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: host.setThread(),
-        lastAssistantText: "Option off.",
-      });
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(3));
-
-      await host.harness.behavior.setSettings({
-        mobileOnlyWhenAway: true,
-        desktopEnabled: false,
-      });
-      await host.harness.behavior.emitThreadEvent("thread.idle", {
-        thread: host.setThread(),
-        lastAssistantText: "Desktop off.",
-      });
-      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(4));
-    } finally {
-      await host.cleanup();
-    }
+    await host.harness.behavior.setSettings({
+      mobileOnlyWhenAway: true,
+      desktopEnabled: false,
+    });
+    await host.emitIdle(host.setThread(), "Desktop off.");
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(4));
   });
 
   it("rejects non-HTTPS or non-exp.host push relay URLs", async () => {
@@ -3727,19 +3359,14 @@ describe("phone only when away", () => {
     }
 
     const host = await setup();
+    await host.addSubscription();
 
-    try {
-      await host.addSubscription();
+    const result = await host.harness.behavior.runCli([
+      "config",
+      "--relay-url",
+      "https://evil.example/push",
+    ]);
 
-      const result = await host.harness.behavior.runCli([
-        "config",
-        "--relay-url",
-        "https://evil.example/push",
-      ]);
-
-      expect(result.exitCode).not.toBe(0);
-    } finally {
-      await host.cleanup();
-    }
+    expect(result.exitCode).not.toBe(0);
   });
 });

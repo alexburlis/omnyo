@@ -5,10 +5,10 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
+import { useDocumentVisibility } from "@/components/ui/hooks/use-document-visibility";
 import {
   activityIconClass,
   activityMetaClass,
@@ -390,71 +390,108 @@ function activateWorkflowAgent(
   if (childThreadId !== null) toThread(childThreadId);
 }
 
-function useWorkflowRun(
-  threadId: string,
-  runId: string | null,
-): { state: RunLoadState; refresh: () => Promise<void> } {
-  const rpc = useRpc<typeof workflowUiRpcContract>();
-  const [state, setState] = useState<RunLoadState>({ status: "loading" });
+function useWorkflowResource<State extends { status: string }>({
+  threadId,
+  initialState,
+  fetchState,
+  onError,
+  isFailing,
+  isActive,
+}: {
+  threadId: string;
+  initialState: State;
+  fetchState: () => Promise<State>;
+  onError: (current: State, error: unknown) => State;
+  isFailing: (state: State) => boolean;
+  isActive: (state: State) => boolean;
+}) {
+  const [state, setState] = useState<State>(initialState);
   const requestSequence = useRef(0);
 
   const load = useCallback(async () => {
     const sequence = ++requestSequence.current;
 
     try {
-      const result = await rpc.call("workflowRunView", { threadId, runId });
+      const next = await fetchState();
 
-      if (sequence === requestSequence.current) {
-        setState({ status: "ready", run: result.run, refreshError: null });
-      }
+      if (sequence === requestSequence.current) setState(next);
 
       return true;
     } catch (error) {
       if (sequence === requestSequence.current) {
-        const message = error instanceof Error ? error.message : String(error);
-        setState((current) =>
-          current.status === "ready" && current.run !== null
-            ? { ...current, refreshError: message }
-            : { status: "error", message },
-        );
+        setState((current) => onError(current, error));
       }
 
       return false;
     }
-  }, [rpc, runId, threadId]);
-
-  const refresh = useCallback(async () => {
-    await load();
-  }, [load]);
+  }, [fetchState, onError]);
 
   useEffect(() => {
-    setState({ status: "loading" });
+    setState(initialState);
     void load();
 
     return () => {
       requestSequence.current += 1;
     };
-  }, [load]);
+  }, [initialState, load]);
 
   const refreshOnSignal = useCoalescedLoad(load);
   useRealtime(WORKFLOW_RUNS_REALTIME_CHANNEL, (payload) => {
     if (
       workflowRunsSignalThreadId(payload) === threadId &&
-      readDocumentVisible()
+      document.visibilityState !== "hidden"
     ) {
       refreshOnSignal();
     }
   });
 
-  const failing =
-    state.status === "error" ||
-    (state.status === "ready" && state.refreshError !== null);
+  const failing = isFailing(state);
+  useVisibleActivePolling(load, failing || isActive(state), failing);
 
-  const shouldPoll =
-    failing ||
-    (state.status === "ready" && state.run !== null && isRunActive(state.run));
+  return { state, load };
+}
 
-  useVisibleActivePolling(load, shouldPoll, failing);
+const LOADING_RUN_STATE: RunLoadState = { status: "loading" };
+
+const LOADING_ACTIVE_RUNS_STATE: ActiveRunsLoadState = { status: "loading" };
+
+function useWorkflowRun(
+  threadId: string,
+  runId: string | null,
+): { state: RunLoadState; refresh: () => Promise<void> } {
+  const rpc = useRpc<typeof workflowUiRpcContract>();
+
+  const fetchState = useCallback(async (): Promise<RunLoadState> => {
+    const result = await rpc.call("workflowRunView", { threadId, runId });
+
+    return { status: "ready", run: result.run, refreshError: null };
+  }, [rpc, runId, threadId]);
+
+  const onError = useCallback(
+    (current: RunLoadState, error: unknown): RunLoadState => {
+      const message = error instanceof Error ? error.message : String(error);
+
+      return current.status === "ready" && current.run !== null
+        ? { ...current, refreshError: message }
+        : { status: "error", message };
+    },
+    [],
+  );
+
+  const { state, load } = useWorkflowResource<RunLoadState>({
+    threadId,
+    initialState: LOADING_RUN_STATE,
+    fetchState,
+    onError,
+    isFailing: (s) =>
+      s.status === "error" || (s.status === "ready" && s.refreshError !== null),
+    isActive: (s) =>
+      s.status === "ready" && s.run !== null && isRunActive(s.run),
+  });
+
+  const refresh = useCallback(async () => {
+    await load();
+  }, [load]);
 
   return { state, refresh };
 }
@@ -501,30 +538,12 @@ function pollDelayMs(consecutiveFailures: number): number {
   );
 }
 
-function subscribeDocumentVisibility(onChange: () => void): () => void {
-  document.addEventListener("visibilitychange", onChange);
-
-  return () => document.removeEventListener("visibilitychange", onChange);
-}
-
-function readDocumentVisible(): boolean {
-  return document.visibilityState !== "hidden";
-}
-
-function useDocumentVisible(): boolean {
-  return useSyncExternalStore(
-    subscribeDocumentVisibility,
-    readDocumentVisible,
-    () => true,
-  );
-}
-
 function useVisibleActivePolling(
   load: () => Promise<boolean>,
   active: boolean,
   failing: boolean,
 ): void {
-  const visible = useDocumentVisible();
+  const visible = useDocumentVisibility();
   const connection = useRealtimeConnectionState();
   const wasHidden = useRef(false);
   const wasDisconnected = useRef(false);
@@ -587,57 +606,25 @@ function useVisibleActivePolling(
 function useActiveWorkflowRuns(threadId: string): ActiveRunsLoadState {
   const rpc = useRpc<typeof workflowUiRpcContract>();
 
-  const [state, setState] = useState<ActiveRunsLoadState>({
-    status: "loading",
-  });
+  const fetchState = useCallback(async (): Promise<ActiveRunsLoadState> => {
+    const result = await rpc.call("workflowActiveRuns", { threadId });
 
-  const requestSequence = useRef(0);
-
-  const load = useCallback(async () => {
-    const sequence = ++requestSequence.current;
-
-    try {
-      const result = await rpc.call("workflowActiveRuns", { threadId });
-
-      if (sequence === requestSequence.current) {
-        setState({ status: "ready", runs: result.runs });
-      }
-
-      return true;
-    } catch {
-      if (sequence === requestSequence.current) setState({ status: "error" });
-
-      return false;
-    }
+    return { status: "ready", runs: result.runs };
   }, [rpc, threadId]);
 
-  useEffect(() => {
-    setState({ status: "loading" });
-    void load();
+  const onError = useCallback(
+    (): ActiveRunsLoadState => ({ status: "error" }),
+    [],
+  );
 
-    return () => {
-      requestSequence.current += 1;
-    };
-  }, [load]);
-
-  const refreshOnSignal = useCoalescedLoad(load);
-  useRealtime(WORKFLOW_RUNS_REALTIME_CHANNEL, (payload) => {
-    if (
-      workflowRunsSignalThreadId(payload) === threadId &&
-      readDocumentVisible()
-    ) {
-      refreshOnSignal();
-    }
-  });
-
-  const failing = state.status === "error";
-
-  const shouldPoll =
-    failing || (state.status === "ready" && state.runs.some(isRunActive));
-
-  useVisibleActivePolling(load, shouldPoll, failing);
-
-  return state;
+  return useWorkflowResource<ActiveRunsLoadState>({
+    threadId,
+    initialState: LOADING_ACTIVE_RUNS_STATE,
+    fetchState,
+    onError,
+    isFailing: (s) => s.status === "error",
+    isActive: (s) => s.status === "ready" && s.runs.some(isRunActive),
+  }).state;
 }
 
 export function EmptyOrError({

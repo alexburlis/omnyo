@@ -8,6 +8,7 @@ import type {
 } from "@omnyo/plugin-sdk/machine-provider";
 import {
   createFakePluginHost,
+  makeHostResponse,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
 import { describe, expect, it, vi } from "vitest";
@@ -37,29 +38,13 @@ const report: PluginMachineProviderProgress = {
 
 type Host = Awaited<ReturnType<PluginApi["sdk"]["hosts"]["list"]>>[number];
 
-function host(status: Host["status"]): Host {
-  return {
+const host = (status: Host["status"]): Host =>
+  makeHostResponse({
     id: HOST_ID,
     name: "Modal sandbox odal",
     type: "persistent",
     status,
-    machineProviderId: null,
-    lifecycle: {
-      phase: "active",
-      suspendedAt: null,
-      message: null,
-      pendingLog: "",
-      teardown: null,
-    },
-    maxPermissionMode: "full",
-    availability: "available",
-    lastSeenAt: null,
-    lastRejectedProtocolVersion: null,
-    runtimeVersion: null,
-    createdAt: 1,
-    updatedAt: 1,
-  };
-}
+  });
 
 interface FakeSandboxState {
   id: string;

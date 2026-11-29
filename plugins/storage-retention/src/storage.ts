@@ -9,7 +9,7 @@ import {
   getHostPathComparisonKey,
   getRelativeHostPath,
 } from "@omnyo/domain";
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import { experimental_errorMessage, type PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
   diskCapacitySchema,
@@ -349,6 +349,15 @@ export function createStorage(
   >();
 
   const jobs = new Set<Promise<void>>();
+
+  function trackJob(work: () => Promise<void>) {
+    const job = work();
+    jobs.add(job);
+    void job.finally(() => jobs.delete(job));
+
+    return job;
+  }
+
   api.onDispose(async () => {
     lifecycle.abort();
     await Promise.allSettled(jobs);
@@ -1013,7 +1022,7 @@ export function createStorage(
     scans.set(hostId, { state: "scanning", startedAt: Date.now() });
     changed();
 
-    const job = (async () => {
+    trackJob(async () => {
       let completed = false;
 
       try {
@@ -1155,10 +1164,7 @@ export function createStorage(
 
         if (completed) void cleanDevelopmentStorage(hostId);
       }
-    })();
-
-    jobs.add(job);
-    void job.finally(() => jobs.delete(job));
+    });
   }
 
   async function discard(
@@ -1335,7 +1341,7 @@ export function createStorage(
     });
     changed();
 
-    const job = (async () => {
+    trackJob(async () => {
       try {
         const release = await reservation;
         archivedFileCleanups.set(hostId, {
@@ -1366,15 +1372,12 @@ export function createStorage(
             state: "failed",
             clearedThreads,
             clearedBytes,
-            message: error instanceof Error ? error.message : String(error),
+            message: experimental_errorMessage(error),
           });
       } finally {
         changed();
       }
-    })();
-
-    jobs.add(job);
-    void job.finally(() => jobs.delete(job));
+    });
 
     return null;
   }
@@ -1556,7 +1559,7 @@ export function createStorage(
         startedAt: Date.now(),
       });
 
-      const job = (async () => {
+      trackJob(async () => {
         try {
           const release = await reservation;
           largeFileCleanups.set(target, {
@@ -1574,16 +1577,13 @@ export function createStorage(
           if (!lifecycle.signal.aborted) {
             largeFileCleanups.set(target, {
               state: "failed",
-              message: error instanceof Error ? error.message : String(error),
+              message: experimental_errorMessage(error),
             });
           }
         } finally {
           changed();
         }
-      })();
-
-      jobs.add(job);
-      void job.finally(() => jobs.delete(job));
+      });
     }
 
     changed();
@@ -1614,7 +1614,7 @@ export function createStorage(
       return Promise.resolve();
     cleaningDevelopment = true;
 
-    const job = (async () => {
+    return trackJob(async () => {
       try {
         for (;;) {
           if (lifecycle.signal.aborted) return;
@@ -1638,19 +1638,14 @@ export function createStorage(
           } catch (error) {
             if (!lifecycle.signal.aborted)
               api.log.warn(
-                `Could not clean development storage on ${next}: ${error instanceof Error ? error.message : String(error)}`,
+                `Could not clean development storage on ${next}: ${experimental_errorMessage(error)}`,
               );
           }
         }
       } finally {
         cleaningDevelopment = false;
       }
-    })();
-
-    jobs.add(job);
-    void job.finally(() => jobs.delete(job));
-
-    return job;
+    });
   }
 
   async function removeMissingDevelopment(hostId: string, release: () => void) {
@@ -1713,23 +1708,18 @@ export function createStorage(
       return Promise.resolve();
     reconcilingDevelopment = true;
 
-    const job = (async () => {
+    return trackJob(async () => {
       try {
         if (await devCleanupEnabled()) await scanAll();
       } catch (error) {
         if (!lifecycle.signal.aborted)
           api.log.warn(
-            `Could not reconcile development storage: ${error instanceof Error ? error.message : String(error)}`,
+            `Could not reconcile development storage: ${experimental_errorMessage(error)}`,
           );
       } finally {
         reconcilingDevelopment = false;
       }
-    })();
-
-    jobs.add(job);
-    void job.finally(() => jobs.delete(job));
-
-    return job;
+    });
   }
 
   async function scanAll() {
@@ -2073,7 +2063,7 @@ export function createStorage(
     const reservation = acquire(hostId);
     setWorktreeRemoval(hostId, { path: target, state: "queued" });
 
-    const job = (async () => {
+    trackJob(async () => {
       try {
         const release = await reservation;
         setWorktreeRemoval(hostId, { path: target, state: "running" });
@@ -2117,13 +2107,10 @@ export function createStorage(
           setWorktreeRemoval(hostId, {
             path: target,
             state: "failed",
-            message: error instanceof Error ? error.message : String(error),
+            message: experimental_errorMessage(error),
           });
       }
-    })();
-
-    jobs.add(job);
-    void job.finally(() => jobs.delete(job));
+    });
 
     return { state: "started" as const };
   }
@@ -2220,7 +2207,7 @@ export function createStorage(
     setMaintenance(hostId, { state: "queued", kind });
     changed();
 
-    const job = (async () => {
+    trackJob(async () => {
       try {
         const release = await reservation;
         setMaintenance(hostId, { state: "running", kind });
@@ -2254,15 +2241,12 @@ export function createStorage(
           setMaintenance(hostId, {
             state: "failed",
             kind,
-            message: error instanceof Error ? error.message : String(error),
+            message: experimental_errorMessage(error),
           });
       } finally {
         changed();
       }
-    })();
-
-    jobs.add(job);
-    void job.finally(() => jobs.delete(job));
+    });
 
     return null;
   }
@@ -2294,7 +2278,7 @@ export function createStorage(
     entryJobs.set(id, { state: "queued" });
     const started = () => entryJobs.set(id, { state: "running" });
 
-    const job = (async () => {
+    trackJob(async () => {
       try {
         const result =
           input.kind === "thread"
@@ -2311,15 +2295,12 @@ export function createStorage(
       } catch (error) {
         entryJobs.set(id, {
           state: "failed",
-          message: error instanceof Error ? error.message : String(error),
+          message: experimental_errorMessage(error),
         });
       } finally {
         pendingEntries.delete(key);
       }
-    })();
-
-    jobs.add(job);
-    void job.finally(() => jobs.delete(job));
+    });
 
     return { id };
   }

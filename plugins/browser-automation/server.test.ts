@@ -1,10 +1,11 @@
 import {
+  createCleanupStack,
   createFakePluginHost,
   makePluginAgentConfigurationContext,
   makeHostResponse,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import plugin from "./server.js";
 import { z } from "zod";
 import {
@@ -23,6 +24,10 @@ type HostOutput =
 type FakeTab = { tabId: string; control: { leaseId: string } | null };
 
 type TabChangeListener = (result: { tabs: FakeTab[] }) => void;
+
+const cleanups = createCleanupStack();
+
+afterEach(() => cleanups.run());
 
 const leased = { leaseId: "lease" };
 
@@ -160,7 +165,18 @@ async function setup() {
       .sort();
   }
 
-  return { ...host, worker, open, setTabs, closedTabIds, tabChangeListeners };
+  cleanups.add(() => host.harness.lifecycle.dispose());
+
+  return {
+    ...host,
+    rpc: host.harness.behavior.callRpc,
+    cli: host.harness.behavior.runCli,
+    worker,
+    open,
+    setTabs,
+    closedTabIds,
+    tabChangeListeners,
+  };
 }
 
 describe("server session ownership", () => {
@@ -173,30 +189,24 @@ describe("server session ownership", () => {
     async (backend, target, hostId) => {
       const h = await setup();
 
-      try {
-        const result = await h.harness.behavior.runCli(
-          [
-            "open",
-            "--backend",
-            backend,
-            "--machine",
-            target,
-            ...(backend === "local"
-              ? ["--headless"]
-              : ["--desktop", "desktop"]),
-            "--json",
-          ],
-          { threadId: "thread-test" },
-        );
+      const result = await h.cli(
+        [
+          "open",
+          "--backend",
+          backend,
+          "--machine",
+          target,
+          ...(backend === "local" ? ["--headless"] : ["--desktop", "desktop"]),
+          "--json",
+        ],
+        { threadId: "thread-test" },
+      );
 
-        expect(result.exitCode, result.stderr).toBe(0);
-        expect(JSON.parse(result.stdout)).toMatchObject({ hostId });
-        expect(h.worker).toHaveBeenCalledWith(
-          expect.objectContaining({ method: "prepare", hostId }),
-        );
-      } finally {
-        await h.harness.lifecycle.dispose();
-      }
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ hostId });
+      expect(h.worker).toHaveBeenCalledWith(
+        expect.objectContaining({ method: "prepare", hostId }),
+      );
     },
   );
 
@@ -207,25 +217,21 @@ describe("server session ownership", () => {
       makeHostResponse({ id: "local-host", name: "Lab workstation" }),
     ]);
 
-    try {
-      const result = await h.harness.behavior.runCli(
-        [
-          "open",
-          "--backend",
-          "local",
-          "--machine",
-          " local-host ",
-          "--headless",
-          "--json",
-        ],
-        { threadId: "thread-test" },
-      );
+    const result = await h.cli(
+      [
+        "open",
+        "--backend",
+        "local",
+        "--machine",
+        " local-host ",
+        "--headless",
+        "--json",
+      ],
+      { threadId: "thread-test" },
+    );
 
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({ hostId: "local-host" });
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ hostId: "local-host" });
   });
 
   it.each([
@@ -240,354 +246,304 @@ describe("server session ownership", () => {
         makeHostResponse({ id: "host-b", name: "Shared lab" }),
       ]);
 
-      try {
-        const result = await h.harness.behavior.runCli(
-          [
-            "open",
-            "--backend",
-            "local",
-            "--machine",
-            target,
-            "--headless",
-            "--json",
-          ],
-          { threadId: "thread-test" },
-        );
+      const result = await h.cli(
+        [
+          "open",
+          "--backend",
+          "local",
+          "--machine",
+          target,
+          "--headless",
+          "--json",
+        ],
+        { threadId: "thread-test" },
+      );
 
-        expect(result.exitCode).toBe(1);
-        expect(result.stderr).toContain(message);
-        expect(h.worker).not.toHaveBeenCalled();
-        expect(
-          await h.harness.behavior.callRpc("list", { threadId: "thread-test" }),
-        ).toEqual([]);
-      } finally {
-        await h.harness.lifecycle.dispose();
-      }
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(h.worker).not.toHaveBeenCalled();
+      expect(await h.rpc("list", { threadId: "thread-test" })).toEqual([]);
     },
   );
 
   it("saves screenshots in the chat's storage so closing the session keeps them", async () => {
     const h = await setup();
 
-    try {
-      const session = await h.open();
-      const writes: unknown[] = [];
+    const session = await h.open();
+    const writes: unknown[] = [];
 
-      h.harness.sdk.stub("threads.storageLocation", async () => ({
-        hostId: "storage-host",
-        storageRootPath: "/storage/thread-test",
-      }));
-      h.harness.sdk.stub("files.read", async (input) => {
-        expect(input).toMatchObject({
-          hostId: "desktop-host",
-          path: "/tmp/browser-session/tmp/capture.jpg",
-        });
-
-        return {
-          content: "/9j/AA==",
-          contentEncoding: "base64",
-          sha256: "sha",
-          size: 4,
-        };
-      });
-      h.harness.sdk.stub("files.write", async (input) => {
-        writes.push(input);
-
-        return { sha256: "sha", size: 4 };
+    h.harness.sdk.stub("threads.storageLocation", async () => ({
+      hostId: "storage-host",
+      storageRootPath: "/storage/thread-test",
+    }));
+    h.harness.sdk.stub("files.read", async (input) => {
+      expect(input).toMatchObject({
+        hostId: "desktop-host",
+        path: "/tmp/browser-session/tmp/capture.jpg",
       });
 
-      h.worker.mockResolvedValueOnce({
-        text: "captured",
-        images: [
-          {
-            path: "/tmp/browser-session/tmp/capture.jpg",
-            mimeType: "image/jpeg",
-            width: 640,
-            height: 400,
-          },
-        ],
-        exitCode: 0,
-      });
+      return {
+        content: "/9j/AA==",
+        contentEncoding: "base64",
+        sha256: "sha",
+        size: 4,
+      };
+    });
+    h.harness.sdk.stub("files.write", async (input) => {
+      writes.push(input);
 
-      const result = await h.harness.behavior.runCli(
-        ["screenshot", session.id, "--json"],
-        { threadId: "thread-test" },
-      );
+      return { sha256: "sha", size: 4 };
+    });
 
-      expect(result.exitCode).toBe(0);
-      const printed = JSON.parse(result.stdout);
-      expect(printed.hostId).toBe("storage-host");
-      expect(printed.images).toHaveLength(1);
-      expect(printed.images[0]).toMatchObject({ width: 640, height: 400 });
-      expect(printed.images[0].path).toMatch(
-        new RegExp(
-          `^/storage/thread-test/Screenshots/${session.id}-\\d+-1\\.jpg$`,
-        ),
-      );
-      expect(writes).toEqual([
+    h.worker.mockResolvedValueOnce({
+      text: "captured",
+      images: [
         {
-          hostId: "storage-host",
-          rootPath: "/storage/thread-test",
-          path: printed.images[0].path,
-          content: "/9j/AA==",
-          contentEncoding: "base64",
-          createParents: true,
+          path: "/tmp/browser-session/tmp/capture.jpg",
+          mimeType: "image/jpeg",
+          width: 640,
+          height: 400,
         },
-      ]);
-      expect(h.harness.registrations.agentTools).toEqual([]);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+      ],
+      exitCode: 0,
+    });
+
+    const result = await h.cli(["screenshot", session.id, "--json"], {
+      threadId: "thread-test",
+    });
+
+    expect(result.exitCode).toBe(0);
+    const printed = JSON.parse(result.stdout);
+    expect(printed.hostId).toBe("storage-host");
+    expect(printed.images).toHaveLength(1);
+    expect(printed.images[0]).toMatchObject({ width: 640, height: 400 });
+    expect(printed.images[0].path).toMatch(
+      new RegExp(
+        `^/storage/thread-test/Screenshots/${session.id}-\\d+-1\\.jpg$`,
+      ),
+    );
+    expect(writes).toEqual([
+      {
+        hostId: "storage-host",
+        rootPath: "/storage/thread-test",
+        path: printed.images[0].path,
+        content: "/9j/AA==",
+        contentEncoding: "base64",
+        createParents: true,
+      },
+    ]);
+    expect(h.harness.registrations.agentTools).toEqual([]);
   });
   it("routes to the desktop host without exposing the connection and preserves a handed-off tab", async () => {
     const h = await setup();
 
-    try {
-      const session = await h.open("handed-off");
-      expect(JSON.stringify(session)).not.toContain("secret");
-      expect(h.worker).toHaveBeenCalledWith(
-        expect.objectContaining({
-          hostId: "desktop-host",
-          method: "open",
-          input: expect.objectContaining({
-            connectionUrl: "ws://127.0.0.1:9999/cdp?token=secret",
-          }),
+    const session = await h.open("handed-off");
+    expect(JSON.stringify(session)).not.toContain("secret");
+    expect(h.worker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hostId: "desktop-host",
+        method: "open",
+        input: expect.objectContaining({
+          connectionUrl: "ws://127.0.0.1:9999/cdp?token=secret",
         }),
-      );
-      await h.harness.behavior.callRpc("close", {
-        threadId: "thread-test",
-        sessionId: session.id,
-      });
-      expect(
-        h.harness.sdk.callsTo("experimental_desktopBrowsers.closeTab"),
-      ).toHaveLength(0);
-      expect(
-        h.harness.sdk.callsTo("experimental_desktopBrowsers.releaseControl"),
-      ).toHaveLength(1);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+      }),
+    );
+    await h.rpc("close", {
+      threadId: "thread-test",
+      sessionId: session.id,
+    });
+    expect(
+      h.harness.sdk.callsTo("experimental_desktopBrowsers.closeTab"),
+    ).toHaveLength(0);
+    expect(
+      h.harness.sdk.callsTo("experimental_desktopBrowsers.releaseControl"),
+    ).toHaveLength(1);
   });
   it("closes pages the agent opened under its lease and keeps the user's tabs", async () => {
     const h = await setup();
 
-    try {
-      const session = await h.open();
-      h.setTabs([
-        { tabId: "created", control: leased },
-        { tabId: "popup", control: leased },
-        { tabId: "user", control: null },
-      ]);
-      await h.harness.behavior.callRpc("close", {
-        threadId: "thread-test",
-        sessionId: session.id,
-      });
-      expect(h.closedTabIds()).toEqual(["created", "popup"]);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    const session = await h.open();
+    h.setTabs([
+      { tabId: "created", control: leased },
+      { tabId: "popup", control: leased },
+      { tabId: "user", control: null },
+    ]);
+    await h.rpc("close", {
+      threadId: "thread-test",
+      sessionId: session.id,
+    });
+    expect(h.closedTabIds()).toEqual(["created", "popup"]);
   });
   it("closes pages opened during a handoff but keeps the handed-off tab", async () => {
     const h = await setup();
 
-    try {
-      const session = await h.open("handed-off");
-      h.setTabs([
-        { tabId: "handed-off", control: leased },
-        { tabId: "popup", control: leased },
-        { tabId: "user", control: null },
-      ]);
-      await h.harness.behavior.callRpc("close", {
-        threadId: "thread-test",
-        sessionId: session.id,
-      });
-      expect(h.closedTabIds()).toEqual(["popup"]);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    const session = await h.open("handed-off");
+    h.setTabs([
+      { tabId: "handed-off", control: leased },
+      { tabId: "popup", control: leased },
+      { tabId: "user", control: null },
+    ]);
+    await h.rpc("close", {
+      threadId: "thread-test",
+      sessionId: session.id,
+    });
+    expect(h.closedTabIds()).toEqual(["popup"]);
   });
   it("remembers leased pages after the lease is lost so close still disposes them", async () => {
     const h = await setup();
 
-    try {
-      const session = await h.open();
-      const [onChange] = h.tabChangeListeners;
-      onChange({
-        tabs: [
-          { tabId: "created", control: leased },
-          { tabId: "popup", control: leased },
-        ],
-      });
-      h.setTabs([
-        { tabId: "created", control: null },
-        { tabId: "popup", control: null },
-        { tabId: "user", control: null },
-      ]);
-      onChange({ tabs: [] });
-      await vi.waitFor(async () => {
-        const sessions = rpcContract.list.output.parse(
-          await h.harness.behavior.callRpc("list", {
-            threadId: "thread-test",
-          }),
-        );
+    const session = await h.open();
+    const [onChange] = h.tabChangeListeners;
+    onChange({
+      tabs: [
+        { tabId: "created", control: leased },
+        { tabId: "popup", control: leased },
+      ],
+    });
+    h.setTabs([
+      { tabId: "created", control: null },
+      { tabId: "popup", control: null },
+      { tabId: "user", control: null },
+    ]);
+    onChange({ tabs: [] });
+    await vi.waitFor(async () => {
+      const sessions = rpcContract.list.output.parse(
+        await h.rpc("list", {
+          threadId: "thread-test",
+        }),
+      );
 
-        expect(sessions.find((entry) => entry.id === session.id)?.state).toBe(
-          "stopped",
-        );
-      });
-      expect(h.closedTabIds()).toEqual([]);
-      await h.harness.behavior.callRpc("close", {
-        threadId: "thread-test",
-        sessionId: session.id,
-      });
-      expect(h.closedTabIds()).toEqual(["created", "popup"]);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+      expect(sessions.find((entry) => entry.id === session.id)?.state).toBe(
+        "stopped",
+      );
+    });
+    expect(h.closedTabIds()).toEqual([]);
+    await h.rpc("close", {
+      threadId: "thread-test",
+      sessionId: session.id,
+    });
+    expect(h.closedTabIds()).toEqual(["created", "popup"]);
   });
   it("denies cross-thread RPC and CLI access before calling the worker", async () => {
     const h = await setup();
 
-    try {
-      const session = await h.open();
-      await expect(
-        h.harness.behavior.callRpc("run", {
-          threadId: "other",
-          sessionId: session.id,
-          script: "1",
-        }),
-      ).rejects.toThrow();
+    const session = await h.open();
+    await expect(
+      h.rpc("run", {
+        threadId: "other",
+        sessionId: session.id,
+        script: "1",
+      }),
+    ).rejects.toThrow();
 
-      const denied = await h.harness.behavior.runCli(
-        ["run", session.id, "--thread", "thread-test", "--script", "1"],
-        { threadId: "other" },
-      );
+    const denied = await h.cli(
+      ["run", session.id, "--thread", "thread-test", "--script", "1"],
+      { threadId: "other" },
+    );
 
-      expect(denied.exitCode).toBe(1);
-      expect(denied.stderr).toContain("another thread");
-      expect(
-        h.worker.mock.calls.filter(([call]) => call.method === "run"),
-      ).toHaveLength(0);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    expect(denied.exitCode).toBe(1);
+    expect(denied.stderr).toContain("another thread");
+    expect(
+      h.worker.mock.calls.filter(([call]) => call.method === "run"),
+    ).toHaveLength(0);
   });
   it.each(["thread.archived", "thread.deleted", "thread.failed"] as const)(
     "%s closes only the owning thread's sessions",
     async (event) => {
       const h = await setup();
 
-      try {
-        const session = await h.open("handed-off");
+      const session = await h.open("handed-off");
 
-        const other = rpcContract.open.output.parse(
-          await h.harness.behavior.callRpc("open", {
-            threadId: "other",
-            selection: { backend: "local", hostId: "local-host" },
-          }),
-        );
+      const other = rpcContract.open.output.parse(
+        await h.rpc("open", {
+          threadId: "other",
+          selection: { backend: "local", hostId: "local-host" },
+        }),
+      );
 
-        await h.harness.behavior.emitThreadEvent("thread.idle", {
-          thread: makeThreadResponse({ id: "thread-test" }),
-          lastAssistantText: null,
-        });
-        expect(
-          h.worker.mock.calls.filter(([call]) => call.method === "close"),
-        ).toHaveLength(0);
-        await h.harness.behavior.emitThreadEvent(event, {
-          thread: makeThreadResponse({ id: "thread-test" }),
-          error: null,
-        });
+      await h.harness.behavior.emitThreadEvent("thread.idle", {
+        thread: makeThreadResponse({ id: "thread-test" }),
+        lastAssistantText: null,
+      });
+      expect(
+        h.worker.mock.calls.filter(([call]) => call.method === "close"),
+      ).toHaveLength(0);
+      await h.harness.behavior.emitThreadEvent(event, {
+        thread: makeThreadResponse({ id: "thread-test" }),
+        error: null,
+      });
 
-        const own = rpcContract.list.output.parse(
-          await h.harness.behavior.callRpc("list", { threadId: "thread-test" }),
-        );
+      const own = rpcContract.list.output.parse(
+        await h.rpc("list", { threadId: "thread-test" }),
+      );
 
-        const remaining = rpcContract.list.output.parse(
-          await h.harness.behavior.callRpc("list", { threadId: "other" }),
-        );
+      const remaining = rpcContract.list.output.parse(
+        await h.rpc("list", { threadId: "other" }),
+      );
 
-        expect(own.find((entry) => entry.id === session.id)?.state).toBe(
-          "closed",
-        );
-        expect(remaining.find((entry) => entry.id === other.id)?.state).toBe(
-          "ready",
-        );
-        expect(
-          h.harness.sdk.callsTo("experimental_desktopBrowsers.closeTab"),
-        ).toHaveLength(0);
-      } finally {
-        await h.harness.lifecycle.dispose();
-      }
+      expect(own.find((entry) => entry.id === session.id)?.state).toBe(
+        "closed",
+      );
+      expect(remaining.find((entry) => entry.id === other.id)?.state).toBe(
+        "ready",
+      );
+      expect(
+        h.harness.sdk.callsTo("experimental_desktopBrowsers.closeTab"),
+      ).toHaveLength(0);
     },
   );
   it("concurrent stop and close leave the session closed", async () => {
     const h = await setup();
 
-    try {
-      const session = await h.open();
-      const input = { threadId: "thread-test", sessionId: session.id };
-      await Promise.all([
-        h.harness.behavior.callRpc("stop", input),
-        h.harness.behavior.callRpc("close", input),
-      ]);
+    const session = await h.open();
+    const input = { threadId: "thread-test", sessionId: session.id };
+    await Promise.all([h.rpc("stop", input), h.rpc("close", input)]);
 
-      const sessions = rpcContract.list.output.parse(
-        await h.harness.behavior.callRpc("list", { threadId: "thread-test" }),
-      );
+    const sessions = rpcContract.list.output.parse(
+      await h.rpc("list", { threadId: "thread-test" }),
+    );
 
-      expect(sessions.find((entry) => entry.id === session.id)?.state).toBe(
-        "closed",
-      );
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    expect(sessions.find((entry) => entry.id === session.id)?.state).toBe(
+      "closed",
+    );
   });
   it("waits for the browser host to finish installing the runtime before opening", async () => {
     const h = await setup();
 
-    try {
-      let polls = 0;
-      h.worker.mockImplementation(async ({ method }) => {
-        if (method === "prepare")
-          return ++polls < 3
-            ? { status: "installing", detail: `step ${polls}` }
-            : { status: "ready", version: "1.0.0-test", source: "release" };
+    let polls = 0;
+    h.worker.mockImplementation(async ({ method }) => {
+      if (method === "prepare")
+        return ++polls < 3
+          ? { status: "installing", detail: `step ${polls}` }
+          : { status: "ready", version: "1.0.0-test", source: "release" };
 
-        return null;
-      });
-      await h.open();
-      const methods = h.worker.mock.calls.map(([call]) => call.method);
-      expect(methods.filter((method) => method === "prepare")).toHaveLength(3);
-      expect(methods.indexOf("open")).toBeGreaterThan(
-        methods.lastIndexOf("prepare"),
-      );
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+      return null;
+    });
+    await h.open();
+    const methods = h.worker.mock.calls.map(([call]) => call.method);
+    expect(methods.filter((method) => method === "prepare")).toHaveLength(3);
+    expect(methods.indexOf("open")).toBeGreaterThan(
+      methods.lastIndexOf("prepare"),
+    );
   });
   it("cleans up a newly created tab when worker launch fails", async () => {
     const h = await setup();
 
-    try {
-      h.worker.mockImplementation(async ({ method }) => {
-        if (method === "open") throw new Error("failed startup");
+    h.worker.mockImplementation(async ({ method }) => {
+      if (method === "open") throw new Error("failed startup");
 
-        if (method === "prepare")
-          return { status: "ready", version: "1.0.0-test", source: "release" };
+      if (method === "prepare")
+        return { status: "ready", version: "1.0.0-test", source: "release" };
 
-        return null;
-      });
-      await expect(h.open()).rejects.toThrow("failed startup");
-      expect(
-        h.harness.sdk.callsTo("experimental_desktopBrowsers.closeTab"),
-      ).toHaveLength(1);
-      expect(
-        h.harness.sdk.callsTo("experimental_desktopBrowsers.releaseControl"),
-      ).toHaveLength(1);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+      return null;
+    });
+    await expect(h.open()).rejects.toThrow("failed startup");
+    expect(
+      h.harness.sdk.callsTo("experimental_desktopBrowsers.closeTab"),
+    ).toHaveLength(1);
+    expect(
+      h.harness.sdk.callsTo("experimental_desktopBrowsers.releaseControl"),
+    ).toHaveLength(1);
   });
 });
 
@@ -608,7 +564,7 @@ describe("server session cleanup", () => {
     hostId = "local-host",
   ) {
     return rpcContract.open.output.parse(
-      await h.harness.behavior.callRpc("open", {
+      await h.rpc("open", {
         threadId: "thread-test",
         selection: { backend: "local", hostId },
       }),
@@ -617,7 +573,7 @@ describe("server session cleanup", () => {
 
   async function listed(h: Awaited<ReturnType<typeof setup>>, id: string) {
     const sessions = rpcContract.list.output.parse(
-      await h.harness.behavior.callRpc("list", { threadId: "thread-test" }),
+      await h.rpc("list", { threadId: "thread-test" }),
     );
 
     return sessions.find((entry) => entry.id === id);
@@ -648,7 +604,7 @@ describe("server session cleanup", () => {
           });
         const input = { ...ownedBy(session.id), script: "1" };
 
-        const outcome = await h.harness.behavior.callRpc("run", input).then(
+        const outcome = await h.rpc("run", input).then(
           (result) => ({ result }),
           (error: unknown) => ({ error: String(error) }),
         );
@@ -658,13 +614,11 @@ describe("server session cleanup", () => {
           closes: 0,
         });
         persist.mockRestore();
-        await expect(h.harness.behavior.callRpc("run", input)).resolves.toEqual(
-          {
-            text: "done",
-            images: [],
-            exitCode: 0,
-          },
-        );
+        await expect(h.rpc("run", input)).resolves.toEqual({
+          text: "done",
+          images: [],
+          exitCode: 0,
+        });
         expect((await listed(h, session.id))?.state).toBe("ready");
       } finally {
         persist.mockRestore();
@@ -689,7 +643,7 @@ describe("server session cleanup", () => {
 
       for (const [index, method] of ["run", "pages", "screenshot"].entries()) {
         vi.setSystemTime(session.createdAt + (index + 1) * 20 * 60_000);
-        await h.harness.behavior.callRpc(method, {
+        await h.rpc(method, {
           ...ownedBy(session.id),
           ...(method === "run" ? { script: "1" } : {}),
         });
@@ -717,7 +671,7 @@ describe("server session cleanup", () => {
       const session = await openLocal(h);
       h.worker.mockResolvedValue({ frame: null });
       vi.setSystemTime(session.createdAt + 29 * 60_000);
-      await h.harness.behavior.callRpc("preview", ownedBy(session.id));
+      await h.rpc("preview", ownedBy(session.id));
       expect((await listed(h, session.id))?.expiresAt).toBe(session.expiresAt);
       await vi.advanceTimersByTimeAsync(60_000);
       expect((await listed(h, session.id))?.state).toBe("closed");
@@ -737,7 +691,7 @@ describe("server session cleanup", () => {
 
       for (let minute = 20; minute <= 460; minute += 20) {
         vi.setSystemTime(session.createdAt + minute * 60_000);
-        await h.harness.behavior.callRpc("run", input);
+        await h.rpc("run", input);
       }
 
       const deadline = session.createdAt + 8 * 60 * 60_000;
@@ -758,15 +712,13 @@ describe("server session cleanup", () => {
         });
       });
 
-      const running = h.harness.behavior.callRpc("run", input);
+      const running = h.rpc("run", input);
       await started;
       await vi.advanceTimersByTimeAsync(60_000);
       expect((await listed(h, session.id))?.state).toBe("closed");
       finishRun();
       await running;
-      await expect(h.harness.behavior.callRpc("run", input)).rejects.toThrow(
-        "stopped or expired",
-      );
+      await expect(h.rpc("run", input)).rejects.toThrow("stopped or expired");
     } finally {
       await h.harness.lifecycle.dispose();
       vi.useRealTimers();
@@ -783,7 +735,7 @@ describe("server session cleanup", () => {
         const session = await openLocal(h);
         vi.setSystemTime(session.expiresAt);
 
-        const operation = h.harness.behavior.callRpc(method, {
+        const operation = h.rpc(method, {
           ...ownedBy(session.id),
           ...(method === "run" ? { script: "1" } : {}),
         });
@@ -834,7 +786,7 @@ describe("server session cleanup", () => {
           input: { expiresAt: session.expiresAt },
         });
         vi.setSystemTime(session.expiresAt - 60_000);
-        await h.harness.behavior.callRpc("run", {
+        await h.rpc("run", {
           ...ownedBy(session.id),
           script: "1",
         });
@@ -853,200 +805,178 @@ describe("server session cleanup", () => {
   it("rejects close when the host cannot release the browser and retries on the next close", async () => {
     const h = await setup();
 
-    try {
-      const flaky = await openLocal(h, "flaky-host");
-      const other = await openLocal(h);
-      h.worker.mockImplementation(async ({ method, hostId }) => {
-        if (method === "close" && hostId === "flaky-host")
-          throw new Error("profile directory busy");
+    const flaky = await openLocal(h, "flaky-host");
+    const other = await openLocal(h);
+    h.worker.mockImplementation(async ({ method, hostId }) => {
+      if (method === "close" && hostId === "flaky-host")
+        throw new Error("profile directory busy");
 
-        return null;
-      });
-      await expect(
-        h.harness.behavior.callRpc("close", ownedBy(flaky.id)),
-      ).rejects.toThrow("profile directory busy");
-      expect((await listed(h, flaky.id))?.state).toBe("closed");
-      expect((await listed(h, other.id))?.state).toBe("ready");
-      await expect(
-        h.harness.behavior.callRpc("run", {
-          ...ownedBy(flaky.id),
-          script: "1",
-        }),
-      ).rejects.toThrow("stopped or expired");
-      await expect(
-        h.harness.behavior.callRpc("stop", ownedBy(flaky.id)),
-      ).rejects.toThrow("Browser session closed");
-      h.worker.mockImplementation(async () => null);
-      expect(
-        await h.harness.behavior.callRpc("close", ownedBy(flaky.id)),
-      ).toMatchObject({ state: "closed" });
-      await h.harness.behavior.callRpc("close", ownedBy(flaky.id));
-      expect(hostCalls(h, "close")).toHaveLength(3);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+      return null;
+    });
+    await expect(h.rpc("close", ownedBy(flaky.id))).rejects.toThrow(
+      "profile directory busy",
+    );
+    expect((await listed(h, flaky.id))?.state).toBe("closed");
+    expect((await listed(h, other.id))?.state).toBe("ready");
+    await expect(
+      h.rpc("run", {
+        ...ownedBy(flaky.id),
+        script: "1",
+      }),
+    ).rejects.toThrow("stopped or expired");
+    await expect(h.rpc("stop", ownedBy(flaky.id))).rejects.toThrow(
+      "Browser session closed",
+    );
+    h.worker.mockImplementation(async () => null);
+    expect(await h.rpc("close", ownedBy(flaky.id))).toMatchObject({
+      state: "closed",
+    });
+    await h.rpc("close", ownedBy(flaky.id));
+    expect(hostCalls(h, "close")).toHaveLength(3);
   });
 
   it("shares one cleanup outcome across concurrent closes", async () => {
     const h = await setup();
 
-    try {
-      const session = await openLocal(h);
-      let failHost!: () => void;
-      h.worker.mockImplementation(async ({ method }) => {
-        if (method === "close")
-          await new Promise<void>(
-            (_resolve, reject) =>
-              (failHost = () => reject(new Error("browser still running"))),
-          );
+    const session = await openLocal(h);
+    let failHost!: () => void;
+    h.worker.mockImplementation(async ({ method }) => {
+      if (method === "close")
+        await new Promise<void>(
+          (_resolve, reject) =>
+            (failHost = () => reject(new Error("browser still running"))),
+        );
 
-        return null;
-      });
+      return null;
+    });
 
-      const outcomes = Promise.allSettled([
-        h.harness.behavior.callRpc("close", ownedBy(session.id)),
-        h.harness.behavior.callRpc("close", ownedBy(session.id)),
-      ]);
+    const outcomes = Promise.allSettled([
+      h.rpc("close", ownedBy(session.id)),
+      h.rpc("close", ownedBy(session.id)),
+    ]);
 
-      await vi.waitFor(() => expect(hostCalls(h, "close")).toHaveLength(1));
-      failHost();
-      expect(
-        (await outcomes).map((outcome) =>
-          outcome.status === "rejected" ? String(outcome.reason) : "resolved",
-        ),
-      ).toEqual([
-        expect.stringContaining("browser still running"),
-        expect.stringContaining("browser still running"),
-      ]);
-      expect(hostCalls(h, "close")).toHaveLength(1);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    await vi.waitFor(() => expect(hostCalls(h, "close")).toHaveLength(1));
+    failHost();
+    expect(
+      (await outcomes).map((outcome) =>
+        outcome.status === "rejected" ? String(outcome.reason) : "resolved",
+      ),
+    ).toEqual([
+      expect.stringContaining("browser still running"),
+      expect.stringContaining("browser still running"),
+    ]);
+    expect(hostCalls(h, "close")).toHaveLength(1);
   });
 
   it("aborts a host startup that completes after close", async () => {
     const h = await setup();
 
-    try {
-      let finishStartup!: () => void;
-      h.worker.mockImplementation(async ({ method }) => {
-        if (method === "prepare") return ready;
+    let finishStartup!: () => void;
+    h.worker.mockImplementation(async ({ method }) => {
+      if (method === "prepare") return ready;
 
-        if (method === "open")
-          await new Promise<void>((resolve) => (finishStartup = resolve));
+      if (method === "open")
+        await new Promise<void>((resolve) => (finishStartup = resolve));
 
-        return null;
-      });
+      return null;
+    });
 
-      const opening = h.harness.behavior.callRpc("open", {
-        threadId: "thread-test",
-        selection: { backend: "local", hostId: "local-host" },
-      });
+    const opening = h.rpc("open", {
+      threadId: "thread-test",
+      selection: { backend: "local", hostId: "local-host" },
+    });
 
-      const rejected = expect(opening).rejects.toThrow();
-      await vi.waitFor(() => expect(hostCalls(h, "open")).toHaveLength(1));
+    const rejected = expect(opening).rejects.toThrow();
+    await vi.waitFor(() => expect(hostCalls(h, "open")).toHaveLength(1));
 
-      const [session] = rpcContract.list.output.parse(
-        await h.harness.behavior.callRpc("list", { threadId: "thread-test" }),
-      );
+    const [session] = rpcContract.list.output.parse(
+      await h.rpc("list", { threadId: "thread-test" }),
+    );
 
-      expect(
-        await h.harness.behavior.callRpc("close", ownedBy(session!.id)),
-      ).toMatchObject({ state: "closed" });
-      expect(hostCalls(h, "open")[0]![0].signal?.aborted).toBe(true);
-      finishStartup();
-      await rejected;
-      expect((await listed(h, session!.id))?.state).toBe("closed");
-      expect(hostCalls(h, "close")).toHaveLength(1);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    expect(await h.rpc("close", ownedBy(session!.id))).toMatchObject({
+      state: "closed",
+    });
+    expect(hostCalls(h, "open")[0]![0].signal?.aborted).toBe(true);
+    finishStartup();
+    await rejected;
+    expect((await listed(h, session!.id))?.state).toBe("closed");
+    expect(hostCalls(h, "close")).toHaveLength(1);
   });
 
   it("releases deleted-thread sessions without calling public-thread browser APIs", async () => {
     const h = await setup();
 
-    try {
-      const session = await h.open();
-      h.harness.sdk.stub("experimental_desktopBrowsers.listTabs", async () => {
-        throw new Error(
-          "Public thread browser API must not run after deletion",
-        );
-      });
-      await h.harness.behavior.emitThreadEvent("thread.deleted", {
-        thread: makeThreadResponse({ id: "thread-test" }),
-      });
-      expect(hostCalls(h, "close")).toHaveLength(1);
-      expect(
-        h.harness.sdk.callsTo("experimental_desktopBrowsers.releaseControl"),
-      ).toHaveLength(1);
-      expect(
-        h.harness.logEntries.filter((entry) => entry.level === "warn"),
-      ).toEqual([]);
-      await h.harness.behavior.callRpc("close", ownedBy(session.id));
-      expect(hostCalls(h, "close")).toHaveLength(1);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    const session = await h.open();
+    h.harness.sdk.stub("experimental_desktopBrowsers.listTabs", async () => {
+      throw new Error("Public thread browser API must not run after deletion");
+    });
+    await h.harness.behavior.emitThreadEvent("thread.deleted", {
+      thread: makeThreadResponse({ id: "thread-test" }),
+    });
+    expect(hostCalls(h, "close")).toHaveLength(1);
+    expect(
+      h.harness.sdk.callsTo("experimental_desktopBrowsers.releaseControl"),
+    ).toHaveLength(1);
+    expect(
+      h.harness.logEntries.filter((entry) => entry.level === "warn"),
+    ).toEqual([]);
+    await h.rpc("close", ownedBy(session.id));
+    expect(hostCalls(h, "close")).toHaveLength(1);
   });
 
   it("recovers a deleted-thread session after restart but retains a failed host cleanup", async () => {
     const h = await setup();
     let current = h;
 
-    try {
-      const session = await h.open();
-      h.worker.mockImplementation(async ({ method }) => {
-        if (method === "close") throw new Error("Host is not connected");
+    const session = await h.open();
+    h.worker.mockImplementation(async ({ method }) => {
+      if (method === "close") throw new Error("Host is not connected");
 
-        return null;
+      return null;
+    });
+    await expect(h.rpc("close", ownedBy(session.id))).rejects.toThrow(
+      "Host is not connected",
+    );
+    current = { ...h, ...(await h.harness.lifecycle.reload(plugin)) };
+    current.harness.sdk.stub("threads.get", async () => {
+      throw Object.assign(new Error("HTTP 404: Thread not found"), {
+        status: 404,
+        code: "thread_not_found",
       });
-      await expect(
-        h.harness.behavior.callRpc("close", ownedBy(session.id)),
-      ).rejects.toThrow("Host is not connected");
-      current = { ...h, ...(await h.harness.lifecycle.reload(plugin)) };
-      current.harness.sdk.stub("threads.get", async () => {
-        throw Object.assign(new Error("HTTP 404: Thread not found"), {
-          status: 404,
-          code: "thread_not_found",
-        });
-      });
-      current.harness.sdk.stub(
-        "experimental_desktopBrowsers.listTabs",
-        async () => {
-          throw new Error(
-            "Public thread browser API must not run after deletion",
-          );
-        },
-      );
-      current.harness.sdk.stub(
-        "experimental_desktopBrowsers.releaseControl",
-        async () => ({ ok: true }),
-      );
-      await current.harness.behavior.runService("restart-cleanup").done;
-      expect(
-        current.harness.logEntries.some((entry) =>
-          entry.message.includes("Host is not connected"),
-        ),
-      ).toBe(true);
-      expect(
-        current.harness.logEntries.some((entry) =>
-          entry.message.includes("desktop to reconnect"),
-        ),
-      ).toBe(false);
-      h.worker.mockImplementation(async () => null);
-      current = { ...h, ...(await current.harness.lifecycle.reload(plugin)) };
-      current.harness.sdk.stub(
-        "experimental_desktopBrowsers.releaseControl",
-        async () => ({ ok: true }),
-      );
-      await current.harness.behavior.runService("restart-cleanup").done;
-      const count = hostCalls(h, "close").length;
-      await current.harness.behavior.callRpc("close", ownedBy(session.id));
-      expect(hostCalls(h, "close")).toHaveLength(count);
-    } finally {
-      await current.harness.lifecycle.dispose();
-    }
+    });
+    current.harness.sdk.stub(
+      "experimental_desktopBrowsers.listTabs",
+      async () => {
+        throw new Error(
+          "Public thread browser API must not run after deletion",
+        );
+      },
+    );
+    current.harness.sdk.stub(
+      "experimental_desktopBrowsers.releaseControl",
+      async () => ({ ok: true }),
+    );
+    await current.harness.behavior.runService("restart-cleanup").done;
+    expect(
+      current.harness.logEntries.some((entry) =>
+        entry.message.includes("Host is not connected"),
+      ),
+    ).toBe(true);
+    expect(
+      current.harness.logEntries.some((entry) =>
+        entry.message.includes("desktop to reconnect"),
+      ),
+    ).toBe(false);
+    h.worker.mockImplementation(async () => null);
+    current = { ...h, ...(await current.harness.lifecycle.reload(plugin)) };
+    current.harness.sdk.stub(
+      "experimental_desktopBrowsers.releaseControl",
+      async () => ({ ok: true }),
+    );
+    await current.harness.behavior.runService("restart-cleanup").done;
+    const count = hostCalls(h, "close").length;
+    await current.harness.behavior.callRpc("close", ownedBy(session.id));
+    expect(hostCalls(h, "close")).toHaveLength(count);
   });
 
   it.each([
@@ -1058,57 +988,53 @@ describe("server session cleanup", () => {
       const h = await setup();
       let current = h;
 
-      try {
-        const session = await h.open();
-        h.worker.mockImplementation(async ({ method }) => {
-          if (method === "close") throw new Error("Host is not connected");
+      const session = await h.open();
+      h.worker.mockImplementation(async ({ method }) => {
+        if (method === "close") throw new Error("Host is not connected");
 
-          return null;
+        return null;
+      });
+      await expect(h.rpc("close", ownedBy(session.id))).rejects.toThrow(
+        "Host is not connected",
+      );
+      h.worker.mockImplementation(async () => null);
+
+      const previousCloses = hostCalls(h, "close").length;
+
+      const previousReleases = h.harness.sdk.callsTo(
+        "experimental_desktopBrowsers.releaseControl",
+      ).length;
+
+      current = { ...h, ...(await h.harness.lifecycle.reload(plugin)) };
+      current.harness.sdk.stub("threads.get", async () => {
+        throw Object.assign(new Error("Thread lookup unavailable"), {
+          status,
+          code,
         });
-        await expect(
-          h.harness.behavior.callRpc("close", ownedBy(session.id)),
-        ).rejects.toThrow("Host is not connected");
-        h.worker.mockImplementation(async () => null);
-
-        const previousCloses = hostCalls(h, "close").length;
-
-        const previousReleases = h.harness.sdk.callsTo(
-          "experimental_desktopBrowsers.releaseControl",
-        ).length;
-
-        current = { ...h, ...(await h.harness.lifecycle.reload(plugin)) };
-        current.harness.sdk.stub("threads.get", async () => {
-          throw Object.assign(new Error("Thread lookup unavailable"), {
-            status,
-            code,
-          });
-        });
-        await current.harness.behavior.runService("restart-cleanup").done;
-        expect(hostCalls(h, "close")).toHaveLength(previousCloses);
-        expect(
-          h.harness.sdk.callsTo("experimental_desktopBrowsers.releaseControl"),
-        ).toHaveLength(previousReleases);
-        expect(current.harness.logEntries).toContainEqual({
-          level: "warn",
-          message: expect.stringContaining("Thread lookup unavailable"),
-        });
-        current = { ...h, ...(await current.harness.lifecycle.reload(plugin)) };
-        current.harness.sdk.stub("threads.get", async () =>
-          makeThreadResponse({ id: "thread-test" }),
-        );
-        current.harness.sdk.stub(
-          "experimental_desktopBrowsers.listTabs",
-          async () => ({ tabs: [] }),
-        );
-        current.harness.sdk.stub(
-          "experimental_desktopBrowsers.releaseControl",
-          async () => ({ ok: true }),
-        );
-        await current.harness.behavior.runService("restart-cleanup").done;
-        expect(hostCalls(h, "close")).toHaveLength(previousCloses + 1);
-      } finally {
-        await current.harness.lifecycle.dispose();
-      }
+      });
+      await current.harness.behavior.runService("restart-cleanup").done;
+      expect(hostCalls(h, "close")).toHaveLength(previousCloses);
+      expect(
+        h.harness.sdk.callsTo("experimental_desktopBrowsers.releaseControl"),
+      ).toHaveLength(previousReleases);
+      expect(current.harness.logEntries).toContainEqual({
+        level: "warn",
+        message: expect.stringContaining("Thread lookup unavailable"),
+      });
+      current = { ...h, ...(await current.harness.lifecycle.reload(plugin)) };
+      current.harness.sdk.stub("threads.get", async () =>
+        makeThreadResponse({ id: "thread-test" }),
+      );
+      current.harness.sdk.stub(
+        "experimental_desktopBrowsers.listTabs",
+        async () => ({ tabs: [] }),
+      );
+      current.harness.sdk.stub(
+        "experimental_desktopBrowsers.releaseControl",
+        async () => ({ ok: true }),
+      );
+      await current.harness.behavior.runService("restart-cleanup").done;
+      expect(hostCalls(h, "close")).toHaveLength(previousCloses + 1);
     },
   );
 
@@ -1116,57 +1042,49 @@ describe("server session cleanup", () => {
     const h = await setup();
     let current = h;
 
-    try {
-      const session = await openLocal(h);
-      h.worker.mockImplementation(async ({ method }) =>
-        method === "close" ? new Promise<null>(() => {}) : null,
-      );
-      void h.harness.behavior
-        .callRpc("close", ownedBy(session.id))
-        .catch(() => {});
-      await vi.waitFor(() => expect(hostCalls(h, "close")).toHaveLength(1));
-      h.worker.mockImplementation(async () => null);
-      current = { ...h, ...(await h.harness.lifecycle.reload(plugin)) };
-      expect(hostCalls(h, "close")).toHaveLength(1);
-      await current.harness.behavior.runService("restart-cleanup").done;
-      expect(hostCalls(h, "close")).toHaveLength(2);
-      expect(
-        await current.harness.behavior.callRpc("close", ownedBy(session.id)),
-      ).toMatchObject({ state: "closed" });
-      expect(hostCalls(h, "close")).toHaveLength(2);
-    } finally {
-      await current.harness.lifecycle.dispose();
-    }
+    const session = await openLocal(h);
+    h.worker.mockImplementation(async ({ method }) =>
+      method === "close" ? new Promise<null>(() => {}) : null,
+    );
+    void h.harness.behavior
+      .callRpc("close", ownedBy(session.id))
+      .catch(() => {});
+    await vi.waitFor(() => expect(hostCalls(h, "close")).toHaveLength(1));
+    h.worker.mockImplementation(async () => null);
+    current = { ...h, ...(await h.harness.lifecycle.reload(plugin)) };
+    expect(hostCalls(h, "close")).toHaveLength(1);
+    await current.harness.behavior.runService("restart-cleanup").done;
+    expect(hostCalls(h, "close")).toHaveLength(2);
+    expect(
+      await current.harness.behavior.callRpc("close", ownedBy(session.id)),
+    ).toMatchObject({ state: "closed" });
+    expect(hostCalls(h, "close")).toHaveLength(2);
   });
 
   it("gives the host call a deadline longer than the script timeout", async () => {
     const h = await setup();
 
-    try {
-      const session = await openLocal(h);
-      await h.harness.behavior.callRpc("run", {
-        ...ownedBy(session.id),
-        script: "1",
-        timeoutMs: 120_000,
-      });
-      await h.harness.behavior.callRpc("run", {
-        ...ownedBy(session.id),
-        script: "1",
-      });
-      await h.harness.behavior.callRpc("pages", ownedBy(session.id));
-      await h.harness.behavior.callRpc("screenshot", {
-        ...ownedBy(session.id),
-        page: "main",
-      });
-      expect(hostCalls(h, "run").map(([call]) => call)).toMatchObject([
-        { input: { timeoutMs: 120_000 }, timeoutMs: 130_000 },
-        { input: { timeoutMs: 30_000 }, timeoutMs: 40_000 },
-        { input: { timeoutMs: 30_000 }, timeoutMs: 40_000 },
-        { input: { timeoutMs: 30_000 }, timeoutMs: 40_000 },
-      ]);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    const session = await openLocal(h);
+    await h.rpc("run", {
+      ...ownedBy(session.id),
+      script: "1",
+      timeoutMs: 120_000,
+    });
+    await h.rpc("run", {
+      ...ownedBy(session.id),
+      script: "1",
+    });
+    await h.rpc("pages", ownedBy(session.id));
+    await h.rpc("screenshot", {
+      ...ownedBy(session.id),
+      page: "main",
+    });
+    expect(hostCalls(h, "run").map(([call]) => call)).toMatchObject([
+      { input: { timeoutMs: 120_000 }, timeoutMs: 130_000 },
+      { input: { timeoutMs: 30_000 }, timeoutMs: 40_000 },
+      { input: { timeoutMs: 30_000 }, timeoutMs: 40_000 },
+      { input: { timeoutMs: 30_000 }, timeoutMs: 40_000 },
+    ]);
   });
 });
 
@@ -1187,7 +1105,7 @@ describe("server live preview", () => {
     threadId = "thread-test",
   ) {
     return rpcContract.open.output.parse(
-      await h.harness.behavior.callRpc("open", {
+      await h.rpc("open", {
         threadId,
         selection: { backend: "local", hostId: "local-host" },
       }),
@@ -1197,143 +1115,131 @@ describe("server live preview", () => {
   it("long-polls the browser host for headless frames only", async () => {
     const h = await setup();
 
-    try {
-      const desktop = await h.open();
-      const local = await openLocal(h);
-      h.worker.mockImplementation(async ({ method }) =>
-        method === "preview" ? { frame } : null,
-      );
-      expect(
-        await h.harness.behavior.callRpc("preview", {
-          threadId: "thread-test",
-          sessionId: local.id,
-          afterSequence: 6,
-          size: "full",
-        }),
-      ).toEqual({ session: local, frame });
-      expect(h.worker).toHaveBeenCalledWith(
-        expect.objectContaining({
-          hostId: "local-host",
-          method: "preview",
-          input: {
-            sessionId: local.id,
-            afterSequence: 6,
-            waitMs: 5_000,
-            size: "full",
-          },
-        }),
-      );
-      expect(
-        await h.harness.behavior.callRpc("preview", {
-          threadId: "thread-test",
-          sessionId: desktop.id,
-        }),
-      ).toEqual({ session: desktop, frame: null });
-      await expect(
-        h.harness.behavior.callRpc("preview", {
-          threadId: "other",
-          sessionId: local.id,
-        }),
-      ).rejects.toThrow();
-      await h.harness.behavior.callRpc("close", {
+    const desktop = await h.open();
+    const local = await openLocal(h);
+    h.worker.mockImplementation(async ({ method }) =>
+      method === "preview" ? { frame } : null,
+    );
+    expect(
+      await h.rpc("preview", {
         threadId: "thread-test",
         sessionId: local.id,
-      });
-      expect(
-        await h.harness.behavior.callRpc("preview", {
-          threadId: "thread-test",
+        afterSequence: 6,
+        size: "full",
+      }),
+    ).toEqual({ session: local, frame });
+    expect(h.worker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hostId: "local-host",
+        method: "preview",
+        input: {
           sessionId: local.id,
-        }),
-      ).toMatchObject({ session: { state: "closed" }, frame: null });
-      expect(
-        h.worker.mock.calls.filter(([call]) => call.method === "preview"),
-      ).toHaveLength(1);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+          afterSequence: 6,
+          waitMs: 5_000,
+          size: "full",
+        },
+      }),
+    );
+    expect(
+      await h.rpc("preview", {
+        threadId: "thread-test",
+        sessionId: desktop.id,
+      }),
+    ).toEqual({ session: desktop, frame: null });
+    await expect(
+      h.rpc("preview", {
+        threadId: "other",
+        sessionId: local.id,
+      }),
+    ).rejects.toThrow();
+    await h.rpc("close", {
+      threadId: "thread-test",
+      sessionId: local.id,
+    });
+    expect(
+      await h.rpc("preview", {
+        threadId: "thread-test",
+        sessionId: local.id,
+      }),
+    ).toMatchObject({ session: { state: "closed" }, frame: null });
+    expect(
+      h.worker.mock.calls.filter(([call]) => call.method === "preview"),
+    ).toHaveLength(1);
   });
   it("hands agents an inline preview directive for headless sessions only", async () => {
     const h = await setup();
 
-    try {
-      const local = await h.harness.behavior.runCli(
-        [
-          "open",
-          "--backend",
-          "local",
-          "--headless",
-          "--machine",
-          "local-host",
-          "--json",
-        ],
-        { threadId: "thread-test" },
-      );
+    const local = await h.cli(
+      [
+        "open",
+        "--backend",
+        "local",
+        "--headless",
+        "--machine",
+        "local-host",
+        "--json",
+      ],
+      { threadId: "thread-test" },
+    );
 
-      expect(local.exitCode).toBe(0);
-      const opened = JSON.parse(local.stdout);
-      expect(opened.previewDirective).toBe(
-        `::browser-preview{session="${opened.id}"}`,
-      );
+    expect(local.exitCode).toBe(0);
+    const opened = JSON.parse(local.stdout);
+    expect(opened.previewDirective).toBe(
+      `::browser-preview{session="${opened.id}"}`,
+    );
 
-      const desktop = await h.harness.behavior.runCli(
-        [
-          "open",
-          "--backend",
-          "desktop",
-          "--machine",
-          "desktop-host",
-          "--desktop",
-          "desktop",
-          "--json",
-        ],
-        { threadId: "thread-test" },
-      );
+    const desktop = await h.cli(
+      [
+        "open",
+        "--backend",
+        "desktop",
+        "--machine",
+        "desktop-host",
+        "--desktop",
+        "desktop",
+        "--json",
+      ],
+      { threadId: "thread-test" },
+    );
 
-      expect(desktop.exitCode).toBe(0);
-      expect(JSON.parse(desktop.stdout)).not.toHaveProperty("previewDirective");
+    expect(desktop.exitCode).toBe(0);
+    expect(JSON.parse(desktop.stdout)).not.toHaveProperty("previewDirective");
 
-      const agent = await h.harness.behavior.resolveAgentConfiguration(
-        makePluginAgentConfigurationContext(),
-      );
+    const agent = await h.harness.behavior.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext(),
+    );
 
-      expect(agent.skills).toEqual(["browser-automation"]);
-      expect(agent.instructions).toMatch(/previewDirective.*exactly once/);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    expect(agent.skills).toEqual(["browser-automation"]);
+    expect(agent.instructions).toMatch(/previewDirective.*exactly once/);
   });
   it("describes the live frame through the CLI without image bytes", async () => {
     const h = await setup();
 
-    try {
-      const local = await openLocal(h);
-      h.worker.mockImplementation(async ({ method }) =>
-        method === "preview" ? { frame } : null,
-      );
+    const local = await openLocal(h);
+    h.worker.mockImplementation(async ({ method }) =>
+      method === "preview" ? { frame } : null,
+    );
 
-      const result = await h.harness.behavior.runCli(
-        ["preview", local.id, "--after", "6", "--json"],
-        { threadId: "thread-test" },
-      );
+    const result = await h.cli(
+      ["preview", local.id, "--after", "6", "--json"],
+      { threadId: "thread-test" },
+    );
 
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).not.toContain(frame.data);
-      expect(JSON.parse(result.stdout)).toEqual({
-        session: local,
-        frame: {
-          sequence: 7,
-          targetId: "preview-target",
-          mimeType: "image/jpeg",
-          width: 1280,
-          height: 720,
-          url: frame.url,
-          title: "Cart",
-          bytes: 10,
-        },
-      });
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).not.toContain(frame.data);
+    expect(JSON.parse(result.stdout)).toEqual({
+      session: local,
+      frame: {
+        sequence: 7,
+        targetId: "preview-target",
+        mimeType: "image/jpeg",
+        width: 1280,
+        height: 720,
+        url: frame.url,
+        title: "Cart",
+        bytes: 10,
+      },
+    });
   });
 });
 
@@ -1377,7 +1283,7 @@ describe("server visual controls", () => {
 
   async function local(h: Awaited<ReturnType<typeof setup>>) {
     return rpcContract.open.output.parse(
-      await h.harness.behavior.callRpc("open", {
+      await h.rpc("open", {
         threadId: "thread-test",
         selection: { backend: "local", hostId: "local-host" },
       }),
@@ -1387,90 +1293,82 @@ describe("server visual controls", () => {
   it("runs visual inspection through the existing worker and reads bytes from that browser host", async () => {
     const h = await setup();
 
-    try {
-      const session = await local(h);
-      h.harness.sdk.stub("files.read", async () => ({
-        contentEncoding: "base64",
-        content: "anBlZw==",
-        mimeType: "image/jpeg",
-        sizeBytes: 4,
-      }));
-      h.worker.mockImplementation(async ({ method }) =>
-        method === "run"
-          ? { text: JSON.stringify(observation), images: [image], exitCode: 0 }
-          : null,
-      );
+    const session = await local(h);
+    h.harness.sdk.stub("files.read", async () => ({
+      contentEncoding: "base64",
+      content: "anBlZw==",
+      mimeType: "image/jpeg",
+      sizeBytes: 4,
+    }));
+    h.worker.mockImplementation(async ({ method }) =>
+      method === "run"
+        ? { text: JSON.stringify(observation), images: [image], exitCode: 0 }
+        : null,
+    );
 
-      const result = rpcContract.observe.output.parse(
-        await h.harness.behavior.callRpc("observe", {
-          threadId: "thread-test",
-          sessionId: session.id,
-          targetId,
-        }),
-      );
+    const result = rpcContract.observe.output.parse(
+      await h.rpc("observe", {
+        threadId: "thread-test",
+        sessionId: session.id,
+        targetId,
+      }),
+    );
 
-      expect(result.observation.targetId).toBe(targetId);
-      expect(result.image).toMatchObject({
-        hostId: "local-host",
-        path: image.path,
-        data: "anBlZw==",
-      });
-      expect(h.harness.sdk.callsTo("files.read")[0]?.[0]).toMatchObject({
-        hostId: "local-host",
-        path: image.path,
-      });
+    expect(result.observation.targetId).toBe(targetId);
+    expect(result.image).toMatchObject({
+      hostId: "local-host",
+      path: image.path,
+      data: "anBlZw==",
+    });
+    expect(h.harness.sdk.callsTo("files.read")[0]?.[0]).toMatchObject({
+      hostId: "local-host",
+      path: image.path,
+    });
 
-      const run = h.worker.mock.calls.find(
-        ([call]) => call.method === "run",
-      )?.[0];
+    const run = h.worker.mock.calls.find(
+      ([call]) => call.method === "run",
+    )?.[0];
 
-      expect(run?.hostId).toBe("local-host");
-      expect(
-        z.object({ script: z.string() }).parse(run?.input).script,
-      ).toContain(JSON.stringify(targetId));
+    expect(run?.hostId).toBe("local-host");
+    expect(z.object({ script: z.string() }).parse(run?.input).script).toContain(
+      JSON.stringify(targetId),
+    );
 
-      const cli = await h.harness.behavior.runCli(
-        ["observe", session.id, "--target", targetId, "--json"],
-        { threadId: "thread-test" },
-      );
+    const cli = await h.cli(
+      ["observe", session.id, "--target", targetId, "--json"],
+      { threadId: "thread-test" },
+    );
 
-      expect(cli.exitCode).toBe(0);
-      expect(cli.stdout).not.toContain("anBlZw==");
-      expect(JSON.parse(cli.stdout).image).toMatchObject({
-        hostId: "local-host",
-        path: image.path,
-      });
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    expect(cli.exitCode).toBe(0);
+    expect(cli.stdout).not.toContain("anBlZw==");
+    expect(JSON.parse(cli.stdout).image).toMatchObject({
+      hostId: "local-host",
+      path: image.path,
+    });
   });
 
   it("refuses another thread and desktop control before any visual worker call", async () => {
     const h = await setup();
 
-    try {
-      const session = await local(h);
-      const desktop = await h.open();
-      await expect(
-        h.harness.behavior.callRpc("observe", {
-          threadId: "other",
-          sessionId: session.id,
-          targetId,
-        }),
-      ).rejects.toThrow();
-      await expect(
-        h.harness.behavior.callRpc("observe", {
-          threadId: "thread-test",
-          sessionId: desktop.id,
-          targetId,
-        }),
-      ).rejects.toThrow(/local headless/);
-      expect(
-        h.worker.mock.calls.filter(([call]) => call.method === "run"),
-      ).toHaveLength(0);
-    } finally {
-      await h.harness.lifecycle.dispose();
-    }
+    const session = await local(h);
+    const desktop = await h.open();
+    await expect(
+      h.rpc("observe", {
+        threadId: "other",
+        sessionId: session.id,
+        targetId,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      h.rpc("observe", {
+        threadId: "thread-test",
+        sessionId: desktop.id,
+        targetId,
+      }),
+    ).rejects.toThrow(/local headless/);
+    expect(
+      h.worker.mock.calls.filter(([call]) => call.method === "run"),
+    ).toHaveLength(0);
   });
 
   it("serializes viewport ownership admission and restores the exact saved prior emulation", async () => {
@@ -1510,7 +1408,7 @@ describe("server visual controls", () => {
         targetId,
       };
 
-      const first = h.harness.behavior.callRpc("viewport", {
+      const first = h.rpc("viewport", {
         ...input,
         preset: "phone",
       });
@@ -1521,11 +1419,11 @@ describe("server visual controls", () => {
         ).toHaveLength(1),
       );
       await expect(
-        h.harness.behavior.callRpc("viewport", { ...input, preset: "tablet" }),
+        h.rpc("viewport", { ...input, preset: "tablet" }),
       ).rejects.toThrow(/already in progress/);
       finish();
       await first;
-      await h.harness.behavior.callRpc("viewport", {
+      await h.rpc("viewport", {
         ...input,
         preset: "original",
       });
@@ -1539,7 +1437,7 @@ describe("server visual controls", () => {
         `await p.setViewport(${JSON.stringify(previous)})`,
       );
       await expect(
-        h.harness.behavior.callRpc("viewport", {
+        h.rpc("viewport", {
           ...input,
           preset: "original",
         }),
