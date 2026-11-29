@@ -1,5 +1,47 @@
 import { execFileSync } from "node:child_process";
 
+const UNRELATED_PREFIXES = [
+  "docs/",
+  "standalone-plugins/",
+  "examples/",
+  "tests/",
+  "assets/",
+  "apps/web/",
+  "apps/landing/",
+  "apps/demo-server/",
+  "apps/desktop/",
+  "apps/mobile/",
+  "apps/relay/",
+  "apps/server/",
+  "apps/host-daemon/",
+];
+
+const UNRELATED_ROOT_FILES = new Set([
+  "README.md",
+  "CONTRIBUTING.md",
+  "DESIGN.md",
+  "LICENSE",
+  "NOTICE",
+]);
+
+export function isUnrelatedToPluginForks(path, forkable) {
+  if (UNRELATED_ROOT_FILES.has(path)) return true;
+
+  if (UNRELATED_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+    return true;
+  }
+
+  if (path.startsWith("apps/app/") && path !== "apps/app/package.json") {
+    return true;
+  }
+
+  if (path.startsWith("plugins/")) {
+    return !forkable.some((dir) => path.startsWith(`${dir}/`));
+  }
+
+  return false;
+}
+
 export function affectedPluginForks(root, base, forkable) {
   if (!base) return forkable;
 
@@ -26,6 +68,7 @@ export function affectedPluginForks(root, base, forkable) {
       const plugin = forkable.find((dir) => path.startsWith(`${dir}/`));
 
       if (plugin) selected.add(plugin);
+      else if (isUnrelatedToPluginForks(path, forkable)) continue;
       else return forkable;
     }
 

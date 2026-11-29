@@ -26,15 +26,20 @@ built-ins held to this rule. Two checks read it:
   plugin to a temporary directory the way a fork would, with the rewrite in
   [`scripts/lib/plugin-fork.mjs`](../scripts/lib/plugin-fork.mjs): it writes
   the registry items the plugin imports into the copy, points `@/*` at `./*`,
-  installs the packed SDK and npm packages with `--legacy-peer-deps`, and runs
-  the copy's typecheck, tests, and `omnyo plugin build`. Pass plugin directories
-  to check only those, `--keep` to keep the copies, and `--concurrency=<n>` to
-  change how many run at once. Use `--shard=<index>/<count>` (one-based) to
-  partition the selected plugins across runners; `--list` prints that shard.
+  installs the packed SDK and npm packages (npm `--prefer-offline`
+  `--legacy-peer-deps` by default, or `--installer=pnpm`), and runs the copy's
+  typecheck and `omnyo plugin build` in parallel before its tests. Unchanged
+  plugins are skipped via a content-hash cache (disable with `--no-cache`); pass
+  `--skip-tests` for a fast packaging/typecheck/build pass. Pass plugin
+  directories to check only those, `--keep` to keep the copies, and
+  `--concurrency=<n>` (default: up to 4) to change how many run at once. Use
+  `--shard=<index>/<count>` (one-based) to partition the selected plugins
+  across runners; `--list` prints that shard.
 
-On PRs, CI selects only changed plugins when every changed file belongs to a
-listed forkable plugin. Shared changes or unavailable history run the full
-list; main and manual runs always run the full list. Use
+On PRs, CI selects only changed plugins when changes are confined to forkable
+plugins or paths unrelated to fork infrastructure (such as docs, standalone
+plugins, and server/desktop apps). Shared changes or unavailable history run the
+full list; main and manual runs always run the full list. Use
 `--changed-from=<sha> --list` to inspect selection locally. See
 [CI performance](ci-performance.md) for selection rules and timing artifacts.
 

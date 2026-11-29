@@ -11,6 +11,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 import { affectedPluginForks } from "../../../scripts/lib/ci-plugin-forks.mjs";
+import {
+  computePluginForkCacheKey,
+  readPluginForkCache,
+  sortPreparedPluginsHeaviestFirst,
+  writePluginForkCache,
+} from "../../../scripts/lib/plugin-fork-cache.mjs";
 
 it("checks both sides of plugin renames and falls back to full coverage for shared or unavailable changes", () => {
   const root = mkdtempSync(join(tmpdir(), "omnyo-ci-selection-"));
@@ -52,6 +58,163 @@ it("checks both sides of plugin renames and falls back to full coverage for shar
   expect(affectedPluginForks(root, base, plugins)).toEqual(plugins);
   expect(affectedPluginForks(root, "0".repeat(40), plugins)).toEqual(plugins);
   expect(affectedPluginForks(root, undefined, plugins)).toEqual(plugins);
+});
+
+it("ignores unrelated app, doc, and non-forkable plugin changes while catching shared fork inputs", () => {
+  const root = mkdtempSync(join(tmpdir(), "omnyo-ci-unrelated-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+
+  const write = (path, value) => {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), value);
+  };
+
+  git("init", "--quiet");
+  git("config", "user.name", "CI test");
+  git("config", "user.email", "ci@example.com");
+  git("config", "commit.gpgsign", "false");
+
+  const commit = () => {
+    git("add", ".");
+    git("commit", "--quiet", "-m", "fixture");
+
+    return git("rev-parse", "HEAD");
+  };
+
+  const plugins = ["plugins/alpha", "plugins/beta"];
+  write("plugins/alpha/file.ts", "export const value = 1;");
+  const base = commit();
+
+  write("docs/notes.md", "# notes");
+  write("apps/web/src/page.tsx", "export const page = 1;");
+  write("apps/app/src/view.tsx", "export const view = 1;");
+  write("apps/server/src/index.ts", "export const server = 1;");
+  write("standalone-plugins/other/app.tsx", "export const other = 1;");
+  write("plugins/non-forkable/index.ts", "export const nonForkable = 1;");
+  commit();
+
+  expect(affectedPluginForks(root, base, plugins)).toEqual([]);
+
+  write("plugins/beta/file.ts", "export const beta = 1;");
+  commit();
+  expect(affectedPluginForks(root, base, plugins)).toEqual(["plugins/beta"]);
+
+  for (const sharedPath of [
+    "apps/app/package.json",
+    "apps/cli/src/index.ts",
+    "scripts/check-plugin-forks.mjs",
+    "packages/plugin-sdk/source.ts",
+  ]) {
+    const sharedBase = git("rev-parse", "HEAD");
+    write(sharedPath, `changed-${sharedPath}`);
+    commit();
+    expect(affectedPluginForks(root, sharedBase, plugins)).toEqual(plugins);
+  }
+});
+
+it("keys plugin fork cache deterministically and preserves full test passes across --skip-tests", async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), "omnyo-fork-cache-"));
+  onTestFinished(() => rmSync(cacheDir, { recursive: true, force: true }));
+
+  const baseInput = {
+    sharedHash: "shared-1",
+    pluginDir: "plugins/alpha",
+    pluginTreeHash: "tree-1",
+    registryItems: [
+      { name: "button", files: [{ target: "button.tsx", content: "x" }] },
+    ],
+    forkedManifest: {
+      name: "alpha",
+      dependencies: { "@omnyo/plugin-sdk": "file:omnyo-plugin-sdk" },
+    },
+    forkedTsconfig: { compilerOptions: { paths: { "@/*": ["./*"] } } },
+    installer: "pnpm",
+  };
+
+  const keyA = computePluginForkCacheKey(baseInput);
+  const keyB = computePluginForkCacheKey({ ...baseInput });
+  expect(keyA).toBe(keyB);
+
+  expect(
+    computePluginForkCacheKey({ ...baseInput, pluginTreeHash: "tree-2" }),
+  ).not.toBe(keyA);
+  expect(
+    computePluginForkCacheKey({ ...baseInput, sharedHash: "shared-2" }),
+  ).not.toBe(keyA);
+  expect(
+    computePluginForkCacheKey({ ...baseInput, installer: "npm" }),
+  ).not.toBe(keyA);
+  expect(
+    computePluginForkCacheKey({
+      ...baseInput,
+      forkedManifest: { name: "alpha", version: "2.0.0" },
+    }),
+  ).not.toBe(keyA);
+
+  await writePluginForkCache(cacheDir, "plugins/alpha", keyA, {
+    testsPassed: false,
+  });
+  expect(await readPluginForkCache(cacheDir, "plugins/alpha", keyA)).toEqual({
+    hit: false,
+    testsPassed: false,
+  });
+  expect(
+    await readPluginForkCache(cacheDir, "plugins/alpha", keyA, {
+      skipTests: true,
+    }),
+  ).toEqual({
+    hit: true,
+    testsPassed: false,
+  });
+
+  await writePluginForkCache(cacheDir, "plugins/alpha", keyA, {
+    testsPassed: true,
+  });
+  expect(await readPluginForkCache(cacheDir, "plugins/alpha", keyA)).toEqual({
+    hit: true,
+    testsPassed: true,
+  });
+  expect(
+    await readPluginForkCache(cacheDir, "plugins/alpha", keyA, {
+      skipTests: true,
+    }),
+  ).toEqual({
+    hit: true,
+    testsPassed: true,
+  });
+
+  await writePluginForkCache(cacheDir, "plugins/alpha", keyA, {
+    testsPassed: false,
+  });
+  expect(await readPluginForkCache(cacheDir, "plugins/alpha", keyA)).toEqual({
+    hit: true,
+    testsPassed: true,
+  });
+
+  const sorted = sortPreparedPluginsHeaviestFirst([
+    {
+      pluginDir: "plugins/light",
+      registry: { items: [] },
+      sourceFileCount: 1,
+      forkedForHash: { manifest: { dependencies: {}, devDependencies: {} } },
+    },
+    {
+      pluginDir: "plugins/heavy",
+      registry: { items: [{ name: "a" }, { name: "b" }] },
+      sourceFileCount: 10,
+      forkedForHash: {
+        manifest: { dependencies: { react: "19" }, devDependencies: {} },
+      },
+    },
+  ]);
+
+  expect(sorted.map((entry) => entry.pluginDir)).toEqual([
+    "plugins/heavy",
+    "plugins/light",
+  ]);
 });
 
 it("partitions fork checks without losing plugins and rejects invalid shards", () => {
@@ -114,6 +277,17 @@ it("partitions fork checks without losing plugins and rejects invalid shards", (
   expect(invalidPlugin.status).not.toBe(0);
   expect(invalidPlugin.stderr).toContain(
     "is not listed in scripts/forkable-plugins.json",
+  );
+
+  const invalidInstaller = spawnSync(
+    process.execPath,
+    [script, "--list", "--installer=invalid"],
+    { encoding: "utf8" },
+  );
+
+  expect(invalidInstaller.status).not.toBe(0);
+  expect(invalidInstaller.stderr).toContain(
+    "Invalid --installer value: invalid",
   );
 }, 30_000);
 
