@@ -512,6 +512,11 @@ function mapExecutionTitle(row: TimelineExecutionWorkRow): TimelineTitle {
 
   const badges = badgeDecorations(row);
 
+  const timing = [
+    ...badges,
+    ...statusTimingDecorations(status, row.startedAt, row.completedAt),
+  ];
+
   switch (status) {
     case "waiting":
       return makeTitle({
@@ -528,10 +533,7 @@ function mapExecutionTitle(row: TimelineExecutionWorkRow): TimelineTitle {
           segment("Permission denied:"),
           segment(content, { em: true, truncate: true }),
         ],
-        decorations: [
-          ...badges,
-          ...filterNull([durationDecoration(row.startedAt, row.completedAt)]),
-        ],
+        decorations: timing,
       });
     case "pending":
       return makeTitle({
@@ -539,49 +541,17 @@ function mapExecutionTitle(row: TimelineExecutionWorkRow): TimelineTitle {
           segment(isCommand ? "Running" : "Running tool:", { shimmer: true }),
           segment(content, { em: true, truncate: true }),
         ],
-        decorations: [
-          ...badges,
-          ...filterNull([durationDecoration(row.startedAt, row.completedAt)]),
-        ],
+        decorations: timing,
       });
     case "completed":
-      return makeTitle({
-        segments: [
-          segment(isCommand ? "Ran" : "Ran tool"),
-          segment(content, { em: true, truncate: true }),
-        ],
-        decorations: [
-          ...badges,
-          ...filterNull([durationDecoration(row.startedAt, row.completedAt)]),
-        ],
-      });
     case "error":
-      return makeTitle({
-        segments: [
-          segment(isCommand ? "Ran" : "Ran tool"),
-          segment(content, { em: true, truncate: true }),
-        ],
-        decorations: [
-          ...badges,
-          statusDecoration(
-            "error",
-            row.completedAt !== null ? row.completedAt - row.startedAt : null,
-          ),
-        ],
-      });
     case "interrupted":
       return makeTitle({
         segments: [
           segment(isCommand ? "Ran" : "Ran tool"),
           segment(content, { em: true, truncate: true }),
         ],
-        decorations: [
-          ...badges,
-          statusDecoration(
-            "interrupted",
-            row.completedAt !== null ? row.completedAt - row.startedAt : null,
-          ),
-        ],
+        decorations: timing,
       });
     default:
       return assertNever(status);
@@ -614,91 +584,47 @@ function mapSingleExplorationIntentTitle(
     status: row.status,
   });
 
-  const pending = status === "pending";
-
-  const detail = formatTimelineActivityIntentDetailParts({
-    intent,
-    pathMode: "compact",
-    pending,
-  });
-
-  const plainDetail = formatTimelineActivityIntentDetailParts({
-    intent,
-    pathMode: "full",
-    pending,
-  });
-
   const badges = badgeDecorations(row);
 
-  if (status === "denied") {
-    const verbContent = detail.prefix
-      ? `${detail.prefix} ${detail.content}`
-      : detail.content;
+  if (status === "denied" || status === "waiting") {
+    const verbContent = (pathMode: "compact" | "full") => {
+      const part = formatTimelineActivityIntentDetailParts({
+        intent,
+        pathMode,
+        pending: false,
+      });
 
-    const plainVerbContent = plainDetail.prefix
-      ? `${plainDetail.prefix} ${plainDetail.content}`
-      : plainDetail.content;
+      return part.prefix ? `${part.prefix} ${part.content}` : part.content;
+    };
 
-    return makeTitle({
-      segments: [
-        segment("Permission denied:"),
-        segment(verbContent, {
-          em: true,
-          truncate: true,
-          plainText: plainVerbContent,
-        }),
-      ],
-      decorations: badges,
-    });
-  }
-
-  if (status === "waiting") {
-    const verbContent = detail.prefix
-      ? `${detail.prefix} ${detail.content}`
-      : detail.content;
-
-    const plainVerbContent = plainDetail.prefix
-      ? `${plainDetail.prefix} ${plainDetail.content}`
-      : plainDetail.content;
-
-    return makeTitle({
-      segments: [
-        segment("Waiting for approval", { shimmer: true }),
-        segment("to use"),
-        segment(verbContent, {
-          em: true,
-          truncate: true,
-          plainText: plainVerbContent,
-        }),
-      ],
-      decorations: badges,
-    });
-  }
-
-  const segments: TimelineTitleSegment[] = [];
-
-  if (detail.prefix) {
-    segments.push(segment(detail.prefix, { shimmer: pending }));
-  }
-
-  segments.push(
-    segment(detail.content, {
-      em: false,
+    const subject = segment(verbContent("compact"), {
+      em: true,
       truncate: true,
-      plainText: plainDetail.content,
-    }),
-  );
+      plainText: verbContent("full"),
+    });
 
-  const decorations: TimelineTitleDecoration[] = [
-    ...badges,
-    ...(status === "error"
-      ? [statusDecoration("error", null)]
-      : status === "interrupted"
-        ? [statusDecoration("interrupted", null)]
-        : []),
-  ];
+    return makeTitle({
+      segments:
+        status === "denied"
+          ? [segment("Permission denied:"), subject]
+          : [
+              segment("Waiting for approval", { shimmer: true }),
+              segment("to use"),
+              subject,
+            ],
+      decorations: badges,
+    });
+  }
 
-  return makeTitle({ segments, decorations });
+  const failureStatus =
+    status === "error" || status === "interrupted" ? status : undefined;
+
+  return mapTimelineActivityIntentTitle({
+    intent,
+    pending: status === "pending",
+    badges,
+    ...(failureStatus ? { failureStatus } : {}),
+  });
 }
 
 function mapFileChangeTitle(row: TimelineFileChangeWorkRow): TimelineTitle {
@@ -784,169 +710,162 @@ function mapFileChangeTitle(row: TimelineFileChangeWorkRow): TimelineTitle {
   }
 }
 
-function mapWebSearchTitle(row: TimelineWebSearchWorkRow): TimelineTitle {
-  if (row.presentation) {
+const STATUS_VERBS = {
+  delegation: {
+    pending: "Running subagent:",
+    completed: "Ran subagent:",
+    error: "Failed subagent:",
+    interrupted: "Interrupted subagent:",
+  },
+  workflow: {
+    pending: "Running workflow:",
+    completed: "Ran workflow:",
+    error: "Failed workflow:",
+    interrupted: "Interrupted workflow:",
+  },
+  backgroundCommand: {
+    pending: "Running background command:",
+    completed: "Ran background command:",
+    error: "Background command failed:",
+    interrupted: "Background command interrupted:",
+  },
+  backgroundAgent: {
+    pending: "Running background agent:",
+    completed: "Ran background agent:",
+    error: "Background agent failed:",
+    interrupted: "Background agent interrupted:",
+  },
+  webSearch: {
+    pending: "Running web search:",
+    completed: "Ran web search:",
+    error: "Ran web search:",
+    interrupted: "Interrupted web search:",
+  },
+  webFetch: {
+    pending: "Fetching:",
+    completed: "Fetched:",
+    error: "Fetched:",
+    interrupted: "Interrupted fetch:",
+  },
+  imageView: {
+    pending: "Viewing image:",
+    completed: "Viewed image:",
+    error: "Viewed image:",
+    interrupted: "Interrupted image view:",
+  },
+  imageGeneration: {
+    pending: "Generating image",
+    completed: "Generated image",
+    error: "Image generation failed",
+    interrupted: "Interrupted image generation",
+  },
+} as const satisfies Record<string, Record<TimelineRowStatus, string>>;
+
+function statusVerbSegment(
+  verbs: Record<TimelineRowStatus, string>,
+  status: TimelineRowStatus,
+): TimelineTitleSegment {
+  return segment(verbs[status], { shimmer: status === "pending" });
+}
+
+function statusTimingDecorations(
+  status: TimelineRowStatus | "waiting" | "denied",
+  startedAt: number,
+  completedAt: number | null,
+): TimelineTitleDecoration[] {
+  const durationMs = completedAt !== null ? completedAt - startedAt : null;
+
+  if (status === "error" || status === "interrupted") {
+    return [statusDecoration(status, durationMs)];
+  }
+
+  return filterNull([durationDecoration(startedAt, completedAt)]);
+}
+
+function mapPresentedStatusTitle(args: {
+  presentation?: TimelineRowPresentation;
+  status: TimelineRowStatus;
+  startedAt: number;
+  completedAt: number | null;
+  presentedContent?: string;
+  presentedPlainContent?: string;
+  presentedEm?: boolean;
+  verbs: Record<TimelineRowStatus, string>;
+  subject: TimelineTitleSegment;
+}): TimelineTitle {
+  if (args.presentation) {
     return presentedTitle({
-      presentation: row.presentation,
-      status: row.status,
-      startedAt: row.startedAt,
-      completedAt: row.completedAt,
-      content: row.queries.join(", "),
-      em: false,
+      presentation: args.presentation,
+      status: args.status,
+      startedAt: args.startedAt,
+      completedAt: args.completedAt,
+      ...(args.presentedContent !== undefined
+        ? { content: args.presentedContent }
+        : {}),
+      ...(args.presentedPlainContent !== undefined
+        ? { plainContent: args.presentedPlainContent }
+        : {}),
+      em: args.presentedEm ?? false,
     });
   }
 
-  const query = row.queries.join(", ") || "web search";
-
-  const querySegment = segment(query, {
-    em: false,
-    truncate: true,
+  return makeTitle({
+    segments: [statusVerbSegment(args.verbs, args.status), args.subject],
+    decorations:
+      args.status === "pending"
+        ? []
+        : statusTimingDecorations(
+            args.status,
+            args.startedAt,
+            args.completedAt,
+          ),
   });
+}
 
-  switch (row.status) {
-    case "pending":
-      return makeTitle({
-        segments: [
-          segment("Running web search:", { shimmer: true }),
-          querySegment,
-        ],
-      });
-    case "completed":
-      return makeTitle({
-        segments: [segment("Ran web search:"), querySegment],
-        decorations: filterNull([
-          durationDecoration(row.startedAt, row.completedAt),
-        ]),
-      });
-    case "error":
-      return makeTitle({
-        segments: [segment("Ran web search:"), querySegment],
-        decorations: [
-          statusDecoration(
-            "error",
-            row.completedAt !== null ? row.completedAt - row.startedAt : null,
-          ),
-        ],
-      });
-    case "interrupted":
-      return makeTitle({
-        segments: [segment("Interrupted web search:"), querySegment],
-        decorations: [
-          statusDecoration(
-            "interrupted",
-            row.completedAt !== null ? row.completedAt - row.startedAt : null,
-          ),
-        ],
-      });
-    default:
-      return assertNever(row.status);
-  }
+function mapWebSearchTitle(row: TimelineWebSearchWorkRow): TimelineTitle {
+  const query = row.queries.join(", ");
+
+  return mapPresentedStatusTitle({
+    presentation: row.presentation,
+    status: row.status,
+    startedAt: row.startedAt,
+    completedAt: row.completedAt,
+    presentedContent: query,
+    verbs: STATUS_VERBS.webSearch,
+    subject: segment(query || "web search", { em: false, truncate: true }),
+  });
 }
 
 function mapWebFetchTitle(row: TimelineWebFetchWorkRow): TimelineTitle {
-  if (row.presentation) {
-    return presentedTitle({
-      presentation: row.presentation,
-      status: row.status,
-      startedAt: row.startedAt,
-      completedAt: row.completedAt,
-      content: row.url,
-      em: false,
-    });
-  }
-
-  const urlSegment = segment(row.url, { em: false, truncate: true });
-
-  switch (row.status) {
-    case "pending":
-      return makeTitle({
-        segments: [segment("Fetching:", { shimmer: true }), urlSegment],
-      });
-    case "completed":
-      return makeTitle({
-        segments: [segment("Fetched:"), urlSegment],
-        decorations: filterNull([
-          durationDecoration(row.startedAt, row.completedAt),
-        ]),
-      });
-    case "error":
-      return makeTitle({
-        segments: [segment("Fetched:"), urlSegment],
-        decorations: [
-          statusDecoration(
-            "error",
-            row.completedAt !== null ? row.completedAt - row.startedAt : null,
-          ),
-        ],
-      });
-    case "interrupted":
-      return makeTitle({
-        segments: [segment("Interrupted fetch:"), urlSegment],
-        decorations: [
-          statusDecoration(
-            "interrupted",
-            row.completedAt !== null ? row.completedAt - row.startedAt : null,
-          ),
-        ],
-      });
-    default:
-      return assertNever(row.status);
-  }
+  return mapPresentedStatusTitle({
+    presentation: row.presentation,
+    status: row.status,
+    startedAt: row.startedAt,
+    completedAt: row.completedAt,
+    presentedContent: row.url,
+    verbs: STATUS_VERBS.webFetch,
+    subject: segment(row.url, { em: false, truncate: true }),
+  });
 }
 
 function mapImageViewTitle(row: TimelineImageViewWorkRow): TimelineTitle {
-  if (row.presentation) {
-    return presentedTitle({
-      presentation: row.presentation,
-      status: row.status,
-      startedAt: row.startedAt,
-      completedAt: row.completedAt,
-      content: fileNameFromPath(row.path),
-      plainContent: row.path,
-    });
-  }
+  const compactPath = fileNameFromPath(row.path);
 
-  const pathSegment = segment(fileNameFromPath(row.path), {
-    em: false,
-    plainText: row.path,
-    truncate: true,
+  return mapPresentedStatusTitle({
+    presentation: row.presentation,
+    status: row.status,
+    startedAt: row.startedAt,
+    completedAt: row.completedAt,
+    presentedContent: compactPath,
+    presentedPlainContent: row.path,
+    presentedEm: true,
+    verbs: STATUS_VERBS.imageView,
+    subject: segment(compactPath, {
+      em: false,
+      plainText: row.path,
+      truncate: true,
+    }),
   });
-
-  switch (row.status) {
-    case "pending":
-      return makeTitle({
-        segments: [segment("Viewing image:", { shimmer: true }), pathSegment],
-      });
-    case "completed":
-      return makeTitle({
-        segments: [segment("Viewed image:"), pathSegment],
-        decorations: filterNull([
-          durationDecoration(row.startedAt, row.completedAt),
-        ]),
-      });
-    case "error":
-      return makeTitle({
-        segments: [segment("Viewed image:"), pathSegment],
-        decorations: [
-          statusDecoration(
-            "error",
-            row.completedAt !== null ? row.completedAt - row.startedAt : null,
-          ),
-        ],
-      });
-    case "interrupted":
-      return makeTitle({
-        segments: [segment("Interrupted image view:"), pathSegment],
-        decorations: [
-          statusDecoration(
-            "interrupted",
-            row.completedAt !== null ? row.completedAt - row.startedAt : null,
-          ),
-        ],
-      });
-    default:
-      return assertNever(row.status);
-  }
 }
 
 function mapImageGenerationTitle(
@@ -961,48 +880,13 @@ function mapImageGenerationTitle(
     });
   }
 
-  const label = (() => {
-    switch (row.status) {
-      case "pending":
-        return "Generating image";
-      case "completed":
-        return "Generated image";
-      case "error":
-        return "Image generation failed";
-      case "interrupted":
-        return "Interrupted image generation";
-      default:
-        return assertNever(row.status);
-    }
-  })();
-
   return makeTitle({
-    segments: [segment(label, { shimmer: row.status === "pending" })],
+    segments: [statusVerbSegment(STATUS_VERBS.imageGeneration, row.status)],
     decorations:
-      row.status === "error"
-        ? [statusDecoration("error", null)]
-        : row.status === "interrupted"
-          ? [statusDecoration("interrupted", null)]
-          : filterNull([durationDecoration(row.startedAt, row.completedAt)]),
+      row.status === "error" || row.status === "interrupted"
+        ? [statusDecoration(row.status, null)]
+        : filterNull([durationDecoration(row.startedAt, row.completedAt)]),
   });
-}
-
-function delegationVerbForStatus(status: TimelineRowStatus): {
-  text: string;
-  shimmer: boolean;
-} {
-  switch (status) {
-    case "pending":
-      return { text: "Running subagent:", shimmer: true };
-    case "completed":
-      return { text: "Ran subagent:", shimmer: false };
-    case "error":
-      return { text: "Failed subagent:", shimmer: false };
-    case "interrupted":
-      return { text: "Interrupted subagent:", shimmer: false };
-    default:
-      return assertNever(status);
-  }
 }
 
 function mapDelegationTitle(row: TimelineViewDelegationWorkRow): TimelineTitle {
@@ -1018,10 +902,8 @@ function mapDelegationTitle(row: TimelineViewDelegationWorkRow): TimelineTitle {
     });
   }
 
-  const verb = delegationVerbForStatus(row.status);
-
   const segments: TimelineTitleSegment[] = [
-    segment(verb.text, { shimmer: verb.shimmer }),
+    statusVerbSegment(STATUS_VERBS.delegation, row.status),
     segment(description, { em: true, truncate: true }),
   ];
 
@@ -1037,24 +919,6 @@ function mapDelegationTitle(row: TimelineViewDelegationWorkRow): TimelineTitle {
       durationDecoration(row.startedAt, row.completedAt),
     ]),
   });
-}
-
-function workflowVerbForStatus(status: TimelineRowStatus): {
-  text: string;
-  shimmer: boolean;
-} {
-  switch (status) {
-    case "pending":
-      return { text: "Running workflow:", shimmer: true };
-    case "completed":
-      return { text: "Ran workflow:", shimmer: false };
-    case "error":
-      return { text: "Failed workflow:", shimmer: false };
-    case "interrupted":
-      return { text: "Interrupted workflow:", shimmer: false };
-    default:
-      return assertNever(status);
-  }
 }
 
 function formatWorkflowAgentProgress(
@@ -1073,66 +937,13 @@ function formatWorkflowAgentProgress(
   return `(${done}/${agents.length} agents)`;
 }
 
-function backgroundCommandVerbForStatus(status: TimelineRowStatus): {
-  text: string;
-  shimmer: boolean;
-} {
-  switch (status) {
-    case "pending":
-      return { text: "Running background command:", shimmer: true };
-    case "completed":
-      return { text: "Ran background command:", shimmer: false };
-    case "error":
-      return { text: "Background command failed:", shimmer: false };
-    case "interrupted":
-      return { text: "Background command interrupted:", shimmer: false };
-    default:
-      return assertNever(status);
-  }
-}
-
-function backgroundAgentVerbForStatus(status: TimelineRowStatus): {
-  text: string;
-  shimmer: boolean;
-} {
-  switch (status) {
-    case "pending":
-      return { text: "Running background agent:", shimmer: true };
-    case "completed":
-      return { text: "Ran background agent:", shimmer: false };
-    case "error":
-      return { text: "Background agent failed:", shimmer: false };
-    case "interrupted":
-      return { text: "Background agent interrupted:", shimmer: false };
-    default:
-      return assertNever(status);
-  }
-}
-
-function mapBackgroundCommandTitle(
+function mapBackgroundTaskTitle(
   row: TimelineViewWorkflowWorkRow,
+  verbs: Record<TimelineRowStatus, string>,
 ): TimelineTitle {
-  const verb = backgroundCommandVerbForStatus(row.status);
-
   return makeTitle({
     segments: [
-      segment(verb.text, { shimmer: verb.shimmer }),
-      segment(row.description, { em: true, truncate: true }),
-    ],
-    decorations: filterNull([
-      durationDecoration(row.startedAt, row.completedAt),
-    ]),
-  });
-}
-
-function mapBackgroundAgentTitle(
-  row: TimelineViewWorkflowWorkRow,
-): TimelineTitle {
-  const verb = backgroundAgentVerbForStatus(row.status);
-
-  return makeTitle({
-    segments: [
-      segment(verb.text, { shimmer: verb.shimmer }),
+      statusVerbSegment(verbs, row.status),
       segment(row.description, { em: true, truncate: true }),
     ],
     decorations: filterNull([
@@ -1143,18 +954,17 @@ function mapBackgroundAgentTitle(
 
 function mapWorkflowTitle(row: TimelineViewWorkflowWorkRow): TimelineTitle {
   if (isBackgroundCommandTaskType(row.taskType)) {
-    return mapBackgroundCommandTitle(row);
+    return mapBackgroundTaskTitle(row, STATUS_VERBS.backgroundCommand);
   }
 
   if (isBackgroundAgentTaskType(row.taskType)) {
-    return mapBackgroundAgentTitle(row);
+    return mapBackgroundTaskTitle(row, STATUS_VERBS.backgroundAgent);
   }
 
-  const verb = workflowVerbForStatus(row.status);
   const name = row.workflowName ?? row.description;
 
   const segments: TimelineTitleSegment[] = [
-    segment(verb.text, { shimmer: verb.shimmer }),
+    statusVerbSegment(STATUS_VERBS.workflow, row.status),
     segment(name, { em: true, truncate: true }),
   ];
 

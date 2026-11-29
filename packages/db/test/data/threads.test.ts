@@ -41,24 +41,23 @@ import {
   listThreadSections,
   renameThreadSection,
 } from "../../src/data/thread-sections.js";
-import { createProject, markProjectDeleted } from "../../src/data/projects.js";
-import { upsertHost } from "../../src/data/hosts.js";
 import { createEnvironment } from "../../src/data/environments.js";
-import { createMigratedConnection } from "../helpers/migrated-connection.js";
+import { upsertHost } from "../../src/data/hosts.js";
+import { createProject, markProjectDeleted } from "../../src/data/projects.js";
+import { createDbHostAndProject as setup } from "../helpers/event-fixtures.js";
 
-function setup() {
-  const db = createMigratedConnection();
-
-  const host = upsertHost(db, noopNotifier, {
-    name: "test-host",
+function newThread(
+  db: ReturnType<typeof createConnection>,
+  projectId: string,
+  overrides: Partial<
+    Omit<Parameters<typeof createThread>[2], "projectId">
+  > = {},
+) {
+  return createThread(db, noopNotifier, {
+    projectId,
+    providerId: "codex",
+    ...overrides,
   });
-
-  const { project } = createProject(db, noopNotifier, {
-    name: "test-project",
-    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
-  });
-
-  return { db, host, project };
 }
 
 function mustCreateThreadSection(
@@ -86,11 +85,7 @@ function setupUpdateWork() {
   });
 
   const idleThread = () => {
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      environmentId: environment.id,
-    });
+    const thread = newThread(db, project.id, { environmentId: environment.id });
 
     db.update(threads)
       .set({ status: "idle" })
@@ -394,10 +389,7 @@ describe("threads", () => {
     const { db, project } = setup();
 
     for (const status of ["starting", "active", "stopping", "idle"] as const) {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const thread = newThread(db, project.id);
 
       db.update(threads)
         .set({ status, visibility: "hidden", archivedAt: 1 })
@@ -412,15 +404,9 @@ describe("threads", () => {
     const { db, project } = setup();
     const section = mustCreateThreadSection(db, "Managers");
 
-    const first = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      pinned: true,
-    });
+    const first = newThread(db, project.id, { pinned: true });
 
-    const second = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const second = newThread(db, project.id, {
       sectionId: section.id,
       pinned: true,
     });
@@ -444,10 +430,7 @@ describe("threads", () => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const thread = newThread(db, project.id);
 
       expect(hasActiveThreadAttention(db)).toBe(false);
 
@@ -474,11 +457,9 @@ describe("threads", () => {
       archiveThread(db, noopNotifier, thread.id);
       expect(hasActiveThreadAttention(db)).toBe(false);
 
-      const sideChat = createThread(db, noopNotifier, {
+      const sideChat = newThread(db, project.id, {
         originKind: "fork",
         originPluginId: "side-chat",
-        projectId: project.id,
-        providerId: "codex",
         sourceThreadId: thread.id,
         visibility: "hidden",
       });
@@ -497,10 +478,7 @@ describe("threads", () => {
   it("creates and retrieves a thread", () => {
     const { db, project } = setup();
 
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const thread = newThread(db, project.id);
 
     expect(isRawThreadId(thread.id)).toBe(true);
     expect(thread.status).toBe("starting");
@@ -517,18 +495,12 @@ describe("threads", () => {
   it("resolves only exact non-deleted mention thread rows", () => {
     const { db, project } = setup();
 
-    const visible = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const visible = newThread(db, project.id, {
       title: "Visible title",
       titleFallback: "Visible fallback",
     });
 
-    const deleted = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      title: "Deleted title",
-    });
+    const deleted = newThread(db, project.id, { title: "Deleted title" });
 
     markThreadDeleted(db, noopNotifier, { threadId: deleted.id });
 
@@ -555,21 +527,12 @@ describe("threads", () => {
   it("supports an explicit visible-only list with a hidden opt-in", () => {
     const { db, project } = setup();
 
-    const parent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const parent = newThread(db, project.id);
 
-    const visible = createThread(db, noopNotifier, {
-      parentThreadId: parent.id,
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const visible = newThread(db, project.id, { parentThreadId: parent.id });
 
-    const hidden = createThread(db, noopNotifier, {
+    const hidden = newThread(db, project.id, {
       parentThreadId: parent.id,
-      projectId: project.id,
-      providerId: "codex",
       visibility: "hidden",
     });
 
@@ -627,18 +590,14 @@ describe("threads", () => {
     const { db, project } = setup();
     const section = mustCreateThreadSection(db, "Work");
 
-    const createdInSection = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const createdInSection = newThread(db, project.id, {
       sectionId: section.id,
       visibility: "hidden",
     });
 
     expect(createdInSection.sectionId).toBe(section.id);
 
-    const movedIntoSection = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const movedIntoSection = newThread(db, project.id, {
       visibility: "hidden",
     });
 
@@ -651,10 +610,7 @@ describe("threads", () => {
   it("persists, reads, and clears the thread execution override", () => {
     const { db, project } = setup();
 
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "claude-code",
-    });
+    const thread = newThread(db, project.id, { providerId: "claude-code" });
 
     expect(getThreadExecutionOverride(db, thread.id)).toEqual({
       modelOverride: null,
@@ -706,10 +662,7 @@ describe("threads", () => {
         notifySystem: vi.fn(),
       };
 
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const thread = newThread(db, project.id);
 
       const pinned = pinThread(db, spy, {
         pinnedAt: 2_000,
@@ -747,31 +700,19 @@ describe("threads", () => {
       const { db, project } = setup();
       vi.setSystemTime(1_000);
 
-      const first = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const first = newThread(db, project.id);
 
       vi.setSystemTime(2_000);
 
-      const second = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const second = newThread(db, project.id);
 
       vi.setSystemTime(3_000);
 
-      const third = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const third = newThread(db, project.id);
 
       vi.setSystemTime(4_000);
 
-      const fourth = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const fourth = newThread(db, project.id);
 
       pinThread(db, noopNotifier, { threadId: first.id });
       pinThread(db, noopNotifier, { threadId: third.id });
@@ -794,25 +735,13 @@ describe("threads", () => {
       source: { type: "local_path", hostId: host.id, path: "/tmp/other" },
     });
 
-    const first = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const first = newThread(db, project.id);
 
-    const second = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const second = newThread(db, project.id);
 
-    const third = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const third = newThread(db, project.id);
 
-    const otherProjectThread = createThread(db, noopNotifier, {
-      projectId: otherProject.id,
-      providerId: "codex",
-    });
+    const otherProjectThread = newThread(db, otherProject.id);
 
     pinThread(db, noopNotifier, { threadId: first.id });
     pinThread(db, noopNotifier, { threadId: second.id });
@@ -840,25 +769,14 @@ describe("threads", () => {
   it("rejects pinned reorder for unpinned threads, stale neighbors, and hidden child pins", () => {
     const { db, project } = setup();
 
-    const pinned = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const pinned = newThread(db, project.id);
 
-    const unpinned = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const unpinned = newThread(db, project.id);
 
-    const pinnedParent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const pinnedParent = newThread(db, project.id);
 
-    const pinnedChild = createThread(db, noopNotifier, {
+    const pinnedChild = newThread(db, project.id, {
       parentThreadId: pinnedParent.id,
-      projectId: project.id,
-      providerId: "codex",
     });
 
     pinThread(db, noopNotifier, { threadId: pinned.id });
@@ -908,29 +826,19 @@ describe("threads", () => {
     const workSection = mustCreateThreadSection(db, "work");
     const playSection = mustCreateThreadSection(db, "play");
 
-    const archivedInWork = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const archivedInWork = newThread(db, project.id, {
       sectionId: workSection.id,
     });
 
-    const otherArchivedInWork = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const otherArchivedInWork = newThread(db, project.id, {
       sectionId: workSection.id,
     });
 
-    const archivedInPlay = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const archivedInPlay = newThread(db, project.id, {
       sectionId: playSection.id,
     });
 
-    createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      sectionId: workSection.id,
-    });
+    newThread(db, project.id, { sectionId: workSection.id });
     archiveThread(db, noopNotifier, archivedInWork.id);
     archiveThread(db, noopNotifier, otherArchivedInWork.id);
     archiveThread(db, noopNotifier, archivedInPlay.id);
@@ -958,16 +866,9 @@ describe("threads", () => {
     const { db, project } = setup();
     const section = mustCreateThreadSection(db, "work");
 
-    const looseArchived = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const looseArchived = newThread(db, project.id);
 
-    const sectioned = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      sectionId: section.id,
-    });
+    const sectioned = newThread(db, project.id, { sectionId: section.id });
 
     archiveThread(db, noopNotifier, looseArchived.id);
     archiveThread(db, noopNotifier, sectioned.id);
@@ -991,14 +892,8 @@ describe("threads", () => {
       source: { type: "local_path", hostId: host.id, path: "/tmp/other" },
     });
 
-    createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
-    createThread(db, noopNotifier, {
-      projectId: otherProject.id,
-      providerId: "codex",
-    });
+    newThread(db, project.id);
+    newThread(db, otherProject.id);
 
     expect(
       listThreadsWithPendingInteractionState(db, { projectId: project.id }),
@@ -1013,21 +908,11 @@ describe("threads", () => {
   it("filters threads by parent thread and archived state", () => {
     const { db, project } = setup();
 
-    const parent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const parent = newThread(db, project.id);
 
-    const child = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      parentThreadId: parent.id,
-    });
+    const child = newThread(db, project.id, { parentThreadId: parent.id });
 
-    createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    newThread(db, project.id);
     archiveThread(db, noopNotifier, child.id);
 
     expect(
@@ -1054,10 +939,7 @@ describe("threads", () => {
     const { db, project } = setup();
 
     const [kept, archived, deleted, other] = Array.from({ length: 4 }, () =>
-      createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      }),
+      newThread(db, project.id),
     );
 
     archiveThread(db, noopNotifier, archived!.id);
@@ -1086,21 +968,11 @@ describe("threads", () => {
   it("filters threads by parent presence", () => {
     const { db, project } = setup();
 
-    const parent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const parent = newThread(db, project.id);
 
-    const child = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      parentThreadId: parent.id,
-    });
+    const child = newThread(db, project.id, { parentThreadId: parent.id });
 
-    createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    newThread(db, project.id);
 
     const childThreads = listThreadsWithPendingInteractionState(db, {
       projectId: project.id,
@@ -1124,10 +996,7 @@ describe("threads", () => {
     const created: { id: string }[] = [];
 
     for (let index = 0; index < 5; index += 1) {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const thread = newThread(db, project.id);
 
       created.push(thread);
     }
@@ -1165,14 +1034,9 @@ describe("threads", () => {
   it("counts archived assigned child threads", () => {
     const { db, project } = setup();
 
-    const parent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const parent = newThread(db, project.id);
 
-    const archivedChild = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const archivedChild = newThread(db, project.id, {
       parentThreadId: parent.id,
     });
 
@@ -1188,14 +1052,9 @@ describe("threads", () => {
   it("excludes deleted assigned child threads", () => {
     const { db, project } = setup();
 
-    const parent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const parent = newThread(db, project.id);
 
-    const deletedChild = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const deletedChild = newThread(db, project.id, {
       parentThreadId: parent.id,
     });
 
@@ -1211,21 +1070,11 @@ describe("threads", () => {
   it("excludes assigned child threads under a different parent", () => {
     const { db, project } = setup();
 
-    const parent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const parent = newThread(db, project.id);
 
-    const otherParent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const otherParent = newThread(db, project.id);
 
-    createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      parentThreadId: otherParent.id,
-    });
+    newThread(db, project.id, { parentThreadId: otherParent.id });
 
     expect(
       countNonDeletedAssignedChildThreads(db, {
@@ -1261,16 +1110,12 @@ describe("threads", () => {
       },
     });
 
-    const directThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const directThread = newThread(db, project.id, {
       environmentId: directEnvironment.id,
-      providerId: "codex",
     });
 
-    const worktreeThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const worktreeThread = newThread(db, project.id, {
       environmentId: worktreeEnvironment.id,
-      providerId: "codex",
     });
 
     const environmentIdentityByThreadId = new Map(
@@ -1312,10 +1157,7 @@ describe("threads", () => {
       notifySystem: vi.fn(),
     };
 
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const thread = newThread(db, project.id);
 
     const section = mustCreateThreadSection(db, "Work/Q3");
 
@@ -1362,11 +1204,7 @@ describe("threads", () => {
     const { db, project } = setup();
     const section = mustCreateThreadSection(db, "Work");
 
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      sectionId: section.id,
-    });
+    const thread = newThread(db, project.id, { sectionId: section.id });
 
     const result = renameThreadSection(db, noopNotifier, {
       id: section.id,
@@ -1416,15 +1254,9 @@ describe("threads", () => {
     const section = mustCreateThreadSection(db, "Work");
     const siblingSection = mustCreateThreadSection(db, "Work / Q3");
 
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      sectionId: section.id,
-    });
+    const thread = newThread(db, project.id, { sectionId: section.id });
 
-    const siblingThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const siblingThread = newThread(db, project.id, {
       sectionId: siblingSection.id,
     });
 
@@ -1446,15 +1278,9 @@ describe("threads", () => {
     const { db, project } = setup();
     const section = mustCreateThreadSection(db, "Work");
 
-    const visible = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      sectionId: section.id,
-    });
+    const visible = newThread(db, project.id, { sectionId: section.id });
 
-    const hidden = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const hidden = newThread(db, project.id, {
       sectionId: section.id,
       visibility: "hidden",
     });
@@ -1488,15 +1314,9 @@ describe("threads", () => {
 
     const section = mustCreateThreadSection(db, "Work");
 
-    const projectThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-      sectionId: section.id,
-    });
+    const projectThread = newThread(db, project.id, { sectionId: section.id });
 
-    const otherProjectThread = createThread(db, noopNotifier, {
-      projectId: otherProject.id,
-      providerId: "codex",
+    const otherProjectThread = newThread(db, otherProject.id, {
       sectionId: section.id,
     });
 
@@ -1523,15 +1343,9 @@ describe("threads", () => {
       notifySystem: vi.fn(),
     };
 
-    const parentThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const parentThread = newThread(db, project.id);
 
-    const childThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const childThread = newThread(db, project.id);
 
     updateThread(db, spy, childThread.id, {
       parentThreadId: parentThread.id,
@@ -1563,10 +1377,7 @@ describe("threads", () => {
       status: "ready",
     });
 
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const thread = newThread(db, project.id);
 
     updateThread(db, spy, thread.id, {
       environmentId: environment.id,
@@ -1586,10 +1397,7 @@ describe("threads", () => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const thread = newThread(db, project.id);
 
       updateThread(db, noopNotifier, thread.id, {
         lastReadAt: thread.latestAttentionAt,
@@ -1617,10 +1425,7 @@ describe("threads", () => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-      });
+      const thread = newThread(db, project.id);
 
       updateThread(db, noopNotifier, thread.id, {
         lastReadAt: null,
@@ -1643,10 +1448,7 @@ describe("threads", () => {
   it("deletes a thread", () => {
     const { db, project } = setup();
 
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const thread = newThread(db, project.id);
 
     expect(deleteThread(db, noopNotifier, thread.id)).toBe(true);
     expect(getThread(db, thread.id)).toBeNull();
@@ -1656,10 +1458,7 @@ describe("threads", () => {
   it("marks a thread deleted and hides it from public list queries", () => {
     const { db, project } = setup();
 
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const thread = newThread(db, project.id);
 
     const deleted = markThreadDeleted(db, noopNotifier, {
       threadId: thread.id,
@@ -1675,10 +1474,7 @@ describe("threads", () => {
   it("unarchives a thread", () => {
     const { db, project } = setup();
 
-    const thread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const thread = newThread(db, project.id);
 
     archiveThread(db, noopNotifier, thread.id);
 
@@ -1698,24 +1494,18 @@ describe("threads", () => {
       status: "ready",
     });
 
-    const liveThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const liveThread = newThread(db, project.id, {
       environmentId: environment.id,
-      providerId: "codex",
       status: "idle",
     });
 
-    const archivedThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const archivedThread = newThread(db, project.id, {
       environmentId: environment.id,
-      providerId: "codex",
       status: "idle",
     });
 
-    const deletedThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const deletedThread = newThread(db, project.id, {
       environmentId: environment.id,
-      providerId: "codex",
       status: "idle",
     });
 
@@ -1756,16 +1546,12 @@ describe("threads", () => {
       status: "ready",
     });
 
-    const matchingThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const matchingThread = newThread(db, project.id, {
       environmentId: environment.id,
-      providerId: "codex",
     });
 
-    const otherThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const otherThread = newThread(db, project.id, {
       environmentId: otherEnvironment.id,
-      providerId: "codex",
     });
 
     expect(
@@ -1804,23 +1590,15 @@ describe("threads", () => {
       status: "ready",
     });
 
-    const activeThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const activeThread = newThread(db, project.id, {
       environmentId: environment.id,
-      providerId: "codex",
     });
 
-    const stoppingThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const stoppingThread = newThread(db, project.id, {
       environmentId: environment.id,
-      providerId: "codex",
     });
 
-    createThread(db, noopNotifier, {
-      projectId: project.id,
-      environmentId: otherEnvironment.id,
-      providerId: "codex",
-    });
+    newThread(db, project.id, { environmentId: otherEnvironment.id });
     requireThreadLifecycleEventApplied(
       applyThreadLifecycleEvent(db, noopNotifier, {
         event: { type: "stop.requested" },
@@ -1854,28 +1632,20 @@ describe("threads", () => {
       status: "destroyed",
     });
 
-    const activeThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const activeThread = newThread(db, project.id, {
       environmentId: environment.id,
-      providerId: "codex",
     });
 
-    const destroyedEnvironmentThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const destroyedEnvironmentThread = newThread(db, project.id, {
       environmentId: destroyedEnvironment.id,
-      providerId: "codex",
     });
 
-    const archivedThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const archivedThread = newThread(db, project.id, {
       environmentId: environment.id,
-      providerId: "codex",
     });
 
-    const deletedThread = createThread(db, noopNotifier, {
-      projectId: project.id,
+    const deletedThread = newThread(db, project.id, {
       environmentId: environment.id,
-      providerId: "codex",
     });
 
     archiveThread(db, noopNotifier, archivedThread.id);
@@ -1900,11 +1670,7 @@ describe("thread lifecycle transitions and read state", () => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
-      const activeThread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        status: "active",
-      });
+      const activeThread = newThread(db, project.id, { status: "active" });
 
       updateThread(db, noopNotifier, activeThread.id, {
         lastReadAt: activeThread.latestAttentionAt,
@@ -1952,11 +1718,7 @@ describe("thread lifecycle transitions and read state", () => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
-      const stoppingThread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        status: "stopping",
-      });
+      const stoppingThread = newThread(db, project.id, { status: "stopping" });
 
       updateThread(db, noopNotifier, stoppingThread.id, {
         lastReadAt: stoppingThread.latestAttentionAt,
@@ -1985,14 +1747,9 @@ describe("thread originKind", () => {
   it("persists and filters by originKind", () => {
     const { db, project } = setup();
 
-    const parent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const parent = newThread(db, project.id);
 
-    const fork = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const fork = newThread(db, project.id, {
       parentThreadId: parent.id,
       originKind: "fork",
     });
@@ -2020,22 +1777,15 @@ describe("thread originKind", () => {
   it("filters listings by originPluginId", () => {
     const { db, project } = setup();
 
-    const parent = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const parent = newThread(db, project.id);
 
-    const ownFork = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const ownFork = newThread(db, project.id, {
       parentThreadId: parent.id,
       originKind: "fork",
       originPluginId: "side-chat",
     });
 
-    createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    newThread(db, project.id, {
       parentThreadId: parent.id,
       originKind: "fork",
       originPluginId: "some-other-plugin",

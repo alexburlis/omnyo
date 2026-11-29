@@ -864,16 +864,14 @@ function resultPrimary(
   if (
     facts.waiters.length === 0 &&
     ownerAsk(facts) === null &&
-    facts.assessment.fresh &&
-    facts.assessment.availability === "available" &&
+    isAssessed(facts) &&
     facts.assessment.archiveReady &&
     facts.assessment.archiveEligible
   )
     return { kind: "archive" };
 
   if (
-    facts.assessment.fresh &&
-    facts.assessment.availability === "available" &&
+    isAssessed(facts) &&
     !facts.assessment.archiveReady &&
     facts.assessment.suggestion
   )
@@ -882,10 +880,31 @@ function resultPrimary(
   return { kind: "your-call" };
 }
 
+function isAssessed(facts: InboxFamilyFacts): boolean {
+  return (
+    facts.assessment.fresh && facts.assessment.availability === "available"
+  );
+}
+
+function deriveCheckingState(facts: InboxFamilyFacts): {
+  checkingWaitId: string | null;
+  checking: boolean;
+} {
+  const checkingWaitId =
+    facts.chats.find((chat) => chat.isRoot)?.checkingWaitId ?? null;
+
+  return {
+    checkingWaitId,
+    checking:
+      checkingWaitId !== null &&
+      !facts.chats.some((chat) => !chat.isRoot && chat.running),
+  };
+}
+
 function notAssessedReason(facts: InboxFamilyFacts): string | null {
   const { assessment } = facts;
 
-  if (assessment.fresh && assessment.availability === "available") return null;
+  if (isAssessed(facts)) return null;
 
   if (assessment.availability === "missing") return null;
 
@@ -1307,12 +1326,7 @@ export function decideInboxState(
 
   if (ask) return result("needs-you", "ask", ask);
 
-  const checkingWaitId =
-    facts.chats.find((chat) => chat.isRoot)?.checkingWaitId ?? null;
-
-  const checking =
-    checkingWaitId !== null &&
-    !facts.chats.some((chat) => !chat.isRoot && chat.running);
+  const { checkingWaitId, checking } = deriveCheckingState(facts);
 
   const running = facts.chats.find((chat) => chat.running);
   const working = facts.chats.find((chat) => chat.working);
@@ -1489,14 +1503,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
   const running = facts.chats.find((chat) => chat.running);
   const snoozed = snoozedQuestion(facts);
 
-  const checkingWaitId =
-    facts.chats.find((chat) => chat.isRoot)?.checkingWaitId ?? null;
-
-  const descendantOwnerWork = facts.chats.some(
-    (chat) => !chat.isRoot && chat.running,
-  );
-
-  const checking = checkingWaitId !== null && !descendantOwnerWork;
+  const { checkingWaitId, checking } = deriveCheckingState(facts);
   const working = facts.chats.find((chat) => chat.working);
 
   const onlyWorkReports = receipts.every((receipt) =>
@@ -1643,23 +1650,46 @@ function strongestMember(
   };
 }
 
-function groupIncidents(entries: readonly InboxEntry[]): InboxEntry[] {
+function groupEntriesBy(
+  entries: readonly InboxEntry[],
+  getKey: (item: InboxEntry) => string | null,
+): { grouped: InboxEntry[][]; ungrouped: InboxEntry[] } {
   const groups = new Map<string, InboxEntry[]>();
-  const rest: InboxEntry[] = [];
+  const ungrouped: InboxEntry[] = [];
 
-  for (const item of entries)
-    if (item.card?.kind === "problem" && item.incident !== null)
-      groups.set(item.incident.key, [
-        ...(groups.get(item.incident.key) ?? []),
-        item,
-      ]);
-    else rest.push(item);
+  for (const item of entries) {
+    const key = getKey(item);
 
-  for (const members of groups.values()) {
-    const ordered = [...members].sort(
-      (a, b) => a.sortAt - b.sortAt || a.threadId.localeCompare(b.threadId),
-    );
+    if (key === null) {
+      ungrouped.push(item);
 
+      continue;
+    }
+
+    const bucket = groups.get(key);
+
+    if (bucket) bucket.push(item);
+    else groups.set(key, [item]);
+  }
+
+  return { grouped: [...groups.values()], ungrouped };
+}
+
+function sortBySortAtAndThread(members: readonly InboxEntry[]): InboxEntry[] {
+  return [...members].sort(
+    (a, b) => a.sortAt - b.sortAt || a.threadId.localeCompare(b.threadId),
+  );
+}
+
+function groupIncidents(entries: readonly InboxEntry[]): InboxEntry[] {
+  const { grouped, ungrouped: rest } = groupEntriesBy(entries, (item) =>
+    item.card?.kind === "problem" && item.incident !== null
+      ? item.incident.key
+      : null,
+  );
+
+  for (const members of grouped) {
+    const ordered = sortBySortAtAndThread(members);
     const first = ordered[0];
 
     if (members.length < 2 || first?.card == null || first.incident === null) {
@@ -1701,35 +1731,24 @@ function groupIncidents(entries: readonly InboxEntry[]): InboxEntry[] {
 }
 
 function groupRuns(entries: readonly InboxEntry[]): InboxEntry[] {
-  const groups = new Map<string, InboxEntry[]>();
-  const rest: InboxEntry[] = [];
-
-  for (const item of entries) {
+  const { grouped, ungrouped: rest } = groupEntriesBy(entries, (item) => {
     const kind = item.card?.kind;
 
-    if (
-      item.automationId !== null &&
+    return item.automationId !== null &&
       (kind === "result" || kind === "returned") &&
       item.card?.primary.kind !== "accept-proposal"
-    )
-      groups.set(item.automationId, [
-        ...(groups.get(item.automationId) ?? []),
-        item,
-      ]);
-    else rest.push(item);
-  }
+      ? item.automationId
+      : null;
+  });
 
-  for (const members of groups.values()) {
+  for (const members of grouped) {
     if (members.length < 2) {
       rest.push(...members);
 
       continue;
     }
 
-    const ordered = [...members].sort(
-      (a, b) => a.sortAt - b.sortAt || a.threadId.localeCompare(b.threadId),
-    );
-
+    const ordered = sortBySortAtAndThread(members);
     const latest = ordered.at(-1);
     const first = ordered[0];
 
@@ -1739,8 +1758,6 @@ function groupRuns(entries: readonly InboxEntry[]): InboxEntry[] {
     const done = ordered.filter(
       (item) => item.card?.primary.kind === "archive",
     );
-
-    const older = ordered.slice(0, -1);
 
     const primary: InboxPrimary =
       done.length > 0
@@ -1752,7 +1769,7 @@ function groupRuns(entries: readonly InboxEntry[]): InboxEntry[] {
         : {
             kind: "archive-runs",
             mode: "older",
-            threadIds: older.map((item) => item.threadId),
+            threadIds: ordered.slice(0, -1).map((item) => item.threadId),
           };
 
     const runs = ordered.map(memberOf);
@@ -1872,107 +1889,84 @@ export const INBOX_CALLER_AUTOMATION_RUN_HEADER = "x-omnyo-automation-run-id";
 
 export const INBOX_CALLER_PLUGIN_HEADER = "x-omnyo-caller-plugin";
 
-const receiptIdsSchema = z.array(z.string().min(1)).max(200);
+const nonEmptyString = z.string().min(1);
 
-const latchSchema = z.string().min(1).optional();
+const positiveInt = z.number().int().positive();
+
+const receiptIdsSchema = z.array(nonEmptyString).max(200);
+
+const latchSchema = nonEmptyString.optional();
+
+const actBase = {
+  threadId: nonEmptyString,
+  displayedReceiptIds: receiptIdsSchema,
+  latch: latchSchema,
+};
+
+const actWaitBase = {
+  ...actBase,
+  waitId: nonEmptyString,
+};
 
 export const inboxActRequestSchema = z.discriminatedUnion("action", [
-  z.object({
-    action: z.literal("ok"),
-    threadId: z.string().min(1),
-    displayedReceiptIds: receiptIdsSchema,
-    latch: latchSchema,
-  }),
+  z.object({ action: z.literal("ok"), ...actBase }),
   z.object({
     action: z.literal("archive"),
-    threadId: z.string().min(1),
-    displayedReceiptIds: receiptIdsSchema,
+    ...actBase,
     stopRunning: z.boolean().default(false),
-    latch: latchSchema,
   }),
-  z.object({
-    action: z.literal("wait"),
-    threadId: z.string().min(1),
-    displayedReceiptIds: receiptIdsSchema,
-    until: z.number().int().positive(),
-    latch: latchSchema,
-  }),
+  z.object({ action: z.literal("wait"), ...actBase, until: positiveInt }),
   z.object({
     action: z.literal("wait-report"),
-    threadId: z.string().min(1),
-    displayedReceiptIds: receiptIdsSchema,
+    ...actBase,
     event: z.string().trim().min(1).max(INBOX_FOR_TEXT_MAX),
-    latch: latchSchema,
   }),
-  z.object({
-    action: z.literal("accept-proposal"),
-    threadId: z.string().min(1),
-    waitId: z.string().min(1),
-    displayedReceiptIds: receiptIdsSchema,
-    latch: latchSchema,
-  }),
+  z.object({ action: z.literal("accept-proposal"), ...actWaitBase }),
   z.object({
     action: z.literal("keep-waiting"),
-    threadId: z.string().min(1),
-    waitId: z.string().min(1),
-    until: z.number().int().positive(),
-    displayedReceiptIds: receiptIdsSchema,
-    latch: latchSchema,
+    ...actWaitBase,
+    until: positiveInt,
   }),
-  z.object({
-    action: z.literal("remind-later"),
-    threadId: z.string().min(1),
-    waitId: z.string().min(1),
-    displayedReceiptIds: receiptIdsSchema,
-    latch: latchSchema,
-  }),
+  z.object({ action: z.literal("remind-later"), ...actWaitBase }),
   z.object({
     action: z.literal("happened"),
-    threadId: z.string().min(1),
-    waitId: z.string().min(1),
+    threadId: nonEmptyString,
+    waitId: nonEmptyString,
     note: z.string().trim().max(4000).nullable().default(null),
   }),
   z.object({
     action: z.literal("shelf"),
-    threadId: z.string().min(1),
+    threadId: nonEmptyString,
     shelved: z.boolean(),
   }),
   z.object({
     action: z.literal("snooze-question"),
-    threadId: z.string().min(1),
-    questionId: z.string().min(1),
-    until: z.number().int().positive(),
+    threadId: nonEmptyString,
+    questionId: nonEmptyString,
+    until: positiveInt,
     latch: latchSchema,
   }),
   z.object({
     action: z.literal("cancel-wait"),
-    threadId: z.string().min(1),
-    waitId: z.string().min(1),
+    threadId: nonEmptyString,
+    waitId: nonEmptyString,
   }),
   z.object({
     action: z.literal("resume"),
-    threadId: z.string().min(1),
-    targetThreadId: z.string().min(1),
-    displayedReceiptIds: receiptIdsSchema,
-    latch: latchSchema,
+    ...actBase,
+    targetThreadId: nonEmptyString,
   }),
-  z.object({
-    action: z.literal("continue-with-result"),
-    threadId: z.string().min(1),
-    waitId: z.string().min(1),
-    displayedReceiptIds: receiptIdsSchema,
-    latch: latchSchema,
-  }),
+  z.object({ action: z.literal("continue-with-result"), ...actWaitBase }),
   z.object({
     action: z.literal("archive-runs"),
-    threadId: z.string().min(1),
-    threadIds: z.array(z.string().min(1)).min(1).max(100),
+    threadId: nonEmptyString,
+    threadIds: z.array(nonEmptyString).min(1).max(100),
     latch: latchSchema,
   }),
   z.object({
     action: z.literal("resume-all-at-reset"),
-    threadId: z.string().min(1),
-    threadIds: z.array(z.string().min(1)).min(2).max(100),
+    threadId: nonEmptyString,
+    threadIds: z.array(nonEmptyString).min(2).max(100),
     latch: latchSchema,
   }),
 ]);

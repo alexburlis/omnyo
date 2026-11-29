@@ -293,3 +293,53 @@ export function defineRoute<
 ): RouteDefinition<Path, Method, Request, Response> {
   return definition;
 }
+
+function createMethodRoute<const Method extends RouteMethod>(method: Method) {
+  function route<
+    const Path extends string,
+    const Response extends RouteResponseDefinition,
+  >(
+    path: Path,
+    response: Response,
+  ): RouteDefinition<Path, Method, NoRouteRequest<EmptyInput>, Response>;
+  function route<
+    const Path extends string,
+    const Request extends AnyRouteRequestDescriptor,
+    const Response extends RouteResponseDefinition,
+  >(
+    path: Path,
+    request: Request,
+    response: Response,
+  ): RouteDefinition<Path, Method, Request, Response>;
+  function route(
+    path: string,
+    requestOrResponse: AnyRouteRequestDescriptor | RouteResponseDefinition,
+    maybeResponse?: RouteResponseDefinition,
+  ): RouteDefinition<string, Method, any, any> {
+    if (maybeResponse !== undefined) {
+      return {
+        path,
+        method,
+        request: requestOrResponse as AnyRouteRequestDescriptor,
+        response: maybeResponse,
+      };
+    }
+
+    return {
+      path,
+      method,
+      request: noRequest(),
+      response: requestOrResponse as RouteResponseDefinition,
+    };
+  }
+
+  return route;
+}
+
+export const getRoute = createMethodRoute("get");
+
+export const postRoute = createMethodRoute("post");
+
+export const patchRoute = createMethodRoute("patch");
+
+export const deleteRoute = createMethodRoute("delete");

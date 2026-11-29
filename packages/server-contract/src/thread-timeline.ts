@@ -351,19 +351,37 @@ export const timelineOutputPreviewSchema = z.object({
 
 export type TimelineOutputPreview = z.infer<typeof timelineOutputPreviewSchema>;
 
-export const timelineCommandWorkRowSchema = timelineWorkRowBaseSchema.extend({
-  workKind: z.literal("command"),
-  callId: z.string(),
+function workRowWithCallId<
+  const WorkKind extends string,
+  Shape extends z.ZodRawShape,
+>(workKind: WorkKind, shape: Shape) {
+  return timelineWorkRowBaseSchema.extend({
+    workKind: z.literal(workKind),
+    callId: z.string(),
+    ...shape,
+    ...timelineRowPresentationField,
+  });
+}
+
+function completedWorkRow<
+  const WorkKind extends string,
+  Shape extends z.ZodRawShape,
+>(workKind: WorkKind, shape: Shape) {
+  return workRowWithCallId(workKind, {
+    ...shape,
+    completedAt: z.number().nullable(),
+  });
+}
+
+export const timelineCommandWorkRowSchema = completedWorkRow("command", {
   command: z.string(),
   cwd: z.string().nullable(),
   source: z.string().nullable(),
   output: z.string(),
   outputPreview: timelineOutputPreviewSchema.optional(),
   exitCode: z.number().nullable(),
-  completedAt: z.number().nullable(),
   approvalStatus: timelineApprovalStatusSchema,
   activityIntents: z.array(timelineActivityIntentSchema),
-  ...timelineRowPresentationField,
   ...timelineContentDeferredField,
 });
 
@@ -371,30 +389,24 @@ export type TimelineCommandWorkRow = z.infer<
   typeof timelineCommandWorkRowSchema
 >;
 
-export const timelineToolWorkRowSchema = timelineWorkRowBaseSchema.extend({
-  workKind: z.literal("tool"),
-  callId: z.string(),
+export const timelineToolWorkRowSchema = completedWorkRow("tool", {
   toolName: z.string(),
   toolArgs: z.record(z.string(), jsonValueSchema).nullable(),
   output: z.string(),
   outputPreview: timelineOutputPreviewSchema.optional(),
-  completedAt: z.number().nullable(),
   approvalStatus: timelineApprovalStatusSchema,
-  ...timelineRowPresentationField,
   ...timelineContentDeferredField,
 });
 
 export type TimelineToolWorkRow = z.infer<typeof timelineToolWorkRowSchema>;
 
-export const timelineFileChangeWorkRowSchema = timelineWorkRowBaseSchema.extend(
+export const timelineFileChangeWorkRowSchema = workRowWithCallId(
+  "file-change",
   {
-    workKind: z.literal("file-change"),
-    callId: z.string(),
     change: timelineFileChangeSchema,
     stdout: z.string().nullable(),
     stderr: z.string().nullable(),
     approvalStatus: timelineApprovalStatusSchema,
-    ...timelineRowPresentationField,
     ...timelineContentDeferredField,
   },
 );
@@ -403,93 +415,67 @@ export type TimelineFileChangeWorkRow = z.infer<
   typeof timelineFileChangeWorkRowSchema
 >;
 
-export const timelineWebSearchWorkRowSchema = timelineWorkRowBaseSchema.extend({
-  workKind: z.literal("web-search"),
-  callId: z.string(),
+export const timelineWebSearchWorkRowSchema = completedWorkRow("web-search", {
   queries: z.array(z.string()),
-  completedAt: z.number().nullable(),
-  ...timelineRowPresentationField,
 });
 
 export type TimelineWebSearchWorkRow = z.infer<
   typeof timelineWebSearchWorkRowSchema
 >;
 
-export const timelineWebFetchWorkRowSchema = timelineWorkRowBaseSchema.extend({
-  workKind: z.literal("web-fetch"),
-  callId: z.string(),
+export const timelineWebFetchWorkRowSchema = completedWorkRow("web-fetch", {
   url: z.string(),
   prompt: z.string().nullable(),
   pattern: z.string().nullable(),
-  completedAt: z.number().nullable(),
-  ...timelineRowPresentationField,
 });
 
 export type TimelineWebFetchWorkRow = z.infer<
   typeof timelineWebFetchWorkRowSchema
 >;
 
-export const timelineImageViewWorkRowSchema = timelineWorkRowBaseSchema.extend({
-  workKind: z.literal("image-view"),
-  callId: z.string(),
+export const timelineImageViewWorkRowSchema = completedWorkRow("image-view", {
   path: z.string(),
-  completedAt: z.number().nullable(),
-  ...timelineRowPresentationField,
 });
 
 export type TimelineImageViewWorkRow = z.infer<
   typeof timelineImageViewWorkRowSchema
 >;
 
-export const timelineImageGenerationWorkRowSchema =
-  timelineWorkRowBaseSchema.extend({
-    workKind: z.literal("image-generation"),
-    callId: z.string(),
+export const timelineImageGenerationWorkRowSchema = completedWorkRow(
+  "image-generation",
+  {
     prompt: z.string().nullable(),
     path: z.string().nullable(),
     error: z.string().nullable(),
     transparentBackground: z.boolean(),
-    completedAt: z.number().nullable(),
-    ...timelineRowPresentationField,
-  });
+  },
+);
 
 export type TimelineImageGenerationWorkRow = z.infer<
   typeof timelineImageGenerationWorkRowSchema
 >;
 
-export const timelineFileReadWorkRowSchema = timelineWorkRowBaseSchema.extend({
-  workKind: z.literal("file-read"),
-  callId: z.string(),
+export const timelineFileReadWorkRowSchema = completedWorkRow("file-read", {
   path: z.string(),
   cmd: z.string().nullable(),
-  completedAt: z.number().nullable(),
-  ...timelineRowPresentationField,
 });
 
 export type TimelineFileReadWorkRow = z.infer<
   typeof timelineFileReadWorkRowSchema
 >;
 
-export const timelineSearchWorkRowSchema = timelineWorkRowBaseSchema.extend({
-  workKind: z.literal("search"),
-  callId: z.string(),
+export const timelineSearchWorkRowSchema = completedWorkRow("search", {
   mode: threadEventSearchModeSchema,
   query: z.string(),
   path: z.string().nullable(),
   cmd: z.string().nullable(),
-  completedAt: z.number().nullable(),
-  ...timelineRowPresentationField,
 });
 
 export type TimelineSearchWorkRow = z.infer<typeof timelineSearchWorkRowSchema>;
 
-export const timelinePlanStepsWorkRowSchema = timelineWorkRowBaseSchema.extend({
-  workKind: z.literal("plan-steps"),
-  callId: z.string(),
+export const timelinePlanStepsWorkRowSchema = completedWorkRow("plan-steps", {
   steps: z.array(threadEventPlanStepSchema),
   explanation: z.string().nullable(),
-  completedAt: z.number().nullable(),
-  ...timelineRowPresentationField,
 });
 
 export type TimelinePlanStepsWorkRow = z.infer<

@@ -113,6 +113,29 @@ function createFetchQueue(
   return { fetch: fetchMock, requests };
 }
 
+function createTestSdk(
+  responses: readonly QueuedJsonResponse[],
+  baseUrl = "http://omnyo.test",
+) {
+  const queue = createFetchQueue(responses);
+
+  const sdk = createOmnyoSdk({
+    transport: createHttpTransport({
+      baseUrl,
+      fetch: queue.fetch,
+      runtime: "node",
+    }),
+  });
+
+  return { queue, sdk };
+}
+
+const HOST_ENV_UNMANAGED = {
+  type: "host" as const,
+  hostId: "host_123",
+  workspace: { type: "unmanaged" as const, path: null },
+};
+
 describe("server export names", () => {
   it.each([
     { disposition: null, fileName: "omnyo-server-export" },
@@ -169,15 +192,10 @@ describe("@omnyo/sdk", () => {
       acknowledged: true,
     };
 
-    const queue = createFetchQueue([{ body: listed }, { body: acknowledged }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([
+      { body: listed },
+      { body: acknowledged },
+    ]);
 
     await expect(
       sdk.experimental_inbox.failures({ threadId: "thr_child" }),
@@ -208,7 +226,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("preserves failure acknowledgment refusals without retrying", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       {
         status: 409,
         body: {
@@ -217,14 +235,6 @@ describe("@omnyo/sdk", () => {
         },
       },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(
       sdk.experimental_inbox.acknowledgeFailure({
@@ -251,15 +261,7 @@ describe("@omnyo/sdk", () => {
       nextCursor: "next",
     };
 
-    const queue = createFetchQueue([{ body: response }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: response }]);
 
     await expect(
       sdk.experimental_promptHistory.list({ cursor: "abc", limit: "25" }),
@@ -305,15 +307,7 @@ describe("@omnyo/sdk", () => {
       },
     };
 
-    const queue = createFetchQueue([{ body: creating }, { body: host }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: creating }, { body: host }]);
 
     expect(
       await sdk.hosts.experimental_create({
@@ -339,17 +333,9 @@ describe("@omnyo/sdk", () => {
   });
 
   it("requests a machine join code without a host type", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: { joinCode: "one", hostId: "host_1", expiresAt: 1 } },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await sdk.hosts.createJoinCode();
 
@@ -499,15 +485,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("sends thread pane presentation actions through the typed transport", async () => {
-    const queue = createFetchQueue([{ body: { delivered: 3 } }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: { delivered: 3 } }]);
 
     await expect(
       sdk.threads.paneAction({
@@ -525,15 +503,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("maps thread event filters and reverse pagination onto the public query", async () => {
-    const queue = createFetchQueue([{ body: [] }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: [] }]);
 
     await expect(
       sdk.threads.events.list({
@@ -641,15 +611,7 @@ describe("@omnyo/sdk", () => {
       },
     };
 
-    const queue = createFetchQueue([{ body: appearance }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: appearance }]);
 
     await expect(
       sdk.theme.set({ themeId: "nord", faviconColor: "teal" }),
@@ -688,15 +650,10 @@ describe("@omnyo/sdk", () => {
       },
     };
 
-    const queue = createFetchQueue([{ body: current }, { body: updated }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([
+      { body: current },
+      { body: updated },
+    ]);
 
     await expect(sdk.theme.set("nord")).resolves.toEqual(updated);
     expect(queue.requests).toEqual([
@@ -725,15 +682,7 @@ describe("@omnyo/sdk", () => {
       },
     };
 
-    const queue = createFetchQueue([{ body: resolved }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: resolved }]);
 
     await expect(
       sdk.theme.resolve({ themeId: "plugin:pack:ocean" }),
@@ -1106,7 +1055,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("routes provider list and model discovery through portable host selectors", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: [] },
       {
         body: {
@@ -1117,14 +1066,6 @@ describe("@omnyo/sdk", () => {
         },
       },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(
       sdk.providers.list({ capability: "usage", hostId: "host_remote" }),
@@ -1158,15 +1099,7 @@ describe("@omnyo/sdk", () => {
       "acp-cursor": { status: "unauthenticated" as const },
     };
 
-    const queue = createFetchQueue([{ body: usage }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: usage }]);
 
     await expect(
       sdk.system.usageLimits({
@@ -1205,15 +1138,7 @@ describe("@omnyo/sdk", () => {
       },
     ];
 
-    const queue = createFetchQueue([{ body: { providers } }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: { providers } }]);
 
     await expect(
       sdk.environments.listProviders({
@@ -1232,15 +1157,7 @@ describe("@omnyo/sdk", () => {
 
   it("routes onboarding agent status through a reused environment", async () => {
     const states = { providers: [] };
-    const queue = createFetchQueue([{ body: states }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: states }]);
 
     await expect(
       sdk.system.providerStates({ environmentId: "env_remote" }),
@@ -1255,15 +1172,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("routes thread list calls through the HTTP transport", async () => {
-    const queue = createFetchQueue([{ body: [] }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: [] }]);
 
     await expect(
       sdk.threads.list({ archived: true, projectId: "proj_123" }),
@@ -1279,15 +1188,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("sends thread ID filters comma-separated, keeping an empty list", async () => {
-    const queue = createFetchQueue([{ body: [] }, { body: [] }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: [] }, { body: [] }]);
 
     await sdk.threads.list({ threadIds: ["thr_a", "thr_b"] });
     await sdk.threads.list({ threadIds: [] });
@@ -1307,15 +1208,7 @@ describe("@omnyo/sdk", () => {
       },
     ];
 
-    const queue = createFetchQueue([{ body: resolved }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: resolved }]);
 
     await expect(
       sdk.threads.resolveMentions({
@@ -1336,7 +1229,7 @@ describe("@omnyo/sdk", () => {
   it("routes canonical terminal calls across every scope and by terminal ID", async () => {
     const session = makeTerminalSession();
 
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: { sessions: [session] } },
       { body: { sessions: [session] } },
       { body: { sessions: [session] } },
@@ -1350,14 +1243,6 @@ describe("@omnyo/sdk", () => {
       { body: { chunks: [], nextSeq: 4, truncated: false } },
       { body: { ...session, status: "exited", closeReason: "user" } },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await sdk.terminals.list({
       scope: { kind: "thread", threadId: "thr_remote" },
@@ -1490,15 +1375,7 @@ describe("@omnyo/sdk", () => {
 
   it("restarts a terminal without requiring its scope from the caller", async () => {
     const replacement = makeTerminalSession({ id: "term_new" });
-    const queue = createFetchQueue([{ body: replacement, status: 201 }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: replacement, status: 201 }]);
 
     await expect(
       sdk.terminals.restart({ terminalId: "term_old" }),
@@ -1513,15 +1390,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("rejects mixed terminal scope selectors before transport", async () => {
-    const queue = createFetchQueue([]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([]);
 
     await expect(
       sdk.terminals.list({
@@ -1537,20 +1406,12 @@ describe("@omnyo/sdk", () => {
   });
 
   it("normalizes HTTP error responses through the transport", async () => {
-    const queue = createFetchQueue([
+    const { sdk } = createTestSdk([
       {
         body: { message: "Thread not found" },
         status: 404,
       },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(sdk.threads.get({ threadId: "thr_missing" })).rejects.toThrow(
       "HTTP 404: Thread not found",
@@ -1559,15 +1420,7 @@ describe("@omnyo/sdk", () => {
 
   it("routes environment pull request calls through the HTTP transport", async () => {
     const response = { outcome: "absent" };
-    const queue = createFetchQueue([{ body: response }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: response }]);
 
     await expect(
       sdk.environments.pullRequest({ environmentId: "env_pr" }),
@@ -1589,15 +1442,7 @@ describe("@omnyo/sdk", () => {
       mergeBaseBranch: "release",
     });
 
-    const queue = createFetchQueue([{ body: environment }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: environment }]);
 
     await expect(
       sdk.environments.update({
@@ -1620,15 +1465,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("rejects empty environment updates before sending a request", async () => {
-    const queue = createFetchQueue([]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([]);
 
     await expect(
       // @ts-expect-error Environment update requires at least one update field.
@@ -1638,34 +1475,20 @@ describe("@omnyo/sdk", () => {
   });
 
   it("fills thread spawn defaults before sending a request", async () => {
-    const queue = createFetchQueue([{ body: { id: "thr_1" }, status: 201 }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([
+      { body: { id: "thr_1" }, status: 201 },
+    ]);
 
     await sdk.threads.spawn({
       projectId: "proj_123",
-      environment: {
-        type: "host",
-        hostId: "host_123",
-        workspace: { type: "unmanaged", path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
       prompt: "Ship it",
     });
 
     expect(queue.requests[0]?.bodyText).toBe(
       JSON.stringify({
         projectId: "proj_123",
-        environment: {
-          type: "host",
-          hostId: "host_123",
-          workspace: { type: "unmanaged", path: null },
-        },
+        environment: HOST_ENV_UNMANAGED,
         input: [{ type: "text", text: "Ship it", mentions: [] }],
         origin: "sdk",
         startedOnBehalfOf: null,
@@ -1675,15 +1498,9 @@ describe("@omnyo/sdk", () => {
   });
 
   it("defaults thread forks to source-environment reuse and preserves an agent-only context seed", async () => {
-    const queue = createFetchQueue([{ body: { id: "thr_fork" }, status: 201 }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([
+      { body: { id: "thr_fork" }, status: 201 },
+    ]);
 
     await sdk.threads.fork({
       sourceThreadId: "thr_source",
@@ -1717,18 +1534,10 @@ describe("@omnyo/sdk", () => {
   });
 
   it("forwards includeHidden list filtering and visibility updates", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: [] },
       { body: { id: "thr_hidden", visibility: "hidden" } },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await sdk.threads.list({ includeHidden: true });
     await sdk.threads.update({
@@ -1745,19 +1554,11 @@ describe("@omnyo/sdk", () => {
   });
 
   it("attributes programmatic messages while preserving explicit human and named-script sources", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: { ok: true, delivery: "sent" } },
       { body: { ok: true, delivery: "sent" } },
       { body: { id: "qmsg_script" }, status: 201 },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     const input = [
       { type: "text" as const, text: "Result ready", mentions: [] },
@@ -1787,27 +1588,15 @@ describe("@omnyo/sdk", () => {
   });
 
   it("forwards every public permission mode through thread surfaces", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: { id: "thr_auto" }, status: 201 },
       { body: { ok: true, delivery: "sent" } },
       { body: { id: "qmsg_full" }, status: 201 },
     ]);
 
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
-
     await sdk.threads.spawn({
       projectId: "proj_123",
-      environment: {
-        type: "host",
-        hostId: "host_123",
-        workspace: { type: "unmanaged", path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
       permissionMode: "auto",
       prompt: "Approve for me",
     });
@@ -1847,7 +1636,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("submits an atomic message edit", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       {
         body: {
           ok: true,
@@ -1856,14 +1645,6 @@ describe("@omnyo/sdk", () => {
         },
       },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(
       sdk.threads.editMessage({
@@ -1888,24 +1669,14 @@ describe("@omnyo/sdk", () => {
   });
 
   it("preserves explicit thread spawn origin for CLI callers", async () => {
-    const queue = createFetchQueue([{ body: { id: "thr_1" }, status: 201 }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([
+      { body: { id: "thr_1" }, status: 201 },
+    ]);
 
     await sdk.threads.spawn({
       projectId: "proj_123",
       origin: "cli",
-      environment: {
-        type: "host",
-        hostId: "host_123",
-        workspace: { type: "unmanaged", path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
       input: [{ type: "text", text: "From CLI", mentions: [] }],
       visibility: "hidden",
     });
@@ -1917,7 +1688,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("preserves section assignment in thread updates", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       {
         body: {
           id: "thr_section",
@@ -1927,14 +1698,6 @@ describe("@omnyo/sdk", () => {
         },
       },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await sdk.threads.update({
       threadId: "thr_section",
@@ -1949,7 +1712,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("sends chosen session options when updating a thread", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       {
         body: {
           id: "thr_section",
@@ -1959,14 +1722,6 @@ describe("@omnyo/sdk", () => {
         },
       },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await sdk.threads.update({
       threadId: "thr_section",
@@ -1983,15 +1738,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("sends the queued message version when updating its content", async () => {
-    const queue = createFetchQueue([{ body: { id: "qmsg_123" } }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: { id: "qmsg_123" } }]);
 
     await sdk.threads.queuedMessages.update({
       threadId: "thr_123",
@@ -2011,19 +1758,11 @@ describe("@omnyo/sdk", () => {
   });
 
   it("routes queued-row reads onto the cross-thread queue route and a row's own operations onto its thread", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: [] },
       { body: { ok: true, delivery: "sent" } },
       { body: null, status: 204 },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await sdk.threads.queue.list();
     await sdk.threads.queuedMessages.send({
@@ -2050,7 +1789,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("applies both queue list filters and queues a scheduled send on the queue", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: [] },
       {
         body: {
@@ -2064,14 +1803,6 @@ describe("@omnyo/sdk", () => {
         },
       },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await sdk.threads.queue.list({
       threadId: "thr_123",
@@ -2108,7 +1839,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("counts threads over the grouped count route with only the given filters", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: { total: 4 } },
       {
         body: {
@@ -2120,14 +1851,6 @@ describe("@omnyo/sdk", () => {
         },
       },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(sdk.threads.count()).resolves.toEqual({ total: 4 });
     await expect(
@@ -2163,15 +1886,7 @@ describe("@omnyo/sdk", () => {
       { id: "thr_b", hostId: null },
     ];
 
-    const queue = createFetchQueue([{ body: rows }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: rows }]);
 
     await expect(sdk.threads.listRunning()).resolves.toEqual(rows);
 
@@ -2185,15 +1900,7 @@ describe("@omnyo/sdk", () => {
       { id: "sec_123", name: "Review", createdAt: 1, updatedAt: 2 },
     ];
 
-    const queue = createFetchQueue([{ body: sections }]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([{ body: sections }]);
 
     await expect(sdk.threadSections.list()).resolves.toEqual(sections);
     expect(queue.requests).toEqual([
@@ -2206,7 +1913,7 @@ describe("@omnyo/sdk", () => {
   });
 
   it("exposes thread section mutations", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       {
         body: {
           id: "sec_123",
@@ -2217,14 +1924,6 @@ describe("@omnyo/sdk", () => {
         status: 201,
       },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(
       sdk.threadSections.create({ name: "Review" }),
@@ -2237,22 +1936,17 @@ describe("@omnyo/sdk", () => {
   });
 
   it("validates typed plugin RPC results", async () => {
-    const queue = createFetchQueue([
-      {
-        body: {
-          ok: true,
-          result: { instructions: "Run tests." },
+    const { queue, sdk } = createTestSdk(
+      [
+        {
+          body: {
+            ok: true,
+            result: { instructions: "Run tests." },
+          },
         },
-      },
-    ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test/",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+      ],
+      "http://omnyo.test/",
+    );
 
     await expect(
       sdk.plugins.callRpc({
@@ -2324,73 +2018,68 @@ describe("@omnyo/sdk", () => {
       candidate: { version: "1.3.0", display: "1.3.0" },
     };
 
-    const queue = createFetchQueue([
-      { body: { plugins: [plugin] } },
-      { body: { ok: true, plugin } },
-      { body: { ok: true, plugin } },
-      {
-        body: {
-          requested: "npm:@example/notes@^1",
-          resolved: "1.2.0",
-          engines: { omnyo: ">=0.9", omnyoPluginSdk: "^0.2.0" },
-          installedAt: 5,
-          history: [{ version: "1.2.0", activatedAt: 5 }],
+    const { queue, sdk } = createTestSdk(
+      [
+        { body: { plugins: [plugin] } },
+        { body: { ok: true, plugin } },
+        { body: { ok: true, plugin } },
+        {
+          body: {
+            requested: "npm:@example/notes@^1",
+            resolved: "1.2.0",
+            engines: { omnyo: ">=0.9", omnyoPluginSdk: "^0.2.0" },
+            installedAt: 5,
+            history: [{ version: "1.2.0", activatedAt: 5 }],
+          },
         },
-      },
-      { body: { results: [checked] } },
-      { body: { results: [checked] } },
-      {
-        body: {
-          applied: false,
-          from: checked.installed,
-          to: checked.candidate,
-          outcome: "rolled-back",
-          detail: "activation failed; restored 1.2.0",
+        { body: { results: [checked] } },
+        { body: { results: [checked] } },
+        {
+          body: {
+            applied: false,
+            from: checked.installed,
+            to: checked.candidate,
+            outcome: "rolled-back",
+            detail: "activation failed; restored 1.2.0",
+          },
         },
-      },
-      { body: { catalog } },
-      {
-        body: {
-          results: [
-            {
-              entryId: "notes",
-              pluginId: "notes",
-              displayName: "Notes",
-              description: "Notes",
-              icon: null,
-              iconUrl: null,
-              category: "Productivity",
-              source: "npm:@example/notes@^1",
-              marketplace: "acme-plugins",
-              marketplaceDisplayName: "Acme Plugins",
-              publisherKey: "acme-plugins",
-              publisherLabel: "Acme Plugins",
-              official: false,
-              author: { name: "Acme", url: null },
-              installed: true,
-              conflictingInstallSource: null,
-              compatible: true,
-              incompatibleReason: null,
-            },
-          ],
-          collections: [
-            {
-              id: "featured",
-              displayName: "Featured",
-              pluginIds: ["notes"],
-            },
-          ],
+        { body: { catalog } },
+        {
+          body: {
+            results: [
+              {
+                entryId: "notes",
+                pluginId: "notes",
+                displayName: "Notes",
+                description: "Notes",
+                icon: null,
+                iconUrl: null,
+                category: "Productivity",
+                source: "npm:@example/notes@^1",
+                marketplace: "acme-plugins",
+                marketplaceDisplayName: "Acme Plugins",
+                publisherKey: "acme-plugins",
+                publisherLabel: "Acme Plugins",
+                official: false,
+                author: { name: "Acme", url: null },
+                installed: true,
+                conflictingInstallSource: null,
+                compatible: true,
+                incompatibleReason: null,
+              },
+            ],
+            collections: [
+              {
+                id: "featured",
+                displayName: "Featured",
+                pluginIds: ["notes"],
+              },
+            ],
+          },
         },
-      },
-    ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test/",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+      ],
+      "http://omnyo.test/",
+    );
 
     await expect(sdk.plugins.list()).resolves.toEqual({
       plugins: [normalizedPlugin],
@@ -2482,18 +2171,10 @@ describe("@omnyo/sdk", () => {
   it("sends a nested-plugin selection and refuses two selectors at once", async () => {
     const plugin = { id: "notes" };
 
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: { ok: true, plugin } },
       { body: { ok: true, plugin } },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await sdk.plugins
       .install({ source: "git:github.com/acme/repo@main", plugin: "notes" })
@@ -2525,17 +2206,9 @@ describe("@omnyo/sdk", () => {
   });
 
   it("surfaces typed plugin update failures as HTTP errors", async () => {
-    const queue = createFetchQueue([
+    const { sdk } = createTestSdk([
       { body: { error: "candidate unavailable" }, status: 422 },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(
       sdk.plugins.applyUpdate({ pluginId: "notes" }),
@@ -2543,24 +2216,12 @@ describe("@omnyo/sdk", () => {
   });
 
   it("rejects thread spawn requests with both prompt and input", async () => {
-    const queue = createFetchQueue([]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
+    const { queue, sdk } = createTestSdk([]);
 
     await expect(
       sdk.threads.spawn({
         projectId: "proj_123",
-        environment: {
-          type: "host",
-          hostId: "host_123",
-          workspace: { type: "unmanaged", path: null },
-        },
+        environment: HOST_ENV_UNMANAGED,
         prompt: "Ship it",
         // @ts-expect-error Runtime guard rejects callers that bypass the union.
         input: [{ type: "text", text: "Duplicate", mentions: [] }],
@@ -2570,18 +2231,10 @@ describe("@omnyo/sdk", () => {
   });
 
   it("waits for a thread status through the shared SDK loop", async () => {
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: { id: "thr_wait", status: "active" } },
       { body: { id: "thr_wait", status: "idle" } },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(
       sdk.threads.wait({
@@ -2603,17 +2256,9 @@ describe("@omnyo/sdk", () => {
   });
 
   it("throws a typed timeout error from thread wait", async () => {
-    const queue = createFetchQueue([
+    const { sdk } = createTestSdk([
       { body: { id: "thr_wait", status: "active" } },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(
       sdk.threads.wait({
@@ -2639,7 +2284,7 @@ describe("@omnyo/sdk", () => {
       summary: null,
     };
 
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       {
         body: {
           skills: [
@@ -2667,14 +2312,6 @@ describe("@omnyo/sdk", () => {
       { body: { stars: 27_053 } },
       { body: { ok: true, filePath: "/skills/useful-skill/SKILL.md" } },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(
       sdk.skills.list({ projectId: "proj_123", environmentId: null }),
@@ -2738,7 +2375,7 @@ describe("@omnyo/sdk", () => {
       licenseFiles: [],
     };
 
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       {
         body: {
           skills: [],
@@ -2750,14 +2387,6 @@ describe("@omnyo/sdk", () => {
       { body: manifest },
       { body: { ok: true, filePath: "/skills/review/SKILL.md", treeDigest } },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await expect(
       sdk.skills.registry.search({ query: "  example task  ", perPage: 8 }),
@@ -2787,7 +2416,7 @@ describe("@omnyo/sdk", () => {
     const skillId = `skill_${"a".repeat(64)}`;
     const revision = "b".repeat(64);
 
-    const queue = createFetchQueue([
+    const { queue, sdk } = createTestSdk([
       { body: { content: "# Review", revision } },
       { body: { files: ["SKILL.md"], truncated: false } },
       {
@@ -2798,14 +2427,6 @@ describe("@omnyo/sdk", () => {
       },
       { body: { deletedPath: "/skills/review" } },
     ]);
-
-    const sdk = createOmnyoSdk({
-      transport: createHttpTransport({
-        baseUrl: "http://omnyo.test",
-        fetch: queue.fetch,
-        runtime: "node",
-      }),
-    });
 
     await sdk.skills.getContent({
       projectId: "proj_123",

@@ -74,20 +74,6 @@ export const executionInputFieldSourceSchema = callerExecutionInputSourceSchema;
 
 export type ExecutionInputFieldSource = CallerExecutionInputSource;
 
-export const createExecutionInputSourcesSchema = z
-  .object({
-    providerId: executionInputFieldSourceSchema.optional(),
-    model: executionInputFieldSourceSchema.optional(),
-    serviceTier: executionInputFieldSourceSchema.optional(),
-    reasoningLevel: executionInputFieldSourceSchema.optional(),
-    permissionMode: executionInputFieldSourceSchema.optional(),
-  })
-  .strict();
-
-export type CreateExecutionInputSources = z.infer<
-  typeof createExecutionInputSourcesSchema
->;
-
 export const existingThreadExecutionInputSourcesSchema = z
   .object({
     model: executionInputFieldSourceSchema.optional(),
@@ -100,6 +86,62 @@ export const existingThreadExecutionInputSourcesSchema = z
 export type ExistingThreadExecutionInputSources = z.infer<
   typeof existingThreadExecutionInputSourcesSchema
 >;
+
+export const createExecutionInputSourcesSchema =
+  existingThreadExecutionInputSourcesSchema
+    .extend({
+      providerId: executionInputFieldSourceSchema.optional(),
+    })
+    .strict();
+
+export type CreateExecutionInputSources = z.infer<
+  typeof createExecutionInputSourcesSchema
+>;
+
+function refinePluginOrigin(
+  value: {
+    origin: string;
+    originPluginId?: string;
+    pluginMetadata?: unknown;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.origin === "plugin" && value.originPluginId === undefined) {
+    ctx.addIssue({
+      code: "custom",
+      message: 'originPluginId is required when origin is "plugin"',
+      path: ["originPluginId"],
+    });
+  }
+
+  if (value.origin !== "plugin" && value.originPluginId !== undefined) {
+    ctx.addIssue({
+      code: "custom",
+      message: 'originPluginId requires origin "plugin"',
+      path: ["originPluginId"],
+    });
+  }
+
+  if (value.pluginMetadata !== undefined && value.origin !== "plugin") {
+    ctx.addIssue({
+      code: "custom",
+      message: 'pluginMetadata requires origin "plugin"',
+      path: ["pluginMetadata"],
+    });
+  }
+
+  if (
+    value.pluginMetadata !== undefined &&
+    value.originPluginId !== undefined &&
+    !pluginIdSchema.safeParse(value.originPluginId).success
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      message: "pluginMetadata requires originPluginId to be a valid plugin id",
+      path: ["originPluginId"],
+    });
+  }
+}
 
 export const createThreadRequestSchema = z
   .object({
@@ -137,42 +179,7 @@ export const createThreadRequestSchema = z
       .optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.origin === "plugin" && value.originPluginId === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        message: 'originPluginId is required when origin is "plugin"',
-        path: ["originPluginId"],
-      });
-    }
-
-    if (value.origin !== "plugin" && value.originPluginId !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        message: 'originPluginId requires origin "plugin"',
-        path: ["originPluginId"],
-      });
-    }
-
-    if (value.pluginMetadata !== undefined && value.origin !== "plugin") {
-      ctx.addIssue({
-        code: "custom",
-        message: 'pluginMetadata requires origin "plugin"',
-        path: ["pluginMetadata"],
-      });
-    }
-
-    if (
-      value.pluginMetadata !== undefined &&
-      value.originPluginId !== undefined &&
-      !pluginIdSchema.safeParse(value.originPluginId).success
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message:
-          "pluginMetadata requires originPluginId to be a valid plugin id",
-        path: ["originPluginId"],
-      });
-    }
+    refinePluginOrigin(value, ctx);
 
     if (value.idle === true) {
       for (const [field, present] of [
@@ -333,21 +340,7 @@ export const importNativeThreadRequestSchema = z
   })
   .strict()
   .superRefine((value, ctx) => {
-    if (value.origin === "plugin" && value.originPluginId === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        message: 'originPluginId is required when origin is "plugin"',
-        path: ["originPluginId"],
-      });
-    }
-
-    if (value.origin !== "plugin" && value.originPluginId !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        message: 'originPluginId requires origin "plugin"',
-        path: ["originPluginId"],
-      });
-    }
+    refinePluginOrigin(value, ctx);
 
     if (value.lastMessageAt < value.createdAt) {
       ctx.addIssue({
@@ -442,44 +435,7 @@ export const forkThreadRequestSchema = z
     lifecycleOwnerThreadId: z.string().min(1).optional(),
   })
   .strict()
-  .superRefine((value, ctx) => {
-    if (value.origin === "plugin" && value.originPluginId === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        message: 'originPluginId is required when origin is "plugin"',
-        path: ["originPluginId"],
-      });
-    }
-
-    if (value.origin !== "plugin" && value.originPluginId !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        message: 'originPluginId requires origin "plugin"',
-        path: ["originPluginId"],
-      });
-    }
-
-    if (value.pluginMetadata !== undefined && value.origin !== "plugin") {
-      ctx.addIssue({
-        code: "custom",
-        message: 'pluginMetadata requires origin "plugin"',
-        path: ["pluginMetadata"],
-      });
-    }
-
-    if (
-      value.pluginMetadata !== undefined &&
-      value.originPluginId !== undefined &&
-      !pluginIdSchema.safeParse(value.originPluginId).success
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message:
-          "pluginMetadata requires originPluginId to be a valid plugin id",
-        path: ["originPluginId"],
-      });
-    }
-  });
+  .superRefine(refinePluginOrigin);
 
 export type ForkThreadRequest = z.infer<typeof forkThreadRequestSchema>;
 

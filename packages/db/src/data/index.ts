@@ -352,7 +352,6 @@ export {
   appendRetainedDaemonEventsInTransaction,
   appendStoredThreadEvent,
   copyStoredThreadEventsInTransaction,
-  CONSTRUCTED_THREAD_HISTORY_EVENT_TYPES,
   insertConstructedThreadEventsInTransaction,
   type ConstructedThreadEventInput,
   type ConstructedThreadHistoryEventType,

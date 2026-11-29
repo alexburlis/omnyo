@@ -1040,8 +1040,7 @@ export function getQueuedThreadMessage(db: DbQueryConnection, id: string) {
   );
 }
 
-export const DISPATCHED_QUEUED_THREAD_MESSAGE_RETENTION_MS =
-  24 * 60 * 60 * 1000;
+const DISPATCHED_QUEUED_THREAD_MESSAGE_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 function recordDispatchedQueuedThreadMessages(
   db: DbTransaction,
@@ -1909,6 +1908,27 @@ export function requeueClaimedQueuedThreadMessages(
   return queued;
 }
 
+function releaseClaimsMatching(
+  db: DbConnection,
+  notifier: DbNotifier,
+  whereClause: ReturnType<typeof and>,
+  threadIds: Iterable<string>,
+): number {
+  const result = db
+    .update(queuedThreadMessages)
+    .set({ claimedAt: null, claimToken: null, updatedAt: Date.now() })
+    .where(whereClause)
+    .run();
+
+  if (result.changes > 0) {
+    for (const threadId of new Set(threadIds)) {
+      notifier.notifyThread(threadId, ["queue-changed"]);
+    }
+  }
+
+  return result.changes;
+}
+
 export function releaseQueuedMessageClaim(
   db: DbConnection,
   notifier: DbNotifier,
@@ -1928,27 +1948,18 @@ export function releaseQueuedMessageClaim(
     return false;
   }
 
-  const now = Date.now();
-
-  const result = db
-    .update(queuedThreadMessages)
-    .set({ claimedAt: null, claimToken: null, updatedAt: now })
-    .where(
+  return (
+    releaseClaimsMatching(
+      db,
+      notifier,
       and(
         eq(queuedThreadMessages.id, args.id),
         isNotNull(queuedThreadMessages.claimedAt),
         eq(queuedThreadMessages.claimToken, args.claimToken),
       ),
-    )
-    .run();
-
-  if (result.changes === 0) {
-    return false;
-  }
-
-  notifier.notifyThread(existing.threadId, ["queue-changed"]);
-
-  return true;
+      [existing.threadId],
+    ) > 0
+  );
 }
 
 export function releaseStaleQueuedMessageClaims(
@@ -1984,19 +1995,12 @@ export function releaseStaleQueuedMessageClaims(
     return 0;
   }
 
-  const now = Date.now();
-
-  const result = db
-    .update(queuedThreadMessages)
-    .set({ claimedAt: null, claimToken: null, updatedAt: now })
-    .where(staleClaimWhere)
-    .run();
-
-  for (const threadId of new Set(staleRows.map((row) => row.threadId))) {
-    notifier.notifyThread(threadId, ["queue-changed"]);
-  }
-
-  return result.changes;
+  return releaseClaimsMatching(
+    db,
+    notifier,
+    staleClaimWhere,
+    staleRows.map((row) => row.threadId),
+  );
 }
 
 export function deleteClaimedQueuedThreadMessageBatchInTransaction(
@@ -2489,64 +2493,55 @@ export function getQueuedThreadContinuation(
   );
 }
 
-export function listThreadIdsWithHostOfflineQueueWaits(
+function listThreadIdsWithQueueWaitKind(
   db: DbQueryConnection,
-  hostId: string,
+  waitingKind: "host-offline" | "host-away" | "server-update",
+  hostId?: string,
 ): string[] {
-  return db
+  const base = db
     .selectDistinct({ threadId: queuedThreadMessages.threadId })
     .from(queuedThreadMessages)
-    .innerJoin(threads, eq(threads.id, queuedThreadMessages.threadId))
-    .innerJoin(environments, eq(environments.id, threads.environmentId))
+    .innerJoin(threads, eq(threads.id, queuedThreadMessages.threadId));
+
+  const query =
+    hostId === undefined
+      ? base
+      : base.innerJoin(
+          environments,
+          eq(environments.id, threads.environmentId),
+        );
+
+  return query
     .where(
       and(
-        eq(environments.hostId, hostId),
+        hostId === undefined ? undefined : eq(environments.hostId, hostId),
         isNull(threads.archivedAt),
         isNull(threads.deletedAt),
-        sql`json_extract(${queuedThreadMessages.waitingOn}, '$.kind') = 'host-offline'`,
+        sql`json_extract(${queuedThreadMessages.waitingOn}, '$.kind') = ${waitingKind}`,
         automaticallyDrainableQueuedThreadMessage(),
       ),
     )
     .all()
     .map((row) => row.threadId);
+}
+
+export function listThreadIdsWithHostOfflineQueueWaits(
+  db: DbQueryConnection,
+  hostId: string,
+): string[] {
+  return listThreadIdsWithQueueWaitKind(db, "host-offline", hostId);
 }
 
 export function listThreadIdsWithHostAwayQueueWaits(
   db: DbQueryConnection,
 ): string[] {
-  return db
-    .selectDistinct({ threadId: queuedThreadMessages.threadId })
-    .from(queuedThreadMessages)
-    .innerJoin(threads, eq(threads.id, queuedThreadMessages.threadId))
-    .where(
-      and(
-        isNull(threads.archivedAt),
-        isNull(threads.deletedAt),
-        sql`json_extract(${queuedThreadMessages.waitingOn}, '$.kind') = 'host-away'`,
-        automaticallyDrainableQueuedThreadMessage(),
-      ),
-    )
-    .all()
-    .map((row) => row.threadId);
+  return listThreadIdsWithQueueWaitKind(db, "host-away");
 }
 
 export function listThreadIdsWithServerUpdateQueueWaits(
   db: DbQueryConnection,
 ): string[] {
-  return db
-    .selectDistinct({ threadId: queuedThreadMessages.threadId })
-    .from(queuedThreadMessages)
-    .innerJoin(threads, eq(threads.id, queuedThreadMessages.threadId))
-    .where(
-      and(
-        isNull(threads.archivedAt),
-        isNull(threads.deletedAt),
-        sql`json_extract(${queuedThreadMessages.waitingOn}, '$.kind') = 'server-update'`,
-        automaticallyDrainableQueuedThreadMessage(),
-      ),
-    )
-    .all()
-    .map((row) => row.threadId);
+  return listThreadIdsWithQueueWaitKind(db, "server-update");
 }
 
 export interface DeletedQueuedThreadMessage {

@@ -1,11 +1,13 @@
 import type { Host } from "@omnyo/domain";
 import {
   binaryResponse,
-  defineRoute,
+  deleteRoute,
+  getRoute,
   jsonRequest,
   jsonResponse,
-  noRequest,
   optionalQueryRequest,
+  patchRoute,
+  postRoute,
   queryRequest,
   textResponse,
 } from "@omnyo/hono-typed-routes";
@@ -80,332 +82,248 @@ import {
 } from "../api-types.js";
 
 export const desktopBrowsersRoutes = {
-  profileRenderer: defineRoute({
-    path: "/desktop-browsers/profile-renderer",
-    method: "post",
-    request: jsonRequest(desktopRendererProfileRequestSchema),
-    response: jsonResponse<ExperimentalDesktopRendererProfile>(),
-  }),
-  listInstances: defineRoute({
-    path: "/desktop-browsers/instances",
-    method: "post",
-    request: jsonRequest(desktopBrowserHostRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserInstances>(),
-  }),
-  listTabs: defineRoute({
-    path: "/desktop-browsers/tabs",
-    method: "post",
-    request: jsonRequest(desktopBrowserScopeSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserTabs>(),
-  }),
-  createTab: defineRoute({
-    path: "/desktop-browsers/create",
-    method: "post",
-    request: jsonRequest(desktopBrowserCreateRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserCreated>(),
-  }),
-  acquireControl: defineRoute({
-    path: "/desktop-browsers/acquire",
-    method: "post",
-    request: jsonRequest(desktopBrowserAcquireRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserLease>(),
-  }),
-  openConnection: defineRoute({
-    path: "/desktop-browsers/connection",
-    method: "post",
-    request: jsonRequest(desktopBrowserLeaseRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserConnection>(),
-  }),
-  releaseControl: defineRoute({
-    path: "/desktop-browsers/release",
-    method: "post",
-    request: jsonRequest(desktopBrowserLeaseRequestSchema),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  closeTab: defineRoute({
-    path: "/desktop-browsers/close",
-    method: "post",
-    request: jsonRequest(desktopBrowserTabRequestSchema),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  revealTab: defineRoute({
-    path: "/desktop-browsers/reveal",
-    method: "post",
-    request: jsonRequest(desktopBrowserTabRequestSchema),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  captureTab: defineRoute({
-    path: "/desktop-browsers/capture",
-    method: "post",
-    request: jsonRequest(desktopBrowserTabRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserCapture>(),
-  }),
-  listImportSources: defineRoute({
-    path: "/desktop-browsers/import-sources",
-    method: "post",
-    request: jsonRequest(desktopBrowserInstanceRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserImportSources>(),
-  }),
-  importCookies: defineRoute({
-    path: "/desktop-browsers/import-cookies",
-    method: "post",
-    request: jsonRequest(desktopBrowserImportCookiesRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserImportOutcome>(),
-  }),
-  cookieSyncStatus: defineRoute({
-    path: "/desktop-browsers/cookie-sync-status",
-    method: "post",
-    request: jsonRequest(desktopBrowserInstanceRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserCookieSyncStatus>(),
-  }),
-  configureCookieSync: defineRoute({
-    path: "/desktop-browsers/cookie-sync-configure",
-    method: "post",
-    request: jsonRequest(desktopBrowserCookieSyncConfigureRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserCookieSyncStatus>(),
-  }),
-  runCookieSync: defineRoute({
-    path: "/desktop-browsers/cookie-sync-run",
-    method: "post",
-    request: jsonRequest(desktopBrowserInstanceRequestSchema),
-    response: jsonResponse<ExperimentalDesktopBrowserCookieSyncStatus>(),
-  }),
+  profileRenderer: postRoute(
+    "/desktop-browsers/profile-renderer",
+    jsonRequest(desktopRendererProfileRequestSchema),
+    jsonResponse<ExperimentalDesktopRendererProfile>(),
+  ),
+  listInstances: postRoute(
+    "/desktop-browsers/instances",
+    jsonRequest(desktopBrowserHostRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserInstances>(),
+  ),
+  listTabs: postRoute(
+    "/desktop-browsers/tabs",
+    jsonRequest(desktopBrowserScopeSchema),
+    jsonResponse<ExperimentalDesktopBrowserTabs>(),
+  ),
+  createTab: postRoute(
+    "/desktop-browsers/create",
+    jsonRequest(desktopBrowserCreateRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserCreated>(),
+  ),
+  acquireControl: postRoute(
+    "/desktop-browsers/acquire",
+    jsonRequest(desktopBrowserAcquireRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserLease>(),
+  ),
+  openConnection: postRoute(
+    "/desktop-browsers/connection",
+    jsonRequest(desktopBrowserLeaseRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserConnection>(),
+  ),
+  releaseControl: postRoute(
+    "/desktop-browsers/release",
+    jsonRequest(desktopBrowserLeaseRequestSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  closeTab: postRoute(
+    "/desktop-browsers/close",
+    jsonRequest(desktopBrowserTabRequestSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  revealTab: postRoute(
+    "/desktop-browsers/reveal",
+    jsonRequest(desktopBrowserTabRequestSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  captureTab: postRoute(
+    "/desktop-browsers/capture",
+    jsonRequest(desktopBrowserTabRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserCapture>(),
+  ),
+  listImportSources: postRoute(
+    "/desktop-browsers/import-sources",
+    jsonRequest(desktopBrowserInstanceRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserImportSources>(),
+  ),
+  importCookies: postRoute(
+    "/desktop-browsers/import-cookies",
+    jsonRequest(desktopBrowserImportCookiesRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserImportOutcome>(),
+  ),
+  cookieSyncStatus: postRoute(
+    "/desktop-browsers/cookie-sync-status",
+    jsonRequest(desktopBrowserInstanceRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserCookieSyncStatus>(),
+  ),
+  configureCookieSync: postRoute(
+    "/desktop-browsers/cookie-sync-configure",
+    jsonRequest(desktopBrowserCookieSyncConfigureRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserCookieSyncStatus>(),
+  ),
+  runCookieSync: postRoute(
+    "/desktop-browsers/cookie-sync-run",
+    jsonRequest(desktopBrowserInstanceRequestSchema),
+    jsonResponse<ExperimentalDesktopBrowserCookieSyncStatus>(),
+  ),
 };
 
 export const hostsRoutes = {
-  convertToDirect: defineRoute({
-    path: "/hosts/:id/direct-access",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<{
+  convertToDirect: postRoute(
+    "/hosts/:id/direct-access",
+    jsonResponse<{
       hostId: string;
       providerId: "direct";
       retirementPending: boolean;
     }>(),
-  }),
-  create: defineRoute({
-    path: "/hosts",
-    method: "post",
-    request: jsonRequest(createMachineRequestSchema),
-    response: jsonResponse<Host>({ status: 201 }),
-  }),
-  createJoinCode: defineRoute({
-    path: "/hosts/join-codes",
-    method: "post",
-    request: jsonRequest(createHostJoinCodeRequestSchema),
-    response: jsonResponse<CreateHostJoinCodeResponse>({ status: 201 }),
-  }),
-  list: defineRoute({
-    path: "/hosts",
-    method: "get",
-    request: optionalQueryRequest(hostListQuerySchema),
-    response: jsonResponse<Host[]>(),
-  }),
-  get: defineRoute({
-    path: "/hosts/:id",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<HostGetResponse>(),
-  }),
-  enrollmentCommand: defineRoute({
-    path: "/hosts/:id/enrollment-command",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<HostEnrollmentCommandResponse>(),
-  }),
-  reconnect: defineRoute({
-    path: "/hosts/:id/reconnect-commands",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<HostReconnectResponse>({ status: 201 }),
-  }),
-  update: defineRoute({
-    path: "/hosts/:id",
-    method: "patch",
-    request: jsonRequest(updateHostRequestSchema),
-    response: jsonResponse<Host>(),
-  }),
-  updatePermissionCeiling: defineRoute({
-    path: "/hosts/:id/permission-ceiling",
-    method: "patch",
-    request: jsonRequest(updateHostPermissionCeilingRequestSchema),
-    response: jsonResponse<Host>(),
-  }),
-  updateAvailability: defineRoute({
-    path: "/hosts/:id/availability",
-    method: "patch",
-    request: jsonRequest(updateHostAvailabilityRequestSchema),
-    response: jsonResponse<Host>(),
-  }),
-  retryUpdate: defineRoute({
-    path: "/hosts/:id/retry-update",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<HostRetryUpdateResponse>(),
-  }),
-  reconcile: defineRoute({
-    path: "/hosts/:id/reconcile",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<Host, 202>({ status: 202 }),
-  }),
-  suspend: defineRoute({
-    path: "/hosts/:id/suspend",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<Host, 202>({ status: 202 }),
-  }),
-  resume: defineRoute({
-    path: "/hosts/:id/resume",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<Host, 202>({ status: 202 }),
-  }),
-  retryCleanup: defineRoute({
-    path: "/hosts/:id/retry-cleanup",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<HostActionResponse>(),
-  }),
-  delete: defineRoute({
-    path: "/hosts/:id",
-    method: "delete",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  directory: defineRoute({
-    path: "/hosts/:id/directory",
-    method: "get",
-    request: queryRequest(hostDirectoryQuerySchema),
-    response: jsonResponse<HostDirectoryListing>(),
-  }),
-  housekeeping: defineRoute({
-    path: "/hosts/:id/housekeeping",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<HostHousekeepingResponse>(),
-  }),
-  discoveredRepos: defineRoute({
-    path: "/hosts/:id/discovered-repos",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<HostDiscoveredReposResponse>(),
-  }),
-  file: defineRoute({
-    path: "/hosts/:id/files/:filePath{.+}",
-    method: "get",
-    request: noRequest(),
-    response: binaryResponse<Uint8Array>(),
-  }),
-  cloneDefaultPath: defineRoute({
-    path: "/hosts/:id/clone-default-path",
-    method: "get",
-    request: queryRequest(hostCloneDefaultPathQuerySchema),
-    response: jsonResponse<HostCloneDefaultPathResponse>(),
-  }),
-  pathsExist: defineRoute({
-    path: "/hosts/:id/paths/exist",
-    method: "post",
-    request: jsonRequest(hostPathsExistRequestSchema),
-    response: jsonResponse<HostPathsExistResponse>(),
-  }),
-  rtkStatus: defineRoute({
-    path: "/hosts/:id/tools/rtk",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<HostRtkStatusResponse>(),
-  }),
-  pickFolder: defineRoute({
-    path: "/hosts/:id/pick-folder",
-    method: "post",
-    request: jsonRequest(hostPickFolderRequestSchema),
-    response: jsonResponse<HostPickFolderResponse>(),
-  }),
-  providerCliStatus: defineRoute({
-    path: "/hosts/:id/provider-clis/status",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<HostProviderCliStatusResponse>(),
-  }),
-  detectProviderClis: defineRoute({
-    path: "/hosts/:id/provider-clis/detect",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<HostProviderCliDetectionResponse>(),
-  }),
-  providerCliInstall: defineRoute({
-    path: "/hosts/:id/provider-clis/install",
-    method: "post",
-    request: jsonRequest(hostProviderCliInstallRequestSchema),
-    response: textResponse<HostProviderCliInstallEvent>(),
-  }),
-  deleteOldServerCopy: defineRoute({
-    path: "/hosts/:id/old-server-copy",
-    method: "delete",
-    request: noRequest(),
-    response: jsonResponse<DeleteOldServerCopyResponse>(),
-  }),
+  ),
+  create: postRoute(
+    "/hosts",
+    jsonRequest(createMachineRequestSchema),
+    jsonResponse<Host>({ status: 201 }),
+  ),
+  createJoinCode: postRoute(
+    "/hosts/join-codes",
+    jsonRequest(createHostJoinCodeRequestSchema),
+    jsonResponse<CreateHostJoinCodeResponse>({ status: 201 }),
+  ),
+  list: getRoute(
+    "/hosts",
+    optionalQueryRequest(hostListQuerySchema),
+    jsonResponse<Host[]>(),
+  ),
+  get: getRoute("/hosts/:id", jsonResponse<HostGetResponse>()),
+  enrollmentCommand: getRoute(
+    "/hosts/:id/enrollment-command",
+    jsonResponse<HostEnrollmentCommandResponse>(),
+  ),
+  reconnect: postRoute(
+    "/hosts/:id/reconnect-commands",
+    jsonResponse<HostReconnectResponse>({ status: 201 }),
+  ),
+  update: patchRoute(
+    "/hosts/:id",
+    jsonRequest(updateHostRequestSchema),
+    jsonResponse<Host>(),
+  ),
+  updatePermissionCeiling: patchRoute(
+    "/hosts/:id/permission-ceiling",
+    jsonRequest(updateHostPermissionCeilingRequestSchema),
+    jsonResponse<Host>(),
+  ),
+  updateAvailability: patchRoute(
+    "/hosts/:id/availability",
+    jsonRequest(updateHostAvailabilityRequestSchema),
+    jsonResponse<Host>(),
+  ),
+  retryUpdate: postRoute(
+    "/hosts/:id/retry-update",
+    jsonResponse<HostRetryUpdateResponse>(),
+  ),
+  reconcile: postRoute(
+    "/hosts/:id/reconcile",
+    jsonResponse<Host, 202>({ status: 202 }),
+  ),
+  suspend: postRoute(
+    "/hosts/:id/suspend",
+    jsonResponse<Host, 202>({ status: 202 }),
+  ),
+  resume: postRoute(
+    "/hosts/:id/resume",
+    jsonResponse<Host, 202>({ status: 202 }),
+  ),
+  retryCleanup: postRoute(
+    "/hosts/:id/retry-cleanup",
+    jsonResponse<HostActionResponse>(),
+  ),
+  delete: deleteRoute("/hosts/:id", jsonResponse<{ ok: true }>()),
+  directory: getRoute(
+    "/hosts/:id/directory",
+    queryRequest(hostDirectoryQuerySchema),
+    jsonResponse<HostDirectoryListing>(),
+  ),
+  housekeeping: getRoute(
+    "/hosts/:id/housekeeping",
+    jsonResponse<HostHousekeepingResponse>(),
+  ),
+  discoveredRepos: getRoute(
+    "/hosts/:id/discovered-repos",
+    jsonResponse<HostDiscoveredReposResponse>(),
+  ),
+  file: getRoute(
+    "/hosts/:id/files/:filePath{.+}",
+    binaryResponse<Uint8Array>(),
+  ),
+  cloneDefaultPath: getRoute(
+    "/hosts/:id/clone-default-path",
+    queryRequest(hostCloneDefaultPathQuerySchema),
+    jsonResponse<HostCloneDefaultPathResponse>(),
+  ),
+  pathsExist: postRoute(
+    "/hosts/:id/paths/exist",
+    jsonRequest(hostPathsExistRequestSchema),
+    jsonResponse<HostPathsExistResponse>(),
+  ),
+  rtkStatus: getRoute(
+    "/hosts/:id/tools/rtk",
+    jsonResponse<HostRtkStatusResponse>(),
+  ),
+  pickFolder: postRoute(
+    "/hosts/:id/pick-folder",
+    jsonRequest(hostPickFolderRequestSchema),
+    jsonResponse<HostPickFolderResponse>(),
+  ),
+  providerCliStatus: getRoute(
+    "/hosts/:id/provider-clis/status",
+    jsonResponse<HostProviderCliStatusResponse>(),
+  ),
+  detectProviderClis: getRoute(
+    "/hosts/:id/provider-clis/detect",
+    jsonResponse<HostProviderCliDetectionResponse>(),
+  ),
+  providerCliInstall: postRoute(
+    "/hosts/:id/provider-clis/install",
+    jsonRequest(hostProviderCliInstallRequestSchema),
+    textResponse<HostProviderCliInstallEvent>(),
+  ),
+  deleteOldServerCopy: deleteRoute(
+    "/hosts/:id/old-server-copy",
+    jsonResponse<DeleteOldServerCopyResponse>(),
+  ),
 };
 
 export const serverRoutes = {
-  maintenancePrepare: defineRoute({
-    path: "/server/maintenance/prepare",
-    method: "post",
-    request: jsonRequest(prepareMaintenanceSchema),
-    response: jsonResponse<MaintenancePrepareResult>(),
-  }),
-  maintenanceStatus: defineRoute({
-    path: "/server/maintenance",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<MaintenanceStatus>(),
-  }),
-  runtimeIdentity: defineRoute({
-    path: "/server/runtime",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ServerRuntimeIdentity>(),
-  }),
-  maintenanceAcquire: defineRoute({
-    path: "/server/maintenance/acquire",
-    method: "post",
-    request: jsonRequest(acquireUpdateHoldSchema),
-    response: jsonResponse<MaintenanceAcquireResult>(),
-  }),
-  maintenanceRelease: defineRoute({
-    path: "/server/maintenance/release",
-    method: "post",
-    request: jsonRequest(releaseHoldSchema),
-    response: jsonResponse<MaintenanceReleaseResult>(),
-  }),
-  checkMove: defineRoute({
-    path: "/server/move/check",
-    method: "post",
-    request: jsonRequest(serverMoveCheckRequestSchema),
-    response: jsonResponse<ServerMoveCheckResponse>(),
-  }),
-  startMove: defineRoute({
-    path: "/server/move",
-    method: "post",
-    request: jsonRequest(serverMoveStartRequestSchema),
-    response: jsonResponse<ServerMoveStatus>(),
-  }),
-  moveStatus: defineRoute({
-    path: "/server/move",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ServerMoveStatusResponse>(),
-  }),
-  cancelMove: defineRoute({
-    path: "/server/move/cancel",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ServerMoveStatus>(),
-  }),
-  export: defineRoute({
-    path: "/server/export",
-    method: "post",
-    request: noRequest(),
-    response: binaryResponse<Uint8Array>(),
-  }),
+  maintenancePrepare: postRoute(
+    "/server/maintenance/prepare",
+    jsonRequest(prepareMaintenanceSchema),
+    jsonResponse<MaintenancePrepareResult>(),
+  ),
+  maintenanceStatus: getRoute(
+    "/server/maintenance",
+    jsonResponse<MaintenanceStatus>(),
+  ),
+  runtimeIdentity: getRoute(
+    "/server/runtime",
+    jsonResponse<ServerRuntimeIdentity>(),
+  ),
+  maintenanceAcquire: postRoute(
+    "/server/maintenance/acquire",
+    jsonRequest(acquireUpdateHoldSchema),
+    jsonResponse<MaintenanceAcquireResult>(),
+  ),
+  maintenanceRelease: postRoute(
+    "/server/maintenance/release",
+    jsonRequest(releaseHoldSchema),
+    jsonResponse<MaintenanceReleaseResult>(),
+  ),
+  checkMove: postRoute(
+    "/server/move/check",
+    jsonRequest(serverMoveCheckRequestSchema),
+    jsonResponse<ServerMoveCheckResponse>(),
+  ),
+  startMove: postRoute(
+    "/server/move",
+    jsonRequest(serverMoveStartRequestSchema),
+    jsonResponse<ServerMoveStatus>(),
+  ),
+  moveStatus: getRoute(
+    "/server/move",
+    jsonResponse<ServerMoveStatusResponse>(),
+  ),
+  cancelMove: postRoute(
+    "/server/move/cancel",
+    jsonResponse<ServerMoveStatus>(),
+  ),
+  export: postRoute("/server/export", binaryResponse<Uint8Array>()),
 };

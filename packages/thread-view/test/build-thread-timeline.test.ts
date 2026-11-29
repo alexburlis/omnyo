@@ -11,16 +11,10 @@ import type {
   UserQuestionPendingInteractionResolution,
 } from "@omnyo/domain";
 import type {
-  TimelineApprovalWorkRow,
   ThreadContextWindowUsage,
   TimelineFileChangeWorkRow,
-  TimelineImageGenerationWorkRow,
-  TimelineImageViewWorkRow,
   TimelineParentChange,
-  TimelineQuestionWorkRow,
   TimelineRow,
-  TimelineSystemRow,
-  TimelineToolWorkRow,
 } from "@omnyo/server-contract";
 import { describe, expect, it } from "vitest";
 import {
@@ -39,54 +33,6 @@ import {
   rowsOfKind,
   workRowsOfKind,
 } from "./timeline-test-harness.js";
-
-interface ContextWindowUsageEventArgs {
-  estimated: boolean;
-  modelContextWindow: number | null;
-  seq: number;
-  usedTokens: number | null;
-}
-
-interface FileChangeItemEventArgs {
-  changes: ThreadEventFileChange[];
-  error?: string;
-  itemId?: string;
-  seq: number;
-  status?: ThreadEventItemStatus;
-  type: "item/completed" | "item/started";
-}
-
-interface ToolCallItemEventArgs {
-  parentToolCallId?: string;
-  statusLabels?: { pending: string; completed: string };
-  itemId?: string;
-  result?: string;
-  seq: number;
-  status?: ThreadEventItemStatus;
-  tool: string;
-  toolArgs?: JsonObject;
-  type: "item/completed" | "item/started";
-}
-
-interface ImageViewItemEventArgs {
-  itemId?: string;
-  path?: string;
-  seq: number;
-  type: "item/completed" | "item/started";
-}
-
-interface ImageGenerationItemEventArgs {
-  itemId?: string;
-  seq: number;
-  status?: ThreadEventItemStatus;
-  type: "item/completed" | "item/started";
-}
-
-interface PlanItemEventArgs {
-  itemId?: string;
-  seq: number;
-  text: string;
-}
 
 const planPromptInput: PromptInput[] = [
   {
@@ -110,99 +56,7 @@ const planPromptInput: PromptInput[] = [
   },
 ];
 
-interface PlanDeltaEventArgs {
-  itemId?: string;
-  seq: number;
-  text: string;
-}
-
-interface TurnStartedEventArgs {
-  seq: number;
-}
-
-interface TurnCompletedEventArgs {
-  errorMessage?: string;
-  seq: number;
-  status?: "completed" | "failed" | "interrupted";
-}
-
-interface SystemOperationEventArgs {
-  message: string;
-  metadata?: JsonObject;
-  operation?: string;
-  operationId?: string;
-  seq: number;
-  status?: "running" | "completed" | "failed" | "pending" | "resolved";
-}
-
-interface PermissionGrantLifecycleEventArgs {
-  interactionId?: string;
-  resolution?: ApprovalPendingInteractionResolution | null;
-  seq: number;
-  status?: "pending" | "resolving" | "resolved" | "interrupted";
-  statusReason?: string | null;
-  toolName?: string | null;
-}
-
-interface SystemErrorEventArgs {
-  code?: string;
-  detail?: string;
-  message: string;
-  seq: number;
-}
-
-interface SystemProviderTurnWatchdogEventArgs {
-  activeTurnId?: string;
-  activeTurnStartedAt?: number;
-  elapsedMs?: number;
-  firedAt?: number;
-  lastActivityEventAt?: number;
-  lastActivityEventSequence?: number;
-  lastActivityEventType?: string;
-  providerId?: string;
-  providerThreadId?: string | null;
-  seq: number;
-  thresholdMs?: number;
-}
-
-interface ProviderErrorEventArgs {
-  detail?: string;
-  errorInfo?: ProviderErrorInfo;
-  message?: string;
-  seq: number;
-  willRetry?: boolean;
-}
-
-interface UserQuestionLifecycleEventArgs {
-  interactionId?: string;
-  questionPrompt?: string;
-  resolution?: UserQuestionPendingInteractionResolution | null;
-  seq: number;
-  status?: "pending" | "resolving" | "resolved" | "interrupted";
-  statusReason?: string | null;
-}
-
-interface BackgroundTaskStartedEventArgs {
-  description: string;
-  id: string;
-  parentToolCallId: string;
-  seq: number;
-  taskType: string;
-}
-
 type BuildTimelineRowsThreadStatus = "active" | "idle";
-
-type TimelineConversationRow = Extract<TimelineRow, { kind: "conversation" }>;
-
-type TimelineDelegationWorkRow = Extract<
-  TimelineRow,
-  { kind: "work"; workKind: "delegation" }
->;
-
-type TimelineWorkflowRow = Extract<
-  TimelineRow,
-  { kind: "work"; workKind: "workflow" }
->;
 
 interface OwnershipOperationCase {
   action: OwnershipChangeOperationAction;
@@ -244,30 +98,33 @@ const ownershipOperationCases: OwnershipOperationCase[] = [
   },
 ];
 
-function contextWindowUsageEvent({
-  estimated,
-  modelContextWindow,
-  seq,
-  usedTokens,
-}: ContextWindowUsageEventArgs): ThreadEventWithMeta {
+function wrapEvent(
+  seq: number,
+  event: ThreadEventWithMeta["event"],
+): ThreadEventWithMeta {
   return {
-    event: {
-      type: "thread/contextWindowUsage/updated",
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope(`turn-${seq}`),
-      contextWindowUsage: {
-        estimated,
-        modelContextWindow,
-        usedTokens,
-      },
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
+    event,
+    meta: { id: `event-${seq}`, seq, createdAt: seq },
   };
+}
+
+function contextWindowUsageEvent(args: {
+  estimated: boolean;
+  modelContextWindow: number | null;
+  seq: number;
+  usedTokens: number | null;
+}): ThreadEventWithMeta {
+  return wrapEvent(args.seq, {
+    type: "thread/contextWindowUsage/updated",
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope(`turn-${args.seq}`),
+    contextWindowUsage: {
+      estimated: args.estimated,
+      modelContextWindow: args.modelContextWindow,
+      usedTokens: args.usedTokens,
+    },
+  });
 }
 
 function fileChangeItemEvent({
@@ -277,28 +134,28 @@ function fileChangeItemEvent({
   seq,
   status,
   type,
-}: FileChangeItemEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type,
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-      item: {
-        type: "fileChange",
-        id: itemId,
-        changes,
-        status: status ?? (type === "item/completed" ? "completed" : "pending"),
-        approvalStatus: null,
-        ...(error === undefined ? {} : { error }),
-      },
+}: {
+  changes: ThreadEventFileChange[];
+  error?: string;
+  itemId?: string;
+  seq: number;
+  status?: ThreadEventItemStatus;
+  type: "item/completed" | "item/started";
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type,
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+    item: {
+      type: "fileChange",
+      id: itemId,
+      changes,
+      status: status ?? (type === "item/completed" ? "completed" : "pending"),
+      approvalStatus: null,
+      ...(error === undefined ? {} : { error }),
     },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+  });
 }
 
 function toolCallItemEvent({
@@ -311,30 +168,33 @@ function toolCallItemEvent({
   tool,
   toolArgs,
   type,
-}: ToolCallItemEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type,
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-      item: {
-        type: "toolCall",
-        id: itemId,
-        tool,
-        ...(toolArgs ? { arguments: toolArgs } : {}),
-        ...(parentToolCallId ? { parentToolCallId } : {}),
-        ...(statusLabels ? { statusLabels } : {}),
-        status: status ?? (type === "item/completed" ? "completed" : "pending"),
-        ...(result ? { result } : {}),
-      },
+}: {
+  parentToolCallId?: string;
+  statusLabels?: { pending: string; completed: string };
+  itemId?: string;
+  result?: string;
+  seq: number;
+  status?: ThreadEventItemStatus;
+  tool: string;
+  toolArgs?: JsonObject;
+  type: "item/completed" | "item/started";
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type,
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+    item: {
+      type: "toolCall",
+      id: itemId,
+      tool,
+      ...(toolArgs ? { arguments: toolArgs } : {}),
+      ...(parentToolCallId ? { parentToolCallId } : {}),
+      ...(statusLabels ? { statusLabels } : {}),
+      status: status ?? (type === "item/completed" ? "completed" : "pending"),
+      ...(result ? { result } : {}),
     },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+  });
 }
 
 function imageViewItemEvent({
@@ -342,25 +202,19 @@ function imageViewItemEvent({
   path = "/tmp/sightglass-quote-merge-check/dashboard-main.png",
   seq,
   type,
-}: ImageViewItemEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type,
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-      item: {
-        type: "imageView",
-        id: itemId,
-        path,
-      },
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+}: {
+  itemId?: string;
+  path?: string;
+  seq: number;
+  type: "item/completed" | "item/started";
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type,
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+    item: { type: "imageView", id: itemId, path },
+  });
 }
 
 function imageGenerationItemEvent({
@@ -368,123 +222,101 @@ function imageGenerationItemEvent({
   seq,
   status,
   type,
-}: ImageGenerationItemEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type,
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-      item: {
-        type: "imageGeneration",
-        id: itemId,
-        status: status ?? (type === "item/completed" ? "completed" : "pending"),
-        prompt: "Draw a blue circle",
-        path: "/tmp/generated.png",
-        result: "encoded-image-result",
-        error: null,
-        transparentBackground: false,
-        presentation: {
-          label: {
-            pending: "Generating image",
-            completed: "Generated image",
-          },
-          icon: { glyph: "Palette" },
-          title: "generated.png",
+}: {
+  itemId?: string;
+  seq: number;
+  status?: ThreadEventItemStatus;
+  type: "item/completed" | "item/started";
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type,
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+    item: {
+      type: "imageGeneration",
+      id: itemId,
+      status: status ?? (type === "item/completed" ? "completed" : "pending"),
+      prompt: "Draw a blue circle",
+      path: "/tmp/generated.png",
+      result: "encoded-image-result",
+      error: null,
+      transparentBackground: false,
+      presentation: {
+        label: {
+          pending: "Generating image",
+          completed: "Generated image",
         },
+        icon: { glyph: "Palette" },
+        title: "generated.png",
       },
     },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+  });
 }
 
 function planDeltaEvent({
   itemId = "plan-1",
   seq,
   text,
-}: PlanDeltaEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "item/plan/delta",
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-      itemId,
-      delta: text,
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+}: {
+  itemId?: string;
+  seq: number;
+  text: string;
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type: "item/plan/delta",
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+    itemId,
+    delta: text,
+  });
 }
 
 function planItemCompletedEvent({
   itemId = "plan-1",
   seq,
   text,
-}: PlanItemEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "item/completed",
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-      item: {
-        type: "plan",
-        id: itemId,
-        text,
-      },
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+}: {
+  itemId?: string;
+  seq: number;
+  text: string;
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type: "item/completed",
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+    item: { type: "plan", id: itemId, text },
+  });
 }
 
-function turnStartedEvent({ seq }: TurnStartedEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "turn/started",
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+function turnStartedEvent({ seq }: { seq: number }): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type: "turn/started",
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+  });
 }
 
 function turnCompletedEvent({
   errorMessage,
   seq,
   status = "completed",
-}: TurnCompletedEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "turn/completed",
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-      status,
-      ...(errorMessage ? { error: { message: errorMessage } } : {}),
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+}: {
+  errorMessage?: string;
+  seq: number;
+  status?: "completed" | "failed" | "interrupted";
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type: "turn/completed",
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+    status,
+    ...(errorMessage ? { error: { message: errorMessage } } : {}),
+  });
 }
 
 function backgroundTaskStartedEvent({
@@ -493,7 +325,13 @@ function backgroundTaskStartedEvent({
   parentToolCallId,
   seq,
   taskType,
-}: BackgroundTaskStartedEventArgs): ThreadEventWithMeta {
+}: {
+  description: string;
+  id: string;
+  parentToolCallId: string;
+  seq: number;
+  taskType: string;
+}): ThreadEventWithMeta {
   const item: ThreadEventBackgroundTaskItem = {
     type: "backgroundTask",
     id,
@@ -505,20 +343,13 @@ function backgroundTaskStartedEvent({
     parentToolCallId,
   };
 
-  return {
-    event: {
-      type: "item/started",
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-      item,
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+  return wrapEvent(seq, {
+    type: "item/started",
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+    item,
+  });
 }
 
 function systemOperationEvent({
@@ -528,24 +359,24 @@ function systemOperationEvent({
   operationId = "operation-1",
   seq,
   status = "completed",
-}: SystemOperationEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "system/operation",
-      threadId: "thread-1",
-      scope: threadScope(),
-      message,
-      operation,
-      operationId,
-      status,
-      ...(metadata ? { metadata } : {}),
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+}: {
+  message: string;
+  metadata?: JsonObject;
+  operation?: string;
+  operationId?: string;
+  seq: number;
+  status?: "running" | "completed" | "failed" | "pending" | "resolved";
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type: "system/operation",
+    threadId: "thread-1",
+    scope: threadScope(),
+    message,
+    operation,
+    operationId,
+    status,
+    ...(metadata ? { metadata } : {}),
+  });
 }
 
 function systemErrorEvent({
@@ -553,22 +384,20 @@ function systemErrorEvent({
   detail,
   message,
   seq,
-}: SystemErrorEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "system/error",
-      threadId: "thread-1",
-      scope: threadScope(),
-      message,
-      ...(code !== undefined ? { code } : {}),
-      ...(detail !== undefined ? { detail } : {}),
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+}: {
+  code?: string;
+  detail?: string;
+  message: string;
+  seq: number;
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type: "system/error",
+    threadId: "thread-1",
+    scope: threadScope(),
+    message,
+    ...(code !== undefined ? { code } : {}),
+    ...(detail !== undefined ? { detail } : {}),
+  });
 }
 
 function systemProviderTurnWatchdogEvent({
@@ -583,30 +412,35 @@ function systemProviderTurnWatchdogEvent({
   providerThreadId = "provider-thread-1",
   seq,
   thresholdMs = 900_000,
-}: SystemProviderTurnWatchdogEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "system/provider-turn-watchdog",
-      threadId: "thread-1",
-      scope: threadScope(),
-      reason: "provider-turn-idle",
-      thresholdMs,
-      elapsedMs,
-      activeTurnId,
-      activeTurnStartedAt,
-      lastActivityEventSequence,
-      lastActivityEventType,
-      lastActivityEventAt,
-      providerId,
-      providerThreadId,
-      firedAt: firedAt ?? seq,
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+}: {
+  activeTurnId?: string;
+  activeTurnStartedAt?: number;
+  elapsedMs?: number;
+  firedAt?: number;
+  lastActivityEventAt?: number;
+  lastActivityEventSequence?: number;
+  lastActivityEventType?: string;
+  providerId?: string;
+  providerThreadId?: string | null;
+  seq: number;
+  thresholdMs?: number;
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type: "system/provider-turn-watchdog",
+    threadId: "thread-1",
+    scope: threadScope(),
+    reason: "provider-turn-idle",
+    thresholdMs,
+    elapsedMs,
+    activeTurnId,
+    activeTurnStartedAt,
+    lastActivityEventSequence,
+    lastActivityEventType,
+    lastActivityEventAt,
+    providerId,
+    providerThreadId,
+    firedAt: firedAt ?? seq,
+  });
 }
 
 function providerErrorEvent({
@@ -615,24 +449,38 @@ function providerErrorEvent({
   message = "Provider error",
   seq,
   willRetry,
-}: ProviderErrorEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "provider/error",
-      threadId: "thread-1",
-      providerThreadId: "provider-thread-1",
-      scope: turnScope("turn-1"),
-      message,
-      ...(detail !== undefined ? { detail } : {}),
-      ...(errorInfo !== undefined ? { errorInfo } : {}),
-      ...(willRetry !== undefined ? { willRetry } : {}),
-    },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+}: {
+  detail?: string;
+  errorInfo?: ProviderErrorInfo;
+  message?: string;
+  seq: number;
+  willRetry?: boolean;
+}): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type: "provider/error",
+    threadId: "thread-1",
+    providerThreadId: "provider-thread-1",
+    scope: turnScope("turn-1"),
+    message,
+    ...(detail !== undefined ? { detail } : {}),
+    ...(errorInfo !== undefined ? { errorInfo } : {}),
+    ...(willRetry !== undefined ? { willRetry } : {}),
+  });
+}
+
+function interactionLifecycleEvent(
+  seq: number,
+  interaction: Extract<
+    Parameters<typeof wrapEvent>[1],
+    { type: "system/interaction/lifecycle" }
+  >["interaction"],
+): ThreadEventWithMeta {
+  return wrapEvent(seq, {
+    type: "system/interaction/lifecycle",
+    threadId: "thread-1",
+    scope: turnScope("turn-1"),
+    interaction,
+  });
 }
 
 function permissionGrantLifecycleEvent({
@@ -642,43 +490,35 @@ function permissionGrantLifecycleEvent({
   status = "pending",
   statusReason = null,
   toolName = "Bash",
-}: PermissionGrantLifecycleEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "system/interaction/lifecycle",
-      threadId: "thread-1",
-      scope: turnScope("turn-1"),
-      interaction: {
-        id: interactionId,
-        status,
-        statusReason,
-        origin: {
-          kind: "provider",
-          providerId: "codex",
-          providerRequestId: "request-permission-grant",
-        },
-        payload: {
-          kind: "approval",
-          reason: null,
-          subject: {
-            kind: "permission_grant",
-            itemId: "item-permission-grant",
-            toolName,
-            permissions: {
-              network: { enabled: true },
-              fileSystem: null,
-            },
-          },
-        },
-        resolution,
+}: {
+  interactionId?: string;
+  resolution?: ApprovalPendingInteractionResolution | null;
+  seq: number;
+  status?: "pending" | "resolving" | "resolved" | "interrupted";
+  statusReason?: string | null;
+  toolName?: string | null;
+}): ThreadEventWithMeta {
+  return interactionLifecycleEvent(seq, {
+    id: interactionId,
+    status,
+    statusReason,
+    origin: {
+      kind: "provider",
+      providerId: "codex",
+      providerRequestId: "request-permission-grant",
+    },
+    payload: {
+      kind: "approval",
+      reason: null,
+      subject: {
+        kind: "permission_grant",
+        itemId: "item-permission-grant",
+        toolName,
+        permissions: { network: { enabled: true }, fileSystem: null },
       },
     },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+    resolution,
+  });
 }
 
 function userQuestionLifecycleEvent({
@@ -688,46 +528,41 @@ function userQuestionLifecycleEvent({
   seq,
   status = "pending",
   statusReason = null,
-}: UserQuestionLifecycleEventArgs): ThreadEventWithMeta {
-  return {
-    event: {
-      type: "system/interaction/lifecycle",
-      threadId: "thread-1",
-      scope: turnScope("turn-1"),
-      interaction: {
-        id: interactionId,
-        status,
-        statusReason,
-        origin: {
-          kind: "provider",
-          providerId: "claude-code",
-          providerRequestId: "request-user-question",
-        },
-        payload: {
-          kind: "user_question",
-          questions: [
-            {
-              id: "question-1",
-              prompt: questionPrompt ?? "Which deployment target should I use?",
-              shortLabel: "Target",
-              multiSelect: false,
-              options: [
-                { value: "staging", label: "Staging" },
-                { value: "production", label: "Production" },
-              ],
-              allowFreeText: true,
-            },
+}: {
+  interactionId?: string;
+  questionPrompt?: string;
+  resolution?: UserQuestionPendingInteractionResolution | null;
+  seq: number;
+  status?: "pending" | "resolving" | "resolved" | "interrupted";
+  statusReason?: string | null;
+}): ThreadEventWithMeta {
+  return interactionLifecycleEvent(seq, {
+    id: interactionId,
+    status,
+    statusReason,
+    origin: {
+      kind: "provider",
+      providerId: "claude-code",
+      providerRequestId: "request-user-question",
+    },
+    payload: {
+      kind: "user_question",
+      questions: [
+        {
+          id: "question-1",
+          prompt: questionPrompt ?? "Which deployment target should I use?",
+          shortLabel: "Target",
+          multiSelect: false,
+          options: [
+            { value: "staging", label: "Staging" },
+            { value: "production", label: "Production" },
           ],
+          allowFreeText: true,
         },
-        resolution,
-      },
+      ],
     },
-    meta: {
-      id: `event-${seq}`,
-      seq,
-      createdAt: seq,
-    },
-  };
+    resolution,
+  });
 }
 
 function buildContextWindowUsage(
@@ -771,61 +606,35 @@ function buildTimelineRows(
   }).rows;
 }
 
-function collectFileChangeRows(
-  rows: readonly TimelineRow[],
-): TimelineFileChangeWorkRow[] {
-  return workRowsOfKind(rows, "file-change");
-}
+const collectFileChangeRows = (rows: readonly TimelineRow[]) =>
+  workRowsOfKind(rows, "file-change");
 
-function collectToolRows(rows: readonly TimelineRow[]): TimelineToolWorkRow[] {
-  return workRowsOfKind(rows, "tool");
-}
+const collectToolRows = (rows: readonly TimelineRow[]) =>
+  workRowsOfKind(rows, "tool");
 
-function collectDelegationRows(
-  rows: readonly TimelineRow[],
-): TimelineDelegationWorkRow[] {
-  return workRowsOfKind(rows, "delegation");
-}
+const collectDelegationRows = (rows: readonly TimelineRow[]) =>
+  workRowsOfKind(rows, "delegation");
 
-function collectWorkflowRows(
-  rows: readonly TimelineRow[],
-): TimelineWorkflowRow[] {
-  return workRowsOfKind(rows, "workflow");
-}
+const collectWorkflowRows = (rows: readonly TimelineRow[]) =>
+  workRowsOfKind(rows, "workflow");
 
-function collectApprovalRows(
-  rows: readonly TimelineRow[],
-): TimelineApprovalWorkRow[] {
-  return workRowsOfKind(rows, "approval");
-}
+const collectApprovalRows = (rows: readonly TimelineRow[]) =>
+  workRowsOfKind(rows, "approval");
 
-function collectQuestionRows(
-  rows: readonly TimelineRow[],
-): TimelineQuestionWorkRow[] {
-  return workRowsOfKind(rows, "question");
-}
+const collectQuestionRows = (rows: readonly TimelineRow[]) =>
+  workRowsOfKind(rows, "question");
 
-function collectImageViewRows(
-  rows: readonly TimelineRow[],
-): TimelineImageViewWorkRow[] {
-  return workRowsOfKind(rows, "image-view");
-}
+const collectImageViewRows = (rows: readonly TimelineRow[]) =>
+  workRowsOfKind(rows, "image-view");
 
-function collectImageGenerationRows(
-  rows: readonly TimelineRow[],
-): TimelineImageGenerationWorkRow[] {
-  return workRowsOfKind(rows, "image-generation");
-}
+const collectImageGenerationRows = (rows: readonly TimelineRow[]) =>
+  workRowsOfKind(rows, "image-generation");
 
-function collectConversationRows(
-  rows: readonly TimelineRow[],
-): TimelineConversationRow[] {
-  return rowsOfKind(rows, "conversation");
-}
+const collectConversationRows = (rows: readonly TimelineRow[]) =>
+  rowsOfKind(rows, "conversation");
 
-function collectSystemRows(rows: readonly TimelineRow[]): TimelineSystemRow[] {
-  return rowsOfKind(rows, "system");
-}
+const collectSystemRows = (rows: readonly TimelineRow[]) =>
+  rowsOfKind(rows, "system");
 
 function fileChangeRowIdByPath(
   rows: readonly TimelineFileChangeWorkRow[],
@@ -837,6 +646,15 @@ function fileChangeRowIdByPath(
   }
 
   return idByPath;
+}
+
+function rowsFor(
+  events: Parameters<typeof fromRows>[0],
+  ...rest: Parameters<typeof buildTimelineRows> extends [unknown, ...infer Rest]
+    ? Rest
+    : never
+) {
+  return buildTimelineRows(fromRows(events), ...rest);
 }
 
 describe("buildThreadTimelineFromEvents", () => {
@@ -961,14 +779,12 @@ describe("buildThreadTimelineFromEvents", () => {
       const command = `${prefix}${"x".repeat(length - prefix.length - 1)}'`;
 
       const [row] = workRowsOfKind(
-        buildTimelineRows(
-          fromRows([
-            event.turnStarted({ turnId: "turn-1" }),
-            event.commandStarted({ itemId: "bounded", command }),
-            event.commandCompleted({ itemId: "bounded", command, exitCode: 0 }),
-            event.turnCompleted({ turnId: "turn-1" }),
-          ]),
-        ),
+        rowsFor([
+          event.turnStarted({ turnId: "turn-1" }),
+          event.commandStarted({ itemId: "bounded", command }),
+          event.commandCompleted({ itemId: "bounded", command, exitCode: 0 }),
+          event.turnCompleted({ turnId: "turn-1" }),
+        ]),
         "command",
       );
 
@@ -1210,33 +1026,31 @@ describe("buildThreadTimelineFromEvents", () => {
 
     const parentToolCallId = "call-helper-1";
 
-    const rows = buildTimelineRows(
-      fromRows([
-        event.turnStarted({ seq: 1 }),
-        event.toolCallStarted({
-          seq: 2,
-          itemId: parentToolCallId,
-          tool: "spawn_helper",
-          arguments: {
-            description: "Audit the docs",
-            subagent_type: "reviewer",
-            model: "fast",
-          },
-        }),
-        event.assistantCompleted({
-          seq: 3,
-          itemId: "helper-progress",
-          parentToolCallId,
-          text: "Read 3 files",
-        }),
-        event.toolCallCompleted({
-          seq: 4,
-          itemId: parentToolCallId,
-          tool: "spawn_helper",
-          result: "done",
-        }),
-      ]),
-    );
+    const rows = rowsFor([
+      event.turnStarted({ seq: 1 }),
+      event.toolCallStarted({
+        seq: 2,
+        itemId: parentToolCallId,
+        tool: "spawn_helper",
+        arguments: {
+          description: "Audit the docs",
+          subagent_type: "reviewer",
+          model: "fast",
+        },
+      }),
+      event.assistantCompleted({
+        seq: 3,
+        itemId: "helper-progress",
+        parentToolCallId,
+        text: "Read 3 files",
+      }),
+      event.toolCallCompleted({
+        seq: 4,
+        itemId: parentToolCallId,
+        tool: "spawn_helper",
+        result: "done",
+      }),
+    ]);
 
     const [delegation] = collectDelegationRows(rows);
     expect(delegation).toMatchObject({
@@ -1256,16 +1070,14 @@ describe("buildThreadTimelineFromEvents", () => {
       }),
     ]);
     expect(
-      buildTimelineRows(
-        fromRows([
-          event.turnStarted({ seq: 1 }),
-          event.toolCallCompleted({
-            seq: 2,
-            itemId: "lonely",
-            tool: "spawn_helper",
-          }),
-        ]),
-      ).some((row) => row.kind === "work" && row.workKind === "delegation"),
+      rowsFor([
+        event.turnStarted({ seq: 1 }),
+        event.toolCallCompleted({
+          seq: 2,
+          itemId: "lonely",
+          tool: "spawn_helper",
+        }),
+      ]).some((row) => row.kind === "work" && row.workKind === "delegation"),
     ).toBe(false);
   });
 
@@ -1294,33 +1106,31 @@ describe("buildThreadTimelineFromEvents", () => {
     ];
 
     for (const { status, result, verb } of childless) {
-      const rows = buildTimelineRows(
-        fromRows([
-          event.turnStarted({ seq: 1 }),
-          event.toolCallStarted({
-            seq: 2,
-            itemId: "toolu_agent_1",
-            tool: "Agent",
-            arguments: {
-              description: "Review the diff",
-              subagent_type: "reviewer",
-              model: "fast",
-            },
-          }),
-          event.toolCallCompleted({
-            seq: 3,
-            itemId: "toolu_agent_1",
-            tool: "Agent",
-            arguments: {
-              description: "Review the diff",
-              subagent_type: "reviewer",
-              model: "fast",
-            },
-            status,
-            result,
-          }),
-        ]),
-      );
+      const rows = rowsFor([
+        event.turnStarted({ seq: 1 }),
+        event.toolCallStarted({
+          seq: 2,
+          itemId: "toolu_agent_1",
+          tool: "Agent",
+          arguments: {
+            description: "Review the diff",
+            subagent_type: "reviewer",
+            model: "fast",
+          },
+        }),
+        event.toolCallCompleted({
+          seq: 3,
+          itemId: "toolu_agent_1",
+          tool: "Agent",
+          arguments: {
+            description: "Review the diff",
+            subagent_type: "reviewer",
+            model: "fast",
+          },
+          status,
+          result,
+        }),
+      ]);
 
       const [delegation] = collectDelegationRows(rows);
       expect(delegation, status).toMatchObject({
@@ -1343,32 +1153,30 @@ describe("buildThreadTimelineFromEvents", () => {
     }
 
     const childful = collectDelegationRows(
-      buildTimelineRows(
-        fromRows([
-          event.turnStarted({ seq: 1 }),
-          event.toolCallStarted({
-            seq: 2,
-            itemId: "toolu_agent_2",
-            tool: "Agent",
-            arguments: {
-              description: "Audit the docs",
-              subagent_type: "reviewer",
-            },
-          }),
-          event.assistantCompleted({
-            seq: 3,
-            itemId: "child-text",
-            parentToolCallId: "toolu_agent_2",
-            text: "Read 3 files",
-          }),
-          event.toolCallCompleted({
-            seq: 4,
-            itemId: "toolu_agent_2",
-            tool: "Agent",
-            result: "done",
-          }),
-        ]),
-      ),
+      rowsFor([
+        event.turnStarted({ seq: 1 }),
+        event.toolCallStarted({
+          seq: 2,
+          itemId: "toolu_agent_2",
+          tool: "Agent",
+          arguments: {
+            description: "Audit the docs",
+            subagent_type: "reviewer",
+          },
+        }),
+        event.assistantCompleted({
+          seq: 3,
+          itemId: "child-text",
+          parentToolCallId: "toolu_agent_2",
+          text: "Read 3 files",
+        }),
+        event.toolCallCompleted({
+          seq: 4,
+          itemId: "toolu_agent_2",
+          tool: "Agent",
+          result: "done",
+        }),
+      ]),
     );
 
     expect(childful).toHaveLength(1);
@@ -1384,27 +1192,25 @@ describe("buildThreadTimelineFromEvents", () => {
       expect.objectContaining({ kind: "conversation", text: "Read 3 files" }),
     ]);
 
-    const presented = buildTimelineRows(
-      fromRows([
-        event.turnStarted({ seq: 1 }),
-        event.toolCallCompleted({
-          seq: 2,
-          itemId: "presented-agent",
-          tool: "Agent",
-          arguments: { description: "Not a delegation" },
-          presentation: {
-            label: { pending: "Running Agent", completed: "Ran Agent" },
-            icon: { glyph: "Toolbox" },
-          },
-        }),
-        event.toolCallCompleted({
-          seq: 3,
-          itemId: "plain-bash",
-          tool: "Bash",
-          arguments: { command: "ls" },
-        }),
-      ]),
-    );
+    const presented = rowsFor([
+      event.turnStarted({ seq: 1 }),
+      event.toolCallCompleted({
+        seq: 2,
+        itemId: "presented-agent",
+        tool: "Agent",
+        arguments: { description: "Not a delegation" },
+        presentation: {
+          label: { pending: "Running Agent", completed: "Ran Agent" },
+          icon: { glyph: "Toolbox" },
+        },
+      }),
+      event.toolCallCompleted({
+        seq: 3,
+        itemId: "plain-bash",
+        tool: "Bash",
+        arguments: { command: "ls" },
+      }),
+    ]);
 
     expect(collectDelegationRows(presented)).toEqual([]);
     expect(collectToolRows(presented).map((row) => row.id)).toEqual([
@@ -1538,16 +1344,14 @@ describe("buildThreadTimelineFromEvents", () => {
       entries: [],
     });
 
-    const rows = buildTimelineRows(
-      fromRows([
-        event.threadProvisioning({
-          provisioningId: "tpv-real",
-          status: "completed",
-          entries: [],
-        }),
-        providerSessionMarker,
-      ]),
-    );
+    const rows = rowsFor([
+      event.threadProvisioning({
+        provisioningId: "tpv-real",
+        status: "completed",
+        entries: [],
+      }),
+      providerSessionMarker,
+    ]);
 
     expect(
       collectSystemRows(rows).filter(
@@ -1560,25 +1364,23 @@ describe("buildThreadTimelineFromEvents", () => {
   it("normalizes carriage-return provisioning output in operation detail", () => {
     const event = createTimelineEventFactory({ threadId: "thread-1" });
 
-    const rows = buildTimelineRows(
-      fromRows([
-        event.threadProvisioning({
-          status: "active",
-          entries: [
-            {
-              type: "output",
-              key: "git-worktree-output-1",
-              text: [
-                "Preparing worktree (new branch 'omnyo/example')\n",
-                "Updating files:  44% (1017/2287)\r",
-                "Updating files:  45% (1030/2287)\r",
-                "Updating files: 100% (2287/2287), done.",
-              ].join(""),
-            },
-          ],
-        }),
-      ]),
-    );
+    const rows = rowsFor([
+      event.threadProvisioning({
+        status: "active",
+        entries: [
+          {
+            type: "output",
+            key: "git-worktree-output-1",
+            text: [
+              "Preparing worktree (new branch 'omnyo/example')\n",
+              "Updating files:  44% (1017/2287)\r",
+              "Updating files:  45% (1030/2287)\r",
+              "Updating files: 100% (2287/2287), done.",
+            ].join(""),
+          },
+        ],
+      }),
+    ]);
 
     const [row] = rows;
 
@@ -1899,15 +1701,10 @@ describe("buildThreadTimelineFromEvents", () => {
       }),
     ]);
 
-    const rows = buildTimelineRows(
-      fromRows([turnStarted, steerRequest]),
-      "idle",
-      null,
-      {
-        acceptedClientRequestEvents: acceptedContext,
-        rejectedClientRequestEvents: [],
-      },
-    );
+    const rows = rowsFor([turnStarted, steerRequest], "idle", null, {
+      acceptedClientRequestEvents: acceptedContext,
+      rejectedClientRequestEvents: [],
+    });
 
     expect(
       rows.filter((row) => row.kind === "conversation" && row.role === "user"),
@@ -1922,8 +1719,8 @@ describe("buildThreadTimelineFromEvents", () => {
       text: "Late confirmed steer",
     });
 
-    const rows = buildTimelineRows(
-      fromRows([
+    const rows = rowsFor(
+      [
         event.turnStarted({ turnId: "turn-1" }),
         steerRequest,
         event.turnCompleted({ turnId: "turn-1" }),
@@ -1938,7 +1735,7 @@ describe("buildThreadTimelineFromEvents", () => {
           turnId: "turn-2",
         }),
         event.turnCompleted({ turnId: "turn-2" }),
-      ]),
+      ],
       "idle",
     );
 
@@ -1965,8 +1762,8 @@ describe("buildThreadTimelineFromEvents", () => {
       event.clientTurnRejected({ requestId: steerRequest.data.requestId }),
     ]);
 
-    const rows = buildTimelineRows(
-      fromRows([event.turnStarted({ turnId: "turn-1" }), steerRequest]),
+    const rows = rowsFor(
+      [event.turnStarted({ turnId: "turn-1" }), steerRequest],
       "idle",
       null,
       {
@@ -2001,8 +1798,8 @@ describe("buildThreadTimelineFromEvents", () => {
       }),
     ]);
 
-    const rows = buildTimelineRows(
-      fromRows([turnStarted, steerRequest, fallbackTurnStarted]),
+    const rows = rowsFor(
+      [turnStarted, steerRequest, fallbackTurnStarted],
       "idle",
       null,
       {
@@ -2468,7 +2265,9 @@ describe("buildThreadTimelineFromEvents", () => {
   ] satisfies Array<{
     operation: string;
     message: string;
-    statuses: Array<NonNullable<SystemOperationEventArgs["status"]>>;
+    statuses: Array<
+      NonNullable<Parameters<typeof systemOperationEvent>[0]["status"]>
+    >;
   }>)(
     "suppresses internal $operation operations",
     ({ operation, message, statuses }) => {
@@ -3351,22 +3150,20 @@ it("keeps a canonical disclosure ID when completed reasoning gains a delegation 
     },
   });
 
-  const rows = buildTimelineRows(
-    fromRows([
-      ...events,
-      event.reasoningCompleted({
-        seq: 5,
-        itemId: "reasoning",
-        parentToolCallId,
-        text: "Inspect the helper.",
-      }),
-      event.toolCallCompleted({
-        seq: 6,
-        itemId: parentToolCallId,
-        tool: "spawn_helper",
-      }),
-    ]),
-  );
+  const rows = rowsFor([
+    ...events,
+    event.reasoningCompleted({
+      seq: 5,
+      itemId: "reasoning",
+      parentToolCallId,
+      text: "Inspect the helper.",
+    }),
+    event.toolCallCompleted({
+      seq: 6,
+      itemId: parentToolCallId,
+      tool: "spawn_helper",
+    }),
+  ]);
 
   const [delegation] = collectDelegationRows(rows);
   const completed = delegation?.childRows?.find((row) => row.kind === "system");

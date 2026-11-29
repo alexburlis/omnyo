@@ -2,10 +2,10 @@ import { turnScope } from "@omnyo/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   copyStoredThreadEventsInTransaction,
-  insertEvents,
   listStoredEventRows,
 } from "../../src/data/events.js";
 import type { InsertEventInput } from "../../src/data/events.js";
+import { insertThreadEvents } from "../helpers/event-fixtures.js";
 import { upsertHost } from "../../src/data/hosts.js";
 import { createProject } from "../../src/data/projects.js";
 import {
@@ -101,9 +101,8 @@ function insertTurnStartedEvents(
   db: ReturnType<typeof setup>["db"],
   args: { count: number; createdAt: number; threadId: string },
 ): void {
-  insertEvents(
+  insertThreadEvents(
     db,
-    noopNotifier,
     Array.from({ length: args.count }, (_, index) => ({
       createdAt: args.createdAt,
       data: JSON.stringify({ text: `message ${index}` }),
@@ -127,7 +126,7 @@ describe("retained completed-event outputs", () => {
     const now = 1_800_000_000_000;
     const { db, source } = setup();
     const result = "encoded-image-" + "i".repeat(4 * 1024 * 1024);
-    insertEvents(db, noopNotifier, [
+    insertThreadEvents(db, [
       {
         createdAt: now,
         data: JSON.stringify({
@@ -176,7 +175,7 @@ describe("retained completed-event outputs", () => {
       "x".repeat(COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS) +
       "-tail";
 
-    insertEvents(db, noopNotifier, [
+    insertThreadEvents(db, [
       {
         createdAt: now,
         data: JSON.stringify({
@@ -247,9 +246,8 @@ describe("retained completed-event outputs", () => {
       "😀" +
       "t".repeat(COMPLETED_EVENT_OUTPUT_RETAINED_TAIL_CHARS - 1);
 
-    insertEvents(
+    insertThreadEvents(
       db,
-      noopNotifier,
       [headBoundaryOutput, tailBoundaryOutput].map((output, index) => ({
         createdAt: now,
         data: JSON.stringify({
@@ -307,7 +305,7 @@ describe("retained completed-event outputs", () => {
       "head-\ud800-middle-\udc00-" +
       "x".repeat(COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS);
 
-    insertEvents(db, noopNotifier, [
+    insertThreadEvents(db, [
       {
         createdAt: now,
         data: JSON.stringify({
@@ -339,7 +337,7 @@ describe("retained completed-event outputs", () => {
     const now = 1_800_000_000_000;
     const { db, source } = setup();
     const output = "bounded-" + "b".repeat(5 * 1024 * 1024);
-    insertEvents(db, noopNotifier, [
+    insertThreadEvents(db, [
       {
         createdAt: now,
         data: JSON.stringify({
@@ -419,7 +417,7 @@ describe("retained completed-event outputs", () => {
     `);
 
     expect(() =>
-      insertEvents(db, noopNotifier, [
+      insertThreadEvents(db, [
         {
           createdAt: now,
           data: JSON.stringify({
@@ -463,9 +461,8 @@ describe("retained completed-event outputs", () => {
       (_, index) => `copy-${index}-` + "y".repeat(2 * 1024 * 1024),
     );
 
-    insertEvents(
+    insertThreadEvents(
       db,
-      noopNotifier,
       outputs.map((output, index) => ({
         createdAt: now,
         data: JSON.stringify({
@@ -547,7 +544,7 @@ describe("retained completed-event outputs", () => {
       type: "item/completed",
     }));
 
-    insertEvents(db, noopNotifier, eventInputs);
+    insertThreadEvents(db, eventInputs);
     const previews = listStoredEventRows(db, { threadId: source.id });
 
     expect(
@@ -585,7 +582,7 @@ describe("retained completed-event outputs", () => {
       createdAt: now,
       threadId: source.id,
     });
-    insertEvents(db, noopNotifier, [
+    insertThreadEvents(db, [
       {
         createdAt: now,
         data: JSON.stringify({

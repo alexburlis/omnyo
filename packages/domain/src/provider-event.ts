@@ -460,6 +460,41 @@ function itemTextDeltaEventSchema<TType extends string>(type: TType) {
   });
 }
 
+function itemLifecycleEventSchema<
+  TType extends string,
+  TItem extends z.ZodType,
+>(type: TType, item: TItem) {
+  return z.object({
+    type: z.literal(type),
+    threadId: z.string(),
+    providerThreadId: z.string(),
+    item,
+  });
+}
+
+function itemProgressEventSchema<TType extends string>(type: TType) {
+  return z.object({
+    type: z.literal(type),
+    threadId: z.string(),
+    providerThreadId: z.string(),
+    itemId: z.string(),
+    message: z.string().optional(),
+    parentToolCallId: z.string().optional(),
+  });
+}
+
+function systemEventSchemaEntry<
+  TType extends string,
+  TShape extends z.ZodRawShape,
+>(type: TType, dataSchema: z.ZodObject<TShape>) {
+  return z
+    .object({
+      type: z.literal(type),
+      threadId: z.string(),
+    })
+    .merge(dataSchema);
+}
+
 const unscopedProviderEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("thread/started"),
@@ -525,18 +560,8 @@ const unscopedProviderEventSchema = z.discriminatedUnion("type", [
     threadId: z.string(),
     providerThreadId: z.string(),
   }),
-  z.object({
-    type: z.literal("item/started"),
-    threadId: z.string(),
-    providerThreadId: z.string(),
-    item: threadEventItemSchema,
-  }),
-  z.object({
-    type: z.literal("item/completed"),
-    threadId: z.string(),
-    providerThreadId: z.string(),
-    item: threadEventItemSchema,
-  }),
+  itemLifecycleEventSchema("item/started", threadEventItemSchema),
+  itemLifecycleEventSchema("item/completed", threadEventItemSchema),
   itemTextDeltaEventSchema("item/agentMessage/delta"),
   z.object({
     type: z.literal("item/commandExecution/outputDelta"),
@@ -551,39 +576,24 @@ const unscopedProviderEventSchema = z.discriminatedUnion("type", [
   itemTextDeltaEventSchema("item/reasoning/summaryTextDelta"),
   itemTextDeltaEventSchema("item/reasoning/textDelta"),
   itemTextDeltaEventSchema("item/plan/delta"),
-  z.object({
-    type: z.literal("item/mcpToolCall/progress"),
-    threadId: z.string(),
-    providerThreadId: z.string(),
-    itemId: z.string(),
-    message: z.string().optional(),
-    parentToolCallId: z.string().optional(),
-  }),
+  itemProgressEventSchema("item/mcpToolCall/progress"),
   toolCallProgressEventSchema,
-  z.object({
-    type: z.literal("item/backgroundTask/progress"),
-    threadId: z.string(),
-    providerThreadId: z.string(),
-    item: threadEventBackgroundTaskItemSchema,
-  }),
-  z.object({
-    type: z.literal("item/backgroundTask/completed"),
-    threadId: z.string(),
-    providerThreadId: z.string(),
-    item: threadEventBackgroundTaskItemSchema,
-  }),
-  z.object({
-    type: z.literal("item/delegation/progress"),
-    threadId: z.string(),
-    providerThreadId: z.string(),
-    item: threadEventDelegationItemSchema,
-  }),
-  z.object({
-    type: z.literal("item/delegation/completed"),
-    threadId: z.string(),
-    providerThreadId: z.string(),
-    item: threadEventDelegationItemSchema,
-  }),
+  itemLifecycleEventSchema(
+    "item/backgroundTask/progress",
+    threadEventBackgroundTaskItemSchema,
+  ),
+  itemLifecycleEventSchema(
+    "item/backgroundTask/completed",
+    threadEventBackgroundTaskItemSchema,
+  ),
+  itemLifecycleEventSchema(
+    "item/delegation/progress",
+    threadEventDelegationItemSchema,
+  ),
+  itemLifecycleEventSchema(
+    "item/delegation/completed",
+    threadEventDelegationItemSchema,
+  ),
   z.object({
     type: z.literal("thread/tokenUsage/updated"),
     threadId: z.string(),
@@ -707,90 +717,53 @@ const providerEventTypeValues = unscopedProviderEventSchema.options.map(
 );
 
 const unscopedSystemEventSchema = z.discriminatedUnion("type", [
-  z
-    .object({
-      type: z.literal("client/thread/start"),
-      threadId: z.string(),
-    })
-    .merge(clientTurnLifecycleEventDataSchema),
-  z
-    .object({
-      type: z.literal("client/turn/requested"),
-      threadId: z.string(),
-    })
-    .merge(turnRequestEventDataSchema),
-  z
-    .object({
-      type: z.literal("client/turn/rejected"),
-      threadId: z.string(),
-    })
-    .merge(turnRequestRejectedEventDataSchema),
-  z
-    .object({
-      type: z.literal("client/turn/start"),
-      threadId: z.string(),
-    })
-    .merge(clientTurnLifecycleEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/error"),
-      threadId: z.string(),
-    })
-    .merge(systemErrorEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/manager/user_message"),
-      threadId: z.string(),
-    })
-    .merge(systemLegacyUserMessageEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/thread/interrupted"),
-      threadId: z.string(),
-    })
-    .merge(systemThreadInterruptedEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/operation"),
-      threadId: z.string(),
-    })
-    .merge(systemOperationEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/interaction/lifecycle"),
-      threadId: z.string(),
-    })
-    .merge(systemInteractionLifecycleEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/permissionGrant/lifecycle"),
-      threadId: z.string(),
-    })
-    .merge(systemPermissionGrantLifecycleEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/userQuestion/lifecycle"),
-      threadId: z.string(),
-    })
-    .merge(systemUserQuestionLifecycleEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/thread-provisioning"),
-      threadId: z.string(),
-    })
-    .merge(systemThreadProvisioningEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/git-activity"),
-      threadId: z.string(),
-    })
-    .merge(systemGitActivityEventDataSchema),
-  z
-    .object({
-      type: z.literal("system/provider-turn-watchdog"),
-      threadId: z.string(),
-    })
-    .merge(systemProviderTurnWatchdogEventDataSchema),
+  systemEventSchemaEntry(
+    "client/thread/start",
+    clientTurnLifecycleEventDataSchema,
+  ),
+  systemEventSchemaEntry("client/turn/requested", turnRequestEventDataSchema),
+  systemEventSchemaEntry(
+    "client/turn/rejected",
+    turnRequestRejectedEventDataSchema,
+  ),
+  systemEventSchemaEntry(
+    "client/turn/start",
+    clientTurnLifecycleEventDataSchema,
+  ),
+  systemEventSchemaEntry("system/error", systemErrorEventDataSchema),
+  systemEventSchemaEntry(
+    "system/manager/user_message",
+    systemLegacyUserMessageEventDataSchema,
+  ),
+  systemEventSchemaEntry(
+    "system/thread/interrupted",
+    systemThreadInterruptedEventDataSchema,
+  ),
+  systemEventSchemaEntry("system/operation", systemOperationEventDataSchema),
+  systemEventSchemaEntry(
+    "system/interaction/lifecycle",
+    systemInteractionLifecycleEventDataSchema,
+  ),
+  systemEventSchemaEntry(
+    "system/permissionGrant/lifecycle",
+    systemPermissionGrantLifecycleEventDataSchema,
+  ),
+  systemEventSchemaEntry(
+    "system/userQuestion/lifecycle",
+    systemUserQuestionLifecycleEventDataSchema,
+  ),
+  systemEventSchemaEntry(
+    "system/thread-provisioning",
+    systemThreadProvisioningEventDataSchema,
+  ),
+  systemEventSchemaEntry(
+    "system/git-activity",
+    systemGitActivityEventDataSchema,
+  ),
+  systemEventSchemaEntry(
+    "system/provider-turn-watchdog",
+    systemProviderTurnWatchdogEventDataSchema,
+  ),
 ]);
 
 const systemEventSchema = unscopedSystemEventSchema.and(scopedEventDataSchema);

@@ -539,6 +539,45 @@ async function captureStdout(run: () => Promise<void>): Promise<string> {
   return chunks.join("");
 }
 
+function resolveTestRuntimeState(
+  overrides: Omit<
+    Parameters<typeof resolveOmnyoAppRuntimeState>[0],
+    "entrypointUrl" | "homeDir" | "serverUrlMode"
+  > &
+    Partial<
+      Pick<
+        Parameters<typeof resolveOmnyoAppRuntimeState>[0],
+        "entrypointUrl" | "homeDir" | "serverUrlMode"
+      >
+    >,
+) {
+  return resolveOmnyoAppRuntimeState({
+    entrypointUrl: pathToFileURL("/repo/packages/omnyo-app/dist/omnyo-app.js")
+      .href,
+    homeDir: "/home/tester",
+    serverUrlMode: "local",
+    ...overrides,
+  });
+}
+
+function superviseTestProcesses(
+  supervisor: ReturnType<typeof createFakeSupervisor>,
+  overrides: Partial<Parameters<typeof superviseFullStackProcesses>[0]> = {},
+) {
+  return superviseFullStackProcesses({
+    context: createTestStartContext(),
+    delayMilliseconds: immediateDelay,
+    isHealthyServerAnswering: async () => false,
+    isShutdownRequested: supervisor.shutdownRequested,
+    onServerMoved: unexpectedServerMove,
+    processes: supervisor.processes,
+    readServerMovedFile: noServerMovedFile,
+    startDaemon: supervisor.daemonStart,
+    startServer: supervisor.serverStart,
+    ...overrides,
+  });
+}
+
 describe("omnyo-app launcher", () => {
   it("waits for the expected host daemon identity and connection", async () => {
     let statusRequests = 0;
@@ -854,13 +893,9 @@ describe("omnyo-app launcher", () => {
     const parsedArgs = parseLauncherArgs(["--server-bind-host", "0.0.0.0"]);
     const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-bind-host-"));
 
-    const runtime = await resolveOmnyoAppRuntimeState({
-      entrypointUrl: pathToFileURL("/repo/packages/omnyo-app/dist/omnyo-app.js")
-        .href,
+    const runtime = await resolveTestRuntimeState({
       env: { OMNYO_DATA_DIR: dataDir },
-      homeDir: "/home/tester",
       options: parsedArgs.options,
-      serverUrlMode: "local",
     });
 
     expect(parsedArgs.options.serverBindHost).toBe("0.0.0.0");
@@ -877,9 +912,7 @@ describe("omnyo-app launcher", () => {
   it("strips parent thread context from the production server without stripping the CLI", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-thread-context-"));
 
-    const runtime = await resolveOmnyoAppRuntimeState({
-      entrypointUrl: pathToFileURL("/repo/packages/omnyo-app/dist/omnyo-app.js")
-        .href,
+    const runtime = await resolveTestRuntimeState({
       env: {
         OMNYO_DATA_DIR: dataDir,
         OMNYO_ENVIRONMENT_ID: "env_parent",
@@ -887,9 +920,7 @@ describe("omnyo-app launcher", () => {
         OMNYO_THREAD_ID: "thr_parent",
         OMNYO_THREAD_STORAGE: "/home/tester/.omnyo/thread-storage/thr_parent",
       },
-      homeDir: "/home/tester",
       options: { help: false },
-      serverUrlMode: "local",
     });
 
     expect(runtime.serverEnv.OMNYO_ENVIRONMENT_ID).toBeUndefined();
@@ -1183,13 +1214,9 @@ describe("omnyo-app launcher", () => {
       "utf8",
     );
 
-    const runtime = await resolveOmnyoAppRuntimeState({
-      entrypointUrl: pathToFileURL("/repo/packages/omnyo-app/dist/omnyo-app.js")
-        .href,
+    const runtime = await resolveTestRuntimeState({
       env: { OMNYO_DATA_DIR: dataDir, OPENAI_API_KEY: "ambient-openai-key" },
-      homeDir: "/home/tester",
       options: { help: false },
-      serverUrlMode: "local",
     });
 
     expect(runtime.env.OMNYO_APP_URL).toBe("https://omnyo.example.test");
@@ -1227,13 +1254,9 @@ describe("omnyo-app launcher", () => {
       OMNYO_SERVER_PORT: "47886",
     };
 
-    const runtime = await resolveOmnyoAppRuntimeState({
-      entrypointUrl: pathToFileURL("/repo/packages/omnyo-app/dist/omnyo-app.js")
-        .href,
+    const runtime = await resolveTestRuntimeState({
       env: worktreeEnv,
-      homeDir: "/home/tester",
       options: { help: false },
-      serverUrlMode: "local",
       worktreePolicy: resolveWorktreeRuntimePolicy({
         env: worktreeEnv,
         homeDir: "/home/tester",
@@ -1598,13 +1621,9 @@ describe("omnyo-app launcher", () => {
     );
     const parsedArgs = parseLauncherArgs(["--server-bind-host", "127.0.0.1"]);
 
-    const runtime = await resolveOmnyoAppRuntimeState({
-      entrypointUrl: pathToFileURL("/repo/packages/omnyo-app/dist/omnyo-app.js")
-        .href,
+    const runtime = await resolveTestRuntimeState({
       env: { OMNYO_DATA_DIR: dataDir },
-      homeDir: "/home/tester",
       options: parsedArgs.options,
-      serverUrlMode: "local",
     });
 
     expect(runtime.serverEnv.OMNYO_SERVER_BIND_HOST).toBe("127.0.0.1");
@@ -1988,17 +2007,7 @@ describe("omnyo-app launcher", () => {
     const initialServerRun = supervisor.serverRuns[0];
     const initialDaemonRun = supervisor.daemonRuns[0];
 
-    const supervision = superviseFullStackProcesses({
-      context: createTestStartContext(),
-      delayMilliseconds: immediateDelay,
-      isHealthyServerAnswering: async () => false,
-      isShutdownRequested: supervisor.shutdownRequested,
-      onServerMoved: unexpectedServerMove,
-      processes: supervisor.processes,
-      readServerMovedFile: noServerMovedFile,
-      startDaemon: supervisor.daemonStart,
-      startServer: supervisor.serverStart,
-    });
+    const supervision = superviseTestProcesses(supervisor);
 
     initialServerRun.exitWith({ code: 1, signal: null });
 
@@ -2025,17 +2034,7 @@ describe("omnyo-app launcher", () => {
     const initialServerRun = supervisor.serverRuns[0];
     const initialDaemonRun = supervisor.daemonRuns[0];
 
-    const supervision = superviseFullStackProcesses({
-      context: createTestStartContext(),
-      delayMilliseconds: immediateDelay,
-      isHealthyServerAnswering: async () => false,
-      isShutdownRequested: supervisor.shutdownRequested,
-      onServerMoved: unexpectedServerMove,
-      processes: supervisor.processes,
-      readServerMovedFile: noServerMovedFile,
-      startDaemon: supervisor.daemonStart,
-      startServer: supervisor.serverStart,
-    });
+    const supervision = superviseTestProcesses(supervisor);
 
     initialDaemonRun.exitWith({ code: 1, signal: null });
 
@@ -2062,17 +2061,7 @@ describe("omnyo-app launcher", () => {
     const initialServerRun = supervisor.serverRuns[0];
     const initialDaemonRun = supervisor.daemonRuns[0];
 
-    const supervision = superviseFullStackProcesses({
-      context: createTestStartContext(),
-      delayMilliseconds: immediateDelay,
-      isHealthyServerAnswering: async () => false,
-      isShutdownRequested: supervisor.shutdownRequested,
-      onServerMoved: unexpectedServerMove,
-      processes: supervisor.processes,
-      readServerMovedFile: noServerMovedFile,
-      startDaemon: supervisor.daemonStart,
-      startServer: supervisor.serverStart,
-    });
+    const supervision = superviseTestProcesses(supervisor);
 
     supervisor.setShutdownRequested(true);
     await terminateManagedFullStackProcesses({
@@ -2093,17 +2082,7 @@ describe("omnyo-app launcher", () => {
     const previousExitCode = process.exitCode;
     const supervisor = createFakeSupervisor();
 
-    const supervision = superviseFullStackProcesses({
-      context: createTestStartContext(),
-      delayMilliseconds: immediateDelay,
-      isHealthyServerAnswering: async () => false,
-      isShutdownRequested: supervisor.shutdownRequested,
-      onServerMoved: unexpectedServerMove,
-      processes: supervisor.processes,
-      readServerMovedFile: noServerMovedFile,
-      startDaemon: supervisor.daemonStart,
-      startServer: supervisor.serverStart,
-    });
+    const supervision = superviseTestProcesses(supervisor);
 
     try {
       process.exitCode = 1;

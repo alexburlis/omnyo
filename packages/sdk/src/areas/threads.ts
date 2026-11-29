@@ -111,7 +111,13 @@ import type {
   UpdateThreadResponse,
   UpdateQueuedMessageRequest,
 } from "@omnyo/server-contract";
-import { signalRequestArgs, type CreateSdkAreaArgs } from "./common.js";
+import {
+  pickDefined,
+  readOk,
+  signalRequestArgs,
+  threadParam,
+  type CreateSdkAreaArgs,
+} from "./common.js";
 
 export const DEFAULT_THREAD_WAIT_TIMEOUT_MS = 20 * 60 * 1000;
 
@@ -902,16 +908,14 @@ function listQuery(args: ThreadListArgs | undefined): ThreadListQuery {
 }
 
 function countQuery(args: ThreadCountArgs | undefined): ThreadCountQuery {
-  return {
-    ...(args?.status === undefined ? {} : { status: args.status }),
-    ...(args?.hostId === undefined ? {} : { hostId: args.hostId }),
-    ...(args?.providerId === undefined ? {} : { providerId: args.providerId }),
-    ...(args?.projectId === undefined ? {} : { projectId: args.projectId }),
-    ...(args?.parentThreadId === undefined
-      ? {}
-      : { parentThreadId: args.parentThreadId }),
-    ...(args?.groupBy === undefined ? {} : { groupBy: args.groupBy }),
-  };
+  return pickDefined(args, [
+    "status",
+    "hostId",
+    "providerId",
+    "projectId",
+    "parentThreadId",
+    "groupBy",
+  ]);
 }
 
 function updateJson(args: ThreadUpdateArgs): UpdateThreadRequest {
@@ -970,10 +974,7 @@ function retryJson(args: ThreadRetryArgs): RetryTurnRequest {
 function queueListQuery(
   args: ThreadQueueListArgs | undefined,
 ): QueuedMessageListQuery {
-  return {
-    ...(args?.threadId === undefined ? {} : { threadId: args.threadId }),
-    ...(args?.waitHolder === undefined ? {} : { waitHolder: args.waitHolder }),
-  };
+  return pickDefined(args, ["threadId", "waitHolder"]);
 }
 
 function spawnInput(input: ThreadSpawnArgs): PromptInput[] {
@@ -1050,17 +1051,14 @@ function forkJson(args: ThreadForkArgs): ForkThreadRequest {
 
 function eventsListQuery(args: ThreadEventsListArgs): ThreadEventsQuery {
   return {
-    ...(args.afterSeq !== undefined ? { afterSeq: args.afterSeq } : {}),
-    ...(args.beforeSeq !== undefined ? { beforeSeq: args.beforeSeq } : {}),
-    ...(args.limit !== undefined ? { limit: args.limit } : {}),
-    ...(args.order !== undefined ? { order: args.order } : {}),
+    ...pickDefined(args, ["afterSeq", "beforeSeq", "limit", "order"]),
     ...(args.types !== undefined ? { types: args.types.join(",") } : {}),
   };
 }
 
 function eventWaitQuery(args: ThreadEventWaitArgs): ThreadEventWaitQuery {
   return {
-    ...(args.afterSeq !== undefined ? { afterSeq: args.afterSeq } : {}),
+    ...pickDefined(args, ["afterSeq"]),
     type: args.type,
     waitMs: args.waitMs,
   };
@@ -1074,40 +1072,20 @@ function searchQuery(args: ThreadSearchArgs): ThreadSearchQuery {
 }
 
 function timelineQuery(args: ThreadTimelineArgs): ThreadTimelineQuery {
-  const query: ThreadTimelineQuery = {};
-
-  if (args.priority !== undefined) query.priority = args.priority;
-
-  if (args.deltaFormat !== undefined) query.deltaFormat = args.deltaFormat;
-
-  if (args.runtimeIdentity !== undefined)
-    query.runtimeIdentity = args.runtimeIdentity;
-
-  if (args.afterRuntimeId !== undefined)
-    query.afterRuntimeId = args.afterRuntimeId;
-
-  if (args.afterRevision !== undefined)
-    query.afterRevision = args.afterRevision;
-
-  if (args.deferContent !== undefined) query.deferContent = args.deferContent;
-
-  if (args.includeNestedRows !== undefined)
-    query.includeNestedRows = args.includeNestedRows;
-
-  if (args.summaryOnly !== undefined) query.summaryOnly = args.summaryOnly;
-
-  if (args.segmentLimit !== undefined) query.segmentLimit = args.segmentLimit;
-
-  if (args.beforeAnchorSeq !== undefined)
-    query.beforeAnchorSeq = args.beforeAnchorSeq;
-
-  if (args.beforeAnchorId !== undefined)
-    query.beforeAnchorId = args.beforeAnchorId;
-
-  if (args.afterSequence !== undefined)
-    query.afterSequence = args.afterSequence;
-
-  return query;
+  return pickDefined(args, [
+    "priority",
+    "deltaFormat",
+    "runtimeIdentity",
+    "afterRuntimeId",
+    "afterRevision",
+    "deferContent",
+    "includeNestedRows",
+    "summaryOnly",
+    "segmentLimit",
+    "beforeAnchorSeq",
+    "beforeAnchorId",
+    "afterSequence",
+  ]);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -1965,49 +1943,34 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       );
     },
     async stop(input) {
-      await transport.readVoid(
-        transport.api.v1.threads[":id"].stop.$post({
-          param: { id: input.threadId },
-        }),
+      return readOk(
+        transport,
+        transport.api.v1.threads[":id"].stop.$post(threadParam(input)),
       );
-
-      return { ok: true };
     },
     async compact(input) {
-      await transport.readVoid(
-        transport.api.v1.threads[":id"].compact.$post({
-          param: { id: input.threadId },
-        }),
+      return readOk(
+        transport,
+        transport.api.v1.threads[":id"].compact.$post(threadParam(input)),
       );
-
-      return { ok: true };
     },
     async clearContext(input) {
-      await transport.readVoid(
-        transport.api.v1.threads[":id"].context.clear.$post({
-          param: { id: input.threadId },
-        }),
+      return readOk(
+        transport,
+        transport.api.v1.threads[":id"].context.clear.$post(threadParam(input)),
       );
-
-      return { ok: true };
     },
     async cancelPlan(input) {
-      await transport.readVoid(
-        transport.api.v1.threads[":id"].plan.cancel.$post({
-          param: { id: input.threadId },
-        }),
+      return readOk(
+        transport,
+        transport.api.v1.threads[":id"].plan.cancel.$post(threadParam(input)),
       );
-
-      return { ok: true };
     },
     async clearGoal(input) {
-      await transport.readVoid(
-        transport.api.v1.threads[":id"].goal.clear.$post({
-          param: { id: input.threadId },
-        }),
+      return readOk(
+        transport,
+        transport.api.v1.threads[":id"].goal.clear.$post(threadParam(input)),
       );
-
-      return { ok: true };
     },
     tabs,
     async context(input) {

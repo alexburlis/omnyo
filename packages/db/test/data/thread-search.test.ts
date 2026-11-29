@@ -13,8 +13,6 @@ import {
   appendStoredThreadEvent,
   insertEvents,
 } from "../../src/data/events.js";
-import { upsertHost } from "../../src/data/hosts.js";
-import { createProject } from "../../src/data/projects.js";
 import {
   archiveThread,
   createThread,
@@ -24,26 +22,29 @@ import {
   updateThread,
   upsertThreadSearchSegments,
 } from "../../src/data/threads.js";
-import { createMigratedConnection } from "../helpers/migrated-connection.js";
+import {
+  createDbHostAndProject,
+  execSqlFile,
+  insertThreadEvents,
+  makeEventInput,
+} from "../helpers/event-fixtures.js";
 
-interface SetupResult {
-  db: ReturnType<typeof createConnection>;
-  project: ReturnType<typeof createProject>["project"];
+function newThread(
+  db: ReturnType<typeof createConnection>,
+  projectId: string,
+  overrides: Partial<
+    Omit<Parameters<typeof createThread>[2], "projectId">
+  > = {},
+) {
+  return createThread(db, noopNotifier, {
+    projectId,
+    providerId: "codex",
+    ...overrides,
+  });
 }
 
-function setup(): SetupResult {
-  const db = createMigratedConnection();
-
-  const host = upsertHost(db, noopNotifier, {
-    name: "test-host",
-  });
-
-  const { project } = createProject(db, noopNotifier, {
-    name: "test-project",
-    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
-  });
-
-  return { db, project };
+function setup() {
+  return createDbHostAndProject();
 }
 
 function closeConnection(db: ReturnType<typeof createConnection>): void {
@@ -61,17 +62,10 @@ function runThreadSearchMigrationFiles(
     "0145_contentless_thread_search.sql",
     "0154_thread_major_search_keys.sql",
   ]) {
-    const migrationSql = readFileSync(
-      resolve(__dirname, "../../drizzle", migrationFile),
-      "utf-8",
+    execSqlFile(
+      db,
+      readFileSync(resolve(__dirname, "../../drizzle", migrationFile), "utf-8"),
     );
-
-    for (const statement of migrationSql
-      .split("--> statement-breakpoint")
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0)) {
-      db.$client.exec(statement);
-    }
   }
 }
 
@@ -122,9 +116,7 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const thread = newThread(db, project.id, {
         title: "contentlessneedle searchable title",
       });
 
@@ -156,38 +148,25 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const thread = newThread(db, project.id, {
         title: "titlebackfill",
         titleFallback: "fallbackbackfill",
       });
 
       dropThreadSearchSchema(db);
-      insertEvents(db, noopNotifier, [
-        {
-          threadId: thread.id,
-          sequence: 1,
-          type: "client/turn/requested",
-          scope: threadScope(),
-          itemId: null,
-          itemKind: null,
-          parentToolCallId: null,
+      insertThreadEvents(db, [
+        makeEventInput(thread.id, 1, "client/turn/requested", {
           data: JSON.stringify(
             turnRequestData([
               textInput("visiblebackfill"),
               textInput("secretbackfill", "agent-only"),
             ]),
           ),
-        },
-        {
-          threadId: thread.id,
-          sequence: 2,
-          type: "item/completed",
+        }),
+        makeEventInput(thread.id, 2, "item/completed", {
           scope: turnScope("turn-1"),
           itemId: "msg-1",
           itemKind: "agentMessage",
-          parentToolCallId: null,
           data: JSON.stringify({
             item: {
               id: "msg-1",
@@ -195,17 +174,10 @@ describe("thread search data", () => {
               text: "assistantbackfill",
             },
           }),
-        },
-        {
-          threadId: thread.id,
-          sequence: 3,
-          type: "system/manager/user_message",
-          scope: threadScope(),
-          itemId: null,
-          itemKind: null,
-          parentToolCallId: null,
+        }),
+        makeEventInput(thread.id, 3, "system/manager/user_message", {
           data: JSON.stringify({ text: "legacybackfill" }),
-        },
+        }),
       ]);
 
       runThreadSearchMigrationFiles(db);
@@ -256,9 +228,7 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const activeThread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const activeThread = newThread(db, project.id, {
         title: "Active thread",
       });
 
@@ -289,32 +259,24 @@ describe("thread search data", () => {
         data: turnRequestData([textInput("secretwriterneedle", "agent-only")]),
       });
 
-      const archivedThread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const archivedThread = newThread(db, project.id, {
         title: "archivewriterneedle",
       });
 
       archiveThread(db, noopNotifier, archivedThread.id);
 
-      const deletedThread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const deletedThread = newThread(db, project.id, {
         title: "deletedwriterneedle",
       });
 
       deleteThread(db, noopNotifier, deletedThread.id);
 
-      createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      newThread(db, project.id, {
         title: "hiddenwriterneedle",
         visibility: "hidden",
       });
 
-      const hiddenArchivedThread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const hiddenArchivedThread = newThread(db, project.id, {
         title: "hiddenarchivedwriterneedle",
         visibility: "hidden",
       });
@@ -392,9 +354,7 @@ describe("thread search data", () => {
       const threadIndexesById = new Map<string, number>();
 
       for (let threadIndex = 0; threadIndex < 5; threadIndex += 1) {
-        const thread = createThread(db, noopNotifier, {
-          projectId: project.id,
-          providerId: "codex",
+        const thread = newThread(db, project.id, {
           title: `Broad match thread ${threadIndex}`,
         });
 
@@ -435,12 +395,7 @@ describe("thread search data", () => {
 
     try {
       const [doomed, kept] = ["Doomed chunkpurge", "Kept chunkpurge"].map(
-        (title) =>
-          createThread(db, noopNotifier, {
-            projectId: project.id,
-            providerId: "codex",
-            title,
-          }),
+        (title) => newThread(db, project.id, { title }),
       );
 
       for (const thread of [doomed!, kept!]) {
@@ -501,9 +456,7 @@ describe("thread search data", () => {
       const threadIndexesById = new Map<string, number>();
 
       for (let threadIndex = 0; threadIndex < 32; threadIndex += 1) {
-        const thread = createThread(db, noopNotifier, {
-          projectId: project.id,
-          providerId: "codex",
+        const thread = newThread(db, project.id, {
           title:
             threadIndex === 7
               ? "Widespreadneedle headline"
@@ -555,23 +508,11 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const titled = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        title: "Moss plugins",
-      });
+      const titled = newThread(db, project.id, { title: "Moss plugins" });
 
-      const older = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        title: "Weekly planning",
-      });
+      const older = newThread(db, project.id, { title: "Weekly planning" });
 
-      const newer = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        title: "Release notes",
-      });
+      const newer = newThread(db, project.id, { title: "Release notes" });
 
       upsertThreadSearchSegments(db, {
         segments: [older, newer].map((thread) => ({
@@ -610,16 +551,12 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const titledWithFallback = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const titledWithFallback = newThread(db, project.id, {
         title: "Weekly planning",
         titleFallback: "fallbackneedle in the first prompt",
       });
 
-      const newerMessage = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const newerMessage = newThread(db, project.id, {
         title: "Release notes",
       });
 
@@ -660,17 +597,9 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const fullTitle = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        title: "Moss plugins",
-      });
+      const fullTitle = newThread(db, project.id, { title: "Moss plugins" });
 
-      const partialTitle = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        title: "Moss editor",
-      });
+      const partialTitle = newThread(db, project.id, { title: "Moss editor" });
 
       upsertThreadSearchSegments(db, {
         segments: [
@@ -709,15 +638,11 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const titled = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const titled = newThread(db, project.id, {
         title: "Search the thread list",
       });
 
-      const newerMessage = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const newerMessage = newThread(db, project.id, {
         title: "Weekly planning",
       });
 
@@ -762,11 +687,7 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        title: "Weekly planning",
-      });
+      const thread = newThread(db, project.id, { title: "Weekly planning" });
 
       upsertThreadSearchSegments(db, {
         segments: [
@@ -807,9 +728,7 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const thread = newThread(db, project.id, {
         title: "pairedneedle title",
         titleFallback: "pairedneedle fallback",
       });
@@ -862,17 +781,13 @@ describe("thread search data", () => {
       const archivedIds: string[] = [];
 
       for (let index = 0; index < 4; index += 1) {
-        const activeThread = createThread(db, noopNotifier, {
-          projectId: project.id,
-          providerId: "codex",
+        const activeThread = newThread(db, project.id, {
           title: `partitionneedle active ${index}`,
         });
 
         activeIds.push(activeThread.id);
 
-        const archivedThread = createThread(db, noopNotifier, {
-          projectId: project.id,
-          providerId: "codex",
+        const archivedThread = newThread(db, project.id, {
           title: `partitionneedle archived ${index}`,
         });
 
@@ -908,9 +823,7 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const thread = newThread(db, project.id, {
         title: "Long message thread",
       });
 
@@ -967,9 +880,7 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
+      const thread = newThread(db, project.id, {
         title: "Snippet edge thread",
       });
 
@@ -1022,11 +933,7 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        title: "Emoji thread",
-      });
+      const thread = newThread(db, project.id, { title: "Emoji thread" });
 
       const emoji = "\u{1F600}".repeat(100);
       upsertThreadSearchSegments(db, {
@@ -1086,11 +993,7 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        title: "alpha split title",
-      });
+      const thread = newThread(db, project.id, { title: "alpha split title" });
 
       appendStoredThreadEvent(db, noopNotifier, {
         threadId: thread.id,
@@ -1119,11 +1022,7 @@ describe("thread search data", () => {
     const { db, project } = setup();
 
     try {
-      const thread = createThread(db, noopNotifier, {
-        projectId: project.id,
-        providerId: "codex",
-        title: "café planning",
-      });
+      const thread = newThread(db, project.id, { title: "café planning" });
 
       const results = searchThreadsWithPendingInteractionState(db, {
         query: "cafe",

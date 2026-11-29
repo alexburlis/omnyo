@@ -51,6 +51,38 @@ interface OptionalServerFieldGroup {
 
 const OPTIONAL_SERVER_FIELD_GROUP_LIMIT = 46;
 
+const TIMELINE_BASES = [
+  "threadTimelineResponseSchema.activeBackgroundCommands",
+  "threadTimelineResponseSchema.activeWorkflows",
+  "threadTimelineResponseSchema.delta.upsertRows",
+  "threadTimelineResponseSchema.rows",
+  "threadTimelineResponseSchema.timelinePage.olderRowUpdates",
+];
+
+const PROMPT_INPUT_BASES = [
+  "createQueuedMessageRequestSchema.input",
+  "createThreadRequestSchema.input",
+  "forkThreadRequestSchema.agentContextSeed",
+  "forkThreadRequestSchema.input",
+  "sendMessageRequestSchema.input",
+  "sendQueuedMessageResponseSchema.queuedMessage.content",
+];
+
+const PRESENTATION_PREFIXES = [
+  "threadPendingInteractionsResponseSchema.payload",
+  "threadPendingInteractionsResponseSchema.payload.subject",
+  ...TIMELINE_BASES,
+];
+
+function dotJoin(
+  prefixes: readonly string[],
+  suffixes: readonly string[],
+): string[] {
+  return prefixes.flatMap((prefix) =>
+    suffixes.map((suffix) => (suffix ? `${prefix}.${suffix}` : prefix)),
+  );
+}
+
 const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   {
     reason:
@@ -90,90 +122,32 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   {
     reason:
       "A localFile prompt input names, sizes, and types itself only when the uploader knew those facts; the path is the only required identity. Absence means unknown, never an unnamed or empty file, and no reader may treat a missing size as zero.",
-    fields: [
-      "createQueuedMessageRequestSchema.input.mimeType",
-      "createQueuedMessageRequestSchema.input.name",
-      "createQueuedMessageRequestSchema.input.sizeBytes",
-      "createThreadRequestSchema.input.mimeType",
-      "createThreadRequestSchema.input.name",
-      "createThreadRequestSchema.input.sizeBytes",
-      "forkThreadRequestSchema.agentContextSeed.mimeType",
-      "forkThreadRequestSchema.agentContextSeed.name",
-      "forkThreadRequestSchema.agentContextSeed.sizeBytes",
-      "forkThreadRequestSchema.input.mimeType",
-      "forkThreadRequestSchema.input.name",
-      "forkThreadRequestSchema.input.sizeBytes",
-      "sendMessageRequestSchema.input.mimeType",
-      "sendMessageRequestSchema.input.name",
-      "sendMessageRequestSchema.input.sizeBytes",
-      "sendQueuedMessageResponseSchema.queuedMessage.content.mimeType",
-      "sendQueuedMessageResponseSchema.queuedMessage.content.name",
-      "sendQueuedMessageResponseSchema.queuedMessage.content.sizeBytes",
-    ],
+    fields: [...dotJoin(PROMPT_INPUT_BASES, ["mimeType", "name", "sizeBytes"])],
   },
   {
     reason:
       "A prompt input declares visibility only to hide itself from the person: the single value agent-only marks an input the transcript does not show. Absence is the ordinary visible input, so the field is never written for the common case.",
-    fields: [
-      "createQueuedMessageRequestSchema.input.visibility",
-      "createThreadRequestSchema.input.visibility",
-      "forkThreadRequestSchema.agentContextSeed.visibility",
-      "forkThreadRequestSchema.input.visibility",
-      "sendMessageRequestSchema.input.visibility",
-      "sendQueuedMessageResponseSchema.queuedMessage.content.visibility",
-    ],
+    fields: [...dotJoin(PROMPT_INPUT_BASES, ["visibility"])],
   },
   {
     reason:
       "A row carries a declarative presentation only when a bridge or plugin attached one; rows persisted before grammar v2, and rows from a bridge that declares none, have no presentation and clients fall back to Omnyo's own rendering for the row kind.",
     fields: [
+      ...dotJoin(TIMELINE_BASES, ["presentation"]),
       "threadPendingInteractionsResponseSchema.payload.presentation",
-      "threadTimelineResponseSchema.activeBackgroundCommands.presentation",
-      "threadTimelineResponseSchema.activeWorkflows.presentation",
-      "threadTimelineResponseSchema.delta.upsertRows.presentation",
-      "threadTimelineResponseSchema.rows.presentation",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.presentation",
     ],
   },
   {
     reason:
       "Within a presentation each member is separately optional and absence is a definite answer, not a blank: no title means the label stands alone, no detail means the label and title are the whole summary, no suppress means render normally, no tint means the neutral row tint (which is not a colour value), and no badge means there is nothing to flag about how the call will run.",
     fields: [
-      "threadPendingInteractionsResponseSchema.payload.presentation.badge",
-      "threadPendingInteractionsResponseSchema.payload.presentation.detail",
-      "threadPendingInteractionsResponseSchema.payload.presentation.suppress",
-      "threadPendingInteractionsResponseSchema.payload.presentation.tint",
-      "threadPendingInteractionsResponseSchema.payload.presentation.title",
-      "threadPendingInteractionsResponseSchema.payload.subject.presentation.badge",
-      "threadPendingInteractionsResponseSchema.payload.subject.presentation.detail",
-      "threadPendingInteractionsResponseSchema.payload.subject.presentation.suppress",
-      "threadPendingInteractionsResponseSchema.payload.subject.presentation.tint",
-      "threadPendingInteractionsResponseSchema.payload.subject.presentation.title",
-      "threadTimelineResponseSchema.activeBackgroundCommands.presentation.badge",
-      "threadTimelineResponseSchema.activeBackgroundCommands.presentation.detail",
-      "threadTimelineResponseSchema.activeBackgroundCommands.presentation.suppress",
-      "threadTimelineResponseSchema.activeBackgroundCommands.presentation.tint",
-      "threadTimelineResponseSchema.activeBackgroundCommands.presentation.title",
-      "threadTimelineResponseSchema.activeWorkflows.presentation.badge",
-      "threadTimelineResponseSchema.activeWorkflows.presentation.detail",
-      "threadTimelineResponseSchema.activeWorkflows.presentation.suppress",
-      "threadTimelineResponseSchema.activeWorkflows.presentation.tint",
-      "threadTimelineResponseSchema.activeWorkflows.presentation.title",
-      "threadTimelineResponseSchema.delta.upsertRows.presentation.badge",
-      "threadTimelineResponseSchema.delta.upsertRows.presentation.detail",
-      "threadTimelineResponseSchema.delta.upsertRows.presentation.suppress",
-      "threadTimelineResponseSchema.delta.upsertRows.presentation.tint",
-      "threadTimelineResponseSchema.delta.upsertRows.presentation.title",
-      "threadTimelineResponseSchema.rows.presentation.badge",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.presentation.badge",
-      "threadTimelineResponseSchema.rows.presentation.detail",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.presentation.detail",
-      "threadTimelineResponseSchema.rows.presentation.suppress",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.presentation.suppress",
-      "threadTimelineResponseSchema.rows.presentation.tint",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.presentation.tint",
-      "threadTimelineResponseSchema.rows.presentation.title",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.presentation.title",
+      ...dotJoin(PRESENTATION_PREFIXES, [
+        "presentation.badge",
+        "presentation.detail",
+        "presentation.suppress",
+        "presentation.tint",
+        "presentation.title",
+      ]),
     ],
   },
   {
@@ -198,88 +172,28 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "A workflow agent snapshot reports only what has happened to that agent so far: a queued agent has no startedAt, an unsettled one no durationMs, resultPreview, tokens, or toolCalls, one that has called nothing no lastToolName or lastToolSummary, and one that succeeded no error. phaseIndex and phaseTitle are absent for a workflow with no phases, agentType and isolation for an agent that took the defaults, and promptPreview when the prompt was not captured. Filling these with zeros or empty strings would make 'not yet' indistinguishable from 'nothing'.",
     fields: [
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.agentType",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.durationMs",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.error",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.isolation",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.lastToolName",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.lastToolSummary",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.phaseIndex",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.phaseTitle",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.promptPreview",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.queuedAt",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.resultPreview",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.startedAt",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.tokens",
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.agents.toolCalls",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.agentType",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.durationMs",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.error",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.isolation",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.lastToolName",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.lastToolSummary",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.phaseIndex",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.phaseTitle",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.promptPreview",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.queuedAt",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.resultPreview",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.startedAt",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.tokens",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.agents.toolCalls",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.agentType",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.durationMs",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.error",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.isolation",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.lastToolName",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.lastToolSummary",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.phaseIndex",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.phaseTitle",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.promptPreview",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.queuedAt",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.resultPreview",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.startedAt",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.tokens",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.agents.toolCalls",
-      "threadTimelineResponseSchema.rows.workflow.agents.agentType",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.agentType",
-      "threadTimelineResponseSchema.rows.workflow.agents.durationMs",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.durationMs",
-      "threadTimelineResponseSchema.rows.workflow.agents.error",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.error",
-      "threadTimelineResponseSchema.rows.workflow.agents.isolation",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.isolation",
-      "threadTimelineResponseSchema.rows.workflow.agents.lastToolName",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.lastToolName",
-      "threadTimelineResponseSchema.rows.workflow.agents.lastToolSummary",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.lastToolSummary",
-      "threadTimelineResponseSchema.rows.workflow.agents.phaseIndex",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.phaseIndex",
-      "threadTimelineResponseSchema.rows.workflow.agents.phaseTitle",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.phaseTitle",
-      "threadTimelineResponseSchema.rows.workflow.agents.promptPreview",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.promptPreview",
-      "threadTimelineResponseSchema.rows.workflow.agents.queuedAt",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.queuedAt",
-      "threadTimelineResponseSchema.rows.workflow.agents.resultPreview",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.resultPreview",
-      "threadTimelineResponseSchema.rows.workflow.agents.startedAt",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.startedAt",
-      "threadTimelineResponseSchema.rows.workflow.agents.tokens",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.tokens",
-      "threadTimelineResponseSchema.rows.workflow.agents.toolCalls",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.agents.toolCalls",
+      ...dotJoin(TIMELINE_BASES, [
+        "workflow.agents.agentType",
+        "workflow.agents.durationMs",
+        "workflow.agents.error",
+        "workflow.agents.isolation",
+        "workflow.agents.lastToolName",
+        "workflow.agents.lastToolSummary",
+        "workflow.agents.phaseIndex",
+        "workflow.agents.phaseTitle",
+        "workflow.agents.promptPreview",
+        "workflow.agents.queuedAt",
+        "workflow.agents.resultPreview",
+        "workflow.agents.startedAt",
+        "workflow.agents.tokens",
+        "workflow.agents.toolCalls",
+      ]),
     ],
   },
   {
     reason:
       "A workflow phase carries a kind only when the script labelled it; absence means an ordinary phase identified by its index and title.",
-    fields: [
-      "threadTimelineResponseSchema.activeBackgroundCommands.workflow.phases.kind",
-      "threadTimelineResponseSchema.activeWorkflows.workflow.phases.kind",
-      "threadTimelineResponseSchema.delta.upsertRows.workflow.phases.kind",
-      "threadTimelineResponseSchema.rows.workflow.phases.kind",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.workflow.phases.kind",
-    ],
+    fields: [...dotJoin(TIMELINE_BASES, ["workflow.phases.kind"])],
   },
   {
     reason:
@@ -331,13 +245,18 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "Timeline snapshot fields and finished-turn activity counts are absent on older servers, and the app then shows the turn's activity line without counts; content metadata and detail continuation inputs only apply to paginated content; older row updates only appear when a latest page omits rows that changed inside its window; a detail item scope is absent when the whole turn is requested, and content stays inline unless deferral is requested.",
     fields: [
+      ...dotJoin(
+        ["threadTimelineResponseSchema.timelinePage"],
+        [
+          "contentPage",
+          "historySnapshot",
+          "olderRowUpdates",
+          "olderRowsSourceSeqEnd",
+        ],
+      ),
       "threadTimelineResponseSchema.delta.upsertRows.activity",
       "threadTimelineResponseSchema.rows.activity",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.activity",
-      "threadTimelineResponseSchema.timelinePage.contentPage",
-      "threadTimelineResponseSchema.timelinePage.historySnapshot",
-      "threadTimelineResponseSchema.timelinePage.olderRowUpdates",
-      "threadTimelineResponseSchema.timelinePage.olderRowsSourceSeqEnd",
       "timelineTurnSummaryDetailsQuerySchema.beforeCursor",
       "timelineTurnSummaryDetailsQuerySchema.deferContent",
       "timelineTurnSummaryDetailsQuerySchema.itemId",
@@ -411,59 +330,69 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "Fork creation requires only a source thread; all other fields either select an optional behavior or receive an explicit server-boundary default.",
     fields: [
-      "forkThreadRequestSchema.agentContextSeed",
-      "forkThreadRequestSchema.environment",
-      "forkThreadRequestSchema.input",
-      "forkThreadRequestSchema.originPluginId",
-      "forkThreadRequestSchema.permissionMode",
-      "forkThreadRequestSchema.sourceSeqEnd",
-      "forkThreadRequestSchema.title",
+      ...dotJoin(
+        ["forkThreadRequestSchema"],
+        [
+          "agentContextSeed",
+          "environment",
+          "input",
+          "originPluginId",
+          "permissionMode",
+          "sourceSeqEnd",
+          "title",
+        ],
+      ),
     ],
   },
   {
     reason:
       "Thread creation may omit root-thread presentation and execution fields so the server can resolve project/provider defaults.",
     fields: [
-      "createThreadRequestSchema.claudeProfile",
-      "createThreadRequestSchema.idle",
-      "createThreadRequestSchema.pluginHome",
-      "createThreadRequestSchema.quiet",
-      "createThreadRequestSchema.sectionId",
-      "createThreadRequestSchema.pinned",
-      "createThreadRequestSchema.model",
-      "createThreadRequestSchema.parentThreadId",
-      "createThreadRequestSchema.providerId",
-      "createThreadRequestSchema.permissionMode",
-      "createThreadRequestSchema.reasoningLevel",
-      "createThreadRequestSchema.serviceTier",
-      "createThreadRequestSchema.sessionOptions",
-      "createThreadRequestSchema.sourceSeqEnd",
-      "createThreadRequestSchema.sourceThreadId",
-      "createThreadRequestSchema.title",
+      ...dotJoin(
+        ["createThreadRequestSchema"],
+        [
+          "claudeProfile",
+          "idle",
+          "model",
+          "parentThreadId",
+          "permissionMode",
+          "pinned",
+          "pluginHome",
+          "providerId",
+          "quiet",
+          "reasoningLevel",
+          "sectionId",
+          "serviceTier",
+          "sessionOptions",
+          "sourceSeqEnd",
+          "sourceThreadId",
+          "title",
+        ],
+      ),
     ],
   },
   {
     reason:
       "Follow-up and queued messages may omit requestId so the server supplies a request identity, and execution fields so the thread's current/default execution settings are reused. Only durable sends carry a submission ID from prompt input to timeline row.",
     fields: [
-      "createQueuedMessageRequestSchema.model",
-      "createQueuedMessageRequestSchema.reasoningLevel",
-      "createQueuedMessageRequestSchema.permissionMode",
-      "createQueuedMessageRequestSchema.serviceTier",
-      "sendMessageRequestSchema.model",
-      "sendMessageRequestSchema.permissionMode",
-      "sendMessageRequestSchema.reasoningLevel",
-      "sendMessageRequestSchema.serviceTier",
-      "createQueuedMessageRequestSchema.input.submissionId",
-      "createThreadRequestSchema.input.submissionId",
-      "forkThreadRequestSchema.agentContextSeed.submissionId",
-      "forkThreadRequestSchema.input.submissionId",
-      "sendMessageRequestSchema.input.submissionId",
-      "sendQueuedMessageResponseSchema.queuedMessage.content.submissionId",
+      ...dotJoin(PROMPT_INPUT_BASES, ["submissionId"]),
+      ...dotJoin(
+        ["createQueuedMessageRequestSchema"],
+        ["model", "permissionMode", "reasoningLevel", "serviceTier"],
+      ),
+      ...dotJoin(
+        ["sendMessageRequestSchema"],
+        [
+          "model",
+          "permissionMode",
+          "reasoningLevel",
+          "requestId",
+          "serviceTier",
+        ],
+      ),
       "threadTimelineResponseSchema.delta.upsertRows.turnRequest.submissionId",
       "threadTimelineResponseSchema.rows.turnRequest.submissionId",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.turnRequest.submissionId",
-      "sendMessageRequestSchema.requestId",
       "sendQueuedMessageRequestSchema.requestId",
     ],
   },
@@ -471,22 +400,27 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "Execution input source metadata is omitted by legacy callers; when omitted, supplied execution values are treated as explicit.",
     fields: [
+      ...dotJoin(
+        ["createQueuedMessageRequestSchema.executionInputSources"],
+        ["model", "permissionMode", "reasoningLevel", "serviceTier"],
+      ),
+      ...dotJoin(
+        ["createThreadRequestSchema.executionInputSources"],
+        [
+          "model",
+          "permissionMode",
+          "providerId",
+          "reasoningLevel",
+          "serviceTier",
+        ],
+      ),
+      ...dotJoin(
+        ["sendMessageRequestSchema.executionInputSources"],
+        ["model", "permissionMode", "reasoningLevel", "serviceTier"],
+      ),
       "createQueuedMessageRequestSchema.executionInputSources",
-      "createQueuedMessageRequestSchema.executionInputSources.model",
-      "createQueuedMessageRequestSchema.executionInputSources.permissionMode",
-      "createQueuedMessageRequestSchema.executionInputSources.reasoningLevel",
-      "createQueuedMessageRequestSchema.executionInputSources.serviceTier",
       "createThreadRequestSchema.executionInputSources",
-      "createThreadRequestSchema.executionInputSources.model",
-      "createThreadRequestSchema.executionInputSources.permissionMode",
-      "createThreadRequestSchema.executionInputSources.providerId",
-      "createThreadRequestSchema.executionInputSources.reasoningLevel",
-      "createThreadRequestSchema.executionInputSources.serviceTier",
       "sendMessageRequestSchema.executionInputSources",
-      "sendMessageRequestSchema.executionInputSources.model",
-      "sendMessageRequestSchema.executionInputSources.permissionMode",
-      "sendMessageRequestSchema.executionInputSources.reasoningLevel",
-      "sendMessageRequestSchema.executionInputSources.serviceTier",
     ],
   },
   {
@@ -522,17 +456,22 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "Thread PATCH requests omit fields that should be left unchanged; null explicitly clears nullable values.",
     fields: [
-      "updateThreadRequestSchema.experimental_pluginHome",
-      "updateThreadRequestSchema.groupId",
-      "updateThreadRequestSchema.serviceTier",
-      "updateThreadRequestSchema.model",
-      "updateThreadRequestSchema.sectionId",
-      "updateThreadRequestSchema.parentThreadId",
-      "updateThreadRequestSchema.reasoningLevel",
-      "updateThreadRequestSchema.sessionOptions",
-      "updateThreadRequestSchema.title",
-      "updateThreadRequestSchema.experimental_titleIfUntitled",
-      "updateThreadRequestSchema.visibility",
+      ...dotJoin(
+        ["updateThreadRequestSchema"],
+        [
+          "experimental_pluginHome",
+          "experimental_titleIfUntitled",
+          "groupId",
+          "model",
+          "parentThreadId",
+          "reasoningLevel",
+          "sectionId",
+          "serviceTier",
+          "sessionOptions",
+          "title",
+          "visibility",
+        ],
+      ),
     ],
   },
   {
@@ -562,11 +501,16 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "System provider lookups can select a host or Claude profile. They may omit the provider ID to use the host default and omit capability to return the full roster.",
     fields: [
-      "systemExecutionOptionsQuerySchema.claudeProfileId",
-      "systemExecutionOptionsQuerySchema.environmentId",
-      "systemExecutionOptionsQuerySchema.hostId",
-      "systemExecutionOptionsQuerySchema.providerId",
-      "systemExecutionOptionsQuerySchema.selectedModel",
+      ...dotJoin(
+        ["systemExecutionOptionsQuerySchema"],
+        [
+          "claudeProfileId",
+          "environmentId",
+          "hostId",
+          "providerId",
+          "selectedModel",
+        ],
+      ),
       "systemProvidersQuerySchema.capability",
       "systemProvidersQuerySchema.environmentId",
       "systemProvidersQuerySchema.hostId",
@@ -576,53 +520,62 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "Thread event queries may omit filters and pagination to read the default ascending page from the beginning.",
     fields: [
-      "threadEventsQuerySchema.afterSeq",
-      "threadEventsQuerySchema.beforeSeq",
-      "threadEventsQuerySchema.limit",
-      "threadEventsQuerySchema.order",
-      "threadEventsQuerySchema.types",
+      ...dotJoin(
+        ["threadEventsQuerySchema"],
+        ["afterSeq", "beforeSeq", "limit", "order", "types"],
+      ),
     ],
   },
   {
     reason:
       "Thread list queries may omit filters and pagination to include the corresponding unfiltered/default set.",
     fields: [
-      "threadListQuerySchema.archived",
-      "threadListQuerySchema.environmentId",
-      "threadListQuerySchema.hostId",
-      "threadListQuerySchema.sectionId",
-      "threadListQuerySchema.limit",
-      "threadListQuerySchema.hasParent",
-      "threadListQuerySchema.groupId",
-      "threadListQuerySchema.includePluginHome",
-      "threadListQuerySchema.includeHidden",
-      "threadListQuerySchema.offset",
-      "threadListQuerySchema.originKind",
-      "threadListQuerySchema.originPluginId",
-      "threadListQuerySchema.parentThreadId",
-      "threadListQuerySchema.projectId",
-      "threadListQuerySchema.shelved",
-      "threadListQuerySchema.sourceThreadId",
-      "threadListQuerySchema.threadIds",
-      "threadListQuerySchema.unsectioned",
+      ...dotJoin(
+        ["threadListQuerySchema"],
+        [
+          "archived",
+          "environmentId",
+          "groupId",
+          "hasParent",
+          "hostId",
+          "includeHidden",
+          "includePluginHome",
+          "limit",
+          "offset",
+          "originKind",
+          "originPluginId",
+          "parentThreadId",
+          "projectId",
+          "sectionId",
+          "shelved",
+          "sourceThreadId",
+          "threadIds",
+          "unsectioned",
+        ],
+      ),
     ],
   },
   {
     reason:
       "Timeline queries may omit pagination and rendering flags to request the latest full timeline page with server defaults. Background preloads opt into background priority; omitted priority reserves foreground capacity. Append deltas and runtime identity are opt-in capabilities; their base revision and runtime id are supplied only when requesting changes from a previously delivered snapshot.",
     fields: [
-      "threadTimelineQuerySchema.priority",
-      "threadTimelineQuerySchema.includeNestedRows",
-      "threadTimelineQuerySchema.segmentLimit",
-      "threadTimelineQuerySchema.beforeAnchorSeq",
-      "threadTimelineQuerySchema.beforeAnchorId",
-      "threadTimelineQuerySchema.summaryOnly",
-      "threadTimelineQuerySchema.afterSequence",
-      "threadTimelineQuerySchema.deltaFormat",
-      "threadTimelineQuerySchema.afterRevision",
-      "threadTimelineQuerySchema.runtimeIdentity",
-      "threadTimelineQuerySchema.afterRuntimeId",
-      "threadTimelineQuerySchema.deferContent",
+      ...dotJoin(
+        ["threadTimelineQuerySchema"],
+        [
+          "afterRevision",
+          "afterRuntimeId",
+          "afterSequence",
+          "beforeAnchorId",
+          "beforeAnchorSeq",
+          "deferContent",
+          "deltaFormat",
+          "includeNestedRows",
+          "priority",
+          "runtimeIdentity",
+          "segmentLimit",
+          "summaryOnly",
+        ],
+      ),
     ],
   },
   {
@@ -634,11 +587,16 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "Context snapshots are omitted when the latest measurement has no breakdown, session cost when the provider reports none, and the compaction offer time unless the compactExpiredCache setting is on and the provider reported a prompt-cache lifetime for a context of at least 100k tokens. Usage carries the automatic compaction time only while core would compact the chat before the prompt cache expires; absence means none is scheduled. The opt-out marker appears only with that time, when the owner chose Keep full history for the chat.",
     fields: [
-      "threadTimelineResponseSchema.contextWindowUsage.snapshot",
-      "threadTimelineResponseSchema.contextWindowUsage.cost",
-      "threadTimelineResponseSchema.contextWindowUsage.compactionOfferAt",
-      "threadTimelineResponseSchema.contextWindowUsage.autoCompactionAt",
-      "threadTimelineResponseSchema.contextWindowUsage.autoCompactionOptedOut",
+      ...dotJoin(
+        ["threadTimelineResponseSchema.contextWindowUsage"],
+        [
+          "autoCompactionAt",
+          "autoCompactionOptedOut",
+          "compactionOfferAt",
+          "cost",
+          "snapshot",
+        ],
+      ),
     ],
   },
   {
@@ -657,20 +615,9 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "Uploaded attachments may omit mime type when the client could not determine one. A source project is present only while an uploaded attachment still belongs to a different project, and a machine only on an absolute-path attachment from prompt history or a draft; the server checks and strips both, and destination-relative and legacy references omit them.",
     fields: [
+      ...dotJoin(PROMPT_INPUT_BASES, ["hostId", "sourceProjectId"]),
       "uploadedPromptAttachmentSchema.mimeType",
       "uploadedPromptAttachmentSchema.sourceProjectId",
-      "createQueuedMessageRequestSchema.input.sourceProjectId",
-      "createThreadRequestSchema.input.sourceProjectId",
-      "forkThreadRequestSchema.agentContextSeed.sourceProjectId",
-      "forkThreadRequestSchema.input.sourceProjectId",
-      "sendMessageRequestSchema.input.sourceProjectId",
-      "sendQueuedMessageResponseSchema.queuedMessage.content.sourceProjectId",
-      "createQueuedMessageRequestSchema.input.hostId",
-      "createThreadRequestSchema.input.hostId",
-      "forkThreadRequestSchema.agentContextSeed.hostId",
-      "forkThreadRequestSchema.input.hostId",
-      "sendMessageRequestSchema.input.hostId",
-      "sendQueuedMessageResponseSchema.queuedMessage.content.hostId",
     ],
   },
   {
@@ -687,14 +634,19 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
     reason:
       "GET /threads/count filters are all genuinely absent by default: omitting one does not filter on it, and groups is present only when groupBy was asked for.",
     fields: [
-      "threadCountQuerySchema.status",
-      "threadCountQuerySchema.hostId",
-      "threadCountQuerySchema.providerId",
-      "threadCountQuerySchema.projectId",
-      "threadCountQuerySchema.parentThreadId",
-      "threadCountQuerySchema.groupBy",
-      "threadCountQuerySchema.includeArchived",
-      "threadCountQuerySchema.includeHidden",
+      ...dotJoin(
+        ["threadCountQuerySchema"],
+        [
+          "groupBy",
+          "hostId",
+          "includeArchived",
+          "includeHidden",
+          "parentThreadId",
+          "projectId",
+          "providerId",
+          "status",
+        ],
+      ),
       "threadCountResponseSchema.groups",
     ],
   },
@@ -729,6 +681,12 @@ const INTENTIONAL_OPTIONAL_SERVER_FIELDS = buildIntentionalOptionalServerFields(
 function terminalDataBase64(byteLength: number): string {
   return Buffer.alloc(byteLength, "a").toString("base64");
 }
+
+const HOST_ENV_UNMANAGED = {
+  type: "host" as const,
+  hostId: "host_abc",
+  workspace: { type: "unmanaged" as const, path: null },
+};
 
 const WORKSPACE_RESOLUTION_FAILURE: WorkspaceResolutionFailure = {
   code: "path_not_found",
@@ -1254,11 +1212,7 @@ describe("server-contract canonical schemas", () => {
         providerId: "codex",
         origin: "app",
         input: [{ type: "text", text: "Ship it" }],
-        environment: {
-          type: "host",
-          hostId: "host_abc",
-          workspace: { type: "unmanaged", path: null },
-        },
+        environment: HOST_ENV_UNMANAGED,
       }),
     ).toMatchObject({
       projectId: "proj_123",
@@ -1600,11 +1554,7 @@ describe("server-contract canonical schemas", () => {
       providerId: "codex",
       origin: "app" as const,
       input: [{ type: "text" as const, text: "Ship it" }],
-      environment: {
-        type: "host" as const,
-        hostId: "host_abc",
-        workspace: { type: "unmanaged" as const, path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
     };
 
     expect(
@@ -1655,11 +1605,7 @@ describe("server-contract canonical schemas", () => {
         providerId: "codex",
         origin: "app",
         input: [{ type: "text", text: "Ship it" }],
-        environment: {
-          type: "host",
-          hostId: "host_abc",
-          workspace: { type: "unmanaged", path: null },
-        },
+        environment: HOST_ENV_UNMANAGED,
       }),
     ).toMatchObject({
       environment: {
@@ -1720,11 +1666,7 @@ describe("server-contract canonical schemas", () => {
         projectId: "proj_123",
         providerId: "codex",
         input: [{ type: "text", text: "Ship it" }],
-        environment: {
-          type: "host",
-          hostId: "host_abc",
-          workspace: { type: "unmanaged", path: null },
-        },
+        environment: HOST_ENV_UNMANAGED,
       }),
     ).toThrow();
   });
@@ -1780,11 +1722,7 @@ describe("server-contract canonical schemas", () => {
       providerId: "codex",
       origin: "app",
       input: [{ type: "text", text: "Normal user start" }],
-      environment: {
-        type: "host",
-        hostId: "host_abc",
-        workspace: { type: "unmanaged", path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
     });
 
     expect(parsed.startedOnBehalfOf).toBeNull();
@@ -1797,11 +1735,7 @@ describe("server-contract canonical schemas", () => {
       providerId: "codex",
       origin: "sdk",
       input: [{ type: "text", text: "Scripted start" }],
-      environment: {
-        type: "host",
-        hostId: "host_abc",
-        workspace: { type: "unmanaged", path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
     });
 
     expect(parsed.origin).toBe("sdk");
@@ -1813,11 +1747,7 @@ describe("server-contract canonical schemas", () => {
       providerId: "codex",
       origin: "sdk" as const,
       input: [{ type: "text" as const, text: "Scripted start" }],
-      environment: {
-        type: "host" as const,
-        hostId: "host_abc",
-        workspace: { type: "unmanaged" as const, path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
     };
 
     expect(createThreadRequestSchema.parse(base).visibility).toBeUndefined();
@@ -1836,11 +1766,7 @@ describe("server-contract canonical schemas", () => {
         input: [{ type: "text", text: "Background work" }],
         visibility: "hidden",
         sectionId: "sec_work",
-        environment: {
-          type: "host",
-          hostId: "host_abc",
-          workspace: { type: "unmanaged", path: null },
-        },
+        environment: HOST_ENV_UNMANAGED,
       }).sectionId,
     ).toBe("sec_work");
   });
@@ -1852,11 +1778,7 @@ describe("server-contract canonical schemas", () => {
         providerId: "codex",
         origin: "app",
         input: [],
-        environment: {
-          type: "host",
-          hostId: "host_abc",
-          workspace: { type: "unmanaged", path: null },
-        },
+        environment: HOST_ENV_UNMANAGED,
       }),
     ).toThrow("input must contain at least one entry");
   });
@@ -1867,11 +1789,7 @@ describe("server-contract canonical schemas", () => {
       providerId: "codex",
       origin: "app",
       input: [],
-      environment: {
-        type: "host",
-        hostId: "host_abc",
-        workspace: { type: "unmanaged", path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
       originKind: "fork",
       sourceSeqEnd: 12,
       sourceThreadId: "thr_source",
@@ -1888,11 +1806,7 @@ describe("server-contract canonical schemas", () => {
         providerId: "codex",
         origin: "app",
         input: [{ type: "text", text: "Start normally", mentions: [] }],
-        environment: {
-          type: "host",
-          hostId: "host_abc",
-          workspace: { type: "unmanaged", path: null },
-        },
+        environment: HOST_ENV_UNMANAGED,
         sourceSeqEnd: 12,
       }),
     ).toThrow("sourceSeqEnd requires originKind fork");
@@ -1903,11 +1817,7 @@ describe("server-contract canonical schemas", () => {
       projectId: "proj_123",
       providerId: "codex",
       origin: "app",
-      environment: {
-        type: "host",
-        hostId: "host_abc",
-        workspace: { type: "unmanaged", path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
       originKind: "handoff",
       sourceThreadId: "thr_source",
     };
@@ -1936,11 +1846,7 @@ describe("server-contract canonical schemas", () => {
       providerId: "codex",
       origin: "app",
       input: [{ type: "text", text: "Forked anchor" }],
-      environment: {
-        type: "host",
-        hostId: "host_abc",
-        workspace: { type: "unmanaged", path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
       startedOnBehalfOf: { initiator: "agent", senderThreadId: "thr_source" },
       originKind: "fork",
     });
@@ -1958,11 +1864,7 @@ describe("server-contract canonical schemas", () => {
       providerId: "codex",
       origin: "app" as const,
       input: [{ type: "text", text: "Bad anchor" }],
-      environment: {
-        type: "host" as const,
-        hostId: "host_abc",
-        workspace: { type: "unmanaged" as const, path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
     };
 
     expect(() =>
@@ -1992,11 +1894,7 @@ describe("server-contract canonical schemas", () => {
         providerId: "codex",
         origin: "app",
         input: [{ type: "text", text: "Bad origin" }],
-        environment: {
-          type: "host",
-          hostId: "host_abc",
-          workspace: { type: "unmanaged", path: null },
-        },
+        environment: HOST_ENV_UNMANAGED,
         originKind: "branch",
       }),
     ).toThrow();
@@ -2011,11 +1909,7 @@ describe("server-contract canonical schemas", () => {
         { type: "text", text: "Visible question" },
         { type: "text", text: "Hidden context", visibility: "agent-only" },
       ],
-      environment: {
-        type: "host",
-        hostId: "host_abc",
-        workspace: { type: "unmanaged", path: null },
-      },
+      environment: HOST_ENV_UNMANAGED,
     });
 
     expect(parsed.input).toHaveLength(2);

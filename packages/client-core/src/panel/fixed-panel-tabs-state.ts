@@ -37,28 +37,9 @@ const GIT_DIFF_TAB_ID = "git-diff:git-diff:none";
 
 const NEW_TAB_TAB_ID = "new-tab:new-tab:none";
 
-const environmentFilePreviewSourceSchema: z.ZodType<EnvironmentFilePreviewSource> =
-  z.discriminatedUnion("kind", [
-    z
-      .object({
-        kind: z.literal("working-tree"),
-      })
-      .strict(),
-    z
-      .object({
-        kind: z.literal("head"),
-      })
-      .strict(),
-    z
-      .object({
-        kind: z.literal("merge-base"),
-        ref: z.string().min(1),
-      })
-      .strict(),
-  ]);
+const nonEmptyString = z.string().min(1);
 
-const workspaceFilePreviewStatusLabelSchema: z.ZodType<WorkspaceFilePreviewStatusLabel | null> =
-  z.literal("deleted").nullable();
+const nullableId = nonEmptyString.nullable().default(null);
 
 const filePreviewLineRangeSchema: z.ZodType<FilePreviewLineRange> = z
   .object({
@@ -68,38 +49,44 @@ const filePreviewLineRangeSchema: z.ZodType<FilePreviewLineRange> = z
   .strict()
   .refine((range) => range.startLineNumber <= range.endLineNumber);
 
+const nullableLineRange = filePreviewLineRangeSchema.nullable().default(null);
+
+const environmentFilePreviewSourceSchema: z.ZodType<EnvironmentFilePreviewSource> =
+  z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("working-tree") }).strict(),
+    z.object({ kind: z.literal("head") }).strict(),
+    z.object({ kind: z.literal("merge-base"), ref: nonEmptyString }).strict(),
+  ]);
+
+const workspaceFilePreviewStatusLabelSchema: z.ZodType<WorkspaceFilePreviewStatusLabel | null> =
+  z.literal("deleted").nullable();
+
 const threadInfoFixedPanelTabSchema = z
-  .object({
-    id: z.string().min(1),
-    kind: z.literal("thread-info"),
-  })
+  .object({ id: nonEmptyString, kind: z.literal("thread-info") })
   .strict();
 
 const gitDiffFixedPanelTabSchema = z
-  .object({
-    id: z.string().min(1),
-    kind: z.literal("git-diff"),
-  })
+  .object({ id: nonEmptyString, kind: z.literal("git-diff") })
   .strict();
 
 const pluginPageFixedPanelTabSchema = z
   .object({
-    fixedTabId: z.string().min(1),
-    id: z.string().min(1),
+    fixedTabId: nonEmptyString,
+    id: nonEmptyString,
     kind: z.literal("plugin-page-fixed"),
-    pageId: z.string().min(1),
-    pluginId: z.string().min(1),
+    pageId: nonEmptyString,
+    pluginId: nonEmptyString,
   })
   .strict();
 
 const workspaceFilePreviewFixedPanelTabSchema = z
   .object({
-    environmentId: z.string().min(1).nullable(),
-    id: z.string().min(1),
+    environmentId: nonEmptyString.nullable(),
+    id: nonEmptyString,
     kind: z.literal("workspace-file-preview"),
-    lineRange: filePreviewLineRangeSchema.nullable().default(null),
-    path: z.string().min(1),
-    projectId: z.string().min(1).nullable().default(null),
+    lineRange: nullableLineRange,
+    path: nonEmptyString,
+    projectId: nullableId,
     source: environmentFilePreviewSourceSchema,
     statusLabel: workspaceFilePreviewStatusLabelSchema,
   })
@@ -107,47 +94,45 @@ const workspaceFilePreviewFixedPanelTabSchema = z
 
 const hostFilePreviewFixedPanelTabSchema = z
   .object({
-    environmentId: z.string().min(1).nullable().default(null),
-    hostId: z.string().min(1).nullable().default(null),
-    id: z.string().min(1),
+    environmentId: nullableId,
+    hostId: nullableId,
+    id: nonEmptyString,
     kind: z.literal("host-file-preview"),
-    lineRange: filePreviewLineRangeSchema.nullable().default(null),
-    path: z.string().min(1),
-    threadId: z.string().min(1).nullable().default(null),
+    lineRange: nullableLineRange,
+    path: nonEmptyString,
+    threadId: nullableId,
   })
   .strict();
 
 const threadStorageFilePreviewFixedPanelTabSchema = z
   .object({
-    environmentId: z.string().min(1).nullable().default(null),
-    id: z.string().min(1),
+    environmentId: nullableId,
+    id: nonEmptyString,
     isPinned: z.boolean(),
     kind: z.literal("thread-storage-file-preview"),
-    lineRange: filePreviewLineRangeSchema.nullable().default(null),
-    path: z.string().min(1),
-    threadId: z.string().min(1).nullable().default(null),
+    lineRange: nullableLineRange,
+    path: nonEmptyString,
+    threadId: nullableId,
   })
   .strict();
 
 const attachmentFilePreviewFixedPanelTabSchema = z
   .object({
-    id: z.string().min(1),
+    id: nonEmptyString,
     kind: z.literal("attachment-file-preview"),
-    name: z.string().min(1),
-    path: z.string().min(1),
-    projectId: z.string().min(1),
+    name: nonEmptyString,
+    path: nonEmptyString,
+    projectId: nonEmptyString,
   })
   .strict();
 
 const browserFixedPanelTabSchema = z
   .object({
-    environmentId: z.string().min(1).nullable().default(null),
-    id: z.string().min(1),
+    environmentId: nullableId,
+    id: nonEmptyString,
     kind: z.literal("browser"),
     desktopTarget: omnyoDesktopBrowserTargetSchema.optional(),
-    title: z
-      .string()
-      .min(1)
+    title: nonEmptyString
       .max(OMNYO_DESKTOP_BROWSER_MAX_TITLE_LENGTH)
       .nullable(),
     url: z.string().max(OMNYO_DESKTOP_BROWSER_MAX_URL_LENGTH),
@@ -155,30 +140,27 @@ const browserFixedPanelTabSchema = z
   .strict();
 
 const newTabFixedPanelTabSchema = z
-  .object({
-    id: z.string().min(1),
-    kind: z.literal("new-tab"),
-  })
+  .object({ id: nonEmptyString, kind: z.literal("new-tab") })
   .strict();
 
 const terminalFixedPanelTabSchema = z
   .object({
-    id: z.string().min(1),
+    id: nonEmptyString,
     kind: z.literal("terminal"),
-    terminalId: z.string().min(1),
+    terminalId: nonEmptyString,
     target: terminalCreateTargetSchema.optional(),
   })
   .strict();
 
 const pluginPanelFixedPanelTabSchema = z
   .object({
-    actionId: z.string().min(1),
+    actionId: nonEmptyString,
     fileOpenerOwner: threadTabFileOpenerOwnerSchema.optional(),
-    id: z.string().min(1),
+    id: nonEmptyString,
     kind: z.literal("plugin-panel"),
     paramsJson: z.string().nullable(),
-    pluginId: z.string().min(1),
-    title: z.string().min(1),
+    pluginId: nonEmptyString,
+    title: nonEmptyString,
   })
   .strict();
 
@@ -335,15 +317,6 @@ export interface FixedPanelTabsState {
   lastUsedAt: number;
 }
 
-interface FixedPanelTabsStorageKeyArgs {
-  threadId: string;
-}
-
-interface CreateFixedPanelTabsStateArgs {
-  lastUsedAt?: number;
-  secondary?: FixedSecondaryPanelTabGroupState;
-}
-
 interface ParseFixedPanelTabsStateArgs {
   initialValue: FixedPanelTabsState;
   now: number;
@@ -355,93 +328,10 @@ interface ParseFixedPanelTabsStateForStorageResult {
   state: FixedPanelTabsState;
 }
 
-interface SerializeFixedPanelTabsStateArgs {
-  state: FixedPanelTabsState;
-}
-
-interface IsFixedPanelTabsStateExpiredArgs {
-  now: number;
-  state: FixedPanelTabsState;
-}
-
-interface NormalizeFixedPanelTabsStateArgs {
-  state: FixedPanelTabsState;
-}
-
-interface StripTransientFixedPanelTabsStateForStorageArgs {
-  state: FixedPanelTabsState;
-}
-
-interface NormalizeFixedPanelTabGroupStateArgs {
-  group: FixedPanelTabGroupState;
-}
-
-interface CreateThreadStorageFilePreviewFixedPanelTabArgs {
-  environmentId: string | null;
-  isPinned: boolean;
-  tab: ThreadStorageFileTabState;
-  threadId: string;
-}
-
 interface CreateAttachmentFilePreviewFixedPanelTabArgs {
   name: string;
   path: string;
   projectId: string;
-}
-
-interface CreateHostFilePreviewFixedPanelTabArgs {
-  environmentId: string | null;
-  hostId?: string | null;
-  tab: HostFileTabState;
-  threadId: string | null;
-}
-
-interface CreateWorkspaceFilePreviewFixedPanelTabArgs {
-  environmentId: string | null;
-  projectId: string | null;
-  tab: WorkspaceFileTabState;
-}
-
-interface CreateTerminalFixedPanelTabArgs {
-  terminalId: string;
-  target?: TerminalCreateTarget;
-}
-
-interface CreatePluginPanelFixedPanelTabArgs {
-  actionId: string;
-  paramsJson: string | null;
-  pluginId: string;
-  title: string;
-}
-
-interface CreatePluginPageFixedPanelTabArgs {
-  fixedTabId: string;
-  pageId: string;
-  pluginId: string;
-}
-
-interface BuildFixedPanelTabIdArgs {
-  environmentId: string | null;
-  kind: FixedPanelTab["kind"];
-  path: string;
-}
-
-interface BuildWorkspaceFilePreviewTabIdArgs {
-  environmentId: string | null;
-  path: string;
-  projectId: string | null;
-}
-
-interface BuildHostFilePreviewTabIdArgs {
-  environmentId: string | null;
-  hostId: string | null;
-  path: string;
-  threadId: string | null;
-}
-
-interface BuildThreadStorageFilePreviewTabIdArgs {
-  path: string;
-  threadId: string | null;
 }
 
 interface NormalizeFixedPanelTabGroupStateResult {
@@ -465,7 +355,11 @@ export function buildFixedPanelTabId({
   environmentId,
   kind,
   path,
-}: BuildFixedPanelTabIdArgs): string {
+}: {
+  environmentId: string | null;
+  kind: FixedPanelTab["kind"];
+  path: string;
+}): string {
   return [
     kind,
     encodeURIComponent(path),
@@ -479,7 +373,11 @@ function buildWorkspaceFilePreviewTabId({
   environmentId,
   path,
   projectId,
-}: BuildWorkspaceFilePreviewTabIdArgs): string {
+}: {
+  environmentId: string | null;
+  path: string;
+  projectId: string | null;
+}): string {
   return buildFixedPanelTabId({
     environmentId: environmentId ?? (projectId ? `project:${projectId}` : null),
     kind: "workspace-file-preview",
@@ -492,7 +390,12 @@ function buildHostFilePreviewTabId({
   hostId,
   path,
   threadId,
-}: BuildHostFilePreviewTabIdArgs): string {
+}: {
+  environmentId: string | null;
+  hostId: string | null;
+  path: string;
+  threadId: string | null;
+}): string {
   if (hostId !== null) {
     return buildFixedPanelTabId({
       environmentId: `host:${hostId}`,
@@ -519,7 +422,10 @@ function buildHostFilePreviewTabId({
 function buildThreadStorageFilePreviewTabId({
   path,
   threadId,
-}: BuildThreadStorageFilePreviewTabIdArgs): string {
+}: {
+  path: string;
+  threadId: string | null;
+}): string {
   return buildFixedPanelTabId({
     environmentId: threadId === null ? null : `thread:${threadId}`,
     kind: "thread-storage-file-preview",
@@ -556,7 +462,11 @@ export function createPluginPageFixedPanelTab({
   fixedTabId,
   pageId,
   pluginId,
-}: CreatePluginPageFixedPanelTabArgs): PluginPageFixedPanelTab {
+}: {
+  fixedTabId: string;
+  pageId: string;
+  pluginId: string;
+}): PluginPageFixedPanelTab {
   return {
     fixedTabId,
     id: buildFixedPanelTabId({
@@ -575,7 +485,12 @@ export function createPluginPanelFixedPanelTab({
   paramsJson,
   pluginId,
   title,
-}: CreatePluginPanelFixedPanelTabArgs): PluginPanelFixedPanelTab {
+}: {
+  actionId: string;
+  paramsJson: string | null;
+  pluginId: string;
+  title: string;
+}): PluginPanelFixedPanelTab {
   return {
     actionId,
     id: buildFixedPanelTabId({
@@ -594,7 +509,11 @@ export function createWorkspaceFilePreviewFixedPanelTab({
   environmentId,
   projectId,
   tab,
-}: CreateWorkspaceFilePreviewFixedPanelTabArgs): WorkspaceFilePreviewFixedPanelTab {
+}: {
+  environmentId: string | null;
+  projectId: string | null;
+  tab: WorkspaceFileTabState;
+}): WorkspaceFilePreviewFixedPanelTab {
   return {
     environmentId,
     id: buildWorkspaceFilePreviewTabId({
@@ -616,7 +535,12 @@ export function createHostFilePreviewFixedPanelTab({
   hostId = null,
   tab,
   threadId,
-}: CreateHostFilePreviewFixedPanelTabArgs): HostFilePreviewFixedPanelTab {
+}: {
+  environmentId: string | null;
+  hostId?: string | null;
+  tab: HostFileTabState;
+  threadId: string | null;
+}): HostFilePreviewFixedPanelTab {
   return {
     environmentId,
     hostId,
@@ -638,7 +562,12 @@ export function createThreadStorageFilePreviewFixedPanelTab({
   isPinned,
   tab,
   threadId,
-}: CreateThreadStorageFilePreviewFixedPanelTabArgs): ThreadStorageFilePreviewFixedPanelTab {
+}: {
+  environmentId: string | null;
+  isPinned: boolean;
+  tab: ThreadStorageFileTabState;
+  threadId: string;
+}): ThreadStorageFilePreviewFixedPanelTab {
   return {
     environmentId,
     id: buildThreadStorageFilePreviewTabId({
@@ -714,7 +643,10 @@ export function ensureOpenFixedPanelHasActiveTab(
 export function createTerminalFixedPanelTab({
   terminalId,
   target,
-}: CreateTerminalFixedPanelTabArgs): TerminalFixedPanelTab {
+}: {
+  terminalId: string;
+  target?: TerminalCreateTarget;
+}): TerminalFixedPanelTab {
   return {
     id: buildFixedPanelTabId({
       environmentId: null,
@@ -727,73 +659,34 @@ export function createTerminalFixedPanelTab({
   };
 }
 
-function normalizeFixedPanelTabId(tab: FixedPanelTab): FixedPanelTab {
+function resolveNormalizedTabId(tab: FixedPanelTab): string | null {
   switch (tab.kind) {
     case "thread-info":
-      return tab.id === THREAD_INFO_TAB_ID
-        ? tab
-        : {
-            ...tab,
-            id: THREAD_INFO_TAB_ID,
-          };
+      return THREAD_INFO_TAB_ID;
     case "git-diff":
-      return tab.id === GIT_DIFF_TAB_ID
-        ? tab
-        : {
-            ...tab,
-            id: GIT_DIFF_TAB_ID,
-          };
-    case "plugin-page-fixed": {
-      const id = createPluginPageFixedPanelTab({
-        fixedTabId: tab.fixedTabId,
-        pageId: tab.pageId,
-        pluginId: tab.pluginId,
-      }).id;
-
-      return tab.id === id ? tab : { ...tab, id };
-    }
-
-    case "workspace-file-preview": {
-      const id = buildWorkspaceFilePreviewTabId({
-        environmentId: tab.environmentId,
-        path: tab.path,
-        projectId: tab.projectId,
+      return GIT_DIFF_TAB_ID;
+    case "new-tab":
+      return NEW_TAB_TAB_ID;
+    case "plugin-page-fixed":
+      return createPluginPageFixedPanelTab(tab).id;
+    case "plugin-panel":
+      return createPluginPanelFixedPanelTab(tab).id;
+    case "workspace-file-preview":
+      return buildWorkspaceFilePreviewTabId(tab);
+    case "host-file-preview":
+      return buildHostFilePreviewTabId(tab);
+    case "thread-storage-file-preview":
+      return buildThreadStorageFilePreviewTabId(tab);
+    case "attachment-file-preview":
+      return buildAttachmentFilePreviewTabId(tab);
+    case "terminal":
+      return buildFixedPanelTabId({
+        environmentId: null,
+        kind: tab.kind,
+        path: tab.terminalId,
       });
-
-      return tab.id === id ? tab : { ...tab, id };
-    }
-
-    case "host-file-preview": {
-      const id = buildHostFilePreviewTabId({
-        environmentId: tab.environmentId,
-        hostId: tab.hostId,
-        path: tab.path,
-        threadId: tab.threadId,
-      });
-
-      return tab.id === id ? tab : { ...tab, id };
-    }
-
-    case "thread-storage-file-preview": {
-      const id = buildThreadStorageFilePreviewTabId({
-        path: tab.path,
-        threadId: tab.threadId,
-      });
-
-      return tab.id === id ? tab : { ...tab, id };
-    }
-
-    case "attachment-file-preview": {
-      const id = buildAttachmentFilePreviewTabId({
-        path: tab.path,
-        projectId: tab.projectId,
-      });
-
-      return tab.id === id ? tab : { ...tab, id };
-    }
-
     case "browser": {
-      if (tab.desktopTarget !== undefined) return tab;
+      if (tab.desktopTarget !== undefined) return null;
       const idSegments = tab.id.split(":");
 
       const browserPath =
@@ -801,43 +694,19 @@ function normalizeFixedPanelTabId(tab: FixedPanelTab): FixedPanelTab {
           ? decodeStorageSegment(idSegments[1] ?? "")
           : tab.id;
 
-      const id = buildFixedPanelTabId({
+      return buildFixedPanelTabId({
         environmentId: tab.environmentId,
         kind: tab.kind,
         path: browserPath,
       });
-
-      return tab.id === id ? tab : { ...tab, id };
-    }
-
-    case "new-tab":
-      return tab.id === NEW_TAB_TAB_ID
-        ? tab
-        : {
-            ...tab,
-            id: NEW_TAB_TAB_ID,
-          };
-    case "plugin-panel": {
-      const id = createPluginPanelFixedPanelTab({
-        actionId: tab.actionId,
-        paramsJson: tab.paramsJson,
-        pluginId: tab.pluginId,
-        title: tab.title,
-      }).id;
-
-      return tab.id === id ? tab : { ...tab, id };
-    }
-
-    case "terminal": {
-      const id = buildFixedPanelTabId({
-        environmentId: null,
-        kind: tab.kind,
-        path: tab.terminalId,
-      });
-
-      return tab.id === id ? tab : { ...tab, id };
     }
   }
+}
+
+function normalizeFixedPanelTabId(tab: FixedPanelTab): FixedPanelTab {
+  const id = resolveNormalizedTabId(tab);
+
+  return id === null || tab.id === id ? tab : { ...tab, id };
 }
 
 function isTransientFixedPanelTab(tab: FixedPanelTab): boolean {
@@ -846,7 +715,9 @@ function isTransientFixedPanelTab(tab: FixedPanelTab): boolean {
 
 function normalizeFixedPanelTabGroupState({
   group,
-}: NormalizeFixedPanelTabGroupStateArgs): NormalizeFixedPanelTabGroupStateResult {
+}: {
+  group: FixedPanelTabGroupState;
+}): NormalizeFixedPanelTabGroupStateResult {
   const seenTabIds = new Set<string>();
   const tabs: FixedPanelTab[] = [];
   let activeTabId: string | null = null;
@@ -923,19 +794,17 @@ function stripTransientFixedPanelTabForStorage(
 function stripFileOpenerOwnerForStorage(
   owner: ThreadTabFileOpenerOwner,
 ): ThreadTabFileOpenerOwner {
-  switch (owner.kind) {
-    case "workspace-file-preview":
-      return { ...owner, tab: { ...owner.tab, lineRange: null } };
-    case "host-file-preview":
-      return { ...owner, tab: { ...owner.tab, lineRange: null } };
-    case "thread-storage-file-preview":
-      return { ...owner, tab: { ...owner.tab, lineRange: null } };
-  }
+  return {
+    ...owner,
+    tab: { ...owner.tab, lineRange: null },
+  } as ThreadTabFileOpenerOwner;
 }
 
 function stripTransientFixedPanelTabsStateForStorage({
   state,
-}: StripTransientFixedPanelTabsStateForStorageArgs): FixedPanelTabsState {
+}: {
+  state: FixedPanelTabsState;
+}): FixedPanelTabsState {
   return {
     ...state,
     secondary: {
@@ -947,7 +816,9 @@ function stripTransientFixedPanelTabsStateForStorage({
 
 function normalizeFixedPanelTabsState({
   state,
-}: NormalizeFixedPanelTabsStateArgs): FixedPanelTabsState {
+}: {
+  state: FixedPanelTabsState;
+}): FixedPanelTabsState {
   const normalizedSecondary = normalizeFixedSecondaryPanelTabGroupState(
     state.secondary,
   );
@@ -960,7 +831,10 @@ function normalizeFixedPanelTabsState({
 }
 
 export function createEmptyFixedPanelTabsState(
-  args: CreateFixedPanelTabsStateArgs = {},
+  args: {
+    lastUsedAt?: number;
+    secondary?: FixedSecondaryPanelTabGroupState;
+  } = {},
 ): FixedPanelTabsState {
   return normalizeFixedPanelTabsState({
     state: {
@@ -979,7 +853,9 @@ export const EMPTY_FIXED_PANEL_TABS_STATE = createEmptyFixedPanelTabsState();
 
 export function getFixedPanelTabsStateStorageKey({
   threadId,
-}: FixedPanelTabsStorageKeyArgs): string {
+}: {
+  threadId: string;
+}): string {
   return `${FIXED_PANEL_TABS_STATE_STORAGE_PREFIX}-${normalizeStorageSegment(
     threadId,
   )}-${FIXED_PANEL_TABS_STATE_STORAGE_VERSION}`;
@@ -992,7 +868,10 @@ export function isFixedPanelTabsStateStorageKey(key: string): boolean {
 function isFixedPanelTabsStateExpired({
   now,
   state,
-}: IsFixedPanelTabsStateExpiredArgs): boolean {
+}: {
+  now: number;
+  state: FixedPanelTabsState;
+}): boolean {
   return now - state.lastUsedAt > FIXED_PANEL_TABS_IDLE_EXPIRY_MS;
 }
 
@@ -1102,7 +981,9 @@ export function shouldPruneStoredFixedPanelTabsState(
 
 export function serializeFixedPanelTabsState({
   state,
-}: SerializeFixedPanelTabsStateArgs): string {
+}: {
+  state: FixedPanelTabsState;
+}): string {
   return JSON.stringify(
     stripTransientFixedPanelTabsStateForStorage({
       state: normalizeFixedPanelTabsState({ state }),

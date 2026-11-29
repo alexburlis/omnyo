@@ -1130,6 +1130,35 @@ function createFakePluginHostInternal(
     | ((ctx: { threadId: string; projectId: string }) => string | null)
     | null = null;
 
+  function pushDisposable<T>(records: T[], record: T): { dispose(): void } {
+    records.push(record);
+    let disposedRecord = false;
+
+    const dispose = (): void => {
+      if (disposedRecord) return;
+      disposedRecord = true;
+      const index = records.indexOf(record);
+
+      if (index !== -1) records.splice(index, 1);
+    };
+
+    disposeHooks.push(dispose);
+
+    return { dispose };
+  }
+
+  function assertIconDeclared(
+    id: string,
+    icon: string | null | undefined,
+  ): void {
+    if (icon === null || icon === undefined) return;
+    const problem = undeclaredIconProblem(pluginId, declaredIconNames, icon);
+
+    if (problem !== null) {
+      throw new Error(providerIconRefusalMessage(id, problem));
+    }
+  }
+
   function registerProviderDeclaration(
     declaration: PluginProviderDeclaration,
   ): { dispose(): void } {
@@ -1141,14 +1170,7 @@ function createFakePluginHostInternal(
     // The same refusals production makes at the register call, in its
     // order: the icon against the manifest's declared icons, then the
     // bridge the declaration runs on, then the id.
-    const iconProblem =
-      normalized.icon === undefined
-        ? null
-        : undeclaredIconProblem(pluginId, declaredIconNames, normalized.icon);
-
-    if (iconProblem !== null) {
-      throw new Error(providerIconRefusalMessage(normalized.id, iconProblem));
-    }
+    assertIconDeclared(normalized.id, normalized.icon);
 
     if (options.experimental_hostEntry === false) {
       throw new Error(providerWithoutBridgeMessage(normalized.id));
@@ -1160,20 +1182,7 @@ function createFakePluginHostInternal(
       throw new Error(providerAlreadyRegisteredMessage(normalized.id));
     }
 
-    providerRegistrations.push(normalized);
-    let disposed = false;
-
-    const dispose = (): void => {
-      if (disposed) return;
-      disposed = true;
-      const index = providerRegistrations.indexOf(normalized);
-
-      if (index !== -1) providerRegistrations.splice(index, 1);
-    };
-
-    disposeHooks.push(dispose);
-
-    return { dispose };
+    return pushDisposable(providerRegistrations, normalized);
   }
 
   const aiServiceRegistrations: PluginAiServiceDeclaration[] = [];
@@ -1204,20 +1213,7 @@ function createFakePluginHostInternal(
           : { experimental_prepare: normalized.experimental_prepare }),
       });
 
-      aiServiceRegistrations.push(registration);
-      let disposed = false;
-
-      const dispose = (): void => {
-        if (disposed) return;
-        disposed = true;
-        const index = aiServiceRegistrations.indexOf(registration);
-
-        if (index !== -1) aiServiceRegistrations.splice(index, 1);
-      };
-
-      disposeHooks.push(dispose);
-
-      return { dispose };
+      return pushDisposable(aiServiceRegistrations, registration);
     },
   };
 
@@ -1653,18 +1649,7 @@ function createFakePluginHostInternal(
 
       if ("machineProviderId" in declaration) {
         const composition = environmentCompositionSchema.parse(declaration);
-
-        const problem =
-          composition.icon === null
-            ? null
-            : undeclaredIconProblem(
-                pluginId,
-                declaredIconNames,
-                composition.icon,
-              );
-
-        if (problem !== null)
-          throw new Error(providerIconRefusalMessage(composition.id, problem));
+        assertIconDeclared(composition.id, composition.icon);
 
         if (environmentProviders.has(composition.id))
           throw new Error(
@@ -1680,14 +1665,7 @@ function createFakePluginHostInternal(
           "Environment ID is already registered as a composition",
         );
       const target = validatePluginEnvironmentProviderDeclaration(declaration);
-
-      const problem =
-        target.icon === null
-          ? null
-          : undeclaredIconProblem(pluginId, declaredIconNames, target.icon);
-
-      if (problem !== null)
-        throw new Error(providerIconRefusalMessage(target.id, problem));
+      assertIconDeclared(target.id, target.icon);
       environmentProviders.set(target.id, target);
     },
     async recheck() {
@@ -1714,16 +1692,7 @@ function createFakePluginHostInternal(
     register(declaration) {
       assertLive();
       const target = validatePluginMachineProviderDeclaration(declaration);
-
-      const problem =
-        target.icon === null
-          ? null
-          : undeclaredIconProblem(pluginId, declaredIconNames, target.icon);
-
-      if (problem !== null) {
-        throw new Error(providerIconRefusalMessage(target.id, problem));
-      }
-
+      assertIconDeclared(target.id, target.icon);
       machineProviders.set(target.id, target);
     },
   };
@@ -1854,6 +1823,44 @@ function createFakePluginHostInternal(
     hostWorkerExitSubscriptions.splice(0);
     hostSignalSubscriptions.splice(0);
     invalidated = true;
+  }
+
+  async function resolveOptionalContribution<TContext, TValue>(args: {
+    resolve:
+      | ((context: TContext) => TValue | null | Promise<TValue | null>)
+      | undefined;
+    context: TContext;
+    label: string;
+    validate: (value: TValue) => void;
+  }): Promise<TValue | null> {
+    assertLive();
+
+    if (args.resolve === undefined) return null;
+
+    try {
+      const value = await args.resolve(args.context);
+
+      if (value === null) return null;
+      args.validate(value);
+
+      return value;
+    } catch (error) {
+      emitLog("warn", `${args.label} failed: ${errorMessage(error)}`);
+
+      return null;
+    }
+  }
+
+  function settlePendingInteraction(
+    id: string,
+    result: PluginInteractionResult,
+  ): void {
+    const pending = pendingInteractions.get(id);
+
+    if (!pending) throw new Error(`no pending interaction "${id}"`);
+    clearTimeout(pending.timer);
+    pendingInteractions.delete(id);
+    pending.resolve(result);
   }
 
   const harness: FakePluginHarness = {
@@ -1993,60 +2000,34 @@ function createFakePluginHostInternal(
       }
     },
     async resolveProviderEnvHealth(providerId, context) {
-      assertLive();
+      return resolveOptionalContribution({
+        resolve: providerEnvResolvers.has(providerId)
+          ? providerEnvHealthResolvers.get(providerId)
+          : undefined,
+        context,
+        label: "provider environment health contribution",
+        validate: (value) => {
+          if (value.label.trim().length === 0) {
+            throw new Error("label must not be empty");
+          }
 
-      if (!providerEnvResolvers.has(providerId)) return null;
-      const resolve = providerEnvHealthResolvers.get(providerId);
-
-      if (resolve === undefined) return null;
-
-      try {
-        const value = await resolve(context);
-
-        if (value === null) return null;
-
-        if (value.label.trim().length === 0) {
-          throw new Error("label must not be empty");
-        }
-
-        if (value.statusMessage.trim().length === 0) {
-          throw new Error("statusMessage must not be empty");
-        }
-
-        return value;
-      } catch (error) {
-        emitLog(
-          "warn",
-          `provider environment health contribution failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-
-        return null;
-      }
+          if (value.statusMessage.trim().length === 0) {
+            throw new Error("statusMessage must not be empty");
+          }
+        },
+      });
     },
     async resolveProviderModelNotice(providerId, context) {
-      assertLive();
-      const resolve = providerModelNoticeResolvers.get(providerId);
-
-      if (resolve === undefined) return null;
-
-      try {
-        const value = await resolve(context);
-
-        if (value === null) return null;
-
-        if (value.message.trim().length === 0) {
-          throw new Error("message must not be empty");
-        }
-
-        return value;
-      } catch (error) {
-        emitLog(
-          "warn",
-          `provider model notice contribution failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-
-        return null;
-      }
+      return resolveOptionalContribution({
+        resolve: providerModelNoticeResolvers.get(providerId),
+        context,
+        label: "provider model notice contribution",
+        validate: (value) => {
+          if (value.message.trim().length === 0) {
+            throw new Error("message must not be empty");
+          }
+        },
+      });
     },
     async experimental_emitHostSignal(hostId, signal, payload) {
       assertLive();
@@ -2081,20 +2062,10 @@ function createFakePluginHostInternal(
       }
     },
     submitInteraction(id, value) {
-      const pending = pendingInteractions.get(id);
-
-      if (!pending) throw new Error(`no pending interaction "${id}"`);
-      clearTimeout(pending.timer);
-      pendingInteractions.delete(id);
-      pending.resolve({ outcome: "submitted", value });
+      settlePendingInteraction(id, { outcome: "submitted", value });
     },
     cancelInteraction(id) {
-      const pending = pendingInteractions.get(id);
-
-      if (!pending) throw new Error(`no pending interaction "${id}"`);
-      clearTimeout(pending.timer);
-      pendingInteractions.delete(id);
-      pending.resolve({ outcome: "cancelled", reason: "user" });
+      settlePendingInteraction(id, { outcome: "cancelled", reason: "user" });
     },
 
     async setSettings(values) {

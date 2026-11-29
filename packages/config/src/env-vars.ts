@@ -70,41 +70,26 @@ function parseAppSurfaceEnvValue(args: EnvVarParseArgs): AppSurface {
   throw new Error(`${args.name} must be one of ${formatAppSurfaceValues()}`);
 }
 
-function parseAppUpdateModeEnvValue(args: EnvVarParseArgs): AppUpdateMode {
-  const parsed = appUpdateModeSchema.safeParse(args.value);
+function parseEnumEnvValue<T extends string>(schema: {
+  safeParse(value: string): { success: true; data: T } | { success: false };
+  options: readonly T[];
+}) {
+  return (args: EnvVarParseArgs): T => {
+    const parsed = schema.safeParse(args.value);
 
-  if (parsed.success) {
-    return parsed.data;
-  }
+    if (parsed.success) {
+      return parsed.data;
+    }
 
-  throw new Error(
-    `${args.name} must be one of ${appUpdateModeSchema.options.join(", ")}`,
-  );
+    throw new Error(`${args.name} must be one of ${schema.options.join(", ")}`);
+  };
 }
 
-function parseAppInstallKindEnvValue(args: EnvVarParseArgs): AppInstallKind {
-  const parsed = appInstallKindSchema.safeParse(args.value);
+const parseAppUpdateModeEnvValue = parseEnumEnvValue(appUpdateModeSchema);
 
-  if (parsed.success) {
-    return parsed.data;
-  }
+const parseAppInstallKindEnvValue = parseEnumEnvValue(appInstallKindSchema);
 
-  throw new Error(
-    `${args.name} must be one of ${appInstallKindSchema.options.join(", ")}`,
-  );
-}
-
-function parseAppSourceOriginEnvValue(args: EnvVarParseArgs): AppSourceOrigin {
-  const parsed = appSourceOriginSchema.safeParse(args.value);
-
-  if (parsed.success) {
-    return parsed.data;
-  }
-
-  throw new Error(
-    `${args.name} must be one of ${appSourceOriginSchema.options.join(", ")}`,
-  );
-}
+const parseAppSourceOriginEnvValue = parseEnumEnvValue(appSourceOriginSchema);
 
 function parseOptionalPortEnvValue(args: EnvVarParseArgs): number | undefined {
   if (args.value === "0") {

@@ -17,6 +17,18 @@ import {
   PluginContextStaleError,
 } from "../index.js";
 
+const TRANSIENT_FAILED = {
+  status: "failed",
+  failure: "transient",
+  message: "waiting",
+} as const;
+
+const DEFAULT_AGENT_SCOPE = {
+  threadId: "thread-1",
+  projectId: "project-1",
+  hostId: "host-1",
+} as const;
+
 describe("fixtures", () => {
   it("builds complete host responses with targeted overrides", () => {
     expect(makeHostResponse({ id: "host-target", name: "Target" })).toEqual({
@@ -2272,11 +2284,7 @@ describe("providers.experimental_contributeEnv", () => {
     });
 
     await expect(
-      harness.behavior.resolveProviderEnv("claude-code", {
-        threadId: "thread-1",
-        projectId: "project-1",
-        hostId: "host-1",
-      }),
+      harness.behavior.resolveProviderEnv("claude-code", DEFAULT_AGENT_SCOPE),
     ).resolves.toEqual([
       {
         name: "PLUGIN_API_URL",
@@ -2284,21 +2292,11 @@ describe("providers.experimental_contributeEnv", () => {
         reason: "Route provider traffic through the plugin",
       },
     ]);
-    expect(contexts).toEqual([
-      {
-        threadId: "thread-1",
-        projectId: "project-1",
-        hostId: "host-1",
-      },
-    ]);
+    expect(contexts).toEqual([DEFAULT_AGENT_SCOPE]);
 
     api.providers.experimental_contributeEnv("codex", () => []);
     await expect(
-      harness.behavior.resolveProviderEnv("codex", {
-        threadId: "thread-1",
-        projectId: "project-1",
-        hostId: "host-1",
-      }),
+      harness.behavior.resolveProviderEnv("codex", DEFAULT_AGENT_SCOPE),
     ).resolves.toEqual([]);
   });
 
@@ -2356,11 +2354,7 @@ describe("providers.experimental_contributeEnv", () => {
       ).toThrow("already registered");
 
       await expect(
-        harness.behavior.resolveProviderEnv("codex", {
-          threadId: "thread-1",
-          projectId: "project-1",
-          hostId: "host-1",
-        }),
+        harness.behavior.resolveProviderEnv("codex", DEFAULT_AGENT_SCOPE),
       ).rejects.toMatchObject({
         message:
           "Plugin test-plugin could not prepare the codex environment. Try again when the plugin is ready.",
@@ -2589,11 +2583,7 @@ describe("environment targets", () => {
         displayName: "Environment",
         description: "Prepare a workspace for this thread.",
         icon,
-        create: async () => ({
-          status: "failed",
-          failure: "transient",
-          message: "waiting",
-        }),
+        create: async () => TRANSIENT_FAILED,
         remove: async () => ({ status: "removed" }),
       });
 
@@ -2613,11 +2603,7 @@ describe("environment targets", () => {
       displayName: "Plain",
       description: "Prepare a workspace for this thread.",
       icon: "Folder",
-      create: async () => ({
-        status: "failed",
-        failure: "transient",
-        message: "waiting",
-      }),
+      create: async () => TRANSIENT_FAILED,
       remove: async () => ({ status: "removed" }),
     });
     expect(
@@ -2645,11 +2631,7 @@ describe("environment targets", () => {
         icon: "Folder",
         // @ts-expect-error deliberately not a schema
         inputs: { type: "object" },
-        create: async () => ({
-          status: "failed",
-          failure: "transient",
-          message: "waiting",
-        }),
+        create: async () => TRANSIENT_FAILED,
         remove: async () => ({ status: "removed" }),
       }),
     ).toThrow(/inputs that is not a Standard Schema v1 validator/);
@@ -2663,11 +2645,7 @@ describe("environment targets", () => {
         displayName: "x",
         description: "Prepare a workspace for this thread.",
         icon: "Folder",
-        create: async () => ({
-          status: "failed",
-          failure: "transient",
-          message: "waiting",
-        }),
+        create: async () => TRANSIENT_FAILED,
         remove: async () => ({ status: "removed" }),
       }),
     ).toThrow(/invalid environment provider id/);
@@ -2679,11 +2657,7 @@ describe("environment targets", () => {
           displayName: "x",
           description: "Prepare a workspace for this thread.",
           icon: "Folder",
-          create: async () => ({
-            status: "failed",
-            failure: "transient",
-            message: "waiting",
-          }),
+          create: async () => TRANSIENT_FAILED,
           remove: async () => ({ status: "removed" }),
         }),
       ).toThrow(/invalid environment provider id/);
@@ -2712,11 +2686,7 @@ describe("environment targets", () => {
         icon: "Folder",
         // @ts-expect-error deliberately not a boolean
         requires: { gitRemote: "yes" },
-        create: async () => ({
-          status: "failed",
-          failure: "transient",
-          message: "waiting",
-        }),
+        create: async () => TRANSIENT_FAILED,
         remove: async () => ({ status: "removed" }),
       }),
     ).toThrow(/requires\.gitRemote that is not a boolean/);
@@ -2731,11 +2701,7 @@ describe("environment targets", () => {
         description: "Prepare a workspace for this thread.",
         icon: "Folder",
         requires: { gitRemote: true, projectless: true },
-        create: async () => ({
-          status: "failed",
-          failure: "transient",
-          message: "waiting",
-        }),
+        create: async () => TRANSIENT_FAILED,
         remove: async () => ({ status: "removed" }),
       }),
     ).toThrow(/requires\.projectless together with a project requirement/);
@@ -2750,11 +2716,7 @@ describe("environment targets", () => {
         description: "Prepare a workspace for this thread.",
         icon: "Folder",
         requires: { projectCheckout: true, projectless: true },
-        create: async () => ({
-          status: "failed",
-          failure: "transient",
-          message: "waiting",
-        }),
+        create: async () => TRANSIENT_FAILED,
         remove: async () => ({ status: "removed" }),
       }),
     ).toThrow(/requires\.projectless together with a project requirement/);
@@ -2768,11 +2730,7 @@ describe("environment targets", () => {
       description: "Prepare a workspace for this thread.",
       icon: "Folder",
       requires: { projectCheckout: true },
-      create: async () => ({
-        status: "failed",
-        failure: "transient",
-        message: "waiting",
-      }),
+      create: async () => TRANSIENT_FAILED,
       remove: async () => ({ status: "removed" }),
     });
     expect(
@@ -2795,11 +2753,7 @@ describe("environment targets", () => {
       description: "Prepare a workspace for this thread.",
       icon: "Folder",
       requires: { gitCheckout: true },
-      create: async () => ({
-        status: "failed",
-        failure: "transient",
-        message: "waiting",
-      }),
+      create: async () => TRANSIENT_FAILED,
       remove: async () => ({ status: "removed" }),
     });
     expect(

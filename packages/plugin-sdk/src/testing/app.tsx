@@ -331,16 +331,43 @@ interface TestActionHistoryStore extends ExperimentalTestActionHistory {
   getVersion(): number;
 }
 
+interface SubscribableStore<T> {
+  getSnapshot(): T;
+  setSnapshot(next: T): void;
+  notify(): void;
+  subscribe(listener: () => void): () => void;
+}
+
+function createSubscribableStore<T>(initial: T): SubscribableStore<T> {
+  let snapshot = initial;
+  const listeners = new Set<() => void>();
+
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  return {
+    getSnapshot: () => snapshot,
+    setSnapshot(next) {
+      snapshot = next;
+      notify();
+    },
+    notify,
+    subscribe(listener) {
+      listeners.add(listener);
+
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
 function createTestActionHistory(): TestActionHistoryStore {
   let undoStack: ExperimentalActionHistoryEntry[] = [];
   let redoStack: ExperimentalActionHistoryEntry[] = [];
-  let version = 0;
-  const listeners = new Set<() => void>();
+  const versionStore = createSubscribableStore(0);
 
   const changed = () => {
-    version += 1;
-
-    for (const listener of listeners) listener();
+    versionStore.setSnapshot(versionStore.getSnapshot() + 1);
   };
 
   const replay = async (direction: "undo" | "redo") => {
@@ -374,12 +401,8 @@ function createTestActionHistory(): TestActionHistoryStore {
     },
     undo: () => replay("undo"),
     redo: () => replay("redo"),
-    subscribe(listener) {
-      listeners.add(listener);
-
-      return () => listeners.delete(listener);
-    },
-    getVersion: () => version,
+    subscribe: versionStore.subscribe,
+    getVersion: versionStore.getSnapshot,
   };
 }
 
@@ -427,27 +450,20 @@ function createChatSelectionStore(
   initial: readonly string[],
   writes: (readonly string[])[],
 ): TestChatSelectionStore {
-  let snapshot: readonly string[] = [...initial];
-  const listeners = new Set<() => void>();
+  const store = createSubscribableStore<readonly string[]>([...initial]);
 
   const replace = (threadIds: readonly string[]) => {
-    snapshot = [...threadIds];
-
-    for (const listener of listeners) listener();
+    store.setSnapshot([...threadIds]);
   };
 
   return {
-    getSnapshot: () => snapshot,
+    getSnapshot: store.getSnapshot,
     publish(threadIds) {
       writes.push([...threadIds]);
       replace(threadIds);
     },
     replace,
-    subscribe(listener) {
-      listeners.add(listener);
-
-      return () => listeners.delete(listener);
-    },
+    subscribe: store.subscribe,
   };
 }
 
@@ -799,6 +815,24 @@ function useSlotEnv(hook: string): SlotEnv {
   }
 
   return env;
+}
+
+function useStoreSnapshot<T>(store: {
+  getSnapshot(): T;
+  subscribe(listener: () => void): () => void;
+}): T {
+  return useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
+}
+
+function slotPropHook<K extends keyof SlotEnv>(
+  hook: string,
+  key: K,
+): () => SlotEnv[K] {
+  return () => useSlotEnv(hook)[key];
 }
 
 // ---------------------------------------------------------------------------
@@ -1397,10 +1431,10 @@ const testPluginSdkApp = {
 
     return usePluginResourceQuery(options, [env.pluginId], client);
   },
-  experimental_useProjectSidebarItems: function useProjectSidebarItems() {
-    return useSlotEnv("experimental_useProjectSidebarItems")
-      .projectSidebarItems;
-  },
+  experimental_useProjectSidebarItems: slotPropHook(
+    "experimental_useProjectSidebarItems",
+    "projectSidebarItems",
+  ),
   experimental_useInitialLoadPending: function useInitialLoadPending() {
     useSlotEnv("experimental_useInitialLoadPending");
   },
@@ -1444,48 +1478,44 @@ const testPluginSdkApp = {
     }, [env, channel]);
   },
   useRealtimeConnectionState(): PluginRealtimeConnectionState {
-    const connection = useSlotEnv(
-      "useRealtimeConnectionState",
-    ).realtimeConnection;
-
-    return useSyncExternalStore(
-      connection.subscribe,
-      connection.getSnapshot,
-      connection.getSnapshot,
+    return useStoreSnapshot(
+      useSlotEnv("useRealtimeConnectionState").realtimeConnection,
     );
   },
-  useSettings(): PluginSettingsState {
-    return useSlotEnv("useSettings").settingsState;
-  },
-  experimental_useVisibleAppContext: function useVisibleAppContext() {
-    return useSlotEnv("experimental_useVisibleAppContext").visibleAppContext;
-  },
-  experimental_useAppContext:
-    function useAppContext(): experimental_AppContext {
-      return useSlotEnv("experimental_useAppContext").appContext;
-    },
-  experimental_useInboxSnapshot: function useInboxSnapshot() {
-    return useSlotEnv("experimental_useInboxSnapshot").inboxSnapshot;
-  },
+  useSettings: slotPropHook("useSettings", "settingsState"),
+  experimental_useVisibleAppContext: slotPropHook(
+    "experimental_useVisibleAppContext",
+    "visibleAppContext",
+  ),
+  experimental_useAppContext: slotPropHook(
+    "experimental_useAppContext",
+    "appContext",
+  ),
+  experimental_useInboxSnapshot: slotPropHook(
+    "experimental_useInboxSnapshot",
+    "inboxSnapshot",
+  ),
   experimental_useThreadWork: function useThreadWork(threadId) {
     const work = useSlotEnv("experimental_useThreadWork").threadWork;
 
     return threadId === null ? null : (work[threadId] ?? null);
   },
-  experimental_usePluginId: function usePluginId(): string {
-    return useSlotEnv("experimental_usePluginId").pluginId;
-  },
-  experimental_useQuestionFormHost:
-    function useQuestionFormHost(): ExperimentalQuestionFormHost {
-      return useSlotEnv("experimental_useQuestionFormHost").questionFormHost;
-    },
-  experimental_useAppNavigate:
-    function useAppNavigate(): experimental_AppNavigate {
-      return useSlotEnv("experimental_useAppNavigate").navigate;
-    },
-  experimental_useAppPanel: function useAppPanel(): ExperimentalAppPanel {
-    return useSlotEnv("experimental_useAppPanel").appPanel;
-  },
+  experimental_usePluginId: slotPropHook(
+    "experimental_usePluginId",
+    "pluginId",
+  ),
+  experimental_useQuestionFormHost: slotPropHook(
+    "experimental_useQuestionFormHost",
+    "questionFormHost",
+  ),
+  experimental_useAppNavigate: slotPropHook(
+    "experimental_useAppNavigate",
+    "navigate",
+  ),
+  experimental_useAppPanel: slotPropHook(
+    "experimental_useAppPanel",
+    "appPanel",
+  ),
   experimental_useActionHistory:
     function useActionHistory(): ExperimentalActionHistory {
       const store = useSlotEnv("experimental_useActionHistory").actionHistory;
@@ -1510,12 +1540,7 @@ const testPluginSdkApp = {
     tab: ExperimentalPluginFixedTabReference<Target>,
   ): ExperimentalFixedTabTargetState<Target> | null {
     const store = useSlotEnv("experimental_useFixedTabTarget").fixedTabTarget;
-
-    const state = useSyncExternalStore(
-      store.subscribe,
-      store.getSnapshot,
-      store.getSnapshot,
-    );
+    const state = useStoreSnapshot(store);
 
     if (
       state === null ||
@@ -1627,31 +1652,29 @@ const testPluginSdkApp = {
   experimental_ProviderModelPicker: TestProviderModelPicker,
   experimental_PermissionModePicker: TestPermissionModePicker,
   experimental_BranchPicker: TestBranchPicker,
-  experimental_useBranches: function useBranches(): BranchesState {
-    return useSlotEnv("experimental_useBranches").branchesState;
-  },
-  experimental_useCheckoutState: function useCheckoutState(): CheckoutState {
-    return useSlotEnv("experimental_useCheckoutState").checkoutState;
-  },
-  experimental_useThreadGit:
-    function useThreadGit(): ExperimentalThreadGit | null {
-      return useSlotEnv("experimental_useThreadGit").threadGit;
-    },
+  experimental_useBranches: slotPropHook(
+    "experimental_useBranches",
+    "branchesState",
+  ),
+  experimental_useCheckoutState: slotPropHook(
+    "experimental_useCheckoutState",
+    "checkoutState",
+  ),
+  experimental_useThreadGit: slotPropHook(
+    "experimental_useThreadGit",
+    "threadGit",
+  ),
   experimental_ThreadMergeBasePicker: TestThreadMergeBasePicker,
   experimental_SourceCode: TestSourceCode,
   experimental_Diff: TestDiff,
-  experimental_useSidebarThreads:
-    function useSidebarThreads(): PluginSidebarThreadsState {
-      return useSlotEnv("experimental_useSidebarThreads").sidebarThreads;
-    },
+  experimental_useSidebarThreads: slotPropHook(
+    "experimental_useSidebarThreads",
+    "sidebarThreads",
+  ),
   experimental_useChatSelection:
     function useChatSelection(): readonly string[] {
-      const store = useSlotEnv("experimental_useChatSelection").chatSelection;
-
-      return useSyncExternalStore(
-        store.subscribe,
-        store.getSnapshot,
-        store.getSnapshot,
+      return useStoreSnapshot(
+        useSlotEnv("experimental_useChatSelection").chatSelection,
       );
     },
   experimental_setChatSelection(threadIds: readonly string[]): void {
@@ -1689,12 +1712,14 @@ const testPluginSdkApp = {
         [chatSelection, threadGroupActionCalls],
       );
     },
-  experimental_useProviders: function useProviders(): PluginProvidersState {
-    return useSlotEnv("experimental_useProviders").providers;
-  },
-  experimental_useCodeTheme: function useCodeTheme(): PluginCodeThemeState {
-    return useSlotEnv("experimental_useCodeTheme").codeTheme;
-  },
+  experimental_useProviders: slotPropHook(
+    "experimental_useProviders",
+    "providers",
+  ),
+  experimental_useCodeTheme: slotPropHook(
+    "experimental_useCodeTheme",
+    "codeTheme",
+  ),
   experimental_copyToClipboard(
     content: ExperimentalClipboardContent,
   ): Promise<boolean> {
@@ -1728,11 +1753,10 @@ const testPluginSdkApp = {
         [calls],
       );
     },
-  experimental_useThreadActionRegistrations:
-    function useThreadActionRegistrations(): readonly PluginThreadActionRegistrationInfo[] {
-      return useSlotEnv("experimental_useThreadActionRegistrations")
-        .threadActionRegistrations;
-    },
+  experimental_useThreadActionRegistrations: slotPropHook(
+    "experimental_useThreadActionRegistrations",
+    "threadActionRegistrations",
+  ),
   experimental_ThreadActionsMenu: TestThreadActionsMenu,
   experimental_ThreadActionsContextMenu: TestThreadActionsContextMenu,
   experimental_THREAD_ACTION_GROUPS,
@@ -1769,27 +1793,30 @@ const testPluginSdkApp = {
       [env, threadId],
     );
   },
-  useSidebarThreadDraftIds(): ReadonlySet<string> {
-    return useSlotEnv("useSidebarThreadDraftIds").sidebarDraftThreadIds;
-  },
+  useSidebarThreadDraftIds: slotPropHook(
+    "useSidebarThreadDraftIds",
+    "sidebarDraftThreadIds",
+  ),
   useSidebarThreadRowStatus(threadId): PluginSidebarThreadRowStatus | null {
-    const env = useSlotEnv("useSidebarThreadRowStatus");
-
-    return env.sidebarRowStatuses.get(threadId) ?? null;
+    return (
+      useSlotEnv("useSidebarThreadRowStatus").sidebarRowStatuses.get(
+        threadId,
+      ) ?? null
+    );
   },
-  useSidebarThreadRowStatuses(): ReadonlyMap<
-    string,
-    PluginSidebarThreadRowStatus
-  > {
-    return useSlotEnv("useSidebarThreadRowStatuses").sidebarRowStatuses;
-  },
-  useSidebarSplitLayout(): PluginSidebarSplitLayout | null {
-    return useSlotEnv("useSidebarSplitLayout").sidebarSplitLayout;
-  },
+  useSidebarThreadRowStatuses: slotPropHook(
+    "useSidebarThreadRowStatuses",
+    "sidebarRowStatuses",
+  ),
+  useSidebarSplitLayout: slotPropHook(
+    "useSidebarSplitLayout",
+    "sidebarSplitLayout",
+  ),
   useSidebarThreadShortcut(threadId): PluginSidebarThreadShortcut | null {
-    const env = useSlotEnv("useSidebarThreadShortcut");
-
-    return env.sidebarShortcuts.get(threadId) ?? null;
+    return (
+      useSlotEnv("useSidebarThreadShortcut").sidebarShortcuts.get(threadId) ??
+      null
+    );
   },
   ThreadTitle: TestThreadTitle,
   experimental_ThreadStatusGlyph: TestThreadStatusGlyph,
@@ -1797,12 +1824,11 @@ const testPluginSdkApp = {
   experimental_ThreadAttention: ({ threadId }) => (
     <div data-native-thread-attention={threadId} />
   ),
-  useEnvironmentProviders(): PluginEnvironmentProvidersState {
-    return useSlotEnv("useEnvironmentProviders").environmentProviders;
-  },
-  useSdk(): experimental_PluginBrowserSdk {
-    return useSlotEnv("useSdk").sdk;
-  },
+  useEnvironmentProviders: slotPropHook(
+    "useEnvironmentProviders",
+    "environmentProviders",
+  ),
+  useSdk: slotPropHook("useSdk", "sdk"),
   experimental_useSidebarThreadPullRequest:
     function useSidebarThreadPullRequest(
       threadId,
@@ -2487,23 +2513,17 @@ export function renderSlot<
 
   const realtimeHandlers = new Map<string, Set<(payload: unknown) => void>>();
 
-  let realtimeConnectionState =
-    options.realtimeConnectionState ?? ("connected" as const);
-
-  const realtimeConnectionListeners = new Set<() => void>();
+  const realtimeConnectionStore = createSubscribableStore(
+    options.realtimeConnectionState ?? ("connected" as const),
+  );
 
   const realtimeConnection: TestRealtimeConnectionStore = {
-    getSnapshot: () => realtimeConnectionState,
-    subscribe(listener) {
-      realtimeConnectionListeners.add(listener);
-
-      return () => realtimeConnectionListeners.delete(listener);
-    },
+    getSnapshot: realtimeConnectionStore.getSnapshot,
+    subscribe: realtimeConnectionStore.subscribe,
     setState(state) {
-      if (state === realtimeConnectionState) return;
-      realtimeConnectionState = state;
-
-      for (const listener of realtimeConnectionListeners) listener();
+      if (state !== realtimeConnectionStore.getSnapshot()) {
+        realtimeConnectionStore.setSnapshot(state);
+      }
     },
   };
 
@@ -2511,7 +2531,12 @@ export function renderSlot<
   const experimental_fixedTabOpenCalls: ExperimentalFixedTabOpenCall[] = [];
   const actionHistory = createTestActionHistory();
 
-  let fixedTabTargetSnapshot =
+  const fixedTabTargetStore = createSubscribableStore<{
+    panelId: string;
+    sequence: number;
+    tabId: string;
+    target: JsonValue;
+  } | null>(
     options.experimental_fixedTabTarget === undefined
       ? null
       : {
@@ -2522,22 +2547,15 @@ export function renderSlot<
             options.experimental_fixedTabTarget.target,
             "fixed tab target",
           ),
-        };
-
-  const fixedTabTargetListeners = new Set<() => void>();
+        },
+  );
 
   const fixedTabTarget: TestFixedTabTargetStore = {
-    getSnapshot: () => fixedTabTargetSnapshot,
-    subscribe(listener) {
-      fixedTabTargetListeners.add(listener);
-
-      return () => fixedTabTargetListeners.delete(listener);
-    },
+    getSnapshot: fixedTabTargetStore.getSnapshot,
+    subscribe: fixedTabTargetStore.subscribe,
     clear(sequence) {
-      if (fixedTabTargetSnapshot?.sequence !== sequence) return;
-      fixedTabTargetSnapshot = null;
-
-      for (const listener of fixedTabTargetListeners) listener();
+      if (fixedTabTargetStore.getSnapshot()?.sequence !== sequence) return;
+      fixedTabTargetStore.setSnapshot(null);
     },
   };
 
@@ -2577,14 +2595,12 @@ export function renderSlot<
       const accepted = options.experimental_openFixedTab?.(call) ?? false;
 
       if (accepted && target !== undefined) {
-        fixedTabTargetSnapshot = {
+        fixedTabTargetStore.setSnapshot({
           panelId: panelOptions.tab.panelId,
-          sequence: (fixedTabTargetSnapshot?.sequence ?? 0) + 1,
+          sequence: (fixedTabTargetStore.getSnapshot()?.sequence ?? 0) + 1,
           tabId: panelOptions.tab.id,
           target,
-        };
-
-        for (const listener of fixedTabTargetListeners) listener();
+        });
       }
 
       return accepted;
@@ -2655,56 +2671,56 @@ export function renderSlot<
     options.experimental_copyToClipboard,
   );
 
+  const recordNav = <T extends NavigateCall>(entry: T): T => {
+    navigateCalls.push(entry);
+
+    return entry;
+  };
+
   const navigate: experimental_AppNavigate = {
     toThread(threadId, threadOptions) {
-      navigateCalls.push({
+      recordNav({
         method: "toThread",
         threadId,
         ...(threadOptions !== undefined ? { options: threadOptions } : {}),
       });
     },
     experimental_prefetchThreadOpen(threadId) {
-      navigateCalls.push({
-        method: "experimental_prefetchThreadOpen",
-        threadId,
-      });
+      recordNav({ method: "experimental_prefetchThreadOpen", threadId });
     },
     toProject(projectId) {
-      navigateCalls.push({ method: "toProject", projectId });
+      recordNav({ method: "toProject", projectId });
     },
     experimental_openProjectCreator(onCreated) {
-      navigateCalls.push({ method: "experimental_openProjectCreator" });
+      recordNav({ method: "experimental_openProjectCreator" });
 
       return options.openProjectCreator?.(onCreated) ?? false;
     },
     toPluginPanel(path, panelOptions) {
-      navigateCalls.push({
+      recordNav({
         method: "toPluginPanel",
         path,
         ...(panelOptions !== undefined ? { options: panelOptions } : {}),
       });
     },
     toCompose(composeOptions) {
-      navigateCalls.push({
+      recordNav({
         method: "toCompose",
         ...(composeOptions !== undefined ? { options: composeOptions } : {}),
       });
     },
     openThreadPanel(panelOptions) {
-      navigateCalls.push({
-        method: "openThreadPanel",
-        options: panelOptions,
-      });
+      recordNav({ method: "openThreadPanel", options: panelOptions });
 
       return options.openThreadPanel?.(panelOptions) ?? false;
     },
     openUrl(url) {
-      navigateCalls.push({ method: "openUrl", url });
+      recordNav({ method: "openUrl", url });
 
       return options.openUrl?.(url) ?? false;
     },
     experimental_openFilePreview(fileOptions) {
-      navigateCalls.push({
+      recordNav({
         method: "experimental_openFilePreview",
         options: fileOptions,
       });
@@ -2712,7 +2728,7 @@ export function renderSlot<
       return options.openFilePreview?.(fileOptions) ?? false;
     },
     experimental_openFileExternally(fileOptions) {
-      navigateCalls.push({
+      recordNav({
         method: "experimental_openFileExternally",
         options: fileOptions,
       });
@@ -2720,7 +2736,7 @@ export function renderSlot<
       return options.openFileExternally?.(fileOptions) ?? false;
     },
     async experimental_openTerminal(terminalOptions) {
-      navigateCalls.push({
+      recordNav({
         method: "experimental_openTerminal",
         options: terminalOptions,
       });
@@ -3173,15 +3189,15 @@ export function renderSlot<
     result.unmount();
   };
 
-  return {
-    ...result,
-    rerender: rerenderSlot,
-    unmount: unmountSlot,
-    rpcCalls,
+  const behavior: RenderedSlotBehaviorDrivers = {
     emitRealtime,
     setRealtimeConnectionState,
     setComposerText,
     setComposerScope,
+  };
+
+  const inspection: RenderedSlotInspectionState = {
+    rpcCalls,
     navigateCalls,
     experimental_fixedTabOpenCalls,
     experimental_actionHistory: actionHistory,
@@ -3192,25 +3208,16 @@ export function renderSlot<
     sdkCalls,
     experimental_clipboardWrites,
     composer: composerLog,
-    behavior: {
-      emitRealtime,
-      setRealtimeConnectionState,
-      setComposerText,
-      setComposerScope,
-    },
-    inspection: {
-      rpcCalls,
-      navigateCalls,
-      experimental_fixedTabOpenCalls,
-      experimental_actionHistory: actionHistory,
-      sidebarActionCalls,
-      experimental_chatSelectionWrites,
-      experimental_threadGroupActionCalls: threadGroupActionCalls,
-      experimental_environmentArchiveCalls: environmentArchiveCalls,
-      sdkCalls,
-      experimental_clipboardWrites,
-      composer: composerLog,
-    },
+  };
+
+  return {
+    ...result,
+    rerender: rerenderSlot,
+    unmount: unmountSlot,
+    ...behavior,
+    ...inspection,
+    behavior,
+    inspection,
     lifecycle: { rerender: rerenderSlot, unmount: unmountSlot },
   };
 }

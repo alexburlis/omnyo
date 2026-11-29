@@ -196,13 +196,6 @@ interface UpsertThreadSearchSegmentArgs extends UpsertThreadSearchSegmentInput {
   updatedAt: number;
 }
 
-interface ListThreadSearchMatchRowsArgs {
-  allTokensMatchQuery: string;
-  anyTokenMatchQuery: string;
-  limitPerGroup: number;
-  tokenMatchQueries: readonly string[];
-}
-
 interface ThreadSearchMatchRow {
   archived: number;
   segmentOrder: number;
@@ -212,11 +205,6 @@ interface ThreadSearchMatchRow {
   threadId: string;
   threadOrder: number;
   total: number;
-}
-
-interface CollectThreadSearchMatchGroupArgs {
-  rows: readonly ThreadSearchMatchRow[];
-  tokens: readonly string[];
 }
 
 interface ThreadSearchSnippet {
@@ -641,12 +629,6 @@ export interface ReorderPinnedThreadArgs {
   threadId: string;
 }
 
-interface ResolveOrderedThreadNeighborArgs {
-  movedThreadId: string;
-  neighborThreadId: string | null;
-  orderedThreads: readonly ThreadRow[];
-}
-
 interface PinThreadMutationResult {
   changed: boolean;
   thread: ThreadRow;
@@ -771,9 +753,11 @@ export function listActiveVisiblePinnedThreadRootsWithPendingInteractionState(
   return filterVisiblePinnedThreadRoots({ pinnedThreads });
 }
 
-function resolveOrderedThreadNeighbor(
-  args: ResolveOrderedThreadNeighborArgs,
-): ThreadRow | null | false {
+function resolveOrderedThreadNeighbor(args: {
+  movedThreadId: string;
+  neighborThreadId: string | null;
+  orderedThreads: readonly ThreadRow[];
+}): ThreadRow | null | false {
   if (args.neighborThreadId === null) {
     return null;
   }
@@ -1212,7 +1196,12 @@ function buildThreadSearchSnippet(args: {
 
 function listThreadSearchMatchRows(
   db: DbConnection,
-  args: ListThreadSearchMatchRowsArgs,
+  args: {
+    allTokensMatchQuery: string;
+    anyTokenMatchQuery: string;
+    limitPerGroup: number;
+    tokenMatchQueries: readonly string[];
+  },
 ): ThreadSearchMatchRow[] {
   const ordinalBits = sql.raw(String(THREAD_SEARCH_SEGMENT_ORDINAL_BITS));
   const ordinalMask = sql.raw(String(THREAD_SEARCH_SEGMENT_ORDINAL_MASK));
@@ -1405,9 +1394,10 @@ function listThreadSearchMatchRows(
   `);
 }
 
-function collectThreadSearchMatchGroup(
-  args: CollectThreadSearchMatchGroupArgs,
-): ThreadSearchMatchGroup {
+function collectThreadSearchMatchGroup(args: {
+  rows: readonly ThreadSearchMatchRow[];
+  tokens: readonly string[];
+}): ThreadSearchMatchGroup {
   const firstRow = args.rows[0];
 
   if (firstRow === undefined) {
@@ -2262,42 +2252,35 @@ export function listActiveHostThreads(
     .all();
 }
 
-export function pinThread(
+function mutateThreadPinState(
   db: ThreadWriteConnection,
   notifier: DbNotifier,
-  args: PinThreadArgs,
-) {
+  threadId: string,
+  isAlreadyDesired: (existing: ThreadRow) => boolean,
+  buildSet: (
+    tx: DbTransaction,
+    now: number,
+  ) => Partial<typeof threads.$inferInsert>,
+): ThreadRow | null {
   const result = db.transaction(
     (tx): PinThreadMutationResult | null => {
       const existing =
-        tx.select().from(threads).where(eq(threads.id, args.threadId)).get() ??
-        null;
+        tx.select().from(threads).where(eq(threads.id, threadId)).get() ?? null;
 
       if (!existing || existing.deletedAt !== null) {
         return null;
       }
 
-      if (existing.pinnedAt !== null && existing.pinSortKey !== null) {
+      if (isAlreadyDesired(existing)) {
         return { changed: false, thread: existing };
       }
-
-      const firstPinnedThread = getFirstPinnedThread(tx);
-
-      const pinSortKey = createOrderKeyBetween({
-        previousKey: null,
-        nextKey: firstPinnedThread?.pinSortKey ?? null,
-      });
 
       const now = Date.now();
 
       const updated = tx
         .update(threads)
-        .set({
-          pinnedAt: args.pinnedAt ?? now,
-          pinSortKey,
-          updatedAt: now,
-        })
-        .where(nonDeletedThreads(eq(threads.id, args.threadId)))
+        .set({ ...buildSet(tx, now), updatedAt: now })
+        .where(nonDeletedThreads(eq(threads.id, threadId)))
         .returning()
         .get();
 
@@ -2307,7 +2290,7 @@ export function pinThread(
   );
 
   if (result?.changed) {
-    notifier.notifyThread(args.threadId, ["pin-state-changed"], {
+    notifier.notifyThread(threadId, ["pin-state-changed"], {
       projectId: result.thread.projectId,
     });
   }
@@ -2315,48 +2298,123 @@ export function pinThread(
   return result?.thread ?? null;
 }
 
+export function pinThread(
+  db: ThreadWriteConnection,
+  notifier: DbNotifier,
+  args: PinThreadArgs,
+) {
+  return mutateThreadPinState(
+    db,
+    notifier,
+    args.threadId,
+    (existing) => existing.pinnedAt !== null && existing.pinSortKey !== null,
+    (tx, now) => ({
+      pinnedAt: args.pinnedAt ?? now,
+      pinSortKey: createOrderKeyBetween({
+        previousKey: null,
+        nextKey: getFirstPinnedThread(tx)?.pinSortKey ?? null,
+      }),
+    }),
+  );
+}
+
 export function unpinThread(
   db: ThreadWriteConnection,
   notifier: DbNotifier,
   args: UnpinThreadArgs,
 ) {
-  const result = db.transaction(
-    (tx): PinThreadMutationResult | null => {
-      const existing =
-        tx.select().from(threads).where(eq(threads.id, args.threadId)).get() ??
-        null;
+  return mutateThreadPinState(
+    db,
+    notifier,
+    args.threadId,
+    (existing) => existing.pinnedAt === null && existing.pinSortKey === null,
+    () => ({ pinnedAt: null, pinSortKey: null }),
+  );
+}
 
-      if (!existing || existing.deletedAt !== null) {
-        return null;
+function reorderOrderedThreadRoots<TResult extends { kind: string }>(args: {
+  db: DbConnection;
+  threadId: string;
+  previousThreadId: string | null;
+  nextThreadId: string | null;
+  isIncluded: (thread: ThreadRow) => boolean;
+  notIncludedResult: TResult;
+  listRoots: (tx: DbTransaction) => ThreadRow[];
+  sortKeyOf: (thread: ThreadRow) => string | null;
+  onUnchanged: (currentThreads: ThreadRow[]) => TResult;
+  applySortKey: (tx: DbTransaction, sortKey: string) => TResult | null;
+}): TResult {
+  return args.db.transaction(
+    (tx): TResult => {
+      const movedThread = getThread(tx, args.threadId);
+
+      if (!movedThread || movedThread.deletedAt !== null) {
+        return { kind: "not_found" } as TResult;
       }
 
-      if (existing.pinnedAt === null && existing.pinSortKey === null) {
-        return { changed: false, thread: existing };
+      if (!args.isIncluded(movedThread)) {
+        return args.notIncludedResult;
       }
 
-      const updated = tx
-        .update(threads)
-        .set({
-          pinnedAt: null,
-          pinSortKey: null,
-          updatedAt: Date.now(),
-        })
-        .where(nonDeletedThreads(eq(threads.id, args.threadId)))
-        .returning()
-        .get();
+      const currentThreads = args.listRoots(tx);
 
-      return updated ? { changed: true, thread: updated } : null;
+      const currentIndex = currentThreads.findIndex(
+        (thread) => thread.id === args.threadId,
+      );
+
+      if (currentIndex === -1) {
+        return { kind: "stale_neighbor" } as TResult;
+      }
+
+      const previousThread = resolveOrderedThreadNeighbor({
+        movedThreadId: args.threadId,
+        neighborThreadId: args.previousThreadId,
+        orderedThreads: currentThreads,
+      });
+
+      const nextThread = resolveOrderedThreadNeighbor({
+        movedThreadId: args.threadId,
+        neighborThreadId: args.nextThreadId,
+        orderedThreads: currentThreads,
+      });
+
+      if (previousThread === false || nextThread === false) {
+        return { kind: "stale_neighbor" } as TResult;
+      }
+
+      const previousKey =
+        previousThread === null ? null : args.sortKeyOf(previousThread);
+
+      const nextKey = nextThread === null ? null : args.sortKeyOf(nextThread);
+
+      if (
+        (previousThread !== null && previousKey === null) ||
+        (nextThread !== null && nextKey === null)
+      ) {
+        return { kind: "stale_neighbor" } as TResult;
+      }
+
+      if (previousKey !== null && nextKey !== null && previousKey >= nextKey) {
+        return { kind: "invalid_neighbor_order" } as TResult;
+      }
+
+      if (
+        (currentThreads[currentIndex - 1]?.id ?? null) ===
+          args.previousThreadId &&
+        (currentThreads[currentIndex + 1]?.id ?? null) === args.nextThreadId
+      ) {
+        return args.onUnchanged(currentThreads);
+      }
+
+      const applied = args.applySortKey(
+        tx,
+        createOrderKeyBetween({ previousKey, nextKey }),
+      );
+
+      return applied ?? ({ kind: "stale_neighbor" } as TResult);
     },
     { behavior: "immediate" },
   );
-
-  if (result?.changed) {
-    notifier.notifyThread(args.threadId, ["pin-state-changed"], {
-      projectId: result.thread.projectId,
-    });
-  }
-
-  return result?.thread ?? null;
 }
 
 export function reorderPinnedThread({
@@ -2366,80 +2424,18 @@ export function reorderPinnedThread({
   previousThreadId,
   threadId,
 }: ReorderPinnedThreadArgs): ReorderPinnedThreadResult {
-  const result = db.transaction(
-    (tx): ReorderPinnedThreadResult => {
-      const movedThread =
-        tx.select().from(threads).where(eq(threads.id, threadId)).get() ?? null;
-
-      if (!movedThread || movedThread.deletedAt !== null) {
-        return { kind: "not_found" };
-      }
-
-      if (movedThread.pinnedAt === null || movedThread.pinSortKey === null) {
-        return { kind: "not_pinned" };
-      }
-
-      const currentThreads = listActiveVisiblePinnedThreadRoots(tx);
-
-      const currentIndex = currentThreads.findIndex(
-        (thread) => thread.id === threadId,
-      );
-
-      if (currentIndex === -1) {
-        return { kind: "stale_neighbor" };
-      }
-
-      const previousThread = resolveOrderedThreadNeighbor({
-        movedThreadId: threadId,
-        neighborThreadId: previousThreadId,
-        orderedThreads: currentThreads,
-      });
-
-      const nextThread = resolveOrderedThreadNeighbor({
-        movedThreadId: threadId,
-        neighborThreadId: nextThreadId,
-        orderedThreads: currentThreads,
-      });
-
-      if (previousThread === false || nextThread === false) {
-        return { kind: "stale_neighbor" };
-      }
-
-      if (
-        previousThread?.pinSortKey === null ||
-        nextThread?.pinSortKey === null
-      ) {
-        return { kind: "stale_neighbor" };
-      }
-
-      if (
-        previousThread !== null &&
-        nextThread !== null &&
-        previousThread.pinSortKey >= nextThread.pinSortKey
-      ) {
-        return { kind: "invalid_neighbor_order" };
-      }
-
-      const currentPreviousThreadId =
-        currentThreads[currentIndex - 1]?.id ?? null;
-
-      const currentNextThreadId = currentThreads[currentIndex + 1]?.id ?? null;
-
-      if (
-        currentPreviousThreadId === previousThreadId &&
-        currentNextThreadId === nextThreadId
-      ) {
-        return {
-          kind: "unchanged",
-          threads: currentThreads,
-        };
-      }
-
-      const pinSortKey = createOrderKeyBetween({
-        previousKey: previousThread?.pinSortKey ?? null,
-        nextKey: nextThread?.pinSortKey ?? null,
-      });
-
+  const result = reorderOrderedThreadRoots<ReorderPinnedThreadResult>({
+    db,
+    threadId,
+    previousThreadId,
+    nextThreadId,
+    isIncluded: (thread) =>
+      thread.pinnedAt !== null && thread.pinSortKey !== null,
+    notIncludedResult: { kind: "not_pinned" },
+    listRoots: listActiveVisiblePinnedThreadRoots,
+    sortKeyOf: (thread) => thread.pinSortKey,
+    onUnchanged: (threads) => ({ kind: "unchanged", threads }),
+    applySortKey: (tx, pinSortKey) => {
       const updated = tx
         .update(threads)
         .set({ pinSortKey, updatedAt: Date.now() })
@@ -2447,17 +2443,14 @@ export function reorderPinnedThread({
         .returning({ id: threads.id })
         .get();
 
-      if (!updated) {
-        return { kind: "stale_neighbor" };
-      }
-
-      return {
-        kind: "reordered",
-        threads: listActiveVisiblePinnedThreadRoots(tx),
-      };
+      return updated
+        ? {
+            kind: "reordered",
+            threads: listActiveVisiblePinnedThreadRoots(tx),
+          }
+        : null;
     },
-    { behavior: "immediate" },
-  );
+  });
 
   if (result.kind === "reordered") {
     const reorderedThread = result.threads.find(
@@ -2671,78 +2664,24 @@ export function reorderShelvedThread({
   previousThreadId,
   threadId,
 }: ReorderShelvedThreadArgs): ReorderShelvedThreadResult {
-  const mutation = db.transaction(
-    (tx): ReorderShelvedThreadMutation => {
-      const movedThread = getThread(tx, threadId);
-
-      if (!movedThread || movedThread.deletedAt !== null) {
-        return { kind: "not_found" };
-      }
-
-      if (
-        movedThread.shelvedAt === null ||
-        movedThread.archivedAt !== null ||
-        movedThread.parentThreadId !== null
-      ) {
-        return { kind: "not_shelved" };
-      }
-
-      const currentThreads = listShelvedThreadRoots(tx);
-
-      const currentIndex = currentThreads.findIndex(
-        (thread) => thread.id === threadId,
-      );
-
-      if (currentIndex === -1) {
-        return { kind: "stale_neighbor" };
-      }
-
-      const previousThread = resolveOrderedThreadNeighbor({
-        movedThreadId: threadId,
-        neighborThreadId: previousThreadId,
-        orderedThreads: currentThreads,
-      });
-
-      const nextThread = resolveOrderedThreadNeighbor({
-        movedThreadId: threadId,
-        neighborThreadId: nextThreadId,
-        orderedThreads: currentThreads,
-      });
-
-      if (
-        previousThread === false ||
-        nextThread === false ||
-        previousThread?.shelfSortKey === null ||
-        nextThread?.shelfSortKey === null
-      ) {
-        return { kind: "stale_neighbor" };
-      }
-
-      const previousKey = previousThread?.shelfSortKey ?? null;
-      const nextKey = nextThread?.shelfSortKey ?? null;
-
-      if (previousKey !== null && nextKey !== null && previousKey >= nextKey) {
-        return { kind: "invalid_neighbor_order" };
-      }
-
-      if (
-        (currentThreads[currentIndex - 1]?.id ?? null) === previousThreadId &&
-        (currentThreads[currentIndex + 1]?.id ?? null) === nextThreadId
-      ) {
-        return { kind: "unchanged" };
-      }
-
-      return {
-        kind: "reordered",
-        changedThreads: setShelvedFamilySortKey(
-          tx,
-          threadId,
-          createOrderKeyBetween({ previousKey, nextKey }),
-        ),
-      };
-    },
-    { behavior: "immediate" },
-  );
+  const mutation = reorderOrderedThreadRoots<ReorderShelvedThreadMutation>({
+    db,
+    threadId,
+    previousThreadId,
+    nextThreadId,
+    isIncluded: (thread) =>
+      thread.shelvedAt !== null &&
+      thread.archivedAt === null &&
+      thread.parentThreadId === null,
+    notIncludedResult: { kind: "not_shelved" },
+    listRoots: listShelvedThreadRoots,
+    sortKeyOf: (thread) => thread.shelfSortKey,
+    onUnchanged: () => ({ kind: "unchanged" }),
+    applySortKey: (tx, shelfSortKey) => ({
+      kind: "reordered",
+      changedThreads: setShelvedFamilySortKey(tx, threadId, shelfSortKey),
+    }),
+  });
 
   if (mutation.kind !== "reordered") return mutation;
 
@@ -3371,16 +3310,14 @@ export interface ApplyThreadLifecycleEventArgs {
   threadId: string;
 }
 
-interface ThreadLifecycleEventNotAppliedErrorArgs {
-  detail: string;
-  reason: ApplyThreadLifecycleEventNoopReason;
-}
-
 export class ThreadLifecycleEventNotAppliedError extends Error {
   readonly detail: string;
   readonly reason: ApplyThreadLifecycleEventNoopReason;
 
-  constructor(args: ThreadLifecycleEventNotAppliedErrorArgs) {
+  constructor(args: {
+    detail: string;
+    reason: ApplyThreadLifecycleEventNoopReason;
+  }) {
     super(
       `Thread lifecycle event not applied (${args.reason}): ${args.detail}`,
     );

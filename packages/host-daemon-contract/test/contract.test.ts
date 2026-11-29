@@ -41,6 +41,21 @@ import {
 
 const CLIENT_REQUEST_ID = "creq_23456789ab";
 
+const WORKSPACE_CONTEXT = { workspacePath: "/tmp/workspace" };
+
+const DEFAULT_THREAD_OPTIONS = {
+  model: "gpt-5",
+  serviceTier: "default" as const,
+  reasoningLevel: "medium" as const,
+  providerOptions: {},
+  permissionMode: "full" as const,
+  permissionScope: "full" as const,
+  approvalReviewer: null,
+  permissionEscalation: null,
+};
+
+const TEXT_HELLO_INPUT = { type: "text" as const, text: "hello", mentions: [] };
+
 const ACP_LAUNCH_SPEC = {
   displayName: "Local ACP",
   command: "local-acp",
@@ -1727,9 +1742,7 @@ describe("host-daemon command schemas", () => {
       hostDaemonCommandSchema.parse({
         type: "workspace.commit",
         environmentId: "env_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
         message: "Checkpoint work",
       }),
     ).toMatchObject({
@@ -1787,9 +1800,7 @@ describe("host-daemon command schemas", () => {
         type: "workspace.pull_request_action",
         operation: "ready",
         environmentId: "env_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
       }),
     ).toMatchObject({
       type: "workspace.pull_request_action",
@@ -1801,9 +1812,7 @@ describe("host-daemon command schemas", () => {
         type: "workspace.pull_request_action",
         operation: "draft",
         environmentId: "env_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
       }),
     ).toMatchObject({
       type: "workspace.pull_request_action",
@@ -1816,9 +1825,7 @@ describe("host-daemon command schemas", () => {
         operation: "merge",
         method: "squash",
         environmentId: "env_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
       }),
     ).toMatchObject({
       type: "workspace.pull_request_action",
@@ -1831,9 +1838,7 @@ describe("host-daemon command schemas", () => {
         type: "workspace.pull_request_action",
         operation: "merge",
         environmentId: "env_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
       }),
     ).toThrow();
 
@@ -2164,16 +2169,12 @@ describe("host-daemon command schemas", () => {
         maxFiles: 200,
         maxUntrackedLineStatFiles: 50,
         maxUntrackedLineStatBytes: 8 * 1024 * 1024,
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
       },
       {
         type: "workspace.diff",
         environmentId: "env_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
         target: { type: "uncommitted" },
         maxDiffBytes: 1000,
         maxFileListBytes: 1000,
@@ -2266,28 +2267,17 @@ describe("host-daemon command schemas", () => {
         type: "thread.start",
         bridgeLaunch: BRIDGE_LAUNCH,
         threadId: "thr_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
         projectId: "proj_123",
         providerId: "codex",
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        options: DEFAULT_THREAD_OPTIONS,
         instructions: "Be concise.",
         dynamicTools: [],
         contributedEnv: [],
         injectedSkillSources: [],
         instructionMode: "append",
         requestId: CLIENT_REQUEST_ID,
-        input: [{ type: "text", text: "hello", mentions: [] }],
+        input: [TEXT_HELLO_INPUT],
       }),
     ).toThrow();
 
@@ -2298,21 +2288,10 @@ describe("host-daemon command schemas", () => {
         threadId: "thr_123",
         requestId: CLIENT_REQUEST_ID,
         input: [{ type: "text", text: "follow up", mentions: [] }],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        options: DEFAULT_THREAD_OPTIONS,
         resumeContext: {
           bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: {
-            workspacePath: "/tmp/workspace",
-          },
+          workspaceContext: WORKSPACE_CONTEXT,
           projectId: "proj_123",
           providerId: "codex",
           providerThreadId: "prov_123",
@@ -2334,9 +2313,7 @@ describe("host-daemon command schemas", () => {
         bridgeLaunch: BRIDGE_LAUNCH,
         environmentId: "env_123",
         threadId: "thr_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
         projectId: "proj_123",
         providerId: "codex",
         requestId: CLIENT_REQUEST_ID,
@@ -2357,16 +2334,7 @@ describe("host-daemon command schemas", () => {
             ],
           },
         ],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        options: DEFAULT_THREAD_OPTIONS,
         instructions: "Be a helpful thread.",
         dynamicTools: [
           {
@@ -2395,9 +2363,7 @@ describe("host-daemon command schemas", () => {
           ],
         },
       ],
-      workspaceContext: {
-        workspacePath: "/tmp/workspace",
-      },
+      workspaceContext: WORKSPACE_CONTEXT,
     });
   });
 
@@ -2420,9 +2386,7 @@ describe("host-daemon command schemas", () => {
         bridgeLaunch: BRIDGE_LAUNCH,
         environmentId: "env_123",
         threadId: "thr_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
         projectId: "proj_123",
         providerId: "codex",
         requestId: CLIENT_REQUEST_ID,
@@ -2462,23 +2426,12 @@ describe("host-daemon command schemas", () => {
       bridgeLaunch: BRIDGE_LAUNCH,
       environmentId: "env_123",
       threadId: "thr_123",
-      workspaceContext: {
-        workspacePath: "/tmp/workspace",
-      },
+      workspaceContext: WORKSPACE_CONTEXT,
       projectId: "proj_123",
       providerId: "codex",
       requestId: CLIENT_REQUEST_ID,
       input: [{ type: "text", text: "continue", mentions: [] }],
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
+      options: DEFAULT_THREAD_OPTIONS,
       instructions: "Be a helpful thread.",
       dynamicTools: [],
       contributedEnv: [],
@@ -2516,24 +2469,13 @@ describe("host-daemon command schemas", () => {
       bridgeLaunch: BRIDGE_LAUNCH,
       environmentId: "env_123",
       threadId: "thr_123",
-      workspaceContext: {
-        workspacePath: "/tmp/workspace",
-      },
+      workspaceContext: WORKSPACE_CONTEXT,
       projectId: "proj_123",
       providerId: "codex",
       requestId: CLIENT_REQUEST_ID,
       input: [{ type: "text", text: "different", mentions: [] }],
       inputGroups: [[{ type: "text", text: "grouped", mentions: [] }]],
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
+      options: DEFAULT_THREAD_OPTIONS,
       instructions: "Be a helpful thread.",
       dynamicTools: [],
       contributedEnv: [],
@@ -2560,21 +2502,10 @@ describe("host-daemon command schemas", () => {
       requestId: CLIENT_REQUEST_ID,
       input: [{ type: "text", text: "different", mentions: [] }],
       inputGroups: [[{ type: "text", text: "grouped", mentions: [] }]],
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
+      options: DEFAULT_THREAD_OPTIONS,
       resumeContext: {
         bridgeLaunch: BRIDGE_LAUNCH,
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
         projectId: "proj_123",
         providerId: "codex",
         providerThreadId: "provider_123",
@@ -2650,23 +2581,12 @@ describe("host-daemon command schemas", () => {
       bridgeLaunch: ACP_BRIDGE_LAUNCH,
       environmentId: "env_123",
       threadId: "thr_123",
-      workspaceContext: {
-        workspacePath: "/tmp/workspace",
-      },
+      workspaceContext: WORKSPACE_CONTEXT,
       projectId: "proj_123",
       providerId: "acp-local",
       requestId: CLIENT_REQUEST_ID,
-      input: [{ type: "text", text: "hello", mentions: [] }],
-      options: {
-        model: "acp-default",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
+      input: [TEXT_HELLO_INPUT],
+      options: { ...DEFAULT_THREAD_OPTIONS, model: "acp-default" },
       instructions: "Be a helpful thread.",
       dynamicTools: [],
       contributedEnv: CONTRIBUTED_ENV,
@@ -2687,21 +2607,10 @@ describe("host-daemon command schemas", () => {
       threadId: "thr_123",
       requestId: CLIENT_REQUEST_ID,
       input: [{ type: "text", text: "follow up", mentions: [] }],
-      options: {
-        model: "acp-default",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
+      options: { ...DEFAULT_THREAD_OPTIONS, model: "acp-default" },
       resumeContext: {
         bridgeLaunch: ACP_BRIDGE_LAUNCH,
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
         projectId: "proj_123",
         providerId: "acp-local",
         providerThreadId: "provider_123",
@@ -2768,14 +2677,12 @@ describe("host-daemon command schemas", () => {
       type: "thread.start",
       environmentId: "env_123",
       threadId: "thr_123",
-      workspaceContext: {
-        workspacePath: "/tmp/workspace",
-      },
+      workspaceContext: WORKSPACE_CONTEXT,
       projectId: "proj_123",
       providerId: "echo-agent",
       bridgeLaunch,
       requestId: CLIENT_REQUEST_ID,
-      input: [{ type: "text", text: "hello", mentions: [] }],
+      input: [TEXT_HELLO_INPUT],
       options: {
         model: "echo-default",
         serviceTier: "default",
@@ -2937,22 +2844,11 @@ describe("host-daemon command schemas", () => {
         environmentId: "env_123",
         threadId: "thr_123",
         requestId: CLIENT_REQUEST_ID,
-        input: [{ type: "text", text: "hello", mentions: [] }],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        input: [TEXT_HELLO_INPUT],
+        options: DEFAULT_THREAD_OPTIONS,
         resumeContext: {
           bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: {
-            workspacePath: "/tmp/workspace",
-          },
+          workspaceContext: WORKSPACE_CONTEXT,
           projectId: "proj_123",
           providerId: "codex",
           providerThreadId: "provider_123",
@@ -2969,9 +2865,7 @@ describe("host-daemon command schemas", () => {
       requestId: CLIENT_REQUEST_ID,
       resumeContext: {
         bridgeLaunch: BRIDGE_LAUNCH,
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
       },
       target: { mode: "start" },
     });
@@ -2984,21 +2878,10 @@ describe("host-daemon command schemas", () => {
         threadId: "thr_123",
         requestId: CLIENT_REQUEST_ID,
         input: [{ type: "text", text: "adjust", mentions: [] }],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        options: DEFAULT_THREAD_OPTIONS,
         resumeContext: {
           bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: {
-            workspacePath: "/tmp/workspace",
-          },
+          workspaceContext: WORKSPACE_CONTEXT,
           projectId: "proj_123",
           providerId: "codex",
           providerThreadId: "provider_123",
@@ -3023,22 +2906,11 @@ describe("host-daemon command schemas", () => {
         bridgeLaunch: BRIDGE_LAUNCH,
         environmentId: "env_123",
         threadId: "thr_123",
-        input: [{ type: "text", text: "hello", mentions: [] }],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        input: [TEXT_HELLO_INPUT],
+        options: DEFAULT_THREAD_OPTIONS,
         resumeContext: {
           bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: {
-            workspacePath: "/tmp/workspace",
-          },
+          workspaceContext: WORKSPACE_CONTEXT,
           projectId: "proj_123",
           providerId: "codex",
           instructions: "Be a helpful coding agent.",
@@ -3054,23 +2926,12 @@ describe("host-daemon command schemas", () => {
         bridgeLaunch: BRIDGE_LAUNCH,
         environmentId: "env_123",
         threadId: "thr_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
         projectId: "proj_123",
         providerId: "codex",
         requestId: CLIENT_REQUEST_ID,
-        input: [{ type: "text", text: "hello", mentions: [] }],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        input: [TEXT_HELLO_INPUT],
+        options: DEFAULT_THREAD_OPTIONS,
         instructions: "Be concise.",
         dynamicTools: [],
       }),
@@ -3084,24 +2945,13 @@ describe("host-daemon command schemas", () => {
         bridgeLaunch: BRIDGE_LAUNCH,
         environmentId: "env_123",
         threadId: "thr_123",
-        workspaceContext: {
-          workspacePath: "/tmp/workspace",
-        },
+        workspaceContext: WORKSPACE_CONTEXT,
         projectId: "proj_123",
         providerId: "codex",
         requestId: CLIENT_REQUEST_ID,
         eventSequence: 1,
-        input: [{ type: "text", text: "hello", mentions: [] }],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        input: [TEXT_HELLO_INPUT],
+        options: DEFAULT_THREAD_OPTIONS,
         instructions: "Be concise.",
         dynamicTools: [],
         contributedEnv: [],
@@ -3118,22 +2968,11 @@ describe("host-daemon command schemas", () => {
         threadId: "thr_123",
         requestId: CLIENT_REQUEST_ID,
         eventSequence: 2,
-        input: [{ type: "text", text: "hello", mentions: [] }],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        input: [TEXT_HELLO_INPUT],
+        options: DEFAULT_THREAD_OPTIONS,
         resumeContext: {
           bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: {
-            workspacePath: "/tmp/workspace",
-          },
+          workspaceContext: WORKSPACE_CONTEXT,
           projectId: "proj_123",
           providerId: "codex",
           providerThreadId: "provider_123",
@@ -3193,9 +3032,7 @@ describe("host-daemon command schemas", () => {
       maxFiles: 200,
       maxUntrackedLineStatFiles: 50,
       maxUntrackedLineStatBytes: 8 * 1024 * 1024,
-      workspaceContext: {
-        workspacePath: "/tmp/workspace",
-      },
+      workspaceContext: WORKSPACE_CONTEXT,
     };
 
     expect(
@@ -4406,9 +4243,7 @@ describe("host-daemon session schemas", () => {
         target: {
           kind: "workspace",
           environmentId: "env_123",
-          workspaceContext: {
-            workspacePath: "/tmp/workspace",
-          },
+          workspaceContext: WORKSPACE_CONTEXT,
         },
         cols: TERMINAL_COLS_MAX,
         rows: TERMINAL_ROWS_MAX,

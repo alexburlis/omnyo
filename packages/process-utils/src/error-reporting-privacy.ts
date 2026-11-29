@@ -240,6 +240,25 @@ function boundedNumber(
     : undefined;
 }
 
+function readBoundedField(
+  value: object,
+  key: string,
+  maximum: number,
+  minimum = 0,
+): number | undefined {
+  return boundedNumber(Reflect.get(value, key), maximum, minimum);
+}
+
+function assignDefined<T extends object>(target: T, entries: Partial<T>): T {
+  for (const [key, val] of Object.entries(entries)) {
+    if (val !== undefined) {
+      Reflect.set(target, key, val);
+    }
+  }
+
+  return target;
+}
+
 export function readDiagnosticAssetName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
 
@@ -381,40 +400,19 @@ export function readErrorDiagnosticContext(
   const retryable: unknown = Reflect.get(value, "retryable");
   const operationId: unknown = Reflect.get(value, "operationId");
 
-  if (typeof retryable === "boolean") context.retryable = retryable;
-
-  if (typeof operationId === "string" && uuidPattern.test(operationId))
-    context.operationId = operationId;
-  const attempt = boundedNumber(Reflect.get(value, "attempt"), 1_000);
-
-  const durationMs = boundedNumber(
-    Reflect.get(value, "durationMs"),
-    86_400_000,
-  );
-
-  const status = boundedNumber(Reflect.get(value, "status"), 599, 100);
-
-  const transportCode = allowed(
-    Reflect.get(value, "transportCode"),
-    transportCodes,
-  );
-
-  const dependency = allowed(Reflect.get(value, "dependency"), dependencies);
-  const itemCount = boundedNumber(Reflect.get(value, "itemCount"), 100_000);
-
-  if (attempt !== undefined) context.attempt = attempt;
-
-  if (durationMs !== undefined) context.durationMs = durationMs;
-
-  if (status !== undefined) context.status = status;
-
-  if (transportCode !== undefined) context.transportCode = transportCode;
-
-  if (dependency !== undefined) context.dependency = dependency;
-
-  if (itemCount !== undefined) context.itemCount = itemCount;
-
-  return context;
+  return assignDefined(context, {
+    retryable: typeof retryable === "boolean" ? retryable : undefined,
+    operationId:
+      typeof operationId === "string" && uuidPattern.test(operationId)
+        ? operationId
+        : undefined,
+    attempt: readBoundedField(value, "attempt", 1_000),
+    durationMs: readBoundedField(value, "durationMs", 86_400_000),
+    status: readBoundedField(value, "status", 599, 100),
+    transportCode: allowed(Reflect.get(value, "transportCode"), transportCodes),
+    dependency: allowed(Reflect.get(value, "dependency"), dependencies),
+    itemCount: readBoundedField(value, "itemCount", 100_000),
+  });
 }
 
 function readTimelineProjectionDiagnosticContext(
@@ -436,43 +434,39 @@ function readTimelineProjectionDiagnosticContext(
 
   const eventsOrdered: unknown = Reflect.get(value, "eventsOrdered");
 
-  const projectionEventCount = boundedNumber(
-    Reflect.get(value, "projectionEventCount"),
-    10_000_000,
-  );
+  const counts = {
+    projectionEventCount: readBoundedField(
+      value,
+      "projectionEventCount",
+      10_000_000,
+    ),
+    projectionMessageCount: readBoundedField(
+      value,
+      "projectionMessageCount",
+      10_000_000,
+    ),
+    projectionStartSequence: readBoundedField(
+      value,
+      "projectionStartSequence",
+      Number.MAX_SAFE_INTEGER,
+    ),
+    projectionEndSequence: readBoundedField(
+      value,
+      "projectionEndSequence",
+      Number.MAX_SAFE_INTEGER,
+    ),
+    failureSequence: readBoundedField(
+      value,
+      "failureSequence",
+      Number.MAX_SAFE_INTEGER,
+    ),
+    turnEventCount: readBoundedField(value, "turnEventCount", 10_000_000),
+    turnStartCount: readBoundedField(value, "turnStartCount", 10_000_000),
+  };
 
-  const projectionMessageCount = boundedNumber(
-    Reflect.get(value, "projectionMessageCount"),
-    10_000_000,
-  );
-
-  const projectionStartSequence = boundedNumber(
-    Reflect.get(value, "projectionStartSequence"),
-    Number.MAX_SAFE_INTEGER,
-  );
-
-  const projectionEndSequence = boundedNumber(
-    Reflect.get(value, "projectionEndSequence"),
-    Number.MAX_SAFE_INTEGER,
-  );
-
-  const failureSequence = boundedNumber(
-    Reflect.get(value, "failureSequence"),
-    Number.MAX_SAFE_INTEGER,
-  );
-
-  const turnEventCount = boundedNumber(
-    Reflect.get(value, "turnEventCount"),
-    10_000_000,
-  );
-
-  const turnStartCount = boundedNumber(
-    Reflect.get(value, "turnStartCount"),
-    10_000_000,
-  );
-
-  const storedStartSequence = boundedNumber(
-    Reflect.get(value, "storedStartSequence"),
+  const storedStartSequence = readBoundedField(
+    value,
+    "storedStartSequence",
     Number.MAX_SAFE_INTEGER,
   );
 
@@ -480,13 +474,13 @@ function readTimelineProjectionDiagnosticContext(
     !source ||
     !storedStart ||
     typeof eventsOrdered !== "boolean" ||
-    projectionEventCount === undefined ||
-    projectionMessageCount === undefined ||
-    projectionStartSequence === undefined ||
-    projectionEndSequence === undefined ||
-    failureSequence === undefined ||
-    turnEventCount === undefined ||
-    turnStartCount === undefined ||
+    counts.projectionEventCount === undefined ||
+    counts.projectionMessageCount === undefined ||
+    counts.projectionStartSequence === undefined ||
+    counts.projectionEndSequence === undefined ||
+    counts.failureSequence === undefined ||
+    counts.turnEventCount === undefined ||
+    counts.turnStartCount === undefined ||
     Reflect.get(value, "stage") !== "execute" ||
     Reflect.get(value, "failureClass") !== "internal" ||
     Reflect.get(value, "outcome") !== "terminal"
@@ -502,13 +496,13 @@ function readTimelineProjectionDiagnosticContext(
     source,
     storedStart,
     eventsOrdered,
-    projectionEventCount,
-    projectionMessageCount,
-    projectionStartSequence,
-    projectionEndSequence,
-    failureSequence,
-    turnEventCount,
-    turnStartCount,
+    projectionEventCount: counts.projectionEventCount,
+    projectionMessageCount: counts.projectionMessageCount,
+    projectionStartSequence: counts.projectionStartSequence,
+    projectionEndSequence: counts.projectionEndSequence,
+    failureSequence: counts.failureSequence,
+    turnEventCount: counts.turnEventCount,
+    turnStartCount: counts.turnStartCount,
     ...(storedStartSequence === undefined ? {} : { storedStartSequence }),
   };
 }
@@ -574,20 +568,16 @@ function scrubFrame(
       : ownedErrorSource(source);
 
   if (filename === undefined) return undefined;
-  const result: StackFrame = { filename };
-  const module = allowed(frame.module, modules);
 
-  if (module !== undefined) result.module = module;
-  const lineno = boundedNumber(frame.lineno, 100_000_000, 1);
-  const colno = boundedNumber(frame.colno, 100_000_000);
-
-  if (lineno !== undefined) result.lineno = lineno;
-
-  if (colno !== undefined) result.colno = colno;
-
-  if (typeof frame.in_app === "boolean") result.in_app = frame.in_app;
-
-  return result;
+  return assignDefined<StackFrame>(
+    { filename },
+    {
+      module: allowed(frame.module, modules),
+      lineno: boundedNumber(frame.lineno, 100_000_000, 1),
+      colno: boundedNumber(frame.colno, 100_000_000),
+      in_app: typeof frame.in_app === "boolean" ? frame.in_app : undefined,
+    },
+  );
 }
 
 function diagnosticSummary(context: ErrorDiagnosticContext): string {
@@ -841,19 +831,27 @@ export function createErrorReportingBoundary(
     integration: {
       name: "OmnyoErrorReportingBoundary",
       setup(client: Client) {
-        const captureException = client.captureException.bind(client);
-        const captureMessage = client.captureMessage.bind(client);
-        const captureEvent = client.captureEvent.bind(client);
-        client.captureException = (error, hint, scope) =>
-          eligibility().enabled
-            ? captureException(error, mark(hint), scope)
-            : "";
-        client.captureMessage = (message, level, hint, scope) =>
-          eligibility().enabled
-            ? captureMessage(message, level, mark(hint), scope)
-            : "";
-        client.captureEvent = (event, hint, scope) =>
-          eligibility().enabled ? captureEvent(event, mark(hint), scope) : "";
+        for (const method of [
+          "captureException",
+          "captureMessage",
+          "captureEvent",
+        ] as const) {
+          const original = client[method].bind(client) as (
+            first: never,
+            ...rest: unknown[]
+          ) => string;
+
+          const hintIndex = method === "captureMessage" ? 2 : 1;
+
+          client[method] = ((first: never, ...rest: unknown[]) => {
+            if (!eligibility().enabled) return "";
+            rest[hintIndex - 1] = mark(
+              rest[hintIndex - 1] as EventHint | undefined,
+            );
+
+            return original(first, ...rest);
+          }) as Client[typeof method];
+        }
       },
       processEvent: (event, hint) =>
         event.type === "feedback"

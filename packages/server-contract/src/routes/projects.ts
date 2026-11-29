@@ -2,11 +2,14 @@ import type { ProjectExecutionDefaults, ProjectSource } from "@omnyo/domain";
 import {
   binaryResponse,
   defineRoute,
+  deleteRoute,
   formRequest,
+  getRoute,
   jsonRequest,
   jsonResponse,
-  noRequest,
   optionalQueryRequest,
+  patchRoute,
+  postRoute,
   queryRequest,
 } from "@omnyo/hono-typed-routes";
 import {
@@ -71,271 +74,215 @@ import {
 } from "../api-types.js";
 
 export const promptHistoryRoutes = {
-  list: defineRoute({
-    path: "/prompt-history",
-    method: "get",
-    request: queryRequest(promptHistoryListQuerySchema),
-    response: jsonResponse<PromptHistoryListResponse>(),
-  }),
+  list: getRoute(
+    "/prompt-history",
+    queryRequest(promptHistoryListQuerySchema),
+    jsonResponse<PromptHistoryListResponse>(),
+  ),
 };
 
 export const projectsRoutes = {
-  machineEnvironment: defineRoute({
-    path: "/projects/:id/machine-environment",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ProjectMachineEnvironmentList>(),
-  }),
+  machineEnvironment: getRoute(
+    "/projects/:id/machine-environment",
+    jsonResponse<ProjectMachineEnvironmentList>(),
+  ),
   replaceMachineEnvironment: defineRoute({
     path: "/projects/:id/machine-environment",
     method: "put",
     request: jsonRequest(machineEnvironmentReplaceSchema),
     response: jsonResponse<ProjectMachineEnvironmentList>(),
   }),
-  setMachineEnvironmentVariable: defineRoute({
-    path: "/projects/:id/machine-environment",
-    method: "post",
-    request: jsonRequest(machineEnvironmentSetSchema),
-    response: jsonResponse<ProjectMachineEnvironmentList>(),
-  }),
-  deleteMachineEnvironmentVariable: defineRoute({
-    path: "/projects/:id/machine-environment",
-    method: "delete",
-    request: jsonRequest(machineEnvironmentDeleteSchema),
-    response: jsonResponse<ProjectMachineEnvironmentList>(),
-  }),
-  list: defineRoute({
-    path: "/projects",
-    method: "get",
-    request: optionalQueryRequest(projectListQuerySchema),
-    response: jsonResponse<ProjectResponse[] | ProjectWithThreadsResponse[]>(),
-  }),
-  create: defineRoute({
-    path: "/projects",
-    method: "post",
-    request: jsonRequest(createProjectRequestSchema),
-    response: jsonResponse<ProjectResponse>({ status: 201 }),
-  }),
-  sidebarBootstrap: defineRoute({
-    path: "/sidebar-bootstrap",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<SidebarBootstrapResponse>(),
-  }),
-  get: defineRoute({
-    path: "/projects/:id",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ProjectResponse>(),
-  }),
-  update: defineRoute({
-    path: "/projects/:id",
-    method: "patch",
-    request: jsonRequest(updateProjectRequestSchema),
-    response: jsonResponse<ProjectResponse>(),
-  }),
-  delete: defineRoute({
-    path: "/projects/:id",
-    method: "delete",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  reorder: defineRoute({
-    path: "/projects/:id/order",
-    method: "patch",
-    request: jsonRequest(reorderProjectRequestSchema),
-    response: jsonResponse<ProjectResponse[]>(),
-  }),
-  defaultExecutionOptions: defineRoute({
-    path: "/projects/:id/default-execution-options",
-    method: "get",
-    request: queryRequest(projectDefaultExecutionOptionsQuerySchema),
-    response: jsonResponse<ProjectExecutionDefaults | null>(),
-  }),
-  promptHistory: defineRoute({
-    path: "/projects/:id/prompt-history",
-    method: "get",
-    request: optionalQueryRequest(promptHistoryQuerySchema),
-    response: jsonResponse<PromptHistoryResponse>(),
-  }),
-  createSource: defineRoute({
-    path: "/projects/:id/sources",
-    method: "post",
-    request: jsonRequest(createProjectSourceRequestSchema),
-    response: jsonResponse<ProjectSource>({ status: 201 }),
-  }),
-  updateSource: defineRoute({
-    path: "/projects/:id/sources/:sourceId",
-    method: "patch",
-    request: jsonRequest(updateProjectSourceRequestSchema),
-    response: jsonResponse<ProjectSource>(),
-  }),
-  deleteSource: defineRoute({
-    path: "/projects/:id/sources/:sourceId",
-    method: "delete",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  files: defineRoute({
-    path: "/projects/:id/files",
-    method: "get",
-    request: queryRequest(projectFilesQuerySchema),
-    response: jsonResponse<WorkspaceFileListResponse>(),
-  }),
-  file: defineRoute({
-    path: "/projects/:id/files/:filePath{.+}",
-    method: "get",
-    request: noRequest(),
-    response: binaryResponse<Uint8Array>(),
-  }),
-  hostFile: defineRoute({
-    path: "/projects/:id/hosts/:hostId/files/:filePath{.+}",
-    method: "get",
-    request: noRequest(),
-    response: binaryResponse<Uint8Array>(),
-  }),
-  paths: defineRoute({
-    path: "/projects/:id/paths",
-    method: "get",
-    request: queryRequest(projectPathsQuerySchema),
-    response: jsonResponse<WorkspacePathListResponse>(),
-  }),
-  commands: defineRoute({
-    path: "/projects/:id/commands",
-    method: "get",
-    request: queryRequest(projectCommandsQuerySchema),
-    response: jsonResponse<CommandListResponse>(),
-  }),
-  commandCatalog: defineRoute({
-    path: "/projects/:id/command-catalog",
-    method: "get",
-    request: queryRequest(projectCommandsQuerySchema),
-    response: jsonResponse<CommandCatalogResponse>(),
-  }),
-  skills: defineRoute({
-    path: "/projects/:id/skills",
-    method: "get",
-    request: queryRequest(projectSkillsQuerySchema),
-    response: jsonResponse<SkillListResponse>(),
-  }),
-  deleteSkill: defineRoute({
-    path: "/projects/:id/skills",
-    method: "delete",
-    request: jsonRequest(deleteSkillRequestSchema),
-    response: jsonResponse<{ deletedPath: string }>(),
-  }),
-  skillContent: defineRoute({
-    path: "/projects/:id/skills/content",
-    method: "get",
-    request: queryRequest(projectSkillContentQuerySchema),
-    response: jsonResponse<SkillContentResponse>(),
-  }),
-  skillFiles: defineRoute({
-    path: "/projects/:id/skills/files",
-    method: "get",
-    request: queryRequest(projectSkillFilesQuerySchema),
-    response: jsonResponse<SkillFilesResponse>(),
-  }),
-  updateSkill: defineRoute({
-    path: "/projects/:id/skills/content",
-    method: "patch",
-    request: jsonRequest(updateSkillRequestSchema),
-    response: jsonResponse<{ filePath: string; revision: string }>(),
-  }),
-  branches: defineRoute({
-    path: "/projects/:id/branches",
-    method: "get",
-    request: queryRequest(projectBranchesQuerySchema),
-    response: jsonResponse<ProjectBranchesResponse>(),
-  }),
-  branchOptions: defineRoute({
-    path: "/projects/:id/branch-options",
-    method: "get",
-    request: queryRequest(projectBranchesQuerySchema),
-    response: jsonResponse<ProjectBranchesResponse>(),
-  }),
-  uploadAttachment: defineRoute({
-    path: "/projects/:id/attachments",
-    method: "post",
-    request: formRequest<ProjectAttachmentUploadForm>(),
-    response: jsonResponse<UploadedPromptAttachment>({ status: 201 }),
-  }),
-  copyAttachments: defineRoute({
-    path: "/projects/:id/attachments/copy",
-    method: "post",
-    request: jsonRequest(copyProjectAttachmentsRequestSchema),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  retainAttachments: defineRoute({
-    path: "/projects/:id/attachments/retain",
-    method: "post",
-    request: jsonRequest(retainProjectAttachmentsRequestSchema),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  attachmentContent: defineRoute({
-    path: "/projects/:id/attachments/content",
-    method: "get",
-    request: queryRequest(projectAttachmentContentQuerySchema),
-    response: binaryResponse<Uint8Array>(),
-  }),
+  setMachineEnvironmentVariable: postRoute(
+    "/projects/:id/machine-environment",
+    jsonRequest(machineEnvironmentSetSchema),
+    jsonResponse<ProjectMachineEnvironmentList>(),
+  ),
+  deleteMachineEnvironmentVariable: deleteRoute(
+    "/projects/:id/machine-environment",
+    jsonRequest(machineEnvironmentDeleteSchema),
+    jsonResponse<ProjectMachineEnvironmentList>(),
+  ),
+  list: getRoute(
+    "/projects",
+    optionalQueryRequest(projectListQuerySchema),
+    jsonResponse<ProjectResponse[] | ProjectWithThreadsResponse[]>(),
+  ),
+  create: postRoute(
+    "/projects",
+    jsonRequest(createProjectRequestSchema),
+    jsonResponse<ProjectResponse>({ status: 201 }),
+  ),
+  sidebarBootstrap: getRoute(
+    "/sidebar-bootstrap",
+    jsonResponse<SidebarBootstrapResponse>(),
+  ),
+  get: getRoute("/projects/:id", jsonResponse<ProjectResponse>()),
+  update: patchRoute(
+    "/projects/:id",
+    jsonRequest(updateProjectRequestSchema),
+    jsonResponse<ProjectResponse>(),
+  ),
+  delete: deleteRoute("/projects/:id", jsonResponse<{ ok: true }>()),
+  reorder: patchRoute(
+    "/projects/:id/order",
+    jsonRequest(reorderProjectRequestSchema),
+    jsonResponse<ProjectResponse[]>(),
+  ),
+  defaultExecutionOptions: getRoute(
+    "/projects/:id/default-execution-options",
+    queryRequest(projectDefaultExecutionOptionsQuerySchema),
+    jsonResponse<ProjectExecutionDefaults | null>(),
+  ),
+  promptHistory: getRoute(
+    "/projects/:id/prompt-history",
+    optionalQueryRequest(promptHistoryQuerySchema),
+    jsonResponse<PromptHistoryResponse>(),
+  ),
+  createSource: postRoute(
+    "/projects/:id/sources",
+    jsonRequest(createProjectSourceRequestSchema),
+    jsonResponse<ProjectSource>({ status: 201 }),
+  ),
+  updateSource: patchRoute(
+    "/projects/:id/sources/:sourceId",
+    jsonRequest(updateProjectSourceRequestSchema),
+    jsonResponse<ProjectSource>(),
+  ),
+  deleteSource: deleteRoute(
+    "/projects/:id/sources/:sourceId",
+    jsonResponse<{ ok: true }>(),
+  ),
+  files: getRoute(
+    "/projects/:id/files",
+    queryRequest(projectFilesQuerySchema),
+    jsonResponse<WorkspaceFileListResponse>(),
+  ),
+  file: getRoute(
+    "/projects/:id/files/:filePath{.+}",
+    binaryResponse<Uint8Array>(),
+  ),
+  hostFile: getRoute(
+    "/projects/:id/hosts/:hostId/files/:filePath{.+}",
+    binaryResponse<Uint8Array>(),
+  ),
+  paths: getRoute(
+    "/projects/:id/paths",
+    queryRequest(projectPathsQuerySchema),
+    jsonResponse<WorkspacePathListResponse>(),
+  ),
+  commands: getRoute(
+    "/projects/:id/commands",
+    queryRequest(projectCommandsQuerySchema),
+    jsonResponse<CommandListResponse>(),
+  ),
+  commandCatalog: getRoute(
+    "/projects/:id/command-catalog",
+    queryRequest(projectCommandsQuerySchema),
+    jsonResponse<CommandCatalogResponse>(),
+  ),
+  skills: getRoute(
+    "/projects/:id/skills",
+    queryRequest(projectSkillsQuerySchema),
+    jsonResponse<SkillListResponse>(),
+  ),
+  deleteSkill: deleteRoute(
+    "/projects/:id/skills",
+    jsonRequest(deleteSkillRequestSchema),
+    jsonResponse<{ deletedPath: string }>(),
+  ),
+  skillContent: getRoute(
+    "/projects/:id/skills/content",
+    queryRequest(projectSkillContentQuerySchema),
+    jsonResponse<SkillContentResponse>(),
+  ),
+  skillFiles: getRoute(
+    "/projects/:id/skills/files",
+    queryRequest(projectSkillFilesQuerySchema),
+    jsonResponse<SkillFilesResponse>(),
+  ),
+  updateSkill: patchRoute(
+    "/projects/:id/skills/content",
+    jsonRequest(updateSkillRequestSchema),
+    jsonResponse<{ filePath: string; revision: string }>(),
+  ),
+  branches: getRoute(
+    "/projects/:id/branches",
+    queryRequest(projectBranchesQuerySchema),
+    jsonResponse<ProjectBranchesResponse>(),
+  ),
+  branchOptions: getRoute(
+    "/projects/:id/branch-options",
+    queryRequest(projectBranchesQuerySchema),
+    jsonResponse<ProjectBranchesResponse>(),
+  ),
+  uploadAttachment: postRoute(
+    "/projects/:id/attachments",
+    formRequest<ProjectAttachmentUploadForm>(),
+    jsonResponse<UploadedPromptAttachment>({ status: 201 }),
+  ),
+  copyAttachments: postRoute(
+    "/projects/:id/attachments/copy",
+    jsonRequest(copyProjectAttachmentsRequestSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  retainAttachments: postRoute(
+    "/projects/:id/attachments/retain",
+    jsonRequest(retainProjectAttachmentsRequestSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  attachmentContent: getRoute(
+    "/projects/:id/attachments/content",
+    queryRequest(projectAttachmentContentQuerySchema),
+    binaryResponse<Uint8Array>(),
+  ),
 };
 
 export const filesRoutes = {
-  read: defineRoute({
-    path: "/files/read",
-    method: "post",
-    request: jsonRequest(hostFileReadRequestSchema),
-    response: jsonResponse<HostFileReadResponse>(),
-  }),
-  write: defineRoute({
-    path: "/files/write",
-    method: "post",
-    request: jsonRequest(hostFileWriteRequestSchema),
-    response: jsonResponse<HostFileWriteResponse>(),
-  }),
-  list: defineRoute({
-    path: "/files/list",
-    method: "post",
-    request: jsonRequest(hostFileListRequestSchema),
-    response: jsonResponse<HostFileListResponse>(),
-  }),
-  listPaths: defineRoute({
-    path: "/files/paths",
-    method: "post",
-    request: jsonRequest(hostPathListRequestSchema),
-    response: jsonResponse<HostPathListResponse>(),
-  }),
-  mkdir: defineRoute({
-    path: "/files/mkdir",
-    method: "post",
-    request: jsonRequest(hostMkdirRequestSchema),
-    response: jsonResponse<HostMkdirResponse>(),
-  }),
-  move: defineRoute({
-    path: "/files/move",
-    method: "post",
-    request: jsonRequest(hostMovePathRequestSchema),
-    response: jsonResponse<HostMovePathResponse>(),
-  }),
-  remove: defineRoute({
-    path: "/files/remove",
-    method: "post",
-    request: jsonRequest(hostRemovePathRequestSchema),
-    response: jsonResponse<HostRemovePathResponse>(),
-  }),
-  createPreview: defineRoute({
-    path: "/files/previews",
-    method: "post",
-    request: jsonRequest(createFilePreviewRequestSchema),
-    response: jsonResponse<CreateFilePreviewResponse>(),
-  }),
+  read: postRoute(
+    "/files/read",
+    jsonRequest(hostFileReadRequestSchema),
+    jsonResponse<HostFileReadResponse>(),
+  ),
+  write: postRoute(
+    "/files/write",
+    jsonRequest(hostFileWriteRequestSchema),
+    jsonResponse<HostFileWriteResponse>(),
+  ),
+  list: postRoute(
+    "/files/list",
+    jsonRequest(hostFileListRequestSchema),
+    jsonResponse<HostFileListResponse>(),
+  ),
+  listPaths: postRoute(
+    "/files/paths",
+    jsonRequest(hostPathListRequestSchema),
+    jsonResponse<HostPathListResponse>(),
+  ),
+  mkdir: postRoute(
+    "/files/mkdir",
+    jsonRequest(hostMkdirRequestSchema),
+    jsonResponse<HostMkdirResponse>(),
+  ),
+  move: postRoute(
+    "/files/move",
+    jsonRequest(hostMovePathRequestSchema),
+    jsonResponse<HostMovePathResponse>(),
+  ),
+  remove: postRoute(
+    "/files/remove",
+    jsonRequest(hostRemovePathRequestSchema),
+    jsonResponse<HostRemovePathResponse>(),
+  ),
+  createPreview: postRoute(
+    "/files/previews",
+    jsonRequest(createFilePreviewRequestSchema),
+    jsonResponse<CreateFilePreviewResponse>(),
+  ),
 };
 
 export const filePreviewsRoutes = {
-  content: defineRoute({
-    path: "/file-previews/:id/:filePath{.+}",
-    method: "get",
-    request: noRequest(),
-    response: binaryResponse<Uint8Array>(),
-  }),
+  content: getRoute(
+    "/file-previews/:id/:filePath{.+}",
+    binaryResponse<Uint8Array>(),
+  ),
 };

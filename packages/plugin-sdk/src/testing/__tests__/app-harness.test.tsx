@@ -198,6 +198,10 @@ function HistoryProbe() {
   );
 }
 
+function buildApp(setup: Parameters<typeof definePluginApp>[0]) {
+  return loadPluginApp(definePluginApp(setup));
+}
+
 describe("experimental_useActionHistory test runtime", () => {
   it("records entries and replays them like the undo shortcuts", async () => {
     const slot = renderSlot({ component: HistoryProbe }, {});
@@ -558,46 +562,44 @@ function ThreadChatPage({ subPath }: PluginNavPanelProps) {
   );
 }
 
-const app = await loadPluginApp(
-  definePluginApp((builder) => {
-    builder.slots.navPanel({
-      id: "panel",
-      title: "Panel",
-      icon: "FileText",
-      path: "panel",
-      component: Panel,
-    });
-    builder.slots.navPanel({
-      id: "chat",
-      title: "Chat",
-      icon: "MessageSquarePlus",
-      path: "chat",
-      component: ThreadChatPage,
-    });
-    builder.slots.messageAction({
-      id: "summarize",
-      title: "Summarize",
-      icon: "Zap",
-      run(context) {
-        messageActionRuns.push(context);
-      },
-    });
-    builder.slots.messageDirective({
-      id: "inline-vis",
-      component: InlineVis,
-    });
-    builder.slots.homepageSection({
-      id: "realtime-connection",
-      title: "Realtime connection",
-      component: RealtimeConnectionProbe,
-    });
-    builder.composer.customize({
-      id: "improve-prompt",
-      scopes: ["thread", "new-thread"],
-      actions: [{ id: "improve", component: ComposerProbe }],
-    });
-  }),
-);
+const app = await buildApp((builder) => {
+  builder.slots.navPanel({
+    id: "panel",
+    title: "Panel",
+    icon: "FileText",
+    path: "panel",
+    component: Panel,
+  });
+  builder.slots.navPanel({
+    id: "chat",
+    title: "Chat",
+    icon: "MessageSquarePlus",
+    path: "chat",
+    component: ThreadChatPage,
+  });
+  builder.slots.messageAction({
+    id: "summarize",
+    title: "Summarize",
+    icon: "Zap",
+    run(context) {
+      messageActionRuns.push(context);
+    },
+  });
+  builder.slots.messageDirective({
+    id: "inline-vis",
+    component: InlineVis,
+  });
+  builder.slots.homepageSection({
+    id: "realtime-connection",
+    title: "Realtime connection",
+    component: RealtimeConnectionProbe,
+  });
+  builder.composer.customize({
+    id: "improve-prompt",
+    scopes: ["thread", "new-thread"],
+    actions: [{ id: "improve", component: ComposerProbe }],
+  });
+});
 
 describe("loadPluginApp", () => {
   beforeEach(() => {
@@ -609,31 +611,27 @@ describe("loadPluginApp", () => {
       return <div>overlay</div>;
     }
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.slots.experimental_appOverlay({
-          id: "office",
-          component: Overlay,
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.slots.experimental_appOverlay({
+        id: "office",
+        component: Overlay,
+      });
+    });
 
     expect(captured.appOverlays).toEqual([
       { id: "office", component: Overlay },
     ]);
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.experimental_appOverlay({
-            id: "office",
-            component: Overlay,
-          });
-          builder.slots.experimental_appOverlay({
-            id: "office",
-            component: Overlay,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.experimental_appOverlay({
+          id: "office",
+          component: Overlay,
+        });
+        builder.slots.experimental_appOverlay({
+          id: "office",
+          component: Overlay,
+        });
+      }),
     ).rejects.toThrow('slots.experimental_appOverlay: duplicate id "office"');
   });
 
@@ -642,46 +640,40 @@ describe("loadPluginApp", () => {
       return <div>island</div>;
     }
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.slots.experimental_titleBarCenter({
-          id: "live",
-          component: Island,
-        });
-        builder.slots.experimental_titleBarCenter({
-          id: "queue_2",
-          component: Island,
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.slots.experimental_titleBarCenter({
+        id: "live",
+        component: Island,
+      });
+      builder.slots.experimental_titleBarCenter({
+        id: "queue_2",
+        component: Island,
+      });
+    });
 
     expect(captured.titleBarCenters).toEqual([
       { id: "live", component: Island },
       { id: "queue_2", component: Island },
     ]);
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.experimental_titleBarCenter({
-            id: "live",
-            component: Island,
-          });
-          builder.slots.experimental_titleBarCenter({
-            id: "live",
-            component: Island,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.experimental_titleBarCenter({
+          id: "live",
+          component: Island,
+        });
+        builder.slots.experimental_titleBarCenter({
+          id: "live",
+          component: Island,
+        });
+      }),
     ).rejects.toThrow('slots.experimental_titleBarCenter: duplicate id "live"');
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.experimental_titleBarCenter({
-            id: "live island",
-            component: Island,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.experimental_titleBarCenter({
+          id: "live island",
+          component: Island,
+        });
+      }),
     ).rejects.toThrow('slots.experimental_titleBarCenter: "id" must match');
   });
 
@@ -690,16 +682,14 @@ describe("loadPluginApp", () => {
       return <div>companion</div>;
     }
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.slots.experimental_threadCompanion({
-          id: "glance",
-          title: "Glance",
-          icon: "GridView",
-          component: Companion,
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.slots.experimental_threadCompanion({
+        id: "glance",
+        title: "Glance",
+        icon: "GridView",
+        component: Companion,
+      });
+    });
 
     expect(captured.threadCompanions).toEqual([
       {
@@ -710,47 +700,41 @@ describe("loadPluginApp", () => {
       },
     ]);
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          const registration = {
-            id: "glance",
-            title: "Glance",
-            icon: "GridView",
-            component: Companion,
-          };
+      buildApp((builder) => {
+        const registration = {
+          id: "glance",
+          title: "Glance",
+          icon: "GridView",
+          component: Companion,
+        };
 
-          builder.slots.experimental_threadCompanion(registration);
-          builder.slots.experimental_threadCompanion(registration);
-        }),
-      ),
+        builder.slots.experimental_threadCompanion(registration);
+        builder.slots.experimental_threadCompanion(registration);
+      }),
     ).rejects.toThrow(
       'slots.experimental_threadCompanion: duplicate id "glance"',
     );
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.experimental_threadCompanion({
-            id: "glance",
-            title: "",
-            icon: "GridView",
-            component: Companion,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.experimental_threadCompanion({
+          id: "glance",
+          title: "",
+          icon: "GridView",
+          component: Companion,
+        });
+      }),
     ).rejects.toThrow(
       'slots.experimental_threadCompanion: "title" must be a non-empty string',
     );
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.experimental_threadCompanion({
-            id: "glance",
-            title: "Glance",
-            icon: "",
-            component: Companion,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.experimental_threadCompanion({
+          id: "glance",
+          title: "Glance",
+          icon: "",
+          component: Companion,
+        });
+      }),
     ).rejects.toThrow(
       'slots.experimental_threadCompanion: "icon" must be a non-empty string',
     );
@@ -759,18 +743,16 @@ describe("loadPluginApp", () => {
   it("captures and validates New thread panel action registrations", async () => {
     const run = () => {};
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.slots.experimental_newThreadPanelAction({
-          id: "template",
-          title: "Apply template",
-          icon: "Wand",
-          component: () => null,
-          layout: "flush",
-          run,
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.slots.experimental_newThreadPanelAction({
+        id: "template",
+        title: "Apply template",
+        icon: "Wand",
+        component: () => null,
+        layout: "flush",
+        run,
+      });
+    });
 
     expect(captured.newThreadPanelActions).toEqual([
       {
@@ -783,20 +765,18 @@ describe("loadPluginApp", () => {
       },
     ]);
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.experimental_newThreadPanelAction({
-            id: "template",
-            title: "One",
-            component: () => null,
-          });
-          builder.slots.experimental_newThreadPanelAction({
-            id: "template",
-            title: "Two",
-            component: () => null,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.experimental_newThreadPanelAction({
+          id: "template",
+          title: "One",
+          component: () => null,
+        });
+        builder.slots.experimental_newThreadPanelAction({
+          id: "template",
+          title: "Two",
+          component: () => null,
+        });
+      }),
     ).rejects.toThrow(
       'slots.experimental_newThreadPanelAction: duplicate id "template"',
     );
@@ -805,28 +785,24 @@ describe("loadPluginApp", () => {
   it("captures, mounts, and exactly-once disposes content scripts in lifecycle order", async () => {
     const events: string[] = [];
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        for (const id of ["first", "second"] as const) {
-          builder.contentScripts.register({
-            id,
-            async mount({ pluginId, generation, signal }) {
-              await Promise.resolve();
-              events.push(`${id}:mount:${pluginId}:${generation}`);
-              signal.addEventListener(
-                "abort",
-                () => events.push(`${id}:abort`),
-                { once: true },
-              );
+    const captured = await buildApp((builder) => {
+      for (const id of ["first", "second"] as const) {
+        builder.contentScripts.register({
+          id,
+          async mount({ pluginId, generation, signal }) {
+            await Promise.resolve();
+            events.push(`${id}:mount:${pluginId}:${generation}`);
+            signal.addEventListener("abort", () => events.push(`${id}:abort`), {
+              once: true,
+            });
 
-              return () => {
-                events.push(`${id}:dispose`);
-              };
-            },
-          });
-        }
-      }),
-    );
+            return () => {
+              events.push(`${id}:dispose`);
+            };
+          },
+        });
+      }
+    });
 
     expect(captured.contentScripts.map(({ id }) => id)).toEqual([
       "first",
@@ -856,26 +832,24 @@ describe("loadPluginApp", () => {
   });
 
   it("routes clipboard writes to the content scripts or slot that mounted last", async () => {
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.contentScripts.register({
-          id: "copier",
-          async mount() {
-            await experimental_copyToClipboard({
-              text: "plain",
-              html: "<b>rich</b>",
-            });
-          },
-        });
-        builder.slots.navPanel({
-          id: "panel",
-          title: "Panel",
-          icon: "Folder",
-          path: "panel",
-          component: () => <p>panel</p>,
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.contentScripts.register({
+        id: "copier",
+        async mount() {
+          await experimental_copyToClipboard({
+            text: "plain",
+            html: "<b>rich</b>",
+          });
+        },
+      });
+      builder.slots.navPanel({
+        id: "panel",
+        title: "Panel",
+        icon: "Folder",
+        path: "panel",
+        component: () => <p>panel</p>,
+      });
+    });
 
     const mounted = await mountPluginContentScripts(captured, {
       pluginId: "demo",
@@ -911,16 +885,14 @@ describe("loadPluginApp", () => {
         >
       | undefined;
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.contentScripts.register({
-          id: "subtitle",
-          mount(context) {
-            setter = context.experimental_setThreadRowSubtitle;
-          },
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.contentScripts.register({
+        id: "subtitle",
+        mount(context) {
+          setter = context.experimental_setThreadRowSubtitle;
+        },
+      });
+    });
 
     const mounted = await mountPluginContentScripts(captured, {
       pluginId: "glance",
@@ -972,29 +944,27 @@ describe("loadPluginApp", () => {
         ) => void)
       | undefined;
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.contentScripts.register({
-          id: "thread-status",
-          mount({ experimental_setThreadRowStatus }) {
-            retainedSetter = experimental_setThreadRowStatus;
-            retainedSetter?.("  thr_source  ", {
-              icon: " AiContentGenerator01 ",
-              label: " Improving draft ",
-              tone: "running",
-            });
-            (
-              experimental_setThreadRowStatus as
-                | ((threadId: unknown, status: unknown) => void)
-                | undefined
-            )?.(42, {
-              icon: "AiContentGenerator01",
-              label: "Invalid thread",
-            });
-          },
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.contentScripts.register({
+        id: "thread-status",
+        mount({ experimental_setThreadRowStatus }) {
+          retainedSetter = experimental_setThreadRowStatus;
+          retainedSetter?.("  thr_source  ", {
+            icon: " AiContentGenerator01 ",
+            label: " Improving draft ",
+            tone: "running",
+          });
+          (
+            experimental_setThreadRowStatus as
+              | ((threadId: unknown, status: unknown) => void)
+              | undefined
+          )?.(42, {
+            icon: "AiContentGenerator01",
+            label: "Invalid thread",
+          });
+        },
+      });
+    });
 
     const mounted = await mountPluginContentScripts(captured, {
       pluginId: "prompt-shaper",
@@ -1064,16 +1034,14 @@ describe("loadPluginApp", () => {
   it("can omit the experimental thread-row status API for compatibility tests", async () => {
     let setterWasAvailable = true;
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.contentScripts.register({
-          id: "compatibility",
-          mount({ experimental_setThreadRowStatus }) {
-            setterWasAvailable = experimental_setThreadRowStatus !== undefined;
-          },
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.contentScripts.register({
+        id: "compatibility",
+        mount({ experimental_setThreadRowStatus }) {
+          setterWasAvailable = experimental_setThreadRowStatus !== undefined;
+        },
+      });
+    });
 
     const mounted = await mountPluginContentScripts(captured, {
       pluginId: "prompt-shaper",
@@ -1088,30 +1056,28 @@ describe("loadPluginApp", () => {
   it("rolls back earlier content scripts when a later mount rejects", async () => {
     const events: string[] = [];
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.contentScripts.register({
-          id: "first",
-          mount({ signal }) {
-            signal.addEventListener("abort", () => events.push("first:abort"), {
-              once: true,
-            });
-            events.push("first:mount");
+    const captured = await buildApp((builder) => {
+      builder.contentScripts.register({
+        id: "first",
+        mount({ signal }) {
+          signal.addEventListener("abort", () => events.push("first:abort"), {
+            once: true,
+          });
+          events.push("first:mount");
 
-            return () => {
-              events.push("first:dispose");
-            };
-          },
-        });
-        builder.contentScripts.register({
-          id: "broken",
-          async mount() {
-            events.push("broken:mount");
-            throw new Error("async mount failed");
-          },
-        });
-      }),
-    );
+          return () => {
+            events.push("first:dispose");
+          };
+        },
+      });
+      builder.contentScripts.register({
+        id: "broken",
+        async mount() {
+          events.push("broken:mount");
+          throw new Error("async mount failed");
+        },
+      });
+    });
 
     await expect(
       mountPluginContentScripts(captured, { pluginId: "demo" }),
@@ -1128,18 +1094,16 @@ describe("loadPluginApp", () => {
     const signals: AbortSignal[] = [];
     const cleanup = vi.fn();
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.contentScripts.register({
-          id: "window-instance",
-          mount({ signal }) {
-            signals.push(signal);
+    const captured = await buildApp((builder) => {
+      builder.contentScripts.register({
+        id: "window-instance",
+        mount({ signal }) {
+          signals.push(signal);
 
-            return cleanup;
-          },
-        });
-      }),
-    );
+          return cleanup;
+        },
+      });
+    });
 
     const windowA = await mountPluginContentScripts(captured, {
       pluginId: "demo",
@@ -1159,54 +1123,46 @@ describe("loadPluginApp", () => {
 
   it("validates content-script ids and mount functions like the host", async () => {
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.contentScripts.register({
-            id: "bad id",
-            mount: () => {},
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.contentScripts.register({
+          id: "bad id",
+          mount: () => {},
+        });
+      }),
     ).rejects.toThrow('contentScripts.register: "id" must match');
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.contentScripts.register({
-            id: "missing",
-            mount: undefined as never,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.contentScripts.register({
+          id: "missing",
+          mount: undefined as never,
+        });
+      }),
     ).rejects.toThrow('"mount" must be a function');
   });
 
   it("rejects registrations the host would reject, with the host's message", async () => {
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.navPanel({
-            id: "bad id!",
-            title: "x",
-            icon: "x",
-            path: "p",
-            component: Panel,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.navPanel({
+          id: "bad id!",
+          title: "x",
+          icon: "x",
+          path: "p",
+          component: Panel,
+        });
+      }),
     ).rejects.toThrow('slots.navPanel: "id" must match');
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.navPanel({
-            id: "panel",
-            title: "Panel",
-            icon: "FileText",
-            path: "panel",
-            component: Panel,
-            experimental_sidebarAccessory: "nope" as never,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.navPanel({
+          id: "panel",
+          title: "Panel",
+          icon: "FileText",
+          path: "panel",
+          component: Panel,
+          experimental_sidebarAccessory: "nope" as never,
+        });
+      }),
     ).rejects.toThrow(
       '"experimental_sidebarAccessory" must be a React component',
     );
@@ -1220,18 +1176,16 @@ describe("loadPluginApp", () => {
       return <span>12</span>;
     }
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.slots.navPanel({
-          id: "tasks",
-          title: "Tasks",
-          icon: "ListTodo",
-          path: "tasks",
-          component: Panel,
-          experimental_sidebarAccessory: SidebarAccessory,
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.slots.navPanel({
+        id: "tasks",
+        title: "Tasks",
+        icon: "ListTodo",
+        path: "tasks",
+        component: Panel,
+        experimental_sidebarAccessory: SidebarAccessory,
+      });
+    });
 
     expect(captured.navPanels[0]?.experimental_sidebarAccessory).toBe(
       SidebarAccessory,
@@ -1257,28 +1211,26 @@ describe("loadPluginApp", () => {
       },
     };
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.slots.navPanel({
-          id: "tasks",
-          title: "Tasks",
-          icon: "ListTodo",
-          path: "tasks",
-          component: Panel,
-          fixedTabs: [
-            {
-              panelId: "tasks",
-              id: "navigation",
-              title: "Navigation",
-              icon: "PanelRight",
-              component: Navigation,
-              layout: "flush",
-              experimental_target: targetContract,
-            },
-          ],
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.slots.navPanel({
+        id: "tasks",
+        title: "Tasks",
+        icon: "ListTodo",
+        path: "tasks",
+        component: Panel,
+        fixedTabs: [
+          {
+            panelId: "tasks",
+            id: "navigation",
+            title: "Navigation",
+            icon: "PanelRight",
+            component: Navigation,
+            layout: "flush",
+            experimental_target: targetContract,
+          },
+        ],
+      });
+    });
 
     expect(captured.navPanels[0]?.fixedTabs).toEqual([
       {
@@ -1295,30 +1247,28 @@ describe("loadPluginApp", () => {
 
   it("rejects a malformed fixed-tab target contract", async () => {
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.navPanel({
-            id: "tasks",
-            title: "Tasks",
-            icon: "ListTodo",
-            path: "tasks",
-            component: Panel,
-            fixedTabs: [
-              {
-                panelId: "tasks",
-                id: "details",
-                title: "Details",
-                icon: "Info",
-                component: Panel,
-                experimental_target: {
-                  // @ts-expect-error Runtime collector coverage for malformed JS.
-                  validate: "not-a-function",
-                },
+      buildApp((builder) => {
+        builder.slots.navPanel({
+          id: "tasks",
+          title: "Tasks",
+          icon: "ListTodo",
+          path: "tasks",
+          component: Panel,
+          fixedTabs: [
+            {
+              panelId: "tasks",
+              id: "details",
+              title: "Details",
+              icon: "Info",
+              component: Panel,
+              experimental_target: {
+                // @ts-expect-error Runtime collector coverage for malformed JS.
+                validate: "not-a-function",
               },
-            ],
-          });
-        }),
-      ),
+            },
+          ],
+        });
+      }),
     ).rejects.toThrow(
       '"experimental_target.validate" must be a function when set',
     );
@@ -1326,26 +1276,24 @@ describe("loadPluginApp", () => {
 
   it("rejects a fixed-tab reference scoped to a different nav panel", async () => {
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.navPanel({
-            id: "tasks",
-            title: "Tasks",
-            icon: "ListTodo",
-            path: "tasks",
-            component: Panel,
-            fixedTabs: [
-              {
-                panelId: "other-page",
-                id: "navigation",
-                title: "Navigation",
-                icon: "PanelRight",
-                component: Panel,
-              },
-            ],
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.navPanel({
+          id: "tasks",
+          title: "Tasks",
+          icon: "ListTodo",
+          path: "tasks",
+          component: Panel,
+          fixedTabs: [
+            {
+              panelId: "other-page",
+              id: "navigation",
+              title: "Navigation",
+              icon: "PanelRight",
+              component: Panel,
+            },
+          ],
+        });
+      }),
     ).rejects.toThrow(
       '"panelId" must match its containing navPanel id "tasks"',
     );
@@ -1353,58 +1301,54 @@ describe("loadPluginApp", () => {
 
   it("rejects a fixed-tab registration without an owner panel", async () => {
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.navPanel({
-            id: "tasks",
-            title: "Tasks",
-            icon: "ListTodo",
-            path: "tasks",
-            component: Panel,
-            fixedTabs: [
-              // @ts-expect-error Runtime collector coverage for malformed JS.
-              {
-                id: "navigation",
-                title: "Navigation",
-                icon: "PanelRight",
-                component: Panel,
-              },
-            ],
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.navPanel({
+          id: "tasks",
+          title: "Tasks",
+          icon: "ListTodo",
+          path: "tasks",
+          component: Panel,
+          fixedTabs: [
+            // @ts-expect-error Runtime collector coverage for malformed JS.
+            {
+              id: "navigation",
+              title: "Navigation",
+              icon: "PanelRight",
+              component: Panel,
+            },
+          ],
+        });
+      }),
     ).rejects.toThrow('"panelId" must be a non-empty string');
   });
 
   it("rejects duplicate nav panel fixed tab ids", async () => {
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.navPanel({
-            id: "tasks",
-            title: "Tasks",
-            icon: "ListTodo",
-            path: "tasks",
-            component: Panel,
-            fixedTabs: [
-              {
-                panelId: "tasks",
-                id: "navigation",
-                title: "First",
-                icon: "PanelRight",
-                component: Panel,
-              },
-              {
-                panelId: "tasks",
-                id: "navigation",
-                title: "Second",
-                icon: "PanelRight",
-                component: Panel,
-              },
-            ],
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.navPanel({
+          id: "tasks",
+          title: "Tasks",
+          icon: "ListTodo",
+          path: "tasks",
+          component: Panel,
+          fixedTabs: [
+            {
+              panelId: "tasks",
+              id: "navigation",
+              title: "First",
+              icon: "PanelRight",
+              component: Panel,
+            },
+            {
+              panelId: "tasks",
+              id: "navigation",
+              title: "Second",
+              icon: "PanelRight",
+              component: Panel,
+            },
+          ],
+        });
+      }),
     ).rejects.toThrow('duplicate id "navigation"');
   });
 
@@ -1427,22 +1371,20 @@ describe("loadPluginApp", () => {
   it("mirrors host isolation for malformed composer regions and duplicate entries", async () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const malformed = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.composer.customize({
-          id: "nested",
-          actions: {} as never,
-          banners: [
-            { id: "banner", component: ComposerProbe },
-            { id: "banner", component: ComposerProbe },
-          ],
-          plusMenu: [
-            { id: "bad", label: "", run: () => {} },
-            { id: "good", label: "Good", run: () => {} },
-          ],
-        });
-      }),
-    );
+    const malformed = await buildApp((builder) => {
+      builder.composer.customize({
+        id: "nested",
+        actions: {} as never,
+        banners: [
+          { id: "banner", component: ComposerProbe },
+          { id: "banner", component: ComposerProbe },
+        ],
+        plusMenu: [
+          { id: "bad", label: "", run: () => {} },
+          { id: "good", label: "Good", run: () => {} },
+        ],
+      });
+    });
 
     expect(malformed.composerCustomizations).toEqual([
       {
@@ -1463,39 +1405,37 @@ describe("loadPluginApp", () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
     warning.mockClear();
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.composer.customize({
-          id: "reused-after-malformed",
-          actions: [
-            { id: "same-action", component: null as never },
-            { id: "same-action", component: ComposerProbe },
-          ],
-          banners: [
-            {
-              id: "same-banner",
-              chrome: "dialog" as never,
-              component: ComposerProbe,
-            },
-            { id: "same-banner", component: ComposerProbe },
-          ],
-          plusMenu: [
-            { id: "same-menu", label: "", run: () => {} },
-            { id: "same-menu", label: "Valid menu", run: () => {} },
-          ],
-          richText: {
-            effects: [
-              { id: "same-effect", className: "", match: () => [] },
-              {
-                id: "same-effect",
-                className: "valid-effect",
-                match: () => [],
-              },
-            ],
+    const captured = await buildApp((builder) => {
+      builder.composer.customize({
+        id: "reused-after-malformed",
+        actions: [
+          { id: "same-action", component: null as never },
+          { id: "same-action", component: ComposerProbe },
+        ],
+        banners: [
+          {
+            id: "same-banner",
+            chrome: "dialog" as never,
+            component: ComposerProbe,
           },
-        });
-      }),
-    );
+          { id: "same-banner", component: ComposerProbe },
+        ],
+        plusMenu: [
+          { id: "same-menu", label: "", run: () => {} },
+          { id: "same-menu", label: "Valid menu", run: () => {} },
+        ],
+        richText: {
+          effects: [
+            { id: "same-effect", className: "", match: () => [] },
+            {
+              id: "same-effect",
+              className: "valid-effect",
+              match: () => [],
+            },
+          ],
+        },
+      });
+    });
 
     const [customization] = captured.composerCustomizations;
     expect(customization?.actions?.map(({ id }) => id)).toEqual([
@@ -1518,48 +1458,42 @@ describe("loadPluginApp", () => {
 
   it("rejects invalid and duplicate messageDirective ids like the host", async () => {
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.messageDirective({
-            id: "Inline_Vis",
-            component: InlineVis,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.messageDirective({
+          id: "Inline_Vis",
+          component: InlineVis,
+        });
+      }),
     ).rejects.toThrow('slots.messageDirective: "id" must match');
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.messageDirective({
-            id: "inline-vis",
-            component: InlineVis,
-          });
-          builder.slots.messageDirective({
-            id: "inline-vis",
-            component: InlineVis,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.messageDirective({
+          id: "inline-vis",
+          component: InlineVis,
+        });
+        builder.slots.messageDirective({
+          id: "inline-vis",
+          component: InlineVis,
+        });
+      }),
     ).rejects.toThrow('slots.messageDirective: duplicate id "inline-vis"');
   });
 
   it("captures experimental_codeFenceRenderer registrations and validates them like the host", async () => {
     const FenceRenderer = () => null;
 
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.slots.experimental_codeFenceRenderer({
-          id: "generative-ui",
-          languages: ["ui", "app"],
-          component: FenceRenderer,
-        });
-        builder.slots.experimental_codeFenceRenderer({
-          id: "charts",
-          languages: ["c++", "chart.v2"],
-          component: FenceRenderer,
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.slots.experimental_codeFenceRenderer({
+        id: "generative-ui",
+        languages: ["ui", "app"],
+        component: FenceRenderer,
+      });
+      builder.slots.experimental_codeFenceRenderer({
+        id: "charts",
+        languages: ["c++", "chart.v2"],
+        component: FenceRenderer,
+      });
+    });
 
     expect(captured.codeFenceRenderers).toEqual([
       {
@@ -1615,15 +1549,11 @@ describe("loadPluginApp", () => {
 
     for (const [message, registrations] of rejected) {
       await expect(
-        loadPluginApp(
-          definePluginApp((builder) => {
-            for (const registration of registrations) {
-              builder.slots.experimental_codeFenceRenderer(
-                registration as never,
-              );
-            }
-          }),
-        ),
+        buildApp((builder) => {
+          for (const registration of registrations) {
+            builder.slots.experimental_codeFenceRenderer(registration as never);
+          }
+        }),
       ).rejects.toThrow(message);
     }
   });
@@ -1636,57 +1566,47 @@ describe("loadPluginApp", () => {
       icon: "Zap",
     });
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.messageAction({
-            id: "no-run",
-            title: "No run",
-            // @ts-expect-error deliberately invalid: run is required
-            run: undefined,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.messageAction({
+          id: "no-run",
+          title: "No run",
+          // @ts-expect-error deliberately invalid: run is required
+          run: undefined,
+        });
+      }),
     ).rejects.toThrow('slots.messageAction: "run" must be a function');
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.messageAction({
-            id: "dup",
-            title: "One",
-            run: () => {},
-          });
-          builder.slots.messageAction({
-            id: "dup",
-            title: "Two",
-            run: () => {},
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.messageAction({
+          id: "dup",
+          title: "One",
+          run: () => {},
+        });
+        builder.slots.messageAction({
+          id: "dup",
+          title: "Two",
+          run: () => {},
+        });
+      }),
     ).rejects.toThrow('slots.messageAction: duplicate id "dup"');
   });
 
   it("collects separate provider kinds and the legacy all-kinds registration", async () => {
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        for (const providerKind of [
-          "agent",
-          "machine",
-          "environment",
-        ] as const) {
-          builder.slots.experimental_providerIcon({
-            providerKind,
-            providerId: "shared",
-            icon: () => null,
-          });
-        }
-
-        // @ts-expect-error legacy plugin declaration
+    const captured = await buildApp((builder) => {
+      for (const providerKind of ["agent", "machine", "environment"] as const) {
         builder.slots.experimental_providerIcon({
+          providerKind,
           providerId: "shared",
           icon: () => null,
         });
-      }),
-    );
+      }
+
+      // @ts-expect-error legacy plugin declaration
+      builder.slots.experimental_providerIcon({
+        providerId: "shared",
+        icon: () => null,
+      });
+    });
 
     expect(
       captured.providerIcons.map(({ providerKind }) => providerKind),
@@ -1697,63 +1617,55 @@ describe("loadPluginApp", () => {
     "rejects an explicit invalid provider kind %j",
     async (providerKind) => {
       await expect(
-        loadPluginApp(
-          definePluginApp((builder) => {
-            const registration = {
-              providerKind: "agent" as const,
-              providerId: "shared",
-              icon: () => null,
-            };
+        buildApp((builder) => {
+          const registration = {
+            providerKind: "agent" as const,
+            providerId: "shared",
+            icon: () => null,
+          };
 
-            Reflect.set(registration, "providerKind", providerKind);
-            builder.slots.experimental_providerIcon(registration);
-          }),
-        ),
+          Reflect.set(registration, "providerKind", providerKind);
+          builder.slots.experimental_providerIcon(registration);
+        }),
       ).rejects.toThrow("providerKind");
     },
   );
 
   it("validates experimental_providerIcon registrations like the host", async () => {
-    const captured = await loadPluginApp(
-      definePluginApp((builder) => {
-        builder.slots.experimental_providerIcon({
-          providerKind: "agent",
-          providerId: "acp-cursor",
-          icon: () => null,
-        });
-      }),
-    );
+    const captured = await buildApp((builder) => {
+      builder.slots.experimental_providerIcon({
+        providerKind: "agent",
+        providerId: "acp-cursor",
+        icon: () => null,
+      });
+    });
 
     expect(captured.providerIcons).toHaveLength(1);
     expect(captured.providerIcons[0]?.providerId).toBe("acp-cursor");
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.experimental_providerIcon({
-            providerKind: "agent",
-            providerId: "omnyo-plugin-x/codex",
-            icon: () => null,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.experimental_providerIcon({
+          providerKind: "agent",
+          providerId: "omnyo-plugin-x/codex",
+          icon: () => null,
+        });
+      }),
     ).rejects.toThrow(
       'slots.experimental_providerIcon: "providerId" must match',
     );
     await expect(
-      loadPluginApp(
-        definePluginApp((builder) => {
-          builder.slots.experimental_providerIcon({
-            providerKind: "agent",
-            providerId: "codex",
-            icon: () => null,
-          });
-          builder.slots.experimental_providerIcon({
-            providerKind: "agent",
-            providerId: "codex",
-            icon: () => null,
-          });
-        }),
-      ),
+      buildApp((builder) => {
+        builder.slots.experimental_providerIcon({
+          providerKind: "agent",
+          providerId: "codex",
+          icon: () => null,
+        });
+        builder.slots.experimental_providerIcon({
+          providerKind: "agent",
+          providerId: "codex",
+          icon: () => null,
+        });
+      }),
     ).rejects.toThrow(
       'slots.experimental_providerIcon: duplicate id "agent:codex"',
     );

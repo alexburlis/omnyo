@@ -330,18 +330,29 @@ export function upsertPluginFormLifecycleMessage(
   });
 }
 
-function mergePluginFormLifecycleMessage(
-  existing: EventProjectionPluginFormLifecycleMessage,
-  incoming: EventProjectionPluginFormLifecycleMessage,
-): void {
+function advanceLifecycleMessage<
+  T extends { status: LifecycleStatus; lifecycle: unknown },
+>(existing: T, incoming: T): boolean {
   const wasTerminal = isTerminalLifecycleStatus(existing.status);
   existing.status = mergeLifecycleStatus(existing.status, incoming.status);
 
   if (wasTerminal) {
-    return;
+    return false;
   }
 
   existing.lifecycle = incoming.lifecycle;
+
+  return true;
+}
+
+function mergePluginFormLifecycleMessage(
+  existing: EventProjectionPluginFormLifecycleMessage,
+  incoming: EventProjectionPluginFormLifecycleMessage,
+): void {
+  if (!advanceLifecycleMessage(existing, incoming)) {
+    return;
+  }
+
   existing.title = incoming.title;
   existing.statusReason = incoming.statusReason;
   existing.presentation = incoming.presentation;
@@ -352,15 +363,10 @@ function mergeUserQuestionLifecycleMessage(
   existing: EventProjectionUserQuestionLifecycleMessage,
   incoming: EventProjectionUserQuestionLifecycleMessage,
 ): void {
-  const wasTerminal = isTerminalLifecycleStatus(existing.status);
-  const mergedStatus = mergeLifecycleStatus(existing.status, incoming.status);
-  existing.status = mergedStatus;
-
-  if (wasTerminal) {
+  if (!advanceLifecycleMessage(existing, incoming)) {
     return;
   }
 
-  existing.lifecycle = incoming.lifecycle;
   existing.questions = incoming.questions;
   existing.answers = incoming.answers;
   existing.statusReason = incoming.statusReason;
@@ -370,14 +376,7 @@ function mergePermissionGrantLifecycleMessage(
   existing: EventProjectionPermissionGrantLifecycleMessage,
   incoming: EventProjectionPermissionGrantLifecycleMessage,
 ): void {
-  const wasTerminal = isTerminalLifecycleStatus(existing.status);
-  const mergedStatus = mergeLifecycleStatus(existing.status, incoming.status);
-  existing.status = mergedStatus;
-
-  if (!wasTerminal) {
-    existing.lifecycle = incoming.lifecycle;
-  }
-
+  advanceLifecycleMessage(existing, incoming);
   existing.approvalTarget = incoming.approvalTarget;
 }
 

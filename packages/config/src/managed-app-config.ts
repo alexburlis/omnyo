@@ -187,6 +187,23 @@ function withoutRemovedCustomAcpAgents(
   );
 }
 
+export type AppManagedConfigForWrite = Omit<
+  AppManagedConfig,
+  "customModels"
+> & {
+  customModels?: unknown[];
+};
+
+const APP_MANAGED_CONFIG_COPY_KEYS = [
+  "config",
+  "sharedSkillRoots",
+  "serverUrl",
+  "serverHeaders",
+  "machineCredential",
+  "connectMachineId",
+  "stateMigration",
+] as const satisfies readonly (keyof AppManagedConfig)[];
+
 export function parseAppManagedConfig(
   rawConfig: unknown,
   options: ParseAppManagedConfigOptions = {},
@@ -201,39 +218,108 @@ export function parseAppManagedConfig(
   const customModels = parseCustomModels(parsed.customModels, options);
   const config: AppManagedConfig = {};
 
-  if (parsed.config !== undefined) {
-    config.config = parsed.config;
+  for (const key of APP_MANAGED_CONFIG_COPY_KEYS) {
+    if (parsed[key] !== undefined) {
+      Object.assign(config, { [key]: parsed[key] });
+    }
   }
 
   if (customModels !== undefined) {
     config.customModels = customModels;
   }
 
-  if (parsed.sharedSkillRoots !== undefined) {
-    config.sharedSkillRoots = parsed.sharedSkillRoots;
-  }
-
-  if (parsed.serverUrl !== undefined) {
-    config.serverUrl = parsed.serverUrl;
-  }
-
-  if (parsed.serverHeaders !== undefined) {
-    config.serverHeaders = parsed.serverHeaders;
-  }
-
-  if (parsed.machineCredential !== undefined) {
-    config.machineCredential = parsed.machineCredential;
-  }
-
-  if (parsed.connectMachineId !== undefined) {
-    config.connectMachineId = parsed.connectMachineId;
-  }
-
-  if (parsed.stateMigration !== undefined) {
-    config.stateMigration = parsed.stateMigration;
-  }
-
   return config;
+}
+
+export function parseAppManagedConfigForWrite(
+  rawConfig: unknown,
+  options: ParseAppManagedConfigOptions = {},
+): AppManagedConfigForWrite {
+  const parsedConfig = parseAppManagedConfig(rawConfig, options);
+
+  if (
+    typeof rawConfig !== "object" ||
+    rawConfig === null ||
+    Array.isArray(rawConfig)
+  ) {
+    return parsedConfig;
+  }
+
+  const configForWrite: AppManagedConfigForWrite = { ...parsedConfig };
+  const rawCustomModels: unknown = Reflect.get(rawConfig, "customModels");
+
+  if (Array.isArray(rawCustomModels)) {
+    configForWrite.customModels = rawCustomModels;
+  }
+
+  return configForWrite;
+}
+
+export function mergeAppManagedConfig(
+  currentConfig: AppManagedConfigForWrite,
+  patchConfig: AppManagedConfigForWrite,
+): AppManagedConfigForWrite {
+  const nextConfig: AppManagedConfigForWrite = { ...currentConfig };
+
+  for (const key of [
+    "serverUrl",
+    "serverHeaders",
+    "sharedSkillRoots",
+    "machineCredential",
+    "connectMachineId",
+    "stateMigration",
+    "customModels",
+  ] as const) {
+    if (patchConfig[key] !== undefined) {
+      Object.assign(nextConfig, { [key]: patchConfig[key] });
+    }
+  }
+
+  if (patchConfig.config !== undefined) {
+    nextConfig.config = {
+      ...currentConfig.config,
+      ...patchConfig.config,
+    };
+  }
+
+  return nextConfig;
+}
+
+export function pruneAppManagedConfig(
+  config: AppManagedConfigForWrite,
+): AppManagedConfigForWrite {
+  const nextConfig: AppManagedConfigForWrite = { ...config };
+
+  if (nextConfig.config && Object.keys(nextConfig.config).length === 0)
+    delete nextConfig.config;
+
+  if (nextConfig.customModels?.length === 0) delete nextConfig.customModels;
+
+  return nextConfig;
+}
+
+export function mergeAppManagedEnvFile(
+  currentConfig: AppManagedEnvFile,
+  patchConfig: AppManagedEnvFile,
+): AppManagedEnvFile {
+  const nextConfig: AppManagedEnvFile = { ...currentConfig };
+
+  if (patchConfig.env !== undefined) {
+    nextConfig.env = {
+      ...currentConfig.env,
+      ...patchConfig.env,
+    };
+  }
+
+  return nextConfig;
+}
+
+export function pruneAppManagedEnvFile(
+  config: AppManagedEnvFile,
+): AppManagedEnvFile {
+  return config.env !== undefined && Object.keys(config.env).length > 0
+    ? { env: config.env }
+    : {};
 }
 
 export function formatAppConfigPath(dataDir: string): string {

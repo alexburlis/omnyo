@@ -61,20 +61,13 @@ export function resolveEnvLoader(args: EnvLoaderArgs = {}): ResolvedEnvLoader {
 export function readRequiredEnvVar<TValue>(
   args: ReadEnvVarArgs<TValue>,
 ): TValue {
-  const rawValue = readEnvironmentValue({
-    env: args.env,
-    name: args.definition.name,
-  });
+  const value = readOptionalEnvVar(args);
 
-  if (rawValue === undefined) {
+  if (value === undefined) {
     throw new Error(`${args.definition.name} is required`);
   }
 
-  return args.definition.parse({
-    context: args.context,
-    name: args.definition.name,
-    value: rawValue,
-  });
+  return value;
 }
 
 export function readOptionalEnvVar<TValue>(
@@ -99,18 +92,5 @@ export function readOptionalEnvVar<TValue>(
 export function readEnvVarWithDefault<TValue>(
   args: ReadEnvVarWithDefaultArgs<TValue>,
 ): TValue {
-  const rawValue = readEnvironmentValue({
-    env: args.env,
-    name: args.definition.name,
-  });
-
-  if (rawValue === undefined) {
-    return args.defaultValue;
-  }
-
-  return args.definition.parse({
-    context: args.context,
-    name: args.definition.name,
-    value: rawValue,
-  });
+  return readOptionalEnvVar(args) ?? args.defaultValue;
 }

@@ -55,10 +55,16 @@ import {
   appManagedEnvFileSchema,
   formatAppConfigPath,
   formatAppEnvPath,
+  mergeAppManagedConfig,
+  mergeAppManagedEnvFile,
   parseAppManagedConfig,
+  parseAppManagedConfigForWrite,
+  pruneAppManagedConfig,
+  pruneAppManagedEnvFile,
   REMOVED_AI_SERVICE_CONFIG_KEYS,
   REMOVED_AI_SERVICE_CONFIG_MESSAGE,
   type AppManagedConfig,
+  type AppManagedConfigForWrite,
   type AppManagedConfigKey,
   type AppManagedConfigValues,
   type AppManagedEnvConfig,
@@ -298,27 +304,10 @@ type ManagedEnvFile = AppManagedEnvFile;
 
 type ManagedConfig = AppManagedConfig;
 
-type ManagedConfigForWrite = Omit<ManagedConfig, "customModels"> & {
-  customModels?: unknown[];
-};
+type ManagedConfigForWrite = AppManagedConfigForWrite;
 
 interface HostEnrollKeyRequestBody {
   hostId?: string;
-}
-
-interface CreateHostEnrollKeyRequestBodyArgs {
-  requestedHostId: string | null;
-}
-
-interface ResolveDataDirArgs {
-  env: NodeJS.ProcessEnv;
-  homeDir: string;
-}
-
-interface ResolveOmnyoAppStartContextArgs {
-  entrypointUrl: string;
-  env: NodeJS.ProcessEnv;
-  homeDir: string;
 }
 
 interface WorktreeRuntimePolicy {
@@ -327,11 +316,6 @@ interface WorktreeRuntimePolicy {
   inheritedSkillsRoots: string;
   serverBindHost: ServerBindHost;
   serverPort: number;
-}
-
-interface ResolveWorktreeRuntimePolicyArgs {
-  env: NodeJS.ProcessEnv;
-  homeDir: string;
 }
 
 interface RunOmnyoAppOptions {
@@ -448,17 +432,6 @@ type OmnyoAppCommand =
   | StartCommand
   | StopCommand;
 
-interface WaitForNamedProcessExitArgs {
-  childProcess: ChildProcess;
-  processName: ManagedProcessName;
-}
-
-interface TerminateProcessIfRunningArgs {
-  childProcess: ChildProcess;
-  processName: ManagedProcessName;
-  signal: NodeJS.Signals;
-}
-
 export interface NamedProcessExitResult {
   processName: ManagedProcessName;
   result: ProcessExitResult;
@@ -492,55 +465,11 @@ type SpawnNamedManagedProcessArgs = ManagedProcessSpawnOptions &
     | { processName: "daemon"; hostDaemonPort: number }
   );
 
-interface StartFullStackServerProcessArgs {
-  beforeStart?: () => Promise<void> | void;
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-  onSpawned?: (childProcess: ChildProcess) => void;
-  processes: ManagedFullStackProcesses;
-}
-
-interface StartDaemonProcessArgs {
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-  processes: ManagedFullStackProcesses;
-  serverUrl: string;
-}
-
-interface RestartManagedProcessArgs {
-  context: OmnyoAppStartContext;
-  delayMilliseconds: DelayMillisecondsFn;
-  isShutdownRequested: () => boolean;
-  processName: ManagedProcessName;
-  start: StartManagedProcess;
-}
-
 export type ReadServerMovedFileFn = () => Promise<ServerMovedFile | null>;
 
 type StartMovedResponderFn = (
   args: StartMovedResponderArgs,
 ) => Promise<MovedResponder | null>;
-
-interface SuperviseFullStackProcessesArgs {
-  context: OmnyoAppStartContext;
-  delayMilliseconds: DelayMillisecondsFn;
-  isHealthyServerAnswering?: (url: string) => Promise<boolean>;
-  isShutdownRequested: () => boolean;
-  onServerMoved: (
-    movedFile: ServerMovedFile,
-  ) => Promise<FullStackSupervisionResult>;
-  processes: ManagedFullStackProcesses;
-  readServerMovedFile: ReadServerMovedFileFn;
-  startDaemon: StartManagedProcess;
-  startServer: StartManagedProcess;
-}
-
-interface WaitForServerExitWhileMovedArgs {
-  delayMilliseconds: DelayMillisecondsFn;
-  isShutdownRequested: () => boolean;
-  readServerMovedFile: ReadServerMovedFileFn;
-  serverRun: ManagedProcessRun;
-}
 
 export interface ServerMoveMarkers {
   movedFile: ServerMovedFile | null;
@@ -551,29 +480,6 @@ export type ReadServerMoveMarkersFn = () => Promise<ServerMoveMarkers>;
 
 export type MovedModeResult = "shutdown" | "unlocked";
 
-interface SuperviseMovedDaemonProcessArgs {
-  context: OmnyoAppStartContext;
-  delayMilliseconds: DelayMillisecondsFn;
-  isMovedModeOver: () => boolean;
-  isServerUnlocked: () => Promise<boolean>;
-  processes: ManagedFullStackProcesses;
-  startDaemon: StartManagedProcess;
-}
-
-interface RunMovedModeArgs {
-  bindHost: ServerBindHost;
-  context: OmnyoAppStartContext;
-  delayMilliseconds: DelayMillisecondsFn;
-  findMachineService: () => Promise<string | null>;
-  isShutdownRequested: () => boolean;
-  movedFile: ServerMovedFile;
-  processes: ManagedFullStackProcesses;
-  readServerMoveMarkers: ReadServerMoveMarkersFn;
-  startDaemon: StartManagedProcess;
-  startResponder: StartMovedResponderFn;
-  waitForMarkerPoll: () => Promise<void>;
-}
-
 export type FullStackEntry = "startup" | "unlocked";
 
 interface FullStackStarters {
@@ -581,35 +487,8 @@ interface FullStackStarters {
   startServer: StartManagedProcess;
 }
 
-interface SuperviseOmnyoAppStartArgs {
-  context: OmnyoAppStartContext;
-  delayMilliseconds: DelayMillisecondsFn;
-  findMachineService: () => Promise<string | null>;
-  isShutdownRequested: () => boolean;
-  onFullStackReady?: () => Promise<void>;
-  prepareFullStack: (entry: FullStackEntry) => Promise<FullStackStarters>;
-  processes: ManagedFullStackProcesses;
-  readServerMoveMarkers: ReadServerMoveMarkersFn;
-  readServerMovedFile: ReadServerMovedFileFn;
-  serverBindHost: ServerBindHost;
-  serverListenerUrl: string;
-  shutdown: (signal: NodeJS.Signals) => Promise<void>;
-  startMovedDaemon: (movedFile: ServerMovedFile) => Promise<ManagedProcessRun>;
-  startMovedResponder: StartMovedResponderFn;
-  waitForMarkerPoll: () => Promise<void>;
-}
-
 interface ReadServerMoveMarkersArgs {
   dataDir: string;
-}
-
-interface ResolveMovedDaemonLaunchArgs {
-  entrypointUrl: string;
-  env: NodeJS.ProcessEnv;
-  homeDir: string;
-  movedFile: ServerMovedFile;
-  options: LauncherCliOptions;
-  worktreePolicy: WorktreeRuntimePolicy | null;
 }
 
 interface MovedDaemonLaunch {
@@ -618,123 +497,20 @@ interface MovedDaemonLaunch {
   serverUrl: string;
 }
 
-interface PrintMovedModeReadyOutputArgs {
-  context: OmnyoAppStartContext;
-  movedFile: ServerMovedFile;
-}
-
-interface TerminateManagedFullStackProcessesArgs {
-  processes: ManagedFullStackProcesses;
-  signal: NodeJS.Signals;
-}
-
-interface CompleteFullStackSupervisionArgs {
-  shutdownPromise: Promise<void> | null;
-  supervisionResult: FullStackSupervisionResult;
-}
-
-interface LogManagedProcessStartupFailureContextArgs {
-  context: OmnyoAppStartContext;
-  processName: ManagedProcessName;
-}
-
 export interface DelayMillisecondsArgs {
   ms: number;
-}
-
-interface WaitForServerHealthArgs {
-  childProcess: ChildProcess | null;
-  expectedLaunchId: string;
-  timeoutMs?: number;
-  url: string;
-}
-
-interface WaitForHostDaemonStatusArgs {
-  childProcess: ChildProcess | null;
-  expectedHostId: string;
-  expectedServerUrl: string;
-  port: number;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-}
-
-interface RequestHostEnrollKeyArgs {
-  requestedHostId: string | null;
-  serverUrl: string;
-}
-
-interface MaybeAddAutoJoinEnvArgs {
-  dataDir: string;
-  env: NodeJS.ProcessEnv;
-  serverUrl: string;
 }
 
 type ArtifactPath =
   | { kind: "file"; label: string; path: string }
   | { kind: "chunk-dir"; label: string; path: string };
 
-interface CreateCliEnvArgs {
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-}
-
-interface CreateSharedEnvArgs {
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-}
-
-interface CreateServerEnvArgs {
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-  install: AppInstall;
-}
-
-interface CreateServerBaseEnvArgs {
-  config: ManagedConfig;
-  env: NodeJS.ProcessEnv;
-  envFile: ManagedEnvFile;
-  serverBindHostOverride?: string;
-  performanceDiagnostics?: boolean;
-}
-
-interface CreateDaemonEnvArgs {
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-  serverUrl: string;
-}
-
 interface EnrollmentRequirements {
   enrollKey?: string;
   enrolled: boolean;
 }
 
-interface ResolveEnrollmentRequirementsArgs {
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-}
-
-interface ResolveHostDaemonServerUrlArgs {
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-}
-
-interface CreateHostDaemonJoinEnvArgs {
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-  serverUrl: string;
-}
-
-interface CreateEnvFromOptionsArgs {
-  env: NodeJS.ProcessEnv;
-  options: LauncherCliOptions;
-}
-
 interface ResolveManagedConfigArgs {
-  dataDir: string;
-}
-
-interface WriteManagedConfigArgs {
-  config: ManagedConfigForWrite;
   dataDir: string;
 }
 
@@ -745,86 +521,12 @@ interface ReadJsonConfigFileArgs<T> {
   path: string;
 }
 
-interface ResolveServerUrlArgs {
-  config: ManagedConfig;
-  defaultServerUrl: string;
-  env: NodeJS.ProcessEnv;
-  optionServerUrl?: string;
-}
-
-interface ResolveServerListenerUrlArgs {
-  bindHost: string | undefined;
-  port: number;
-}
-
-interface ApplyManagedConfigEnvArgs {
-  config: ManagedConfig;
-  env: NodeJS.ProcessEnv;
-  envFile: ManagedEnvFile;
-}
-
-interface ResolveOmnyoAppRuntimeStateArgs {
-  entrypointUrl: string;
-  env: NodeJS.ProcessEnv;
-  homeDir: string;
-  options: LauncherCliOptions;
-  serverUrlMode: "local" | "managed" | "delegated-cli";
-  worktreePolicy?: WorktreeRuntimePolicy;
-}
-
-interface RunConfigCommandArgs {
-  args: string[];
-  dataDir: string;
-  serverUrl: string;
-}
-
-interface RunEnvCommandArgs {
-  args: string[];
-  dataDir: string;
-  serverUrl: string;
-}
-
-interface RunClientCommandArgs {
-  args: string[];
-  dataDir: string;
-  hostId?: string;
-  json: boolean;
-}
-
-interface ResolveClientSshTargetHostIdArgs {
-  requestedHostId?: string;
-  serverOrigin: string;
-}
-
-interface RefreshRunningServerConfigArgs {
-  required: boolean;
-  serverUrl: string;
-}
-
-interface RunHostDaemonOnlyArgs {
-  args: string[];
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-  supervise: boolean;
-}
-
 export interface SuperviseHostDaemonProcessArgs {
   delayMilliseconds: DelayMillisecondsFn;
   firstRun: ManagedProcessRun;
   isShutdownRequested: () => boolean;
   now: () => number;
   startDaemon: () => ManagedProcessRun;
-}
-
-interface RunBundledCliCommandArgs {
-  args: string[];
-  context: OmnyoAppStartContext;
-  env: NodeJS.ProcessEnv;
-}
-
-interface AssertConfiguredServerBindHostArgs {
-  optionServerBindHost: string | undefined;
-  runtime: OmnyoAppRuntimeState;
 }
 
 interface ResolveHostDaemonCommandResult {
@@ -890,6 +592,16 @@ function chooseServerUrlOption(
   return serverUrl ?? server;
 }
 
+const STRING_CLI_OPTIONS = [
+  ["data-dir", "dataDir"],
+  ["enroll-key", "enrollKey"],
+  ["host-daemon-port", "hostDaemonPort"],
+  ["host-id", "hostId"],
+  ["join-code", "joinCode"],
+  ["server-bind-host", "serverBindHost"],
+  ["server-port", "serverPort"],
+] as const;
+
 export function parseLauncherArgs(args: string[]): ParsedLauncherArgs {
   const parsed = parseArgs({
     allowPositionals: true,
@@ -946,46 +658,18 @@ export function parseLauncherArgs(args: string[]): ParsedLauncherArgs {
     options.performanceDiagnostics = true;
   }
 
-  const dataDir = readStringOption(parsed.values["data-dir"]);
-  const enrollKey = readStringOption(parsed.values["enroll-key"]);
-  const hostDaemonPort = readStringOption(parsed.values["host-daemon-port"]);
-  const hostId = readStringOption(parsed.values["host-id"]);
-  const joinCode = readStringOption(parsed.values["join-code"]);
-  const serverBindHost = readStringOption(parsed.values["server-bind-host"]);
-  const serverPort = readStringOption(parsed.values["server-port"]);
+  for (const [cliKey, optionKey] of STRING_CLI_OPTIONS) {
+    const value = readStringOption(parsed.values[cliKey]);
+
+    if (value !== undefined) {
+      options[optionKey] = value;
+    }
+  }
 
   const serverUrl = chooseServerUrlOption(
     readStringOption(parsed.values["server-url"]),
     readStringOption(parsed.values.server),
   );
-
-  if (dataDir !== undefined) {
-    options.dataDir = dataDir;
-  }
-
-  if (enrollKey !== undefined) {
-    options.enrollKey = enrollKey;
-  }
-
-  if (hostDaemonPort !== undefined) {
-    options.hostDaemonPort = hostDaemonPort;
-  }
-
-  if (hostId !== undefined) {
-    options.hostId = hostId;
-  }
-
-  if (joinCode !== undefined) {
-    options.joinCode = joinCode;
-  }
-
-  if (serverBindHost !== undefined) {
-    options.serverBindHost = serverBindHost;
-  }
-
-  if (serverPort !== undefined) {
-    options.serverPort = serverPort;
-  }
 
   if (serverUrl !== undefined) {
     options.serverUrl = serverUrl;
@@ -997,7 +681,10 @@ export function parseLauncherArgs(args: string[]): ParsedLauncherArgs {
   };
 }
 
-export function resolveDataDir(args: ResolveDataDirArgs): string {
+export function resolveDataDir(args: {
+  env: NodeJS.ProcessEnv;
+  homeDir: string;
+}): string {
   return resolveConfiguredDataDir({
     defaultDataDir: resolveProdDataDir({ homeDir: args.homeDir }),
     env: args.env,
@@ -1018,9 +705,10 @@ function requireWorktreePolicyEnvValue(
   return value;
 }
 
-export function resolveWorktreeRuntimePolicy(
-  args: ResolveWorktreeRuntimePolicyArgs,
-): WorktreeRuntimePolicy {
+export function resolveWorktreeRuntimePolicy(args: {
+  env: NodeJS.ProcessEnv;
+  homeDir: string;
+}): WorktreeRuntimePolicy {
   const rawDataDir = requireWorktreePolicyEnvValue(args.env, "OMNYO_DATA_DIR");
 
   const rawHostDaemonPort = requireWorktreePolicyEnvValue(
@@ -1078,9 +766,10 @@ function applyWorktreeRuntimePolicy(
   return nextEnv;
 }
 
-function createEnvFromOptions(
-  args: CreateEnvFromOptionsArgs,
-): NodeJS.ProcessEnv {
+function createEnvFromOptions(args: {
+  env: NodeJS.ProcessEnv;
+  options: LauncherCliOptions;
+}): NodeJS.ProcessEnv {
   const env = { ...args.env };
 
   if (args.options.performanceDiagnostics === true) {
@@ -1149,7 +838,12 @@ function managedTerminalProxyUrl(env: NodeJS.ProcessEnv): string | undefined {
     return value;
 }
 
-function resolveServerUrl(args: ResolveServerUrlArgs): string {
+function resolveServerUrl(args: {
+  config: ManagedConfig;
+  defaultServerUrl: string;
+  env: NodeJS.ProcessEnv;
+  optionServerUrl?: string;
+}): string {
   return (
     toOptionalString(args.optionServerUrl) ??
     args.config.serverUrl ??
@@ -1158,17 +852,20 @@ function resolveServerUrl(args: ResolveServerUrlArgs): string {
   );
 }
 
-export function resolveServerListenerUrl(
-  args: ResolveServerListenerUrlArgs,
-): string {
+export function resolveServerListenerUrl(args: {
+  bindHost: string | undefined;
+  port: number;
+}): string {
   const bindHost = parseServerBindHost(args.bindHost ?? OMNYO_LOOPBACK_HOST);
 
   return `http://${bindHost}:${String(args.port)}`;
 }
 
-function applyManagedConfigEnv(
-  args: ApplyManagedConfigEnvArgs,
-): NodeJS.ProcessEnv {
+function applyManagedConfigEnv(args: {
+  config: ManagedConfig;
+  env: NodeJS.ProcessEnv;
+  envFile: ManagedEnvFile;
+}): NodeJS.ProcessEnv {
   return {
     ...args.env,
     ...(args.config.serverHeaders !== undefined ||
@@ -1186,7 +883,13 @@ function applyManagedConfigEnv(
   };
 }
 
-function createServerBaseEnv(args: CreateServerBaseEnvArgs): NodeJS.ProcessEnv {
+function createServerBaseEnv(args: {
+  config: ManagedConfig;
+  env: NodeJS.ProcessEnv;
+  envFile: ManagedEnvFile;
+  serverBindHostOverride?: string;
+  performanceDiagnostics?: boolean;
+}): NodeJS.ProcessEnv {
   return {
     ...args.env,
     ...args.config.config,
@@ -1240,10 +943,6 @@ function readManagedConfig(
   });
 }
 
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 const launcherConfigWarningLogger = {
   warn(fields: Record<string, unknown>, message: string): void {
     process.stderr.write(`${message}: ${JSON.stringify(fields)}\n`);
@@ -1256,23 +955,10 @@ function readManagedConfigForWrite(
   return readJsonConfigFile<ManagedConfigForWrite>({
     label: "omnyo-app config",
     missing: {},
-    parse: (parsedJson) => {
-      const parsedConfig = parseAppManagedConfig(parsedJson, {
+    parse: (parsedJson) =>
+      parseAppManagedConfigForWrite(parsedJson, {
         logger: launcherConfigWarningLogger,
-      });
-
-      if (!isJsonObject(parsedJson)) {
-        return parsedConfig;
-      }
-
-      const configForWrite: ManagedConfigForWrite = { ...parsedConfig };
-
-      if (Array.isArray(parsedJson.customModels)) {
-        configForWrite.customModels = parsedJson.customModels;
-      }
-
-      return configForWrite;
-    },
+      }),
     path: formatAppConfigPath(args.dataDir),
   });
 }
@@ -1309,89 +995,6 @@ function createManagedConfigValuePatch(
   return config;
 }
 
-function mergeManagedConfig(
-  currentConfig: ManagedConfigForWrite,
-  patchConfig: ManagedConfigForWrite,
-): ManagedConfigForWrite {
-  const nextConfig: ManagedConfigForWrite = {
-    ...currentConfig,
-  };
-
-  if (patchConfig.serverUrl !== undefined) {
-    nextConfig.serverUrl = patchConfig.serverUrl;
-  }
-
-  if (patchConfig.serverHeaders !== undefined) {
-    nextConfig.serverHeaders = patchConfig.serverHeaders;
-  }
-
-  if (patchConfig.sharedSkillRoots !== undefined) {
-    nextConfig.sharedSkillRoots = patchConfig.sharedSkillRoots;
-  }
-
-  if (patchConfig.machineCredential !== undefined) {
-    nextConfig.machineCredential = patchConfig.machineCredential;
-  }
-
-  if (patchConfig.connectMachineId !== undefined) {
-    nextConfig.connectMachineId = patchConfig.connectMachineId;
-  }
-
-  if (patchConfig.config !== undefined) {
-    nextConfig.config = {
-      ...currentConfig.config,
-      ...patchConfig.config,
-    };
-  }
-
-  if (patchConfig.customModels !== undefined) {
-    nextConfig.customModels = patchConfig.customModels;
-  }
-
-  return nextConfig;
-}
-
-function pruneManagedConfig(
-  config: ManagedConfigForWrite,
-): ManagedConfigForWrite {
-  const nextConfig: ManagedConfigForWrite = { ...config };
-
-  if (nextConfig.config && Object.keys(nextConfig.config).length === 0)
-    delete nextConfig.config;
-
-  if (nextConfig.customModels?.length === 0) delete nextConfig.customModels;
-
-  return nextConfig;
-}
-
-function mergeManagedEnvFile(
-  currentConfig: ManagedEnvFile,
-  patchConfig: ManagedEnvFile,
-): ManagedEnvFile {
-  const nextConfig: ManagedEnvFile = {
-    ...currentConfig,
-  };
-
-  if (patchConfig.env !== undefined) {
-    nextConfig.env = {
-      ...currentConfig.env,
-      ...patchConfig.env,
-    };
-  }
-
-  return nextConfig;
-}
-
-function pruneManagedEnvFile(config: ManagedEnvFile): ManagedEnvFile {
-  const nextConfig: ManagedEnvFile = {};
-
-  if (config.env !== undefined && Object.keys(config.env).length > 0) {
-    nextConfig.env = config.env;
-  }
-
-  return nextConfig;
-}
-
 async function mutateManagedConfig(
   dataDir: string,
   mutate: (current: ManagedConfigForWrite) => ManagedConfigForWrite,
@@ -1403,7 +1006,7 @@ async function mutateManagedConfig(
       const next = mutate(current);
       validateManagedConfigForWrite(next);
 
-      return pruneManagedConfig(next);
+      return pruneAppManagedConfig(next);
     },
   });
 }
@@ -1415,7 +1018,7 @@ async function mutateManagedEnv(
   await mutateManagedJsonFile({
     path: formatAppEnvPath(dataDir),
     read: () => readManagedEnvFile({ dataDir }),
-    mutate: (current) => pruneManagedEnvFile(mutate(current)),
+    mutate: (current) => pruneAppManagedEnvFile(mutate(current)),
   });
 }
 
@@ -1457,10 +1060,13 @@ function validateManagedConfigForWrite(config: ManagedConfigForWrite): void {
   }
 }
 
-async function writeManagedConfig(args: WriteManagedConfigArgs): Promise<void> {
+async function writeManagedConfig(args: {
+  config: ManagedConfigForWrite;
+  dataDir: string;
+}): Promise<void> {
   validateManagedConfigForWrite(args.config);
   await mutateManagedConfig(args.dataDir, (current) =>
-    mergeManagedConfig(current, args.config),
+    mergeAppManagedConfig(current, args.config),
   );
 }
 
@@ -1483,9 +1089,11 @@ function runsFromSourceCheckout(entrypointUrl: string): boolean {
   return entrypointDir === resolve(entrypointDir, "..", "src");
 }
 
-export function resolveOmnyoAppStartContext(
-  args: ResolveOmnyoAppStartContextArgs,
-): OmnyoAppStartContext {
+export function resolveOmnyoAppStartContext(args: {
+  entrypointUrl: string;
+  env: NodeJS.ProcessEnv;
+  homeDir: string;
+}): OmnyoAppStartContext {
   const entrypointDir = dirname(fileURLToPath(args.entrypointUrl));
   const packageRoot = resolve(entrypointDir, "..");
   const workspaceRoot = resolve(packageRoot, "..", "..");
@@ -1538,9 +1146,14 @@ export function resolveOmnyoAppStartContext(
   };
 }
 
-export async function resolveOmnyoAppRuntimeState(
-  args: ResolveOmnyoAppRuntimeStateArgs,
-): Promise<OmnyoAppRuntimeState> {
+export async function resolveOmnyoAppRuntimeState(args: {
+  entrypointUrl: string;
+  env: NodeJS.ProcessEnv;
+  homeDir: string;
+  options: LauncherCliOptions;
+  serverUrlMode: "local" | "managed" | "delegated-cli";
+  worktreePolicy?: WorktreeRuntimePolicy;
+}): Promise<OmnyoAppRuntimeState> {
   const initialEnv = createEnvFromOptions({
     env: args.env,
     options: args.options,
@@ -1644,9 +1257,9 @@ export async function resolveOmnyoAppRuntimeState(
   };
 }
 
-export function createHostEnrollKeyRequestBody(
-  args: CreateHostEnrollKeyRequestBodyArgs,
-): HostEnrollKeyRequestBody {
+export function createHostEnrollKeyRequestBody(args: {
+  requestedHostId: string | null;
+}): HostEnrollKeyRequestBody {
   const requestBody: HostEnrollKeyRequestBody = {};
 
   if (args.requestedHostId !== null) {
@@ -1825,7 +1438,7 @@ function unsetManagedConfigKey(
   if (key === "OMNYO_SERVER_URL" || key === "serverUrl") {
     delete nextConfig.serverUrl;
 
-    return pruneManagedConfig(nextConfig);
+    return pruneAppManagedConfig(nextConfig);
   }
 
   const nextConfigValues: ManagedConfigValues = {
@@ -1835,7 +1448,7 @@ function unsetManagedConfigKey(
   delete nextConfigValues[key];
   nextConfig.config = nextConfigValues;
 
-  return pruneManagedConfig(nextConfig);
+  return pruneAppManagedConfig(nextConfig);
 }
 
 function resolveManagedEnvKey(rawKey: string): string {
@@ -1873,7 +1486,7 @@ function unsetManagedEnvKey(
   delete nextEnv[key];
   nextConfig.env = nextEnv;
 
-  return pruneManagedEnvFile(nextConfig);
+  return pruneAppManagedEnvFile(nextConfig);
 }
 
 function formatManagedConfig(config: ManagedConfig): string {
@@ -1924,9 +1537,10 @@ function formatClientHost(host: ClientHost): string {
     : `${host.id} (${host.name})`;
 }
 
-async function resolveClientSshTargetHostId(
-  args: ResolveClientSshTargetHostIdArgs,
-): Promise<string> {
+async function resolveClientSshTargetHostId(args: {
+  requestedHostId?: string;
+  serverOrigin: string;
+}): Promise<string> {
   if (args.requestedHostId !== undefined) {
     return args.requestedHostId;
   }
@@ -2043,9 +1657,10 @@ function formatClientSshTargets(config: ClientConfig, json: boolean): string {
     : "No client SSH targets set.\n";
 }
 
-async function refreshRunningServerConfig(
-  args: RefreshRunningServerConfigArgs,
-): Promise<boolean> {
+async function refreshRunningServerConfig(args: {
+  required: boolean;
+  serverUrl: string;
+}): Promise<boolean> {
   const reloadUrl = new URL("/api/v1/system/config/reload", args.serverUrl);
   let response: Response;
 
@@ -2149,27 +1764,75 @@ async function refreshRunningServerConfigAfterWrite(
   );
 }
 
-async function runConfigCommand(args: RunConfigCommandArgs): Promise<void> {
-  const commandArgs = args.args;
+async function runManagedKeyValueCommand<TKey extends string>(args: {
+  commandArgs: string[];
+  dataDir: string;
+  serverUrl: string;
+  source: "config" | "env";
+  filePath: string;
+  emptyValueMessage: string;
+  list: () => Promise<string>;
+  printHelp: () => void;
+  resolveKey: (rawKey: string) => TKey;
+  unsetKey: (key: TKey) => Promise<void>;
+  setKey: (key: TKey, value: string) => Promise<void>;
+}): Promise<void> {
+  const { commandArgs } = args;
 
   if (
     commandArgs.length === 0 ||
     (commandArgs.length === 1 && commandArgs[0] === CONFIG_LIST_COMMAND)
   ) {
-    process.stdout.write(
-      formatManagedConfig(await readManagedConfig({ dataDir: args.dataDir })),
-    );
+    process.stdout.write(await args.list());
 
     return;
   }
 
   if (commandArgs.length === 1 && isHelpArgument(commandArgs[0])) {
-    printConfigHelp(args.dataDir);
+    args.printHelp();
 
     return;
   }
 
-  if (commandArgs.length === 1 && commandArgs[0] === CONFIG_REFRESH_COMMAND) {
+  if (commandArgs[0] === CONFIG_UNSET_COMMAND) {
+    if (commandArgs.length !== 2) {
+      throw new Error(`Usage: omnyo-app ${args.source} unset <key>`);
+    }
+
+    const key = args.resolveKey(commandArgs[1]);
+    await args.unsetKey(key);
+    process.stdout.write(`Unset ${key} in ${args.filePath}\n`);
+    await refreshRunningServerConfigAfterWrite(
+      args.serverUrl,
+      args.source,
+      key,
+    );
+
+    return;
+  }
+
+  if (commandArgs[0] !== SET_COMMAND || commandArgs.length !== 3) {
+    throw new Error(`Usage: omnyo-app ${args.source} set <key> <value>`);
+  }
+
+  const key = args.resolveKey(commandArgs[1]);
+  const value = commandArgs[2].trim();
+
+  if (value.length === 0) {
+    throw new Error(args.emptyValueMessage);
+  }
+
+  await args.setKey(key, value);
+  process.stdout.write(`Set ${key} in ${args.filePath}\n`);
+  await refreshRunningServerConfigAfterWrite(args.serverUrl, args.source, key);
+}
+
+async function runConfigCommand(args: {
+  args: string[];
+  dataDir: string;
+  serverUrl: string;
+}): Promise<void> {
+  if (args.args.length === 1 && args.args[0] === CONFIG_REFRESH_COMMAND) {
     await refreshRunningServerConfig({
       required: true,
       serverUrl: args.serverUrl,
@@ -2189,101 +1852,69 @@ async function runConfigCommand(args: RunConfigCommandArgs): Promise<void> {
     return;
   }
 
-  if (commandArgs[0] === CONFIG_UNSET_COMMAND) {
-    if (commandArgs.length !== 2) {
-      throw new Error("Usage: omnyo-app config unset <key>");
-    }
-
-    const key = resolveManagedConfigKey(commandArgs[1]);
-    await mutateManagedConfig(args.dataDir, (current) =>
-      unsetManagedConfigKey(current, key),
-    );
-    process.stdout.write(
-      `Unset ${key} in ${formatAppConfigPath(args.dataDir)}\n`,
-    );
-    await refreshRunningServerConfigAfterWrite(args.serverUrl, "config", key);
-
-    return;
-  }
-
-  if (commandArgs[0] !== SET_COMMAND || commandArgs.length !== 3) {
-    throw new Error("Usage: omnyo-app config set <key> <value>");
-  }
-
-  const value = commandArgs[2].trim();
-
-  if (value.length === 0) {
-    throw new Error("Config value must not be empty. Use unset to remove it.");
-  }
-
-  const key = resolveManagedConfigKey(commandArgs[1]);
-  await writeManagedConfig({
-    config: createManagedConfigPatch(key, value),
+  await runManagedKeyValueCommand({
+    commandArgs: args.args,
     dataDir: args.dataDir,
+    serverUrl: args.serverUrl,
+    source: "config",
+    filePath: formatAppConfigPath(args.dataDir),
+    emptyValueMessage:
+      "Config value must not be empty. Use unset to remove it.",
+    list: async () =>
+      formatManagedConfig(await readManagedConfig({ dataDir: args.dataDir })),
+    printHelp: () => printConfigHelp(args.dataDir),
+    resolveKey: resolveManagedConfigKey,
+    unsetKey: (key) =>
+      mutateManagedConfig(args.dataDir, (current) =>
+        unsetManagedConfigKey(current, key),
+      ),
+    setKey: (key, value) =>
+      writeManagedConfig({
+        config: createManagedConfigPatch(key, value),
+        dataDir: args.dataDir,
+      }),
   });
-  process.stdout.write(`Set ${key} in ${formatAppConfigPath(args.dataDir)}\n`);
-  await refreshRunningServerConfigAfterWrite(args.serverUrl, "config", key);
 }
 
-async function runEnvCommand(args: RunEnvCommandArgs): Promise<void> {
-  const commandArgs = args.args;
-
-  if (
-    commandArgs.length === 0 ||
-    (commandArgs.length === 1 && commandArgs[0] === CONFIG_LIST_COMMAND)
-  ) {
-    process.stdout.write(
+async function runEnvCommand(args: {
+  args: string[];
+  dataDir: string;
+  serverUrl: string;
+}): Promise<void> {
+  await runManagedKeyValueCommand({
+    commandArgs: args.args,
+    dataDir: args.dataDir,
+    serverUrl: args.serverUrl,
+    source: "env",
+    filePath: formatAppEnvPath(args.dataDir),
+    emptyValueMessage: "Env value must not be empty. Use unset to remove it.",
+    list: async () =>
       formatManagedEnv(await readManagedEnvFile({ dataDir: args.dataDir })),
-    );
+    printHelp: () => printEnvHelp(args.dataDir),
+    resolveKey: resolveManagedEnvKey,
+    unsetKey: (key) =>
+      mutateManagedEnv(args.dataDir, (current) =>
+        unsetManagedEnvKey(current, key),
+      ),
+    setKey: async (key, value) => {
+      if (key === "OMNYO_SERVER_BIND_HOST") {
+        parseServerBindHost(value);
+      }
 
-    return;
-  }
-
-  if (commandArgs.length === 1 && isHelpArgument(commandArgs[0])) {
-    printEnvHelp(args.dataDir);
-
-    return;
-  }
-
-  if (commandArgs[0] === CONFIG_UNSET_COMMAND) {
-    if (commandArgs.length !== 2) {
-      throw new Error("Usage: omnyo-app env unset <key>");
-    }
-
-    const key = resolveManagedEnvKey(commandArgs[1]);
-    await mutateManagedEnv(args.dataDir, (current) =>
-      unsetManagedEnvKey(current, key),
-    );
-    process.stdout.write(`Unset ${key} in ${formatAppEnvPath(args.dataDir)}\n`);
-    await refreshRunningServerConfigAfterWrite(args.serverUrl, "env", key);
-
-    return;
-  }
-
-  if (commandArgs[0] !== SET_COMMAND || commandArgs.length !== 3) {
-    throw new Error("Usage: omnyo-app env set <key> <value>");
-  }
-
-  const key = resolveManagedEnvKey(commandArgs[1]);
-  const value = commandArgs[2].trim();
-
-  if (value.length === 0) {
-    throw new Error("Env value must not be empty. Use unset to remove it.");
-  }
-
-  if (key === "OMNYO_SERVER_BIND_HOST") {
-    parseServerBindHost(value);
-  }
-
-  const patch = createManagedEnvPatch(key, value);
-  await mutateManagedEnv(args.dataDir, (current) =>
-    mergeManagedEnvFile(current, patch),
-  );
-  process.stdout.write(`Set ${key} in ${formatAppEnvPath(args.dataDir)}\n`);
-  await refreshRunningServerConfigAfterWrite(args.serverUrl, "env", key);
+      const patch = createManagedEnvPatch(key, value);
+      await mutateManagedEnv(args.dataDir, (current) =>
+        mergeAppManagedEnvFile(current, patch),
+      );
+    },
+  });
 }
 
-async function runClientCommand(args: RunClientCommandArgs): Promise<void> {
+async function runClientCommand(args: {
+  args: string[];
+  dataDir: string;
+  hostId?: string;
+  json: boolean;
+}): Promise<void> {
   const commandArgs = args.args;
 
   if (
@@ -2505,9 +2136,10 @@ async function requireExpectedHostDaemonId(args: {
   return hostId;
 }
 
-async function requestMatchingHostEnrollKey(
-  args: RequestHostEnrollKeyArgs,
-): Promise<HostEnrollKeyResponse> {
+async function requestMatchingHostEnrollKey(args: {
+  requestedHostId: string | null;
+  serverUrl: string;
+}): Promise<HostEnrollKeyResponse> {
   const response = await fetch(`${args.serverUrl}/internal/hosts/enroll-key`, {
     body: JSON.stringify(
       createHostEnrollKeyRequestBody({
@@ -2543,9 +2175,11 @@ async function requestMatchingHostEnrollKey(
   return enrollKeyResponse;
 }
 
-async function maybeAddAutoJoinEnv(
-  args: MaybeAddAutoJoinEnvArgs,
-): Promise<NodeJS.ProcessEnv> {
+async function maybeAddAutoJoinEnv(args: {
+  dataDir: string;
+  env: NodeJS.ProcessEnv;
+  serverUrl: string;
+}): Promise<NodeJS.ProcessEnv> {
   if (toOptionalString(args.env.OMNYO_HOST_ENROLL_KEY) !== undefined) {
     return args.env;
   }
@@ -2600,9 +2234,12 @@ async function isHealthyServerAnswering(url: string): Promise<boolean> {
   }
 }
 
-export async function waitForServerHealth(
-  args: WaitForServerHealthArgs,
-): Promise<void> {
+export async function waitForServerHealth(args: {
+  childProcess: ChildProcess | null;
+  expectedLaunchId: string;
+  timeoutMs?: number;
+  url: string;
+}): Promise<void> {
   const timeoutMs = args.timeoutMs ?? HEALTH_CHECK_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   let foreignServerAnswered = false;
@@ -2651,9 +2288,14 @@ function normalizeServerUrlForComparison(serverUrl: string): string {
   return url.href.replace(/\/$/u, "");
 }
 
-export async function waitForHostDaemonStatus(
-  args: WaitForHostDaemonStatusArgs,
-): Promise<void> {
+export async function waitForHostDaemonStatus(args: {
+  childProcess: ChildProcess | null;
+  expectedHostId: string;
+  expectedServerUrl: string;
+  port: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<void> {
   const timeoutMs = args.timeoutMs ?? HEALTH_CHECK_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
 
@@ -2758,9 +2400,10 @@ function spawnNamedManagedProcess(
   };
 }
 
-async function waitForNamedProcessExit(
-  args: WaitForNamedProcessExitArgs,
-): Promise<NamedProcessExitResult> {
+async function waitForNamedProcessExit(args: {
+  childProcess: ChildProcess;
+  processName: ManagedProcessName;
+}): Promise<NamedProcessExitResult> {
   return {
     processName: args.processName,
     result: await waitForProcessExit(args.childProcess),
@@ -2801,9 +2444,11 @@ function delayMilliseconds(args: DelayMillisecondsArgs): Promise<void> {
   });
 }
 
-async function terminateProcessIfRunning(
-  args: TerminateProcessIfRunningArgs,
-): Promise<void> {
+async function terminateProcessIfRunning(args: {
+  childProcess: ChildProcess;
+  processName: ManagedProcessName;
+  signal: NodeJS.Signals;
+}): Promise<void> {
   if (hasProcessExited(args.childProcess)) {
     return;
   }
@@ -2834,7 +2479,10 @@ async function terminateProcessIfRunning(
   });
 }
 
-function createSharedEnv(args: CreateSharedEnvArgs): NodeJS.ProcessEnv {
+function createSharedEnv(args: {
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+}): NodeJS.ProcessEnv {
   return {
     ...args.env,
     OMNYO_APP_VERSION: args.context.appVersion,
@@ -2862,7 +2510,11 @@ function resolveOwnAppInstall(args: {
   });
 }
 
-export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
+export function createServerEnv(args: {
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+  install: AppInstall;
+}): NodeJS.ProcessEnv {
   const inheritedEnv = { ...args.env };
   delete inheritedEnv[APP_INSTALL_KIND_ENV_NAME];
   delete inheritedEnv[APP_SOURCE_COMMIT_ENV_NAME];
@@ -2882,7 +2534,11 @@ export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
   };
 }
 
-export function createDaemonEnv(args: CreateDaemonEnvArgs): NodeJS.ProcessEnv {
+export function createDaemonEnv(args: {
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+  serverUrl: string;
+}): NodeJS.ProcessEnv {
   return {
     ...stripThreadContextEnv(args.env),
     OMNYO_APP_VERSION: args.context.appVersion,
@@ -2895,7 +2551,10 @@ export function createDaemonEnv(args: CreateDaemonEnvArgs): NodeJS.ProcessEnv {
   };
 }
 
-function createCliEnv(args: CreateCliEnvArgs): NodeJS.ProcessEnv {
+function createCliEnv(args: {
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+}): NodeJS.ProcessEnv {
   const cliEnv: NodeJS.ProcessEnv = {
     ...args.env,
     OMNYO_APP_VERSION: args.context.appVersion,
@@ -2915,15 +2574,21 @@ function createCliEnv(args: CreateCliEnvArgs): NodeJS.ProcessEnv {
   return cliEnv;
 }
 
-function resolveHostDaemonServerUrl(
-  args: ResolveHostDaemonServerUrlArgs,
-): string {
+function resolveHostDaemonServerUrl(args: {
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+}): string {
   return toOptionalString(args.env.OMNYO_SERVER_URL) ?? args.context.serverUrl;
 }
 
-export async function resolveMovedDaemonLaunch(
-  args: ResolveMovedDaemonLaunchArgs,
-): Promise<MovedDaemonLaunch> {
+export async function resolveMovedDaemonLaunch(args: {
+  entrypointUrl: string;
+  env: NodeJS.ProcessEnv;
+  homeDir: string;
+  movedFile: ServerMovedFile;
+  options: LauncherCliOptions;
+  worktreePolicy: WorktreeRuntimePolicy | null;
+}): Promise<MovedDaemonLaunch> {
   const options: LauncherCliOptions = { ...args.options };
   delete options.serverUrl;
 
@@ -2954,9 +2619,10 @@ export async function resolveMovedDaemonLaunch(
   };
 }
 
-function resolveEnrollmentRequirements(
-  args: ResolveEnrollmentRequirementsArgs,
-): EnrollmentRequirements {
+function resolveEnrollmentRequirements(args: {
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+}): EnrollmentRequirements {
   const enrollKey = toOptionalString(args.env.OMNYO_HOST_ENROLL_KEY);
 
   return {
@@ -2981,9 +2647,11 @@ function resolveHostDaemonCommand(
   );
 }
 
-export async function createHostDaemonJoinEnv(
-  args: CreateHostDaemonJoinEnvArgs,
-): Promise<NodeJS.ProcessEnv> {
+export async function createHostDaemonJoinEnv(args: {
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+  serverUrl: string;
+}): Promise<NodeJS.ProcessEnv> {
   const requestedHostId =
     toOptionalString(args.env.OMNYO_HOST_ID) ??
     (await readPersistedHostId(args.context.dataDir));
@@ -3034,14 +2702,12 @@ export async function createHostDaemonJoinEnv(
   };
 }
 
-interface ResolveBundledCliLaunchArgs {
+export function resolveBundledCliLaunch(args: {
   args: string[];
   cliPath: string;
   nodePath: string;
   platform: NodeJS.Platform;
-}
-
-export function resolveBundledCliLaunch(args: ResolveBundledCliLaunchArgs): {
+}): {
   command: string;
   args: string[];
 } {
@@ -3050,9 +2716,11 @@ export function resolveBundledCliLaunch(args: ResolveBundledCliLaunchArgs): {
     : { command: args.cliPath, args: args.args };
 }
 
-export async function runBundledCliCommand(
-  args: RunBundledCliCommandArgs,
-): Promise<number> {
+export async function runBundledCliCommand(args: {
+  args: string[];
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+}): Promise<number> {
   const omnyoCliOverride = toOptionalString(args.env.OMNYO_CLI);
 
   const cliPath =
@@ -3093,9 +2761,10 @@ export async function runCli(
   });
 }
 
-async function assertConfiguredServerBindHost(
-  args: AssertConfiguredServerBindHostArgs,
-): Promise<void> {
+async function assertConfiguredServerBindHost(args: {
+  optionServerBindHost: string | undefined;
+  runtime: OmnyoAppRuntimeState;
+}): Promise<void> {
   const configuredServerBindHost =
     args.runtime.serverEnv.OMNYO_SERVER_BIND_HOST;
 
@@ -3191,7 +2860,12 @@ Exits with code 3 without starting when the server on this data directory moved 
   process.exitCode = toExitCode(await waitForProcessExit(childProcess));
 }
 
-async function runHostDaemonOnly(args: RunHostDaemonOnlyArgs): Promise<void> {
+async function runHostDaemonOnly(args: {
+  args: string[];
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+  supervise: boolean;
+}): Promise<void> {
   const command = resolveHostDaemonCommand(args.args);
   const baseDaemonEnv = args.env;
 
@@ -3355,50 +3029,100 @@ async function runHostDaemonOnly(args: RunHostDaemonOnlyArgs): Promise<void> {
   }
 }
 
+async function superviseSingleProcess(args: {
+  initialRun: ManagedProcessRun | null;
+  checkStopOnEntry?: boolean;
+  delayMilliseconds: DelayMillisecondsFn;
+  shouldStopAfterDelay: () => boolean;
+  shouldStopOnExit: (result: ProcessExitResult) => boolean | Promise<boolean>;
+  nextDelay?: (result: ProcessExitResult) => {
+    delayMs: number;
+    suffix?: string;
+  };
+  onRunCleared?: (run: ManagedProcessRun) => void;
+  restartProcess: () => Promise<ManagedProcessRun | null>;
+}): Promise<ProcessExitResult | null> {
+  let run = args.initialRun;
+
+  for (;;) {
+    if (args.checkStopOnEntry === true && args.shouldStopAfterDelay()) {
+      return null;
+    }
+
+    if (run !== null) {
+      const { result } = await run.exit;
+      args.onRunCleared?.(run);
+      run = null;
+
+      if (await args.shouldStopOnExit(result)) {
+        return result;
+      }
+
+      const plan = args.nextDelay?.(result) ?? {
+        delayMs: MANAGED_PROCESS_RESTART_RETRY_DELAY_MS,
+      };
+
+      log(
+        yellow("!"),
+        `host daemon exited with ${formatProcessExitResult(result)} - restarting host daemon${plan.suffix ?? ""}`,
+      );
+      await args.delayMilliseconds({ ms: plan.delayMs });
+
+      if (args.shouldStopAfterDelay()) {
+        return result;
+      }
+    }
+
+    run = await args.restartProcess();
+
+    if (run === null) {
+      return null;
+    }
+  }
+}
+
 export async function superviseHostDaemonProcess(
   args: SuperviseHostDaemonProcessArgs,
 ): Promise<ProcessExitResult> {
-  let run = args.firstRun;
   let startedAt = args.now();
   let backoffMs = HOST_DAEMON_RESTART_INITIAL_DELAY_MS;
 
-  for (;;) {
-    const { result } = await run.exit;
-
-    if (
+  const result = await superviseSingleProcess({
+    initialRun: args.firstRun,
+    delayMilliseconds: args.delayMilliseconds,
+    shouldStopAfterDelay: args.isShutdownRequested,
+    shouldStopOnExit: (exitResult) =>
       args.isShutdownRequested() ||
-      result.code === 0 ||
-      result.code === HOST_DAEMON_SERVICE_INSTALL_EXIT_CODE
-    ) {
-      return result;
-    }
+      exitResult.code === 0 ||
+      exitResult.code === HOST_DAEMON_SERVICE_INSTALL_EXIT_CODE,
+    nextDelay: (exitResult) => {
+      if (args.now() - startedAt >= HOST_DAEMON_RESTART_STABLE_UPTIME_MS) {
+        backoffMs = HOST_DAEMON_RESTART_INITIAL_DELAY_MS;
+      }
 
-    if (args.now() - startedAt >= HOST_DAEMON_RESTART_STABLE_UPTIME_MS) {
-      backoffMs = HOST_DAEMON_RESTART_INITIAL_DELAY_MS;
-    }
+      const restartRequested =
+        exitResult.code === HOST_DAEMON_RESTART_EXIT_CODE;
 
-    const restartRequested = result.code === HOST_DAEMON_RESTART_EXIT_CODE;
-    const delayMs = restartRequested ? 0 : backoffMs;
+      const delayMs = restartRequested ? 0 : backoffMs;
 
-    if (!restartRequested) {
-      backoffMs = Math.min(backoffMs * 2, HOST_DAEMON_RESTART_MAX_DELAY_MS);
-    }
+      if (!restartRequested) {
+        backoffMs = Math.min(backoffMs * 2, HOST_DAEMON_RESTART_MAX_DELAY_MS);
+      }
 
-    log(
-      yellow("!"),
-      `host daemon exited with ${formatProcessExitResult(result)} - restarting host daemon${
-        delayMs === 0 ? "" : ` in ${delayMs / 1_000}s`
-      }`,
-    );
-    await args.delayMilliseconds({ ms: delayMs });
+      return {
+        delayMs,
+        suffix: delayMs === 0 ? "" : ` in ${delayMs / 1_000}s`,
+      };
+    },
+    restartProcess: async () => {
+      const restarted = args.startDaemon();
+      startedAt = args.now();
 
-    if (args.isShutdownRequested()) {
-      return result;
-    }
+      return restarted;
+    },
+  });
 
-    run = args.startDaemon();
-    startedAt = args.now();
-  }
+  return result ?? { code: 0, signal: null };
 }
 
 export async function runHostDaemon(
@@ -3480,9 +3204,10 @@ CLI:
 `);
 }
 
-function logManagedProcessStartupFailureContext(
-  args: LogManagedProcessStartupFailureContextArgs,
-): void {
+function logManagedProcessStartupFailureContext(args: {
+  context: OmnyoAppStartContext;
+  processName: ManagedProcessName;
+}): void {
   if (args.processName === "server") {
     log(" ", dim(`Check logs: ${args.context.logDir}/`));
 
@@ -3493,9 +3218,13 @@ function logManagedProcessStartupFailureContext(
   log(" ", dim(`logs: ${args.context.logDir}/`));
 }
 
-export async function startFullStackServerProcess(
-  args: StartFullStackServerProcessArgs,
-): Promise<ManagedProcessRun> {
+export async function startFullStackServerProcess(args: {
+  beforeStart?: () => Promise<void> | void;
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+  onSpawned?: (childProcess: ChildProcess) => void;
+  processes: ManagedFullStackProcesses;
+}): Promise<ManagedProcessRun> {
   await args.beforeStart?.();
 
   const launchId = randomUUID();
@@ -3537,9 +3266,12 @@ export async function startFullStackServerProcess(
   }
 }
 
-async function startDaemonProcess(
-  args: StartDaemonProcessArgs,
-): Promise<ManagedProcessRun> {
+async function startDaemonProcess(args: {
+  context: OmnyoAppStartContext;
+  env: NodeJS.ProcessEnv;
+  processes: ManagedFullStackProcesses;
+  serverUrl: string;
+}): Promise<ManagedProcessRun> {
   const daemonRun = spawnNamedManagedProcess({
     args: [args.context.daemonEntry],
     command: process.execPath,
@@ -3590,9 +3322,13 @@ async function startDaemonProcess(
   }
 }
 
-async function restartManagedProcess(
-  args: RestartManagedProcessArgs,
-): Promise<ManagedProcessRun | null> {
+async function restartManagedProcess(args: {
+  context: OmnyoAppStartContext;
+  delayMilliseconds: DelayMillisecondsFn;
+  isShutdownRequested: () => boolean;
+  processName: ManagedProcessName;
+  start: StartManagedProcess;
+}): Promise<ManagedProcessRun | null> {
   while (!args.isShutdownRequested()) {
     beginStep(`Restarting ${formatManagedProcessLabel(args.processName)}`);
 
@@ -3626,9 +3362,10 @@ async function restartManagedProcess(
   return null;
 }
 
-export async function terminateManagedFullStackProcesses(
-  args: TerminateManagedFullStackProcessesArgs,
-): Promise<void> {
+export async function terminateManagedFullStackProcesses(args: {
+  processes: ManagedFullStackProcesses;
+  signal: NodeJS.Signals;
+}): Promise<void> {
   const terminationPromises: Promise<void>[] = [];
   const serverRun = args.processes.serverRun;
   const daemonRun = args.processes.daemonRun;
@@ -3644,9 +3381,12 @@ export async function terminateManagedFullStackProcesses(
   await Promise.all(terminationPromises);
 }
 
-async function waitForServerExitWhileMoved(
-  args: WaitForServerExitWhileMovedArgs,
-): Promise<NamedProcessExitResult | null> {
+async function waitForServerExitWhileMoved(args: {
+  delayMilliseconds: DelayMillisecondsFn;
+  isShutdownRequested: () => boolean;
+  readServerMovedFile: ReadServerMovedFileFn;
+  serverRun: ManagedProcessRun;
+}): Promise<NamedProcessExitResult | null> {
   const serverExit = args.serverRun.exit.then(
     (exit): NamedProcessExitResult | null => exit,
   );
@@ -3685,9 +3425,19 @@ async function waitForServerExitWhileMoved(
   return null;
 }
 
-export async function superviseFullStackProcesses(
-  args: SuperviseFullStackProcessesArgs,
-): Promise<FullStackSupervisionResult> {
+export async function superviseFullStackProcesses(args: {
+  context: OmnyoAppStartContext;
+  delayMilliseconds: DelayMillisecondsFn;
+  isHealthyServerAnswering?: (url: string) => Promise<boolean>;
+  isShutdownRequested: () => boolean;
+  onServerMoved: (
+    movedFile: ServerMovedFile,
+  ) => Promise<FullStackSupervisionResult>;
+  processes: ManagedFullStackProcesses;
+  readServerMovedFile: ReadServerMovedFileFn;
+  startDaemon: StartManagedProcess;
+  startServer: StartManagedProcess;
+}): Promise<FullStackSupervisionResult> {
   while (!args.isShutdownRequested()) {
     const serverRun = args.processes.serverRun;
 
@@ -3842,53 +3592,41 @@ function isServerUnlockedByMarkers(markers: ServerMoveMarkers): boolean {
   return markers.movedFile === null && !markers.pendingMoveImport;
 }
 
-async function superviseMovedDaemonProcess(
-  args: SuperviseMovedDaemonProcessArgs,
-): Promise<void> {
-  while (!args.isMovedModeOver()) {
-    const daemonRun = args.processes.daemonRun;
-
-    if (daemonRun !== null) {
-      const exitedDaemon = await daemonRun.exit;
-
+async function superviseMovedDaemonProcess(args: {
+  context: OmnyoAppStartContext;
+  delayMilliseconds: DelayMillisecondsFn;
+  isMovedModeOver: () => boolean;
+  isServerUnlocked: () => Promise<boolean>;
+  processes: ManagedFullStackProcesses;
+  startDaemon: StartManagedProcess;
+}): Promise<void> {
+  await superviseSingleProcess({
+    initialRun: args.processes.daemonRun,
+    checkStopOnEntry: true,
+    delayMilliseconds: args.delayMilliseconds,
+    shouldStopAfterDelay: args.isMovedModeOver,
+    shouldStopOnExit: async () =>
+      args.isMovedModeOver() || (await args.isServerUnlocked()),
+    onRunCleared: (daemonRun) => {
       if (args.processes.daemonRun === daemonRun) {
         args.processes.daemonRun = null;
       }
-
-      if (args.isMovedModeOver() || (await args.isServerUnlocked())) {
-        return;
-      }
-
-      log(
-        yellow("!"),
-        `host daemon exited with ${formatProcessExitResult(
-          exitedDaemon.result,
-        )} - restarting host daemon`,
-      );
-      await args.delayMilliseconds({
-        ms: MANAGED_PROCESS_RESTART_RETRY_DELAY_MS,
-      });
-
-      if (args.isMovedModeOver()) {
-        return;
-      }
-    }
-
-    const restartedDaemon = await restartManagedProcess({
-      context: args.context,
-      delayMilliseconds: args.delayMilliseconds,
-      isShutdownRequested: args.isMovedModeOver,
-      processName: "daemon",
-      start: args.startDaemon,
-    });
-
-    if (restartedDaemon === null) {
-      return;
-    }
-  }
+    },
+    restartProcess: () =>
+      restartManagedProcess({
+        context: args.context,
+        delayMilliseconds: args.delayMilliseconds,
+        isShutdownRequested: args.isMovedModeOver,
+        processName: "daemon",
+        start: args.startDaemon,
+      }),
+  });
 }
 
-function printMovedModeReadyOutput(args: PrintMovedModeReadyOutputArgs): void {
+function printMovedModeReadyOutput(args: {
+  context: OmnyoAppStartContext;
+  movedFile: ServerMovedFile;
+}): void {
   process.stdout.write("\n");
   log(green("●"), bold("Omnyo is running as a regular machine"));
   process.stdout.write("\n");
@@ -3907,9 +3645,19 @@ function printMovedModeReadyOutput(args: PrintMovedModeReadyOutputArgs): void {
   log(" ", dim("Press Ctrl+C to stop"));
 }
 
-export async function runMovedMode(
-  args: RunMovedModeArgs,
-): Promise<MovedModeResult> {
+export async function runMovedMode(args: {
+  bindHost: ServerBindHost;
+  context: OmnyoAppStartContext;
+  delayMilliseconds: DelayMillisecondsFn;
+  findMachineService: () => Promise<string | null>;
+  isShutdownRequested: () => boolean;
+  movedFile: ServerMovedFile;
+  processes: ManagedFullStackProcesses;
+  readServerMoveMarkers: ReadServerMoveMarkersFn;
+  startDaemon: StartManagedProcess;
+  startResponder: StartMovedResponderFn;
+  waitForMarkerPoll: () => Promise<void>;
+}): Promise<MovedModeResult> {
   log(yellow("!"), formatServerMovedNotice(args.movedFile));
   await terminateManagedFullStackProcesses({
     processes: args.processes,
@@ -4124,9 +3872,23 @@ export async function runMovedMode(
   return "unlocked";
 }
 
-export async function superviseOmnyoAppStart(
-  args: SuperviseOmnyoAppStartArgs,
-): Promise<FullStackSupervisionResult> {
+export async function superviseOmnyoAppStart(args: {
+  context: OmnyoAppStartContext;
+  delayMilliseconds: DelayMillisecondsFn;
+  findMachineService: () => Promise<string | null>;
+  isShutdownRequested: () => boolean;
+  onFullStackReady?: () => Promise<void>;
+  prepareFullStack: (entry: FullStackEntry) => Promise<FullStackStarters>;
+  processes: ManagedFullStackProcesses;
+  readServerMoveMarkers: ReadServerMoveMarkersFn;
+  readServerMovedFile: ReadServerMovedFileFn;
+  serverBindHost: ServerBindHost;
+  serverListenerUrl: string;
+  shutdown: (signal: NodeJS.Signals) => Promise<void>;
+  startMovedDaemon: (movedFile: ServerMovedFile) => Promise<ManagedProcessRun>;
+  startMovedResponder: StartMovedResponderFn;
+  waitForMarkerPoll: () => Promise<void>;
+}): Promise<FullStackSupervisionResult> {
   const runFullStack = async (
     entry: FullStackEntry,
   ): Promise<FullStackSupervisionResult> => {
@@ -4239,9 +4001,10 @@ export async function superviseOmnyoAppStart(
     : enterMovedMode(initialMovedFile);
 }
 
-export async function completeFullStackSupervision(
-  args: CompleteFullStackSupervisionArgs,
-): Promise<void> {
+export async function completeFullStackSupervision(args: {
+  shutdownPromise: Promise<void> | null;
+  supervisionResult: FullStackSupervisionResult;
+}): Promise<void> {
   if (args.shutdownPromise !== null) {
     await args.shutdownPromise;
   }
@@ -4428,13 +4191,6 @@ export function shouldRunSourceAppUpdateShim(cliArgs: string[]): boolean {
   );
 }
 
-interface RunSourceAppUpdateShimArgs {
-  cliArgs: string[];
-  launcherArgs: string[];
-  prepareRuntime: () => Promise<void>;
-  repoRoot: string;
-}
-
 function resolvePackageManagerCommand(): { args: string[]; command: string } {
   const execPath = toOptionalString(process.env.npm_execpath);
 
@@ -4447,9 +4203,12 @@ function resolvePackageManagerCommand(): { args: string[]; command: string } {
     : { args: [], command: execPath };
 }
 
-export async function runSourceAppUpdateShim(
-  args: RunSourceAppUpdateShimArgs,
-): Promise<number> {
+export async function runSourceAppUpdateShim(args: {
+  cliArgs: string[];
+  launcherArgs: string[];
+  prepareRuntime: () => Promise<void>;
+  repoRoot: string;
+}): Promise<number> {
   const parsedArgs = parseLauncherArgs(args.cliArgs);
 
   const runtime = await resolveOmnyoAppRuntimeState({

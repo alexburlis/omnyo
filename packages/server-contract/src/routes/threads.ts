@@ -12,10 +12,13 @@ import {
 import {
   binaryResponse,
   defineRoute,
+  deleteRoute,
+  getRoute,
   jsonRequest,
   jsonResponse,
-  noRequest,
   optionalQueryRequest,
+  patchRoute,
+  postRoute,
   queryRequest,
 } from "@omnyo/hono-typed-routes";
 import { attentionCommandSchema } from "../api/thread-attention.js";
@@ -138,413 +141,308 @@ import {
 import type { ApiError } from "../errors.js";
 
 export const attentionRoutes = {
-  thread: defineRoute({
-    path: "/threads/:id/attention",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadAttentionSnapshot>(),
-  }),
-  snapshot: defineRoute({
-    path: "/thread-attention",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadAttentionSnapshot>(),
-  }),
-  command: defineRoute({
-    path: "/threads/:id/attention",
-    method: "post",
-    request: jsonRequest(attentionCommandSchema),
-    response: jsonResponse<ThreadAttentionResult>(),
-  }),
-  adopt: defineRoute({
-    path: "/thread-attention/adopt",
-    method: "post",
-    request: jsonRequest(
-      z.object({ pluginId: z.enum(["decisions", "needs-you"]) }),
-    ),
-    response: jsonResponse<{ imported: boolean }>(),
-  }),
+  thread: getRoute(
+    "/threads/:id/attention",
+    jsonResponse<ThreadAttentionSnapshot>(),
+  ),
+  snapshot: getRoute(
+    "/thread-attention",
+    jsonResponse<ThreadAttentionSnapshot>(),
+  ),
+  command: postRoute(
+    "/threads/:id/attention",
+    jsonRequest(attentionCommandSchema),
+    jsonResponse<ThreadAttentionResult>(),
+  ),
+  adopt: postRoute(
+    "/thread-attention/adopt",
+    jsonRequest(z.object({ pluginId: z.enum(["decisions", "needs-you"]) })),
+    jsonResponse<{ imported: boolean }>(),
+  ),
 };
 
 export const threadSectionsRoutes = {
-  list: defineRoute({
-    path: "/thread-sections",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadSectionResponse[]>(),
-  }),
-  create: defineRoute({
-    path: "/thread-sections",
-    method: "post",
-    request: jsonRequest(createThreadSectionRequestSchema),
-    response: [
+  list: getRoute("/thread-sections", jsonResponse<ThreadSectionResponse[]>()),
+  create: postRoute(
+    "/thread-sections",
+    jsonRequest(createThreadSectionRequestSchema),
+    [
       jsonResponse<ThreadSectionResponse>({ status: 201 }),
       jsonResponse<ApiError>({ status: 409 }),
     ],
-  }),
-  update: defineRoute({
-    path: "/thread-sections",
-    method: "patch",
-    request: jsonRequest(updateThreadSectionRequestSchema),
-    response: [
+  ),
+  update: patchRoute(
+    "/thread-sections",
+    jsonRequest(updateThreadSectionRequestSchema),
+    [
       jsonResponse<ThreadSectionMutationResponse>(),
       jsonResponse<ApiError>({ status: 404 }),
       jsonResponse<ApiError>({ status: 409 }),
     ],
-  }),
-  delete: defineRoute({
-    path: "/thread-sections",
-    method: "delete",
-    request: jsonRequest(deleteThreadSectionRequestSchema),
-    response: [
+  ),
+  delete: deleteRoute(
+    "/thread-sections",
+    jsonRequest(deleteThreadSectionRequestSchema),
+    [
       jsonResponse<ThreadSectionMutationResponse>(),
       jsonResponse<ApiError>({ status: 404 }),
     ],
-  }),
+  ),
 };
 
 export const threadGroupsRoutes = {
-  list: defineRoute({
-    path: "/thread-groups",
-    method: "get",
-    request: queryRequest(threadGroupListQuerySchema),
-    response: jsonResponse<ThreadGroupResponse[]>(),
-  }),
-  create: defineRoute({
-    path: "/thread-groups",
-    method: "post",
-    request: jsonRequest(createThreadGroupRequestSchema),
-    response: [
+  list: getRoute(
+    "/thread-groups",
+    queryRequest(threadGroupListQuerySchema),
+    jsonResponse<ThreadGroupResponse[]>(),
+  ),
+  create: postRoute(
+    "/thread-groups",
+    jsonRequest(createThreadGroupRequestSchema),
+    [
       jsonResponse<CreateThreadGroupResponse>({ status: 201 }),
       jsonResponse<ApiError>({ status: 404 }),
     ],
-  }),
-  update: defineRoute({
-    path: "/thread-groups",
-    method: "patch",
-    request: jsonRequest(updateThreadGroupRequestSchema),
-    response: [
+  ),
+  update: patchRoute(
+    "/thread-groups",
+    jsonRequest(updateThreadGroupRequestSchema),
+    [
       jsonResponse<ThreadGroupMutationResponse>(),
       jsonResponse<ApiError>({ status: 404 }),
     ],
-  }),
-  delete: defineRoute({
-    path: "/thread-groups",
-    method: "delete",
-    request: jsonRequest(deleteThreadGroupRequestSchema),
-    response: [
+  ),
+  delete: deleteRoute(
+    "/thread-groups",
+    jsonRequest(deleteThreadGroupRequestSchema),
+    [
       jsonResponse<ThreadGroupMutationResponse>(),
       jsonResponse<ApiError>({ status: 404 }),
     ],
-  }),
+  ),
 };
 
 export const threadsRoutes = {
-  list: defineRoute({
-    path: "/threads",
-    method: "get",
-    request: optionalQueryRequest(threadListQuerySchema),
-    response: jsonResponse<ThreadListResponse>(),
-  }),
-  count: defineRoute({
-    path: "/threads/count",
-    method: "get",
-    request: optionalQueryRequest(threadCountQuerySchema),
-    response: jsonResponse<ThreadCountResponse>(),
-  }),
-  running: defineRoute({
-    path: "/threads/running",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadRunningResponse>(),
-  }),
-  search: defineRoute({
-    path: "/threads/search",
-    method: "get",
-    request: queryRequest(threadSearchQuerySchema),
-    response: jsonResponse<ThreadSearchResponse>(),
-  }),
-  resolveMentions: defineRoute({
-    path: "/threads/resolve-mentions",
-    method: "post",
-    request: jsonRequest(resolveThreadMentionsRequestSchema),
-    response: jsonResponse<ResolveThreadMentionsResponse>(),
-  }),
-  create: defineRoute({
-    path: "/threads",
-    method: "post",
-    request: jsonRequest(createThreadRequestSchema),
-    response: jsonResponse<ThreadResponse>({ status: 201 }),
-  }),
-  fork: defineRoute({
-    path: "/threads/fork",
-    method: "post",
-    request: jsonRequest(forkThreadRequestSchema),
-    response: jsonResponse<ThreadResponse>({ status: 201 }),
-  }),
-  importNative: defineRoute({
-    path: "/threads/import",
-    method: "post",
-    request: jsonRequest(importNativeThreadRequestSchema),
-    response: [
+  list: getRoute(
+    "/threads",
+    optionalQueryRequest(threadListQuerySchema),
+    jsonResponse<ThreadListResponse>(),
+  ),
+  count: getRoute(
+    "/threads/count",
+    optionalQueryRequest(threadCountQuerySchema),
+    jsonResponse<ThreadCountResponse>(),
+  ),
+  running: getRoute("/threads/running", jsonResponse<ThreadRunningResponse>()),
+  search: getRoute(
+    "/threads/search",
+    queryRequest(threadSearchQuerySchema),
+    jsonResponse<ThreadSearchResponse>(),
+  ),
+  resolveMentions: postRoute(
+    "/threads/resolve-mentions",
+    jsonRequest(resolveThreadMentionsRequestSchema),
+    jsonResponse<ResolveThreadMentionsResponse>(),
+  ),
+  create: postRoute(
+    "/threads",
+    jsonRequest(createThreadRequestSchema),
+    jsonResponse<ThreadResponse>({ status: 201 }),
+  ),
+  fork: postRoute(
+    "/threads/fork",
+    jsonRequest(forkThreadRequestSchema),
+    jsonResponse<ThreadResponse>({ status: 201 }),
+  ),
+  importNative: postRoute(
+    "/threads/import",
+    jsonRequest(importNativeThreadRequestSchema),
+    [
       jsonResponse<ImportNativeThreadImportedResponse>({ status: 201 }),
       jsonResponse<ImportNativeThreadAlreadyClaimedResponse>(),
     ],
-  }),
-  nativeSessions: defineRoute({
-    path: "/threads/native-sessions",
-    method: "get",
-    request: queryRequest(nativeSessionClaimsQuerySchema),
-    response: jsonResponse<NativeSessionClaimsResponse>(),
-  }),
-  get: defineRoute({
-    path: "/threads/:id",
-    method: "get",
-    request: optionalQueryRequest(threadGetQuerySchema),
-    response: jsonResponse<ThreadResponse | ThreadWithIncludesResponse>(),
-  }),
-  update: defineRoute({
-    path: "/threads/:id",
-    method: "patch",
-    request: jsonRequest(updateThreadRequestSchema),
-    response: jsonResponse<UpdateThreadResponse>(),
-  }),
-  ancestors: defineRoute({
-    path: "/threads/ancestors",
-    method: "post",
-    request: jsonRequest(threadAncestorsListRequestSchema),
-    response: jsonResponse<ThreadAncestorsListResponse>(),
-  }),
-  descendants: defineRoute({
-    path: "/threads/descendants",
-    method: "post",
-    request: jsonRequest(threadDescendantsListRequestSchema),
-    response: jsonResponse<ThreadDescendantsListResponse>(),
-  }),
-  work: defineRoute({
-    path: "/threads/:id/work",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadWorkSummary>(),
-  }),
-  publishWork: defineRoute({
-    path: "/threads/:id/work",
-    method: "post",
-    request: jsonRequest(publishThreadWorkSchema),
-    response: jsonResponse<ThreadWorkSummary>(),
-  }),
-  archiveReady: defineRoute({
-    path: "/threads/:id/archive-ready",
-    method: "post",
-    request: jsonRequest(archiveReadyThreadRequestSchema),
-    response: jsonResponse<ThreadArchiveAllResponse>(),
-  }),
+  ),
+  nativeSessions: getRoute(
+    "/threads/native-sessions",
+    queryRequest(nativeSessionClaimsQuerySchema),
+    jsonResponse<NativeSessionClaimsResponse>(),
+  ),
+  get: getRoute(
+    "/threads/:id",
+    optionalQueryRequest(threadGetQuerySchema),
+    jsonResponse<ThreadResponse | ThreadWithIncludesResponse>(),
+  ),
+  update: patchRoute(
+    "/threads/:id",
+    jsonRequest(updateThreadRequestSchema),
+    jsonResponse<UpdateThreadResponse>(),
+  ),
+  ancestors: postRoute(
+    "/threads/ancestors",
+    jsonRequest(threadAncestorsListRequestSchema),
+    jsonResponse<ThreadAncestorsListResponse>(),
+  ),
+  descendants: postRoute(
+    "/threads/descendants",
+    jsonRequest(threadDescendantsListRequestSchema),
+    jsonResponse<ThreadDescendantsListResponse>(),
+  ),
+  work: getRoute("/threads/:id/work", jsonResponse<ThreadWorkSummary>()),
+  publishWork: postRoute(
+    "/threads/:id/work",
+    jsonRequest(publishThreadWorkSchema),
+    jsonResponse<ThreadWorkSummary>(),
+  ),
+  archiveReady: postRoute(
+    "/threads/:id/archive-ready",
+    jsonRequest(archiveReadyThreadRequestSchema),
+    jsonResponse<ThreadArchiveAllResponse>(),
+  ),
   pluginMetadata: {
-    list: defineRoute({
-      path: "/threads/plugin-metadata",
-      method: "post",
-      request: jsonRequest(pluginThreadMetadataListRequestSchema),
-      response: jsonResponse<PluginThreadMetadataListResponse>(),
-    }),
-    get: defineRoute({
-      path: "/threads/:id/plugin-metadata",
-      method: "get",
-      request: queryRequest(threadPluginMetadataQuerySchema),
-      response: jsonResponse<ThreadPluginMetadataResponse>(),
-    }),
-    update: defineRoute({
-      path: "/threads/:id/plugin-metadata",
-      method: "patch",
-      request: jsonRequest(updateThreadPluginMetadataRequestSchema),
-      response: jsonResponse<ThreadPluginMetadataResponse>(),
-    }),
+    list: postRoute(
+      "/threads/plugin-metadata",
+      jsonRequest(pluginThreadMetadataListRequestSchema),
+      jsonResponse<PluginThreadMetadataListResponse>(),
+    ),
+    get: getRoute(
+      "/threads/:id/plugin-metadata",
+      queryRequest(threadPluginMetadataQuerySchema),
+      jsonResponse<ThreadPluginMetadataResponse>(),
+    ),
+    update: patchRoute(
+      "/threads/:id/plugin-metadata",
+      jsonRequest(updateThreadPluginMetadataRequestSchema),
+      jsonResponse<ThreadPluginMetadataResponse>(),
+    ),
   },
-  delete: defineRoute({
-    path: "/threads/:id",
-    method: "delete",
-    request: jsonRequest(deleteThreadRequestSchema),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  childSummary: defineRoute({
-    path: "/threads/:id/child-summary",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadChildSummaryResponse>(),
-  }),
-  send: defineRoute({
-    path: "/threads/:id/send",
-    method: "post",
-    request: jsonRequest(sendMessageRequestSchema),
-    response: jsonResponse<SendMessageResponse>(),
-  }),
-  editMessage: defineRoute({
-    path: "/threads/:id/edit-message",
-    method: "post",
-    request: jsonRequest(editMessageRequestSchema),
-    response: jsonResponse<EditMessageResponse>(),
-  }),
-  retry: defineRoute({
-    path: "/threads/:id/retry",
-    method: "post",
-    request: jsonRequest(retryTurnRequestSchema),
-    response: jsonResponse<RetryTurnResponse>(),
-  }),
-  continuationState: defineRoute({
-    path: "/threads/:id/continue",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadContinueState>(),
-  }),
-  continue: defineRoute({
-    path: "/threads/:id/continue",
-    method: "post",
-    request: optionalQueryRequest(threadContinueQuerySchema),
-    response: jsonResponse<ThreadContinueResponse>(),
-  }),
-  continuations: defineRoute({
-    path: "/threads/continuations/eligible",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadContinuationsResponse>(),
-  }),
-  continueAll: defineRoute({
-    path: "/threads/continue-all",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadContinueAllResponse>(),
-  }),
-  queuedMessages: defineRoute({
-    path: "/threads/:id/queued-messages",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadQueuedMessageListResponse>(),
-  }),
-  submissionContract: defineRoute({
-    path: "/submissions/contract",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<SubmissionContract>(),
-  }),
-  submit: defineRoute({
-    path: "/submissions",
-    method: "post",
-    request: jsonRequest(submitRequestSchema),
-    response: jsonResponse<SubmissionReceipt>(),
-  }),
-  createQueuedMessage: defineRoute({
-    path: "/threads/:id/queued-messages",
-    method: "post",
-    request: jsonRequest(createQueuedMessageRequestSchema),
-    response: jsonResponse<ThreadQueuedMessage>({ status: 201 }),
-  }),
-  updateQueuedMessage: defineRoute({
-    path: "/threads/:id/queued-messages/:queuedMessageId",
-    method: "patch",
-    request: jsonRequest(updateQueuedMessageRequestSchema),
-    response: jsonResponse<ThreadQueuedMessage>(),
-  }),
-  sendQueuedMessage: defineRoute({
-    path: "/threads/:id/queued-messages/:queuedMessageId/send",
-    method: "post",
-    request: jsonRequest(sendQueuedMessageRequestSchema),
-    response: jsonResponse<SendQueuedMessageResponse>(),
-  }),
-  holdQueuedMessageForEdit: defineRoute({
-    path: "/threads/:id/queued-messages/:queuedMessageId/edit-hold",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<QueuedMessageEditHoldResponse>(),
-  }),
-  releaseQueuedMessageEditHold: defineRoute({
-    path: "/threads/:id/queued-messages/:queuedMessageId/edit-hold",
-    method: "delete",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  reorderQueuedMessage: defineRoute({
-    path: "/threads/:id/queued-messages/:queuedMessageId/order",
-    method: "patch",
-    request: jsonRequest(reorderQueuedMessageRequestSchema),
-    response: jsonResponse<ThreadQueuedMessageListResponse>(),
-  }),
-  setQueuedMessageGroupBoundary: defineRoute({
-    path: "/threads/:id/queued-messages/group-boundary",
-    method: "patch",
-    request: jsonRequest(setQueuedMessageGroupBoundaryRequestSchema),
-    response: jsonResponse<ThreadQueuedMessageListResponse>(),
-  }),
-  promptHistory: defineRoute({
-    path: "/threads/:id/prompt-history",
-    method: "get",
-    request: optionalQueryRequest(promptHistoryQuerySchema),
-    response: jsonResponse<PromptHistoryResponse>(),
-  }),
-  deleteQueuedMessage: defineRoute({
-    path: "/threads/:id/queued-messages/:queuedMessageId",
-    method: "delete",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  restoreQueuedMessage: defineRoute({
-    path: "/threads/:id/queued-messages/:queuedMessageId/restore",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadQueuedMessage>(),
-  }),
-  stop: defineRoute({
-    path: "/threads/:id/stop",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  compact: defineRoute({
-    path: "/threads/:id/compact",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  clearContext: defineRoute({
-    path: "/threads/:id/context/clear",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
+  delete: deleteRoute(
+    "/threads/:id",
+    jsonRequest(deleteThreadRequestSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  childSummary: getRoute(
+    "/threads/:id/child-summary",
+    jsonResponse<ThreadChildSummaryResponse>(),
+  ),
+  send: postRoute(
+    "/threads/:id/send",
+    jsonRequest(sendMessageRequestSchema),
+    jsonResponse<SendMessageResponse>(),
+  ),
+  editMessage: postRoute(
+    "/threads/:id/edit-message",
+    jsonRequest(editMessageRequestSchema),
+    jsonResponse<EditMessageResponse>(),
+  ),
+  retry: postRoute(
+    "/threads/:id/retry",
+    jsonRequest(retryTurnRequestSchema),
+    jsonResponse<RetryTurnResponse>(),
+  ),
+  continuationState: getRoute(
+    "/threads/:id/continue",
+    jsonResponse<ThreadContinueState>(),
+  ),
+  continue: postRoute(
+    "/threads/:id/continue",
+    optionalQueryRequest(threadContinueQuerySchema),
+    jsonResponse<ThreadContinueResponse>(),
+  ),
+  continuations: getRoute(
+    "/threads/continuations/eligible",
+    jsonResponse<ThreadContinuationsResponse>(),
+  ),
+  continueAll: postRoute(
+    "/threads/continue-all",
+    jsonResponse<ThreadContinueAllResponse>(),
+  ),
+  queuedMessages: getRoute(
+    "/threads/:id/queued-messages",
+    jsonResponse<ThreadQueuedMessageListResponse>(),
+  ),
+  submissionContract: getRoute(
+    "/submissions/contract",
+    jsonResponse<SubmissionContract>(),
+  ),
+  submit: postRoute(
+    "/submissions",
+    jsonRequest(submitRequestSchema),
+    jsonResponse<SubmissionReceipt>(),
+  ),
+  createQueuedMessage: postRoute(
+    "/threads/:id/queued-messages",
+    jsonRequest(createQueuedMessageRequestSchema),
+    jsonResponse<ThreadQueuedMessage>({ status: 201 }),
+  ),
+  updateQueuedMessage: patchRoute(
+    "/threads/:id/queued-messages/:queuedMessageId",
+    jsonRequest(updateQueuedMessageRequestSchema),
+    jsonResponse<ThreadQueuedMessage>(),
+  ),
+  sendQueuedMessage: postRoute(
+    "/threads/:id/queued-messages/:queuedMessageId/send",
+    jsonRequest(sendQueuedMessageRequestSchema),
+    jsonResponse<SendQueuedMessageResponse>(),
+  ),
+  holdQueuedMessageForEdit: postRoute(
+    "/threads/:id/queued-messages/:queuedMessageId/edit-hold",
+    jsonResponse<QueuedMessageEditHoldResponse>(),
+  ),
+  releaseQueuedMessageEditHold: deleteRoute(
+    "/threads/:id/queued-messages/:queuedMessageId/edit-hold",
+    jsonResponse<{ ok: true }>(),
+  ),
+  reorderQueuedMessage: patchRoute(
+    "/threads/:id/queued-messages/:queuedMessageId/order",
+    jsonRequest(reorderQueuedMessageRequestSchema),
+    jsonResponse<ThreadQueuedMessageListResponse>(),
+  ),
+  setQueuedMessageGroupBoundary: patchRoute(
+    "/threads/:id/queued-messages/group-boundary",
+    jsonRequest(setQueuedMessageGroupBoundaryRequestSchema),
+    jsonResponse<ThreadQueuedMessageListResponse>(),
+  ),
+  promptHistory: getRoute(
+    "/threads/:id/prompt-history",
+    optionalQueryRequest(promptHistoryQuerySchema),
+    jsonResponse<PromptHistoryResponse>(),
+  ),
+  deleteQueuedMessage: deleteRoute(
+    "/threads/:id/queued-messages/:queuedMessageId",
+    jsonResponse<{ ok: true }>(),
+  ),
+  restoreQueuedMessage: postRoute(
+    "/threads/:id/queued-messages/:queuedMessageId/restore",
+    jsonResponse<ThreadQueuedMessage>(),
+  ),
+  stop: postRoute("/threads/:id/stop", jsonResponse<{ ok: true }>()),
+  compact: postRoute("/threads/:id/compact", jsonResponse<{ ok: true }>()),
+  clearContext: postRoute(
+    "/threads/:id/context/clear",
+    jsonResponse<{ ok: true }>(),
+  ),
   updateAutoCompaction: defineRoute({
     path: "/threads/:id/auto-compaction",
     method: "put",
     request: jsonRequest(updateThreadAutoCompactionRequestSchema),
     response: jsonResponse<ThreadAutoCompactionSettingResponse>(),
   }),
-  cancelPlan: defineRoute({
-    path: "/threads/:id/plan/cancel",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  clearGoal: defineRoute({
-    path: "/threads/:id/goal/clear",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  open: defineRoute({
-    path: "/threads/:id/open",
-    method: "post",
-    request: jsonRequest(threadOpenRequestSchema),
-    response: jsonResponse<ThreadOpenResponse>(),
-  }),
-  paneAction: defineRoute({
-    path: "/threads/:id/pane-action",
-    method: "post",
-    request: jsonRequest(threadPaneActionRequestSchema),
-    response: jsonResponse<ThreadPaneActionResponse>(),
-  }),
-  tabs: defineRoute({
-    path: "/threads/:id/tabs",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadTabsWireResponse>(),
-  }),
+  cancelPlan: postRoute(
+    "/threads/:id/plan/cancel",
+    jsonResponse<{ ok: true }>(),
+  ),
+  clearGoal: postRoute("/threads/:id/goal/clear", jsonResponse<{ ok: true }>()),
+  open: postRoute(
+    "/threads/:id/open",
+    jsonRequest(threadOpenRequestSchema),
+    jsonResponse<ThreadOpenResponse>(),
+  ),
+  paneAction: postRoute(
+    "/threads/:id/pane-action",
+    jsonRequest(threadPaneActionRequestSchema),
+    jsonResponse<ThreadPaneActionResponse>(),
+  ),
+  tabs: getRoute("/threads/:id/tabs", jsonResponse<ThreadTabsWireResponse>()),
   updateTabs: defineRoute({
     path: "/threads/:id/tabs",
     method: "put",
@@ -554,208 +452,136 @@ export const threadsRoutes = {
       jsonResponse<ApiError>({ status: 409 }),
     ],
   }),
-  pin: defineRoute({
-    path: "/threads/:id/pin",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadResponse>(),
-  }),
-  unpin: defineRoute({
-    path: "/threads/:id/unpin",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadResponse>(),
-  }),
-  pinOrder: defineRoute({
-    path: "/threads/:id/pin-order",
-    method: "patch",
-    request: jsonRequest(reorderPinnedThreadRequestSchema),
-    response: jsonResponse<ThreadListResponse>(),
-  }),
-  shelve: defineRoute({
-    path: "/threads/:id/shelve",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadResponse>(),
-  }),
-  shelfOrder: defineRoute({
-    path: "/threads/:id/shelf-order",
-    method: "patch",
-    request: jsonRequest(reorderShelvedThreadRequestSchema),
-    response: jsonResponse<ThreadListResponse>(),
-  }),
-  unshelve: defineRoute({
-    path: "/threads/:id/unshelve",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadResponse>(),
-  }),
-  interactions: defineRoute({
-    path: "/threads/:id/interactions",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadPendingInteractionsResponse>(),
-  }),
-  interaction: defineRoute({
-    path: "/threads/:id/interactions/:interactionId",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<PendingInteraction>(),
-  }),
-  resolveInteraction: defineRoute({
-    path: "/threads/:id/interactions/:interactionId/resolve",
-    method: "post",
-    request: jsonRequest(resolvePendingInteractionRequestSchema),
-    response: jsonResponse<PendingInteraction>(),
-  }),
-  respondToInteraction: defineRoute({
-    path: "/threads/:id/interactions/:interactionId/respond",
-    method: "post",
-    request: jsonRequest(respondPluginInteractionRequestSchema),
-    response: jsonResponse<PendingInteraction>(),
-  }),
-  cancelInteraction: defineRoute({
-    path: "/threads/:id/interactions/:interactionId/cancel",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<PendingInteraction>(),
-  }),
-  archiveAll: defineRoute({
-    path: "/threads/:id/archive-all",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadArchiveAllResponse>(),
-  }),
-  unarchive: defineRoute({
-    path: "/threads/:id/unarchive",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<{ ok: true }>(),
-  }),
-  restoreEnvironment: defineRoute({
-    path: "/threads/:id/restore-environment",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadResponse>(),
-  }),
-  startMachines: defineRoute({
-    path: "/threads/:id/start-machines",
-    method: "get",
-    request: queryRequest(threadStartMachinesQuerySchema),
-    response: jsonResponse<ThreadStartMachinesResponse>(),
-  }),
-  startMachine: defineRoute({
-    path: "/threads/:id/start-machine",
-    method: "post",
-    request: jsonRequest(threadStartMachineRequestSchema),
-    response: jsonResponse<ThreadStartMachineResponse>(),
-  }),
-  read: defineRoute({
-    path: "/threads/:id/read",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadResponse>(),
-  }),
-  unread: defineRoute({
-    path: "/threads/:id/unread",
-    method: "post",
-    request: noRequest(),
-    response: jsonResponse<ThreadResponse>(),
-  }),
-  timeline: defineRoute({
-    path: "/threads/:id/timeline",
-    method: "get",
-    request: optionalQueryRequest(threadTimelineQuerySchema),
-    response: jsonResponse<ThreadTimelineResponse>(),
-  }),
-  context: defineRoute({
-    path: "/threads/:id/context",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadContextResponse>(),
-  }),
-  conversation: defineRoute({
-    path: "/threads/:id/conversation",
-    method: "get",
-    request: optionalQueryRequest(threadConversationQuerySchema),
-    response: jsonResponse<ThreadConversationResponse>(),
-  }),
-  conversationOutline: defineRoute({
-    path: "/threads/:id/conversation-outline",
-    method: "get",
-    request: queryRequest(threadConversationOutlineQuerySchema),
-    response: jsonResponse<ThreadConversationOutlineResponse>(),
-  }),
-  timelineTurnSummaryDetails: defineRoute({
-    path: "/threads/:id/timeline/turn-summary-details",
-    method: "get",
-    request: queryRequest(timelineTurnSummaryDetailsQuerySchema),
-    response: jsonResponse<TimelineTurnSummaryDetailsResponse>(),
-  }),
-  output: defineRoute({
-    path: "/threads/:id/output",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<{ output: string | null }>(),
-  }),
-  commandProofs: defineRoute({
-    path: "/threads/:id/command-proofs",
-    method: "post",
-    request: jsonRequest(commandProofLookupRequestSchema),
-    response: jsonResponse<CommandProofLookupResponse>(),
-  }),
-  events: defineRoute({
-    path: "/threads/:id/events",
-    method: "get",
-    request: optionalQueryRequest(threadEventsQuerySchema),
-    response: jsonResponse<ThreadEventRow[]>(),
-  }),
-  message: defineRoute({
-    path: "/threads/:id/messages/:seq",
-    method: "get",
-    request: optionalQueryRequest(threadMessageQuerySchema),
-    response: jsonResponse<ThreadMessageResponse>(),
-  }),
-  eventWait: defineRoute({
-    path: "/threads/:id/events/wait",
-    method: "get",
-    request: queryRequest(threadEventWaitQuerySchema),
-    response: jsonResponse<ThreadEventRow | null>(),
-  }),
-  defaultExecutionOptions: defineRoute({
-    path: "/threads/:id/default-execution-options",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ResolvedThreadExecutionOptions | null>(),
-  }),
-  storageFiles: defineRoute({
-    path: "/threads/:id/thread-storage/files",
-    method: "get",
-    request: optionalQueryRequest(threadStorageFilesQuerySchema),
-    response: jsonResponse<ThreadStorageFileListResponse>(),
-  }),
-  storageLocation: defineRoute({
-    path: "/threads/:id/thread-storage/location",
-    method: "get",
-    request: noRequest(),
-    response: jsonResponse<ThreadStorageLocationResponse>(),
-  }),
-  storageFile: defineRoute({
-    path: "/threads/:id/thread-storage/files/:filePath{.+}",
-    method: "get",
-    request: noRequest(),
-    response: binaryResponse<Uint8Array>(),
-  }),
-  hostFile: defineRoute({
-    path: "/threads/:id/host-files/:filePath{.+}",
-    method: "get",
-    request: optionalQueryRequest(threadHostFileQuerySchema),
-    response: binaryResponse<Uint8Array>(),
-  }),
-  storagePaths: defineRoute({
-    path: "/threads/:id/thread-storage/paths",
-    method: "get",
-    request: queryRequest(threadStoragePathsQuerySchema),
-    response: jsonResponse<ThreadStoragePathListResponse>(),
-  }),
+  pin: postRoute("/threads/:id/pin", jsonResponse<ThreadResponse>()),
+  unpin: postRoute("/threads/:id/unpin", jsonResponse<ThreadResponse>()),
+  pinOrder: patchRoute(
+    "/threads/:id/pin-order",
+    jsonRequest(reorderPinnedThreadRequestSchema),
+    jsonResponse<ThreadListResponse>(),
+  ),
+  shelve: postRoute("/threads/:id/shelve", jsonResponse<ThreadResponse>()),
+  shelfOrder: patchRoute(
+    "/threads/:id/shelf-order",
+    jsonRequest(reorderShelvedThreadRequestSchema),
+    jsonResponse<ThreadListResponse>(),
+  ),
+  unshelve: postRoute("/threads/:id/unshelve", jsonResponse<ThreadResponse>()),
+  interactions: getRoute(
+    "/threads/:id/interactions",
+    jsonResponse<ThreadPendingInteractionsResponse>(),
+  ),
+  interaction: getRoute(
+    "/threads/:id/interactions/:interactionId",
+    jsonResponse<PendingInteraction>(),
+  ),
+  resolveInteraction: postRoute(
+    "/threads/:id/interactions/:interactionId/resolve",
+    jsonRequest(resolvePendingInteractionRequestSchema),
+    jsonResponse<PendingInteraction>(),
+  ),
+  respondToInteraction: postRoute(
+    "/threads/:id/interactions/:interactionId/respond",
+    jsonRequest(respondPluginInteractionRequestSchema),
+    jsonResponse<PendingInteraction>(),
+  ),
+  cancelInteraction: postRoute(
+    "/threads/:id/interactions/:interactionId/cancel",
+    jsonResponse<PendingInteraction>(),
+  ),
+  archiveAll: postRoute(
+    "/threads/:id/archive-all",
+    jsonResponse<ThreadArchiveAllResponse>(),
+  ),
+  unarchive: postRoute("/threads/:id/unarchive", jsonResponse<{ ok: true }>()),
+  restoreEnvironment: postRoute(
+    "/threads/:id/restore-environment",
+    jsonResponse<ThreadResponse>(),
+  ),
+  startMachines: getRoute(
+    "/threads/:id/start-machines",
+    queryRequest(threadStartMachinesQuerySchema),
+    jsonResponse<ThreadStartMachinesResponse>(),
+  ),
+  startMachine: postRoute(
+    "/threads/:id/start-machine",
+    jsonRequest(threadStartMachineRequestSchema),
+    jsonResponse<ThreadStartMachineResponse>(),
+  ),
+  read: postRoute("/threads/:id/read", jsonResponse<ThreadResponse>()),
+  unread: postRoute("/threads/:id/unread", jsonResponse<ThreadResponse>()),
+  timeline: getRoute(
+    "/threads/:id/timeline",
+    optionalQueryRequest(threadTimelineQuerySchema),
+    jsonResponse<ThreadTimelineResponse>(),
+  ),
+  context: getRoute(
+    "/threads/:id/context",
+    jsonResponse<ThreadContextResponse>(),
+  ),
+  conversation: getRoute(
+    "/threads/:id/conversation",
+    optionalQueryRequest(threadConversationQuerySchema),
+    jsonResponse<ThreadConversationResponse>(),
+  ),
+  conversationOutline: getRoute(
+    "/threads/:id/conversation-outline",
+    queryRequest(threadConversationOutlineQuerySchema),
+    jsonResponse<ThreadConversationOutlineResponse>(),
+  ),
+  timelineTurnSummaryDetails: getRoute(
+    "/threads/:id/timeline/turn-summary-details",
+    queryRequest(timelineTurnSummaryDetailsQuerySchema),
+    jsonResponse<TimelineTurnSummaryDetailsResponse>(),
+  ),
+  output: getRoute(
+    "/threads/:id/output",
+    jsonResponse<{ output: string | null }>(),
+  ),
+  commandProofs: postRoute(
+    "/threads/:id/command-proofs",
+    jsonRequest(commandProofLookupRequestSchema),
+    jsonResponse<CommandProofLookupResponse>(),
+  ),
+  events: getRoute(
+    "/threads/:id/events",
+    optionalQueryRequest(threadEventsQuerySchema),
+    jsonResponse<ThreadEventRow[]>(),
+  ),
+  message: getRoute(
+    "/threads/:id/messages/:seq",
+    optionalQueryRequest(threadMessageQuerySchema),
+    jsonResponse<ThreadMessageResponse>(),
+  ),
+  eventWait: getRoute(
+    "/threads/:id/events/wait",
+    queryRequest(threadEventWaitQuerySchema),
+    jsonResponse<ThreadEventRow | null>(),
+  ),
+  defaultExecutionOptions: getRoute(
+    "/threads/:id/default-execution-options",
+    jsonResponse<ResolvedThreadExecutionOptions | null>(),
+  ),
+  storageFiles: getRoute(
+    "/threads/:id/thread-storage/files",
+    optionalQueryRequest(threadStorageFilesQuerySchema),
+    jsonResponse<ThreadStorageFileListResponse>(),
+  ),
+  storageLocation: getRoute(
+    "/threads/:id/thread-storage/location",
+    jsonResponse<ThreadStorageLocationResponse>(),
+  ),
+  storageFile: getRoute(
+    "/threads/:id/thread-storage/files/:filePath{.+}",
+    binaryResponse<Uint8Array>(),
+  ),
+  hostFile: getRoute(
+    "/threads/:id/host-files/:filePath{.+}",
+    optionalQueryRequest(threadHostFileQuerySchema),
+    binaryResponse<Uint8Array>(),
+  ),
+  storagePaths: getRoute(
+    "/threads/:id/thread-storage/paths",
+    queryRequest(threadStoragePathsQuerySchema),
+    jsonResponse<ThreadStoragePathListResponse>(),
+  ),
 };

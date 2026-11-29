@@ -681,6 +681,40 @@ function validateProviderRelativePath(value: unknown, label: string): string {
   return value;
 }
 
+function assertPlainRecord(
+  value: unknown,
+  message: string,
+): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(message);
+  }
+
+  return Object.fromEntries(Object.entries(value));
+}
+
+function assertUnique<T>(seen: Set<T>, value: T, message: string): void {
+  if (seen.has(value)) {
+    throw new Error(message);
+  }
+
+  seen.add(value);
+}
+
+function freezeDefined<T extends Record<string, unknown>>(
+  base: T,
+  optionals: Record<string, unknown>,
+): Readonly<T> {
+  const result: Record<string, unknown> = { ...base };
+
+  for (const [key, value] of Object.entries(optionals)) {
+    if (value !== undefined) {
+      result[key] = value;
+    }
+  }
+
+  return Object.freeze(result) as Readonly<T>;
+}
+
 function validateProviderLiteralArray<T extends string>(args: {
   providerId: string;
   field: string;
@@ -714,14 +748,11 @@ function validateProviderLiteralArray<T extends string>(args: {
     }
 
     const literal = entry as T;
-
-    if (seen.has(literal)) {
-      throw new Error(
-        `provider "${providerId}" ${field} entry ${JSON.stringify(entry)} is duplicated`,
-      );
-    }
-
-    seen.add(literal);
+    assertUnique(
+      seen,
+      literal,
+      `provider "${providerId}" ${field} entry ${JSON.stringify(entry)} is duplicated`,
+    );
     normalized.push(literal);
   }
 
@@ -848,16 +879,21 @@ function requireNonBlankString(args: {
   return value;
 }
 
+function optionalNonBlankString(args: {
+  providerId: string;
+  field: string;
+  value: unknown;
+}): string | undefined {
+  return args.value === undefined ? undefined : requireNonBlankString(args);
+}
+
 function validateProviderStrings(
   providerId: string,
   value: unknown,
 ): PluginProviderStrings {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`provider "${providerId}" strings must be an object`);
-  }
-
-  const record: Record<string, unknown> = Object.fromEntries(
-    Object.entries(value),
+  const record = assertPlainRecord(
+    value,
+    `provider "${providerId}" strings must be an object`,
   );
 
   const required = (field: "signInHint" | "expiredHint" | "installUrl") =>
@@ -868,27 +904,18 @@ function validateProviderStrings(
     });
 
   const optional = (field: "brandPrefix" | "planModeCopy") =>
-    record[field] === undefined
-      ? undefined
-      : requireNonBlankString({
-          providerId,
-          field: `strings.${field}`,
-          value: record[field],
-        });
+    optionalNonBlankString({
+      providerId,
+      field: `strings.${field}`,
+      value: record[field],
+    });
 
   let iconTint: PluginProviderStrings["iconTint"];
 
   if (record.iconTint !== undefined) {
-    const tint = record.iconTint;
-
-    if (typeof tint !== "object" || tint === null || Array.isArray(tint)) {
-      throw new Error(
-        `provider "${providerId}" strings.iconTint must be { light, dark }`,
-      );
-    }
-
-    const tintRecord: Record<string, unknown> = Object.fromEntries(
-      Object.entries(tint),
+    const tintRecord = assertPlainRecord(
+      record.iconTint,
+      `provider "${providerId}" strings.iconTint must be { light, dark }`,
     );
 
     iconTint = Object.freeze({
@@ -905,17 +932,18 @@ function validateProviderStrings(
     });
   }
 
-  const brandPrefix = optional("brandPrefix");
-  const planModeCopy = optional("planModeCopy");
-
-  return Object.freeze({
-    signInHint: required("signInHint"),
-    expiredHint: required("expiredHint"),
-    installUrl: required("installUrl"),
-    ...(brandPrefix === undefined ? {} : { brandPrefix }),
-    ...(planModeCopy === undefined ? {} : { planModeCopy }),
-    ...(iconTint === undefined ? {} : { iconTint }),
-  });
+  return freezeDefined(
+    {
+      signInHint: required("signInHint"),
+      expiredHint: required("expiredHint"),
+      installUrl: required("installUrl"),
+    },
+    {
+      brandPrefix: optional("brandPrefix"),
+      planModeCopy: optional("planModeCopy"),
+      iconTint,
+    },
+  ) as PluginProviderStrings;
 }
 
 function validateProviderOptionDescriptors(args: {
@@ -935,14 +963,9 @@ function validateProviderOptionDescriptors(args: {
 
   const normalized = value.map(
     (entry, index): PluginProviderOptionDescriptor => {
-      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-        throw new Error(
-          `provider "${providerId}" ${field}[${index}] must be { id, label, description? }`,
-        );
-      }
-
-      const record: Record<string, unknown> = Object.fromEntries(
-        Object.entries(entry),
+      const record = assertPlainRecord(
+        entry,
+        `provider "${providerId}" ${field}[${index}] must be { id, label, description? }`,
       );
 
       const id = requireNonBlankString({
@@ -951,13 +974,11 @@ function validateProviderOptionDescriptors(args: {
         value: record.id,
       });
 
-      if (seen.has(id)) {
-        throw new Error(
-          `provider "${providerId}" ${field} id ${JSON.stringify(id)} is duplicated`,
-        );
-      }
-
-      seen.add(id);
+      assertUnique(
+        seen,
+        id,
+        `provider "${providerId}" ${field} id ${JSON.stringify(id)} is duplicated`,
+      );
 
       const label = requireNonBlankString({
         providerId,
@@ -965,20 +986,13 @@ function validateProviderOptionDescriptors(args: {
         value: record.label,
       });
 
-      const description =
-        record.description === undefined
-          ? undefined
-          : requireNonBlankString({
-              providerId,
-              field: `${field}[${index}].description`,
-              value: record.description,
-            });
-
-      return Object.freeze({
-        id,
-        label,
-        ...(description === undefined ? {} : { description }),
+      const description = optionalNonBlankString({
+        providerId,
+        field: `${field}[${index}].description`,
+        value: record.description,
       });
+
+      return freezeDefined({ id, label }, { description });
     },
   );
 
@@ -989,13 +1003,12 @@ function validateProviderExtensionKinds(
   providerId: string,
   value: unknown,
 ): Readonly<Record<string, PluginProviderExtensionKindDeclaration>> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(
-      `provider "${providerId}" extensionKinds must be an object keyed by kind name`,
-    );
-  }
+  const record = assertPlainRecord(
+    value,
+    `provider "${providerId}" extensionKinds must be an object keyed by kind name`,
+  );
 
-  const entries = Object.entries(value);
+  const entries = Object.entries(record);
 
   if (entries.length > PROVIDER_EXTENSION_KINDS_MAX) {
     throw new Error(
@@ -1012,18 +1025,12 @@ function validateProviderExtensionKinds(
       );
     }
 
-    if (
-      typeof declaration !== "object" ||
-      declaration === null ||
-      Array.isArray(declaration)
-    ) {
-      throw new Error(
-        `provider "${providerId}" extensionKinds.${name} must be { item?, state? }`,
-      );
-    }
+    const declarationRecord = assertPlainRecord(
+      declaration,
+      `provider "${providerId}" extensionKinds.${name} must be { item?, state? }`,
+    );
 
-    const item = Reflect.get(declaration, "item");
-    const state = Reflect.get(declaration, "state");
+    const { item, state } = declarationRecord;
 
     if (item === undefined && state === undefined) {
       throw new Error(
@@ -1043,10 +1050,7 @@ function validateProviderExtensionKinds(
       );
     }
 
-    normalized[name] = Object.freeze({
-      ...(item === undefined ? {} : { item }),
-      ...(state === undefined ? {} : { state }),
-    });
+    normalized[name] = freezeDefined({}, { item, state });
   }
 
   return Object.freeze(normalized);
@@ -1062,13 +1066,12 @@ function validateProviderEnvPassthrough(
   providerId: string,
   value: unknown,
 ): readonly string[] {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(
-      `provider "${providerId}" env must be { passthrough: [...] }`,
-    );
-  }
+  const record = assertPlainRecord(
+    value,
+    `provider "${providerId}" env must be { passthrough: [...] }`,
+  );
 
-  const passthrough = Reflect.get(value, "passthrough");
+  const { passthrough } = record;
 
   if (!Array.isArray(passthrough)) {
     throw new Error(
@@ -1091,13 +1094,11 @@ function validateProviderEnvPassthrough(
       );
     }
 
-    if (seen.has(name)) {
-      throw new Error(
-        `provider "${providerId}" env.passthrough repeats ${JSON.stringify(name)}`,
-      );
-    }
-
-    seen.add(name);
+    assertUnique(
+      seen,
+      name,
+      `provider "${providerId}" env.passthrough repeats ${JSON.stringify(name)}`,
+    );
   }
 
   return Object.freeze([...seen]);
@@ -1235,12 +1236,9 @@ function validateProviderFallbackModels(
     (entry, index): PluginProviderFallbackModel => {
       const field = `models.fallback[${index}]`;
 
-      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-        throw new Error(`provider "${providerId}" ${field} must be an object`);
-      }
-
-      const record: Record<string, unknown> = Object.fromEntries(
-        Object.entries(entry),
+      const record = assertPlainRecord(
+        entry,
+        `provider "${providerId}" ${field} must be an object`,
       );
 
       const id = requireNonBlankString({
@@ -1249,13 +1247,11 @@ function validateProviderFallbackModels(
         value: record.id,
       });
 
-      if (seen.has(id)) {
-        throw new Error(
-          `provider "${providerId}" models.fallback id ${JSON.stringify(id)} is duplicated`,
-        );
-      }
-
-      seen.add(id);
+      assertUnique(
+        seen,
+        id,
+        `provider "${providerId}" models.fallback id ${JSON.stringify(id)} is duplicated`,
+      );
 
       const displayName = requireNonBlankString({
         providerId,
@@ -1284,49 +1280,42 @@ function validateProviderFallbackModels(
           effort,
           effortIndex,
         ): PluginProviderFallbackModel["supportedReasoningEfforts"][number] => {
-          if (
-            typeof effort !== "object" ||
-            effort === null ||
-            Array.isArray(effort)
-          ) {
-            throw new Error(
-              `provider "${providerId}" ${field}.supportedReasoningEfforts[${effortIndex}] must be { reasoningEffort, description }`,
-            );
-          }
+          const effortRecord = assertPlainRecord(
+            effort,
+            `provider "${providerId}" ${field}.supportedReasoningEfforts[${effortIndex}] must be { reasoningEffort, description }`,
+          );
+
+          const effortField = `${field}.supportedReasoningEfforts[${effortIndex}]`;
 
           const level = requireNonBlankString({
             providerId,
-            field: `${field}.supportedReasoningEfforts[${effortIndex}].reasoningEffort`,
-            value: Reflect.get(effort, "reasoningEffort"),
+            field: `${effortField}.reasoningEffort`,
+            value: effortRecord.reasoningEffort,
           });
 
-          const label: unknown = Reflect.get(effort, "label");
+          assertUnique(
+            levels,
+            level,
+            `provider "${providerId}" ${field}.supportedReasoningEfforts repeats ${JSON.stringify(level)}`,
+          );
 
-          if (levels.has(level)) {
-            throw new Error(
-              `provider "${providerId}" ${field}.supportedReasoningEfforts repeats ${JSON.stringify(level)}`,
-            );
-          }
-
-          levels.add(level);
-
-          return Object.freeze({
-            reasoningEffort: level,
-            ...(label === undefined
-              ? {}
-              : {
-                  label: requireNonBlankString({
-                    providerId,
-                    field: `${field}.supportedReasoningEfforts[${effortIndex}].label`,
-                    value: label,
-                  }),
-                }),
-            description: requireNonBlankString({
-              providerId,
-              field: `${field}.supportedReasoningEfforts[${effortIndex}].description`,
-              value: Reflect.get(effort, "description"),
-            }),
-          });
+          return freezeDefined(
+            {
+              reasoningEffort: level,
+              description: requireNonBlankString({
+                providerId,
+                field: `${effortField}.description`,
+                value: effortRecord.description,
+              }),
+            },
+            {
+              label: optionalNonBlankString({
+                providerId,
+                field: `${effortField}.label`,
+                value: effortRecord.label,
+              }),
+            },
+          );
         },
       );
 
@@ -1892,43 +1881,38 @@ export function validatePluginProviderDeclaration(
     );
   }
 
-  return Object.freeze({
-    id,
-    displayName,
-    ...(family === undefined ? {} : { family: family }),
-    ...(icon === undefined ? {} : { icon }),
-    ...(bridgeOptions === undefined
-      ? {}
-      : { experimental_bridgeOptions: bridgeOptions }),
-    experimental_visibility: visibility,
-    maintenance: normalizedMaintenance,
-    capabilities: normalizedCapabilities,
-    composerActions,
-    completedTurnDisplay,
-    ...(strings === undefined ? {} : { strings: strings }),
-    ...(serviceTiers === undefined ? {} : { serviceTiers: serviceTiers }),
-    ...(reasoningLevels === undefined
-      ? {}
-      : { reasoningLevels: reasoningLevels }),
-    ...(extensionKinds === undefined ? {} : { extensionKinds: extensionKinds }),
-    models: Object.freeze({
-      ...(fallbackModels === undefined ? {} : { fallback: fallbackModels }),
-      scope: modelCatalogScope,
-    }),
-    ...(envPassthrough === undefined
-      ? {}
-      : { env: Object.freeze({ passthrough: envPassthrough }) }),
-    ...(nativeSkillRoots === undefined
-      ? {}
-      : { experimental_nativeSkillRoots: nativeSkillRoots }),
-    ...(nativeCommandRoots === undefined
-      ? {}
-      : { experimental_nativeCommandRoots: nativeCommandRoots }),
-    experimental_resolvesNativeRoots: resolvesNativeRoots ?? false,
-    ...(deriveProviderOptions === undefined
-      ? {}
-      : { deriveProviderOptions: deriveProviderOptions }),
-  });
+  return freezeDefined(
+    {
+      id,
+      displayName,
+      experimental_visibility: visibility,
+      maintenance: normalizedMaintenance,
+      capabilities: normalizedCapabilities,
+      composerActions,
+      completedTurnDisplay,
+      models: freezeDefined(
+        { scope: modelCatalogScope },
+        { fallback: fallbackModels },
+      ),
+      experimental_resolvesNativeRoots: resolvesNativeRoots ?? false,
+    },
+    {
+      family,
+      icon,
+      experimental_bridgeOptions: bridgeOptions,
+      strings,
+      serviceTiers,
+      reasoningLevels,
+      extensionKinds,
+      env:
+        envPassthrough === undefined
+          ? undefined
+          : Object.freeze({ passthrough: envPassthrough }),
+      experimental_nativeSkillRoots: nativeSkillRoots,
+      experimental_nativeCommandRoots: nativeCommandRoots,
+      deriveProviderOptions,
+    },
+  ) as NormalizedPluginProviderDeclaration;
 }
 
 /**
@@ -3388,6 +3372,36 @@ export function runPluginStorageMigrations(
   })();
 }
 
+function validateRouteRegistrationCommon(
+  kind: "http" | "websocket",
+  targetLabel: string,
+  path: string,
+  handler: unknown,
+  opts: { auth?: PluginHttpAuthMode } | undefined,
+): PluginHttpAuthMode {
+  if (typeof path !== "string" || !path.startsWith("/")) {
+    throw new Error(
+      `${kind} route path must be a string starting with "/", got ${JSON.stringify(path)}`,
+    );
+  }
+
+  if (typeof handler !== "function") {
+    throw new Error(
+      `${kind} route handler for ${targetLabel} must be a function`,
+    );
+  }
+
+  const auth = opts?.auth ?? "local";
+
+  if (auth !== "local" && auth !== "token" && auth !== "none") {
+    throw new Error(
+      `invalid auth mode "${String(auth)}" for ${kind === "http" ? targetLabel : `websocket ${targetLabel}`} — use "local", "token", or "none"`,
+    );
+  }
+
+  return auth;
+}
+
 export function normalizeHttpRouteRegistration(
   method: string,
   path: string,
@@ -3403,34 +3417,22 @@ export function normalizeHttpRouteRegistration(
     );
   }
 
-  if (typeof path !== "string" || !path.startsWith("/")) {
-    throw new Error(
-      `http route path must be a string starting with "/", got ${JSON.stringify(path)}`,
-    );
-  }
+  const label = `${normalizedMethod} ${path}`;
 
-  if (typeof handler !== "function") {
-    throw new Error(
-      `http route handler for ${normalizedMethod} ${path} must be a function`,
-    );
-  }
-
-  const auth = opts?.auth ?? "local";
-
-  if (auth !== "local" && auth !== "token" && auth !== "none") {
-    throw new Error(
-      `invalid auth mode "${String(auth)}" for ${normalizedMethod} ${path} — use "local", "token", or "none"`,
-    );
-  }
+  const auth = validateRouteRegistrationCommon(
+    "http",
+    label,
+    path,
+    handler,
+    opts,
+  );
 
   if (
     existingRoutes.some(
       (route) => route.method === normalizedMethod && route.path === path,
     )
   ) {
-    throw new Error(
-      `http route ${normalizedMethod} ${path} is already registered`,
-    );
+    throw new Error(`http route ${label} is already registered`);
   }
 
   return { method: normalizedMethod, path, auth };
@@ -3442,23 +3444,13 @@ export function normalizeWebSocketRouteRegistration(
   opts: { auth?: PluginHttpAuthMode } | undefined,
   existingRoutes: readonly { path: string }[],
 ): { path: string; auth: PluginHttpAuthMode } {
-  if (typeof path !== "string" || !path.startsWith("/")) {
-    throw new Error(
-      `websocket route path must be a string starting with "/", got ${JSON.stringify(path)}`,
-    );
-  }
-
-  if (typeof handler !== "function") {
-    throw new Error(`websocket route handler for ${path} must be a function`);
-  }
-
-  const auth = opts?.auth ?? "local";
-
-  if (auth !== "local" && auth !== "token" && auth !== "none") {
-    throw new Error(
-      `invalid auth mode "${String(auth)}" for websocket ${path} — use "local", "token", or "none"`,
-    );
-  }
+  const auth = validateRouteRegistrationCommon(
+    "websocket",
+    path,
+    path,
+    handler,
+    opts,
+  );
 
   if (existingRoutes.some((route) => route.path === path)) {
     throw new Error(`websocket route ${path} is already registered`);
@@ -4167,11 +4159,11 @@ function normalizePluginAgentToolSelections(args: {
       );
     }
 
-    if (seen.has(name)) {
-      throw new Error(
-        `configure() output.tools contains duplicate id ${JSON.stringify(name)}`,
-      );
-    }
+    assertUnique(
+      seen,
+      name,
+      `configure() output.tools contains duplicate id ${JSON.stringify(name)}`,
+    );
 
     if (!args.knownIds.has(name)) {
       throw new Error(
@@ -4179,7 +4171,6 @@ function normalizePluginAgentToolSelections(args: {
       );
     }
 
-    seen.add(name);
     toolIds.push(name);
 
     if (parameters !== null) parameterOverrides.set(name, parameters);
@@ -4215,11 +4206,11 @@ function normalizePluginAgentSelectionIds(args: {
       );
     }
 
-    if (seen.has(id)) {
-      throw new Error(
-        `configure() output.skills contains duplicate id ${JSON.stringify(id)}`,
-      );
-    }
+    assertUnique(
+      seen,
+      id,
+      `configure() output.skills contains duplicate id ${JSON.stringify(id)}`,
+    );
 
     if (!args.knownIds.has(id)) {
       throw new Error(
@@ -4227,7 +4218,6 @@ function normalizePluginAgentSelectionIds(args: {
       );
     }
 
-    seen.add(id);
     selected.push(id);
   }
 
@@ -4545,6 +4535,28 @@ export function registerProviderContribution<T>(
   records.set(providerId, resolve);
 }
 
+function registerSingleFunctionProvider<
+  T extends (...args: never[]) => unknown,
+>(
+  current: T | null,
+  assertLive: () => void,
+  provider: T,
+  alreadyRegisteredMessage: string,
+  invalidTypeMessage: string,
+): T {
+  assertLive();
+
+  if (current !== null) {
+    throw new Error(alreadyRegisteredMessage);
+  }
+
+  if (typeof provider !== "function") {
+    throw new Error(invalidTypeMessage);
+  }
+
+  return provider;
+}
+
 export function registerAgentConfigurationProvider(
   current:
     | ((context: PluginAgentConfigurationContext) => PluginAgentConfiguration)
@@ -4554,19 +4566,13 @@ export function registerAgentConfigurationProvider(
     context: PluginAgentConfigurationContext,
   ) => PluginAgentConfiguration,
 ): (context: PluginAgentConfigurationContext) => PluginAgentConfiguration {
-  assertLive();
-
-  if (current !== null) {
-    throw new Error("agent configuration is already registered");
-  }
-
-  if (typeof provider !== "function") {
-    throw new Error(
-      "configure requires a provider function (context) => ({ tools, skills, instructions? })",
-    );
-  }
-
-  return provider;
+  return registerSingleFunctionProvider(
+    current,
+    assertLive,
+    provider,
+    "agent configuration is already registered",
+    "configure requires a provider function (context) => ({ tools, skills, instructions? })",
+  );
 }
 
 export function registerAgentInstructionProvider(
@@ -4576,19 +4582,13 @@ export function registerAgentInstructionProvider(
   assertLive: () => void,
   provider: (ctx: { threadId: string; projectId: string }) => string | null,
 ): (ctx: { threadId: string; projectId: string }) => string | null {
-  assertLive();
-
-  if (current !== null) {
-    throw new Error("agent instructions are already registered");
-  }
-
-  if (typeof provider !== "function") {
-    throw new Error(
-      "contributeInstructions requires a provider function (ctx) => string | null",
-    );
-  }
-
-  return provider;
+  return registerSingleFunctionProvider(
+    current,
+    assertLive,
+    provider,
+    "agent instructions are already registered",
+    "contributeInstructions requires a provider function (ctx) => string | null",
+  );
 }
 
 export function assertHostRpcCallAllowed<
@@ -4630,6 +4630,19 @@ export function assertHostRpcCallAllowed<
   return methodContract;
 }
 
+function pushSubscriptionRecord<T>(records: T[], record: T): () => void {
+  records.push(record);
+  let subscribed = true;
+
+  return () => {
+    if (!subscribed) return;
+    subscribed = false;
+    const index = records.indexOf(record);
+
+    if (index >= 0) records.splice(index, 1);
+  };
+}
+
 export function subscribeHostWorkerExit(
   handlers: PluginHostWorkerExitHandler[],
   assertLive: () => void,
@@ -4641,16 +4654,7 @@ export function subscribeHostWorkerExit(
     throw new Error("host worker exit subscription requires a handler");
   }
 
-  handlers.push(handler);
-  let subscribed = true;
-
-  return () => {
-    if (!subscribed) return;
-    subscribed = false;
-    const index = handlers.indexOf(handler);
-
-    if (index >= 0) handlers.splice(index, 1);
-  };
+  return pushSubscriptionRecord(handlers, handler);
 }
 
 export function subscribeHostSignal(
@@ -4679,20 +4683,9 @@ export function subscribeHostSignal(
     throw new Error("host signal subscription requires a handler");
   }
 
-  const record: PluginHostSignalRecord = {
+  return pushSubscriptionRecord(handlers, {
     signal,
     payloadSchema: descriptor.payload,
     handler,
-  };
-
-  handlers.push(record);
-  let subscribed = true;
-
-  return () => {
-    if (!subscribed) return;
-    subscribed = false;
-    const index = handlers.indexOf(record);
-
-    if (index >= 0) handlers.splice(index, 1);
-  };
+  });
 }

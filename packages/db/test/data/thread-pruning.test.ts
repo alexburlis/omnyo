@@ -12,8 +12,6 @@ import {
   threads,
 } from "../../src/schema.js";
 import { noopNotifier } from "../../src/notifier.js";
-import { upsertHost } from "../../src/data/hosts.js";
-import { createProject } from "../../src/data/projects.js";
 import {
   archiveThread,
   createThread,
@@ -35,26 +33,20 @@ import {
 import { advanceLiveEventPruning } from "../../src/data/resolved-item-pruning.js";
 import { getThreadHistoryState } from "../../src/data/timeline-history-epoch.js";
 import { THREAD_CONTEXT_CLEAR_OPERATION, turnScope } from "@omnyo/domain";
-import { createMigratedConnection } from "../helpers/migrated-connection.js";
+import {
+  createDbTestFixture,
+  type DbTestSetup,
+} from "../helpers/event-fixtures.js";
 
 function setup() {
-  const db = createMigratedConnection();
-  const host = upsertHost(db, noopNotifier, { name: "pruning" });
-
-  const { project } = createProject(db, noopNotifier, {
-    name: "pruning",
-    source: { type: "local_path", hostId: host.id, path: "/tmp/pruning" },
+  return createDbTestFixture({
+    hostName: "pruning",
+    projectName: "pruning",
+    projectPath: "/tmp/pruning",
   });
-
-  const thread = createThread(db, noopNotifier, {
-    projectId: project.id,
-    providerId: "codex",
-  });
-
-  return { db, thread, project };
 }
 
-type Fixture = ReturnType<typeof setup>;
+type Fixture = DbTestSetup;
 
 function seed(
   f: Fixture,

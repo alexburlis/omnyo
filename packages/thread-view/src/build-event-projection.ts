@@ -654,6 +654,28 @@ function getCompactionTurnFinalization(
   return undefined;
 }
 
+function applyExecLifecycleEvent(
+  state: Parameters<typeof onExecBegin>[0],
+  meta: Parameters<typeof onExecBegin>[1],
+  threadId: string,
+  eventTurnId: string | undefined,
+  event: NonNullable<ReturnType<typeof parseExecLifecycleEvent>>,
+): void {
+  if (event.kind === "begin") {
+    onExecBegin(state, meta, threadId, eventTurnId, event.call);
+  } else if (event.kind === "output") {
+    onExecOutput(
+      state,
+      meta,
+      event.output,
+      event.appendOutput,
+      event.replaceOutput,
+    );
+  } else {
+    onExecEnd(state, meta, threadId, eventTurnId, event.call);
+  }
+}
+
 function createProjectionEventContext(
   args: BuildFlatProjectionDataArgs,
 ): ProjectionEventContext {
@@ -937,19 +959,13 @@ function applyProjectionEvents(
     );
 
     if (execEvent) {
-      if (execEvent.kind === "begin") {
-        onExecBegin(state, meta, decoded.threadId, eventTurnId, execEvent.call);
-      } else if (execEvent.kind === "output") {
-        onExecOutput(
-          state,
-          meta,
-          execEvent.output,
-          execEvent.appendOutput,
-          execEvent.replaceOutput,
-        );
-      } else {
-        onExecEnd(state, meta, decoded.threadId, eventTurnId, execEvent.call);
-      }
+      applyExecLifecycleEvent(
+        state,
+        meta,
+        decoded.threadId,
+        eventTurnId,
+        execEvent,
+      );
 
       continue;
     }
@@ -995,31 +1011,13 @@ function applyProjectionEvents(
         }
       }
 
-      if (toolCallEvent.kind === "begin") {
-        onExecBegin(
-          state,
-          meta,
-          decoded.threadId,
-          eventTurnId,
-          toolCallEvent.call,
-        );
-      } else if (toolCallEvent.kind === "output") {
-        onExecOutput(
-          state,
-          meta,
-          toolCallEvent.output,
-          toolCallEvent.appendOutput,
-          toolCallEvent.replaceOutput,
-        );
-      } else {
-        onExecEnd(
-          state,
-          meta,
-          decoded.threadId,
-          eventTurnId,
-          toolCallEvent.call,
-        );
-      }
+      applyExecLifecycleEvent(
+        state,
+        meta,
+        decoded.threadId,
+        eventTurnId,
+        toolCallEvent,
+      );
 
       continue;
     }

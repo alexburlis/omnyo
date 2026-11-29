@@ -105,6 +105,21 @@ function wait(overrides: Partial<InboxWaitFacts> = {}): InboxWaitFacts {
   };
 }
 
+function question(
+  id: string,
+  label = "Which direction?",
+  overrides: Partial<InboxChatFacts["requiredQuestions"][number]> = {},
+) {
+  return {
+    id,
+    revision: 1,
+    label,
+    permission: false,
+    snoozedUntil: null,
+    ...overrides,
+  };
+}
+
 const failure = {
   id: "failure-1",
   state: "actionable" as const,
@@ -159,15 +174,7 @@ describe("inbox projection", () => {
         chats: [
           chat({
             failure,
-            requiredQuestions: [
-              {
-                id: "q1",
-                revision: 1,
-                label: "Which build?",
-                permission: false,
-                snoozedUntil: null,
-              },
-            ],
+            requiredQuestions: [question("q1", "Which build?")],
           }),
         ],
         receipts: [receipt("r1", 1)],
@@ -189,15 +196,7 @@ describe("inbox projection", () => {
           chat({
             running: true,
             runningLabel: "Building the app",
-            optionalQuestions: [
-              {
-                id: "optional",
-                revision: 1,
-                label: "Which direction?",
-                permission: false,
-                snoozedUntil: null,
-              },
-            ],
+            optionalQuestions: [question("optional")],
           }),
         ],
       }),
@@ -277,15 +276,7 @@ describe("inbox projection", () => {
           chat({
             running: true,
             failure,
-            optionalQuestions: [
-              {
-                id: "optional",
-                revision: 1,
-                label: "Which direction?",
-                permission: false,
-                snoozedUntil: null,
-              },
-            ],
+            optionalQuestions: [question("optional")],
           }),
         ],
       }),
@@ -1112,6 +1103,10 @@ describe("server-owned family state", () => {
     recap: null,
   };
 
+  const assess = (
+    overrides: Partial<InboxFamilyFacts["assessment"]> = {},
+  ): InboxFamilyFacts["assessment"] => ({ ...available, ...overrides });
+
   const results = [receipt("r", 1, { summary: "Turn finished" })];
 
   const cases: {
@@ -1244,7 +1239,7 @@ describe("server-owned family state", () => {
       name: "9 assessed ask puts the result in Needs you",
       facts: family({
         receipts: results,
-        assessment: { ...available, ask: "Choose a build" },
+        assessment: assess({ ask: "Choose a build" }),
       }),
       state: "needs-you",
       kind: "ask",
@@ -1292,7 +1287,7 @@ describe("server-owned family state", () => {
       name: "12 assessment recap",
       facts: family({
         receipts: results,
-        assessment: { ...available, recap: "Delivered the build." },
+        assessment: assess({ recap: "Delivered the build." }),
       }),
       state: "finished",
       kind: "recap",
@@ -1303,7 +1298,7 @@ describe("server-owned family state", () => {
       facts: family({
         shelvedAt: 1,
         receipts: results,
-        assessment: { ...available, ask: "Choose a build", archiveReady: true },
+        assessment: assess({ ask: "Choose a build", archiveReady: true }),
       }),
       state: "finished",
       kind: "recap",
@@ -1426,12 +1421,11 @@ describe("server-owned family state", () => {
       name: "12 stale ask cannot request an answer",
       facts: family({
         receipts: results,
-        assessment: {
-          ...available,
+        assessment: assess({
           fresh: false,
           ask: "Pick a build",
           recap: "Old result",
-        },
+        }),
       }),
       state: "finished",
       kind: "unassessed",
@@ -1439,7 +1433,7 @@ describe("server-owned family state", () => {
     },
     {
       name: "9 assessed ask needs the owner without receipts",
-      facts: family({ assessment: { ...available, ask: "Choose a build" } }),
+      facts: family({ assessment: assess({ ask: "Choose a build" }) }),
       state: "needs-you",
       kind: "ask",
       text: "Choose a build",
@@ -1451,7 +1445,7 @@ describe("server-owned family state", () => {
         chats: [
           chat({ waitingLabel: "Waiting on Push permission for the fix" }),
         ],
-        assessment: { ...available, ask: "Run the push yourself." },
+        assessment: assess({ ask: "Run the push yourself." }),
       }),
       state: "needs-you",
       kind: "ask",
@@ -1462,7 +1456,7 @@ describe("server-owned family state", () => {
       facts: family({
         receipts: results,
         waiters: [{ threadId: "w", title: "Parent", createdBy: "agent" }],
-        assessment: { ...available, ask: "Choose a build" },
+        assessment: assess({ ask: "Choose a build" }),
       }),
       state: "needs-you",
       kind: "ask",
@@ -1473,7 +1467,7 @@ describe("server-owned family state", () => {
       facts: family({
         receipts: results,
         waits: [wait()],
-        assessment: { ...available, ask: "Choose a build" },
+        assessment: assess({ ask: "Choose a build" }),
       }),
       state: "waiting",
       kind: "wait",
@@ -1483,7 +1477,7 @@ describe("server-owned family state", () => {
       name: "9 running work outranks an ask",
       facts: family({
         chats: [chat({ running: true, runningLabel: "Building" })],
-        assessment: { ...available, ask: "Choose a build" },
+        assessment: assess({ ask: "Choose a build" }),
       }),
       state: "working",
       kind: "activity",
@@ -1493,7 +1487,7 @@ describe("server-owned family state", () => {
       name: "9 a held automatic retry outranks an ask",
       facts: family({
         chats: [chat({ failure: { ...failure, state: "held" } })],
-        assessment: { ...available, ask: "Choose a build" },
+        assessment: assess({ ask: "Choose a build" }),
       }),
       state: "waiting",
       kind: "wait",
@@ -1540,7 +1534,7 @@ describe("server-owned family state", () => {
     const projected = projectInboxFamily(
       family({
         receipts: results,
-        assessment: { ...available, suggestion: true },
+        assessment: assess({ suggestion: true }),
       }),
     );
 
@@ -1555,7 +1549,7 @@ describe("server-owned family state", () => {
     const projected = projectInboxFamily(
       family({
         receipts: results,
-        assessment: { ...available, ask: "Choose a build", suggestion: true },
+        assessment: assess({ ask: "Choose a build", suggestion: true }),
       }),
     );
 
@@ -1571,23 +1565,22 @@ describe("server-owned family state", () => {
     for (const facts of [
       family({
         chats: [chat({ waitingLabel: "Waiting on Push permission" })],
-        assessment: { ...available, ask: "Run the push yourself." },
+        assessment: assess({ ask: "Run the push yourself." }),
       }),
       family({
         receipts: results,
         chats: [chat({ waitingLabel: "Waiting on Push permission" })],
-        assessment: { ...available, ask: "Run the push yourself." },
+        assessment: assess({ ask: "Run the push yourself." }),
       }),
       family({
         waits: [wait({ kind: "send-later" })],
-        assessment: { ...available, ask: "Run the push yourself." },
+        assessment: assess({ ask: "Run the push yourself." }),
       }),
       family({
-        assessment: {
-          ...available,
+        assessment: assess({
           ask: "Run the push yourself.",
           archiveReady: true,
-        },
+        }),
       }),
     ]) {
       const projected = projectInboxFamily(facts);
@@ -1615,7 +1608,7 @@ describe("server-owned family state", () => {
     const projected = projectInboxFamily(
       family({
         shelvedAt: 1,
-        assessment: { ...available, ask: "Choose a build" },
+        assessment: assess({ ask: "Choose a build" }),
       }),
     );
 

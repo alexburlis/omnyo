@@ -1913,99 +1913,41 @@ export class Workspace {
   private async readTrackedNameStatus(
     target: WorkspaceDiffTarget,
   ): Promise<string> {
-    switch (target.type) {
-      case "uncommitted": {
-        const runUncommittedDiff = createUncommittedDiffRunner(
-          this.path,
-          this.gitProcessOptions,
-        );
+    const range = await this.resolveTrackedDiffRange(target);
 
-        const result = await runUncommittedDiff(
-          (baseRef) => [
-            "diff",
-            "--no-ext-diff",
-            "--name-status",
-            "-M",
-            "-z",
-            baseRef,
-          ],
-          { cwd: this.path },
-        );
-
-        return result.stdout;
-      }
-
-      case "branch_committed": {
-        const mergeBaseRef = await readMergeBaseRef(
-          this.path,
-          target.mergeBaseBranch,
-          this.gitProcessOptions,
-        );
-
-        if (!mergeBaseRef) {
-          return "";
-        }
-
-        const result = await this.runGit(
-          [
-            "diff",
-            "--no-ext-diff",
-            "--name-status",
-            "-M",
-            "-z",
-            `${mergeBaseRef}..HEAD`,
-          ],
-          { cwd: this.path },
-        );
-
-        return result.stdout;
-      }
-
-      case "all": {
-        const mergeBaseRef = await readMergeBaseRef(
-          this.path,
-          target.mergeBaseBranch,
-          this.gitProcessOptions,
-        );
-
-        if (!mergeBaseRef) {
-          return "";
-        }
-
-        const result = await this.runGit(
-          ["diff", "--no-ext-diff", "--name-status", "-M", "-z", mergeBaseRef],
-          { cwd: this.path },
-        );
-
-        return result.stdout;
-      }
-
-      case "commit": {
-        assertSafeGitRef(target.sha, "commit SHA");
-
-        const result = await this.runGit(
-          [
-            "show",
-            "--format=",
-            "--no-ext-diff",
-            "--name-status",
-            "-M",
-            "-z",
-            target.sha,
-            "--",
-          ],
-          { cwd: this.path },
-        );
-
-        return result.stdout;
-      }
-
-      default: {
-        const _exhaustive: never = target;
-
-        return _exhaustive;
-      }
+    if (range === null) {
+      return "";
     }
+
+    const result = await this.runRangeGit(
+      range,
+      (rangeArgs) => [
+        ...range.baseArgs,
+        "--name-status",
+        "-M",
+        "-z",
+        ...rangeArgs,
+        ...(target.type === "commit" ? ["--"] : []),
+      ],
+      { cwd: this.path },
+    );
+
+    return result.stdout;
+  }
+
+  private runRangeGit(
+    range: ResolvedTrackedDiffRange,
+    buildArgs: (rangeArgs: string[]) => string[],
+    options: RunGitOptions,
+  ): Promise<GitCommandResult> {
+    if (!range.usesUncommittedHead) {
+      return this.runGit(buildArgs(range.rangeArgs), options);
+    }
+
+    return createUncommittedDiffRunner(this.path, this.gitProcessOptions)(
+      (baseRef) => buildArgs([baseRef]),
+      options,
+    );
   }
 
   private async readUntrackedDiffFileStats(
@@ -2178,18 +2120,10 @@ export class Workspace {
       return null;
     }
 
-    const runUncommittedDiff = createUncommittedDiffRunner(
-      this.path,
-      this.gitProcessOptions,
-    );
-
     const runRangeGit = (
       buildArgs: (rangeArgs: string[]) => string[],
       options: RunGitOptions,
-    ): Promise<GitCommandResult> =>
-      range.usesUncommittedHead
-        ? runUncommittedDiff((baseRef) => buildArgs([baseRef]), options)
-        : this.runGit(buildArgs(range.rangeArgs), options);
+    ): Promise<GitCommandResult> => this.runRangeGit(range, buildArgs, options);
 
     const fullNameStatus = await runRangeGit(
       (rangeArgs) => [

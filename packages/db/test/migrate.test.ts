@@ -13,7 +13,6 @@ import {
 } from "./helpers/rewind.js";
 import { defaultAppSettings } from "@omnyo/domain";
 import {
-  createQueuedThreadMessage,
   createThread,
   createConnection,
   createProject,
@@ -25,6 +24,7 @@ import {
   type DbConnection,
   type MigrationWarningLogger,
 } from "../src/index.js";
+import { queueTestMessage } from "./helpers/event-fixtures.js";
 import {
   createMigratedConnection,
   prepareMigratedConnectionTemplate,
@@ -293,86 +293,55 @@ function restoreWideExperimentsTable(db: DbConnection): void {
   `);
 }
 
-function dropAppSettingsValuesTable(db: DbConnection): void {
-  db.$client.prepare("DROP TABLE IF EXISTS app_settings_values").run();
-}
-
-function dropThreadConversationOutlinesTable(db: DbConnection): void {
-  db.$client.prepare("DROP TABLE IF EXISTS thread_conversation_outlines").run();
-}
-
 function dropRewindAddedTables(db: DbConnection): void {
   dropReplayCreatedTables(db);
   rewindEnvironmentRowFactsMigration(db);
   rewindEnvironmentProvidersMigration(db);
-  dropThreadConversationOutlinesTable(db);
-  db.$client.prepare("DROP TABLE IF EXISTS thread_tabs").run();
-  db.$client.prepare("DROP TABLE IF EXISTS automation_runs").run();
-  db.$client.prepare("DROP TABLE IF EXISTS automations").run();
-  db.$client.prepare("DROP TABLE IF EXISTS app_theme").run();
-  db.$client.prepare("DROP TABLE IF EXISTS app_settings").run();
-  dropAppSettingsValuesTable(db);
-  db.$client.prepare("DROP TABLE IF EXISTS plugin_state_snapshots").run();
-  db.$client.prepare("DROP TABLE IF EXISTS plugin_artifacts").run();
-  db.$client.prepare("DROP TABLE IF EXISTS plugin_catalog").run();
-  db.$client.prepare("DROP TABLE IF EXISTS marketplaces").run();
   dropMarketplaceCatalogSchema(db);
   dropEventParentToolCallIdColumn(db);
   dropQueueReworkSchema(db);
-  db.$client.prepare("DROP TABLE IF EXISTS plugins").run();
-  db.$client.prepare("DROP TABLE IF EXISTS plugin_kv").run();
-  db.$client.prepare("DROP TABLE IF EXISTS plugin_settings").run();
-  db.$client.prepare("DROP TABLE IF EXISTS plugin_schedules").run();
-  db.$client
-    .prepare("ALTER TABLE hosts DROP COLUMN last_rejected_protocol_version")
-    .run();
-  dropHostMaxPermissionModeColumn(db);
-  dropEnvironmentRetireRequestedAtColumn(db);
-  dropPluginArtifactGitCheckoutRootColumn(db);
+  dropTables(db, [
+    "thread_conversation_outlines",
+    "thread_tabs",
+    "automation_runs",
+    "automations",
+    "app_theme",
+    "app_settings",
+    "app_settings_values",
+    "plugin_state_snapshots",
+    "plugin_artifacts",
+    "plugin_catalog",
+    "marketplaces",
+    "plugins",
+    "plugin_kv",
+    "plugin_settings",
+    "plugin_schedules",
+  ]);
+  dropColumnIfPresent(db, "hosts", "last_rejected_protocol_version");
+  dropColumnIfPresent(db, "hosts", "max_permission_mode");
+  dropColumnIfPresent(db, "environments", "retire_requested_at");
+  dropColumnIfPresent(db, "plugin_artifacts", "git_checkout_root");
   dropThreadSectionSchema(db);
   restoreWideExperimentsTable(db);
-
-  const experimentColumns = new Set(
-    db.$client
-      .prepare<[], TableInfoRow>("PRAGMA table_info(system_experiments)")
-      .all()
-      .map((column) => column.name),
-  );
-
-  if (experimentColumns.has("plugins")) {
-    db.$client
-      .prepare("ALTER TABLE system_experiments DROP COLUMN plugins")
-      .run();
-  }
-
-  if (experimentColumns.has("bb_connect")) {
-    db.$client
-      .prepare("ALTER TABLE system_experiments DROP COLUMN bb_connect")
-      .run();
-  }
-
-  if (experimentColumns.has("multi_machine")) {
-    db.$client
-      .prepare("ALTER TABLE system_experiments DROP COLUMN multi_machine")
-      .run();
-  }
-
-  if (experimentColumns.has("thread_splits")) {
-    db.$client
-      .prepare("ALTER TABLE system_experiments DROP COLUMN thread_splits")
-      .run();
-  }
-
-  dropSideChatPluginExperimentColumn(db);
-  dropToolsHubExperimentColumn(db);
-  dropNewOnboardingExperimentColumn(db);
-  dropSteerActiveThreadOnEnterColumn(db);
-  dropOnboardingCompletedAtColumn(db);
-  db.$client.exec("DROP INDEX IF EXISTS `threads_search_rank_idx`");
-  db.$client.prepare("ALTER TABLE threads DROP COLUMN visibility").run();
-  db.$client.exec("DROP INDEX IF EXISTS `threads_origin_plugin_archived_idx`");
-  db.$client.prepare("ALTER TABLE threads DROP COLUMN origin_plugin_id").run();
-  dropProjectGitRemoteUrlColumn(db);
+  dropColumnsIfPresent(db, "system_experiments", [
+    "plugins",
+    "bb_connect",
+    "multi_machine",
+    "thread_splits",
+    "side_chat_plugin",
+    "tools_hub",
+    "new_onboarding",
+  ]);
+  dropColumnsIfPresent(db, "app_settings", [
+    "steer_active_thread_on_enter",
+    "onboarding_completed_at",
+  ]);
+  db.$client.exec(`
+    DROP INDEX IF EXISTS \`threads_search_rank_idx\`;
+    DROP INDEX IF EXISTS \`threads_origin_plugin_archived_idx\`;
+  `);
+  dropColumnsIfPresent(db, "threads", ["visibility", "origin_plugin_id"]);
+  dropColumnIfPresent(db, "projects", "git_remote_url");
 }
 
 function requirePublishedMigrationWhen(tag: string): number {
@@ -596,98 +565,104 @@ function closeConnection(db: DbConnection): void {
   db.$client.close();
 }
 
-function restoreSideChatPluginExperimentColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(system_experiments)")
-    .all();
-
-  if (!columns.some((column) => column.name === "side_chat_plugin")) {
-    db.$client.exec(
-      "ALTER TABLE `system_experiments` ADD `side_chat_plugin` integer DEFAULT false NOT NULL",
-    );
+function withDb<T>(db: DbConnection, fn: (db: DbConnection) => T): T {
+  try {
+    return fn(db);
+  } finally {
+    db.$client.close();
   }
 }
 
-function dropSideChatPluginExperimentColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(system_experiments)")
-    .all();
+function listTableColumnNames(
+  db: DbConnection,
+  table: string,
+  pragma: "table_info" | "table_xinfo" = "table_info",
+): string[] {
+  return db.$client
+    .prepare<[], TableInfoRow>(`PRAGMA ${pragma}(${table})`)
+    .all()
+    .map((column) => column.name);
+}
 
-  if (columns.some((column) => column.name === "side_chat_plugin")) {
-    db.$client
-      .prepare("ALTER TABLE system_experiments DROP COLUMN side_chat_plugin")
-      .run();
+function dropTables(db: DbConnection, tables: readonly string[]): void {
+  for (const table of tables) {
+    db.$client.prepare(`DROP TABLE IF EXISTS ${table}`).run();
   }
+}
+
+function dropColumnsIfPresent(
+  db: DbConnection,
+  table: string,
+  columns: readonly string[],
+): void {
+  const existing = new Set(listTableColumnNames(db, table));
+
+  for (const column of columns) {
+    if (existing.has(column)) {
+      db.$client.prepare(`ALTER TABLE ${table} DROP COLUMN ${column}`).run();
+    }
+  }
+}
+
+function hasTableColumn(
+  db: DbConnection,
+  table: string,
+  column: string,
+  pragma: "table_info" | "table_xinfo" = "table_info",
+): boolean {
+  return listTableColumnNames(db, table, pragma).includes(column);
+}
+
+function addColumnIfMissing(
+  db: DbConnection,
+  table: string,
+  column: string,
+  columnDefinitionSql: string,
+): void {
+  if (!hasTableColumn(db, table, column)) {
+    db.$client.exec(`ALTER TABLE ${table} ADD ${columnDefinitionSql}`);
+  }
+}
+
+function dropColumnIfPresent(
+  db: DbConnection,
+  table: string,
+  column: string,
+  options?: { pragma?: "table_info" | "table_xinfo"; preDropSql?: string },
+): void {
+  if (hasTableColumn(db, table, column, options?.pragma)) {
+    if (options?.preDropSql) {
+      db.$client.exec(options.preDropSql);
+    }
+
+    db.$client.prepare(`ALTER TABLE ${table} DROP COLUMN ${column}`).run();
+  }
+}
+
+function restoreSideChatPluginExperimentColumn(db: DbConnection): void {
+  addColumnIfMissing(
+    db,
+    "system_experiments",
+    "side_chat_plugin",
+    "`side_chat_plugin` integer DEFAULT false NOT NULL",
+  );
 }
 
 function restoreLegacyThreadOriginColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(threads)")
-    .all();
-
-  if (!columns.some((column) => column.name === "child_origin")) {
-    db.$client
-      .prepare("ALTER TABLE threads ADD COLUMN child_origin text")
-      .run();
-  }
+  addColumnIfMissing(db, "threads", "child_origin", "COLUMN child_origin text");
 }
 
 function restorePluginsExperimentColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(system_experiments)")
-    .all();
-
-  if (!columns.some((column) => column.name === "plugins")) {
-    db.$client
-      .prepare(
-        "ALTER TABLE system_experiments ADD `plugins` integer DEFAULT false NOT NULL",
-      )
-      .run();
-  }
-}
-
-function dropToolsHubExperimentColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(system_experiments)")
-    .all();
-
-  if (columns.some((column) => column.name === "tools_hub")) {
-    db.$client
-      .prepare("ALTER TABLE system_experiments DROP COLUMN tools_hub")
-      .run();
-  }
-}
-
-function dropNewOnboardingExperimentColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(system_experiments)")
-    .all();
-
-  if (columns.some((column) => column.name === "new_onboarding")) {
-    db.$client
-      .prepare("ALTER TABLE system_experiments DROP COLUMN new_onboarding")
-      .run();
-  }
-}
-
-function dropHostMaxPermissionModeColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(hosts)")
-    .all();
-
-  if (columns.some((column) => column.name === "max_permission_mode")) {
-    db.$client
-      .prepare("ALTER TABLE hosts DROP COLUMN max_permission_mode")
-      .run();
-  }
+  addColumnIfMissing(
+    db,
+    "system_experiments",
+    "plugins",
+    "`plugins` integer DEFAULT false NOT NULL",
+  );
 }
 
 function restorePre0081AppSettingsTable(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(app_settings)")
-    .all();
-
-  if (columns.length > 0) {
+  if (listTableColumnNames(db, "app_settings").length > 0) {
     return;
   }
 
@@ -708,32 +683,28 @@ function restorePre0081AppSettingsTable(db: DbConnection): void {
   `);
 }
 
-function dropSteerActiveThreadOnEnterColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(app_settings)")
-    .all();
-
-  if (
-    columns.some((column) => column.name === "steer_active_thread_on_enter")
-  ) {
-    db.$client
-      .prepare(
-        "ALTER TABLE app_settings DROP COLUMN steer_active_thread_on_enter",
-      )
-      .run();
-  }
-}
-
-function dropOnboardingCompletedAtColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(app_settings)")
-    .all();
-
-  if (columns.some((column) => column.name === "onboarding_completed_at")) {
-    db.$client
-      .prepare("ALTER TABLE app_settings DROP COLUMN onboarding_completed_at")
-      .run();
-  }
+function rewindLegacyEnvironmentAndPluginArtifacts(db: DbConnection): void {
+  rewindEnvironmentRowFactsMigration(db);
+  rewindEnvironmentProvidersMigration(db);
+  restorePluginsExperimentColumn(db);
+  restorePre0081AppSettingsTable(db);
+  dropColumnsIfPresent(db, "system_experiments", [
+    "side_chat_plugin",
+    "tools_hub",
+    "new_onboarding",
+  ]);
+  dropColumnsIfPresent(db, "app_settings", [
+    "steer_active_thread_on_enter",
+    "onboarding_completed_at",
+  ]);
+  dropTables(db, ["app_settings_values"]);
+  dropColumnIfPresent(db, "hosts", "max_permission_mode");
+  dropColumnIfPresent(db, "environments", "retire_requested_at");
+  dropColumnIfPresent(db, "plugin_artifacts", "git_checkout_root");
+  dropMarketplaceCatalogSchema(db);
+  dropEventParentToolCallIdColumn(db);
+  dropQueueReworkSchema(db);
+  restoreLegacyThreadOriginColumn(db);
 }
 
 function resetMigrationsAfterThreadSearch(db: DbConnection): void {
@@ -748,75 +719,42 @@ function dropMarketplaceCatalogSchema(db: DbConnection): void {
   db.$client.prepare("DROP TABLE IF EXISTS plugin_marketplace_icons").run();
   db.$client.prepare("DROP TABLE IF EXISTS plugin_marketplaces").run();
 
-  const columns = new Set(
-    db.$client
-      .prepare<[], TableInfoRow>("PRAGMA table_info(plugins)")
-      .all()
-      .map((column) => column.name),
-  );
-
   for (const column of [
     "catalog_marketplace_name",
     "source_git_range",
     "source_git_tag_prefix",
     "source_git_resolved_tag",
   ]) {
-    if (columns.has(column)) {
-      db.$client.prepare(`ALTER TABLE plugins DROP COLUMN ${column}`).run();
-    }
+    dropColumnIfPresent(db, "plugins", column);
   }
 }
 
 function dropEventToolNameColumn(db: DbConnection): void {
-  db.$client.prepare("DROP TABLE IF EXISTS provider_model_catalogs").run();
-  db.$client.prepare("DROP TABLE IF EXISTS ui_preference_defaults").run();
-  db.$client.prepare("DROP TABLE IF EXISTS ui_preferences").run();
-  db.$client.prepare("DROP TABLE IF EXISTS retained_event_outputs").run();
-  dropThreadConversationOutlinesTable(db);
-  db.$client.exec("DROP INDEX IF EXISTS events_delegating_item_lookup_idx");
-  db.$client.exec("DROP INDEX IF EXISTS events_plan_steps_thread_sequence_idx");
-
-  db.$client.prepare("DROP TABLE IF EXISTS deferred_thread_messages").run();
-
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_xinfo(events)")
-    .all();
-
-  if (columns.some((column) => column.name === "tool_name")) {
-    db.$client.exec(
+  dropTables(db, [
+    "provider_model_catalogs",
+    "ui_preference_defaults",
+    "ui_preferences",
+    "retained_event_outputs",
+    "thread_conversation_outlines",
+    "deferred_thread_messages",
+  ]);
+  db.$client.exec(`
+    DROP INDEX IF EXISTS events_delegating_item_lookup_idx;
+    DROP INDEX IF EXISTS events_plan_steps_thread_sequence_idx;
+  `);
+  dropColumnIfPresent(db, "events", "tool_name", {
+    pragma: "table_xinfo",
+    preDropSql:
       "DROP INDEX IF EXISTS events_todo_tool_call_thread_tool_sequence_idx",
-    );
-    db.$client.prepare("ALTER TABLE events DROP COLUMN tool_name").run();
-  }
+  });
 }
 
 function dropEventParentToolCallIdColumn(db: DbConnection): void {
   dropEventToolNameColumn(db);
-
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(events)")
-    .all();
-
-  if (columns.some((column) => column.name === "parent_tool_call_id")) {
-    db.$client.exec(
+  dropColumnIfPresent(db, "events", "parent_tool_call_id", {
+    preDropSql:
       "DROP INDEX IF EXISTS events_parent_tool_call_thread_parent_sequence_idx",
-    );
-    db.$client
-      .prepare("ALTER TABLE events DROP COLUMN parent_tool_call_id")
-      .run();
-  }
-}
-
-function dropMarketplaceStatsColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(plugin_marketplaces)")
-    .all();
-
-  if (columns.some((column) => column.name === "stats_json")) {
-    db.$client
-      .prepare("ALTER TABLE plugin_marketplaces DROP COLUMN stats_json")
-      .run();
-  }
+  });
 }
 
 function rewindEnvironmentProvisioningMigration(db: DbConnection): void {
@@ -938,12 +876,7 @@ function dropQueueReworkSchema(db: DbConnection): void {
 function rewindEnvironmentRowFactsMigration(db: DbConnection): void {
   rewindEnvironmentProvisioningMigration(db);
 
-  const columns = new Set(
-    db.$client
-      .prepare<[], TableInfoRow>("PRAGMA table_info(environments)")
-      .all()
-      .map((column) => column.name),
-  );
+  const columns = new Set(listTableColumnNames(db, "environments"));
 
   if (columns.has("provider_owns_path")) {
     db.$client
@@ -1053,12 +986,7 @@ function rewindEnvironmentProvidersMigration(db: DbConnection): void {
   db.$client.exec("DROP TABLE IF EXISTS environment_launches");
   db.$client.exec("DROP INDEX IF EXISTS environments_project_host_path_idx");
 
-  const hostColumns = new Set(
-    db.$client
-      .prepare<[], TableInfoRow>("PRAGMA table_info(hosts)")
-      .all()
-      .map((column) => column.name),
-  );
+  const hostColumns = new Set(listTableColumnNames(db, "hosts"));
 
   if (!hostColumns.has("type")) {
     db.$client
@@ -1087,12 +1015,7 @@ function rewindEnvironmentProvidersMigration(db: DbConnection): void {
       db.$client.exec(`ALTER TABLE environments DROP COLUMN ${column}`);
   }
 
-  const columns = new Set(
-    db.$client
-      .prepare<[], TableInfoRow>("PRAGMA table_info(environments)")
-      .all()
-      .map((column) => column.name),
-  );
+  const columns = new Set(listTableColumnNames(db, "environments"));
 
   if (!columns.has("managed")) {
     db.$client
@@ -1172,30 +1095,6 @@ function rewindEnvironmentProvidersMigration(db: DbConnection): void {
   );
 }
 
-function dropPluginArtifactGitCheckoutRootColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(plugin_artifacts)")
-    .all();
-
-  if (columns.some((column) => column.name === "git_checkout_root")) {
-    db.$client
-      .prepare("ALTER TABLE plugin_artifacts DROP COLUMN git_checkout_root")
-      .run();
-  }
-}
-
-function dropEnvironmentRetireRequestedAtColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(environments)")
-    .all();
-
-  if (columns.some((column) => column.name === "retire_requested_at")) {
-    db.$client
-      .prepare("ALTER TABLE environments DROP COLUMN retire_requested_at")
-      .run();
-  }
-}
-
 function restoreEnvironmentCleanupModeColumn(db: DbConnection): void {
   db.$client
     .prepare("ALTER TABLE environments ADD COLUMN cleanup_mode text")
@@ -1203,19 +1102,12 @@ function restoreEnvironmentCleanupModeColumn(db: DbConnection): void {
 }
 
 function restoreEnvironmentCleanupRequestedAtColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(environments)")
-    .all()
-    .map((row) => row.name);
-
-  if (!columns.includes("cleanup_requested_at")) {
-    db.$client
-      .prepare(
-        "ALTER TABLE environments ADD COLUMN cleanup_requested_at integer",
-      )
-      .run();
-  }
-
+  addColumnIfMissing(
+    db,
+    "environments",
+    "cleanup_requested_at",
+    "COLUMN cleanup_requested_at integer",
+  );
   db.$client
     .prepare(
       "CREATE INDEX IF NOT EXISTS environments_cleanup_requested_idx ON environments (cleanup_requested_at)",
@@ -1232,54 +1124,32 @@ function restoreThreadStopRequestedAtColumn(db: DbConnection): void {
 function dropPost0023Tables(db: DbConnection): void {
   dropEventParentToolCallIdColumn(db);
   dropQueueReworkSchema(db);
-  dropEnvironmentRetireRequestedAtColumn(db);
-  dropPluginArtifactGitCheckoutRootColumn(db);
-  dropProjectGitRemoteUrlColumn(db);
-  db.$client.prepare("DROP TABLE IF EXISTS thread_tabs").run();
+  dropColumnIfPresent(db, "environments", "retire_requested_at");
+  dropColumnIfPresent(db, "plugin_artifacts", "git_checkout_root");
+  dropColumnIfPresent(db, "projects", "git_remote_url");
   db.$client.exec(`
     DROP TRIGGER IF EXISTS thread_search_segments_after_text_update;
     DROP TRIGGER IF EXISTS thread_search_segments_after_delete;
     DROP TRIGGER IF EXISTS thread_search_segments_after_insert;
-    DROP TABLE IF EXISTS thread_search_segments_fts;
-    DROP TABLE IF EXISTS thread_search_segments;
   `);
-
-  for (const table of [
+  dropTables(db, [
+    "thread_tabs",
+    "thread_search_segments_fts",
+    "thread_search_segments",
     "workflow_run_events",
     "workflow_run_operations",
     "workflow_runs",
     "project_workflow_policies",
     "system_experiments",
     "event_large_values",
-  ]) {
-    db.$client.prepare(`DROP TABLE IF EXISTS ${table}`).run();
-  }
-
+  ]);
   dropThreadSectionSchema(db);
-}
-
-function dropProjectGitRemoteUrlColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(projects)")
-    .all();
-
-  if (columns.some((column) => column.name === "git_remote_url")) {
-    db.$client.prepare("ALTER TABLE projects DROP COLUMN git_remote_url").run();
-  }
 }
 
 function dropThreadSectionSchema(db: DbConnection): void {
   db.$client.exec("DROP INDEX IF EXISTS threads_folder_archived_deleted_idx;");
   db.$client.exec("DROP INDEX IF EXISTS threads_section_archived_deleted_idx;");
-
-  const threadColumns = db.$client
-    .prepare<[], TableInfoRow>("PRAGMA table_info(threads)")
-    .all();
-
-  if (threadColumns.some((row) => row.name === "section_id")) {
-    db.$client.prepare("ALTER TABLE threads DROP COLUMN section_id").run();
-  }
-
+  dropColumnIfPresent(db, "threads", "section_id");
   db.$client.exec("DROP TABLE IF EXISTS thread_sections;");
 }
 
@@ -1626,39 +1496,26 @@ function expectEventLargeValuesInline(
   db: DbConnection,
   values: SeededLargeValueBackfillValues,
 ): void {
-  const commandData = JSON.parse(
-    readMigratedEventData(db, "evt_large_command_output"),
-  );
+  const item = (eventId: string) =>
+    JSON.parse(readMigratedEventData(db, eventId)).item;
 
-  expect(commandData.item.aggregatedOutput).toBe(values.commandOutput);
-  expect(commandData.item.truncation).toBeUndefined();
+  const commandItem = item("evt_large_command_output");
+  expect(commandItem.aggregatedOutput).toBe(values.commandOutput);
+  expect(commandItem.truncation).toBeUndefined();
 
-  const toolData = JSON.parse(
-    readMigratedEventData(db, "evt_large_tool_result"),
-  );
+  const toolItem = item("evt_large_tool_result");
+  expect(toolItem.result).toEqual(values.toolResult);
+  expect(toolItem.truncation).toBeUndefined();
 
-  expect(toolData.item.result).toEqual(values.toolResult);
-  expect(toolData.item.truncation).toBeUndefined();
+  const webFetchItem = item("evt_large_web_fetch");
+  expect(webFetchItem.resultText).toBe(values.webFetchResult);
+  expect(webFetchItem.truncation).toBeUndefined();
 
-  const webFetchData = JSON.parse(
-    readMigratedEventData(db, "evt_large_web_fetch"),
-  );
+  const webSearchItem = item("evt_large_web_search");
+  expect(webSearchItem.resultText).toBe(values.webSearchResult);
+  expect(webSearchItem.truncation).toBeUndefined();
 
-  expect(webFetchData.item.resultText).toBe(values.webFetchResult);
-  expect(webFetchData.item.truncation).toBeUndefined();
-
-  const webSearchData = JSON.parse(
-    readMigratedEventData(db, "evt_large_web_search"),
-  );
-
-  expect(webSearchData.item.resultText).toBe(values.webSearchResult);
-  expect(webSearchData.item.truncation).toBeUndefined();
-
-  const fileData = JSON.parse(
-    readMigratedEventData(db, "evt_large_file_diffs"),
-  );
-
-  expect(fileData.item.changes).toEqual([
+  expect(item("evt_large_file_diffs").changes).toEqual([
     { path: "a.ts", diff: values.firstDiff },
     { path: "b.ts", diff: "small diff" },
     { path: "c.ts", diff: values.secondDiff },
@@ -1699,9 +1556,7 @@ describe("migrate", () => {
   });
 
   it("adds retained outputs without rewriting events", () => {
-    const db = createMigratedConnection();
-
-    try {
+    withDb(createMigratedConnection(), (db) => {
       const host = upsertHost(db, noopNotifier, {
         id: "host-retained-output-migration",
         name: "Migration Host",
@@ -1771,9 +1626,7 @@ describe("migrate", () => {
         parentColumn: "id",
         parentTable: "events",
       });
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("backfills the first checkout commit component for every artifact shape", () => {
@@ -1838,9 +1691,7 @@ describe("migrate", () => {
   });
 
   it("backfills the retirement clock only for environments already retiring", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE environments (
           id text PRIMARY KEY NOT NULL,
@@ -1873,15 +1724,11 @@ describe("migrate", () => {
         { id: "env_ready", retireRequestedAt: null },
         { id: "env_retiring", retireRequestedAt: 1234 },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("backfills each thread's status change time from its last update", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE threads (
           id text PRIMARY KEY NOT NULL,
@@ -1907,15 +1754,11 @@ describe("migrate", () => {
         { id: "thr_new", statusChangedAt: 2345 },
         { id: "thr_old", statusChangedAt: 1234 },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("moves experiment columns into key/value rows without losing values", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE system_experiments (
           id text PRIMARY KEY NOT NULL,
@@ -1944,15 +1787,11 @@ describe("migrate", () => {
         { key: "newOnboarding", updatedAt: 1234, value: 0 },
         { key: "toolsHub", updatedAt: 1234, value: 1 },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("moves app settings columns into key/value rows without losing values", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE app_settings (
           id text PRIMARY KEY NOT NULL,
@@ -2029,15 +1868,11 @@ describe("migrate", () => {
           )
           .get(),
       ).toEqual({ updatedAt: 1234 });
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("carries the provider knobs into plugin settings and retires the shared rows", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE app_settings_values (
           key text PRIMARY KEY NOT NULL,
@@ -2116,15 +1951,11 @@ describe("migrate", () => {
           )
           .all(),
       ).toEqual([{ key: "showKeyboardHints" }]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("keeps a never-onboarded install null through the app settings move", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE app_settings (
           id text PRIMARY KEY NOT NULL,
@@ -2151,15 +1982,11 @@ describe("migrate", () => {
         steerActiveThreadOnEnter: false,
       });
       expect(getAppKeybindingOverrides(db)).toEqual([]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("leaves app settings unset when there is no legacy row", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE app_settings (
           id text PRIMARY KEY NOT NULL,
@@ -2188,15 +2015,11 @@ describe("migrate", () => {
           .get(),
       ).toEqual({ count: 0 });
       expect(getAppSettings(db)).toEqual(defaultAppSettings);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("keeps queue-on-enter for a store that predates the steer default", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE app_settings_values (
           key text PRIMARY KEY NOT NULL,
@@ -2212,15 +2035,11 @@ describe("migrate", () => {
       runMigrationFile({ db, migrationPath: steerOnEnterDefaultMigrationPath });
 
       expect(getAppSettings(db).steerActiveThreadOnEnter).toBe(false);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("keeps queue-on-enter for a store whose only work is a personal thread", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE app_settings_values (
           key text PRIMARY KEY NOT NULL,
@@ -2236,15 +2055,11 @@ describe("migrate", () => {
       runMigrationFile({ db, migrationPath: steerOnEnterDefaultMigrationPath });
 
       expect(getAppSettings(db).steerActiveThreadOnEnter).toBe(false);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("steers on enter for a store that only holds the seeded personal project", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE app_settings_values (
           key text PRIMARY KEY NOT NULL,
@@ -2266,27 +2081,19 @@ describe("migrate", () => {
           .get(),
       ).toEqual({ count: 0 });
       expect(getAppSettings(db).steerActiveThreadOnEnter).toBe(true);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("steers on enter for a store built by a full migration run", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
 
       expect(getAppSettings(db).steerActiveThreadOnEnter).toBe(true);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("keeps a chosen steer preference through the steer default change", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE app_settings_values (
           key text PRIMARY KEY NOT NULL,
@@ -2310,9 +2117,7 @@ describe("migrate", () => {
           .get(),
       ).toEqual({ value: "true", updatedAt: 1234 });
       expect(getAppSettings(db).steerActiveThreadOnEnter).toBe(true);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   const ONBOARDING_STAMP_FIXTURE = `
@@ -2344,9 +2149,7 @@ describe("migrate", () => {
       `,
     },
   ])("marks $name as already set up", ({ seed }) => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(ONBOARDING_STAMP_FIXTURE);
       db.$client.exec(seed);
 
@@ -2355,15 +2158,11 @@ describe("migrate", () => {
       const completedAt = getAppSettings(db).onboardingCompletedAt;
       expect(completedAt).not.toBeNull();
       expect(Number.isNaN(Date.parse(completedAt ?? ""))).toBe(false);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("leaves the setup guide pending for a store that only holds the seeded personal project", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(ONBOARDING_STAMP_FIXTURE);
 
       runMigrationFile({ db, migrationPath: stampOnboardingMigrationPath });
@@ -2376,15 +2175,11 @@ describe("migrate", () => {
           .get(),
       ).toEqual({ count: 0 });
       expect(getAppSettings(db).onboardingCompletedAt).toBeNull();
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("keeps the time an earlier setup guide was finished", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(ONBOARDING_STAMP_FIXTURE);
       db.$client.exec(`
         INSERT INTO projects (id, kind) VALUES ('project-1', 'standard');
@@ -2397,15 +2192,11 @@ describe("migrate", () => {
       expect(getAppSettings(db).onboardingCompletedAt).toBe(
         "2026-08-01T00:00:00.000Z",
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("adopts legacy side chats as the side-chat plugin's hidden forks", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
 
       const host = upsertHost(db, noopNotifier, {
@@ -2484,15 +2275,11 @@ describe("migrate", () => {
       expect(rows.filter((row) => row.originKind === "side-chat")).toHaveLength(
         0,
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("migrates mutable permission state while preserving side-chat source intent", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
 
       const host = upsertHost(db, noopNotifier, {
@@ -2548,8 +2335,7 @@ describe("migrate", () => {
         status: "idle",
       });
 
-      const workspaceWriteQueue = createQueuedThreadMessage(db, noopNotifier, {
-        threadId: regularThread.id,
+      const workspaceWriteQueue = queueTestMessage(db, regularThread.id, {
         content: [
           { type: "text", text: "legacy workspace write", mentions: [] },
         ],
@@ -2563,8 +2349,7 @@ describe("migrate", () => {
         systemNotice: null,
       });
 
-      const inheritedQueue = createQueuedThreadMessage(db, noopNotifier, {
-        threadId: sideChatWithHistory.id,
+      const inheritedQueue = queueTestMessage(db, sideChatWithHistory.id, {
         content: [{ type: "text", text: "legacy side chat", mentions: [] }],
         model: "gpt-5",
         permissionMode: "full",
@@ -2576,8 +2361,7 @@ describe("migrate", () => {
         systemNotice: null,
       });
 
-      const fallbackQueue = createQueuedThreadMessage(db, noopNotifier, {
-        threadId: sideChatWithoutHistory.id,
+      const fallbackQueue = queueTestMessage(db, sideChatWithoutHistory.id, {
         content: [{ type: "text", text: "legacy fallback", mentions: [] }],
         model: "gpt-5",
         permissionMode: "full",
@@ -2647,24 +2431,7 @@ describe("migrate", () => {
           "DELETE FROM __drizzle_migrations WHERE created_at >= ?",
         )
         .run(permissionModesMigrationWhen);
-      rewindEnvironmentRowFactsMigration(db);
-      rewindEnvironmentProvidersMigration(db);
-      dropSideChatPluginExperimentColumn(db);
-      dropToolsHubExperimentColumn(db);
-      restorePluginsExperimentColumn(db);
-      restorePre0081AppSettingsTable(db);
-      dropSteerActiveThreadOnEnterColumn(db);
-      dropOnboardingCompletedAtColumn(db);
-      dropAppSettingsValuesTable(db);
-      dropNewOnboardingExperimentColumn(db);
-      dropHostMaxPermissionModeColumn(db);
-      dropEnvironmentRetireRequestedAtColumn(db);
-      dropPluginArtifactGitCheckoutRootColumn(db);
-      dropMarketplaceCatalogSchema(db);
-      dropEventParentToolCallIdColumn(db);
-      dropQueueReworkSchema(db);
-
-      restoreLegacyThreadOriginColumn(db);
+      rewindLegacyEnvironmentAndPluginArtifacts(db);
       migrate(db);
 
       expect(
@@ -2696,15 +2463,11 @@ describe("migrate", () => {
           { id: fallbackQueue.id, permissionMode: "accept-edits" },
         ].sort((left, right) => left.id.localeCompare(right.id)),
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("provisions the singleton personal project", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
 
       const personalProject = db.$client
@@ -2731,15 +2494,11 @@ describe("migrate", () => {
           )
           .run(),
       ).toThrow();
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("applies rowid thread search rebuild after the compatible thread search hash", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       replaceAppliedMigrationHash({
         db,
@@ -2774,15 +2533,11 @@ describe("migrate", () => {
           )
           .get(threadSearchRowidFtsMigrationWhen),
       ).toEqual({ count: 1 });
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("renames thread section storage without losing assignments", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       restoreWideExperimentsTable(db);
       db.$client.exec(`
@@ -2827,24 +2582,7 @@ describe("migrate", () => {
           "DELETE FROM __drizzle_migrations WHERE created_at >= ?",
         )
         .run(threadSectionsRepairMigrationWhen);
-      rewindEnvironmentRowFactsMigration(db);
-      rewindEnvironmentProvidersMigration(db);
-      dropSideChatPluginExperimentColumn(db);
-      dropToolsHubExperimentColumn(db);
-      restorePluginsExperimentColumn(db);
-      restorePre0081AppSettingsTable(db);
-      dropSteerActiveThreadOnEnterColumn(db);
-      dropOnboardingCompletedAtColumn(db);
-      dropAppSettingsValuesTable(db);
-      dropNewOnboardingExperimentColumn(db);
-      dropHostMaxPermissionModeColumn(db);
-      dropEnvironmentRetireRequestedAtColumn(db);
-      dropPluginArtifactGitCheckoutRootColumn(db);
-      dropMarketplaceCatalogSchema(db);
-      dropEventParentToolCallIdColumn(db);
-      dropQueueReworkSchema(db);
-
-      restoreLegacyThreadOriginColumn(db);
+      rewindLegacyEnvironmentAndPluginArtifacts(db);
       expect(() => migrate(db)).not.toThrow();
 
       expect(readTableNames(db)).toContain("thread_sections");
@@ -2864,15 +2602,11 @@ describe("migrate", () => {
         "threads_section_archived_deleted_idx",
       );
       expect(db.$client.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("removes manager thread type schema while preserving existing threads", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       dropRewindAddedTables(db);
       restorePre0022ThreadTypeSchema(db);
@@ -3039,15 +2773,11 @@ describe("migrate", () => {
         reasoningLevel: "medium",
         permissionMode: "full",
       });
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("moves fork and side-chat provenance out of parent_thread_id", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       db.$client
         .prepare("DROP INDEX IF EXISTS `threads_source_origin_idx`")
@@ -3195,15 +2925,11 @@ describe("migrate", () => {
           .all()
           .some((column) => column.name === "child_origin"),
       ).toBe(false);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("repairs history for cleanup migrations already reflected in schema", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       db.$client.exec(`
         ALTER TABLE environments
@@ -3266,15 +2992,11 @@ describe("migrate", () => {
         stopRequestedAtDropMigrationWhen,
         cleanupRequestedAtDropMigrationWhen,
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("normalizes legacy expired pending interactions and drops session_id", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE pending_interactions (
           id text PRIMARY KEY NOT NULL,
@@ -3492,9 +3214,7 @@ describe("migrate", () => {
           statusReason: null,
         },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("warns when applied migration timestamps are in the future", () => {
@@ -3545,9 +3265,7 @@ describe("migrate", () => {
   });
 
   it("defers destructive legacy cleanup while preserving state backfills", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       dropIdleLifecycleIndexes(db);
       rewindThreadPruningWork(db);
@@ -3872,15 +3590,11 @@ describe("migrate", () => {
           hostDaemonSessionObservabilityMigrationWhen,
         ]),
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("skips legacy large event value round trip when values are already inline", () => {
-    const db = createMigratedConnection();
-
-    try {
+    withDb(createMigratedConnection(), (db) => {
       dropRewindAddedTables(db);
       seedEventLargeValueBackfillThread(db);
       const values = seedEventLargeValueBackfillEvents(db);
@@ -3923,15 +3637,11 @@ describe("migrate", () => {
       ).toEqual({ count: 1 });
 
       expectEventLargeValuesInline(db, values);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("restores legacy large event values to inline payloads", () => {
-    const db = createMigratedConnection();
-
-    try {
+    withDb(createMigratedConnection(), (db) => {
       dropRewindAddedTables(db);
       seedEventLargeValueBackfillThread(db);
       const values = seedEventLargeValueBackfillEvents(db);
@@ -3952,15 +3662,11 @@ describe("migrate", () => {
       expect(readLatestAppliedMigrationCreatedAt(db)).toBe(latestMigrationWhen);
       expect(readTableNames(db)).not.toContain("event_large_values");
       expectEventLargeValuesInline(db, values);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("throws when an applied migration hash is missing behind the latest timestamp", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       db.$client
         .prepare<DeleteMigrationParameters>(
@@ -3974,15 +3680,11 @@ describe("migrate", () => {
       expect(() => migrate(db)).toThrow(
         /Missing applied migration timestamps: 0008_thread_pinning/,
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("accepts a published migration row with a released timestamp and historical hash", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       replaceAppliedMigrationHash({
         db,
@@ -3991,15 +3693,11 @@ describe("migrate", () => {
       });
 
       expect(() => migrate(db)).not.toThrow();
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("accepts the pre-optimization event large values migration hash", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       replaceAppliedMigrationHash({
         db,
@@ -4008,15 +3706,11 @@ describe("migrate", () => {
       });
 
       expect(() => migrate(db)).not.toThrow();
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("accepts the event parent migration hash from before its JSON guard", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       db.$client
         .prepare(
@@ -4028,15 +3722,11 @@ describe("migrate", () => {
         );
 
       expect(() => migrate(db)).not.toThrow();
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("fails clearly before provider-request uniqueness migration when pending interaction duplicates exist", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE pending_interactions (
           provider_id text,
@@ -4060,15 +3750,11 @@ describe("migrate", () => {
       expect(() => migrate(db)).toThrow(
         /Duplicates: codex\/provider-thread-1\/request-1 count=2\./,
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("rejects a non-published migration row with a matching timestamp and wrong hash", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       replaceAppliedMigrationHash({
         db,
@@ -4079,15 +3765,11 @@ describe("migrate", () => {
       expect(() => migrate(db)).toThrow(
         /Mismatched applied migration hashes: 0008_thread_pinning/,
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("backfills queued message sort keys in existing created order", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE threads (
           id text PRIMARY KEY NOT NULL
@@ -4156,15 +3838,11 @@ describe("migrate", () => {
           sortKey: "0000000000000001",
         },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("backfills project and manager thread sort keys", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE projects (
           id text PRIMARY KEY NOT NULL,
@@ -4238,15 +3916,11 @@ describe("migrate", () => {
         { id: "thr_manager_a", sortKey: "0000000000000001" },
         { id: "thr_manager_b", sortKey: "0000000000000002" },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("adds nullable thread pinning columns and index", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE threads (
           id text PRIMARY KEY NOT NULL,
@@ -4271,15 +3945,11 @@ describe("migrate", () => {
       expect(readIndexNames({ db, tableName: "threads" })).toContain(
         "threads_pin_sort_idx",
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("adds an empty nullable thread shelf column and index", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE threads (
           id text PRIMARY KEY NOT NULL,
@@ -4308,15 +3978,11 @@ describe("migrate", () => {
       expect(readIndexNames({ db, tableName: "threads" })).toContain(
         "threads_shelf_sort_idx",
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("migrates official marketplace provenance to the singleton catalog without changing direct source data", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE plugins (
           id text PRIMARY KEY NOT NULL,
@@ -4392,15 +4058,11 @@ describe("migrate", () => {
           )
           .get(),
       ).toEqual({ source: "git:https://example.test/tasks@main" });
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("does not grant catalog provenance to a custom marketplace named bb-official", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE plugins (
           id text PRIMARY KEY NOT NULL,
@@ -4465,15 +4127,11 @@ describe("migrate", () => {
           )
           .get(),
       ).toEqual({ count: 0 });
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("moves the curated marketplace, its icons, and its installs together", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE plugin_marketplaces (
           name text PRIMARY KEY NOT NULL,
@@ -4552,15 +4210,11 @@ describe("migrate", () => {
         },
         { name: "bb-community", etag: null, lastModified: null },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("moves the bundled provider usage plugin and its footer preferences to the bb-- id", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       db.$client.exec(`
         INSERT INTO plugins (id, source, root_dir, version, enabled, installed_at, updated_at, provenance, source_kind, source_builtin_name, removed_at)
@@ -4615,15 +4269,11 @@ describe("migrate", () => {
           revision: 2,
         },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("leaves a user-installed provider-usage plugin under its own id", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       db.$client.exec(`
         INSERT INTO plugins (id, source, root_dir, version, enabled, installed_at, updated_at, provenance, source_kind)
@@ -4638,15 +4288,11 @@ describe("migrate", () => {
       expect(db.$client.prepare("SELECT id FROM plugins").all()).toEqual([
         { id: "provider-usage" },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("names only catalog provenance during the marketplace upgrade", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE plugins (
           id text PRIMARY KEY NOT NULL,
@@ -4680,15 +4326,11 @@ describe("migrate", () => {
         { id: "catalog-plugin", catalogMarketplaceName: "bb-official" },
         { id: "direct-plugin", catalogMarketplaceName: null },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("seeds the Keep Awake configuration from the legacy preference", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       db.$client.exec(`
         CREATE TABLE app_settings (
@@ -4736,15 +4378,11 @@ describe("migrate", () => {
         }),
         updatedAt: 123,
       });
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("backfills legacy side-chat rows to hidden visibility", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
 
       const host = upsertHost(db, noopNotifier, {
@@ -4787,7 +4425,7 @@ describe("migrate", () => {
         .prepare("UPDATE threads SET child_origin = 'side-chat' WHERE id = ?")
         .run(legacyOriginSideChat.id);
 
-      dropSideChatPluginExperimentColumn(db);
+      dropColumnIfPresent(db, "system_experiments", "side_chat_plugin");
       runMigrationFile({
         db,
         migrationPath: sideChatVisibilityBackfillMigrationPath,
@@ -4812,15 +4450,11 @@ describe("migrate", () => {
           { id: fork.id, visibility: "visible" },
         ].sort((left, right) => left.id.localeCompare(right.id)),
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("backfills normalized parent tool-call ids from legacy event payloads", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       migrate(db);
 
       const host = upsertHost(db, noopNotifier, {
@@ -4844,7 +4478,7 @@ describe("migrate", () => {
       rewindEnvironmentRowFactsMigration(db);
       rewindEnvironmentProvidersMigration(db);
       dropEventParentToolCallIdColumn(db);
-      dropMarketplaceStatsColumn(db);
+      dropColumnIfPresent(db, "plugin_marketplaces", "stats_json");
       dropQueueReworkSchema(db);
       db.$client
         .prepare<DeleteMigrationParameters>(
@@ -4927,9 +4561,7 @@ describe("migrate", () => {
       expect(readIndexNames({ db, tableName: "events" })).toContain(
         "events_parent_tool_call_thread_parent_sequence_idx",
       );
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 });
 
@@ -5020,9 +4652,7 @@ describe("environment providers migration", () => {
   }
 
   it("records bundled plugin owners while migrating legacy environments", () => {
-    const db = createMigratedConnection();
-
-    try {
+    withDb(createMigratedConnection(), (db) => {
       seedPreProviderEnvironments(db);
       migrate(db);
 
@@ -5040,15 +4670,11 @@ describe("environment providers migration", () => {
         },
         { provider: "project-checkout", owner: "environment-project-checkout" },
       ]);
-    } finally {
-      db.$client.close();
-    }
+    });
   });
 
   it("hands managed worktree, personal, and attached rows to their providers", () => {
-    const db = createMigratedConnection();
-
-    try {
+    withDb(createMigratedConnection(), (db) => {
       seedPreProviderEnvironments(db);
 
       migrate(db);
@@ -5117,15 +4743,11 @@ describe("environment providers migration", () => {
           environmentProviderInstanceKey: null,
         },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("hands main's path-less legacy rows to each environment provider", () => {
-    const db = createMigratedConnection();
-
-    try {
+    withDb(createMigratedConnection(), (db) => {
       seedPreProviderEnvironments(db);
       db.$client.exec(`
         INSERT INTO environments (
@@ -5203,15 +4825,11 @@ describe("environment providers migration", () => {
           providerOwnsPath: 0,
         },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("backfills the worktree and path-ownership row facts by provider", () => {
-    const db = createMigratedConnection();
-
-    try {
+    withDb(createMigratedConnection(), (db) => {
       seedPreProviderEnvironments(db);
 
       migrate(db);
@@ -5240,15 +4858,11 @@ describe("environment providers migration", () => {
         { id: "env_retiring", isWorktree: 1, providerOwnsPath: 1 },
         { id: "env_unmanaged", isWorktree: 0, providerOwnsPath: 0 },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("settles retiring and destroying rows and drops core's retire, destroy and provision type columns", () => {
-    const db = createMigratedConnection();
-
-    try {
+    withDb(createMigratedConnection(), (db) => {
       seedPreProviderEnvironments(db);
 
       migrate(db);
@@ -5278,15 +4892,11 @@ describe("environment providers migration", () => {
       expect(environmentColumns).not.toContain("retire_requested_at");
       expect(environmentColumns).not.toContain("destroy_attempt_id");
       expect(environmentColumns).not.toContain("workspace_provision_type");
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 
   it("rewrites pending threads' stored direct intents into provider selections", () => {
-    const db = createMigratedConnection();
-
-    try {
+    withDb(createMigratedConnection(), (db) => {
       seedPreProviderEnvironments(db);
 
       migrate(db);
@@ -5309,17 +4919,13 @@ describe("environment providers migration", () => {
           inputs: null,
         },
       });
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 });
 
 describe("machine providers migration", () => {
   it("backfills server access for machines with a legacy access identity", () => {
-    const db = createConnection(":memory:");
-
-    try {
+    withDb(createConnection(":memory:"), (db) => {
       db.$client.exec(`
         CREATE TABLE hosts (
           id text PRIMARY KEY NOT NULL,
@@ -5351,9 +4957,7 @@ describe("machine providers migration", () => {
         { id: "direct", providerId: null, type: "persistent" },
         { id: "legacy", providerId: "connect", type: "persistent" },
       ]);
-    } finally {
-      closeConnection(db);
-    }
+    });
   });
 });
 
@@ -5361,9 +4965,7 @@ describe("environment and thread startup ownership migration", () => {
   it.each(["creating", "cancelled"])(
     "preserves %s allocation checkpoints and keeps attached environment resources authoritative",
     (phase) => {
-      const db = createMigratedConnection();
-
-      try {
+      withDb(createMigratedConnection(), (db) => {
         rewindMachineProvidersMigration(db);
         rewindEnvironmentProvisioningMigration(db);
         dropQueuedMessageAttemptColumns(db);
@@ -5495,9 +5097,7 @@ describe("environment and thread startup ownership migration", () => {
         expect(db.$client.prepare("PRAGMA foreign_key_check").all()).toEqual(
           [],
         );
-      } finally {
-        closeConnection(db);
-      }
+      });
     },
   );
 });

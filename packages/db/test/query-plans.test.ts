@@ -34,7 +34,6 @@ import {
   listStoredEventRowsInSequenceRange,
   getLastStoredProviderThreadId,
   getLastStoredTurnRequestEvent,
-  insertEvents,
   listActiveBackgroundTaskCountsByThreadIds,
   listItemEventSpansByItems,
   listLatestBackgroundTaskStateRowsByItemIds,
@@ -76,6 +75,10 @@ import {
   listQueuedThreadMessagesByWaitHolder,
 } from "../src/data/queued-thread-messages.js";
 import { listEnvironments } from "../src/data/environments.js";
+import {
+  insertThreadEvents,
+  makeEventInput,
+} from "./helpers/event-fixtures.js";
 import { upsertHost } from "../src/data/hosts.js";
 import { createProject } from "../src/data/projects.js";
 import {
@@ -333,7 +336,7 @@ describe("slow query index plans", () => {
         }),
       });
 
-      insertEvents(db, noopNotifier, [
+      insertThreadEvents(db, [
         fixture(1, turnScope("turn-a"), "shared", "item/started"),
         fixture(2, turnScope("turn-a"), "shared", "item/completed"),
         fixture(3, turnScope("turn-b"), "shared", "item/started"),
@@ -443,7 +446,7 @@ describe("slow query index plans", () => {
         data: JSON.stringify({ itemId, delta: `delta-${sequence}` }),
       });
 
-      insertEvents(db, noopNotifier, [
+      insertThreadEvents(db, [
         fixture(1, turnScope("turn-1"), "item-1", "item/started"),
         fixture(2, turnScope("turn-1"), "item-1", "item/agentMessage/delta"),
         fixture(3, turnScope("turn-2"), "item-1", "item/agentMessage/delta"),
@@ -558,9 +561,8 @@ describe("slow query index plans", () => {
     const { db, thread } = setup();
 
     try {
-      insertEvents(
+      insertThreadEvents(
         db,
-        noopNotifier,
         Array.from({ length: 50 }, (_, index) => ({
           threadId: thread.id,
           sequence: index + 1,
@@ -612,7 +614,7 @@ describe("slow query index plans", () => {
         data: JSON.stringify(data),
       });
 
-      insertEvents(db, noopNotifier, [
+      insertThreadEvents(db, [
         event(1, "client/turn/requested", { requestId: "first" }),
         event(2, "client/turn/start", {
           input: [{ type: "text", text: "go" }],
@@ -824,9 +826,8 @@ describe("slow query index plans", () => {
 
   it("looks up completed turns by thread and turn key", () => {
     const { db, thread } = setup();
-    insertEvents(
+    insertThreadEvents(
       db,
-      noopNotifier,
       ["turn-plan-1", "turn-plan-2", "turn-plan-3"].flatMap((turnId, index) => [
         {
           threadId: thread.id,
@@ -902,17 +903,11 @@ describe("slow query index plans", () => {
     const turnId = "turn-lifecycle-plan";
     const itemId = "item-lifecycle-plan";
 
-    insertEvents(db, noopNotifier, [
-      {
-        threadId: thread.id,
-        sequence: 1,
-        type: "turn/started",
-        scope: turnScope(turnId),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({ providerThreadId: "provider-plan" }),
-      },
+    insertThreadEvents(db, [
+      makeEventInput(thread.id, 1, "turn/started", {
+        turnId: turnId,
+        data: { providerThreadId: "provider-plan" },
+      }),
       {
         threadId: thread.id,
         sequence: 2,
@@ -1095,9 +1090,8 @@ describe("slow query index plans", () => {
       ["delegation-b", "delegation", "item/completed"],
     ] as const;
 
-    insertEvents(
+    insertThreadEvents(
       db,
-      noopNotifier,
       lifecycle.map(([itemId, itemKind, type], index) => ({
         threadId: thread.id,
         sequence: index + 1,
@@ -1152,9 +1146,8 @@ describe("slow query index plans", () => {
       ["delegation-b", "delegation", "item/delegation/completed"],
     ] as const;
 
-    insertEvents(
+    insertThreadEvents(
       db,
-      noopNotifier,
       lifecycle.map(([itemId, itemKind, type], index) => ({
         threadId: thread.id,
         sequence: index + 1,
@@ -1212,9 +1205,8 @@ describe("slow query index plans", () => {
       ["bg-done", "item/backgroundTask/completed"],
     ] as const;
 
-    insertEvents(
+    insertThreadEvents(
       db,
-      noopNotifier,
       lifecycle.map(([itemId, type], index) => ({
         threadId: thread.id,
         sequence: index + 1,
@@ -1285,7 +1277,7 @@ describe("slow query index plans", () => {
       }),
     });
 
-    insertEvents(db, noopNotifier, [
+    insertThreadEvents(db, [
       itemEvent(1, "item/started", "task"),
       itemEvent(2, "item/started", "delegation", "delegation"),
       itemEvent(3, "item/started", "reopened-task"),
@@ -1346,27 +1338,14 @@ describe("slow query index plans", () => {
     const acceptedRequestId = encodeClientTurnRequestIdNumber({ value: 1 });
     const rejectedRequestId = encodeClientTurnRequestIdNumber({ value: 2 });
     const pendingRequestId = encodeClientTurnRequestIdNumber({ value: 3 });
-    insertEvents(db, noopNotifier, [
-      {
-        threadId: thread.id,
-        sequence: 1,
-        type: "turn/input/accepted",
-        scope: turnScope("turn-1"),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({ clientRequestId: acceptedRequestId }),
-      },
-      {
-        threadId: thread.id,
-        sequence: 2,
-        type: "client/turn/rejected",
-        scope: threadScope(),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({ requestId: rejectedRequestId }),
-      },
+    insertThreadEvents(db, [
+      makeEventInput(thread.id, 1, "turn/input/accepted", {
+        turnId: "turn-1",
+        data: { clientRequestId: acceptedRequestId },
+      }),
+      makeEventInput(thread.id, 2, "client/turn/rejected", {
+        data: { requestId: rejectedRequestId },
+      }),
     ]);
 
     const has = (requestId: ClientTurnRequestId) =>
@@ -1404,7 +1383,7 @@ describe("slow query index plans", () => {
       });
 
     const appendTurnStarted = (sequence: number) =>
-      insertEvents(db, noopNotifier, [
+      insertThreadEvents(db, [
         {
           threadId: thread.id,
           sequence,
@@ -1822,9 +1801,8 @@ describe("slow query index plans", () => {
       const { db, thread } = setup();
 
       try {
-        insertEvents(
+        insertThreadEvents(
           db,
-          noopNotifier,
           [1, 2, 3].map((sequence) => ({
             data: "{}",
             itemId: "item",
@@ -1986,24 +1964,20 @@ describe("slow query index plans", () => {
       "a".repeat(COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS) +
       "-command-tail";
 
-    insertEvents(db, noopNotifier, [
-      {
+    insertThreadEvents(db, [
+      makeEventInput(thread.id, 1, "item/completed", {
         createdAt: createdBefore - 10_000,
-        data: JSON.stringify({
+        data: {
           item: {
             aggregatedOutput: commandOutput,
             id: "cmd-truncation-query-plan",
             type: "commandExecution",
           },
-        }),
+        },
         itemId: "cmd-truncation-query-plan",
         itemKind: "commandExecution",
-        parentToolCallId: null,
-        scope: turnScope("turn_truncation_query_plan"),
-        sequence: 1,
-        threadId: thread.id,
-        type: "item/completed",
-      },
+        turnId: "turn_truncation_query_plan",
+      }),
     ]);
 
     const insertedEvent = db.$client
@@ -2097,10 +2071,10 @@ describe("slow query index plans", () => {
   it("bounds legacy image generation migration with the event primary key", () => {
     const { db, logger, thread } = setup();
     const migratedAt = Date.now();
-    insertEvents(db, noopNotifier, [
-      {
+    insertThreadEvents(db, [
+      makeEventInput(thread.id, 1, "provider/unhandled", {
         createdAt: migratedAt - 10_000,
-        data: JSON.stringify({
+        data: {
           providerId: "codex",
           rawType: "item/completed",
           rawEvent: {
@@ -2121,15 +2095,9 @@ describe("slow query index plans", () => {
               },
             },
           },
-        }),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        scope: turnScope("turn_legacy_image_query_plan"),
-        sequence: 1,
-        threadId: thread.id,
-        type: "provider/unhandled",
-      },
+        },
+        turnId: "turn_legacy_image_query_plan",
+      }),
     ]);
 
     const insertedEvent = db.$client
@@ -2198,10 +2166,10 @@ describe("slow query index plans", () => {
   it("uses the retained-output primary key for hydration", () => {
     const { db, logger, thread } = setup();
     const now = 1_800_000_000_000;
-    insertEvents(db, noopNotifier, [
-      {
+    insertThreadEvents(db, [
+      makeEventInput(thread.id, 1, "item/completed", {
         createdAt: now,
-        data: JSON.stringify({
+        data: {
           item: {
             aggregatedOutput: "x".repeat(
               COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS + 1,
@@ -2209,15 +2177,11 @@ describe("slow query index plans", () => {
             id: "retained-hydration-plan",
             type: "commandExecution",
           },
-        }),
+        },
         itemId: "retained-hydration-plan",
         itemKind: "commandExecution",
-        parentToolCallId: null,
-        scope: turnScope("turn_retained_hydration_plan"),
-        sequence: 1,
-        threadId: thread.id,
-        type: "item/completed",
-      },
+        turnId: "turn_retained_hydration_plan",
+      }),
     ]);
     const [stored] = listStoredEventRows(db, { threadId: thread.id });
 
@@ -2250,10 +2214,10 @@ describe("slow query index plans", () => {
   it("uses the expiry and primary-key indexes for bounded cleanup", () => {
     const { db, logger, thread } = setup();
     const now = 1_800_000_000_000;
-    insertEvents(db, noopNotifier, [
-      {
+    insertThreadEvents(db, [
+      makeEventInput(thread.id, 1, "item/completed", {
         createdAt: now,
-        data: JSON.stringify({
+        data: {
           item: {
             aggregatedOutput: "x".repeat(
               COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS + 1,
@@ -2261,15 +2225,11 @@ describe("slow query index plans", () => {
             id: "retained-expiry-plan",
             type: "commandExecution",
           },
-        }),
+        },
         itemId: "retained-expiry-plan",
         itemKind: "commandExecution",
-        parentToolCallId: null,
-        scope: turnScope("turn_retained_expiry_plan"),
-        sequence: 1,
-        threadId: thread.id,
-        type: "item/completed",
-      },
+        turnId: "turn_retained_expiry_plan",
+      }),
     ]);
     const [stored] = listStoredEventRows(db, { threadId: thread.id });
 
@@ -2319,18 +2279,11 @@ describe("slow query index plans", () => {
 
   it("pins maintenance discovery to the typed sequence index", () => {
     const { db, thread } = setup();
-    insertEvents(db, noopNotifier, [
-      {
-        threadId: thread.id,
-        sequence: 1,
-        type: "turn/diff/updated",
-        scope: turnScope("pruning-turn"),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: "{}",
+    insertThreadEvents(db, [
+      makeEventInput(thread.id, 1, "turn/diff/updated", {
+        turnId: "pruning-turn",
         createdAt: 1,
-      },
+      }),
     ]);
 
     const statements = captureStatements(db, () => {
@@ -2357,7 +2310,7 @@ describe("slow query index plans", () => {
     const { db, logger, thread } = setup();
     const turnId = "turn_resolved_delta_query_plan";
     const itemId = "call_resolved_delta_query_plan";
-    insertEvents(db, noopNotifier, [
+    insertThreadEvents(db, [
       {
         data: JSON.stringify({ output: "first", parentToolCallId: "parent" }),
         itemId,
@@ -2449,9 +2402,8 @@ describe("slow query index plans", () => {
     const { db, thread } = setup();
 
     try {
-      insertEvents(
+      insertThreadEvents(
         db,
-        noopNotifier,
         [1, 2].map((sequence) => ({
           data: JSON.stringify({ tokenUsage: { modelContextWindow: 200000 } }),
           itemId: null,
@@ -2505,9 +2457,8 @@ describe("slow query index plans", () => {
       const { db, thread } = setup();
 
       try {
-        insertEvents(
+        insertThreadEvents(
           db,
-          noopNotifier,
           Array.from({ length: 32 }, (_, index) => ({
             data: "{}",
             itemId: null,
@@ -2595,7 +2546,7 @@ describe("slow query index plans", () => {
         })),
       );
 
-    insertEvents(db, noopNotifier, stateEvents(1));
+    insertThreadEvents(db, stateEvents(1));
 
     const lookup = () =>
       captureStatements(db, () => {
@@ -2609,7 +2560,7 @@ describe("slow query index plans", () => {
 
     const cold = lookup();
 
-    insertEvents(db, noopNotifier, stateEvents(65));
+    insertThreadEvents(db, stateEvents(65));
 
     const warm = lookup();
 

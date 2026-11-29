@@ -11,10 +11,11 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import {
-  type AppManagedConfig,
+  type AppManagedConfigForWrite,
   type AppManagedEnvFile,
   appManagedEnvFileSchema,
-  parseAppManagedConfig,
+  mergeAppManagedEnvFile,
+  parseAppManagedConfigForWrite,
 } from "@omnyo/config/managed-app-config";
 import { mutateManagedJsonFile } from "@omnyo/config/managed-json-file";
 import { withFileLock } from "@omnyo/config/file-lock";
@@ -51,9 +52,7 @@ const SQLITE_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
 
 const MAX_ARCHIVE_NAME_ATTEMPTS = 100;
 
-export type ImportedManagedConfig = Omit<AppManagedConfig, "customModels"> & {
-  customModels?: unknown[];
-};
+export type ImportedManagedConfig = AppManagedConfigForWrite;
 
 export interface MergeImportedManagedConfigArgs {
   importedConfig: ImportedManagedConfig;
@@ -109,29 +108,6 @@ export function mergeImportedManagedConfig(
   }
 
   return merged;
-}
-
-function mergeImportedManagedEnv(
-  importedEnv: AppManagedEnvFile,
-  existingEnv: AppManagedEnvFile,
-): AppManagedEnvFile {
-  const env = { ...existingEnv.env, ...importedEnv.env };
-
-  return Object.keys(env).length > 0 ? { env } : {};
-}
-
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseImportedManagedConfig(value: unknown): ImportedManagedConfig {
-  const config: ImportedManagedConfig = { ...parseAppManagedConfig(value) };
-
-  if (isJsonObject(value) && Array.isArray(value.customModels)) {
-    config.customModels = value.customModels;
-  }
-
-  return config;
 }
 
 function parseManagedEnvFile(value: unknown): AppManagedEnvFile {
@@ -386,14 +362,14 @@ export async function installImportedServerFiles(
   const importedConfig = manifestPaths.has(MANAGED_CONFIG_PATH)
     ? await readManagedJsonFile(
         resolveRelativePath(filesDir, MANAGED_CONFIG_PATH),
-        parseImportedManagedConfig,
+        (value) => parseAppManagedConfigForWrite(value),
         "imported",
       )
     : null;
 
   const existingConfig = await readManagedJsonFile(
     join(dataDir, MANAGED_CONFIG_PATH),
-    parseImportedManagedConfig,
+    (value) => parseAppManagedConfigForWrite(value),
     "existing",
   );
 
@@ -450,7 +426,7 @@ export async function installImportedServerFiles(
         readExisting: async (path) =>
           (await readManagedJsonFile(
             path,
-            parseImportedManagedConfig,
+            (value) => parseAppManagedConfigForWrite(value),
             "existing",
           )) ?? {},
         merge: (existing) =>
@@ -470,7 +446,7 @@ export async function installImportedServerFiles(
         readExisting: async (path) =>
           (await readManagedJsonFile(path, parseManagedEnvFile, "existing")) ??
           {},
-        merge: (existing) => mergeImportedManagedEnv(importedEnv, existing),
+        merge: (existing) => mergeAppManagedEnvFile(existing, importedEnv),
         result,
       });
     }

@@ -221,70 +221,61 @@ export const USER_QUESTION_MAX_SELECTED = 4;
 
 export const USER_QUESTION_MAX_FREE_TEXT_LENGTH = 4096;
 
-const pendingInteractionUserQuestionIdSchema = z
-  .string()
-  .min(1)
-  .refine((value) => value.trim().length > 0, {
-    message: "User question ids cannot be blank",
-  });
+const nonEmpty = z.string().min(1);
 
-const pendingInteractionUserQuestionPromptSchema = z
-  .string()
-  .min(1)
-  .refine((value) => value.trim().length > 0, {
-    message: "User question prompts cannot be blank",
-  });
+const nonBlankString = (message: string) =>
+  nonEmpty.refine((value) => value.trim().length > 0, { message });
 
-const pendingInteractionUserQuestionShortLabelSchema = z
-  .string()
-  .min(1)
-  .refine((value) => value.trim().length > 0, {
-    message: "User question short labels cannot be blank",
-  });
+const nonBlankMaxString = (
+  max: number,
+  maxMessage: string,
+  blankMessage: string,
+) =>
+  nonEmpty
+    .max(max, maxMessage)
+    .refine((value) => value.trim().length > 0, { message: blankMessage });
 
-const pendingInteractionUserQuestionOptionValueSchema = z
-  .string()
-  .min(1)
-  .refine((value) => value.trim().length > 0, {
-    message: "User question option values cannot be blank",
-  });
+const uniqueBy = <T>(
+  items: readonly T[] | undefined,
+  getValue: (item: T) => string,
+  path: (index: number) => (string | number)[],
+  message: string,
+  context: z.RefinementCtx,
+) => {
+  const seen = new Set<string>();
 
-const pendingInteractionUserQuestionOptionLabelSchema = z
-  .string()
-  .min(1)
-  .refine((value) => value.trim().length > 0, {
-    message: "User question option labels cannot be blank",
-  });
+  items?.forEach((item, index) => {
+    const key = getValue(item);
 
-const pendingInteractionUserQuestionOptionDescriptionSchema = z
-  .string()
-  .min(1)
-  .refine((value) => value.trim().length > 0, {
-    message: "User question option descriptions cannot be blank",
-  });
+    if (seen.has(key)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message,
+        path: path(index),
+      });
 
-const pendingInteractionUserQuestionFreeTextSchema = z
-  .string()
-  .min(1)
-  .max(
-    USER_QUESTION_MAX_FREE_TEXT_LENGTH,
-    `User question free text cannot exceed ${USER_QUESTION_MAX_FREE_TEXT_LENGTH} characters`,
-  )
-  .refine((value) => value.trim().length > 0, {
-    message: "User question free text cannot be blank",
+      return;
+    }
+
+    seen.add(key);
   });
+};
 
 const pendingInteractionUserQuestionOptionSchema = z.object({
-  value: pendingInteractionUserQuestionOptionValueSchema,
-  label: pendingInteractionUserQuestionOptionLabelSchema,
-  description: pendingInteractionUserQuestionOptionDescriptionSchema.optional(),
+  value: nonBlankString("User question option values cannot be blank"),
+  label: nonBlankString("User question option labels cannot be blank"),
+  description: nonBlankString(
+    "User question option descriptions cannot be blank",
+  ).optional(),
 });
 
 export const pendingInteractionUserQuestionQuestionSchema = z
   .object({
-    id: pendingInteractionUserQuestionIdSchema,
-    prompt: pendingInteractionUserQuestionPromptSchema,
-    shortLabel: pendingInteractionUserQuestionShortLabelSchema.optional(),
+    id: nonBlankString("User question ids cannot be blank"),
+    prompt: nonBlankString("User question prompts cannot be blank"),
+    shortLabel: nonBlankString(
+      "User question short labels cannot be blank",
+    ).optional(),
     multiSelect: z.boolean(),
     options: z
       .array(pendingInteractionUserQuestionOptionSchema)
@@ -296,20 +287,13 @@ export const pendingInteractionUserQuestionQuestionSchema = z
     allowFreeText: z.boolean(),
   })
   .superRefine((question, context) => {
-    const optionValues = new Set<string>();
-    question.options?.forEach((option, index) => {
-      if (optionValues.has(option.value)) {
-        context.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "User question option values must be unique",
-          path: ["options", index, "value"],
-        });
-
-        return;
-      }
-
-      optionValues.add(option.value);
-    });
+    uniqueBy(
+      question.options,
+      (option) => option.value,
+      (index) => ["options", index, "value"],
+      "User question option values must be unique",
+      context,
+    );
   })
   .refine(
     (question) => question.allowFreeText || (question.options?.length ?? 0) > 0,
@@ -336,20 +320,13 @@ export const userQuestionPendingInteractionPayloadSchema = z
       ),
   })
   .superRefine((payload, context) => {
-    const questionIds = new Set<string>();
-    payload.questions.forEach((question, index) => {
-      if (questionIds.has(question.id)) {
-        context.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "User question ids must be unique",
-          path: ["questions", index, "id"],
-        });
-
-        return;
-      }
-
-      questionIds.add(question.id);
-    });
+    uniqueBy(
+      payload.questions,
+      (question) => question.id,
+      (index) => ["questions", index, "id"],
+      "User question ids must be unique",
+      context,
+    );
   });
 
 export type UserQuestionPendingInteractionPayload = z.infer<
@@ -461,7 +438,11 @@ export const pendingInteractionUserAnswerSchema = z.object({
       USER_QUESTION_MAX_SELECTED,
       `User question selected choices cannot exceed ${USER_QUESTION_MAX_SELECTED}`,
     ),
-  freeText: pendingInteractionUserQuestionFreeTextSchema.optional(),
+  freeText: nonBlankMaxString(
+    USER_QUESTION_MAX_FREE_TEXT_LENGTH,
+    `User question free text cannot exceed ${USER_QUESTION_MAX_FREE_TEXT_LENGTH} characters`,
+    "User question free text cannot be blank",
+  ).optional(),
 });
 
 export type PendingInteractionUserAnswer = z.infer<

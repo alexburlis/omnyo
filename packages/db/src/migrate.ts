@@ -271,87 +271,84 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function parseTableInfoColumn(value: unknown): SqliteTableInfoColumn {
+function requirePragmaRecord(
+  value: unknown,
+  pragmaName: string,
+): Record<string, unknown> {
   if (!isObject(value)) {
-    throw new Error("Unexpected PRAGMA table_info row shape");
+    throw new Error(`Unexpected PRAGMA ${pragmaName} row shape`);
   }
 
-  const name = value.name;
-  const type = value.type;
-  const notNull = value.notnull;
-  const primaryKey = value.pk;
+  return value;
+}
 
-  if (
-    typeof name !== "string" ||
-    typeof type !== "string" ||
-    typeof notNull !== "number" ||
-    typeof primaryKey !== "number"
-  ) {
-    throw new Error("Unexpected PRAGMA table_info column fields");
+function readStringField(
+  row: Record<string, unknown>,
+  key: string,
+  errorMessage: string,
+): string {
+  const value = row[key];
+
+  if (typeof value !== "string") {
+    throw new Error(errorMessage);
   }
+
+  return value;
+}
+
+function readNumberField(
+  row: Record<string, unknown>,
+  key: string,
+  errorMessage: string,
+): number {
+  const value = row[key];
+
+  if (typeof value !== "number") {
+    throw new Error(errorMessage);
+  }
+
+  return value;
+}
+
+function parseTableInfoColumn(value: unknown): SqliteTableInfoColumn {
+  const row = requirePragmaRecord(value, "table_info");
+  const msg = "Unexpected PRAGMA table_info column fields";
 
   return {
-    name,
-    type: type.toLowerCase(),
-    notNull: notNull !== 0,
-    primaryKey: primaryKey !== 0,
+    name: readStringField(row, "name", msg),
+    type: readStringField(row, "type", msg).toLowerCase(),
+    notNull: readNumberField(row, "notnull", msg) !== 0,
+    primaryKey: readNumberField(row, "pk", msg) !== 0,
   };
 }
 
 function parseForeignKey(value: unknown): SqliteForeignKey {
-  if (!isObject(value)) {
-    throw new Error("Unexpected PRAGMA foreign_key_list row shape");
-  }
-
-  const table = value.table;
-  const from = value.from;
-  const to = value.to;
-  const onUpdate = value.on_update;
-  const onDelete = value.on_delete;
-
-  if (
-    typeof table !== "string" ||
-    typeof from !== "string" ||
-    typeof to !== "string" ||
-    typeof onUpdate !== "string" ||
-    typeof onDelete !== "string"
-  ) {
-    throw new Error("Unexpected PRAGMA foreign_key_list fields");
-  }
+  const row = requirePragmaRecord(value, "foreign_key_list");
+  const msg = "Unexpected PRAGMA foreign_key_list fields";
 
   return {
-    table,
-    from,
-    to,
-    onUpdate,
-    onDelete,
+    table: readStringField(row, "table", msg),
+    from: readStringField(row, "from", msg),
+    to: readStringField(row, "to", msg),
+    onUpdate: readStringField(row, "on_update", msg),
+    onDelete: readStringField(row, "on_delete", msg),
   };
 }
 
 function parseIndex(value: unknown): SqliteIndex {
-  if (!isObject(value)) {
-    throw new Error("Unexpected PRAGMA index_list row shape");
-  }
-
-  const name = value.name;
-  const unique = value.unique;
-
-  if (typeof name !== "string" || typeof unique !== "number") {
-    throw new Error("Unexpected PRAGMA index_list fields");
-  }
+  const row = requirePragmaRecord(value, "index_list");
+  const msg = "Unexpected PRAGMA index_list fields";
 
   return {
-    name,
-    unique: unique !== 0,
+    name: readStringField(row, "name", msg),
+    unique: readNumberField(row, "unique", msg) !== 0,
   };
 }
 
 function parseIndexColumnName(value: unknown): string {
-  if (!isObject(value) || typeof value.name !== "string") {
-    throw new Error("Unexpected PRAGMA index_info row shape");
-  }
+  const row = requirePragmaRecord(value, "index_info");
 
-  return value.name;
+  return readStringField(row, "name", "Unexpected PRAGMA index_info row shape");
 }
 
 function parseMigrationJournalEntry(value: unknown): MigrationJournalEntry {
@@ -359,14 +356,12 @@ function parseMigrationJournalEntry(value: unknown): MigrationJournalEntry {
     throw new Error("Unexpected migration journal entry shape");
   }
 
-  const tag = value.tag;
-  const when = value.when;
+  const msg = "Unexpected migration journal entry fields";
 
-  if (typeof tag !== "string" || typeof when !== "number") {
-    throw new Error("Unexpected migration journal entry fields");
-  }
-
-  return { tag, when };
+  return {
+    tag: readStringField(value, "tag", msg),
+    when: readNumberField(value, "when", msg),
+  };
 }
 
 function parseMigrationJournal(value: unknown): MigrationJournal {
@@ -387,17 +382,26 @@ function readMigrationJournal(migrationsFolder: string): MigrationJournal {
   return parseMigrationJournal(journal);
 }
 
+function readPragmaRows<T>(
+  db: DbConnection,
+  pragmaName: string,
+  target: string,
+  parseRow: (row: unknown) => T,
+): T[] {
+  const rows = db.$client.pragma(`${pragmaName}(${target})`);
+
+  if (!Array.isArray(rows)) {
+    throw new Error(`Unexpected PRAGMA ${pragmaName}(${target}) result`);
+  }
+
+  return rows.map(parseRow);
+}
+
 function getTableInfo(
   db: DbConnection,
   tableName: string,
 ): SqliteTableInfoColumn[] {
-  const rows = db.$client.pragma(`table_info(${tableName})`);
-
-  if (!Array.isArray(rows)) {
-    throw new Error(`Unexpected PRAGMA table_info(${tableName}) result`);
-  }
-
-  return rows.map(parseTableInfoColumn);
+  return readPragmaRows(db, "table_info", tableName, parseTableInfoColumn);
 }
 
 function tableExists(db: DbConnection, tableName: string): boolean {
@@ -429,33 +433,15 @@ function getForeignKeys(
   db: DbConnection,
   tableName: string,
 ): SqliteForeignKey[] {
-  const rows = db.$client.pragma(`foreign_key_list(${tableName})`);
-
-  if (!Array.isArray(rows)) {
-    throw new Error(`Unexpected PRAGMA foreign_key_list(${tableName}) result`);
-  }
-
-  return rows.map(parseForeignKey);
+  return readPragmaRows(db, "foreign_key_list", tableName, parseForeignKey);
 }
 
 function getIndexes(db: DbConnection, tableName: string): SqliteIndex[] {
-  const rows = db.$client.pragma(`index_list(${tableName})`);
-
-  if (!Array.isArray(rows)) {
-    throw new Error(`Unexpected PRAGMA index_list(${tableName}) result`);
-  }
-
-  return rows.map(parseIndex);
+  return readPragmaRows(db, "index_list", tableName, parseIndex);
 }
 
 function getIndexColumnNames(db: DbConnection, indexName: string): string[] {
-  const rows = db.$client.pragma(`index_info(${indexName})`);
-
-  if (!Array.isArray(rows)) {
-    throw new Error(`Unexpected PRAGMA index_info(${indexName}) result`);
-  }
-
-  return rows.map(parseIndexColumnName);
+  return readPragmaRows(db, "index_info", indexName, parseIndexColumnName);
 }
 
 function indexExists(

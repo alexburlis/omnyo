@@ -1281,6 +1281,33 @@ interface ReadGitBlobResult {
   sizeBytes: number;
 }
 
+async function runOptionalCatFile(
+  cwd: string,
+  flag: "-t" | "-s",
+  target: string,
+  options: GitProcessOptions,
+): Promise<string | undefined> {
+  const args = ["cat-file", flag, target];
+
+  const result = await runGit(args, {
+    cwd,
+    ...options,
+    allowFailure: true,
+  });
+
+  if (result.exitCode === 0) {
+    return trimOutput(result.stdout);
+  }
+
+  const stderr = trimOutput(result.stderr);
+
+  if (isMissingGitBlobTargetError(stderr)) {
+    return undefined;
+  }
+
+  throw createGitCommandFailedError(args, stderr);
+}
+
 async function gitBlobSize(
   cwd: string,
   ref: string,
@@ -1290,25 +1317,11 @@ async function gitBlobSize(
   assertSafeGitRef(ref, "git ref");
   await ensureGitRepo(cwd, options);
   const target = `${ref}:${relativePath}`;
-  const typeArgs = ["cat-file", "-t", target];
+  const objectType = await runOptionalCatFile(cwd, "-t", target, options);
 
-  const typeResult = await runGit(typeArgs, {
-    cwd,
-    ...options,
-    allowFailure: true,
-  });
-
-  if (typeResult.exitCode !== 0) {
-    const stderr = trimOutput(typeResult.stderr);
-
-    if (isMissingGitBlobTargetError(stderr)) {
-      return undefined;
-    }
-
-    throw createGitCommandFailedError(typeArgs, stderr);
+  if (objectType === undefined) {
+    return undefined;
   }
-
-  const objectType = trimOutput(typeResult.stdout);
 
   if (objectType !== "blob") {
     throw new WorkspaceError(
@@ -1317,32 +1330,18 @@ async function gitBlobSize(
     );
   }
 
-  const sizeArgs = ["cat-file", "-s", target];
+  const sizeOutput = await runOptionalCatFile(cwd, "-s", target, options);
 
-  const sizeResult = await runGit(sizeArgs, {
-    cwd,
-    ...options,
-    allowFailure: true,
-  });
-
-  if (sizeResult.exitCode !== 0) {
-    const stderr = trimOutput(sizeResult.stderr);
-
-    if (isMissingGitBlobTargetError(stderr)) {
-      return undefined;
-    }
-
-    throw createGitCommandFailedError(sizeArgs, stderr);
+  if (sizeOutput === undefined) {
+    return undefined;
   }
 
-  const parsed = Number.parseInt(trimOutput(sizeResult.stdout), 10);
+  const parsed = Number.parseInt(sizeOutput, 10);
 
   if (!Number.isFinite(parsed) || parsed < 0) {
     throw new WorkspaceError(
       "git_command_failed",
-      `git cat-file -s ${target} returned invalid size ${trimOutput(
-        sizeResult.stdout,
-      )}`,
+      `git cat-file -s ${target} returned invalid size ${sizeOutput}`,
     );
   }
 

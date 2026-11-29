@@ -22,8 +22,6 @@ import {
   threadQuestions,
   pluginSettings,
   adoptLegacyThreadAttention,
-  createQueuedThreadMessage,
-  insertEvents,
   pendingInteractions,
   queuedThreadMessages,
   listNativeWorkerOwners,
@@ -40,6 +38,10 @@ import {
   type DbConnection,
   type SlowDbQueryLogFields,
 } from "../../src/index.js";
+import {
+  insertThreadEvents,
+  queueTestMessage,
+} from "../helpers/event-fixtures.js";
 
 function insertCallbackWait(
   db: DbConnection,
@@ -476,8 +478,7 @@ describe("native attention adoption", () => {
         "wait-2",
       ]);
 
-      const queue = createQueuedThreadMessage(db, noopNotifier, {
-        threadId: source.id,
+      const queue = queueTestMessage(db, source.id, {
         content: [{ type: "text", text: "Complete fixture", mentions: [] }],
         model: "gpt-5",
         reasoningLevel: "medium",
@@ -773,7 +774,7 @@ describe("callback source parity", () => {
         });
 
         if (entry.taskType)
-          insertEvents(db, noopNotifier, [
+          insertThreadEvents(db, [
             {
               threadId: source.id,
               sequence: 1,
@@ -832,8 +833,7 @@ describe("callback source parity", () => {
             .run();
 
         const queue = (threadId: string) =>
-          createQueuedThreadMessage(db, noopNotifier, {
-            threadId,
+          queueTestMessage(db, threadId, {
             content: [{ type: "text", text: "Fixture", mentions: [] }],
             model: "gpt-5",
             reasoningLevel: "medium",
