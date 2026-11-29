@@ -55,6 +55,7 @@ const modelListResultSchema = z.object({
           z.object({
             id: z.string(),
             type: z.string(),
+            category: z.string().nullable().optional(),
             value: z.union([z.string(), z.boolean()]),
             values: z.array(z.object({ id: z.string() })).optional(),
           }),
@@ -190,7 +191,28 @@ describe.skipIf(AGY_EXECUTABLE === undefined)(
         const modelIds = defaultCatalog.models.map((model) => model.id);
         expect(modelIds).toContain("gemini-4-neon");
         expect(modelIds).toContain("gemini-3.8-flash");
+        expect(modelIds).toContain("antigravity-orchestrator");
         expect(modelIds).not.toContain("gemini-4-neon-high");
+
+        const orchestratorModel = defaultCatalog.models.find(
+          (model) => model.id === "antigravity-orchestrator",
+        );
+
+        expect(orchestratorModel).toMatchObject({
+          id: "antigravity-orchestrator",
+          displayName: "Orchestrator",
+          supportedReasoningEfforts: [],
+        });
+        expect(
+          orchestratorModel?.sessionOptions
+            ?.filter((option) => option.category === "orchestrator")
+            .map((option) => option.id),
+        ).toEqual([
+          "antigravity_orchestrator_planner",
+          "antigravity_orchestrator_planner_effort",
+          "antigravity_orchestrator_executor",
+          "antigravity_orchestrator_executor_effort",
+        ]);
 
         const defaultModel = defaultCatalog.models.find(
           (model) => model.isDefault,
@@ -338,6 +360,155 @@ describe.skipIf(AGY_EXECUTABLE === undefined)(
         }
 
         expect([...textsByItemId.values()].join("\n")).toContain("OK");
+      },
+      LIVE_TIMEOUT_MS,
+    );
+
+    it(
+      "runs antigravity-orchestrator over stream-json with independent planner and executor models and reloads on option change",
+      async () => {
+        const threadId = "thr_agy_orch_live_1";
+
+        const initialSessionOptions = {
+          antigravity_orchestrator_planner: "gemini-4-neon",
+          antigravity_orchestrator_planner_effort: "xhigh",
+          antigravity_orchestrator_executor: "gemini-4-carbon",
+          antigravity_orchestrator_executor_effort: "medium",
+        };
+
+        const startResponse = await waitForResponse(
+          sendRequest("thread/start", {
+            threadId,
+            cwd: workspaceDir,
+            instructionMode: "append",
+            options: {
+              model: "antigravity-orchestrator",
+              permissionMode: "accept-edits",
+              permissionScope: "workspace",
+              approvalReviewer: "user",
+              permissionEscalation: "ask",
+              sessionOptions: initialSessionOptions,
+              providerOptions: { acpLaunchSpec: ANTIGRAVITY_LAUNCH_SPEC },
+            },
+          }),
+        );
+
+        expect(startResponse.error).toBeUndefined();
+
+        const startResult = z
+          .object({
+            providerThreadId: z.string().min(1),
+            sessionRestorable: z.boolean(),
+          })
+          .parse(startResponse.result);
+
+        activeThreads.push({
+          threadId,
+          providerThreadId: startResult.providerThreadId,
+        });
+
+        const turn1Response = await waitForResponse(
+          sendRequest("turn/start", {
+            threadId,
+            providerThreadId: startResult.providerThreadId,
+            clientRequestId: "creq_agytest22a",
+            input: [
+              {
+                type: "text",
+                text: "Reply with exactly: ORCH_OK",
+                mentions: [],
+              },
+            ],
+            options: {
+              model: "antigravity-orchestrator",
+              permissionMode: "accept-edits",
+              permissionScope: "workspace",
+              approvalReviewer: "user",
+              permissionEscalation: "ask",
+              sessionOptions: initialSessionOptions,
+              providerOptions: { acpLaunchSpec: ANTIGRAVITY_LAUNCH_SPEC },
+            },
+          }),
+        );
+
+        expect(turn1Response.error).toBeUndefined();
+
+        const turn1Completed = await waitFor(
+          () =>
+            threadEvents().filter(
+              (event) => event.type === "turn/completed",
+            )[0],
+          "live agy orchestrator turn 1 completion",
+        );
+
+        expect(turn1Completed).toMatchObject({ status: "completed" });
+
+        const updatedSessionOptions = {
+          ...initialSessionOptions,
+          antigravity_orchestrator_executor_effort: "low",
+        };
+
+        const turn2Response = await waitForResponse(
+          sendRequest("turn/start", {
+            threadId,
+            providerThreadId: startResult.providerThreadId,
+            clientRequestId: "creq_agytest22b",
+            input: [
+              {
+                type: "text",
+                text: "Reply with exactly: ORCH_TURN2",
+                mentions: [],
+              },
+            ],
+            options: {
+              model: "antigravity-orchestrator",
+              permissionMode: "accept-edits",
+              permissionScope: "workspace",
+              approvalReviewer: "user",
+              permissionEscalation: "ask",
+              sessionOptions: updatedSessionOptions,
+              providerOptions: { acpLaunchSpec: ANTIGRAVITY_LAUNCH_SPEC },
+            },
+          }),
+        );
+
+        expect(turn2Response.error).toBeUndefined();
+
+        const turn2Completed = await waitFor(
+          () =>
+            threadEvents().filter(
+              (event) => event.type === "turn/completed",
+            )[1],
+          "live agy orchestrator turn 2 completion",
+        );
+
+        expect(turn2Completed).toMatchObject({ status: "completed" });
+
+        const allThreadEvents = threadEvents();
+
+        expect(
+          allThreadEvents.filter((event) => event.type === "provider/error"),
+        ).toEqual([]);
+
+        const textsByItemId = new Map<string, string>();
+
+        for (const event of allThreadEvents) {
+          if (event.type === "item/agentMessage/delta") {
+            textsByItemId.set(
+              event.itemId,
+              (textsByItemId.get(event.itemId) ?? "") + event.delta,
+            );
+          } else if (
+            event.type === "item/completed" &&
+            event.item.type === "agentMessage"
+          ) {
+            textsByItemId.set(event.item.id, event.item.text);
+          }
+        }
+
+        const combined = [...textsByItemId.values()].join("\n");
+        expect(combined).toContain("ORCH_OK");
+        expect(combined).toContain("ORCH_TURN2");
       },
       LIVE_TIMEOUT_MS,
     );

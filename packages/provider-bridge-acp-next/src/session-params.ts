@@ -3,6 +3,7 @@ import type {
   PermissionMode,
   ReasoningLevel,
   ServiceTier,
+  SessionOptionSelections,
 } from "@omnyo/domain";
 import path from "node:path";
 
@@ -19,6 +20,7 @@ export interface AcpSessionExecutionOptions {
   model?: string | undefined;
   serviceTier?: ServiceTier | undefined;
   reasoningLevel?: ReasoningLevel | undefined;
+  sessionOptions?: SessionOptionSelections | undefined;
   instructions?: string | undefined;
   envVars?: Record<string, string> | undefined;
   permissionMode: PermissionMode;
@@ -75,6 +77,7 @@ export interface AcpSessionParams {
   parameterizedModelPicker: boolean;
   permissionCli?: AcpBridgePermissionCli;
   permissionMode: "accept-edits" | "full";
+  sessionOptions?: SessionOptionSelections;
   workspaceWriteRoots: string[];
   envVars?: Record<string, string>;
   instructions?: string;
@@ -378,6 +381,9 @@ export function buildAcpSessionParams(
       ? { permissionCli: launchSpec.permissionCli }
       : {}),
     permissionMode: options.permissionMode,
+    ...(options.sessionOptions && Object.keys(options.sessionOptions).length > 0
+      ? { sessionOptions: options.sessionOptions }
+      : {}),
     workspaceWriteRoots: [cwd, ...args.additionalWorkspaceWriteRoots],
     ...(Object.keys(envVars).length > 0 ? { envVars } : {}),
     ...(instructions ? { instructions } : {}),

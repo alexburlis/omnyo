@@ -1,0 +1,194 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID,
+  ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID,
+  ANTIGRAVITY_ORCHESTRATOR_MODEL_ID,
+  ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID,
+  ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID,
+  buildAntigravityModelCatalog,
+  buildAntigravityOrchestratorAcpConfigOptions,
+  isAntigravityOrchestratorModelId,
+  readAntigravityCliOrchestratorDefaults,
+  resolveAntigravityOrchestratorLaunchConfig,
+} from "./antigravity-orchestrator.js";
+import type { AcpConfigOption, AcpSessionModels } from "./wire.js";
+
+const SAMPLE_CONFIG_OPTIONS: AcpConfigOption[] = [
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: "gemini-4-neon",
+    options: [
+      { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+      { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+      { value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+      { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+      { value: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+      { value: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)" },
+      { value: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+    ],
+  },
+];
+
+const SAMPLE_SESSION_MODELS: AcpSessionModels = {
+  currentModelId: "gemini-4-neon-high",
+  availableModels: [
+    { modelId: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
+    { modelId: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+    { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+    { modelId: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+    { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+    { modelId: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
+    { modelId: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
+    { modelId: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
+    { modelId: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)" },
+    { modelId: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
+    { modelId: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (XHigh)" },
+    { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+    { modelId: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+    { modelId: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)" },
+    { modelId: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+  ],
+};
+
+describe("antigravity orchestrator catalog and settings", () => {
+  it("recognizes unified and legacy orchestrator model ids", () => {
+    expect(
+      isAntigravityOrchestratorModelId(ANTIGRAVITY_ORCHESTRATOR_MODEL_ID),
+    ).toBe(true);
+    expect(isAntigravityOrchestratorModelId("gemini-pro-orchestrator")).toBe(
+      true,
+    );
+    expect(
+      isAntigravityOrchestratorModelId("gemini-pro-orchestrator-neon"),
+    ).toBe(true);
+    expect(isAntigravityOrchestratorModelId("gemini-4-neon")).toBe(false);
+    expect(isAntigravityOrchestratorModelId(undefined)).toBe(false);
+  });
+
+  it("collapses multiple Orchestrator rows into one with 4 sessionOptions and exact standalone efforts", () => {
+    const built = buildAntigravityModelCatalog({
+      configOptions: SAMPLE_CONFIG_OPTIONS,
+      sessionModels: SAMPLE_SESSION_MODELS,
+      cliDefaults: { planner: "Gemini 4 Neon (XHigh)" },
+    });
+
+    expect(built).not.toBeNull();
+    const ids = built!.models.map((m) => m.id);
+    expect(ids).toEqual([
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-hydrogen",
+      ANTIGRAVITY_ORCHESTRATOR_MODEL_ID,
+      "gpt-oss-120b-medium",
+    ]);
+
+    const neon = built!.models.find((m) => m.id === "gemini-4-neon");
+    expect(
+      neon?.supportedReasoningEfforts.map((e) => e.reasoningEffort),
+    ).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(neon?.sessionOptions).toBeUndefined();
+
+    const carbon = built!.models.find((m) => m.id === "gemini-4-carbon");
+    expect(
+      carbon?.supportedReasoningEfforts.map((e) => e.reasoningEffort),
+    ).toEqual(["low", "medium", "high"]);
+
+    const gptOss = built!.models.find((m) => m.id === "gpt-oss-120b-medium");
+    expect(
+      gptOss?.supportedReasoningEfforts.map((e) => e.reasoningEffort),
+    ).toEqual(["medium"]);
+
+    const orchestrator = built!.models.find(
+      (m) => m.id === ANTIGRAVITY_ORCHESTRATOR_MODEL_ID,
+    );
+
+    expect(orchestrator?.displayName).toBe("Orchestrator");
+    expect(orchestrator?.supportedReasoningEfforts).toEqual([]);
+    expect(orchestrator?.sessionOptions?.map((o) => [o.id, o.value])).toEqual([
+      [ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID, "gemini-4-neon"],
+      [ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID, "xhigh"],
+      [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID, "gemini-4-hydrogen"],
+      [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID, "high"],
+    ]);
+  });
+
+  it("clamps unsupported effort levels when resolving settings json", () => {
+    const built = buildAntigravityModelCatalog({
+      configOptions: SAMPLE_CONFIG_OPTIONS,
+      sessionModels: SAMPLE_SESSION_MODELS,
+    })!;
+
+    const resolved = resolveAntigravityOrchestratorLaunchConfig({
+      modelId: ANTIGRAVITY_ORCHESTRATOR_MODEL_ID,
+      snapshot: built.snapshot,
+      sessionOptions: {
+        [ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID]: "gemini-4-neon",
+        [ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID]: "xhigh",
+        [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID]: "gemini-4-carbon",
+        [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID]: "xhigh",
+      },
+    });
+
+    expect(resolved.plannerLabel).toBe("Gemini 4 Neon (XHigh)");
+    expect(resolved.executorEffort).toBe("high");
+    expect(resolved.executorLabel).toBe("Gemini 4 Carbon (High)");
+    expect(JSON.parse(resolved.settingsJson)).toEqual({
+      orchestrator: {
+        planner: "Gemini 4 Neon (XHigh)",
+        executor: "Gemini 4 Carbon (High)",
+      },
+    });
+  });
+
+  it("reads ~/.gemini/antigravity-cli/settings.json safely", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omnyo-agy-settings-"));
+
+    try {
+      const dir = path.join(home, ".gemini", "antigravity-cli");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        path.join(dir, "settings.json"),
+        JSON.stringify({
+          orchestrator: {
+            planner: "Gemini 4 Neon (XHigh)",
+            executor: "Gemini 4 Carbon (Medium)",
+          },
+        }),
+      );
+
+      expect(readAntigravityCliOrchestratorDefaults({ HOME: home })).toEqual({
+        planner: "Gemini 4 Neon (XHigh)",
+        executor: "Gemini 4 Carbon (Medium)",
+      });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("builds ACP config options including optional mode for stream-json sessions", () => {
+    const options = buildAntigravityOrchestratorAcpConfigOptions({
+      includeModeOption: true,
+      currentMode: "plan",
+      sessionOptions: {
+        [ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID]: "gemini-4-neon",
+        [ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID]: "xhigh",
+        [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID]: "gemini-4-carbon",
+        [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID]: "medium",
+      },
+    });
+
+    expect(options.map((o) => [o.id, o.currentValue])).toEqual([
+      ["mode", "plan"],
+      [ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID, "gemini-4-neon"],
+      [ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID, "xhigh"],
+      [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID, "gemini-4-carbon"],
+      [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID, "medium"],
+    ]);
+  });
+});

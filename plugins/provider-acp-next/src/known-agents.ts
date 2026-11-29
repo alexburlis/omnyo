@@ -211,7 +211,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     providerInstallation: true,
     supportsManualCompaction: true,
     fork: "none",
-    reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+    reasoningLevels: ["low", "medium", "high", "xhigh"],
     launch: {
       displayName: "Antigravity",
       command: "agy",
@@ -222,7 +222,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
       },
       nativeReasoning: {
         configId: "thought_level",
-        supportedLevels: ["low", "medium", "high", "xhigh", "max"],
+        supportedLevels: ["low", "medium", "high", "xhigh"],
         defaultLevel: "high",
       },
       nativeSkillRoots: {

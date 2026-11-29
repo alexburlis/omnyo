@@ -403,7 +403,6 @@ describe("acpProviderDeclaration", () => {
       "medium",
       "high",
       "xhigh",
-      "max",
     ]);
     expect(antigravity.experimental_resolvesNativeRoots).toBe(true);
     expect(antigravity.experimental_bridgeOptions).toMatchObject({
@@ -416,7 +415,7 @@ describe("acpProviderDeclaration", () => {
         permissionCli: { full: ["--dangerously-skip-permissions"] },
         nativeReasoning: {
           configId: "thought_level",
-          supportedLevels: ["low", "medium", "high", "xhigh", "max"],
+          supportedLevels: ["low", "medium", "high", "xhigh"],
           defaultLevel: "high",
         },
       },

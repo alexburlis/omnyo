@@ -1,6 +1,7 @@
 import { Fragment } from "react";
-import type { ThreadSessionOption } from "@omnyo/domain";
+import type { AvailableModel, ThreadSessionOption } from "@omnyo/domain";
 import type { ThreadTimelineSessionOption } from "@omnyo/server-contract";
+import type { ModelPickerOption } from "./model-picker-option";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
@@ -25,6 +26,15 @@ import { usePickerModal } from "./use-picker-modal";
 const SESSION_OPTIONS_MENU_LABEL = "Agent options";
 
 const SESSION_OPTION_MODE_CATEGORY = "mode";
+
+const SESSION_OPTION_ORCHESTRATOR_CATEGORY = "orchestrator";
+
+const ANTIGRAVITY_ORCHESTRATOR_EFFORT_MODEL_OPTION_IDS: Readonly<
+  Record<string, string>
+> = {
+  antigravity_orchestrator_planner_effort: "antigravity_orchestrator_planner",
+  antigravity_orchestrator_executor_effort: "antigravity_orchestrator_executor",
+};
 
 export type SessionOptionChoice = string | boolean;
 
@@ -117,6 +127,136 @@ export function splitSessionOptionsByPlacement(
     picker: options.filter(
       (option) => option.category !== SESSION_OPTION_MODE_CATEGORY,
     ),
+  };
+}
+
+function pickAllowedEffortFallback(
+  values: ReadonlyArray<{ id: string }>,
+  preferredDefault: string | undefined,
+): string {
+  if (
+    preferredDefault !== undefined &&
+    values.some((candidate) => candidate.id === preferredDefault)
+  ) {
+    return preferredDefault;
+  }
+
+  for (const preferred of ["high", "medium"] as const) {
+    if (values.some((candidate) => candidate.id === preferred)) {
+      return preferred;
+    }
+  }
+
+  return values.at(-1)!.id;
+}
+
+/**
+ * Filter orchestrator session options to the active model and constrain
+ * paired planner/executor effort values to the chosen model's supported levels.
+ */
+export function resolveScopedPickerSessionOptions(args: {
+  options: readonly ThreadTimelineSessionOption[];
+  activeModel: AvailableModel | undefined;
+  modelOptions: readonly ModelPickerOption[];
+  choices: SessionOptionChoices;
+}): {
+  options: ThreadTimelineSessionOption[];
+  choices: SessionOptionChoices;
+} {
+  const activeOptionIds = new Set(
+    args.activeModel?.sessionOptions?.map((option) => option.id) ?? [],
+  );
+
+  const visibleOptions = args.options.filter(
+    (option) =>
+      option.category !== SESSION_OPTION_ORCHESTRATOR_CATEGORY ||
+      activeOptionIds.has(option.id),
+  );
+
+  const selectedStringById = new Map<string, string>();
+
+  for (const option of visibleOptions) {
+    const choice = Object.hasOwn(args.choices, option.id)
+      ? args.choices[option.id]
+      : undefined;
+
+    const effective = choice ?? option.pendingValue ?? option.value;
+
+    if (typeof effective === "string") {
+      selectedStringById.set(option.id, effective);
+    }
+  }
+
+  const normalizedChoices: Record<string, SessionOptionChoice> = {
+    ...args.choices,
+  };
+
+  const scopedOptions = visibleOptions.map((option) => {
+    if (option.type !== "select") {
+      return option;
+    }
+
+    const pairedModelOptionId =
+      ANTIGRAVITY_ORCHESTRATOR_EFFORT_MODEL_OPTION_IDS[option.id];
+
+    if (pairedModelOptionId === undefined) {
+      return option;
+    }
+
+    const pairedModelId = selectedStringById.get(pairedModelOptionId);
+
+    const pairedModel =
+      pairedModelId === undefined
+        ? undefined
+        : args.modelOptions.find(
+            (candidate) => candidate.value === pairedModelId,
+          );
+
+    if (!pairedModel || pairedModel.reasoningOptions.length === 0) {
+      return option;
+    }
+
+    const allowedEffortIds = new Set<string>(
+      pairedModel.reasoningOptions.map((effort) => effort.value),
+    );
+
+    const filteredValues = option.values.filter((value) =>
+      allowedEffortIds.has(value.id),
+    );
+
+    if (filteredValues.length === 0) {
+      return option;
+    }
+
+    const currentValue = selectedStringById.get(option.id) ?? option.value;
+
+    if (filteredValues.some((value) => value.id === currentValue)) {
+      return {
+        ...option,
+        values: filteredValues,
+      };
+    }
+
+    const fallback = pickAllowedEffortFallback(
+      filteredValues,
+      pairedModel.defaultReasoningLevel,
+    );
+
+    if (Object.hasOwn(normalizedChoices, option.id)) {
+      normalizedChoices[option.id] = fallback;
+    }
+
+    return {
+      ...option,
+      value: fallback,
+      pendingValue: null,
+      values: filteredValues,
+    };
+  });
+
+  return {
+    options: scopedOptions,
+    choices: normalizedChoices,
   };
 }
 

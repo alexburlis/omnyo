@@ -116,6 +116,7 @@ import { InlineMessageEditorFrame } from "@/components/promptbox/InlineMessageEd
 import type { ModelPickerSelection } from "@/components/pickers/model-picker-selection";
 import {
   buildSessionOptionMenuSections,
+  resolveScopedPickerSessionOptions,
   sessionOptionViewSelections,
   SessionOptionsMenu,
   splitSessionOptionsByPlacement,
@@ -720,15 +721,6 @@ export function ThreadDetailPromptArea({
     [isHandoffSelection, sessionOptionChoices.choices, sessionOptions],
   );
 
-  const pickerSessionOptionSections = useMemo(
-    () =>
-      buildSessionOptionMenuSections(
-        placedSessionOptions.picker,
-        sessionOptionChoices.choices,
-      ),
-    [placedSessionOptions.picker, sessionOptionChoices.choices],
-  );
-
   const {
     executionOptionsRouting,
     selectedProviderId,
@@ -780,6 +772,23 @@ export function ThreadDetailPromptArea({
     initialPermissionMode: defaultExecutionOptions?.permissionMode,
     initialEnvironmentSelectionValue: thread.environmentId ?? undefined,
   });
+
+  const pickerSessionOptionSections = useMemo(() => {
+    const scoped = resolveScopedPickerSessionOptions({
+      options: placedSessionOptions.picker,
+      activeModel,
+      modelOptions: [...catalogModelOptions, ...moreModelOptions],
+      choices: sessionOptionChoices.choices,
+    });
+
+    return buildSessionOptionMenuSections(scoped.options, scoped.choices);
+  }, [
+    activeModel,
+    catalogModelOptions,
+    moreModelOptions,
+    placedSessionOptions.picker,
+    sessionOptionChoices.choices,
+  ]);
 
   const changeSessionSpeed = useLiveThreadSpeed({
     threadId: isHandoffSelection ? null : thread.id,
