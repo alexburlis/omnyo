@@ -13,7 +13,7 @@ import {
   createFixture,
   prepareCommand,
   registerServerMoveFixtureCleanup,
-} from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
+} from "../../../../apps/host-daemon/test/server-move/test-fixture.js";
 import { CommandRouter } from "../../../../apps/host-daemon/src/command-router.js";
 import {
   createHarness,
@@ -155,7 +155,7 @@ describe("RR1 runtime recovery through production owners", () => {
     const entry = join(fixture.root, "crash-window.mjs");
 
     const fixtureUrl = new URL(
-      "../../../../apps/host-daemon/src/server-move/test-fixture.ts",
+      "../../../../apps/host-daemon/test/server-move/test-fixture.ts",
       import.meta.url,
     ).href;
 

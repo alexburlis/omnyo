@@ -8,7 +8,7 @@ import {
   registerServerMoveFixtureCleanup,
   prepareCommand,
   activateCommand,
-} from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
+} from "../../../../apps/host-daemon/test/server-move/test-fixture.js";
 import { createServerMoveCoordinator } from "../../../../apps/server/src/services/server-move/coordinator.js";
 import { isServerMoveFrozen } from "../../../../apps/server/src/services/server-move/freeze-state.js";
 import { reconcileServerMoveRunAtBoot } from "../../../../apps/server/src/services/server-move/reconcile.js";

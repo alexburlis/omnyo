@@ -16,7 +16,7 @@ import {
   seedThread,
 } from "../../../../apps/server/test/helpers/seed.js";
 import { startTestServer } from "../../../../apps/server/test/helpers/test-app.js";
-import { registerServerMoveFixtureCleanup } from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
+import { registerServerMoveFixtureCleanup } from "../../../../apps/host-daemon/test/server-move/test-fixture.js";
 import { connectIssuedWorker } from "./access-fixture.js";
 import {
   seedHostPair,

@@ -12,7 +12,7 @@ import {
 import {
   createFixture,
   registerServerMoveFixtureCleanup,
-} from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
+} from "../../../../apps/host-daemon/test/server-move/test-fixture.js";
 
 registerServerMoveFixtureCleanup();
 

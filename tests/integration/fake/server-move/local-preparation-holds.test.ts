@@ -18,7 +18,7 @@ import {
   type TestAppHarness,
 } from "../../../../apps/server/test/helpers/test-app.js";
 import { seedThreadFixture } from "../../../../apps/server/test/helpers/seed.js";
-import { freePort } from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
+import { freePort } from "../../../../apps/host-daemon/test/server-move/test-fixture.js";
 import {
   disableBundledOwners,
   launchOwnedServer,

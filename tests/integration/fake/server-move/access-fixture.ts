@@ -6,7 +6,7 @@ import { createDeferredPromise } from "@omnyo/test-helpers";
 import { ServerConnection } from "../../../../apps/host-daemon/src/server-connection.js";
 import { createServerClient } from "../../../../apps/host-daemon/src/server-client.js";
 import type { HostDaemonRpcCommand } from "@omnyo/host-daemon-contract";
-import { createFixture } from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
+import { createFixture } from "../../../../apps/host-daemon/test/server-move/test-fixture.js";
 import {
   testLogger,
   type RunningTestServer,

@@ -12,7 +12,7 @@ import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import {
   freePort,
   registerServerMoveFixtureCleanup,
-} from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
+} from "../../../../apps/host-daemon/test/server-move/test-fixture.js";
 import { seedHostSession } from "../../../../apps/server/test/helpers/seed.js";
 import {
   startTestServer,
