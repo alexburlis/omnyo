@@ -940,6 +940,7 @@
         "bundled-types/omnyo-plugin-sdk-environment-provider.d.ts",
         "bundled-types/omnyo-plugin-sdk-machine-provider.d.ts",
         "bundled-types/omnyo-plugin-sdk-provider-usage.d.ts",
+        "bundled-types/omnyo-plugin-sdk-workflow-model.d.ts",
         "bundled-types/omnyo-plugin-sdk-host.d.ts"
       ]
     },
@@ -953,7 +954,6 @@
       ],
       "outputs": [
         "bundled-types/omnyo-plugin-sdk-provider-bridge.d.ts",
-        "bundled-types/omnyo-plugin-sdk-provider-bridge-acp.d.ts",
         "bundled-types/omnyo-plugin-sdk-provider-bridge-acp-next.d.ts"
       ]
     },
@@ -981,17 +981,12 @@
         "bundled-types/omnyo-plugin-sdk-internal-composer-view.d.ts",
         "bundled-types/omnyo-plugin-sdk-internal-file-navigation-validation.d.ts",
         "bundled-types/omnyo-plugin-sdk-internal-host-policy.d.ts",
-        "bundled-types/omnyo-plugin-sdk-internal-plugin-app-collector.d.ts"
+        "bundled-types/omnyo-plugin-sdk-internal-plugin-app-collector.d.ts",
+        "bundled-types/omnyo-plugin-sdk-internal-plugin-resource.d.ts"
       ]
     },
-    "@omnyo/plugin-sdk#build:types": {
-      "dependsOn": [
-        "topo",
-        "build:types:backend",
-        "build:types:providers",
-        "build:types:app",
-        "build:types:internal"
-      ],
+    "@omnyo/plugin-sdk#build:types:testing": {
+      "dependsOn": ["topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/scripts/build-utils.mjs",
@@ -1004,6 +999,17 @@
         "bundled-types/omnyo-plugin-sdk-testing-app.d.ts",
         "bundled-types/omnyo-plugin-sdk-testing-host.d.ts"
       ]
+    },
+    "@omnyo/plugin-sdk#build:types": {
+      "dependsOn": [
+        "topo",
+        "build:types:backend",
+        "build:types:providers",
+        "build:types:app",
+        "build:types:internal",
+        "build:types:testing"
+      ],
+      "outputs": []
     },
     "@omnyo/plugin-sdk#build": {
       "dependsOn": ["topo"],

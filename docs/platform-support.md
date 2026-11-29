@@ -221,15 +221,18 @@ rebuild the native dependency, for example `npm rebuild better-sqlite3`.
 ## CI And Validation
 
 - Public GitHub Actions CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
-  runs a single `Checks` job on Ubuntu with Node.js 22 on `push` to `main`,
-  pull requests, and manual dispatches. It verifies source NUL bytes, Turbo
-  plugin task sync, formatting, deduplicated linting (root `oxlint` plus
-  `standalone-plugins/*` and `@omnyo/relay`), shipped-surface typechecking
-  (excluding `examples/plugins/*` and `tests/*`), cached core bundle builds
-  (`@omnyo/app`, `@omnyo/server`, `@omnyo/host-daemon`, `@omnyo/cli`), and root
-  script tests.
+  runs two parallel jobs on Ubuntu with Node.js 22 (`Core` and `Plugins`) on
+  `push` to `main`, pull requests, and manual dispatches:
+  - `Core`: verifies source NUL bytes, Turbo plugin task sync, formatting, root
+    `oxlint` plus `@omnyo/relay` lint, core `apps/*` and `packages/*`
+    typechecking, cached core bundle builds (`@omnyo/app`, `@omnyo/server`,
+    `@omnyo/host-daemon`, `@omnyo/cli`, with React Compiler caching), and root
+    script tests.
+  - `Plugins`: verifies `standalone-plugins/*` lint, parallelized
+    `@omnyo/plugin-sdk` bundled type generation (`build:types`), and plugin
+    typechecking (`plugins/*` and `standalone-plugins/*`).
 - Full sharded workspace test suites (`pnpm test:full`) and forkable plugin
   checks (`pnpm check:plugin-forks`) are run locally or on demand rather than on
   every CI push.
-- `apps/mobile` typecheck and lint run inside the Ubuntu `Checks` job like every
-  other workspace package.
+- `apps/mobile` typecheck and lint run inside the Ubuntu `Core` job like every
+  other core workspace package.

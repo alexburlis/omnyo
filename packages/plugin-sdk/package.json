@@ -138,7 +138,7 @@
   "scripts": {
     "build": "node scripts/build-runtime.mjs",
     "build:runtime": "node scripts/build-runtime.mjs",
-    "build:types": "node --max-semi-space-size=64 scripts/build-bundled-dts.mjs --group testing",
+    "build:types": "node -e \"\"",
     "clean": "rimraf bundled-types dist tsconfig.tsbuildinfo",
     "prepack": "pnpm --workspace-root exec turbo run build:types build --filter=@omnyo/plugin-sdk --concurrency=1",
     "test": "vitest run --config vitest.config.ts",
@@ -147,6 +147,7 @@
     "build:types:providers": "node --max-semi-space-size=64 scripts/build-bundled-dts.mjs --group providers",
     "build:types:app": "node --max-semi-space-size=64 scripts/build-bundled-dts.mjs --group app",
     "build:types:internal": "node --max-semi-space-size=64 scripts/build-bundled-dts.mjs --group internal",
+    "build:types:testing": "node --max-semi-space-size=64 scripts/build-bundled-dts.mjs --group testing",
     "pack:private": "node scripts/pack-private.mjs"
   },
   "dependencies": {
