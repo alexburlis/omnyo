@@ -168,81 +168,99 @@ function openReadonly(path: string): Database.Database {
   return new Database(path, { readonly: true, fileMustExist: true });
 }
 
-function backup(args: readonly string[], io: RelayCommandIo): number {
-  if (args.length > 0) return usage(io, `${BACKUP_COMMAND} takes no arguments`);
+function withDatabasePath(
+  io: RelayCommandIo,
+  command: string,
+  run: (path: string) => number,
+): number {
   const path = databasePathFrom(io);
 
   if (path === null) {
-    return fail(
-      io,
-      BACKUP_COMMAND,
-      "DATABASE_PATH must name the relay database file",
-    );
+    return fail(io, command, "DATABASE_PATH must name the relay database file");
   }
 
   try {
+    return run(path);
+  } catch (error) {
+    return fail(io, command, failureSummary(error));
+  }
+}
+
+function withReadonlyDb(
+  io: RelayCommandIo,
+  command: string,
+  run: (sqlite: Database.Database) => number,
+): number {
+  return withDatabasePath(io, command, (path) => {
     const sqlite = openReadonly(path);
 
     try {
-      const file = createRelayBackup({
-        sqlite,
-        directory: join(dirname(path), BACKUP_DIRECTORY),
-        now: Date.now(),
-        truncateWal: false,
-      });
-
-      io.stdout(`${file} ok\n`);
-
-      return 0;
+      return run(sqlite);
     } finally {
       sqlite.close();
     }
-  } catch (error) {
-    return fail(io, BACKUP_COMMAND, failureSummary(error));
-  }
+  });
+}
+
+function withRelayDb(
+  io: RelayCommandIo,
+  command: string,
+  run: (database: RelayDatabase, path: string) => number,
+): number {
+  return withDatabasePath(io, command, (path) => {
+    const database = openRelayDatabase(path, io.migrations);
+
+    try {
+      return run(database, path);
+    } finally {
+      database.close();
+    }
+  });
+}
+
+function backup(args: readonly string[], io: RelayCommandIo): number {
+  if (args.length > 0) return usage(io, `${BACKUP_COMMAND} takes no arguments`);
+
+  return withReadonlyDb(io, BACKUP_COMMAND, (sqlite) => {
+    const path = databasePathFrom(io)!;
+
+    const file = createRelayBackup({
+      sqlite,
+      directory: join(dirname(path), BACKUP_DIRECTORY),
+      now: Date.now(),
+      truncateWal: false,
+    });
+
+    io.stdout(`${file} ok\n`);
+
+    return 0;
+  });
 }
 
 function vacuum(args: readonly string[], io: RelayCommandIo): number {
   if (args.length > 0) return usage(io, `${VACUUM_COMMAND} takes no arguments`);
-  const path = databasePathFrom(io);
 
-  if (path === null) {
-    return fail(
-      io,
-      VACUUM_COMMAND,
-      "DATABASE_PATH must name the relay database file",
-    );
-  }
+  return withRelayDb(io, VACUUM_COMMAND, (database, path) => {
+    database.sqlite.pragma(`busy_timeout = ${VACUUM_BUSY_TIMEOUT_MS}`);
+    database.sqlite.pragma("temp_store = FILE");
+    const before = statSync(path).size;
 
-  try {
-    const database = openRelayDatabase(path, io.migrations);
+    database.sqlite.exec("VACUUM");
 
-    try {
-      database.sqlite.pragma(`busy_timeout = ${VACUUM_BUSY_TIMEOUT_MS}`);
-      database.sqlite.pragma("temp_store = FILE");
-      const before = statSync(path).size;
-
-      database.sqlite.exec("VACUUM");
-
-      if (!walTruncated(database.sqlite)) {
-        return fail(
-          io,
-          VACUUM_COMMAND,
-          `another connection is reading the database, so the write-ahead log still holds old pages until the relay's next checkpoint (${before} bytes before, ${statSync(path).size} bytes after); run ${VACUUM_COMMAND} again`,
-        );
-      }
-
-      io.stdout(
-        `${VACUUM_COMMAND} ok: ${before} bytes before, ${statSync(path).size} bytes after\n`,
+    if (!walTruncated(database.sqlite)) {
+      return fail(
+        io,
+        VACUUM_COMMAND,
+        `another connection is reading the database, so the write-ahead log still holds old pages until the relay's next checkpoint (${before} bytes before, ${statSync(path).size} bytes after); run ${VACUUM_COMMAND} again`,
       );
-
-      return 0;
-    } finally {
-      database.close();
     }
-  } catch (error) {
-    return fail(io, VACUUM_COMMAND, failureSummary(error));
-  }
+
+    io.stdout(
+      `${VACUUM_COMMAND} ok: ${before} bytes before, ${statSync(path).size} bytes after\n`,
+    );
+
+    return 0;
+  });
 }
 
 interface AuditTailOptions {
@@ -286,55 +304,35 @@ function auditTail(args: readonly string[], io: RelayCommandIo): number {
     );
   }
 
-  const path = databasePathFrom(io);
+  return withReadonlyDb(io, AUDIT_TAIL_COMMAND, (sqlite) => {
+    const rows = drizzle(sqlite)
+      .select({
+        createdAt: auditLog.createdAt,
+        action: auditLog.action,
+        ipAddress: auditLog.ipAddress,
+      })
+      .from(auditLog)
+      .where(
+        options.action === null
+          ? undefined
+          : eq(auditLog.action, options.action),
+      )
+      .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
+      .limit(options.limit)
+      .all();
 
-  if (path === null) {
-    return fail(
-      io,
-      AUDIT_TAIL_COMMAND,
-      "DATABASE_PATH must name the relay database file",
+    const lines = rows.map((row) =>
+      JSON.stringify({
+        created_at: row.createdAt.toISOString(),
+        action: row.action,
+        ip_address: row.ipAddress,
+      }),
     );
-  }
 
-  let lines: string[];
+    if (lines.length > 0) io.stdout(`${lines.join("\n")}\n`);
 
-  try {
-    const sqlite = openReadonly(path);
-
-    try {
-      const rows = drizzle(sqlite)
-        .select({
-          createdAt: auditLog.createdAt,
-          action: auditLog.action,
-          ipAddress: auditLog.ipAddress,
-        })
-        .from(auditLog)
-        .where(
-          options.action === null
-            ? undefined
-            : eq(auditLog.action, options.action),
-        )
-        .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
-        .limit(options.limit)
-        .all();
-
-      lines = rows.map((row) =>
-        JSON.stringify({
-          created_at: row.createdAt.toISOString(),
-          action: row.action,
-          ip_address: row.ipAddress,
-        }),
-      );
-    } finally {
-      sqlite.close();
-    }
-  } catch (error) {
-    return fail(io, AUDIT_TAIL_COMMAND, failureSummary(error));
-  }
-
-  if (lines.length > 0) io.stdout(`${lines.join("\n")}\n`);
-
-  return 0;
+    return 0;
+  });
 }
 
 const SUSPENSION_REASON_MAX_LENGTH = 500;
@@ -739,35 +737,15 @@ function labelViolations(args: readonly string[], io: RelayCommandIo): number {
     return usage(io, `${LABEL_VIOLATIONS_COMMAND} takes no arguments`);
   }
 
-  const path = databasePathFrom(io);
-
-  if (path === null) {
-    return fail(
-      io,
-      LABEL_VIOLATIONS_COMMAND,
-      "DATABASE_PATH must name the relay database file",
+  return withReadonlyDb(io, LABEL_VIOLATIONS_COMMAND, (sqlite) => {
+    const lines = findLabelViolations(sqlite).map((violation) =>
+      JSON.stringify(violation),
     );
-  }
 
-  let lines: string[];
+    if (lines.length > 0) io.stdout(`${lines.join("\n")}\n`);
 
-  try {
-    const sqlite = openReadonly(path);
-
-    try {
-      lines = findLabelViolations(sqlite).map((violation) =>
-        JSON.stringify(violation),
-      );
-    } finally {
-      sqlite.close();
-    }
-  } catch (error) {
-    return fail(io, LABEL_VIOLATIONS_COMMAND, failureSummary(error));
-  }
-
-  if (lines.length > 0) io.stdout(`${lines.join("\n")}\n`);
-
-  return 0;
+    return 0;
+  });
 }
 
 const RENAME_FOLLOW_UP: Readonly<Record<string, string>> = {

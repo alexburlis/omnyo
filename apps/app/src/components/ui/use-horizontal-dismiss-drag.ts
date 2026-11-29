@@ -1,43 +1,19 @@
 import * as React from "react";
-
 import {
   getDragSettleMs,
   MOTION_DURATION_MS,
   prefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
 import { useLatestRef } from "@/hooks/useLatestRef";
+import { hasTextSelectionWithin } from "./gesture-dom";
 import {
-  findTouchById,
-  hasTextSelectionWithin,
-  isHorizontallyScrollableElement,
-  listenToGesture,
-} from "./gesture-dom";
-
-const DRAG_INTENT_PX = 12;
-
-const DRAG_CLICK_SUPPRESSION_MS = 400;
-
-const BROWSER_NAVIGATION_EDGE_PX = 24;
+  HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX,
+  useHorizontalSwipeGesture,
+  type HorizontalSwipeSession,
+} from "./use-horizontal-swipe-gesture";
 
 const IGNORED_TARGET_SELECTOR =
   'input, textarea, select, [contenteditable="true"], [role="slider"], [data-vaul-no-drag], [data-no-sidebar-swipe], [data-no-secondary-panel-swipe]';
-
-type DragInput = "pointer" | "touch";
-
-type DragSession = {
-  input: DragInput;
-  id: number;
-  startX: number;
-  startY: number;
-  width: number;
-  progress: number;
-  lastX: number;
-  lastTime: number;
-  velocityX: number;
-  dragging: boolean;
-  target: Element | null;
-  boundary: Element;
-};
 
 export type DragProgress = {
   progress: number;
@@ -58,87 +34,15 @@ type Options = {
   suppressClick: boolean;
 };
 
-type Point = { x: number; y: number };
-
-function isTouchEvent(event: Event): event is TouchEvent {
-  return "touches" in event && "changedTouches" in event;
-}
-
-function trackedPoint(event: Event, session: DragSession): Point | null {
-  if (session.input === "touch") {
-    if (!isTouchEvent(event)) return null;
-
-    const touch =
-      findTouchById(event.touches, session.id) ??
-      findTouchById(event.changedTouches, session.id);
-
-    return touch === null ? null : { x: touch.clientX, y: touch.clientY };
-  }
-
-  if (
-    !("pointerId" in event) ||
-    event.pointerId !== session.id ||
-    !("clientX" in event) ||
-    typeof event.clientX !== "number" ||
-    !("clientY" in event) ||
-    typeof event.clientY !== "number"
-  ) {
-    return null;
-  }
-
-  return { x: event.clientX, y: event.clientY };
-}
-
-function startsInHorizontalScroller(session: DragSession): boolean {
-  let element = session.target;
-
-  while (element !== null) {
-    if (isHorizontallyScrollableElement(element)) return true;
-
-    if (element === session.boundary) return false;
-    element = element.parentElement;
-  }
-
-  return false;
-}
-
-function suppressNextClick() {
-  const cleanup = () => {
-    window.removeEventListener("click", suppress, { capture: true });
-    window.clearTimeout(timeout);
-  };
-
-  const suppress = (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    cleanup();
-  };
-
-  const timeout = window.setTimeout(cleanup, DRAG_CLICK_SUPPRESSION_MS);
-  window.addEventListener("click", suppress, { capture: true, once: true });
-}
-
 export function useHorizontalDismissDrag(options: Options) {
   const optionsRef = useLatestRef(options);
-  const sessionRef = React.useRef<DragSession | null>(null);
-  const removeListenersRef = React.useRef<(() => void) | null>(null);
-  const settleTimeoutRef = React.useRef<number | null>(null);
 
-  const clearSession = React.useCallback(() => {
-    removeListenersRef.current?.();
-    removeListenersRef.current = null;
-    sessionRef.current = null;
-  }, []);
-
-  const clearSettle = React.useCallback(() => {
-    if (settleTimeoutRef.current === null) return;
-    window.clearTimeout(settleTimeoutRef.current);
-    settleTimeoutRef.current = null;
-  }, []);
+  const scheduleSettleRef = React.useRef<
+    ((settleMs: number, onSettled: () => void) => void) | null
+  >(null);
 
   const settle = React.useCallback(
-    (progress: number, session: DragSession, dismiss: boolean) => {
-      clearSettle();
+    (progress: number, session: HorizontalSwipeSession, dismiss: boolean) => {
       const current = optionsRef.current;
 
       const settleMs = getDragSettleMs(
@@ -158,81 +62,31 @@ export function useHorizontalDismissDrag(options: Options) {
         current.onDismiss();
       }
 
-      settleTimeoutRef.current = window.setTimeout(() => {
-        settleTimeoutRef.current = null;
-
+      scheduleSettleRef.current?.(settleMs, () => {
         if (dismiss && current.dismissTiming === "settled") {
           optionsRef.current.onDismiss();
         } else {
           optionsRef.current.onClear();
         }
-      }, settleMs);
+      });
     },
-    [clearSettle, optionsRef],
+    [optionsRef],
   );
 
-  const move = React.useCallback(
-    (event: Event) => {
-      const session = sessionRef.current;
+  const settleRef = useLatestRef(settle);
 
-      if (session === null) return;
-      const point = trackedPoint(event, session);
-
-      if (point === null) return;
-
-      if (
-        !session.dragging &&
-        (event.defaultPrevented || hasTextSelectionWithin(session.boundary))
-      ) {
-        clearSession();
-
-        return;
-      }
-
-      const direction = optionsRef.current.direction === "left" ? -1 : 1;
-      const deltaX = point.x - session.startX;
-      const deltaY = point.y - session.startY;
-      const absX = Math.abs(deltaX);
-      const absY = Math.abs(deltaY);
-
-      if (!session.dragging) {
-        if (absY > DRAG_INTENT_PX && absY > absX * 1.15) {
-          clearSession();
-
-          return;
-        }
-
-        if (deltaX * direction < DRAG_INTENT_PX || absX <= absY * 1.25) {
-          return;
-        }
-
-        if (
-          session.target !== null &&
-          (!session.target.isConnected || startsInHorizontalScroller(session))
-        ) {
-          clearSession();
-
-          return;
-        }
-
-        session.dragging = true;
-        clearSettle();
-      }
-
-      if (event.cancelable) event.preventDefault();
-      const now = Date.now();
-      const elapsed = now - session.lastTime;
-
-      if (elapsed > 0) {
-        session.velocityX = ((point.x - session.lastX) / elapsed) * 1000;
-        session.lastX = point.x;
-        session.lastTime = now;
-      }
-
-      session.progress = Math.min(
-        1,
-        Math.max(0, 1 - (deltaX * direction) / session.width),
-      );
+  const {
+    clearSession,
+    clearSettle,
+    scheduleSettle,
+    sessionRef,
+    startSession,
+  } = useHorizontalSwipeGesture({
+    direction: options.direction,
+    suppressClick: options.suppressClick,
+    computeProgress: (deltaX, width, directionSign) =>
+      Math.min(1, Math.max(0, 1 - (deltaX * directionSign) / width)),
+    onDragMove: (session) => {
       optionsRef.current.onProgress({
         progress: session.progress,
         settling: false,
@@ -240,109 +94,53 @@ export function useHorizontalDismissDrag(options: Options) {
         width: session.width,
       });
     },
-    [clearSession, clearSettle, optionsRef],
-  );
-
-  const finish = React.useCallback(
-    (event: Event) => {
-      const session = sessionRef.current;
-
-      if (session === null || trackedPoint(event, session) === null) return;
-      clearSession();
-
-      if (!session.dragging) return;
-
-      if (event.cancelable) event.preventDefault();
-
-      if (optionsRef.current.suppressClick) suppressNextClick();
-      const direction = optionsRef.current.direction === "left" ? -1 : 1;
+    onDragEnd: (session) => {
+      const directionSign = optionsRef.current.direction === "left" ? -1 : 1;
 
       const dismiss =
         session.progress <= 0.75 ||
-        (session.progress <= 0.88 && session.velocityX * direction >= 450);
+        (session.progress <= 0.88 && session.velocityX * directionSign >= 450);
 
-      settle(dismiss ? 0 : 1, session, dismiss);
+      settleRef.current(dismiss ? 0 : 1, session, dismiss);
     },
-    [clearSession, optionsRef, settle],
-  );
-
-  const cancel = React.useCallback(
-    (event: Event) => {
-      const session = sessionRef.current;
-
-      if (session === null || trackedPoint(event, session) === null) return;
-      clearSession();
-
-      if (session.dragging) settle(1, session, false);
+    onDragCancel: (session) => {
+      settleRef.current(1, session, false);
     },
-    [clearSession, settle],
-  );
-
-  const listen = React.useCallback(
-    (session: DragSession) => {
-      const origin = session.target;
-
-      const removers =
-        session.input === "pointer"
-          ? [
-              listenToGesture(origin, "pointermove", move, { passive: false }),
-              listenToGesture(origin, "pointerup", finish),
-              listenToGesture(origin, "pointercancel", cancel),
-            ]
-          : [
-              listenToGesture(origin, "touchmove", move, { passive: false }),
-              listenToGesture(origin, "touchend", finish),
-              listenToGesture(origin, "touchcancel", cancel),
-            ];
-
-      removeListenersRef.current = () => {
-        for (const remove of removers) remove();
-      };
+    onUnmount: () => {
+      optionsRef.current.onClear();
     },
-    [cancel, finish, move],
-  );
+  });
 
-  const start = React.useCallback(
-    (
-      input: DragInput,
-      id: number,
-      x: number,
-      y: number,
-      target: EventTarget | null,
-      boundary: Element,
-    ) => {
-      if (hasTextSelectionWithin(boundary)) return;
+  React.useLayoutEffect(() => {
+    scheduleSettleRef.current = scheduleSettle;
+  }, [scheduleSettle]);
+
+  const canStartAt = React.useCallback(
+    (x: number, target: EventTarget | null, boundary: Element): boolean => {
+      if (
+        !optionsRef.current.enabled ||
+        (target instanceof Element &&
+          target.closest(IGNORED_TARGET_SELECTOR) !== null) ||
+        hasTextSelectionWithin(boundary)
+      ) {
+        return false;
+      }
+
       const view = boundary.ownerDocument.defaultView;
 
       if (
         (optionsRef.current.direction === "left" &&
           view !== null &&
-          x > view.innerWidth - BROWSER_NAVIGATION_EDGE_PX) ||
+          x > view.innerWidth - HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX) ||
         (optionsRef.current.direction === "right" &&
-          x < BROWSER_NAVIGATION_EDGE_PX)
+          x < HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX)
       ) {
-        return;
+        return false;
       }
 
-      const session: DragSession = {
-        input,
-        id,
-        startX: x,
-        startY: y,
-        width: Math.max(optionsRef.current.getWidth(), 1),
-        progress: 1,
-        lastX: x,
-        lastTime: Date.now(),
-        velocityX: 0,
-        dragging: false,
-        target: target instanceof Element ? target : null,
-        boundary,
-      };
-
-      sessionRef.current = session;
-      listen(session);
+      return true;
     },
-    [listen, optionsRef],
+    [optionsRef],
   );
 
   const beginPointerDrag = React.useCallback<
@@ -350,27 +148,28 @@ export function useHorizontalDismissDrag(options: Options) {
   >(
     (event) => {
       if (
-        !optionsRef.current.enabled ||
         event.defaultPrevented ||
         event.pointerType !== "touch" ||
         event.button !== 0 ||
         sessionRef.current !== null ||
-        (event.target instanceof Element &&
-          event.target.closest(IGNORED_TARGET_SELECTOR) !== null)
+        !canStartAt(event.clientX, event.target, event.currentTarget)
       ) {
         return;
       }
 
-      start(
-        "pointer",
-        event.pointerId,
-        event.clientX,
-        event.clientY,
-        event.target,
-        event.currentTarget,
-      );
+      startSession({
+        input: "pointer",
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        timeStamp: Date.now(),
+        width: optionsRef.current.getWidth(),
+        initialProgress: 1,
+        target: event.target,
+        boundary: event.currentTarget,
+      });
     },
-    [optionsRef, start],
+    [canStartAt, optionsRef, sessionRef, startSession],
   );
 
   const beginTouchDrag = React.useCallback<
@@ -378,11 +177,13 @@ export function useHorizontalDismissDrag(options: Options) {
   >(
     (event) => {
       if (
-        !optionsRef.current.enabled ||
         event.defaultPrevented ||
         event.touches.length !== 1 ||
-        (event.target instanceof Element &&
-          event.target.closest(IGNORED_TARGET_SELECTOR) !== null)
+        !canStartAt(
+          event.touches.item(0)?.clientX ?? 0,
+          event.target,
+          event.currentTarget,
+        )
       ) {
         return;
       }
@@ -395,16 +196,20 @@ export function useHorizontalDismissDrag(options: Options) {
       const touch = event.touches.item(0);
 
       if (touch === null) return;
-      start(
-        "touch",
-        touch.identifier,
-        touch.clientX,
-        touch.clientY,
-        event.target,
-        event.currentTarget,
-      );
+
+      startSession({
+        input: "touch",
+        id: touch.identifier,
+        x: touch.clientX,
+        y: touch.clientY,
+        timeStamp: Date.now(),
+        width: optionsRef.current.getWidth(),
+        initialProgress: 1,
+        target: event.target,
+        boundary: event.currentTarget,
+      });
     },
-    [clearSession, optionsRef, start],
+    [canStartAt, clearSession, optionsRef, sessionRef, startSession],
   );
 
   React.useLayoutEffect(() => {
@@ -421,15 +226,6 @@ export function useHorizontalDismissDrag(options: Options) {
     options.resetKey,
     optionsRef,
   ]);
-
-  React.useEffect(
-    () => () => {
-      clearSession();
-      clearSettle();
-      optionsRef.current.onClear();
-    },
-    [clearSession, clearSettle, optionsRef],
-  );
 
   return { beginPointerDrag, beginTouchDrag };
 }

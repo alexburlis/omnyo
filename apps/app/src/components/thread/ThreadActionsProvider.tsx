@@ -1,5 +1,12 @@
 import { flushSync } from "react-dom";
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useLocation } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSetAtom, useStore } from "jotai";
@@ -34,6 +41,7 @@ import {
 } from "@/lib/plugin-bound-sdk";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { useRouteState } from "@/hooks/useRouteState";
+import { useLatestRef } from "@/hooks/useLatestRef";
 import { useDialogState } from "@omnyo/shared-ui/use-dialog-state";
 import { showMutationErrorToast } from "@/lib/mutation-errors";
 import {
@@ -154,6 +162,33 @@ function deleteDialogTarget(
     : { thread, childSummaryLoaded };
 }
 
+function captureSplitExitSnapshot(store: ReturnType<typeof useStore>) {
+  const previousLayout = store.get(splitLayoutAtom);
+  const previousMaximizedPaneId = store.get(maximizedPaneIdAtom);
+
+  return (optimisticLayout: typeof previousLayout) => {
+    if (
+      previousLayout !== optimisticLayout &&
+      store.get(splitLayoutAtom) === optimisticLayout
+    ) {
+      store.set(splitLayoutAtom, previousLayout);
+      store.set(maximizedPaneIdAtom, previousMaximizedPaneId);
+    }
+  };
+}
+
+function restoreExitRoute(
+  viewedRouteRef: RefObject<string>,
+  destination: string | null,
+  previousRoute: string,
+  navigate: (to: string) => void,
+) {
+  if (destination !== null && viewedRouteRef.current === destination) {
+    viewedRouteRef.current = previousRoute;
+    navigate(previousRoute);
+  }
+}
+
 export function ThreadActionsProvider({
   children,
 }: ThreadActionsProviderProps) {
@@ -168,15 +203,9 @@ export function ThreadActionsProvider({
   const queryClient = useQueryClient();
   const location = useLocation();
   const viewedRoute = `${location.pathname}${location.search}${location.hash}`;
-  const viewedRouteRef = useRef(viewedRoute);
-  useEffect(() => {
-    viewedRouteRef.current = viewedRoute;
-  }, [viewedRoute]);
+  const viewedRouteRef = useLatestRef(viewedRoute);
   const { threadId: viewedThreadId } = useRouteState();
-  const viewedThreadIdRef = useRef(viewedThreadId);
-  useEffect(() => {
-    viewedThreadIdRef.current = viewedThreadId;
-  }, [viewedThreadId]);
+  const viewedThreadIdRef = useLatestRef(viewedThreadId);
   const store = useStore();
   const closePanesForThreads = useSetAtom(closePanesForThreadsAtom);
   const archiveThreadAndChildrenMutation = useArchiveThreadAndChildren();
@@ -236,7 +265,7 @@ export function ThreadActionsProvider({
 
       navigateAway();
     },
-    [navigate],
+    [navigate, viewedThreadIdRef],
   );
 
   const requestRename = useCallback(
@@ -354,10 +383,9 @@ export function ThreadActionsProvider({
         ? (nextRoute ?? getRootComposeRoutePath())
         : null;
 
-      const previousLayout = store.get(splitLayoutAtom);
-      const previousMaximizedPaneId = store.get(maximizedPaneIdAtom);
+      const restoreLayout = captureSplitExitSnapshot(store);
 
-      let optimisticLayout = previousLayout;
+      let optimisticLayout = store.get(splitLayoutAtom);
 
       return {
         destination,
@@ -378,18 +406,13 @@ export function ThreadActionsProvider({
           });
         },
         restore: () => {
-          if (
-            previousLayout !== optimisticLayout &&
-            store.get(splitLayoutAtom) === optimisticLayout
-          ) {
-            store.set(splitLayoutAtom, previousLayout);
-            store.set(maximizedPaneIdAtom, previousMaximizedPaneId);
-          }
-
-          if (destination !== null && viewedRouteRef.current === destination) {
-            viewedRouteRef.current = previousRoute;
-            navigateImmediately(previousRoute);
-          }
+          restoreLayout(optimisticLayout);
+          restoreExitRoute(
+            viewedRouteRef,
+            destination,
+            previousRoute,
+            navigateImmediately,
+          );
         },
       };
     },
@@ -399,6 +422,8 @@ export function ThreadActionsProvider({
       queryClient,
       setRootComposeProjectId,
       store,
+      viewedRouteRef,
+      viewedThreadIdRef,
     ],
   );
 
@@ -510,8 +535,7 @@ export function ThreadActionsProvider({
   const leaveThreads = useCallback(
     (threadIds: readonly string[]): ThreadsExit => {
       const previousRoute = viewedRouteRef.current;
-      const previousLayout = store.get(splitLayoutAtom);
-      const previousMaximizedPaneId = store.get(maximizedPaneIdAtom);
+      const restoreLayout = captureSplitExitSnapshot(store);
       const viewedThreadId = viewedThreadIdRef.current;
 
       const displaced =
@@ -535,22 +559,24 @@ export function ThreadActionsProvider({
         destination,
         previousRoute,
         restore: () => {
-          if (
-            previousLayout !== optimisticLayout &&
-            store.get(splitLayoutAtom) === optimisticLayout
-          ) {
-            store.set(splitLayoutAtom, previousLayout);
-            store.set(maximizedPaneIdAtom, previousMaximizedPaneId);
-          }
-
-          if (destination !== null && viewedRouteRef.current === destination) {
-            viewedRouteRef.current = previousRoute;
-            navigate(previousRoute);
-          }
+          restoreLayout(optimisticLayout);
+          restoreExitRoute(
+            viewedRouteRef,
+            destination,
+            previousRoute,
+            navigate,
+          );
         },
       };
     },
-    [closePanesForThreads, navigate, store, syncNavigationAfterClose],
+    [
+      closePanesForThreads,
+      navigate,
+      store,
+      syncNavigationAfterClose,
+      viewedRouteRef,
+      viewedThreadIdRef,
+    ],
   );
 
   const archiveEnvironment = useCallback(
@@ -611,14 +637,11 @@ export function ThreadActionsProvider({
         beforeRequest,
       });
 
-      if (destination !== null && viewedRouteRef.current === destination) {
-        viewedRouteRef.current = previousRoute;
-        navigate(previousRoute);
-      }
+      restoreExitRoute(viewedRouteRef, destination, previousRoute, navigate);
 
       await restoring;
     },
-    [navigate, queryClient],
+    [navigate, queryClient, viewedRouteRef],
   );
 
   const archiveEnvironmentThreads = useCallback(
@@ -756,7 +779,7 @@ export function ThreadActionsProvider({
 
       await restoring;
     },
-    [navigateImmediately, queryClient],
+    [navigateImmediately, queryClient, viewedRouteRef],
   );
 
   const performArchive = useCallback(
@@ -1007,7 +1030,7 @@ export function ThreadActionsProvider({
       if (shouldReturn) navigateImmediately(exit.previousRoute);
       await unshelving;
     },
-    [navigateImmediately, queryClient],
+    [navigateImmediately, queryClient, viewedRouteRef],
   );
 
   const requestShelve = useCallback(
@@ -1107,29 +1130,17 @@ export function ThreadActionsProvider({
 
   const toggleRead = useCallback(
     (thread: Thread) => {
-      if (getThreadReadToggleAction(thread) === "mark_unread") {
-        markUnreadMutate(
-          { threadId: thread.id },
-          {
-            onError: (error) => {
-              showMutationErrorToast({
-                error,
-                fallbackMessage: "Failed to mark thread unread",
-              });
-            },
-          },
-        );
-
-        return;
-      }
-
-      markReadMutate(
+      const unread = getThreadReadToggleAction(thread) === "mark_unread";
+      const mutate = unread ? markUnreadMutate : markReadMutate;
+      mutate(
         { threadId: thread.id },
         {
           onError: (error) => {
             showMutationErrorToast({
               error,
-              fallbackMessage: "Failed to mark thread read",
+              fallbackMessage: unread
+                ? "Failed to mark thread unread"
+                : "Failed to mark thread read",
             });
           },
         },
@@ -1140,13 +1151,8 @@ export function ThreadActionsProvider({
 
   const togglePin = useCallback(
     (thread: Thread) => {
-      if (thread.pinnedAt !== null) {
-        unpinMutate({ id: thread.id });
-
-        return;
-      }
-
-      pinMutate({ id: thread.id });
+      const mutate = thread.pinnedAt !== null ? unpinMutate : pinMutate;
+      mutate({ id: thread.id });
     },
     [pinMutate, unpinMutate],
   );

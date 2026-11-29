@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFakeSocketFactory } from "./fake-socket";
+import { createFakeSocketFactory } from "../../../test/helpers/fake-socket";
 import {
   createMobileRealtime,
   REALTIME_PING_INTERVAL_MS,

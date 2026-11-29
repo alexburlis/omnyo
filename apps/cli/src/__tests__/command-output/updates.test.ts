@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Host } from "@omnyo/domain";
-import type {
-  HostProviderCliStatusResponse,
-  SystemAppUpdateStatus,
-} from "@omnyo/server-contract";
 import {
   collectLogPayloads,
   readlineMocks,
@@ -12,51 +8,21 @@ import {
   stubServerApi,
 } from "../helpers/command-output-harness.js";
 import type { CommandRegistrar } from "../helpers/command-output-harness.js";
+import {
+  makeAppUpdateStatus as appUpdateStatus,
+  makeHost,
+  makeProviderCliStatus as providerStatus,
+} from "../helpers/command-output-fixtures.js";
 import { registerUpdatesCommands } from "../../commands/updates.js";
 
 const hosts: Host[] = [
-  {
-    id: "host-primary",
-    name: "workstation",
-    type: "persistent",
-    status: "connected",
-    machineProviderId: null,
-    lifecycle: {
-      phase: "active",
-      suspendedAt: null,
-      message: null,
-      pendingLog: "",
-      teardown: null,
-    },
-    maxPermissionMode: "full",
-    availability: "available",
-    lastSeenAt: 1_700_000_000_000,
-    lastRejectedProtocolVersion: null,
-    runtimeVersion: null,
-    createdAt: 1,
-    updatedAt: 2,
-  },
-  {
+  makeHost({ id: "host-primary", name: "workstation" }),
+  makeHost({
     id: "host-remote",
     name: "laptop",
-    type: "persistent",
     status: "disconnected",
-    machineProviderId: null,
-    lifecycle: {
-      phase: "active",
-      suspendedAt: null,
-      message: null,
-      pendingLog: "",
-      teardown: null,
-    },
-    maxPermissionMode: "full",
-    availability: "available",
     lastSeenAt: null,
-    lastRejectedProtocolVersion: null,
-    runtimeVersion: null,
-    createdAt: 1,
-    updatedAt: 2,
-  },
+  }),
 ];
 
 const version = {
@@ -69,57 +35,6 @@ const version = {
   isDevelopment: false,
   upgradeCommand: "npx omnyo-app@latest",
 };
-
-function providerStatus(args: {
-  codexNeedsUpdate: boolean;
-}): HostProviderCliStatusResponse {
-  const base = {
-    executablePath: "/usr/local/bin/cli",
-    installed: true,
-    installSource: "npmGlobal" as const,
-    minimumSupportedVersion: null,
-    npmPackageName: null,
-    npmGlobalPackageVersion: null,
-    versionUnsupported: false,
-  };
-
-  return {
-    codex: {
-      ...base,
-      displayName: "Codex",
-      executableName: "codex",
-      currentVersion: "0.140.0",
-      latestVersion: args.codexNeedsUpdate ? "0.141.0" : "0.140.0",
-      needsUpdate: args.codexNeedsUpdate,
-      installAction: args.codexNeedsUpdate
-        ? {
-            kind: "update" as const,
-            label: "Update" as const,
-            command: "codex update",
-          }
-        : null,
-    },
-    "claude-code": {
-      ...base,
-      displayName: "Claude Code",
-      executableName: "claude",
-      currentVersion: "2.0.14",
-      latestVersion: "2.0.14",
-      needsUpdate: false,
-      installAction: null,
-    },
-    "acp-cursor": {
-      ...base,
-      displayName: "Cursor",
-      executableName: "agent",
-      currentVersion: null,
-      latestVersion: null,
-      installed: false,
-      needsUpdate: false,
-      installAction: null,
-    },
-  };
-}
 
 describe("omnyo updates command output", () => {
   setupCommandOutputTestEnvironment();
@@ -449,29 +364,6 @@ describe("omnyo updates command output", () => {
     expect(output).toContain("Update available (run: omnyo updates app apply)");
   });
 });
-
-function appUpdateStatus(
-  overrides: Partial<SystemAppUpdateStatus> = {},
-): SystemAppUpdateStatus {
-  return {
-    activity: { phase: "idle" },
-    available: {
-      channel: "latest",
-      commit: null,
-      commitCount: null,
-      subjects: [],
-      version: "0.0.33",
-    },
-    blocked: null,
-    current: { commit: null, version: "0.0.32" },
-    installsWhenIdle: false,
-    lastResult: null,
-    newTurnsPausedForUpdate: false,
-    runningThreadCount: 0,
-    support: { kind: "supported", mode: "npm" },
-    ...overrides,
-  };
-}
 
 describe("omnyo updates app command output", () => {
   setupCommandOutputTestEnvironment();

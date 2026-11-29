@@ -4,17 +4,20 @@ import {
   cleanup,
   act,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
-import { makeThreadWorkSummary } from "@omnyo/test-helpers/domain-fixtures";
-import { createStore, Provider } from "jotai";
+import { useLocation } from "react-router-dom";
+import {
+  makeThreadListEntry,
+  makeThreadWorkSummary,
+} from "@omnyo/test-helpers/domain-fixtures";
+import { createStore } from "jotai";
 import { paletteThreadLifecyclesAtom } from "@/lib/command-palette/palette-preferences";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { MAX_PANES, type SplitLayout } from "@/lib/split-layout";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   defaultAppSettings,
@@ -26,7 +29,6 @@ import {
 } from "@omnyo/domain";
 import type { ThreadSearchResponse } from "@omnyo/server-contract";
 import type { ThreadArchiveFilter } from "@/lib/thread-lifecycle-filter";
-import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { AppCommandProvider, useAppCommandHandler } from "./AppCommandProvider";
 import {
   removePluginSlotRegistrations,
@@ -311,57 +313,16 @@ function makeThread(
   id: string,
   overrides: Partial<ThreadListEntry> = {},
 ): ThreadListEntry {
-  return {
+  return makeThreadListEntry({
     id,
-    work: null,
     projectId: "project-1",
-    environmentId: null,
-    providerId: "codex",
-    claudeProfileBinding: null,
     title: `Title ${id}`,
     titleFallback: `Title ${id}`,
-    sectionId: null,
-    groupId: null,
-    status: "idle",
-    parentThreadId: null,
-    lifecycleOwnerThreadId: null,
-    sourceThreadId: null,
-    originKind: null,
-    originPluginId: null,
-    visibility: "visible",
-    pluginHome: false,
-    quiet: false,
-    archivedAt: null,
-    pinnedAt: null,
-    pinSortKey: null,
-    shelfSortKey: null,
-    shelvedAt: null,
-    deletedAt: null,
-    lastReadAt: null,
     latestAttentionAt: 1,
-    lastMessageAt: null,
     createdAt: 1,
     updatedAt: threadUpdatedAt,
-    activity: {
-      activeWorkflowCount: 0,
-      activeBackgroundAgentCount: 0,
-      activeBackgroundCommandCount: 0,
-      activePlanModeCount: 0,
-      activeGoalCount: 0,
-      activeSubagentCount: 0,
-    },
-    hasPendingInteraction: false,
-    environmentHostId: null,
-    environmentPath: null,
-    environmentProviderId: null,
-    environmentIsWorktree: null,
-    environmentName: null,
-    environmentBranchName: null,
-    environmentWorkspaceDisplayKind: "other",
-    runtime: { displayStatus: "idle" },
-    queuedWork: "none",
     ...overrides,
-  };
+  });
 }
 
 function renderPalette({
@@ -377,27 +338,22 @@ function renderPalette({
   store.set(splitLayoutAtom, layout);
   store.set(paletteThreadLifecyclesAtom, lifecycles);
 
-  const result = render(
-    <Provider store={store}>
-      <CompactViewportOverrideProvider isCompactViewport={compact}>
-        <MemoryRouter>
-          <AppCommandProvider>
-            <button type="button" data-testid="origin">
-              origin
-            </button>
-            <Handler command="thread.new" />
-            <Handler command="thread.search" />
-            <Handler command="thread.next" />
-            <Handler command="panel.toggle" />
-            <Handler command="terminal.open" />
-            <Handler command="composer.focus" />
-            <Handler command="browser.reload" />
-            <CommandPalette threadId={null} projectId={null} />
-            <LocationProbe />
-          </AppCommandProvider>
-        </MemoryRouter>
-      </CompactViewportOverrideProvider>
-    </Provider>,
+  const result = renderWithProviders(
+    <AppCommandProvider>
+      <button type="button" data-testid="origin">
+        origin
+      </button>
+      <Handler command="thread.new" />
+      <Handler command="thread.search" />
+      <Handler command="thread.next" />
+      <Handler command="panel.toggle" />
+      <Handler command="terminal.open" />
+      <Handler command="composer.focus" />
+      <Handler command="browser.reload" />
+      <CommandPalette threadId={null} projectId={null} />
+      <LocationProbe />
+    </AppCommandProvider>,
+    { store, compactViewport: compact, router: true },
   );
 
   screen.getByTestId("origin").focus();
@@ -413,14 +369,16 @@ function deliverSearchResponse(response: ThreadSearchResponse) {
   });
 }
 
-function openPalette(): KeyboardEvent {
-  const event = new KeyboardEvent("keydown", {
-    key: "p",
-    ctrlKey: true,
-    shiftKey: true,
+function createKeydownEvent(init: KeyboardEventInit): KeyboardEvent {
+  return new KeyboardEvent("keydown", {
     bubbles: true,
     cancelable: true,
+    ...init,
   });
+}
+
+function openPalette(): KeyboardEvent {
+  const event = createKeydownEvent({ key: "p", ctrlKey: true, shiftKey: true });
 
   (document.activeElement ?? window).dispatchEvent(event);
 
@@ -428,12 +386,7 @@ function openPalette(): KeyboardEvent {
 }
 
 function openThreadSearch(): KeyboardEvent {
-  const event = new KeyboardEvent("keydown", {
-    key: "k",
-    ctrlKey: true,
-    bubbles: true,
-    cancelable: true,
-  });
+  const event = createKeydownEvent({ key: "k", ctrlKey: true });
 
   (document.activeElement ?? window).dispatchEvent(event);
 
@@ -2198,12 +2151,7 @@ describe("CommandPalette", () => {
 
       fireEvent.compositionStart(searchField());
 
-      const composingKey = new KeyboardEvent("keydown", {
-        key,
-        isComposing: true,
-        bubbles: true,
-        cancelable: true,
-      });
+      const composingKey = createKeydownEvent({ key, isComposing: true });
 
       fireEvent(searchField(), composingKey);
 
@@ -2218,11 +2166,7 @@ describe("CommandPalette", () => {
       fireEvent.compositionEnd(searchField());
 
       if (key !== "Enter") {
-        const navigation = new KeyboardEvent("keydown", {
-          key,
-          bubbles: true,
-          cancelable: true,
-        });
+        const navigation = createKeydownEvent({ key });
 
         fireEvent(searchField(), navigation);
 
@@ -2247,11 +2191,9 @@ describe("CommandPalette", () => {
     const input = searchField();
     fireEvent.compositionStart(input);
 
-    const confirmation = new KeyboardEvent("keydown", {
+    const confirmation = createKeydownEvent({
       key: "Enter",
       isComposing: true,
-      bubbles: true,
-      cancelable: true,
     });
 
     fireEvent(input, confirmation);
@@ -2262,11 +2204,7 @@ describe("CommandPalette", () => {
 
     fireEvent.compositionEnd(input);
 
-    const activation = new KeyboardEvent("keydown", {
-      key: "Enter",
-      bubbles: true,
-      cancelable: true,
-    });
+    const activation = createKeydownEvent({ key: "Enter" });
 
     fireEvent(input, activation);
 

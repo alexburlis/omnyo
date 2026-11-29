@@ -11,6 +11,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { highlightMarkdownCode } from "./markdown-code-highlight";
 import {
   MarkdownPreview,
@@ -45,60 +46,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function mockResizeObserverDeliveries(): {
-  notifyResize: () => void;
-  observerCount: () => number;
-  observed: Element[];
-} {
-  const observed: Element[] = [];
-
-  const observers: Array<{
-    callback: ResizeObserverCallback;
-    instance: ResizeObserver;
-    targets: Set<Element>;
-  }> = [];
-
-  class ResizeObserverMock {
-    private readonly record: (typeof observers)[number];
-    constructor(callback: ResizeObserverCallback) {
-      this.record = {
-        callback,
-        instance: this as unknown as ResizeObserver,
-        targets: new Set(),
-      };
-      observers.push(this.record);
-    }
-    observe(target: Element): void {
-      observed.push(target);
-      this.record.targets.add(target);
-    }
-    unobserve(target: Element): void {
-      this.record.targets.delete(target);
-    }
-    disconnect(): void {
-      this.record.targets.clear();
-    }
-  }
-
-  vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+function mockResizeObserverDeliveries() {
+  const observer = installControlledResizeObserver();
 
   return {
-    observed,
-    observerCount: () => observers.length,
-    notifyResize: () => {
-      act(() => {
-        for (const { callback, instance, targets } of observers) {
-          if (targets.size === 0) continue;
-          callback(
-            Array.from(
-              targets,
-              (target) => ({ target }) as unknown as ResizeObserverEntry,
-            ),
-            instance,
-          );
-        }
-      });
-    },
+    observed: observer.observed,
+    observerCount: observer.observerCount,
+    notifyResize: () => act(() => observer.triggerObserved()),
   };
 }
 
@@ -187,7 +141,7 @@ describe("MarkdownPreview", () => {
     });
 
     const plain = render(<MarkdownPreview content="Plain paragraph" />);
-    expect(observed).toHaveLength(0);
+    expect(observed.size).toBe(0);
     plain.unmount();
 
     const { container } = render(
@@ -203,9 +157,9 @@ describe("MarkdownPreview", () => {
     );
 
     expect(observerCount()).toBe(1);
-    expect(observed).toHaveLength(2);
+    expect(observed.size).toBe(2);
     expect(
-      observed.every((element) =>
+      [...observed].every((element) =>
         element.hasAttribute("data-markdown-preview"),
       ),
     ).toBe(true);

@@ -140,3 +140,69 @@ export function assertTrustedDedicatedWindowIpcSender(
     frameUrl: frame.url,
   };
 }
+
+export interface TrustedIpcRegistrar<
+  THandleEvent extends DesktopIpcEventLike = DesktopIpcEventLike,
+  TOnEvent extends DesktopIpcEventLike = DesktopIpcEventLike,
+> {
+  handle<TArgs extends readonly unknown[], TResult>(
+    channel: string,
+    handler: (
+      event: THandleEvent,
+      ...args: TArgs
+    ) => TResult | Promise<TResult>,
+    options?: TrustedApplicationIpcSenderOptions,
+  ): void;
+  on<TArgs extends readonly unknown[]>(
+    channel: string,
+    listener: (event: TOnEvent, ...args: TArgs) => void,
+    options?: TrustedApplicationIpcSenderOptions,
+  ): void;
+}
+
+export function createTrustedIpcRegistrar<
+  THandleEvent extends DesktopIpcEventLike,
+  TOnEvent extends DesktopIpcEventLike,
+>(
+  ipc: {
+    handle<TArgs extends readonly unknown[]>(
+      channel: string,
+      handler: (event: THandleEvent, ...args: TArgs) => unknown,
+    ): void;
+    on<TArgs extends readonly unknown[]>(
+      channel: string,
+      listener: (event: TOnEvent, ...args: TArgs) => void,
+    ): void;
+  },
+  defaultOptions: TrustedApplicationIpcSenderOptions,
+): TrustedIpcRegistrar<THandleEvent, TOnEvent> {
+  return {
+    handle<TArgs extends readonly unknown[], TResult>(
+      channel: string,
+      handler: (
+        event: THandleEvent,
+        ...args: TArgs
+      ) => TResult | Promise<TResult>,
+      options = defaultOptions,
+    ) {
+      ipc.handle<TArgs>(channel, (event, ...args) => {
+        assertTrustedApplicationIpcSender(event, options);
+
+        return handler(event, ...args);
+      });
+    },
+    on<TArgs extends readonly unknown[]>(
+      channel: string,
+      listener: (event: TOnEvent, ...args: TArgs) => void,
+      options = defaultOptions,
+    ) {
+      ipc.on<TArgs>(channel, (event, ...args) => {
+        if (!isTrustedApplicationIpcSender(event, options)) {
+          return;
+        }
+
+        listener(event, ...args);
+      });
+    },
+  };
+}

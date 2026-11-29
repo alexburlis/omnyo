@@ -17,7 +17,7 @@ import {
   openWs,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import { issueGateCookie } from "./gate-cookie.js";
 import { mintGateCode } from "./handshake.js";
 import { validateReturn } from "./return-url.js";

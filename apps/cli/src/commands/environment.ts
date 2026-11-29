@@ -14,7 +14,14 @@ import {
 import { action } from "../action.js";
 import { createCliOmnyoSdk } from "../client.js";
 import { resolveMachineHostId, resolveMachineTargetOption } from "./machine.js";
-import { collectOption, outputJson, prependErrorContext } from "./helpers.js";
+import {
+  booleanQueryValue,
+  collectOption,
+  outputJson,
+  parseNonNegativeIntegerOption,
+  prependErrorContext,
+  validateDigitsOnly,
+} from "./helpers.js";
 
 interface EnvironmentCommitCommandOptions {
   json?: boolean;
@@ -112,32 +119,7 @@ function parseEnvironmentStatus(value: string): EnvironmentStatus {
 }
 
 function validateLimit(limit: string | undefined): void {
-  if (limit !== undefined && !/^\d+$/u.test(limit)) {
-    throw new Error("--limit must contain only digits.");
-  }
-}
-
-function parseNonNegativeIntegerOption(
-  value: string | undefined,
-  optionName: "--limit" | "--offset",
-): number | undefined {
-  if (value === undefined) return undefined;
-
-  if (!/^\d+$/u.test(value)) {
-    throw new Error(`${optionName} must be a non-negative integer.`);
-  }
-
-  const parsed = Number(value);
-
-  if (!Number.isSafeInteger(parsed)) {
-    throw new Error(`${optionName} must be a non-negative integer.`);
-  }
-
-  return parsed;
-}
-
-function booleanQueryValue(value: boolean): "true" | "false" {
-  return value ? "true" : "false";
+  validateDigitsOnly(limit, "--limit");
 }
 
 function parseDiffFileSide(value: string): "old" | "new" {

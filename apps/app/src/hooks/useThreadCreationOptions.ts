@@ -1091,6 +1091,16 @@ export function useThreadCreationOptions(
     );
   }, [nextThreadSelections, resetKey, usesLocalThreadSelections]);
 
+  const clearLocalProviderDefault = useCallback((providerId: string) => {
+    setLocalProvidersUsingDefaults((current) => {
+      if (!current.has(providerId)) return current;
+      const next = new Set(current);
+      next.delete(providerId);
+
+      return next;
+    });
+  }, []);
+
   const setSelectedProviderId = useCallback(
     (value: string) => {
       touchedThreadFieldsRef.current.add("selectedProviderId");
@@ -1210,13 +1220,7 @@ export function useThreadCreationOptions(
         model,
         reasoningLevel: nextReasoningLevel,
       });
-      setLocalProvidersUsingDefaults((current) => {
-        if (!current.has(providerId)) return current;
-        const next = new Set(current);
-        next.delete(providerId);
-
-        return next;
-      });
+      clearLocalProviderDefault(providerId);
       setThreadSelections((currentSelections) => ({
         ...currentSelections,
         selectedProviderId: providerId,
@@ -1226,6 +1230,7 @@ export function useThreadCreationOptions(
       }));
     },
     [
+      clearLocalProviderDefault,
       effectiveProviderId,
       reasoningLevel,
       selectedModel,
@@ -1270,13 +1275,7 @@ export function useThreadCreationOptions(
         return;
       }
 
-      setLocalProvidersUsingDefaults((current) => {
-        if (!current.has(effectiveProviderId)) return current;
-        const next = new Set(current);
-        next.delete(effectiveProviderId);
-
-        return next;
-      });
+      clearLocalProviderDefault(effectiveProviderId);
       localProviderSelectionsRef.current.set(effectiveProviderId, {
         model: value,
         reasoningLevel: nextReasoningLevel,
@@ -1288,6 +1287,7 @@ export function useThreadCreationOptions(
       }));
     },
     [
+      clearLocalProviderDefault,
       effectiveProviderId,
       executionOptionsQuery.data?.models,
       executionOptionsQuery.data?.selectedOnlyModels,
@@ -1329,13 +1329,7 @@ export function useThreadCreationOptions(
         return;
       }
 
-      setLocalProvidersUsingDefaults((current) => {
-        if (!current.has(effectiveProviderId)) return current;
-        const next = new Set(current);
-        next.delete(effectiveProviderId);
-
-        return next;
-      });
+      clearLocalProviderDefault(effectiveProviderId);
       localProviderSelectionsRef.current.set(effectiveProviderId, {
         model: selectedModel,
         reasoningLevel: value,
@@ -1349,6 +1343,7 @@ export function useThreadCreationOptions(
       );
     },
     [
+      clearLocalProviderDefault,
       effectiveProviderId,
       selectedModel,
       setStoredReasoningLevel,

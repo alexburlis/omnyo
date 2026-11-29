@@ -1,9 +1,7 @@
 import { Command } from "commander";
 import type { PromptHistoryListEntry } from "@omnyo/domain";
-import { action } from "../action.js";
-import { createCliOmnyoSdk } from "../client.js";
 import { columnWidths, printBorderlessTable, truncateCell } from "../table.js";
-import { outputJson } from "./helpers.js";
+import { renderResult, sdkAction } from "./helpers.js";
 
 interface PromptHistoryListOptions {
   cursor?: string;
@@ -61,30 +59,28 @@ export function registerPromptHistoryCommands(
     .option("--limit <number>", "Maximum entries to return")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: PromptHistoryListOptions) => {
-        const sdk = createCliOmnyoSdk(getUrl());
-
+      sdkAction(getUrl, async (sdk, opts: PromptHistoryListOptions) => {
         const result = await sdk.experimental_promptHistory.list({
           cursor: opts.cursor,
           limit: opts.limit,
         });
 
-        if (outputJson(opts, result)) return;
+        renderResult(opts, result, (data) => {
+          if (data.entries.length === 0) {
+            console.log("No prompt history found");
+          } else {
+            printPromptHistoryTable(data.entries);
+          }
 
-        if (result.entries.length === 0) {
-          console.log("No prompt history found");
-        } else {
-          printPromptHistoryTable(result.entries);
-        }
+          if (data.nextCursor !== null) {
+            const limit =
+              opts.limit === undefined ? "" : ` --limit ${opts.limit}`;
 
-        if (result.nextCursor !== null) {
-          const limit =
-            opts.limit === undefined ? "" : ` --limit ${opts.limit}`;
-
-          console.log(
-            `Next page: omnyo prompt-history list --cursor ${result.nextCursor}${limit}`,
-          );
-        }
+            console.log(
+              `Next page: omnyo prompt-history list --cursor ${data.nextCursor}${limit}`,
+            );
+          }
+        });
       }),
     );
 }

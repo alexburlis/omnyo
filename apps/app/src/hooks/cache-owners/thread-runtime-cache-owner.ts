@@ -1147,6 +1147,38 @@ export function prefetchThreadQueuedMessages({
   });
 }
 
+function cancelThreadMessageReads(
+  queryClient: QueryClient,
+  threadId: string,
+): Promise<unknown[]> {
+  return Promise.all([
+    queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) }),
+    queryClient.cancelQueries({
+      queryKey: threadQueuedMessagesQueryKey(threadId),
+    }),
+    queryClient.cancelQueries({
+      queryKey: threadTimelineQueryKeyPrefix(threadId),
+    }),
+    queryClient.cancelQueries({
+      queryKey: threadTimelineTurnSummaryDetailsQueryKeyPrefix(threadId),
+    }),
+  ]);
+}
+
+function settleComposerDeliveryStatus(
+  queryClient: QueryClient,
+  threadId: string,
+  token: string,
+  delivery: SendMessageResponse["delivery"],
+): void {
+  settlePendingComposerStatus(
+    queryClient,
+    threadId,
+    token,
+    delivery === "stored" || delivery === "waiting" ? "sent" : delivery,
+  );
+}
+
 export function applyCreateThreadResult({
   queryClient,
   request,
@@ -1209,18 +1241,7 @@ export async function beginSendThreadMessageTransaction({
   queryClient,
   request,
 }: SendThreadMessageTransactionArgs): Promise<SendThreadMessageTransaction> {
-  const readsCancelled = Promise.all([
-    queryClient.cancelQueries({ queryKey: threadQueryKey(request.id) }),
-    queryClient.cancelQueries({
-      queryKey: threadQueuedMessagesQueryKey(request.id),
-    }),
-    queryClient.cancelQueries({
-      queryKey: threadTimelineQueryKeyPrefix(request.id),
-    }),
-    queryClient.cancelQueries({
-      queryKey: threadTimelineTurnSummaryDetailsQueryKeyPrefix(request.id),
-    }),
-  ]);
+  const readsCancelled = cancelThreadMessageReads(queryClient, request.id);
 
   const previousThread = queryClient.getQueryData<ThreadResponse>(
     threadQueryKey(request.id),
@@ -1379,6 +1400,15 @@ export function applySendThreadMessageSuccess({
     transaction.inboxPrediction.discard();
   else transaction?.inboxPrediction?.settle();
 
+  prependThreadPromptHistory(
+    queryClient,
+    request.id,
+    buildAcceptedPromptHistoryEntry({
+      createdAt: optimisticCreatedAt,
+      input: request.input,
+    }),
+  );
+
   if (result.delivery === "queued") {
     const optimisticTimelineRowRemoved =
       transaction?.kind === "accepted-turn"
@@ -1416,14 +1446,6 @@ export function applySendThreadMessageSuccess({
       });
     }
 
-    prependThreadPromptHistory(
-      queryClient,
-      request.id,
-      buildAcceptedPromptHistoryEntry({
-        createdAt: optimisticCreatedAt,
-        input: request.input,
-      }),
-    );
     invalidateThreadQueueQueries({ queryClient, threadId: request.id });
 
     if (transaction !== undefined)
@@ -1466,15 +1488,6 @@ export function applySendThreadMessageSuccess({
     });
   }
 
-  prependThreadPromptHistory(
-    queryClient,
-    request.id,
-    buildAcceptedPromptHistoryEntry({
-      createdAt: optimisticCreatedAt,
-      input: request.input,
-    }),
-  );
-
   const applyAcceptedMessageQueries = realtimeConnected
     ? markThreadAcceptedMessageQueriesStale
     : invalidateThreadAcceptedMessageQueriesWithoutRealtime;
@@ -1485,15 +1498,13 @@ export function applySendThreadMessageSuccess({
   });
 
   if (transaction !== undefined)
-    settlePendingComposerStatus(
+    settleComposerDeliveryStatus(
       queryClient,
       request.id,
       transaction.kind === "accepted-turn"
         ? transaction.optimisticRowId
         : transaction.optimisticQueuedMessageId,
-      result.delivery === "stored" || result.delivery === "waiting"
-        ? "sent"
-        : result.delivery,
+      result.delivery,
     );
 }
 
@@ -1821,18 +1832,7 @@ export async function beginSendQueuedMessageTransaction({
   queryClient,
   request,
 }: SendQueuedMessageTransactionArgs): Promise<RemoveQueuedMessageTransaction> {
-  const readsCancelled = Promise.all([
-    queryClient.cancelQueries({
-      queryKey: threadQueuedMessagesQueryKey(request.id),
-    }),
-    queryClient.cancelQueries({ queryKey: threadQueryKey(request.id) }),
-    queryClient.cancelQueries({
-      queryKey: threadTimelineQueryKeyPrefix(request.id),
-    }),
-    queryClient.cancelQueries({
-      queryKey: threadTimelineTurnSummaryDetailsQueryKeyPrefix(request.id),
-    }),
-  ]);
+  const readsCancelled = cancelThreadMessageReads(queryClient, request.id);
 
   const previousQueuedMessages =
     queryClient.getQueryData<ThreadQueuedMessageListResponse>(
@@ -2088,13 +2088,11 @@ export function applyQueuedMessageSendResult({
   });
 
   if (transaction?.pendingStatusToken)
-    settlePendingComposerStatus(
+    settleComposerDeliveryStatus(
       queryClient,
       request.id,
       transaction.pendingStatusToken,
-      result.delivery === "stored" || result.delivery === "waiting"
-        ? "sent"
-        : result.delivery,
+      result.delivery,
     );
 }
 

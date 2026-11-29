@@ -16,7 +16,11 @@ import type {
   GitHostPullRequest,
   PromptInput,
 } from "@omnyo/domain";
-import type { HostDaemonBridgeLaunch } from "@omnyo/host-daemon-contract";
+import type {
+  HostDaemonBridgeLaunch,
+  HostDaemonCommand,
+} from "@omnyo/host-daemon-contract";
+import { encodeClientTurnRequestIdNumber } from "@omnyo/domain";
 import {
   makeWorkspaceMergeBase,
   makeWorkspaceStatus,
@@ -660,5 +664,88 @@ export function dispatchTestRuntimeBridgeLaunch(
     capabilities: DISPATCH_TEST_BRIDGE_LAUNCH.capabilities,
     providerOptions: {},
     envPassthrough: [],
+  };
+}
+
+export function textPromptInput(
+  text: string,
+): Extract<PromptInput, { type: "text" }> {
+  return { type: "text", text, mentions: [] };
+}
+
+export function createThreadStartCommand(
+  overrides: Partial<Extract<HostDaemonCommand, { type: "thread.start" }>> & {
+    requestValue?: number;
+  } = {},
+): Extract<HostDaemonCommand, { type: "thread.start" }> {
+  const { requestValue = 1, ...rest } = overrides;
+
+  return {
+    bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+    type: "thread.start",
+    environmentId: "env-1",
+    threadId: "thread-1",
+    workspaceContext: { workspacePath: "/tmp/env-1" },
+    projectId: "project-1",
+    providerId: "fake",
+    requestId: encodeClientTurnRequestIdNumber({ value: requestValue }),
+    input: [textPromptInput("start")],
+    options: {
+      model: "gpt-5",
+      serviceTier: "default",
+      reasoningLevel: "medium",
+      providerOptions: {},
+      permissionMode: "full",
+      permissionScope: "full",
+      approvalReviewer: null,
+      permissionEscalation: null,
+    },
+    instructions: "Be a helpful coding agent.",
+    dynamicTools: [],
+    contributedEnv: [],
+    injectedSkillSources: [],
+    instructionMode: "append",
+    ...rest,
+  };
+}
+
+export function createTurnSubmitCommand(
+  overrides: Partial<Extract<HostDaemonCommand, { type: "turn.submit" }>> & {
+    requestValue?: number;
+  } = {},
+): Extract<HostDaemonCommand, { type: "turn.submit" }> {
+  const { requestValue = 1, ...rest } = overrides;
+
+  return {
+    bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+    type: "turn.submit",
+    environmentId: "env-1",
+    threadId: "thread-1",
+    requestId: encodeClientTurnRequestIdNumber({ value: requestValue }),
+    input: [textPromptInput("follow up")],
+    options: {
+      model: "gpt-5",
+      serviceTier: "default",
+      reasoningLevel: "medium",
+      providerOptions: {},
+      permissionMode: "full",
+      permissionScope: "full",
+      approvalReviewer: null,
+      permissionEscalation: null,
+    },
+    resumeContext: {
+      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      workspaceContext: { workspacePath: "/tmp/env-1" },
+      projectId: "project-1",
+      providerId: "fake",
+      providerThreadId: "provider-thread-1",
+      instructions: "Be a helpful coding agent.",
+      dynamicTools: [],
+      contributedEnv: [],
+      injectedSkillSources: [],
+      instructionMode: "append",
+    },
+    target: { mode: "auto", expectedTurnId: null },
+    ...rest,
   };
 }

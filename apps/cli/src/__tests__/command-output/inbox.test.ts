@@ -8,6 +8,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 import {
   collectLogLines,
+  runCliCase,
   runCommand,
   setupCommandOutputTestEnvironment,
   stubServerApi,
@@ -262,10 +263,6 @@ function snapshot(overrides: Partial<InboxSnapshot> = {}): InboxSnapshot {
   };
 }
 
-function logLines(): string[] {
-  return collectLogLines(vi.mocked(console.log));
-}
-
 function errorLines(): string[] {
   return collectLogLines(vi.mocked(console.error));
 }
@@ -294,18 +291,19 @@ describe("omnyo inbox command output", () => {
       ],
     };
 
-    const list = vi.fn(async () => result);
-    stubServerApi({ "v1.threads.:id.failures.$get": list });
-    await runCommand(["inbox", "failures", "thr_child", "--json"], register);
-    expect(list).toHaveBeenCalledWith(
+    const { json, spies } = await runCliCase({
+      args: ["inbox", "failures", "thr_child", "--json"],
+      register,
+      api: { "v1.threads.:id.failures.$get": result },
+    });
+
+    expect(spies["v1.threads.:id.failures.$get"]).toHaveBeenCalledWith(
       expect.objectContaining({ param: { id: "thr_child" } }),
     );
-    expect(JSON.parse(logLines()[0] ?? "")).toEqual(result);
+    expect(json()).toEqual(result);
   });
 
   it("acknowledges only explicit identities and preserves the caller environment", async () => {
-    vi.stubEnv("OMNYO_THREAD_ID", "thr_parent");
-
     const result = {
       failure: {
         id: "failure-1",
@@ -319,12 +317,8 @@ describe("omnyo inbox command output", () => {
       acknowledged: true,
     };
 
-    const acknowledge = vi.fn(async () => result);
-    stubServerApi({
-      "v1.threads.:id.failures.:failureId.acknowledge.$post": acknowledge,
-    });
-    await runCommand(
-      [
+    const { json, spies } = await runCliCase({
+      args: [
         "inbox",
         "acknowledge-failure",
         "thr_child",
@@ -337,15 +331,20 @@ describe("omnyo inbox command output", () => {
         "--json",
       ],
       register,
-    );
-    expect(acknowledge).toHaveBeenCalledWith(
+      env: { OMNYO_THREAD_ID: "thr_parent" },
+      api: { "v1.threads.:id.failures.:failureId.acknowledge.$post": result },
+    });
+
+    expect(
+      spies["v1.threads.:id.failures.:failureId.acknowledge.$post"],
+    ).toHaveBeenCalledWith(
       expect.objectContaining({
         param: { id: "thr_child", failureId: "failure-1" },
         json: { turnId: "turn_old", reason: "Completed elsewhere" },
       }),
     );
     expect(process.env.OMNYO_THREAD_ID).toBe("thr_parent");
-    expect(JSON.parse(logLines()[0] ?? "")).toEqual(result);
+    expect(json()).toEqual(result);
   });
 
   it.each(["--failure", "--turn", "--reason"])(
@@ -458,19 +457,23 @@ describe("omnyo inbox command output", () => {
   });
 
   it("--json prints the snapshot exactly as the server ordered it", async () => {
-    stubServerApi({ "v1.inbox.$get": async () => snapshot() });
+    const { json } = await runCliCase({
+      args: ["inbox", "--json"],
+      register,
+      api: { "v1.inbox.$get": snapshot() },
+    });
 
-    await runCommand(["inbox", "--json"], register);
-
-    expect(JSON.parse(logLines()[0] ?? "")).toEqual(snapshot());
+    expect(json()).toEqual(snapshot());
   });
 
   it("prints the header, the cards in server order, then Waiting and Running", async () => {
-    stubServerApi({ "v1.inbox.$get": async () => snapshot() });
+    const { lines } = await runCliCase({
+      args: ["inbox"],
+      register,
+      api: { "v1.inbox.$get": snapshot() },
+    });
 
-    await runCommand(["inbox"], register);
-
-    expect(logLines()).toEqual([
+    expect(lines()).toEqual([
       "Inbox 4 · 1 question",
       `1 running · 2 waiting · next back ${localTime(NOW + 7 * DAY)}`,
       "On you: overlap recurs",
@@ -509,9 +512,11 @@ describe("omnyo inbox command output", () => {
   });
 
   it("says All clear when nothing needs you", async () => {
-    stubServerApi({
-      "v1.inbox.$get": async () =>
-        snapshot({
+    const { lines } = await runCliCase({
+      args: ["inbox"],
+      register,
+      api: {
+        "v1.inbox.$get": snapshot({
           inbox: [],
           waiting: [],
           running: [],
@@ -526,11 +531,10 @@ describe("omnyo inbox command output", () => {
             nextBackAt: null,
           },
         }),
+      },
     });
 
-    await runCommand(["inbox"], register);
-
-    expect(logLines()).toEqual(["All clear", "0 running · 0 waiting"]);
+    expect(lines()).toEqual(["All clear", "0 running · 0 waiting"]);
   });
 
   it("names the chats still waiting on a stalled source's result", async () => {
@@ -549,36 +553,42 @@ describe("omnyo inbox command output", () => {
       }),
     });
 
-    stubServerApi({
-      "v1.inbox.$get": async () =>
-        snapshot({ inbox: [stalled], waiting: [], running: [], shelf: [] }),
+    const { lines } = await runCliCase({
+      args: ["inbox"],
+      register,
+      api: {
+        "v1.inbox.$get": snapshot({
+          inbox: [stalled],
+          waiting: [],
+          running: [],
+          shelf: [],
+        }),
+      },
     });
 
-    await runCommand(["inbox"], register);
-
-    expect(logLines()).toContain(
+    expect(lines()).toContain(
       "    Primary: Reply · Release and Review are waiting on this chat's result",
     );
   });
 
   it("acts with the card's latch and every cause it shows, then offers Undo", async () => {
-    const act = vi.fn(async (_request: { json: unknown }) => ({
-      moveId: "move-10",
-      entry: entry({
-        threadId: "thr_r",
-        title: "Release notes",
-        view: "archive",
-      }),
-    }));
-
-    stubServerApi({
-      "v1.inbox.$get": async () => snapshot(),
-      "v1.inbox.act.$post": act,
+    const { lines, spies } = await runCliCase({
+      args: ["inbox", "act", "thr_r", "archive"],
+      register,
+      api: {
+        "v1.inbox.$get": snapshot(),
+        "v1.inbox.act.$post": {
+          moveId: "move-10",
+          entry: entry({
+            threadId: "thr_r",
+            title: "Release notes",
+            view: "archive",
+          }),
+        },
+      },
     });
 
-    await runCommand(["inbox", "act", "thr_r", "archive"], register);
-
-    expect(act).toHaveBeenCalledWith(
+    expect(spies["v1.inbox.act.$post"]).toHaveBeenCalledWith(
       expect.objectContaining({
         json: {
           action: "archive",
@@ -589,7 +599,7 @@ describe("omnyo inbox command output", () => {
         },
       }),
     );
-    expect(logLines()).toEqual([
+    expect(lines()).toEqual([
       "archive · Release notes (thr_r)",
       "Now: Archive",
       "Undo: omnyo inbox undo move-10",
@@ -597,22 +607,16 @@ describe("omnyo inbox command output", () => {
   });
 
   it("keep-waiting takes the card's wait and date unless told otherwise", async () => {
-    const act = vi.fn(async (_request: { json: unknown }) => ({
-      moveId: "move-11",
-      entry: null,
-    }));
-
-    stubServerApi({
-      "v1.inbox.$get": async () => snapshot(),
-      "v1.inbox.act.$post": act,
+    const { json, spies } = await runCliCase({
+      args: ["inbox", "act", "thr_k", "keep-waiting", "--json"],
+      register,
+      api: {
+        "v1.inbox.$get": snapshot(),
+        "v1.inbox.act.$post": { moveId: "move-11", entry: null },
+      },
     });
 
-    await runCommand(
-      ["inbox", "act", "thr_k", "keep-waiting", "--json"],
-      register,
-    );
-
-    expect(act).toHaveBeenCalledWith(
+    expect(spies["v1.inbox.act.$post"]).toHaveBeenCalledWith(
       expect.objectContaining({
         json: {
           action: "keep-waiting",
@@ -624,33 +628,27 @@ describe("omnyo inbox command output", () => {
         },
       }),
     );
-    expect(JSON.parse(logLines()[0] ?? "")).toEqual({
-      moveId: "move-11",
-      entry: null,
-    });
+    expect(json()).toEqual({ moveId: "move-11", entry: null });
   });
 
   it("happened reports the On you row's wait with the owner's note", async () => {
-    const act = vi.fn(async (_request: { json: unknown }) => ({
-      moveId: null,
-      entry: entry({
-        threadId: "thr_y",
-        view: "running",
-        running: { label: "Working", progress: null },
-      }),
-    }));
-
-    stubServerApi({
-      "v1.inbox.$get": async () => snapshot(),
-      "v1.inbox.act.$post": act,
+    const { lines, spies } = await runCliCase({
+      args: ["inbox", "act", "thr_y", "happened", "--note", "Saw it again"],
+      register,
+      api: {
+        "v1.inbox.$get": snapshot(),
+        "v1.inbox.act.$post": {
+          moveId: null,
+          entry: entry({
+            threadId: "thr_y",
+            view: "running",
+            running: { label: "Working", progress: null },
+          }),
+        },
+      },
     });
 
-    await runCommand(
-      ["inbox", "act", "thr_y", "happened", "--note", "Saw it again"],
-      register,
-    );
-
-    expect(act).toHaveBeenCalledWith(
+    expect(spies["v1.inbox.act.$post"]).toHaveBeenCalledWith(
       expect.objectContaining({
         json: {
           action: "happened",
@@ -660,7 +658,7 @@ describe("omnyo inbox command output", () => {
         },
       }),
     );
-    expect(logLines()).toEqual([
+    expect(lines()).toEqual([
       "happened · Thread list overlap (thr_y)",
       "Now: Running · Working",
     ]);
@@ -694,7 +692,6 @@ describe("omnyo inbox command output", () => {
     ],
   ])("refuses %j without acting", async (args, expected) => {
     const act = vi.fn();
-
     stubServerApi({
       "v1.inbox.$get": async () => snapshot(),
       "v1.inbox.act.$post": act,
@@ -703,7 +700,6 @@ describe("omnyo inbox command output", () => {
     await expect(
       runCommand(["inbox", "act", ...args], register),
     ).rejects.toThrow("process.exit:1");
-
     expect(errorLines()).toEqual(expected);
     expect(act).not.toHaveBeenCalled();
   });
@@ -721,7 +717,6 @@ describe("omnyo inbox command output", () => {
     await expect(
       runCommand(["inbox", "act", "thr_r", "ok"], register),
     ).rejects.toThrow("process.exit:1");
-
     expect(errorLines()).toEqual([
       "Error: The card changed before the action reached the server.",
       "Run `omnyo inbox` to see the current card, then act again.",
@@ -729,26 +724,26 @@ describe("omnyo inbox command output", () => {
   });
 
   it("undo defaults to the most recent move", async () => {
-    const undo = vi.fn(async (_request: { json: unknown }) => ({
-      moveId: null,
-      entry: entry({
-        threadId: "thr_old",
-        title: "Old chat",
-        card: card({ primary: { kind: "archive" } }),
-      }),
-    }));
-
-    stubServerApi({
-      "v1.inbox.$get": async () => snapshot(),
-      "v1.inbox.undo.$post": undo,
+    const { lines, spies } = await runCliCase({
+      args: ["inbox", "undo"],
+      register,
+      api: {
+        "v1.inbox.$get": snapshot(),
+        "v1.inbox.undo.$post": {
+          moveId: null,
+          entry: entry({
+            threadId: "thr_old",
+            title: "Old chat",
+            card: card({ primary: { kind: "archive" } }),
+          }),
+        },
+      },
     });
 
-    await runCommand(["inbox", "undo"], register);
-
-    expect(undo).toHaveBeenCalledWith(
+    expect(spies["v1.inbox.undo.$post"]).toHaveBeenCalledWith(
       expect.objectContaining({ json: { moveId: "move-9" } }),
     );
-    expect(logLines()).toEqual([
+    expect(lines()).toEqual([
       "Undid archive on thr_old (move-9).",
       "Now: Old chat (thr_old) · Inbox · Result · Archive",
     ]);
@@ -756,7 +751,6 @@ describe("omnyo inbox command output", () => {
 
   it("undo says when there is nothing to undo", async () => {
     const undo = vi.fn();
-
     stubServerApi({
       "v1.inbox.$get": async () => snapshot({ lastMove: null }),
       "v1.inbox.undo.$post": undo,
@@ -765,7 +759,6 @@ describe("omnyo inbox command output", () => {
     await expect(runCommand(["inbox", "undo"], register)).rejects.toThrow(
       "process.exit:1",
     );
-
     expect(errorLines()[0]).toBe(
       "Error: Nothing to undo: the Inbox has no recent move.",
     );

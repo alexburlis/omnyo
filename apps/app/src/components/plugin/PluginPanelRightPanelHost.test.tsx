@@ -597,46 +597,44 @@ vi.mock("@/components/thread/terminal/ThreadTerminalPanel", async () => {
 });
 
 vi.mock("@/components/secondary-panel/ThreadSecondaryPanelTabContent", () => ({
-  HostFilePreviewTabContent: () => null,
-  ProjectFilePreviewTabContent: () => null,
-  WorkspaceFilePreviewTabContent: ({
-    activePath,
-    environmentId,
-  }: {
-    activePath: string;
-    environmentId: string;
-  }) => (
-    <div>
-      workspace:{environmentId}:{activePath}
-    </div>
-  ),
-  HostScopedFilePreviewTabContent: ({
-    activePath,
-    hostId,
-    isPanelOpen,
-  }: {
-    activePath: string;
-    hostId: string;
-    isPanelOpen: boolean;
-  }) => (
-    <div
-      data-testid="host-scoped-file-preview"
-      data-panel-open={isPanelOpen ? "true" : "false"}
-    >
-      host:{hostId}:{activePath}
-    </div>
-  ),
-  ThreadStorageFilePreviewTabContent: ({
-    activePath,
-    threadId,
-  }: {
-    activePath: string;
-    threadId: string;
-  }) => (
-    <div>
-      storage:{threadId}:{activePath}
-    </div>
-  ),
+  FilePreviewTabContent: (
+    props:
+      | { variant: "host" | "project" | "attachment" }
+      | { variant: "workspace"; activePath: string; environmentId: string }
+      | {
+          variant: "host-scoped";
+          activePath: string;
+          hostId: string;
+          isPanelOpen: boolean;
+        }
+      | { variant: "thread-storage"; activePath: string; threadId: string },
+  ) => {
+    switch (props.variant) {
+      case "workspace":
+        return (
+          <div>
+            workspace:{props.environmentId}:{props.activePath}
+          </div>
+        );
+      case "host-scoped":
+        return (
+          <div
+            data-testid="host-scoped-file-preview"
+            data-panel-open={props.isPanelOpen ? "true" : "false"}
+          >
+            host:{props.hostId}:{props.activePath}
+          </div>
+        );
+      case "thread-storage":
+        return (
+          <div>
+            storage:{props.threadId}:{props.activePath}
+          </div>
+        );
+      default:
+        return null;
+    }
+  },
 }));
 
 function FileIntentButtons() {
@@ -789,14 +787,7 @@ function renderHost(panelPath = "board", subPath = "", store = createStore()) {
 
 describe("PluginPanelRightPanelHost", () => {
   beforeAll(async () => {
-    for (const split of [
-      panelSplits.LazyWorkspaceFilePreviewTabContent,
-      panelSplits.LazyHostFilePreviewTabContent,
-      panelSplits.LazyHostScopedFilePreviewTabContent,
-      panelSplits.LazyProjectFilePreviewTabContent,
-      panelSplits.LazyThreadStorageFilePreviewTabContent,
-    ])
-      await split.preload();
+    await panelSplits.LazyFilePreviewTabContent.preload();
   });
 
   beforeEach(() => {

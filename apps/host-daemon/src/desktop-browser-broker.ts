@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
+import { writeAtomicJson } from "./lib/atomic-json.js";
 import {
   DESKTOP_BROWSER_BROKER_DESCRIPTOR_FILE,
   desktopBrowserBrokerDescriptorSchema,
@@ -293,17 +294,12 @@ export async function startDesktopBrowserBroker(options: {
     DESKTOP_BROWSER_BROKER_DESCRIPTOR_FILE,
   );
 
-  const temporaryPath = `${descriptorPath}.${randomUUID()}.tmp`;
-
   try {
-    await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
-    await writeFile(temporaryPath, JSON.stringify(descriptor), {
+    await writeAtomicJson(descriptorPath, descriptor, {
+      mkdirMode: 0o700,
       mode: 0o600,
-      flag: "wx",
     });
-    await rename(temporaryPath, descriptorPath);
   } catch (error) {
-    await rm(temporaryPath, { force: true });
     websocketServer.close();
     server.close();
     throw error;

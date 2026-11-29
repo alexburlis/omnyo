@@ -67,26 +67,37 @@ export function useServerActions(): ServerActions {
   const [confirmingRemoval, setConfirmingRemoval] = useState(false);
   const [target, setTarget] = useState<ServerProfile | null>(null);
 
+  const runServerAction = <T,>(
+    work: Promise<T>,
+    options: {
+      errorTitle: string;
+      onSuccess: (value: T) => void;
+    },
+  ) => {
+    work.then(options.onSuccess, (error: unknown) => {
+      iosHaptic("error");
+      toast.error(options.errorTitle, {
+        description: describeError(error),
+      });
+    });
+  };
+
   const switchTo = (profile: ServerProfile) => {
     if (profile.id === activeProfile?.id) return;
-    setActiveProfile(profile.id).then(
-      () => {
+    runServerAction(setActiveProfile(profile.id), {
+      errorTitle: "Could not switch server",
+      onSuccess: () => {
         iosHaptic("selection");
         dismissToShell(router, navigation, webViewShellHref());
         toast.success(`Switched to ${profile.label}`);
       },
-      (error: unknown) => {
-        iosHaptic("error");
-        toast.error("Could not switch server", {
-          description: describeError(error),
-        });
-      },
-    );
+    });
   };
 
   const remove = (profile: ServerProfile) => {
-    removeProfile(profile.id).then(
-      (removal) => {
+    runServerAction(removeProfile(profile.id), {
+      errorTitle: "Could not remove server",
+      onSuccess: (removal) => {
         if (removal.sessionCleared) {
           iosHaptic("success");
           toast.success(`Removed ${profile.label}`);
@@ -99,13 +110,7 @@ export function useServerActions(): ServerActions {
           description: `${profile.label} was removed from this phone. ${describeError(removal.error)}`,
         });
       },
-      (error: unknown) => {
-        iosHaptic("error");
-        toast.error("Could not remove server", {
-          description: describeError(error),
-        });
-      },
-    );
+    });
   };
 
   const confirmRemove = (profile: ServerProfile) =>
@@ -145,18 +150,13 @@ export function useServerActions(): ServerActions {
     }
 
     if (label === profile.label) return;
-    updateProfile(profile.id, { label }).then(
-      () => {
+    runServerAction(updateProfile(profile.id, { label }), {
+      errorTitle: "Could not rename server",
+      onSuccess: () => {
         iosHaptic("success");
         toast.success(`Renamed to ${label}`);
       },
-      (error: unknown) => {
-        iosHaptic("error");
-        toast.error("Could not rename server", {
-          description: describeError(error),
-        });
-      },
-    );
+    });
   };
 
   const rename = (profile: ServerProfile) => {

@@ -583,6 +583,72 @@ function ReuseEnvironmentOption({
   );
 }
 
+interface EnvironmentProviderMenuItemsProps {
+  providers: readonly SystemEnvironmentProvider[];
+  hostId: string | null;
+  value: string;
+  selectedProviderHostId?: string | null;
+  selectedHostless?: boolean;
+  inputsControlProviderIds: ReadonlySet<string>;
+  alignIconWithMachine?: boolean;
+  showDescription?: boolean;
+  selectable?: boolean;
+  onSelectProvider: (
+    provider: SystemEnvironmentProvider,
+    hostId: string | null,
+  ) => void;
+}
+
+function EnvironmentProviderMenuItems({
+  providers,
+  hostId,
+  value,
+  selectedProviderHostId,
+  selectedHostless = true,
+  inputsControlProviderIds,
+  alignIconWithMachine = false,
+  showDescription = true,
+  selectable = true,
+  onSelectProvider,
+}: EnvironmentProviderMenuItemsProps) {
+  return (
+    <>
+      {providers.map((provider) => {
+        const disabledReason = providerDisabledReason(
+          provider,
+          inputsControlProviderIds,
+        );
+
+        const matchesProvider = providerValueSelected(value, provider);
+
+        const selected =
+          hostId === null
+            ? selectedHostless && matchesProvider
+            : matchesProvider && selectedProviderHostId === hostId;
+
+        return (
+          <EnvironmentMenuItem
+            key={provider.id}
+            value={`provider:${hostId ?? "any"}:${provider.id}`}
+            label={provider.displayName}
+            description={
+              showDescription
+                ? providerDescription(provider, inputsControlProviderIds)
+                : undefined
+            }
+            icon={pluginIconName(provider.icon)}
+            provider={provider}
+            alignIconWithMachine={alignIconWithMachine}
+            selected={selected}
+            disabled={!selectable || disabledReason !== null}
+            onSelect={() => onSelectProvider(provider, hostId)}
+          />
+        );
+      })}
+    </>
+  );
+}
+
 interface HostlessEnvironmentOptionsProps {
   providers: readonly SystemEnvironmentProvider[];
   value: string;
@@ -606,25 +672,13 @@ function HostlessEnvironmentOptions({
     <>
       {separated ? <CommandSeparator className="mx-0 shrink-0" /> : null}
       <CommandGroup className="shrink-0">
-        {providers.map((provider) => (
-          <EnvironmentMenuItem
-            key={provider.id}
-            value={`provider:any:${provider.id}`}
-            label={provider.displayName}
-            description={providerDescription(
-              provider,
-              inputsControlProviderIds,
-            )}
-            icon={pluginIconName(provider.icon)}
-            provider={provider}
-            selected={providerValueSelected(value, provider)}
-            disabled={
-              providerDisabledReason(provider, inputsControlProviderIds) !==
-              null
-            }
-            onSelect={() => onSelectProvider(provider, null)}
-          />
-        ))}
+        <EnvironmentProviderMenuItems
+          providers={providers}
+          hostId={null}
+          value={value}
+          inputsControlProviderIds={inputsControlProviderIds}
+          onSelectProvider={onSelectProvider}
+        />
       </CommandGroup>
     </>
   );
@@ -664,32 +718,14 @@ function EnvironmentOptionsSection({
           {hostUnavailableReason}
         </CommandItem>
       ) : onSelectProvider !== undefined && hostId !== null ? (
-        environmentProviders.map((provider) => {
-          const disabledReason = providerDisabledReason(
-            provider,
-            inputsControlProviderIds,
-          );
-
-          return (
-            <EnvironmentMenuItem
-              key={provider.id}
-              value={`provider:${hostId}:${provider.id}`}
-              label={provider.displayName}
-              description={providerDescription(
-                provider,
-                inputsControlProviderIds,
-              )}
-              icon={pluginIconName(provider.icon)}
-              provider={provider}
-              selected={
-                providerValueSelected(value, provider) &&
-                selectedProviderHostId === hostId
-              }
-              disabled={disabledReason !== null}
-              onSelect={() => onSelectProvider(provider, hostId)}
-            />
-          );
-        })
+        <EnvironmentProviderMenuItems
+          providers={environmentProviders}
+          hostId={hostId}
+          value={value}
+          selectedProviderHostId={selectedProviderHostId}
+          inputsControlProviderIds={inputsControlProviderIds}
+          onSelectProvider={onSelectProvider}
+        />
       ) : null}
     </CommandGroup>
   );
@@ -785,12 +821,7 @@ function MachineContextualEnvironmentOptions({
   const now = Date.now();
 
   const orderedHosts = useMemo(
-    () =>
-      [...machines.hosts].sort(
-        (left, right) =>
-          Number(left.id !== machines.localDaemonHostId) -
-          Number(right.id !== machines.localDaemonHostId),
-      ),
+    () => orderLocalHostFirst(machines.hosts, machines.localDaemonHostId),
     [machines.hosts, machines.localDaemonHostId],
   );
 
@@ -837,33 +868,17 @@ function MachineContextualEnvironmentOptions({
               className="py-3"
             />
           ) : null}
-          {onSelectProvider
-            ? hostlessProviders.map((provider) => (
-                <EnvironmentMenuItem
-                  key={provider.id}
-                  value={`provider:any:${provider.id}`}
-                  label={provider.displayName}
-                  description={providerDescription(
-                    provider,
-                    inputsControlProviderIds,
-                  )}
-                  icon={pluginIconName(provider.icon)}
-                  provider={provider}
-                  alignIconWithMachine
-                  selected={
-                    activeHost === undefined &&
-                    providerValueSelected(value, provider)
-                  }
-                  disabled={
-                    providerDisabledReason(
-                      provider,
-                      inputsControlProviderIds,
-                    ) !== null
-                  }
-                  onSelect={() => onSelectProvider(provider, null)}
-                />
-              ))
-            : null}
+          {onSelectProvider ? (
+            <EnvironmentProviderMenuItems
+              providers={hostlessProviders}
+              hostId={null}
+              value={value}
+              selectedHostless={activeHost === undefined}
+              inputsControlProviderIds={inputsControlProviderIds}
+              alignIconWithMachine
+              onSelectProvider={onSelectProvider}
+            />
+          ) : null}
         </CommandGroup>
       </div>
       {activeHost ? (
@@ -1019,35 +1034,18 @@ function MachineSection({
         </span>
       }
     >
-      {onSelectProvider !== undefined
-        ? hostProviders.map((provider) => {
-            const disabledReason = providerDisabledReason(
-              provider,
-              inputsControlProviderIds,
-            );
-
-            return (
-              <EnvironmentMenuItem
-                key={provider.id}
-                value={`provider:${host.id}:${provider.id}`}
-                label={provider.displayName}
-                description={
-                  connected
-                    ? providerDescription(provider, inputsControlProviderIds)
-                    : undefined
-                }
-                icon={pluginIconName(provider.icon)}
-                provider={provider}
-                selected={
-                  providerValueSelected(value, provider) &&
-                  selectedProviderHostId === host.id
-                }
-                disabled={!selectable || disabledReason !== null}
-                onSelect={() => onSelectProvider(provider, host.id)}
-              />
-            );
-          })
-        : null}
+      {onSelectProvider !== undefined ? (
+        <EnvironmentProviderMenuItems
+          providers={hostProviders}
+          hostId={host.id}
+          value={value}
+          selectedProviderHostId={selectedProviderHostId}
+          inputsControlProviderIds={inputsControlProviderIds}
+          showDescription={connected}
+          selectable={selectable}
+          onSelectProvider={onSelectProvider}
+        />
+      ) : null}
       {source === null && onRequestMachineSetup && connected ? (
         <EnvironmentMenuItem
           value={`setup:${host.id}`}

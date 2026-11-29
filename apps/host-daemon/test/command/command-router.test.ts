@@ -31,7 +31,7 @@ import { RuntimeManager } from "../../src/runtime-manager.js";
 import {
   createFixture as createServerMoveFixture,
   registerServerMoveFixtureCleanup,
-} from "../../src/server-move/test-fixture.js";
+} from "../server-move/test-fixture.js";
 
 registerServerMoveFixtureCleanup();
 

@@ -1,23 +1,13 @@
 import { prependOlderTimelineRows } from "@omnyo/client-core";
 import { describe, expect, it, vi } from "vitest";
+import { threadScope, turnScope } from "@omnyo/domain";
+import type { Thread } from "@omnyo/domain";
 import {
-  encodeClientTurnRequestIdNumber,
-  threadScope,
-  turnScope,
-} from "@omnyo/domain";
-import type { ClientTurnRequestId, Thread } from "@omnyo/domain";
-import {
-  createConnection,
-  createProject,
-  createThread,
   getLatestThreadSequence,
   insertEvents,
-  migrate,
   migrateNextLegacyImageGenerationOutput,
   noopNotifier,
-  upsertHost,
 } from "@omnyo/db";
-import { LOCAL_WORKFLOW_TASK_TYPE } from "@omnyo/domain";
 import type { DbConnection } from "@omnyo/db";
 import type {
   TimelinePaginationCursor,
@@ -30,6 +20,15 @@ import {
   TIMELINE_TURN_DETAILS_PAGE_LEAF_LIMIT,
 } from "../../../src/services/threads/timeline.js";
 import { TIMELINE_INLINE_OUTPUT_PREVIEW_THRESHOLD_CHARS } from "../../../src/services/threads/timeline-output-preview.js";
+import {
+  buildTimelinePage as buildPage,
+  seedTimelineTurns as seedTurns,
+  setupTimelineTestDb as setup,
+  TIMELINE_PROVIDER_THREAD_ID as providerThreadId,
+  TIMELINE_TEST_EXECUTION as execution,
+  timelineRequestId as requestId,
+  type TimelineEventInput as EventInput,
+} from "../../helpers/timeline-scenario.js";
 
 const LARGE_BUDGET = 1_000_000;
 
@@ -38,358 +37,6 @@ const BYTE_WINDOW_ITEM_COUNT = 250;
 const SCALED_BYTE_BUDGET = THREAD_TIMELINE_EVENT_DATA_BYTE_LIMIT / 50;
 
 const SCALED_COMMAND_CHARS = 1_000;
-
-const providerThreadId = "provider-root";
-
-const execution = {
-  model: "gpt-5",
-  serviceTier: "default",
-  reasoningLevel: "medium",
-  permissionMode: "full",
-  source: "client/turn/requested",
-} as const;
-
-function requestId(value: number): ClientTurnRequestId {
-  return encodeClientTurnRequestIdNumber({ value });
-}
-
-function setup(): { db: DbConnection; thread: Thread } {
-  const db = createConnection(":memory:");
-  migrate(db);
-
-  const host = upsertHost(db, noopNotifier, {
-    name: "test-host",
-  });
-
-  const { project } = createProject(db, noopNotifier, {
-    name: "test-project",
-    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
-  });
-
-  const thread = createThread(db, noopNotifier, {
-    projectId: project.id,
-    providerId: "claude-code",
-  });
-
-  return { db, thread };
-}
-
-type EventInput = Parameters<typeof insertEvents>[2][number];
-
-const BACKGROUND_TASK_ITEM_ID = "task:wf-1";
-
-function backgroundTaskData(status: "pending" | "completed"): string {
-  return JSON.stringify({
-    providerThreadId,
-    item: {
-      type: "backgroundTask",
-      id: BACKGROUND_TASK_ITEM_ID,
-      taskType: LOCAL_WORKFLOW_TASK_TYPE,
-      description: "long workflow",
-      status,
-      taskStatus: status === "pending" ? "running" : "completed",
-      skipTranscript: false,
-      workflowName: "long-workflow",
-    },
-  });
-}
-
-interface SeedOptions {
-  backgroundTask?: "open" | "completed";
-  delegateLastTurn?: boolean;
-  completeLastTurn: boolean;
-  commandChars?: number;
-  longRunningItemIndexes?: readonly number[];
-  outputChars?: number;
-  streamLongRunningOutput?: boolean;
-  itemsPerTurn: readonly number[];
-  nestedTurn?: "running" | "completed";
-}
-
-function seedTurns(
-  db: DbConnection,
-  thread: Thread,
-  options: SeedOptions,
-): void {
-  const events: EventInput[] = [];
-  let sequence = 0;
-
-  const push = (event: Omit<EventInput, "sequence" | "threadId">): void => {
-    sequence += 1;
-    events.push({ ...event, sequence, threadId: thread.id });
-  };
-
-  options.itemsPerTurn.forEach((items, index) => {
-    const turn = index + 1;
-    const isLastTurn = turn === options.itemsPerTurn.length;
-    const turnId = `turn-${turn}`;
-    const clientRequestId = requestId(turn);
-    push({
-      type: "client/turn/requested",
-      scope: threadScope(),
-      itemId: null,
-      itemKind: null,
-      parentToolCallId: null,
-      data: JSON.stringify({
-        direction: "outbound",
-        source: "tell",
-        initiator: "user",
-        request: { method: "turn/start", params: {} },
-        requestId: clientRequestId,
-        senderThreadId: null,
-        input: [{ type: "text", text: `User message ${turn}`, mentions: [] }],
-        target: turn === 1 ? { kind: "thread-start" } : { kind: "new-turn" },
-        execution,
-      }),
-    });
-    push({
-      type: "turn/started",
-      scope: turnScope(turnId),
-      providerThreadId,
-      itemId: null,
-      itemKind: null,
-      parentToolCallId: null,
-      data: JSON.stringify({}),
-    });
-    push({
-      type: "turn/input/accepted",
-      scope: turnScope(turnId),
-      providerThreadId,
-      itemId: null,
-      itemKind: null,
-      parentToolCallId: null,
-      data: JSON.stringify({ clientRequestId }),
-    });
-
-    if (isLastTurn && options.backgroundTask !== undefined) {
-      push({
-        type: "item/started",
-        scope: turnScope(turnId),
-        providerThreadId,
-        itemId: BACKGROUND_TASK_ITEM_ID,
-        itemKind: "backgroundTask",
-        parentToolCallId: null,
-        data: backgroundTaskData("pending"),
-      });
-
-      if (options.backgroundTask === "completed") {
-        push({
-          type: "item/backgroundTask/completed",
-          scope: threadScope(),
-          providerThreadId,
-          itemId: BACKGROUND_TASK_ITEM_ID,
-          itemKind: "backgroundTask",
-          parentToolCallId: null,
-          data: backgroundTaskData("completed"),
-        });
-      }
-    }
-
-    const parentToolCallId =
-      isLastTurn && options.delegateLastTurn ? `${turnId}-delegate` : null;
-
-    if (parentToolCallId !== null) {
-      push({
-        type: "item/started",
-        scope: turnScope(turnId),
-        providerThreadId,
-        itemId: parentToolCallId,
-        itemKind: "toolCall",
-        parentToolCallId: null,
-        data: JSON.stringify({
-          item: {
-            type: "toolCall",
-            id: parentToolCallId,
-            tool: "Agent",
-            arguments: { prompt: "Do the long task." },
-            status: "pending",
-          },
-        }),
-      });
-    }
-
-    const longRunning = new Set(
-      isLastTurn ? (options.longRunningItemIndexes ?? []) : [],
-    );
-
-    const itemTurnId =
-      parentToolCallId !== null && options.nestedTurn !== undefined
-        ? `${turnId}-child`
-        : turnId;
-
-    if (itemTurnId !== turnId) {
-      push({
-        type: "turn/started",
-        scope: turnScope(itemTurnId),
-        providerThreadId,
-        itemId: null,
-        itemKind: null,
-        parentToolCallId,
-        data: JSON.stringify({ parentToolCallId }),
-      });
-    }
-
-    const deferred: number[] = [];
-
-    for (let item = 0; item < items; item += 1) {
-      const itemId = `${turnId}-item-${item}`;
-
-      const command =
-        options.commandChars === undefined
-          ? `echo ${item}`
-          : "x".repeat(options.commandChars);
-
-      push({
-        type: "item/started",
-        scope: turnScope(itemTurnId),
-        providerThreadId,
-        itemId,
-        itemKind: "commandExecution",
-        parentToolCallId,
-        data: JSON.stringify({
-          item: {
-            type: "commandExecution",
-            id: itemId,
-            command,
-            cwd: "/tmp/test",
-            ...(parentToolCallId === null ? {} : { parentToolCallId }),
-            status: "pending",
-            approvalStatus: null,
-          },
-        }),
-      });
-
-      if (longRunning.has(item)) {
-        deferred.push(item);
-        continue;
-      }
-
-      for (const streaming of deferred) {
-        if (!options.streamLongRunningOutput) {
-          break;
-        }
-
-        push({
-          type: "item/commandExecution/outputDelta",
-          scope: turnScope(itemTurnId),
-          providerThreadId,
-          itemId: `${turnId}-item-${streaming}`,
-          itemKind: null,
-          parentToolCallId: null,
-          data: JSON.stringify({
-            threadId: thread.id,
-            providerThreadId,
-            itemId: `${turnId}-item-${streaming}`,
-            delta: `tick ${item}\n`,
-          }),
-        });
-      }
-
-      push({
-        type: "item/completed",
-        scope: turnScope(itemTurnId),
-        providerThreadId,
-        itemId,
-        itemKind: "commandExecution",
-        parentToolCallId,
-        data: JSON.stringify({
-          item: {
-            type: "commandExecution",
-            id: itemId,
-            command,
-            cwd: "/tmp/test",
-            ...(parentToolCallId === null ? {} : { parentToolCallId }),
-            status: "completed",
-            approvalStatus: null,
-            exitCode: 0,
-            aggregatedOutput:
-              options.outputChars === undefined
-                ? `output ${item}`
-                : "o".repeat(options.outputChars),
-          },
-        }),
-      });
-    }
-
-    for (const item of deferred) {
-      const itemId = `${turnId}-item-${item}`;
-      push({
-        type: "item/completed",
-        scope: turnScope(itemTurnId),
-        providerThreadId,
-        itemId,
-        itemKind: "commandExecution",
-        parentToolCallId,
-        data: JSON.stringify({
-          item: {
-            type: "commandExecution",
-            id: itemId,
-            command:
-              options.commandChars === undefined
-                ? `echo ${item}`
-                : "x".repeat(options.commandChars),
-            cwd: "/tmp/test",
-            ...(parentToolCallId === null ? {} : { parentToolCallId }),
-            status: "completed",
-            approvalStatus: null,
-            exitCode: 0,
-            aggregatedOutput:
-              options.outputChars === undefined
-                ? `late output ${item}`
-                : "o".repeat(options.outputChars),
-          },
-        }),
-      });
-    }
-
-    if (itemTurnId !== turnId && options.nestedTurn === "completed") {
-      push({
-        type: "turn/completed",
-        scope: turnScope(itemTurnId),
-        providerThreadId,
-        itemId: null,
-        itemKind: null,
-        parentToolCallId,
-        data: JSON.stringify({ status: "completed", providerThreadId }),
-      });
-    }
-
-    if (parentToolCallId !== null) {
-      push({
-        type: "item/completed",
-        scope: turnScope(turnId),
-        providerThreadId,
-        itemId: parentToolCallId,
-        itemKind: "toolCall",
-        parentToolCallId: null,
-        data: JSON.stringify({
-          item: {
-            type: "toolCall",
-            id: parentToolCallId,
-            tool: "Agent",
-            arguments: { prompt: "Do the long task." },
-            result: "",
-            status: "completed",
-          },
-        }),
-      });
-    }
-
-    if (!isLastTurn || options.completeLastTurn) {
-      push({
-        type: "turn/completed",
-        scope: turnScope(turnId),
-        providerThreadId,
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({ status: "completed", providerThreadId }),
-      });
-    }
-  });
-
-  insertEvents(db, noopNotifier, events);
-}
 
 function appendCommandItems(
   db: DbConnection,
@@ -449,33 +96,6 @@ function appendCommandItems(
   }
 
   insertEvents(db, noopNotifier, events);
-}
-
-function buildPage(
-  db: DbConnection,
-  thread: Thread,
-  eventBudget: number,
-  cursor: TimelinePaginationCursor | null,
-  segmentLimit = 20,
-  responseByteBudget = THREAD_TIMELINE_EVENT_DATA_BYTE_LIMIT,
-  includeNestedRows = false,
-  deferContent = false,
-) {
-  return buildThreadTimelineWithProfile(db, thread, {
-    completedTurnDisplay: "collapse",
-    deferContent,
-    eventBudget,
-    responseByteBudget,
-    includeClearedContextHistory: false,
-    includeDiagnosticOperations: false,
-    compactionOfferEnabled: false,
-    includeNestedRows,
-    maxInlineOutputChars: 32_000,
-    maxSeq: undefined,
-    page: cursor
-      ? { kind: "older", beforeCursor: cursor, segmentLimit }
-      : { kind: "latest", segmentLimit },
-  });
 }
 
 function buildNestedPage(

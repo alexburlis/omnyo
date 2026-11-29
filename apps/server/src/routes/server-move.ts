@@ -15,7 +15,7 @@ import {
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
 import {
-  getGateAuthKind,
+  assertNotMachineGate,
   type GateAuthHeaderReader,
 } from "../request-context.js";
 import { callHostOnlineRpc } from "../services/hosts/online-rpc.js";
@@ -38,16 +38,9 @@ const CLIENT_CLOSED_REQUEST_STATUS = 499;
 const DELETE_OLD_SERVER_COPY_TIMEOUT_MS = 5 * 60_000;
 
 function assertServerManagementAllowed(context: GateAuthHeaderReader): void {
-  if (
-    getGateAuthKind(context) === "machine" ||
-    context.req.header("authorization") !== undefined
-  ) {
-    throw new ApiError(
-      403,
-      "machine_host_management_forbidden",
-      "Machine credentials cannot move, export, or clean up the server",
-    );
-  }
+  assertNotMachineGate(context, "move, export, or clean up the server", {
+    forbidAuthorization: true,
+  });
 }
 
 export const SERVER_MOVE_EXPERIMENT_DISABLED_MESSAGE =

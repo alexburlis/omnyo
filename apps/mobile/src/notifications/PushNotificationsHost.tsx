@@ -21,10 +21,12 @@ import { ActionSheet, toast, useSheet } from "@/ui";
 import { webViewShellHref } from "@/screens/shell/hrefs";
 import { AppBadgeSync } from "./AppBadgeSync";
 import { getPushNotificationsModule } from "./expo-push-module";
-import { getPushRegistrationController } from "./push-controller";
-import { getPushStore } from "./push-storage";
+import {
+  getPushRegistrationController,
+  getPushStore,
+  usePushStoreSnapshot,
+} from "./push-controller";
 import { probeThreadOnServer } from "./thread-probe";
-import { usePushStoreSnapshot } from "./use-push-store";
 
 export function PushNotificationsHost() {
   const { status, profiles, activeProfile, connection } = useProfiles();

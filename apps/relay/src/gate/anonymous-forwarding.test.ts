@@ -24,7 +24,7 @@ import {
   openWs,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import {
   GATE_AUTH_HEADER,
   GATE_CONTROLLED_HEADERS,

@@ -2,9 +2,7 @@ import {
   stageBuiltinPluginArtifact,
   verifyBuiltinPluginArtifact,
 } from "./builtin-plugin-artifacts.js";
-import type { PluginManifest } from "./manifest.js";
 import type { PluginApplyUpdateRequest } from "@omnyo/server-contract";
-import type { BundledPluginRegistration } from "./builtin-registry.js";
 import semver from "semver";
 import {
   getInstalledPlugin,
@@ -33,17 +31,11 @@ import {
   type CompatibilityProblem,
   type GitCandidateProbe,
   type GitCandidateProbeResult,
-  type NpmSourceIntentForResolution,
   type PluginResolvedUpdateVersion,
   type PluginUpdateResolution,
 } from "./update-resolver.js";
 import { PluginActivationRolledBackError } from "./plugin-activation.js";
-import type { SafeModeActivationRefusalArgs } from "./plugin-runtime.js";
-import type { createPluginActivation } from "./plugin-activation.js";
-import {
-  createListedRegistryNpmResolverRun,
-  type createManagedPluginArtifacts,
-} from "./managed-plugin-artifacts.js";
+import { createListedRegistryNpmResolverRun } from "./managed-plugin-artifacts.js";
 import { MARKETPLACE_FETCH_TIMEOUT_MS } from "../plugin-catalog/marketplace-http.js";
 import { removeUnusedPluginArtifacts } from "./plugin-artifact-gc.js";
 import {
@@ -57,7 +49,7 @@ import {
 } from "@omnyo/server-contract";
 import type {
   PluginApplyUpdateOutcome,
-  PluginServiceDeps,
+  PluginSubsystemContext,
 } from "./plugin-service-internal.js";
 
 const PLUGIN_UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000;
@@ -90,33 +82,8 @@ export interface PluginUpdates {
   ): Promise<PluginApplyUpdateOutcome>;
 }
 
-interface PluginUpdatesContext {
-  deps: PluginServiceDeps;
-  bundledPlugins: readonly BundledPluginRegistration[];
-  checkCompatibility: (manifest: PluginManifest) => string | undefined;
-  activateManagedUpdate: ReturnType<
-    typeof createPluginActivation
-  >["activateManagedUpdate"];
-  registrationMutationKey: string;
-  withLifecycleLock: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
-  withPluginOperationLock: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
-  notifyPluginsChanged: () => void;
-  installedUpdateVersion: (
-    row: InstalledPluginRow,
-  ) => PluginResolvedUpdateVersion;
-  npmIntentForRow: (row: InstalledPluginRow) => NpmSourceIntentForResolution;
-  managedArtifacts: Pick<
-    ReturnType<typeof createManagedPluginArtifacts>,
-    "applyNpmCandidate" | "stageGitCandidate"
-  >;
-  runArtifactGc: ReturnType<typeof createPluginActivation>["runArtifactGc"];
-  safeModeActivationRefusal: (
-    args: SafeModeActivationRefusalArgs,
-  ) => string | null;
-}
-
 export function createPluginUpdates(
-  context: PluginUpdatesContext,
+  context: PluginSubsystemContext,
 ): PluginUpdates {
   const {
     deps,
@@ -124,12 +91,12 @@ export function createPluginUpdates(
     withLifecycleLock,
     withPluginOperationLock,
     notifyPluginsChanged,
-    installedUpdateVersion,
-    npmIntentForRow,
-    managedArtifacts: { applyNpmCandidate, stageGitCandidate },
-    runArtifactGc,
     safeModeActivationRefusal,
   } = context;
+
+  const { installedUpdateVersion, npmIntentForRow } = context.registration;
+  const { activateManagedUpdate, runArtifactGc } = context.activation;
+  const { applyNpmCandidate, stageGitCandidate } = context.artifacts;
 
   const now = deps.now ?? Date.now;
   const gitCandidateProbeCache = new Map<string, GitCandidateProbeResult>();
@@ -709,7 +676,7 @@ export function createPluginUpdates(
               checkCompatibility: context.checkCompatibility,
             });
 
-            await context.activateManagedUpdate({
+            await activateManagedUpdate({
               row,
               ...staged,
               source: row.source,

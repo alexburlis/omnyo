@@ -1552,6 +1552,16 @@ export function ModelReasoningPicker({
       : "",
   ].join("");
 
+  const triggerInteractionProps = {
+    "aria-keyshortcuts": toggleShortcut?.ariaKeyshortcuts,
+    ...toggleCommandProps,
+    onClick: () => setPickerMode("model-and-effort"),
+    onPointerEnter: handleTriggerIntent,
+    onFocus: handleTriggerIntent,
+    onPointerDown: handleTriggerIntent,
+    onKeyDown: handleTriggerKeyDown,
+  };
+
   const labelTrigger = (
     <Button
       ref={triggerRef}
@@ -1563,14 +1573,8 @@ export function ModelReasoningPicker({
           ? `Provider, model and reasoning (${toggleShortcut.label})`
           : "Provider, model and reasoning"
       }
-      aria-keyshortcuts={toggleShortcut?.ariaKeyshortcuts}
-      {...toggleCommandProps}
       disabled={disabled}
-      onClick={() => setPickerMode("model-and-effort")}
-      onPointerEnter={handleTriggerIntent}
-      onFocus={handleTriggerIntent}
-      onPointerDown={handleTriggerIntent}
-      onKeyDown={handleTriggerKeyDown}
+      {...triggerInteractionProps}
       className={cn(
         OPTION_BASE_CLASS_NAME,
         OPTION_INTERACTIVE_CLASS_NAME,
@@ -1670,13 +1674,7 @@ export function ModelReasoningPicker({
           ? `${allModelsLabel(hidden)} (${toggleShortcut.label})`
           : allModelsLabel(hidden)
       }
-      aria-keyshortcuts={toggleShortcut?.ariaKeyshortcuts}
-      {...toggleCommandProps}
-      onClick={() => setPickerMode("model-and-effort")}
-      onPointerEnter={handleTriggerIntent}
-      onFocus={handleTriggerIntent}
-      onPointerDown={handleTriggerIntent}
-      onKeyDown={handleTriggerKeyDown}
+      {...triggerInteractionProps}
       className={FAVORITE_BAR_ICON_SEGMENT_CLASS_NAME}
     >
       {hidden === 0 ? null : (

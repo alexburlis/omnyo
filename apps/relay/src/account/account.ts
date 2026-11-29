@@ -69,16 +69,6 @@ export function accountApiResponse(result: {
   });
 }
 
-export async function readJsonObject(
-  request: Request,
-): Promise<Record<string, unknown>> {
-  const body: unknown = await request.json().catch(() => null);
-
-  return typeof body === "object" && body !== null && !Array.isArray(body)
-    ? Object.fromEntries(Object.entries(body))
-    : {};
-}
-
 export interface AccountMe {
   userId: string;
   githubLogin: string | null;

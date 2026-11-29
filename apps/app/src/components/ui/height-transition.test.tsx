@@ -4,22 +4,8 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HeightTransition } from "./height-transition";
 
-class ResizeObserverStub implements ResizeObserver {
-  static instances: ResizeObserverStub[] = [];
-
-  constructor(readonly callback: ResizeObserverCallback) {
-    ResizeObserverStub.instances.push(this);
-  }
-
-  observe: ResizeObserver["observe"] = vi.fn();
-  unobserve: ResizeObserver["unobserve"] = vi.fn();
-  disconnect: ResizeObserver["disconnect"] = vi.fn();
-}
-
 afterEach(() => {
-  ResizeObserverStub.instances.length = 0;
   cleanup();
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -50,8 +36,6 @@ describe("HeightTransition", () => {
   });
 
   it("snap-syncs its height after a mobile pageshow restore", () => {
-    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
-
     const offsetHeight = vi
       .spyOn(HTMLElement.prototype, "offsetHeight", "get")
       .mockReturnValue(40);

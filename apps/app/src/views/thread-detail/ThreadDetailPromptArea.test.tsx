@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
 import { ActionHistoryProvider } from "@/components/layout/ActionHistoryProvider";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { systemAppUpdateQueryKey } from "@/hooks/queries/query-keys";
 import { threadAttentionQueryKey } from "@/hooks/cache-owners/thread-attention-cache-owner";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { renderWithProviders } from "@/test/renderWithProviders";
 
 vi.mock("./PendingThreadChat", () => ({ PendingThreadChat: () => null }));
 
@@ -26,7 +28,6 @@ import {
   cleanup,
   fireEvent,
   act,
-  render,
   screen,
   waitFor,
   within,
@@ -607,9 +608,11 @@ vi.mock(
   }),
 );
 
-vi.mock("@/components/ui/app-toast", () => ({
-  appToast: { error: mocks.toastError },
-}));
+vi.mock("@/components/ui/app-toast", async () =>
+  (await import("@/test/mocks/toast")).createAppToastMock({
+    error: mocks.toastError,
+  }),
+);
 
 vi.mock("@/hooks/useCommandSuggestions", () => ({
   useCommandSuggestions: ({
@@ -919,52 +922,50 @@ function buildPromptAreaElement({
   working = null,
 }: RenderPromptAreaOptions = {}) {
   return (
-    <QueryClientProvider client={testQueryClient}>
-      <ActionHistoryProvider>
-        <ThreadDetailPromptArea
-          activeBackgroundAgentCount={0}
-          activeBackgroundCommands={[]}
-          activePromptMode={activePromptMode}
-          activeWorkflows={activeWorkflows}
-          childPendingInteractions={childPendingInteractions}
-          childThreadsSection={null}
-          composerFocusRequestNonce={0}
-          canRestoreEnvironment={false}
-          environmentGoneStatus={environmentGoneStatus}
-          providerCommands={null}
-          sessionOptions={sessionOptions}
-          modelFallback={modelFallback}
-          parentThreadSection={null}
-          pendingInteractions={pendingInteractions}
-          queuedMessageCount={queuedMessageCount}
-          pendingTodos={null}
-          projectId="proj_1"
-          resolveMentionLink={() => null}
-          sendMessage={{
-            isPending: sendMessagePending,
-            reserve: () => ({ run: (send) => send(), cancel: () => {} }),
-            mutateAsync: mocks.sendMessageMutateAsync,
-          }}
-          sentMessageEdit={sentMessageEdit}
-          steerActiveThreadOnEnter={false}
-          thread={thread}
-          working={working}
-        />
-      </ActionHistoryProvider>
-    </QueryClientProvider>
+    <ActionHistoryProvider>
+      <ThreadDetailPromptArea
+        activeBackgroundAgentCount={0}
+        activeBackgroundCommands={[]}
+        activePromptMode={activePromptMode}
+        activeWorkflows={activeWorkflows}
+        childPendingInteractions={childPendingInteractions}
+        childThreadsSection={null}
+        composerFocusRequestNonce={0}
+        canRestoreEnvironment={false}
+        environmentGoneStatus={environmentGoneStatus}
+        providerCommands={null}
+        sessionOptions={sessionOptions}
+        modelFallback={modelFallback}
+        parentThreadSection={null}
+        pendingInteractions={pendingInteractions}
+        queuedMessageCount={queuedMessageCount}
+        pendingTodos={null}
+        projectId="proj_1"
+        resolveMentionLink={() => null}
+        sendMessage={{
+          isPending: sendMessagePending,
+          reserve: () => ({ run: (send) => send(), cancel: () => {} }),
+          mutateAsync: mocks.sendMessageMutateAsync,
+        }}
+        sentMessageEdit={sentMessageEdit}
+        steerActiveThreadOnEnter={false}
+        thread={thread}
+        working={working}
+      />
+    </ActionHistoryProvider>
   );
 }
 
 function renderPromptArea(options: RenderPromptAreaOptions = {}) {
-  return render(buildPromptAreaElement(options));
+  return renderWithProviders(buildPromptAreaElement(options), {
+    queryClient: testQueryClient,
+  });
 }
 
 beforeAll(() => LazyQueuedMessagesList.preload());
 
 beforeEach(() => {
-  testQueryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  testQueryClient = createQueryClientTestHarness().queryClient;
   mocks.defaultExecutionOptions = null;
   mocks.executionInputSources = {};
   mocks.pluginComposerHost = null;

@@ -14,6 +14,7 @@ import {
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import { verifyHostArtifactSignature } from "@omnyo/host-daemon-contract/host-artifact-signature";
 import { execPortableFile, isProcessGroupAlive } from "@omnyo/process-utils";
+import { writeAtomicFile, writeAtomicJson } from "./lib/atomic-json.js";
 import type { HostDaemonLogger } from "./logger.js";
 import type { FetchFn } from "./server-client.js";
 import { usesSecureInternalFetchTransport } from "./server-client.js";
@@ -188,11 +189,7 @@ async function writeAttempt(
   path: string,
   attempt: UpdateAttempt,
 ): Promise<void> {
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(attempt)}\n`, {
-    mode: 0o600,
-  });
-  await rename(temporary, path);
+  await writeAtomicJson(path, attempt, { mode: 0o600, trailingNewline: true });
 }
 
 async function writePendingServiceInstall(
@@ -205,21 +202,18 @@ async function writePendingServiceInstall(
     stagedTarballPath,
     join(dataDir, PENDING_RUNTIME_INSTALL_TARBALL_NAME),
   );
-  const path = join(dataDir, PENDING_RUNTIME_INSTALL_FILE_NAME);
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(
-    temporary,
-    `${JSON.stringify({
+  await writeAtomicJson(
+    join(dataDir, PENDING_RUNTIME_INSTALL_FILE_NAME),
+    {
       schema: 1,
       requestedAt,
       protocolVersion: target.protocolVersion,
       version: target.version,
       artifactDigest: target.artifactDigest,
       tarball: PENDING_RUNTIME_INSTALL_TARBALL_NAME,
-    })}\n`,
-    { mode: 0o600 },
+    },
+    { mode: 0o600, trailingNewline: true },
   );
-  await rename(temporary, path);
 }
 
 async function readInstalledArtifactDigest(
@@ -238,9 +232,7 @@ async function writeInstalledArtifactDigest(
   path: string,
   digest: string,
 ): Promise<void> {
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, `${digest}\n`, { mode: 0o600 });
-  await rename(temporary, path);
+  await writeAtomicFile(path, `${digest}\n`, { mode: 0o600 });
 }
 
 function responseArtifactDigest(response: Response): string | null {

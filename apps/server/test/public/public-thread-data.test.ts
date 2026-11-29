@@ -47,8 +47,6 @@ import {
 import { renderTemplate } from "@omnyo/templates";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
-import { createOmnyoSdk } from "@omnyo/sdk/core";
-import { createHttpTransport } from "@omnyo/sdk/node";
 import type { TelemetryService } from "../../src/services/system/telemetry.js";
 import {
   reportNextEnvironmentAttachSuccess,
@@ -78,7 +76,12 @@ import {
   seedThreadRuntimeState,
 } from "../helpers/seed.js";
 import { installFakeEnvironmentProvider } from "../helpers/environment-provider.js";
-import { withTestHarness } from "../helpers/test-app.js";
+import {
+  createTestSdk,
+  requestJson,
+  requestRaw,
+  withTestHarness,
+} from "../helpers/test-app.js";
 
 const queuedMessageIdResponseSchema = z.object({
   id: z.string(),
@@ -112,14 +115,7 @@ describe("public thread data routes", () => {
         title: null,
       });
 
-      const sdk = createOmnyoSdk({
-        transport: createHttpTransport({
-          baseUrl: "http://localhost",
-          runtime: "node",
-          fetch: async (input, init) =>
-            harness.app.fetch(new Request(input, init)),
-        }),
-      });
+      const sdk = createTestSdk(harness);
 
       const named = await sdk.threads.update({
         threadId: thread.id,
@@ -170,18 +166,12 @@ describe("public thread data routes", () => {
         releaseRequest = resolve;
       });
 
-      const sdk = createOmnyoSdk({
-        transport: createHttpTransport({
-          baseUrl: "http://localhost",
-          runtime: "node",
-          fetch: async (input, init) => {
-            const request = new Request(input, init);
-            notifyStarted();
-            await release;
+      const sdk = createTestSdk(harness, async (input, init) => {
+        const request = new Request(input, init);
+        notifyStarted();
+        await release;
 
-            return harness.app.fetch(request);
-          },
-        }),
+        return harness.app.fetch(request);
       });
 
       const naming = sdk.threads.update({
@@ -192,11 +182,11 @@ describe("public thread data routes", () => {
 
       await started;
 
-      const manual = await harness.app.request(`/api/v1/threads/${thread.id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title: "Keep my manual title" }),
-      });
+      const manual = await requestRaw(
+        harness.app,
+        `/api/v1/threads/${thread.id}`,
+        { method: "PATCH", body: { title: "Keep my manual title" } },
+      );
 
       releaseRequest();
       const result = await naming;
@@ -226,14 +216,7 @@ describe("public thread data routes", () => {
       const controller = new AbortController();
       controller.abort();
 
-      const sdk = createOmnyoSdk({
-        transport: createHttpTransport({
-          baseUrl: "http://localhost",
-          runtime: "node",
-          fetch: async (input, init) =>
-            harness.app.fetch(new Request(input, init)),
-        }),
-      });
+      const sdk = createTestSdk(harness);
 
       await expect(
         sdk.threads.update({
@@ -258,13 +241,10 @@ describe("public thread data routes", () => {
         thread: { title: "Keep existing title" },
       });
 
-      const response = await harness.app.request(
+      const response = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}`,
-        {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-        },
+        { method: "PATCH", body: payload },
       );
 
       expect(response.status).toBe(400);
@@ -281,37 +261,25 @@ describe("public thread data routes", () => {
       expect(initialList.status).toBe(200);
       expect(await readJson(initialList)).toEqual([]);
 
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
+      const { thread } = seedThreadFixture(harness, {
+        thread: { title: "Release checklist" },
       });
 
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        title: "Release checklist",
-      });
-
-      const createResponse = await harness.app.request(
+      const created = await requestJson(
+        harness.app,
         "/api/v1/thread-sections",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: " Release QA " }),
-        },
+        threadSectionSchema,
+        { body: { name: " Release QA " } },
       );
 
-      expect(createResponse.status).toBe(201);
-      const section = threadSectionSchema.parse(await readJson(createResponse));
-      expect(section.name).toBe("Release QA");
+      expect(created.status).toBe(201);
+      expect(created.data.name).toBe("Release QA");
+      const section = created.data;
 
-      const duplicateResponse = await harness.app.request(
+      const duplicateResponse = await requestRaw(
+        harness.app,
         "/api/v1/thread-sections",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: "Release QA" }),
-        },
+        { body: { name: "Release QA" } },
       );
 
       expect(duplicateResponse.status).toBe(409);
@@ -319,69 +287,51 @@ describe("public thread data routes", () => {
         code: "section_name_conflict",
       });
 
-      const assignResponse = await harness.app.request(
+      const assignResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}`,
-        {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ sectionId: section.id }),
-        },
+        { method: "PATCH", body: { sectionId: section.id } },
       );
 
       expect(assignResponse.status).toBe(200);
 
-      const renameResponse = await harness.app.request(
+      const renamed = await requestJson(
+        harness.app,
         "/api/v1/thread-sections",
-        {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ id: section.id, name: "Ship room" }),
-        },
+        threadSectionMutationResponseSchema,
+        { method: "PATCH", body: { id: section.id, name: "Ship room" } },
       );
 
-      expect(renameResponse.status).toBe(200);
-      expect(
-        threadSectionMutationResponseSchema.parse(
-          await readJson(renameResponse),
-        ),
-      ).toEqual({
+      expect(renamed.status).toBe(200);
+      expect(renamed.data).toEqual({
         id: section.id,
         name: "Ship room",
         updatedThreadCount: 0,
       });
 
-      const bootstrapResponse = await harness.app.request(
+      const bootstrap = await requestJson(
+        harness.app,
         "/api/v1/sidebar-bootstrap",
+        sidebarBootstrapResponseSchema,
       );
 
-      expect(bootstrapResponse.status).toBe(200);
-
-      const bootstrap = sidebarBootstrapResponseSchema.parse(
-        await readJson(bootstrapResponse),
-      );
-
-      expect(bootstrap.sections).toContainEqual(
+      expect(bootstrap.status).toBe(200);
+      expect(bootstrap.data.sections).toContainEqual(
         expect.objectContaining({ id: section.id, name: "Ship room" }),
       );
       const listResponse = await harness.app.request("/api/v1/thread-sections");
       expect(listResponse.status).toBe(200);
-      expect(await readJson(listResponse)).toEqual(bootstrap.sections);
+      expect(await readJson(listResponse)).toEqual(bootstrap.data.sections);
 
-      const deleteResponse = await harness.app.request(
+      const deleted = await requestJson(
+        harness.app,
         "/api/v1/thread-sections",
-        {
-          method: "DELETE",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ id: section.id }),
-        },
+        threadSectionMutationResponseSchema,
+        { method: "DELETE", body: { id: section.id } },
       );
 
-      expect(deleteResponse.status).toBe(200);
-      expect(
-        threadSectionMutationResponseSchema.parse(
-          await readJson(deleteResponse),
-        ),
-      ).toEqual({
+      expect(deleted.status).toBe(200);
+      expect(deleted.data).toEqual({
         id: section.id,
         name: "Ship room",
         updatedThreadCount: 1,
@@ -390,13 +340,10 @@ describe("public thread data routes", () => {
       const emptyList = await harness.app.request("/api/v1/thread-sections");
       expect(await readJson(emptyList)).toEqual([]);
 
-      const missingResponse = await harness.app.request(
+      const missingResponse = await requestRaw(
+        harness.app,
         "/api/v1/thread-sections",
-        {
-          method: "DELETE",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ id: section.id }),
-        },
+        { method: "DELETE", body: { id: section.id } },
       );
 
       expect(missingResponse.status).toBe(404);
@@ -422,24 +369,14 @@ describe("public thread data routes", () => {
 
   it("updates visibility and requires includeHidden to list hidden threads", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
+      const { project, thread } = seedThreadFixture(harness, {
+        thread: { title: "Visibility candidate" },
       });
 
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        title: "Visibility candidate",
-      });
-
-      const updateResponse = await harness.app.request(
+      const updateResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}`,
-        {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ visibility: "hidden" }),
-        },
+        { method: "PATCH", body: { visibility: "hidden" } },
       );
 
       expect(updateResponse.status).toBe(200);
@@ -448,31 +385,25 @@ describe("public thread data routes", () => {
         visibility: "hidden",
       });
 
-      const defaultListResponse = await harness.app.request(
+      const defaultList = await requestJson(
+        harness.app,
         `/api/v1/threads?projectId=${project.id}`,
+        z.array(threadSchema),
       );
 
-      expect(defaultListResponse.status).toBe(200);
-
-      const defaultList = z
-        .array(threadSchema)
-        .parse(await readJson(defaultListResponse));
-
-      expect(defaultList.map((candidate) => candidate.id)).not.toContain(
+      expect(defaultList.status).toBe(200);
+      expect(defaultList.data.map((candidate) => candidate.id)).not.toContain(
         thread.id,
       );
 
-      const hiddenListResponse = await harness.app.request(
+      const hiddenList = await requestJson(
+        harness.app,
         `/api/v1/threads?projectId=${project.id}&includeHidden=true`,
+        z.array(threadSchema),
       );
 
-      expect(hiddenListResponse.status).toBe(200);
-
-      const hiddenList = z
-        .array(threadSchema)
-        .parse(await readJson(hiddenListResponse));
-
-      expect(hiddenList).toContainEqual(
+      expect(hiddenList.status).toBe(200);
+      expect(hiddenList.data).toContainEqual(
         expect.objectContaining({ id: thread.id, visibility: "hidden" }),
       );
     });
@@ -480,28 +411,20 @@ describe("public thread data routes", () => {
 
   it("lists only the threads on one environment", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/thread-list-env",
-        projectId: project.id,
+      const {
+        host,
+        project,
+        environment,
+        thread: onEnvironment,
+      } = seedThreadFixture(harness, {
+        environment: { path: "/tmp/thread-list-env" },
+        thread: { title: "On the environment" },
       });
 
       const other = seedEnvironment(harness.deps, {
         hostId: host.id,
         path: "/tmp/thread-list-env-other",
         projectId: project.id,
-      });
-
-      const onEnvironment = seedThread(harness.deps, {
-        environmentId: environment.id,
-        projectId: project.id,
-        title: "On the environment",
       });
 
       seedThread(harness.deps, {
@@ -514,34 +437,30 @@ describe("public thread data routes", () => {
         title: "No environment yet",
       });
 
-      const response = await harness.app.request(
+      const listed = await requestJson(
+        harness.app,
         `/api/v1/threads?environmentId=${environment.id}`,
+        z.array(threadSchema),
       );
 
-      expect(response.status).toBe(200);
-      const listed = z.array(threadSchema).parse(await readJson(response));
-      expect(listed.map((thread) => thread.id)).toEqual([onEnvironment.id]);
+      expect(listed.status).toBe(200);
+      expect(listed.data.map((thread) => thread.id)).toEqual([
+        onEnvironment.id,
+      ]);
     });
   });
 
   it("lists only the unarchived threads whose environment is on one machine", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const other = seedHost(harness.deps, {
-        id: "host_other",
-        name: "Other",
+      const {
+        host,
+        project,
+        thread: onFirst,
+      } = seedThreadFixture(harness, {
+        environment: { path: "/tmp/thread-list-host-a" },
       });
 
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const first = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/thread-list-host-a",
-        projectId: project.id,
-      });
+      const other = seedHost(harness.deps, { id: "host_other", name: "Other" });
 
       const second = seedEnvironment(harness.deps, {
         hostId: host.id,
@@ -552,11 +471,6 @@ describe("public thread data routes", () => {
       const elsewhere = seedEnvironment(harness.deps, {
         hostId: other.id,
         path: "/tmp/thread-list-host-other",
-        projectId: project.id,
-      });
-
-      const onFirst = seedThread(harness.deps, {
-        environmentId: first.id,
         projectId: project.id,
       });
 
@@ -581,13 +495,14 @@ describe("public thread data routes", () => {
       });
       seedThread(harness.deps, { projectId: project.id });
 
-      const response = await harness.app.request(
+      const listed = await requestJson(
+        harness.app,
         `/api/v1/threads?hostId=${host.id}&archived=false`,
+        z.array(threadSchema),
       );
 
-      expect(response.status).toBe(200);
-      const listed = z.array(threadSchema).parse(await readJson(response));
-      expect(listed.map((thread) => thread.id).sort()).toEqual(
+      expect(listed.status).toBe(200);
+      expect(listed.data.map((thread) => thread.id).sort()).toEqual(
         [onFirst.id, onSecond.id].sort(),
       );
     });
@@ -595,28 +510,20 @@ describe("public thread data routes", () => {
 
   it("lists only the requested thread IDs, treats an empty list as no threads and caps the list", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const first = seedThread(harness.deps, { projectId: project.id });
+      const { project, thread: first } = seedThreadFixture(harness);
       const second = seedThread(harness.deps, { projectId: project.id });
       seedThread(harness.deps, { projectId: project.id });
 
       const list = async (threadIds: string) => {
-        const response = await harness.app.request(
+        const res = await requestJson(
+          harness.app,
           `/api/v1/threads?threadIds=${threadIds}`,
+          z.array(threadSchema),
         );
 
-        expect(response.status).toBe(200);
+        expect(res.status).toBe(200);
 
-        return z
-          .array(threadSchema)
-          .parse(await readJson(response))
-          .map((thread) => thread.id)
-          .sort();
+        return res.data.map((thread) => thread.id).sort();
       };
 
       await expect(
@@ -640,11 +547,7 @@ describe("public thread data routes", () => {
 
   it("allows creating or assigning a hidden thread in a section", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
+      const { host, project } = seedThreadFixture(harness);
 
       const sectionResult = createThreadSection(harness.db, harness.deps.hub, {
         name: "Work",
@@ -654,46 +557,45 @@ describe("public thread data routes", () => {
         throw new Error("Expected section fixture to be created");
       }
 
-      const createResponse = await harness.app.request("/api/v1/threads", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          origin: "sdk",
-          projectId: project.id,
-          providerId: "codex",
-          input: [{ type: "text", text: "Background work" }],
-          visibility: "hidden",
-          sectionId: sectionResult.section.id,
-          environment: {
-            type: "host",
-            hostId: host.id,
-            workspace: { type: "unmanaged", path: null },
+      const created = await requestJson(
+        harness.app,
+        "/api/v1/threads",
+        threadSchema,
+        {
+          body: {
+            origin: "sdk",
+            projectId: project.id,
+            providerId: "codex",
+            input: [{ type: "text", text: "Background work" }],
+            visibility: "hidden",
+            sectionId: sectionResult.section.id,
+            environment: {
+              type: "host",
+              hostId: host.id,
+              workspace: { type: "unmanaged", path: null },
+            },
           },
-        }),
-      });
+        },
+      );
 
-      expect(createResponse.status).toBe(201);
-      const createdThread = threadSchema.parse(await readJson(createResponse));
-      expect(createdThread.sectionId).toBe(sectionResult.section.id);
-      expect(createdThread.visibility).toBe("hidden");
+      expect(created.status).toBe(201);
+      expect(created.data.sectionId).toBe(sectionResult.section.id);
+      expect(created.data.visibility).toBe("hidden");
 
       const hiddenThread = seedThread(harness.deps, {
         projectId: project.id,
         visibility: "hidden",
       });
 
-      const response = await harness.app.request(
+      const updated = await requestJson(
+        harness.app,
         `/api/v1/threads/${hiddenThread.id}`,
-        {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ sectionId: sectionResult.section.id }),
-        },
+        threadSchema,
+        { method: "PATCH", body: { sectionId: sectionResult.section.id } },
       );
 
-      expect(response.status).toBe(200);
-      const updatedThread = threadSchema.parse(await readJson(response));
-      expect(updatedThread.sectionId).toBe(sectionResult.section.id);
+      expect(updated.status).toBe(200);
+      expect(updated.data.sectionId).toBe(sectionResult.section.id);
       expect(getThread(harness.db, hiddenThread.id)?.sectionId).toBe(
         sectionResult.section.id,
       );
@@ -703,9 +605,7 @@ describe("public thread data routes", () => {
   it("embeds thread environment and host snapshots when requested", async () => {
     await withTestHarness(async (harness) => {
       const { host, environment, thread } = seedThreadFixture(harness, {
-        session: {
-          id: "host-thread-include",
-        },
+        session: { id: "host-thread-include" },
       });
 
       const leanResponse = await harness.app.request(
@@ -718,20 +618,17 @@ describe("public thread data routes", () => {
       expect(leanThread).not.toHaveProperty("host");
       expect(leanThread).not.toHaveProperty("environmentHostName");
 
-      const includeResponse = await harness.app.request(
+      const included = await requestJson(
+        harness.app,
         `/api/v1/threads/${thread.id}?include=environment,host`,
+        threadWithIncludesResponseSchema,
       );
 
-      expect(includeResponse.status).toBe(200);
-
-      const includedThread = threadWithIncludesResponseSchema.parse(
-        await readJson(includeResponse),
-      );
-
-      expect(includedThread.environment?.id).toBe(environment.id);
-      expect(includedThread.host?.id).toBe(host.id);
-      expect(includedThread.host?.status).toBe("connected");
-      expect(includedThread.environmentHostName).toBe(host.name);
+      expect(included.status).toBe(200);
+      expect(included.data.environment?.id).toBe(environment.id);
+      expect(included.data.host?.id).toBe(host.id);
+      expect(included.data.host?.status).toBe("connected");
+      expect(included.data.environmentHostName).toBe(host.name);
     });
   });
 
@@ -747,36 +644,28 @@ describe("public thread data routes", () => {
         .where(eq(hosts.id, host.id))
         .run();
 
-      const response = await harness.app.request(
+      const included = await requestJson(
+        harness.app,
         `/api/v1/threads/${thread.id}?include=environment,host`,
+        threadWithIncludesResponseSchema,
       );
 
-      expect(response.status).toBe(200);
-
-      const includedThread = threadWithIncludesResponseSchema.parse(
-        await readJson(response),
-      );
-
-      expect(includedThread.environment?.id).toBe(environment.id);
-      expect(includedThread.environment?.hostLifecycle).toBe("removed");
-      expect(includedThread.host).toBeNull();
-      expect(includedThread.environmentHostName).toBe(host.name);
+      expect(included.status).toBe(200);
+      expect(included.data.environment?.id).toBe(environment.id);
+      expect(included.data.environment?.hostLifecycle).toBe("removed");
+      expect(included.data.host).toBeNull();
+      expect(included.data.environmentHostName).toBe(host.name);
     });
   });
 
   it("returns null thread includes when relations are absent or unresolved", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-thread-null-include",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
+      const {
+        host,
+        project,
+        thread: threadWithMissingHost,
+      } = seedThreadFixture(harness, {
+        session: { id: "host-thread-null-include" },
       });
 
       const threadWithoutEnvironment = seedThread(harness.deps, {
@@ -784,54 +673,35 @@ describe("public thread data routes", () => {
         projectId: project.id,
       });
 
-      const threadWithMissingHost = seedThread(harness.deps, {
-        environmentId: environment.id,
-        projectId: project.id,
-      });
-
       harness.deps.db.delete(hosts).where(eq(hosts.id, host.id)).run();
 
-      const noEnvironmentResponse = await harness.app.request(
+      const noEnvironment = await requestJson(
+        harness.app,
         `/api/v1/threads/${threadWithoutEnvironment.id}?include=environment,host`,
+        threadWithIncludesResponseSchema,
       );
 
-      expect(noEnvironmentResponse.status).toBe(200);
+      expect(noEnvironment.status).toBe(200);
+      expect(noEnvironment.data.environment).toBeNull();
+      expect(noEnvironment.data.host).toBeNull();
+      expect(noEnvironment.data.environmentHostName).toBeNull();
 
-      const noEnvironmentThread = threadWithIncludesResponseSchema.parse(
-        await readJson(noEnvironmentResponse),
-      );
-
-      expect(noEnvironmentThread.environment).toBeNull();
-      expect(noEnvironmentThread.host).toBeNull();
-      expect(noEnvironmentThread.environmentHostName).toBeNull();
-
-      const missingHostResponse = await harness.app.request(
+      const missingHost = await requestJson(
+        harness.app,
         `/api/v1/threads/${threadWithMissingHost.id}?include=host`,
+        threadWithIncludesResponseSchema,
       );
 
-      expect(missingHostResponse.status).toBe(200);
-
-      const missingHostThread = threadWithIncludesResponseSchema.parse(
-        await readJson(missingHostResponse),
-      );
-
-      expect(missingHostThread).not.toHaveProperty("environment");
-      expect(missingHostThread.host).toBeNull();
-      expect(missingHostThread.environmentHostName).toBeNull();
+      expect(missingHost.status).toBe(200);
+      expect(missingHost.data).not.toHaveProperty("environment");
+      expect(missingHost.data.host).toBeNull();
+      expect(missingHost.data.environmentHostName).toBeNull();
     });
   });
 
   it("rejects invalid thread include values", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-      });
+      const { thread } = seedThreadFixture(harness);
 
       const response = await harness.app.request(
         `/api/v1/threads/${thread.id}?include=environment,timeline`,
@@ -3311,17 +3181,15 @@ describe("public thread data routes", () => {
 
       expect(queuedMessageBeforeUpdate).not.toBeNull();
 
-      const updateResponse = await harness.app.request(
+      const updateResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${queuedMessage.id}`,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             expectedUpdatedAt: queuedMessageBeforeUpdate?.updatedAt,
             input: [{ type: "text", text: "Edited queued message" }],
-          }),
+          },
         },
       );
 
@@ -3339,17 +3207,15 @@ describe("public thread data routes", () => {
         id: queuedMessage.id,
       });
 
-      const staleUpdateResponse = await harness.app.request(
+      const staleUpdateResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${queuedMessage.id}`,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             expectedUpdatedAt: queuedMessageBeforeUpdate?.updatedAt,
             input: [{ type: "text", text: "Stale queued message edit" }],
-          }),
+          },
         },
       );
 
@@ -3366,11 +3232,10 @@ describe("public thread data routes", () => {
         ]),
       );
 
-      const deleteResponse = await harness.app.request(
+      const deleteResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${queuedMessage.id}`,
-        {
-          method: "DELETE",
-        },
+        { method: "DELETE" },
       );
 
       expect(deleteResponse.status).toBe(200);
@@ -3379,7 +3244,7 @@ describe("public thread data routes", () => {
 
       const restoreUrl = `/api/v1/threads/${thread.id}/queued-messages/${queuedMessage.id}/restore`;
 
-      const restoreResponse = await harness.app.request(restoreUrl, {
+      const restoreResponse = await requestRaw(harness.app, restoreUrl, {
         method: "POST",
       });
 
@@ -3396,9 +3261,11 @@ describe("public thread data routes", () => {
         ]),
       );
 
-      const repeatedRestoreResponse = await harness.app.request(restoreUrl, {
-        method: "POST",
-      });
+      const repeatedRestoreResponse = await requestRaw(
+        harness.app,
+        restoreUrl,
+        { method: "POST" },
+      );
 
       expect(repeatedRestoreResponse.status).toBe(404);
     });
@@ -3410,23 +3277,16 @@ describe("public thread data routes", () => {
       harness.deps.telemetry = { ...harness.deps.telemetry, capture };
 
       const { project, thread } = seedThreadFixture(harness, {
-        thread: {
-          status: "active",
-        },
+        thread: { status: "active" },
       });
 
-      const senderThread = seedThread(harness.deps, {
-        projectId: project.id,
-      });
+      const senderThread = seedThread(harness.deps, { projectId: project.id });
 
-      const response = await harness.app.request(
+      const response = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/send`,
         {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             input: [{ type: "text", text: "Queued active follow-up" }],
             mode: "queue-if-active",
             model: "gpt-5",
@@ -3434,7 +3294,7 @@ describe("public thread data routes", () => {
             reasoningLevel: "medium",
             serviceTier: "default",
             senderThreadId: senderThread.id,
-          }),
+          },
         },
       );
 
@@ -3450,10 +3310,7 @@ describe("public thread data routes", () => {
       });
       const queuedRows = listQueuedThreadMessages(harness.db, thread.id);
       expect(queuedRows).toMatchObject([
-        {
-          senderThreadId: senderThread.id,
-          threadId: thread.id,
-        },
+        { senderThreadId: senderThread.id, threadId: thread.id },
       ]);
       expect(JSON.parse(queuedRows[0]?.content ?? "null")).toEqual([
         { type: "text", text: "Queued active follow-up", mentions: [] },
@@ -3475,9 +3332,7 @@ describe("public thread data routes", () => {
   it("queues send requests whose senderThreadId is in another project", async () => {
     await withTestHarness(async (harness) => {
       const { thread } = seedThreadFixture(harness, {
-        thread: {
-          status: "active",
-        },
+        thread: { status: "active" },
       });
 
       const { host: otherHost } = seedHostSession(harness.deps, {
@@ -3492,14 +3347,11 @@ describe("public thread data routes", () => {
         projectId: otherProject.id,
       });
 
-      const response = await harness.app.request(
+      const response = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/send`,
         {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             input: [{ type: "text", text: "Cross-project attribution" }],
             mode: "queue-if-active",
             model: "gpt-5",
@@ -3507,7 +3359,7 @@ describe("public thread data routes", () => {
             reasoningLevel: "medium",
             serviceTier: "default",
             senderThreadId: crossProjectSender.id,
-          }),
+          },
         },
       );
 
@@ -3522,10 +3374,7 @@ describe("public thread data routes", () => {
         },
       });
       expect(listQueuedThreadMessages(harness.db, thread.id)).toMatchObject([
-        {
-          senderThreadId: crossProjectSender.id,
-          threadId: thread.id,
-        },
+        { senderThreadId: crossProjectSender.id, threadId: thread.id },
       ]);
     });
   });
@@ -3533,44 +3382,30 @@ describe("public thread data routes", () => {
   it("sends queued sender messages as agent-originated turn requests", async () => {
     await withTestHarness(async (harness) => {
       const { project, thread } = seedThreadFixture(harness);
+      const senderThread = seedThread(harness.deps, { projectId: project.id });
 
-      const senderThread = seedThread(harness.deps, {
-        projectId: project.id,
-      });
-
-      const createResponse = await harness.app.request(
+      const created = await requestJson(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages`,
+        queuedMessageIdResponseSchema,
         {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             input: [{ type: "text", text: "Queued agent follow-up" }],
             model: "gpt-5",
             permissionMode: "full",
             reasoningLevel: "medium",
             serviceTier: "default",
             senderThreadId: senderThread.id,
-          }),
-        },
-      );
-
-      expect(createResponse.status).toBe(201);
-
-      const queuedMessage = queuedMessageIdResponseSchema.parse(
-        await readJson(createResponse),
-      );
-
-      const sendResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/queued-messages/${queuedMessage.id}/send`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
           },
-          body: JSON.stringify({ mode: "auto" }),
         },
+      );
+
+      expect(created.status).toBe(201);
+
+      const sendResponse = await requestRaw(
+        harness.app,
+        `/api/v1/threads/${thread.id}/queued-messages/${created.data.id}/send`,
+        { body: { mode: "auto" } },
       );
 
       expect(sendResponse.status).toBe(200);
@@ -3595,23 +3430,15 @@ describe("public thread data routes", () => {
           senderThreadId: senderThread.id,
         }),
       );
-      expect(getQueuedThreadMessage(harness.db, queuedMessage.id)).toBeNull();
+      expect(getQueuedThreadMessage(harness.db, created.data.id)).toBeNull();
     });
   });
 
   it("reorders thread queued messages", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-thread-queued-message-reorder",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/thread-queued-message-reorder-source",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-thread-queued-message-reorder" },
+        environment: { path: "/tmp/thread-queued-message-reorder-source" },
       });
 
       const firstQueuedMessage = seedQueuedMessage(harness.deps, {
@@ -3629,35 +3456,27 @@ describe("public thread data routes", () => {
         content: textInput("Third queued message"),
       });
 
-      const response = await harness.app.request(
+      const reordered = await requestJson(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${thirdQueuedMessage.id}/order`,
+        threadQueuedMessageListResponseSchema,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             previousQueuedMessageId: null,
             nextQueuedMessageId: firstQueuedMessage.id,
-          }),
+          },
         },
       );
 
-      expect(response.status).toBe(200);
-
-      const queuedMessages = threadQueuedMessageListResponseSchema.parse(
-        await readJson(response),
-      );
-
-      expect(queuedMessages.map((queuedMessage) => queuedMessage.id)).toEqual([
+      expect(reordered.status).toBe(200);
+      expect(reordered.data.map((m) => m.id)).toEqual([
         thirdQueuedMessage.id,
         firstQueuedMessage.id,
         secondQueuedMessage.id,
       ]);
       expect(
-        listQueuedThreadMessages(harness.db, thread.id).map(
-          (queuedMessage) => queuedMessage.id,
-        ),
+        listQueuedThreadMessages(harness.db, thread.id).map((m) => m.id),
       ).toEqual([
         thirdQueuedMessage.id,
         firstQueuedMessage.id,
@@ -3668,17 +3487,11 @@ describe("public thread data routes", () => {
 
   it("maps queued message reorder not-found and invalid-neighbor errors", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-thread-queued-message-reorder-errors",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/thread-queued-message-reorder-errors-source",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-thread-queued-message-reorder-errors" },
+        environment: {
+          path: "/tmp/thread-queued-message-reorder-errors-source",
+        },
       });
 
       const firstQueuedMessage = seedQueuedMessage(harness.deps, {
@@ -3696,17 +3509,15 @@ describe("public thread data routes", () => {
         content: textInput("Third queued message"),
       });
 
-      const notFoundResponse = await harness.app.request(
+      const notFoundResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/qmsg_missing/order`,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             previousQueuedMessageId: null,
             nextQueuedMessageId: firstQueuedMessage.id,
-          }),
+          },
         },
       );
 
@@ -3716,17 +3527,15 @@ describe("public thread data routes", () => {
         message: "Queued message not found",
       });
 
-      const invalidNeighborResponse = await harness.app.request(
+      const invalidNeighborResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${firstQueuedMessage.id}/order`,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             previousQueuedMessageId: thirdQueuedMessage.id,
             nextQueuedMessageId: secondQueuedMessage.id,
-          }),
+          },
         },
       );
 
@@ -3740,17 +3549,11 @@ describe("public thread data routes", () => {
 
   it("rejects grouping queued messages with different execution options", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-thread-queued-message-group-execution-errors",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/thread-queued-message-group-execution-errors-source",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-thread-queued-message-group-execution-errors" },
+        environment: {
+          path: "/tmp/thread-queued-message-group-execution-errors-source",
+        },
       });
 
       const firstQueuedMessage = seedQueuedMessage(harness.deps, {
@@ -3765,20 +3568,18 @@ describe("public thread data routes", () => {
         model: "gpt-5.5",
       });
 
-      const response = await harness.app.request(
+      const response = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/group-boundary`,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             expectedGroupedPrefixQueuedMessageIds: [
               firstQueuedMessage.id,
               secondQueuedMessage.id,
             ],
             groupBoundaryQueuedMessageId: secondQueuedMessage.id,
-          }),
+          },
         },
       );
 
@@ -3793,17 +3594,11 @@ describe("public thread data routes", () => {
 
   it("rejects a stale queued-message group boundary prefix", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-thread-queued-message-group-stale-prefix",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/thread-queued-message-group-stale-prefix-source",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-thread-queued-message-group-stale-prefix" },
+        environment: {
+          path: "/tmp/thread-queued-message-group-stale-prefix-source",
+        },
       });
 
       const firstQueuedMessage = seedQueuedMessage(harness.deps, {
@@ -3832,20 +3627,18 @@ describe("public thread data routes", () => {
         }).kind,
       ).toBe("reordered");
 
-      const response = await harness.app.request(
+      const response = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/group-boundary`,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             expectedGroupedPrefixQueuedMessageIds: [
               firstQueuedMessage.id,
               secondQueuedMessage.id,
             ],
             groupBoundaryQueuedMessageId: secondQueuedMessage.id,
-          }),
+          },
         },
       );
 
@@ -3859,17 +3652,11 @@ describe("public thread data routes", () => {
 
   it("returns queued messages without notification for unchanged reorder requests", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-thread-queued-message-reorder-unchanged",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/thread-queued-message-reorder-unchanged-source",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-thread-queued-message-reorder-unchanged" },
+        environment: {
+          path: "/tmp/thread-queued-message-reorder-unchanged-source",
+        },
       });
 
       const firstQueuedMessage = seedQueuedMessage(harness.deps, {
@@ -3887,27 +3674,21 @@ describe("public thread data routes", () => {
         content: textInput("Third queued message"),
       });
 
-      const response = await harness.app.request(
+      const reordered = await requestJson(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${secondQueuedMessage.id}/order`,
+        threadQueuedMessageListResponseSchema,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             previousQueuedMessageId: firstQueuedMessage.id,
             nextQueuedMessageId: thirdQueuedMessage.id,
-          }),
+          },
         },
       );
 
-      expect(response.status).toBe(200);
-
-      const queuedMessages = threadQueuedMessageListResponseSchema.parse(
-        await readJson(response),
-      );
-
-      expect(queuedMessages.map((queuedMessage) => queuedMessage.id)).toEqual([
+      expect(reordered.status).toBe(200);
+      expect(reordered.data.map((m) => m.id)).toEqual([
         firstQueuedMessage.id,
         secondQueuedMessage.id,
         thirdQueuedMessage.id,

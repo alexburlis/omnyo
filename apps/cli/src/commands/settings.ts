@@ -29,10 +29,8 @@ import type {
   SystemAiServicesResponse,
   SystemProviderInfo,
 } from "@omnyo/server-contract";
-import { action } from "../action.js";
-import { createCliOmnyoSdk } from "../client.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
-import { outputJson } from "./helpers.js";
+import { outputJson, renderResult, sdkAction } from "./helpers.js";
 import { resolveMachineHostId, resolveMachineTargetOption } from "./machine.js";
 
 interface JsonOptions {
@@ -413,11 +411,8 @@ export function registerSettingsCommands(
     .description("Show server-backed settings and feature state")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions) => {
-        const result = await createCliOmnyoSdk(getUrl()).system.config();
-
-        if (outputJson(opts, result)) return;
-        console.log(JSON.stringify(result, null, 2));
+      sdkAction(getUrl, async (sdk, opts: JsonOptions) => {
+        renderResult(opts, await sdk.system.config());
       }),
     );
 
@@ -432,11 +427,8 @@ export function registerSettingsCommands(
     .description("Show each task's selection and every registered AI service")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions) => {
-        const result = await createCliOmnyoSdk(getUrl()).system.aiServices();
-
-        if (outputJson(opts, result)) return;
-        printAiServices(result);
+      sdkAction(getUrl, async (sdk, opts: JsonOptions) => {
+        renderResult(opts, await sdk.system.aiServices(), printAiServices);
       }),
     );
   aiServices
@@ -450,14 +442,15 @@ export function registerSettingsCommands(
     )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(
+      sdkAction(
+        getUrl,
         async (
+          sdk,
           taskInput: string,
           choice: string,
           opts: AiServiceSetOptions,
         ) => {
           const task = requireAiTask(taskInput);
-          const sdk = createCliOmnyoSdk(getUrl());
           const current = await sdk.system.aiServices();
 
           const result = await sdk.system.setAiServiceSelection({
@@ -469,10 +462,11 @@ export function registerSettingsCommands(
             }),
           });
 
-          if (outputJson(opts, result)) return;
-          console.log(
-            `${task}: ${describeAiSelection(result, result.selections[task])}`,
-          );
+          renderResult(opts, result, (value) => {
+            console.log(
+              `${task}: ${describeAiSelection(value, value.selections[task])}`,
+            );
+          });
         },
       ),
     );
@@ -483,7 +477,7 @@ export function registerSettingsCommands(
     )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (taskInput: string, opts: JsonOptions) => {
+      sdkAction(getUrl, async (sdk, taskInput: string, opts: JsonOptions) => {
         const task = aiTextTaskSchema.safeParse(taskInput);
 
         if (!task.success) {
@@ -492,22 +486,20 @@ export function registerSettingsCommands(
           );
         }
 
-        const result = await createCliOmnyoSdk(getUrl()).system.testAiService({
-          task: task.data,
+        const result = await sdk.system.testAiService({ task: task.data });
+
+        renderResult(opts, result, (value) => {
+          if (value.ok) {
+            console.log(
+              `${value.displayName} (${value.durationMs}ms): ${value.text}`,
+            );
+
+            return;
+          }
+
+          console.log(`Failed after ${value.durationMs}ms: ${value.message}`);
+          process.exitCode = 1;
         });
-
-        if (outputJson(opts, result)) return;
-
-        if (result.ok) {
-          console.log(
-            `${result.displayName} (${result.durationMs}ms): ${result.text}`,
-          );
-
-          return;
-        }
-
-        console.log(`Failed after ${result.durationMs}ms: ${result.message}`);
-        process.exitCode = 1;
       }),
     );
 
@@ -529,12 +521,11 @@ export function registerSettingsCommands(
     .command("status")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions) => {
-        const result =
-          await createCliOmnyoSdk(getUrl()).system.experimental_usageStatus();
-
-        if (!outputJson(usageOutputOptions(opts), result))
-          console.log(JSON.stringify(result, null, 2));
+      sdkAction(getUrl, async (sdk, opts: JsonOptions) => {
+        renderResult(
+          usageOutputOptions(opts),
+          await sdk.system.experimental_usageStatus(),
+        );
       }),
     );
 
@@ -548,7 +539,7 @@ export function registerSettingsCommands(
       )
       .option("--json", "Print machine-readable JSON output")
       .action(
-        action(async (choice: string, opts: JsonOptions) => {
+        sdkAction(getUrl, async (sdk, choice: string, opts: JsonOptions) => {
           if (choice !== "on" && choice !== "off")
             throw new Error("Choose on or off");
           const baseUrl = getUrl();
@@ -556,7 +547,6 @@ export function registerSettingsCommands(
 
           if (purpose === "analytics" && choice === "off")
             await saveCliUsageConsent(baseUrl, { ...stored, active: null });
-          const sdk = createCliOmnyoSdk(baseUrl);
 
           const result = await sdk.system.experimental_usageConsent({
             purpose: purpose === "analytics" ? "product" : "count",
@@ -584,8 +574,7 @@ export function registerSettingsCommands(
             }
           }
 
-          if (!outputJson(usageOutputOptions(opts), result.status))
-            console.log(JSON.stringify(result.status, null, 2));
+          renderResult(usageOutputOptions(opts), result.status);
         }),
       );
   usage
@@ -593,12 +582,11 @@ export function registerSettingsCommands(
     .description("Preview allowed synthetic payloads without sending a report")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions) => {
-        const result =
-          await createCliOmnyoSdk(getUrl()).system.experimental_usagePreview();
-
-        if (!outputJson(usageOutputOptions(opts), result))
-          console.log(JSON.stringify(result, null, 2));
+      sdkAction(getUrl, async (sdk, opts: JsonOptions) => {
+        renderResult(
+          usageOutputOptions(opts),
+          await sdk.system.experimental_usagePreview(),
+        );
       }),
     );
   usage
@@ -608,11 +596,10 @@ export function registerSettingsCommands(
     )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions) => {
+      sdkAction(getUrl, async (sdk, opts: JsonOptions) => {
         const baseUrl = getUrl();
         const stored = readCliUsageConsent(baseUrl);
         await saveCliUsageConsent(baseUrl, { ...stored, active: null });
-        const sdk = createCliOmnyoSdk(baseUrl);
         let pending = false;
 
         for (const proof of stored.proofs) {
@@ -630,12 +617,13 @@ export function registerSettingsCommands(
           );
         const result = { erasure: pending ? "pending" : "complete" };
 
-        if (!outputJson(usageOutputOptions(opts), result))
+        renderResult(usageOutputOptions(opts), result, () => {
           console.log(
             pending
               ? "Erasure is pending. Run this command again to retry with the saved proof."
               : "This CLI client’s analytics was erased.",
           );
+        });
       }),
     );
 
@@ -644,17 +632,20 @@ export function registerSettingsCommands(
     .description("Set a Settings → General preference")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (key: string, value: string, opts: JsonOptions) => {
-        const sdk = createCliOmnyoSdk(getUrl());
-        const config = await sdk.system.config();
+      sdkAction(
+        getUrl,
+        async (sdk, key: string, value: string, opts: JsonOptions) => {
+          const config = await sdk.system.config();
 
-        const result = await sdk.system.updateGeneralSettings(
-          updateGeneralSetting(config.generalSettings, key, value),
-        );
+          const result = await sdk.system.updateGeneralSettings(
+            updateGeneralSetting(config.generalSettings, key, value),
+          );
 
-        if (outputJson(opts, result)) return;
-        console.log(`${key} updated`);
-      }),
+          renderResult(opts, result, () => {
+            console.log(`${key} updated`);
+          });
+        },
+      ),
     );
 
   settings
@@ -662,8 +653,7 @@ export function registerSettingsCommands(
     .description("Show the first-run setup guide again")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions) => {
-        const sdk = createCliOmnyoSdk(getUrl());
+      sdkAction(getUrl, async (sdk, opts: JsonOptions) => {
         const config = await sdk.system.config();
 
         const result = await sdk.system.updateGeneralSettings({
@@ -671,8 +661,9 @@ export function registerSettingsCommands(
           onboardingCompletedAt: null,
         });
 
-        if (outputJson(opts, result)) return;
-        console.log("The setup guide is showing again");
+        renderResult(opts, result, () => {
+          console.log("The setup guide is showing again");
+        });
       }),
     );
 
@@ -683,14 +674,14 @@ export function registerSettingsCommands(
     )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(
+      sdkAction(
+        getUrl,
         async (
+          sdk,
           providerId: string | undefined,
           display: string | undefined,
           opts: JsonOptions,
         ) => {
-          const sdk = createCliOmnyoSdk(getUrl());
-
           const [config, providers] = await Promise.all([
             sdk.system.config(),
             sdk.providers.list(),
@@ -725,8 +716,9 @@ export function registerSettingsCommands(
               provider,
             );
 
-            if (outputJson(opts, entry)) return;
-            printCompletedTurnDisplayTable([entry]);
+            renderResult(opts, entry, (value) => {
+              printCompletedTurnDisplayTable([value]);
+            });
 
             return;
           }
@@ -741,12 +733,13 @@ export function registerSettingsCommands(
 
           const entry = describeProviderCompletedTurnDisplay(updated, provider);
 
-          if (outputJson(opts, entry)) return;
-          console.log(
-            `${provider.id} finished turns: ${entry.completedTurnDisplay} (${
-              entry.source === "setting" ? "setting" : "provider default"
-            })`,
-          );
+          renderResult(opts, entry, (value) => {
+            console.log(
+              `${provider.id} finished turns: ${value.completedTurnDisplay} (${
+                value.source === "setting" ? "setting" : "provider default"
+              })`,
+            );
+          });
         },
       ),
     );
@@ -761,35 +754,30 @@ export function registerSettingsCommands(
     .description("List every UI preference with its value and revision")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions) => {
-        const result =
-          await createCliOmnyoSdk(getUrl()).system.uiPreferences.list();
-
-        if (outputJson(opts, result)) return;
-
-        for (const key of UI_PREFERENCE_KEYS) {
-          const entry = result.preferences[key];
-          console.log(
-            `${key}  ${JSON.stringify(entry.value)}  (revision ${entry.revision})`,
-          );
-          console.log(`  ${describeUiPreference(key)}`);
-        }
+      sdkAction(getUrl, async (sdk, opts: JsonOptions) => {
+        renderResult(opts, await sdk.system.uiPreferences.list(), (result) => {
+          for (const key of UI_PREFERENCE_KEYS) {
+            const entry = result.preferences[key];
+            console.log(
+              `${key}  ${JSON.stringify(entry.value)}  (revision ${entry.revision})`,
+            );
+            console.log(`  ${describeUiPreference(key)}`);
+          }
+        });
       }),
     );
   ui.command("get <key>")
     .description("Show one UI preference")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (keyInput: string, opts: JsonOptions) => {
+      sdkAction(getUrl, async (sdk, keyInput: string, opts: JsonOptions) => {
         const key = requireUiPreferenceKey(keyInput);
-
-        const { preferences } =
-          await createCliOmnyoSdk(getUrl()).system.uiPreferences.list();
-
+        const { preferences } = await sdk.system.uiPreferences.list();
         const entry = preferences[key];
 
-        if (outputJson(opts, { key, ...entry })) return;
-        console.log(JSON.stringify(entry.value));
+        renderResult(opts, { key, ...entry }, () => {
+          console.log(JSON.stringify(entry.value));
+        });
       }),
     );
   ui.command("set <key> <value>")
@@ -798,47 +786,48 @@ export function registerSettingsCommands(
     )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (keyInput: string, value: string, opts: JsonOptions) => {
-        const key = requireUiPreferenceKey(keyInput);
-        const parsedValue = parseUiPreferenceInput(key, value);
-        const sdk = createCliOmnyoSdk(getUrl());
+      sdkAction(
+        getUrl,
+        async (sdk, keyInput: string, value: string, opts: JsonOptions) => {
+          const key = requireUiPreferenceKey(keyInput);
+          const parsedValue = parseUiPreferenceInput(key, value);
 
-        const write = async () => {
-          const { preferences } = await sdk.system.uiPreferences.list();
+          const write = async () => {
+            const { preferences } = await sdk.system.uiPreferences.list();
 
-          return sdk.system.uiPreferences.set({
-            expectedRevision: preferences[key].revision,
-            key,
-            value: parsedValue,
+            return sdk.system.uiPreferences.set({
+              expectedRevision: preferences[key].revision,
+              key,
+              value: parsedValue,
+            });
+          };
+
+          let result;
+
+          try {
+            result = await write();
+          } catch (error) {
+            if (!isUiPreferenceConflict(error)) throw error;
+            result = await write();
+          }
+
+          renderResult(opts, result, () => {
+            console.log(`${key} updated`);
           });
-        };
-
-        let result;
-
-        try {
-          result = await write();
-        } catch (error) {
-          if (!isUiPreferenceConflict(error)) throw error;
-          result = await write();
-        }
-
-        if (outputJson(opts, result)) return;
-        console.log(`${key} updated`);
-      }),
+        },
+      ),
     );
   ui.command("reset <key>")
     .description("Reset a UI preference to its default")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (keyInput: string, opts: JsonOptions) => {
+      sdkAction(getUrl, async (sdk, keyInput: string, opts: JsonOptions) => {
         const key = requireUiPreferenceKey(keyInput);
+        const result = await sdk.system.uiPreferences.reset({ key });
 
-        const result = await createCliOmnyoSdk(
-          getUrl(),
-        ).system.uiPreferences.reset({ key });
-
-        if (outputJson(opts, result)) return;
-        console.log(`${key} reset`);
+        renderResult(opts, result, () => {
+          console.log(`${key} reset`);
+        });
       }),
     );
 
@@ -847,16 +836,18 @@ export function registerSettingsCommands(
     .description("Set an experiment value")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (key: string, value: string, opts: JsonOptions) => {
-        const sdk = createCliOmnyoSdk(getUrl());
+      sdkAction(
+        getUrl,
+        async (sdk, key: string, value: string, opts: JsonOptions) => {
+          const result = await sdk.system.updateExperiments(
+            experimentUpdate(key, value),
+          );
 
-        const result = await sdk.system.updateExperiments(
-          experimentUpdate(key, value),
-        );
-
-        if (outputJson(opts, result)) return;
-        console.log(`${key} updated`);
-      }),
+          renderResult(opts, result, () => {
+            console.log(`${key} updated`);
+          });
+        },
+      ),
     );
 
   const keyboard = settings
@@ -868,8 +859,7 @@ export function registerSettingsCommands(
     .description("Show or hide held-modifier shortcut hints")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (value: string, opts: JsonOptions) => {
-        const sdk = createCliOmnyoSdk(getUrl());
+      sdkAction(getUrl, async (sdk, value: string, opts: JsonOptions) => {
         const config = await sdk.system.config();
 
         const result = await sdk.system.updateGeneralSettings(
@@ -880,8 +870,9 @@ export function registerSettingsCommands(
           ),
         );
 
-        if (outputJson(opts, result)) return;
-        console.log("Keyboard hint visibility updated");
+        renderResult(opts, result, () => {
+          console.log("Keyboard hint visibility updated");
+        });
       }),
     );
   keyboard
@@ -889,16 +880,13 @@ export function registerSettingsCommands(
     .description("List effective keybindings and overrides")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions) => {
-        const config = await createCliOmnyoSdk(getUrl()).system.config();
+      sdkAction(getUrl, async (sdk, opts: JsonOptions) => {
+        const config = await sdk.system.config();
 
-        const result = {
+        renderResult(opts, {
           bindings: config.keybindings,
           overrides: config.keybindingOverrides,
-        };
-
-        if (outputJson(opts, result)) return;
-        console.log(JSON.stringify(result, null, 2));
+        });
       }),
     );
   keyboard
@@ -911,14 +899,15 @@ export function registerSettingsCommands(
     )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(
+      sdkAction(
+        getUrl,
         async (
+          sdk,
           commandInput: string,
           shortcut: string,
           opts: JsonOptions & { platform?: "mac" | "windows" | "linux" },
         ) => {
           const command = keyboardCommandIdSchema.parse(commandInput);
-          const sdk = createCliOmnyoSdk(getUrl());
           const config = await sdk.system.config();
 
           const next = config.keybindingOverrides.filter(
@@ -933,8 +922,9 @@ export function registerSettingsCommands(
           });
           const result = await sdk.system.updateKeyboardSettings(next);
 
-          if (outputJson(opts, result)) return;
-          console.log(`Shortcut for ${command} updated`);
+          renderResult(opts, result, () => {
+            console.log(`Shortcut for ${command} updated`);
+          });
         },
       ),
     );
@@ -948,12 +938,13 @@ export function registerSettingsCommands(
     )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(
+      sdkAction(
+        getUrl,
         async (
+          sdk,
           commandInput: string | undefined,
           opts: JsonOptions & { platform?: "mac" | "windows" | "linux" },
         ) => {
-          const sdk = createCliOmnyoSdk(getUrl());
           const config = await sdk.system.config();
 
           const command =
@@ -969,12 +960,13 @@ export function registerSettingsCommands(
 
           const result = await sdk.system.updateKeyboardSettings(next);
 
-          if (outputJson(opts, result)) return;
-          console.log(
-            commandInput
-              ? `Shortcut for ${commandInput} reset`
-              : "Keyboard overrides reset",
-          );
+          renderResult(opts, result, () => {
+            console.log(
+              commandInput
+                ? `Shortcut for ${commandInput} reset`
+                : "Keyboard overrides reset",
+            );
+          });
         },
       ),
     );
@@ -989,7 +981,7 @@ export function registerSettingsCommands(
     .option("--host <id-or-name>", "Alias for --machine")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: UsageOptions) => {
+      sdkAction(getUrl, async (sdk, opts: UsageOptions) => {
         const target = resolveMachineTargetOption(opts);
 
         const hostId =
@@ -1000,13 +992,12 @@ export function registerSettingsCommands(
                 target,
               });
 
-        const result = await createCliOmnyoSdk(getUrl()).system.usageLimits({
+        const result = await sdk.system.usageLimits({
           hostId,
           refresh: opts.refresh,
         });
 
-        if (outputJson(opts, result)) return;
-        console.log(JSON.stringify(result, null, 2));
+        renderResult(opts, result);
       }),
     );
 
@@ -1016,14 +1007,12 @@ export function registerSettingsCommands(
     .option("--force", "Bypass the latest-version cache")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions & { force?: boolean }) => {
-        const result = await createCliOmnyoSdk(getUrl()).system.version({
-          force: opts.force,
-        });
-
-        if (outputJson(opts, result)) return;
-        console.log(JSON.stringify(result, null, 2));
-      }),
+      sdkAction(
+        getUrl,
+        async (sdk, opts: JsonOptions & { force?: boolean }) => {
+          renderResult(opts, await sdk.system.version({ force: opts.force }));
+        },
+      ),
     );
 
   settings
@@ -1031,11 +1020,10 @@ export function registerSettingsCommands(
     .description("Reload Omnyo's managed configuration")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: JsonOptions) => {
-        const result = await createCliOmnyoSdk(getUrl()).system.reloadConfig();
-
-        if (outputJson(opts, result)) return;
-        console.log("Configuration reloaded");
+      sdkAction(getUrl, async (sdk, opts: JsonOptions) => {
+        renderResult(opts, await sdk.system.reloadConfig(), () => {
+          console.log("Configuration reloaded");
+        });
       }),
     );
 }

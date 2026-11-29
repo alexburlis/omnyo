@@ -205,66 +205,22 @@ export const LazyFilePreview = defineSplit({
   ),
 });
 
-export const LazyWorkspaceFilePreviewTabContent = defineSplit({
-  id: "workspace-file-preview-tab",
+export const LazyFilePreviewTabContent = defineSplit({
+  id: "file-preview-tab",
   load: () =>
     import("./ThreadSecondaryPanelTabContent").then(
-      (module) => module.WorkspaceFilePreviewTabContent,
+      (module) => module.FilePreviewTabContent,
     ),
-  loading: ({ activePath, copyPath }) => (
-    <FilePreviewLoading path={activePath} copyPath={copyPath ?? null} />
+  loading: (props) => (
+    <FilePreviewLoading
+      path={props.variant === "attachment" ? props.name : props.activePath}
+      copyPath={
+        props.variant === "attachment"
+          ? null
+          : props.variant === "host-scoped"
+            ? props.activePath
+            : (props.copyPath ?? null)
+      }
+    />
   ),
-});
-
-export const LazyHostFilePreviewTabContent = defineSplit({
-  id: "host-file-preview-tab",
-  load: () =>
-    import("./ThreadSecondaryPanelTabContent").then(
-      (module) => module.HostFilePreviewTabContent,
-    ),
-  loading: ({ activePath, copyPath }) => (
-    <FilePreviewLoading path={activePath} copyPath={copyPath ?? null} />
-  ),
-});
-
-export const LazyHostScopedFilePreviewTabContent = defineSplit({
-  id: "host-scoped-file-preview-tab",
-  load: () =>
-    import("./ThreadSecondaryPanelTabContent").then(
-      (module) => module.HostScopedFilePreviewTabContent,
-    ),
-  loading: ({ activePath }) => (
-    <FilePreviewLoading path={activePath} copyPath={activePath} />
-  ),
-});
-
-export const LazyProjectFilePreviewTabContent = defineSplit({
-  id: "project-file-preview-tab",
-  load: () =>
-    import("./ThreadSecondaryPanelTabContent").then(
-      (module) => module.ProjectFilePreviewTabContent,
-    ),
-  loading: ({ activePath, copyPath }) => (
-    <FilePreviewLoading path={activePath} copyPath={copyPath ?? null} />
-  ),
-});
-
-export const LazyThreadStorageFilePreviewTabContent = defineSplit({
-  id: "thread-storage-file-preview-tab",
-  load: () =>
-    import("./ThreadSecondaryPanelTabContent").then(
-      (module) => module.ThreadStorageFilePreviewTabContent,
-    ),
-  loading: ({ activePath, copyPath }) => (
-    <FilePreviewLoading path={activePath} copyPath={copyPath ?? null} />
-  ),
-});
-
-export const LazyAttachmentFilePreviewTabContent = defineSplit({
-  id: "attachment-file-preview-tab",
-  load: () =>
-    import("./ThreadSecondaryPanelTabContent").then(
-      (module) => module.AttachmentFilePreviewTabContent,
-    ),
-  loading: ({ name }) => <FilePreviewLoading path={name} copyPath={null} />,
 });

@@ -114,6 +114,47 @@ export function getGateMachineId(context: GateAuthHeaderReader): string | null {
   return value ? value : null;
 }
 
+export function isMachineCredentialRequest(
+  context: GateAuthHeaderReader,
+  options?: { forbidAuthorization?: boolean },
+): boolean {
+  return (
+    getGateAuthKind(context) === "machine" ||
+    (options?.forbidAuthorization === true &&
+      context.req.header("authorization") !== undefined)
+  );
+}
+
+export function assertNotMachineGate(
+  context: GateAuthHeaderReader,
+  action: string,
+  options?: {
+    code?: "machine_host_management_forbidden" | "forbidden";
+    forbidAuthorization?: boolean;
+    message?: string;
+  },
+): void {
+  if (isMachineCredentialRequest(context, options)) {
+    throw new ApiError(
+      403,
+      options?.code ?? "machine_host_management_forbidden",
+      options?.message ?? `Machine credentials cannot ${action}`,
+    );
+  }
+}
+
+export function assertNotMachineOrAnonymousGate(
+  context: GateAuthHeaderReader,
+  message: string,
+  options?: { code?: "machine_host_management_forbidden" | "forbidden" },
+): void {
+  const kind = getGateAuthKind(context);
+
+  if (kind === "machine" || kind === "anonymous") {
+    throw new ApiError(403, options?.code ?? "forbidden", message);
+  }
+}
+
 export function resolveRequestAppSurface(context: Context): RequestAppSurface {
   return (
     parseRequestAppSurface(context.req.header(APP_SURFACE_HEADER_NAME)) ??

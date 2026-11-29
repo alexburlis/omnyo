@@ -3,7 +3,10 @@ import type {
   PluginUpdateJob,
 } from "@omnyo/server-contract";
 import { withPluginUpdateProgress } from "./plugin-update-progress.js";
-import { createSingleRunnerJobQueue } from "./single-runner-job-queue.js";
+import {
+  createSingleRunnerJobQueue,
+  jobErrorMessage,
+} from "./single-runner-job-queue.js";
 
 interface UpdateJobExtra {
   run: () => Promise<PluginApplyUpdateResult>;
@@ -27,7 +30,6 @@ export function createPluginUpdateJobs(deps: {
   const queue = createSingleRunnerJobQueue<PluginUpdateJob, UpdateJobExtra>({
     notifyChanged: deps.notifyChanged,
     now: deps.now,
-    isQueued: (job) => job.state === "queued",
     isActive: (job) => job.state === "queued" || job.state === "running",
     execute(entry, update) {
       const { id, pluginId, displayName } = entry.job;
@@ -43,7 +45,7 @@ export function createPluginUpdateJobs(deps: {
           update({
             ...base,
             state: "failed",
-            error: error instanceof Error ? error.message : String(error),
+            error: jobErrorMessage(error),
           }),
       );
     },
@@ -57,8 +59,8 @@ export function createPluginUpdateJobs(deps: {
         extra: { run },
       });
     },
-    settled: (id) => queue.settled(id),
-    get: (id) => queue.get(id),
-    list: () => queue.list(),
+    settled: queue.settled,
+    get: queue.get,
+    list: queue.list,
   };
 }

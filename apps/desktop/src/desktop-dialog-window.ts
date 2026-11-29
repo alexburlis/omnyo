@@ -157,3 +157,36 @@ export function showDesktopDialogHtml(
     `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
   );
 }
+
+export function runDesktopModalDialog<T>(args: {
+  dialogWindow: BrowserWindow;
+  html: string;
+  closedResult: T;
+  setup: (finish: (result: T) => void) => () => void;
+}): Promise<T> {
+  return new Promise<T>((resolvePromise) => {
+    let settled = false;
+    let cleanup: () => void = () => {};
+
+    function finish(result: T): void {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      cleanup();
+
+      if (!args.dialogWindow.isDestroyed()) {
+        args.dialogWindow.close();
+      }
+
+      resolvePromise(result);
+    }
+
+    cleanup = args.setup(finish);
+    args.dialogWindow.on("closed", () => {
+      finish(args.closedResult);
+    });
+    showDesktopDialogHtml(args.dialogWindow, args.html);
+  });
+}

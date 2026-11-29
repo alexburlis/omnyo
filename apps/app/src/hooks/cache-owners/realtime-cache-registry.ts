@@ -1033,16 +1033,23 @@ function invalidateFetchingThreadListQueries(queryClient: QueryClient): void {
   }
 }
 
-function refreshThreadListEntryOrActiveLists(
+function refreshThreadListEntryOr(
   context: ThreadRealtimeDirtyContext,
+  fallback: (context: ThreadRealtimeDirtyContext) => readonly QueryKey[] | void,
 ): readonly QueryKey[] | void {
   if (!hasCurrentThreadListEntry(context)) {
-    return dirtyActiveThreadListQueries(context);
+    return fallback(context);
   }
 
   invalidateFetchingThreadListQueries(context.queryClient);
 
   return [threadSearchQueryKeyPrefix()];
+}
+
+function refreshThreadListEntryOrActiveLists(
+  context: ThreadRealtimeDirtyContext,
+): readonly QueryKey[] | void {
+  return refreshThreadListEntryOr(context, dirtyActiveThreadListQueries);
 }
 
 function refreshThreadListEntryOrMarkStale(
@@ -1060,13 +1067,7 @@ function refreshThreadListEntryOrMarkStale(
 function refreshThreadListEntryOrThreadLists(
   context: ThreadRealtimeDirtyContext,
 ): readonly QueryKey[] | void {
-  if (!hasCurrentThreadListEntry(context)) {
-    return dirtyThreadListQueries(context);
-  }
-
-  invalidateFetchingThreadListQueries(context.queryClient);
-
-  return [threadSearchQueryKeyPrefix()];
+  return refreshThreadListEntryOr(context, dirtyThreadListQueries);
 }
 
 function dirtyThreadDetailQueriesForBackgroundActivity(
@@ -1504,33 +1505,36 @@ function dirtyHostAvailabilityQueries(): QueryKey[] {
   return [hostsQueryKey(), allHostQueryKeyPrefix()];
 }
 
-function dirtySystemConfigQueries({ queryClient }: RealtimeDirtyContext): void {
+function invalidateWithoutCanceling(
+  queryClient: QueryClient,
+  queryKeys: readonly QueryKey[],
+): void {
   invalidateQueryKeysWithoutCancelingActiveFetches({
     queryClient,
-    queryKeys: [
-      systemConfigQueryKey(),
-      systemAiServicesQueryKey(),
-      allSystemThemesQueryKeyPrefix(),
-    ],
+    queryKeys,
   });
+}
+
+function dirtySystemConfigQueries({ queryClient }: RealtimeDirtyContext): void {
+  invalidateWithoutCanceling(queryClient, [
+    systemConfigQueryKey(),
+    systemAiServicesQueryKey(),
+    allSystemThemesQueryKeyPrefix(),
+  ]);
 }
 
 function dirtyMachineEnvironmentQueries({
   queryClient,
 }: RealtimeDirtyContext): void {
-  invalidateQueryKeysWithoutCancelingActiveFetches({
-    queryClient,
-    queryKeys: [allMachineEnvironmentQueryKeyPrefix()],
-  });
+  invalidateWithoutCanceling(queryClient, [
+    allMachineEnvironmentQueryKeyPrefix(),
+  ]);
 }
 
 function dirtyUiPreferencesQueries({
   queryClient,
 }: RealtimeDirtyContext): void {
-  invalidateQueryKeysWithoutCancelingActiveFetches({
-    queryClient,
-    queryKeys: [uiPreferencesQueryKey()],
-  });
+  invalidateWithoutCanceling(queryClient, [uiPreferencesQueryKey()]);
 }
 
 function dirtyServerMoveStatusQueries(): QueryKey[] {
@@ -1572,10 +1576,9 @@ function dirtyPluginContributionQueries(): QueryKey[] {
 function dirtyProjectCommandCatalogQueries({
   queryClient,
 }: RealtimeDirtyContext): void {
-  invalidateQueryKeysWithoutCancelingActiveFetches({
-    queryClient,
-    queryKeys: [allProjectCommandCatalogQueryKeyPrefix()],
-  });
+  invalidateWithoutCanceling(queryClient, [
+    allProjectCommandCatalogQueryKeyPrefix(),
+  ]);
 }
 
 function dirtyPluginManagementQueries(): QueryKey[] {

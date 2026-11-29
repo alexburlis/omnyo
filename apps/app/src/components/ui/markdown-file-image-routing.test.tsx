@@ -6,8 +6,8 @@ import { FilePreview } from "@/components/secondary-panel/FilePreview";
 import {
   buildMarkdownFileImageRouting,
   buildMarkdownHostFileImageRouting,
-} from "./markdown-file-image-routing";
-import type { MarkdownLinkRouting } from "./markdown-link-routing";
+  type MarkdownLinkRouting,
+} from "./markdown-link-routing";
 import {
   buildThreadHostFileContentUrl,
   buildThreadStorageRawContentUrl,

@@ -17,7 +17,6 @@ import {
   parseHostDaemonOnlineRpcResultForCommand,
   onboardingProviderExecutables,
   type HostDaemonOnlineRpcResultForCommand,
-  providerCliInstallEventSchema,
   type DesktopBrowserBrokerCommand,
   type DesktopBrowserBrokerResult,
   type HostDaemonCommand,
@@ -26,18 +25,15 @@ import {
   type HostDaemonOnlineRpcCommandType,
   type HostDaemonOnlineRpcResult,
   type HostDaemonSettledCommandType,
-  type ProviderCliInstallEvent,
-  type ProviderInstallationOperation,
 } from "@omnyo/host-daemon-contract";
-import { isDeepStrictEqual } from "node:util";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentRuntimeBridgeLaunch } from "@omnyo/agent-runtime";
-import semver from "semver";
 import {
   ExpectedCommandDispatchError,
-  getErrorCode,
+  requireServerMove,
   resolveRuntimeBridgeLaunch,
+  runtimeUpdateBusyMessage,
   type CommandOf,
   type CommandDispatchOptions,
 } from "./command-dispatch-support.js";
@@ -48,13 +44,10 @@ import {
 import { resolveInteractiveRequest } from "./command-handlers/interactive.js";
 import { pickHostFolder } from "./command-handlers/native-folder-picker.js";
 import {
-  ProviderInstallationInProgressError,
-  streamProviderInstallation,
+  getProviderInstallationOnHost,
+  runProviderInstallationOnHost,
+  startProviderInstallationOnHost,
 } from "./provider-installation.js";
-import type {
-  ProviderInstallationStatus,
-  ProviderInstallationVerification,
-} from "@omnyo/provider-bridge-protocol";
 import {
   discardThreadRewind,
   deleteThreadStorage,
@@ -74,10 +67,6 @@ import {
   workspaceResolutionFailureFromError,
 } from "./workspace-resolution.js";
 import { userExecutableProcessOptions } from "./user-executable-env.js";
-import type {
-  ServerMoveService,
-  WorkerUpdateScope,
-} from "./server-move/service.js";
 import {
   readIsolatedFilesystemCommand,
   readIsolatedWorkspaceAgentContext,
@@ -173,420 +162,6 @@ function throwExpectedWorkspacePathNotFoundOrRethrow(error: unknown): never {
   throw error;
 }
 
-function providerCliEnvFromShellEnv(
-  shellEnv: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  return shellEnv.PATH ? { ...process.env, PATH: shellEnv.PATH } : process.env;
-}
-
-function handleProviderCliInstallEventLine(
-  line: string,
-  events: ProviderCliInstallEvent[],
-  onEvent?: (event: ProviderCliInstallEvent) => void,
-): void {
-  const trimmedLine = line.trim();
-
-  if (trimmedLine.length === 0) {
-    return;
-  }
-
-  const event = providerCliInstallEventSchema.parse(JSON.parse(trimmedLine));
-  events.push(event);
-  onEvent?.(event);
-}
-
-function collectProviderCliInstallEventLines(
-  buffer: string,
-  events: ProviderCliInstallEvent[],
-  onEvent?: (event: ProviderCliInstallEvent) => void,
-): string {
-  const lines = buffer.split(/\r?\n/u);
-  const lastLine = lines.pop();
-
-  for (const line of lines) {
-    handleProviderCliInstallEventLine(line, events, onEvent);
-  }
-
-  return lastLine ?? "";
-}
-
-async function readProviderCliInstallEvents(
-  stream: ReadableStream<Uint8Array>,
-  onEvent?: (event: ProviderCliInstallEvent) => void,
-): Promise<ProviderCliInstallEvent[]> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  const events: ProviderCliInstallEvent[] = [];
-  let buffer = "";
-
-  while (true) {
-    const result = await reader.read();
-
-    if (result.done) {
-      break;
-    }
-
-    buffer += decoder.decode(result.value, { stream: true });
-    buffer = collectProviderCliInstallEventLines(buffer, events, onEvent);
-  }
-
-  buffer += decoder.decode();
-  handleProviderCliInstallEventLine(buffer, events, onEvent);
-
-  return events;
-}
-
-function failProviderInstallationVerification(args: {
-  providerId: string;
-  events: ProviderCliInstallEvent[];
-  message: string;
-}): ProviderCliInstallEvent[] {
-  const verifiedEvents = [...args.events];
-
-  const completedIndex = verifiedEvents.findIndex(
-    (event) => event.type === "completed" && event.success,
-  );
-
-  const completedEvent = verifiedEvents[completedIndex];
-
-  if (completedEvent?.type !== "completed") {
-    return args.events;
-  }
-
-  verifiedEvents[completedIndex] = { ...completedEvent, success: false };
-  verifiedEvents.splice(completedIndex, 0, {
-    type: "error",
-    provider: args.providerId,
-    code: "provider_installation_verification_failed",
-    message: args.message,
-  });
-
-  return verifiedEvents;
-}
-
-function installationVerificationPassed(
-  verification: ProviderInstallationVerification,
-  status: ProviderInstallationStatus,
-): boolean {
-  switch (verification.kind) {
-    case "installed":
-      return status.installed;
-    case "version_at_least": {
-      const actual =
-        status.currentVersion === null
-          ? null
-          : semver.valid(status.currentVersion);
-
-      const expected = semver.valid(verification.version);
-
-      return (
-        actual !== null && expected !== null && semver.gte(actual, expected)
-      );
-    }
-
-    case "version_changed": {
-      const actual = status.currentVersion;
-
-      if (actual === null) return false;
-      const parsedActual = semver.valid(actual);
-      const parsedPrevious = semver.valid(verification.previousVersion);
-
-      return parsedActual !== null && parsedPrevious !== null
-        ? semver.gt(parsedActual, parsedPrevious)
-        : actual !== verification.previousVersion;
-    }
-  }
-
-  return false;
-}
-
-async function runProviderInstallationOnHost(
-  command: CommandOf<"provider.installation.run">,
-  options: CommandDispatchOptions,
-): Promise<HostDaemonOnlineRpcResult<"provider.installation.run">> {
-  const admission = requireServerMove(options);
-
-  if (
-    !admission.tryAcquireProviderUpdateHold(
-      options.runtimeUpdateOwnCommands ?? 0,
-    )
-  )
-    throw new ExpectedCommandDispatchError(
-      "runtime_update_busy",
-      runtimeUpdateBusyMessage(
-        admission,
-        options.runtimeUpdateOwnCommands ?? 0,
-        null,
-        [],
-        "provider",
-      ),
-    );
-
-  try {
-    return await executeProviderInstallationOnHost(command, options);
-  } finally {
-    admission.releaseRuntimeUpdateHold();
-  }
-}
-
-async function executeProviderInstallationOnHost(
-  command:
-    | CommandOf<"provider.installation.run">
-    | CommandOf<"provider.installation.start">,
-  options: CommandDispatchOptions,
-  callbacks?: {
-    onVerifying: () => void;
-    onEvent: (event: ProviderCliInstallEvent) => void;
-  },
-): Promise<HostDaemonOnlineRpcResult<"provider.installation.run">> {
-  try {
-    const env = providerCliEnvFromShellEnv(
-      options.runtimeManager.getShellEnv(),
-    );
-
-    const bridgeLaunch = await resolveRuntimeBridgeLaunch(
-      command.bridgeLaunch,
-      options,
-    );
-
-    const maintenanceArgs = {
-      providerId: command.providerId,
-      bridgeLaunch,
-    };
-
-    const run = await options.providerInstallationRun({
-      ...maintenanceArgs,
-      action: command.action,
-    });
-
-    if (!run.available) {
-      return {
-        events: [
-          {
-            type: "error",
-            provider: command.providerId,
-            code: "provider_installation_unavailable",
-            message: run.message,
-          },
-        ],
-      };
-    }
-
-    const stream =
-      options.streamProviderInstallation ?? streamProviderInstallation;
-
-    let events = await readProviderCliInstallEvents(
-      stream({
-        providerId: command.providerId,
-        plan: run.command,
-        env,
-      }),
-      callbacks?.onEvent,
-    );
-
-    if (events.some((event) => event.type === "completed" && event.success)) {
-      callbacks?.onVerifying();
-
-      try {
-        const status =
-          await options.providerInstallationStatus(maintenanceArgs);
-
-        if (!installationVerificationPassed(run.verification, status)) {
-          events = failProviderInstallationVerification({
-            providerId: command.providerId,
-            events,
-            message: `${command.providerId} ${command.action} exited successfully, but the provider could not verify the installed result.`,
-          });
-        }
-      } catch {
-        events = failProviderInstallationVerification({
-          providerId: command.providerId,
-          events,
-          message: `${command.providerId} ${command.action} exited successfully, but its installation status could not be verified.`,
-        });
-      }
-    }
-
-    if (events.some((event) => event.type === "completed" && event.success)) {
-      await options.runtimeManager.invalidateProviderMaintenanceRuntime();
-    }
-
-    return { events };
-  } catch (error) {
-    if (error instanceof ProviderInstallationInProgressError) {
-      return {
-        events: [
-          {
-            type: "error",
-            provider: command.providerId,
-            code: "provider_installation_in_progress",
-            message: error.message,
-          },
-        ],
-      };
-    }
-
-    throw error;
-  }
-}
-
-interface ProviderInstallationOperationEntry {
-  command: CommandOf<"provider.installation.start">;
-  operation: ProviderInstallationOperation;
-}
-
-const providerInstallationOperations = new WeakMap<
-  ServerMoveService,
-  Map<string, ProviderInstallationOperationEntry>
->();
-
-const PROVIDER_INSTALLATION_OPERATION_MAX_ENTRIES = 32;
-
-function installationOperationSnapshot(
-  operation: ProviderInstallationOperation,
-): ProviderInstallationOperation {
-  return {
-    ...operation,
-    events: operation.events
-      .filter(
-        (event) =>
-          event.type !== "completed" ||
-          operation.state === "completed" ||
-          operation.state === "failed",
-      )
-      .map((event) => ({ ...event })),
-  };
-}
-
-async function settleProviderInstallationOperation(args: {
-  entry: ProviderInstallationOperationEntry;
-  options: CommandDispatchOptions;
-  admission: ServerMoveService;
-}): Promise<void> {
-  const { entry, options, admission } = args;
-  const { command, operation } = entry;
-  let state: "completed" | "failed" = "failed";
-
-  try {
-    const result = await executeProviderInstallationOnHost(command, options, {
-      onVerifying: () => {
-        operation.state = "verifying";
-      },
-      onEvent: (event) => {
-        operation.events.push(event);
-      },
-    });
-
-    operation.events = result.events;
-    state = result.events.some(
-      (event) => event.type === "completed" && event.success,
-    )
-      ? "completed"
-      : "failed";
-  } catch (error) {
-    operation.events = operation.events.map((event) =>
-      event.type === "completed" ? { ...event, success: false } : event,
-    );
-    operation.events.push({
-      type: "error",
-      provider: command.providerId,
-      code: getErrorCode(error),
-      message: error instanceof Error ? error.message : String(error),
-    });
-  } finally {
-    try {
-      admission.releaseRuntimeUpdateHold(command.operationId);
-    } catch (error) {
-      state = "failed";
-      operation.events = operation.events.map((event) =>
-        event.type === "completed" ? { ...event, success: false } : event,
-      );
-      operation.events.push({
-        type: "error",
-        provider: command.providerId,
-        code: getErrorCode(error),
-        message: error instanceof Error ? error.message : String(error),
-      });
-      options.logger.warn(
-        { err: error, operationId: command.operationId },
-        "Provider installation admission could not be released",
-      );
-    }
-
-    operation.state = state;
-  }
-}
-
-async function startProviderInstallationOnHost(
-  command: CommandOf<"provider.installation.start">,
-  options: CommandDispatchOptions,
-): Promise<ProviderInstallationOperation> {
-  const admission = requireServerMove(options);
-  let operations = providerInstallationOperations.get(admission);
-
-  if (operations === undefined) {
-    operations = new Map();
-    providerInstallationOperations.set(admission, operations);
-  }
-
-  const previous = operations.get(command.operationId);
-
-  if (previous !== undefined) {
-    if (!isDeepStrictEqual(previous.command, command))
-      throw new ExpectedCommandDispatchError(
-        "provider_installation_operation_conflict",
-        "Installation operation already exists with different inputs",
-      );
-
-    return installationOperationSnapshot(previous.operation);
-  }
-
-  if (
-    admission.runtimeUpdateStatus().held ||
-    !admission.tryAcquireProviderUpdateHold(
-      options.runtimeUpdateOwnCommands ?? 0,
-      command.operationId,
-    )
-  )
-    throw new ExpectedCommandDispatchError(
-      "runtime_update_busy",
-      runtimeUpdateBusyMessage(
-        admission,
-        options.runtimeUpdateOwnCommands ?? 0,
-        command.operationId,
-        [],
-        "provider",
-      ),
-    );
-
-  for (const [operationId, entry] of operations) {
-    if (operations.size < PROVIDER_INSTALLATION_OPERATION_MAX_ENTRIES) break;
-
-    if (
-      entry.operation.state === "completed" ||
-      entry.operation.state === "failed"
-    ) {
-      operations.delete(operationId);
-    }
-  }
-
-  const entry: ProviderInstallationOperationEntry = {
-    command,
-    operation: {
-      operationId: command.operationId,
-      providerId: command.providerId,
-      action: command.action,
-      state: "installing",
-      events: [],
-    },
-  };
-
-  operations.set(command.operationId, entry);
-  void settleProviderInstallationOperation({ entry, options, admission });
-
-  return installationOperationSnapshot(entry.operation);
-}
-
 async function withRetainedThreadEnvironment<TResult>(
   command: CommandOf<
     | "thread.rewind.discard"
@@ -610,57 +185,23 @@ async function withRetainedThreadEnvironment<TResult>(
   }
 }
 
-function requireServerMove(options: CommandDispatchOptions): ServerMoveService {
-  if (!options.serverMove) {
-    throw new Error("Server move is unavailable on this daemon");
+function requirePreviewTransport(options: CommandDispatchOptions) {
+  if (options.previewTransport === undefined) {
+    throw new Error("Preview transport is unavailable");
   }
 
-  return options.serverMove;
+  return options.previewTransport;
 }
 
-function runtimeUpdateBusyMessage(
-  admission: ServerMoveService,
-  ownCommands: number,
-  ownerId: string | null,
-  pluginIds: string[],
-  scope: WorkerUpdateScope = "runtime",
-): string {
-  const status = admission.runtimeUpdateStatus(scope);
+function requireManagedPreviews(options: CommandDispatchOptions) {
+  if (options.managedPreviews === undefined) {
+    throw new ExpectedCommandDispatchError(
+      "preview_unavailable",
+      "Managed previews are unavailable",
+    );
+  }
 
-  const blockers = [
-    ...(status.held && status.holdOwner !== ownerId
-      ? ["another update holds admission"]
-      : []),
-    ...(status.directProbe ? ["direct probe"] : []),
-    ...(status.activation ? ["server activation"] : []),
-    ...(status.activity === null
-      ? ["activity unknown"]
-      : Object.entries(status.activity).flatMap(([kind, count]) => {
-          if (count === undefined) return [];
-
-          if (!Number.isSafeInteger(count) || count < 0)
-            return [`${kind} invalid`];
-
-          if (
-            scope === "provider" &&
-            (kind === "terminals" ||
-              kind === "previews" ||
-              kind === "pluginHosts")
-          )
-            return [];
-          const busy = kind === "commands" ? count - ownCommands : count;
-
-          if (busy <= 0) return [];
-
-          return kind === "pluginHosts" && pluginIds.length > 0
-            ? [`${kind} ${String(busy)} (${pluginIds.join(", ")})`]
-            : [`${kind} ${String(busy)}`];
-        })),
-  ];
-
-  return blockers.length === 0
-    ? `Worker activity prevents a ${scope} update`
-    : `Worker activity prevents a ${scope} update: ${blockers.join(", ")}`;
+  return options.managedPreviews;
 }
 
 async function forwardDesktopBrowserCommand<
@@ -1056,23 +597,10 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
 
     return options.terminals.foreground(command.terminalId);
   },
-  "host.preview.status": async (command, options) => {
-    if (options.managedPreviews === undefined) {
-      throw new ExpectedCommandDispatchError(
-        "preview_unavailable",
-        "Managed previews are unavailable",
-      );
-    }
-
-    return options.managedPreviews.status(command.preview);
-  },
+  "host.preview.status": async (command, options) =>
+    requireManagedPreviews(options).status(command.preview),
   "host.preview.ensure": async (command, options) => {
-    if (options.managedPreviews === undefined) {
-      throw new ExpectedCommandDispatchError(
-        "preview_unavailable",
-        "Managed previews are unavailable",
-      );
-    }
+    const previews = requireManagedPreviews(options);
 
     await requireResolvedWorkspaceForCommand({
       environmentId: command.preview.environmentId,
@@ -1080,41 +608,18 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
       runtimeManager: options.runtimeManager,
     });
 
-    return options.managedPreviews.ensure(
-      command.preview,
-      command.contributedEnv,
-    );
+    return previews.ensure(command.preview, command.contributedEnv);
   },
-  "preview.http": async (command, options) => {
-    if (options.previewTransport === undefined)
-      throw new Error("Preview transport is unavailable");
-
-    return options.previewTransport.http(command);
-  },
-  "preview.socket.open": async (command, options) => {
-    if (options.previewTransport === undefined)
-      throw new Error("Preview transport is unavailable");
-
-    return options.previewTransport.open(command);
-  },
-  "preview.socket.read": async (command, options) => {
-    if (options.previewTransport === undefined)
-      throw new Error("Preview transport is unavailable");
-
-    return options.previewTransport.read(command);
-  },
-  "preview.socket.write": async (command, options) => {
-    if (options.previewTransport === undefined)
-      throw new Error("Preview transport is unavailable");
-
-    return options.previewTransport.write(command);
-  },
-  "preview.socket.close": async (command, options) => {
-    if (options.previewTransport === undefined)
-      throw new Error("Preview transport is unavailable");
-
-    return options.previewTransport.close(command);
-  },
+  "preview.http": (command, options) =>
+    requirePreviewTransport(options).http(command),
+  "preview.socket.open": (command, options) =>
+    requirePreviewTransport(options).open(command),
+  "preview.socket.read": (command, options) =>
+    requirePreviewTransport(options).read(command),
+  "preview.socket.write": (command, options) =>
+    requirePreviewTransport(options).write(command),
+  "preview.socket.close": async (command, options) =>
+    requirePreviewTransport(options).close(command),
   "runtime_update.acquire": async (command, options) => {
     const admission = requireServerMove(options);
     const ownCommands = options.runtimeUpdateOwnCommands ?? 0;
@@ -1340,24 +845,7 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
   },
   "provider.installation.run": runProviderInstallationOnHost,
   "provider.installation.start": startProviderInstallationOnHost,
-  "provider.installation.get": async (command, options) => {
-    const admission = requireServerMove(options);
-
-    const entry = providerInstallationOperations
-      .get(admission)
-      ?.get(command.operationId);
-
-    const { held, holdOwner } = admission.runtimeUpdateStatus();
-
-    return {
-      operation:
-        entry === undefined
-          ? null
-          : installationOperationSnapshot(entry.operation),
-      held,
-      holdOwner,
-    };
-  },
+  "provider.installation.get": getProviderInstallationOnHost,
   "workspace.status": readAvailableWorkspace,
   "workspace.diff": readAvailableWorkspace,
   "workspace.diffFiles": readAvailableWorkspace,

@@ -1,10 +1,8 @@
 import { resolve } from "node:path";
 import { Command } from "commander";
 import type { PluginMarketplace } from "@omnyo/server-contract";
-import { action } from "../action.js";
-import { createCliOmnyoSdk } from "../client.js";
 import { renderBorderlessTable } from "../table.js";
-import { outputJson, type JsonOutputOptions } from "./helpers.js";
+import { renderResult, sdkAction, type JsonOutputOptions } from "./helpers.js";
 
 function normalizeSource(source: string): string {
   const trimmed = source.trim();
@@ -60,31 +58,27 @@ export function registerMarketplaceCommands(
     )
     .option("--json", "Output JSON")
     .action(
-      action(
+      sdkAction(
+        getUrl,
         async (
+          sdk,
           source: string,
           opts: JsonOutputOptions & { subdirectory?: string },
         ) => {
-          const added = await createCliOmnyoSdk(
-            getUrl(),
-          ).plugins.marketplaces.add({
+          const added = await sdk.plugins.marketplaces.add({
             source: normalizeSource(source),
             ...(opts.subdirectory === undefined
               ? {}
               : { subdirectory: opts.subdirectory }),
           });
 
-          if (opts.json) {
-            outputJson(opts, added);
-
-            return;
-          }
-
-          console.log(`Added marketplace ${added.name}:`);
-          printMarketplace(added);
-          console.log(
-            `Adding a marketplace installs nothing. Install an entry with \`omnyo plugin install <id>@${added.name}\`.`,
-          );
+          renderResult(opts, added, (item) => {
+            console.log(`Added marketplace ${item.name}:`);
+            printMarketplace(item);
+            console.log(
+              `Adding a marketplace installs nothing. Install an entry with \`omnyo plugin install <id>@${item.name}\`.`,
+            );
+          });
         },
       ),
     );
@@ -94,50 +88,45 @@ export function registerMarketplaceCommands(
     .description("List the marketplaces Omnyo reads catalogs from")
     .option("--json", "Output JSON")
     .action(
-      action(async (opts: JsonOutputOptions) => {
-        const marketplaces =
-          await createCliOmnyoSdk(getUrl()).plugins.marketplaces.list();
+      sdkAction(getUrl, async (sdk, opts: JsonOutputOptions) => {
+        const marketplaces = await sdk.plugins.marketplaces.list();
 
-        if (opts.json) {
-          outputJson(opts, marketplaces);
+        renderResult(opts, marketplaces, (entries) => {
+          const showSubdirectory = entries.some(
+            (entry) => entry.subdirectory !== null,
+          );
 
-          return;
-        }
-
-        const showSubdirectory = marketplaces.some(
-          (entry) => entry.subdirectory !== null,
-        );
-
-        console.log(
-          renderBorderlessTable(
-            {
-              head: [
-                "Name",
-                "Source",
-                ...(showSubdirectory ? ["Subdirectory"] : []),
-                "Entries",
-                "Refreshed",
-              ],
-              colWidths: [
-                26,
-                showSubdirectory ? 42 : 58,
-                ...(showSubdirectory ? [16] : []),
-                9,
-                26,
-              ],
-              trimTrailingWhitespace: true,
-            },
-            marketplaces.map((entry) => [
-              entry.official ? `${entry.name} (official)` : entry.name,
-              entry.source,
-              ...(showSubdirectory ? [entry.subdirectory ?? ""] : []),
-              String(entry.entryCount),
-              entry.lastError === null
-                ? formatTimestamp(entry.lastRefreshAt)
-                : `failed: ${entry.lastError}`,
-            ]),
-          ),
-        );
+          console.log(
+            renderBorderlessTable(
+              {
+                head: [
+                  "Name",
+                  "Source",
+                  ...(showSubdirectory ? ["Subdirectory"] : []),
+                  "Entries",
+                  "Refreshed",
+                ],
+                colWidths: [
+                  26,
+                  showSubdirectory ? 42 : 58,
+                  ...(showSubdirectory ? [16] : []),
+                  9,
+                  26,
+                ],
+                trimTrailingWhitespace: true,
+              },
+              entries.map((entry) => [
+                entry.official ? `${entry.name} (official)` : entry.name,
+                entry.source,
+                ...(showSubdirectory ? [entry.subdirectory ?? ""] : []),
+                String(entry.entryCount),
+                entry.lastError === null
+                  ? formatTimestamp(entry.lastRefreshAt)
+                  : `failed: ${entry.lastError}`,
+              ]),
+            ),
+          );
+        });
       }),
     );
 
@@ -148,27 +137,26 @@ export function registerMarketplaceCommands(
     )
     .option("--json", "Output JSON")
     .action(
-      action(async (name: string | undefined, opts: JsonOutputOptions) => {
-        const results = await createCliOmnyoSdk(
-          getUrl(),
-        ).plugins.marketplaces.refresh(name === undefined ? {} : { name });
-
-        if (opts.json) {
-          outputJson(opts, results);
-
-          return;
-        }
-
-        for (const result of results) {
-          console.log(
-            result.ok
-              ? `${result.name}: ${result.marketplace.entryCount} entries`
-              : `${result.name}: refresh failed (${result.error ?? "unknown error"}); keeping the last catalog`,
+      sdkAction(
+        getUrl,
+        async (sdk, name: string | undefined, opts: JsonOutputOptions) => {
+          const results = await sdk.plugins.marketplaces.refresh(
+            name === undefined ? {} : { name },
           );
-        }
 
-        if (results.some((result) => !result.ok)) process.exit(1);
-      }),
+          renderResult(opts, results, (items) => {
+            for (const result of items) {
+              console.log(
+                result.ok
+                  ? `${result.name}: ${result.marketplace.entryCount} entries`
+                  : `${result.name}: refresh failed (${result.error ?? "unknown error"}); keeping the last catalog`,
+              );
+            }
+
+            if (items.some((result) => !result.ok)) process.exit(1);
+          });
+        },
+      ),
     );
 
   marketplace
@@ -178,23 +166,17 @@ export function registerMarketplaceCommands(
     )
     .option("--json", "Output JSON")
     .action(
-      action(async (name: string, opts: JsonOutputOptions) => {
-        const removed = await createCliOmnyoSdk(
-          getUrl(),
-        ).plugins.marketplaces.remove({ name });
+      sdkAction(getUrl, async (sdk, name: string, opts: JsonOutputOptions) => {
+        const removed = await sdk.plugins.marketplaces.remove({ name });
 
-        if (opts.json) {
-          outputJson(opts, removed);
+        renderResult(opts, removed, (item) => {
+          console.log(`Removed marketplace ${name}.`);
 
-          return;
-        }
-
-        console.log(`Removed marketplace ${name}.`);
-
-        if (removed.convertedPluginIds.length === 0) return;
-        console.log(
-          `Kept as direct installs: ${removed.convertedPluginIds.join(", ")}`,
-        );
+          if (item.convertedPluginIds.length === 0) return;
+          console.log(
+            `Kept as direct installs: ${item.convertedPluginIds.join(", ")}`,
+          );
+        });
       }),
     );
 }

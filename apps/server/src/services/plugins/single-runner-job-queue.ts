@@ -18,12 +18,16 @@ export interface SingleRunnerJobQueueOptions<
   notifyChanged: () => void;
   now?: () => number;
   finishedRetentionMs?: number;
-  isQueued: (job: TJob) => boolean;
+  isQueued?: (job: TJob) => boolean;
   isActive: (job: TJob) => boolean;
   execute: (
     entry: SingleRunnerJobEntry<TJob, TExtra>,
     update: (job: TJob) => void,
   ) => Promise<void>;
+}
+
+export function jobErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export interface SingleRunnerJobQueue<TJob extends { id: string }, TExtra> {
@@ -77,9 +81,11 @@ export function createSingleRunnerJobQueue<TJob extends { id: string }, TExtra>(
   function pump(): void {
     if (current !== null) return;
 
-    const next = [...entries.values()].find((entry) =>
-      options.isQueued(entry.job),
-    );
+    const isQueued =
+      options.isQueued ??
+      ((job: TJob) => (job as { state?: string }).state === "queued");
+
+    const next = [...entries.values()].find((entry) => isQueued(entry.job));
 
     if (next === undefined) return;
     current = next;

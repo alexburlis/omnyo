@@ -29,7 +29,7 @@ import { RuntimeManager } from "./runtime-manager.js";
 import {
   createFixture as createServerMoveFixture,
   registerServerMoveFixtureCleanup,
-} from "./server-move/test-fixture.js";
+} from "../test/server-move/test-fixture.js";
 import { stageInjectedSkillSources } from "./injected-skills.js";
 
 const WORKSPACE_PATH = "/tmp/omnyo-command-dispatch-test";

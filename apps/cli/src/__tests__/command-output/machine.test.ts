@@ -7,6 +7,7 @@ import {
   stubServerApi,
 } from "../helpers/command-output-harness.js";
 import type { CommandRegistrar } from "../helpers/command-output-harness.js";
+import { makeHost } from "../helpers/command-output-fixtures.js";
 import {
   formatMachineLastSeen,
   registerMachineCommands,
@@ -14,48 +15,14 @@ import {
 } from "../../commands/machine.js";
 
 const hosts: Host[] = [
-  {
-    id: "host-primary",
-    name: "workstation",
-    type: "persistent",
-    status: "connected",
-    machineProviderId: null,
-    lifecycle: {
-      phase: "active",
-      suspendedAt: null,
-      message: null,
-      pendingLog: "",
-      teardown: null,
-    },
-    maxPermissionMode: "full",
-    availability: "available",
-    lastSeenAt: 1_700_000_000_000,
-    lastRejectedProtocolVersion: null,
-    runtimeVersion: null,
-    createdAt: 1,
-    updatedAt: 2,
-  },
-  {
+  makeHost({ id: "host-primary", name: "workstation" }),
+  makeHost({
     id: "host-remote",
     name: "laptop",
-    type: "persistent",
     status: "disconnected",
     machineProviderId: "ssh",
-    lifecycle: {
-      phase: "active",
-      suspendedAt: null,
-      message: null,
-      pendingLog: "",
-      teardown: null,
-    },
-    maxPermissionMode: "full",
-    availability: "available",
     lastSeenAt: null,
-    lastRejectedProtocolVersion: null,
-    runtimeVersion: null,
-    createdAt: 1,
-    updatedAt: 2,
-  },
+  }),
 ];
 
 const creating: Host = {

@@ -1,39 +1,27 @@
+import { ipcMain } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerDesktopClipboardIpc } from "../src/desktop-clipboard.js";
 import { OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL } from "../src/desktop-window-command-ipc.js";
+import { asFakeIpcMain, createFakeIpcEvent } from "./helpers/fake-electron.js";
 
-const mock = vi.hoisted(() => {
-  type Handler = (
-    event: {
-      sender: {
-        id: number;
-        mainFrame: { url: string };
-        isDestroyed(): boolean;
-      };
-      senderFrame: { url: string } | null;
-    },
-    payload: unknown,
-  ) => Promise<void>;
+const mock = vi.hoisted(() => ({
+  write: vi.fn(async (_items: unknown[]) => {}),
+  writeText: vi.fn(async (_text: string) => {}),
+}));
 
-  const handlers = new Map<string, Handler>();
+vi.mock("electron", async () => {
+  const { createFakeIpcMain } = await import("./helpers/fake-electron.js");
 
   return {
-    handlers,
-    write: vi.fn(async (_items: unknown[]) => {}),
-    writeText: vi.fn(async (_text: string) => {}),
-    handle: vi.fn((channel: string, handler: Handler) => {
-      handlers.set(channel, handler);
-    }),
+    clipboard: { write: mock.write, writeText: mock.writeText },
+    ClipboardItem: class {
+      constructor(readonly items: Record<string, string>) {}
+    },
+    ipcMain: createFakeIpcMain(),
   };
 });
 
-vi.mock("electron", () => ({
-  clipboard: { write: mock.write, writeText: mock.writeText },
-  ClipboardItem: class {
-    constructor(readonly items: Record<string, string>) {}
-  },
-  ipcMain: { handle: mock.handle },
-}));
+const fakeIpc = asFakeIpcMain(ipcMain);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -47,17 +35,13 @@ function request(
   id: number,
   payload: unknown,
   options?: { url?: string; subframe?: boolean },
-): Promise<void> {
-  const handler = mock.handlers.get(OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL);
-
-  if (handler === undefined) throw new Error("clipboard handler missing");
-  const mainFrame = { url: options?.url ?? "https://app.omnyo.test/thread/1" };
-
-  return handler(
-    {
-      sender: { id, mainFrame, isDestroyed: () => false },
-      senderFrame: options?.subframe ? { url: mainFrame.url } : mainFrame,
-    },
+): Promise<unknown> {
+  return fakeIpc.invoke(
+    OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL,
+    createFakeIpcEvent(id, {
+      url: options?.url ?? "https://app.omnyo.test/thread/1",
+      subframe: options?.subframe,
+    }),
     payload,
   );
 }

@@ -16,7 +16,7 @@ import {
   providerCliInstallEventSchema,
   type ProviderCliInstallEvent,
 } from "@omnyo/host-daemon-contract";
-import { streamProviderInstallation } from "./provider-installation.js";
+import { streamProviderInstallation } from "../src/provider-installation.js";
 
 interface NativeProofReport {
   status: "running" | "passed" | "failed";

@@ -157,6 +157,82 @@ function prepareComposerTurnSend<
   );
 }
 
+function cleanupComposerTransport(variables: object): void {
+  composerTransports.get(variables)?.cancel();
+  composerTransports.delete(variables);
+  composerInputPreparations.delete(variables);
+}
+
+function prepareComposerTurnSendFromRequest<
+  T extends {
+    id: string;
+    requestId?: ClientTurnRequestId;
+    sendReservation?: ComposerSendSlot;
+    prepareInput?: () => Promise<PromptInput[]>;
+  },
+>(queryClient: QueryClient, { sendReservation, prepareInput, ...request }: T) {
+  return prepareComposerTurnSend(
+    queryClient,
+    request,
+    sendReservation,
+    prepareInput,
+  );
+}
+
+function prepareComposerSendFromRequest<
+  T extends {
+    id: string;
+    sendReservation?: ComposerSendSlot;
+    prepareInput?: () => Promise<PromptInput[]>;
+  },
+>(queryClient: QueryClient, { sendReservation, prepareInput, ...request }: T) {
+  return prepareComposerSend(
+    queryClient,
+    request,
+    sendReservation,
+    prepareInput,
+  );
+}
+
+function usePreparedComposerMutation<
+  TData,
+  TVariables extends { id: string },
+  TPreparedVariables extends { id: string },
+  TContext,
+>(
+  createOptions: (
+    queryClient: QueryClient,
+  ) => MutationOptions<TData, Error, TPreparedVariables, TContext>,
+  prepare: (
+    queryClient: QueryClient,
+    variables: TVariables,
+  ) => TPreparedVariables,
+) {
+  const queryClient = useQueryClient();
+  const mutation = useMutation(createOptions(queryClient));
+  const sendAsync = mutation.mutateAsync;
+  const send = mutation.mutate;
+
+  const mutateAsync = useCallback(
+    (variables: TVariables, options?: Parameters<typeof sendAsync>[1]) =>
+      sendAsync(prepare(queryClient, variables), options),
+    [prepare, queryClient, sendAsync],
+  );
+
+  const mutate = useCallback(
+    (variables: TVariables, options?: Parameters<typeof send>[1]) =>
+      send(prepare(queryClient, variables), options),
+    [prepare, queryClient, send],
+  );
+
+  const reserve = useCallback(
+    (threadId: string) => reserveComposerSend(queryClient, threadId),
+    [queryClient],
+  );
+
+  return { ...mutation, mutate, mutateAsync, reserve };
+}
+
 interface CreateThreadQueuedMessageMutationRequest extends CreateQueuedMessageRequest {
   id: string;
   sendReservation?: ComposerSendSlot;
@@ -308,6 +384,20 @@ interface ThreadMessageMutationSource<Transport> {
   notifiesComposer: boolean;
 }
 
+function runWithPreparedComposerInput<
+  TVariables extends { input: PromptInput[] },
+  TResult,
+>(
+  variables: TVariables,
+  buildRequest: (input: PromptInput[]) => Promise<TResult>,
+): Promise<TResult> {
+  return runComposerSend(variables, (preparedInput) => {
+    if (preparedInput !== undefined) variables.input = preparedInput;
+
+    return buildRequest(variables.input);
+  });
+}
+
 function threadMessageSendMutation({
   notifiesComposer,
   queryClient,
@@ -356,11 +446,9 @@ function threadMessageSendMutation({
         ...(messageSource === undefined ? {} : { messageSource }),
       };
 
-      return runComposerSend(variables, (preparedInput) => {
-        if (preparedInput !== undefined) variables.input = preparedInput;
-
-        return transport({ ...request, input: variables.input });
-      });
+      return runWithPreparedComposerInput(variables, (resolvedInput) =>
+        transport({ ...request, input: resolvedInput }),
+      );
     },
     onMutate: (variables) =>
       beginSendThreadMessageTransaction({
@@ -368,9 +456,7 @@ function threadMessageSendMutation({
         request: variables,
       }),
     onError: (_error, variables, context) => {
-      composerTransports.get(variables)?.cancel();
-      composerTransports.delete(variables);
-      composerInputPreparations.delete(variables);
+      cleanupComposerTransport(variables);
       rollbackSendThreadMessageTransaction({
         queryClient,
         request: variables,
@@ -432,11 +518,9 @@ function threadQueuedMessageCreateMutation({
         ...(messageSource === undefined ? {} : { messageSource }),
       };
 
-      return runComposerSend(variables, (preparedInput) => {
-        if (preparedInput !== undefined) variables.input = preparedInput;
-
-        return transport({ ...request, input: variables.input });
-      });
+      return runWithPreparedComposerInput(variables, (resolvedInput) =>
+        transport({ ...request, input: resolvedInput }),
+      );
     },
     onMutate: (variables) =>
       beginCreateQueuedMessageTransaction({
@@ -444,9 +528,7 @@ function threadQueuedMessageCreateMutation({
         request: variables,
       }),
     onError: (_error, variables, context) => {
-      composerTransports.get(variables)?.cancel();
-      composerTransports.delete(variables);
-      composerInputPreparations.delete(variables);
+      cleanupComposerTransport(variables);
       rollbackCreateQueuedMessageTransaction({
         queryClient,
         request: variables,
@@ -532,65 +614,15 @@ export function runThreadQueuedMessageCreate({
 }
 
 export function useSendThreadMessage() {
-  const queryClient = useQueryClient();
-
-  const mutation = useMutation(
-    threadMessageSendMutation({
-      notifiesComposer: true,
-      queryClient,
-      transport: (args) => sdk.threads.send(args),
-    }),
+  return usePreparedComposerMutation(
+    (queryClient) =>
+      threadMessageSendMutation({
+        notifiesComposer: true,
+        queryClient,
+        transport: (args) => sdk.threads.send(args),
+      }),
+    prepareComposerTurnSendFromRequest<SendThreadMessageMutationRequest>,
   );
-
-  const sendAsync = mutation.mutateAsync;
-  const send = mutation.mutate;
-
-  const mutateAsync = useCallback(
-    (
-      variables: SendThreadMessageMutationRequest,
-      options?: Parameters<typeof sendAsync>[1],
-    ) => {
-      const { sendReservation, prepareInput, ...request } = variables;
-
-      return sendAsync(
-        prepareComposerTurnSend(
-          queryClient,
-          request,
-          sendReservation,
-          prepareInput,
-        ),
-        options,
-      );
-    },
-    [sendAsync, queryClient],
-  );
-
-  const mutate = useCallback(
-    (
-      variables: SendThreadMessageMutationRequest,
-      options?: Parameters<typeof send>[1],
-    ) => {
-      const { sendReservation, prepareInput, ...request } = variables;
-
-      return send(
-        prepareComposerTurnSend(
-          queryClient,
-          request,
-          sendReservation,
-          prepareInput,
-        ),
-        options,
-      );
-    },
-    [send, queryClient],
-  );
-
-  const reserve = useCallback(
-    (threadId: string) => reserveComposerSend(queryClient, threadId),
-    [queryClient],
-  );
-
-  return { ...mutation, mutate, mutateAsync, reserve };
 }
 
 export function useEditThreadMessage() {
@@ -637,65 +669,15 @@ export function useEditThreadMessage() {
 }
 
 export function useCreateThreadQueuedMessage() {
-  const queryClient = useQueryClient();
-
-  const mutation = useMutation(
-    threadQueuedMessageCreateMutation({
-      notifiesComposer: true,
-      queryClient,
-      transport: (args) => sdk.threads.queuedMessages.create(args),
-    }),
+  return usePreparedComposerMutation(
+    (queryClient) =>
+      threadQueuedMessageCreateMutation({
+        notifiesComposer: true,
+        queryClient,
+        transport: (args) => sdk.threads.queuedMessages.create(args),
+      }),
+    prepareComposerSendFromRequest<CreateThreadQueuedMessageMutationRequest>,
   );
-
-  const sendAsync = mutation.mutateAsync;
-  const send = mutation.mutate;
-
-  const mutateAsync = useCallback(
-    (
-      variables: CreateThreadQueuedMessageMutationRequest,
-      options?: Parameters<typeof sendAsync>[1],
-    ) => {
-      const { sendReservation, prepareInput, ...request } = variables;
-
-      return sendAsync(
-        prepareComposerSend(
-          queryClient,
-          request,
-          sendReservation,
-          prepareInput,
-        ),
-        options,
-      );
-    },
-    [sendAsync, queryClient],
-  );
-
-  const mutate = useCallback(
-    (
-      variables: CreateThreadQueuedMessageMutationRequest,
-      options?: Parameters<typeof send>[1],
-    ) => {
-      const { sendReservation, prepareInput, ...request } = variables;
-
-      return send(
-        prepareComposerSend(
-          queryClient,
-          request,
-          sendReservation,
-          prepareInput,
-        ),
-        options,
-      );
-    },
-    [send, queryClient],
-  );
-
-  const reserve = useCallback(
-    (threadId: string) => reserveComposerSend(queryClient, threadId),
-    [queryClient],
-  );
-
-  return { ...mutation, mutate, mutateAsync, reserve };
 }
 
 export function useUpdateThreadQueuedMessage() {
@@ -735,91 +717,79 @@ export function useUpdateThreadQueuedMessage() {
 }
 
 export function useSendThreadQueuedMessage() {
-  const queryClient = useQueryClient();
+  const { reserve: _reserve, ...mutation } = usePreparedComposerMutation(
+    (
+      queryClient,
+    ): MutationOptions<
+      SendQueuedMessageResponse,
+      Error,
+      SendThreadQueuedMessageMutationRequest & {
+        requestId: ClientTurnRequestId;
+      },
+      RemoveQueuedMessageTransaction
+    > => ({
+      meta: {
+        errorMessage: "Failed to send queued message.",
+        lifecycleOperation: "send_queued_message",
+        showErrorToast: false,
+      },
+      mutationFn: (variables) => {
+        const { id, mode, queuedMessageId, requestId } = variables;
 
-  const mutation = useMutation({
-    meta: {
-      errorMessage: "Failed to send queued message.",
-      lifecycleOperation: "send_queued_message",
-      showErrorToast: false,
-    },
-    mutationFn: (
-      variables: SendThreadQueuedMessageMutationRequest,
-    ): Promise<SendQueuedMessageResponse> => {
-      const { id, mode, queuedMessageId, requestId } = variables;
-
-      return runComposerSend(variables, () =>
-        sdk.threads.queuedMessages.send({
-          threadId: id,
-          queuedMessageId,
-          mode,
-          requestId,
-        }),
-      );
-    },
-    onMutate: async (variables): Promise<RemoveQueuedMessageTransaction> =>
-      beginSendQueuedMessageTransaction({
-        queryClient,
-        request: variables,
-      }),
-    onError: (error, variables, context) => {
-      composerTransports.get(variables)?.cancel();
-      composerTransports.delete(variables);
-      rollbackRemoveQueuedMessageTransaction({
-        queryClient,
-        request: variables,
-        transaction: context,
-      });
-
-      if (isQueuedMessageNotFoundError(error)) {
-        invalidateThreadQueuedMessageSendQueries({
-          queryClient,
-          threadId: variables.id,
-        });
-      }
-    },
-    onSuccess: (data, variables, transaction) => {
-      composerTransports.delete(variables);
-
-      if (data.delivery === "already-sent") {
-        settleQueuedMessageAlreadySent({
+        return runComposerSend(variables, () =>
+          sdk.threads.queuedMessages.send({
+            threadId: id,
+            queuedMessageId,
+            mode,
+            requestId,
+          }),
+        );
+      },
+      onMutate: async (variables) =>
+        beginSendQueuedMessageTransaction({
           queryClient,
           request: variables,
-          transaction,
+        }),
+      onError: (error, variables, context) => {
+        cleanupComposerTransport(variables);
+        rollbackRemoveQueuedMessageTransaction({
+          queryClient,
+          request: variables,
+          transaction: context,
         });
 
-        return;
-      }
+        if (isQueuedMessageNotFoundError(error)) {
+          invalidateThreadQueuedMessageSendQueries({
+            queryClient,
+            threadId: variables.id,
+          });
+        }
+      },
+      onSuccess: (data, variables, transaction) => {
+        composerTransports.delete(variables);
 
-      applyQueuedMessageSendResult({
-        queryClient,
-        request: variables,
-        result: data,
-        transaction,
-      });
-    },
-  });
+        if (data.delivery === "already-sent") {
+          settleQueuedMessageAlreadySent({
+            queryClient,
+            request: variables,
+            transaction,
+          });
 
-  const sendAsync = mutation.mutateAsync;
-  const send = mutation.mutate;
+          return;
+        }
 
-  const mutateAsync = useCallback(
-    (
-      variables: SendThreadQueuedMessageMutationRequest,
-      options?: Parameters<typeof sendAsync>[1],
-    ) => sendAsync(prepareComposerTurnSend(queryClient, variables), options),
-    [queryClient, sendAsync],
+        applyQueuedMessageSendResult({
+          queryClient,
+          request: variables,
+          result: data,
+          transaction,
+        });
+      },
+    }),
+    prepareComposerTurnSend<SendThreadQueuedMessageMutationRequest>,
   );
 
-  const mutate = useCallback(
-    (
-      variables: SendThreadQueuedMessageMutationRequest,
-      options?: Parameters<typeof send>[1],
-    ) => send(prepareComposerTurnSend(queryClient, variables), options),
-    [queryClient, send],
-  );
-
-  return { ...mutation, mutate, mutateAsync };
+  return mutation;
 }
 
 export function useReorderThreadQueuedMessage() {
@@ -1001,32 +971,41 @@ export function useStopThread() {
   });
 }
 
-export function useCancelThreadPlan() {
+function useThreadBannerClearMutation({
+  applyResult,
+  errorMessage,
+  request,
+}: {
+  applyResult: (args: { queryClient: QueryClient; threadId: string }) => void;
+  errorMessage: string;
+  request: (threadId: string) => Promise<unknown>;
+}) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    meta: { errorMessage: "Failed to exit Plan mode." },
+    meta: { errorMessage },
     mutationFn: async (threadId: string) => {
-      await sdk.threads.cancelPlan({ threadId });
+      await request(threadId);
     },
     onSuccess: (_data, threadId) => {
-      applyThreadPlanCancellationResult({ queryClient, threadId });
+      applyResult({ queryClient, threadId });
       invalidateThreadBannerQueries({ queryClient, threadId });
     },
   });
 }
 
-export function useClearThreadGoal() {
-  const queryClient = useQueryClient();
+export function useCancelThreadPlan() {
+  return useThreadBannerClearMutation({
+    errorMessage: "Failed to exit Plan mode.",
+    request: (threadId) => sdk.threads.cancelPlan({ threadId }),
+    applyResult: applyThreadPlanCancellationResult,
+  });
+}
 
-  return useMutation({
-    meta: { errorMessage: "Failed to clear Goal." },
-    mutationFn: async (threadId: string) => {
-      await sdk.threads.clearGoal({ threadId });
-    },
-    onSuccess: (_data, threadId) => {
-      applyThreadGoalClearResult({ queryClient, threadId });
-      invalidateThreadBannerQueries({ queryClient, threadId });
-    },
+export function useClearThreadGoal() {
+  return useThreadBannerClearMutation({
+    errorMessage: "Failed to clear Goal.",
+    request: (threadId) => sdk.threads.clearGoal({ threadId }),
+    applyResult: applyThreadGoalClearResult,
   });
 }

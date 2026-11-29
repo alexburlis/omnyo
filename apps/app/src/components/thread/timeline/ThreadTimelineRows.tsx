@@ -1764,6 +1764,8 @@ function leadingIconForWorkRow(
   return workRowGlyph(row, (glyph): glyph is string => glyph.length > 0);
 }
 
+const noNeverGlyph = (_glyph: string): _glyph is never => false;
+
 function systemOperationLeadingIcon(
   operationKind: TimelineSystemOperationKind,
   parentChangeAction: TimelineParentChange["action"] | null,
@@ -2348,7 +2350,7 @@ function TimelineExpandableRowView({
                   icon={ledgerLeadingIconForRow(row)}
                   fallback={
                     row.kind === "work"
-                      ? workRowGlyph(row, (glyph): glyph is never => false)
+                      ? workRowGlyph(row, noNeverGlyph)
                       : "ListTodo"
                   }
                   iconUrl={leadingIconUrl}
@@ -2375,9 +2377,7 @@ function TimelineExpandableRowView({
       horizontalPadding={horizontalPadding}
       leadingIcon={leadingIcon}
       leadingIconFallback={
-        row.kind === "work"
-          ? workRowGlyph(row, (glyph): glyph is never => false)
-          : undefined
+        row.kind === "work" ? workRowGlyph(row, noNeverGlyph) : undefined
       }
       leadingIconUrl={leadingIconUrl}
       leadingIconStyle={leadingIconStyle}

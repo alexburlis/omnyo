@@ -1,6 +1,6 @@
 import { QueryClient, hashKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFakeSocketFactory } from "../realtime/fake-socket";
+import { createFakeSocketFactory } from "../../../test/helpers/fake-socket";
 import { createMobileRealtime } from "../realtime/mobile-realtime";
 import { installRealtimeInvalidation } from "./realtime-invalidation";
 import { systemConfigQueryKey } from "./query-keys";

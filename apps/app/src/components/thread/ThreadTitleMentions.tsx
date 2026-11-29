@@ -500,7 +500,7 @@ export function isMentionEndBoundary(text: string, index: number): boolean {
     return afterPeriod === undefined || /[\s,;:!?)}\]"'’”]/u.test(afterPeriod);
   }
 
-  return !/[\p{L}\p{N}_.+\/-]/u.test(next);
+  return !/[\p{L}\p{N}_.+/-]/u.test(next);
 }
 
 export function isRawThreadIdEndBoundary(text: string, index: number): boolean {

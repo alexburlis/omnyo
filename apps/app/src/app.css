@@ -1649,8 +1649,7 @@
     @apply -top-1 h-1;
   }
 
-  [data-message-column] [data-markdown-preview],
-  [data-message-body] [data-markdown-preview] {
+  [data-message-column] [data-markdown-preview] {
     font-size: var(--text-prose);
     line-height: var(--text-prose--line-height);
   }

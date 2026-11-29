@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CONNECT_CODE_TTL_MS,
   MAX_PER_ACCOUNT,
@@ -8,7 +8,6 @@ import {
   resolveServerCredential,
   server,
   sha256Hex,
-  user,
 } from "@omnyo/connect-db";
 import {
   LINK_EXPIRED_ROW_PRUNE_LIMIT,
@@ -25,7 +24,6 @@ import {
   suggestServerLabel,
 } from "./account.js";
 import {
-  type AccountRevocation,
   type Deps,
   claimHandle,
   suggestAvailableHandle,
@@ -33,61 +31,36 @@ import {
   disconnectServer,
   redeemConnectCode,
 } from "./api.js";
+import {
+  type AccountDepsHarness,
+  createAccountDepsHarness,
+} from "../../test/helpers/account-harness.js";
 import { CLIENT_IP_HEADER } from "../contracts.js";
-import { openRelayDatabase, type RelayDatabase, type RelayDb } from "../db.js";
-import { sourceMigrationDirectories } from "../migrations.js";
+import type { RelayDb } from "../db.js";
 
-let database: RelayDatabase;
+let harness: AccountDepsHarness;
 
 let db: RelayDb;
 
-let closeTunnel: ReturnType<typeof vi.fn<(label: string) => Promise<void>>>;
+let closeTunnel: AccountDepsHarness["closeTunnel"];
 
 let deps: Deps;
-
-let revocations: AccountRevocation[];
 
 const T0 = Date.UTC(2026, 8, 22, 12);
 
 beforeEach(() => {
-  database = openRelayDatabase(":memory:", sourceMigrationDirectories());
-  db = database.db;
-  revocations = [];
-  closeTunnel = vi.fn<(label: string) => Promise<void>>(async () => {});
-  deps = {
-    db,
-    appUrl: "https://relay.example",
-    serverUrlTemplate: "https://{label}.relay.example",
-    closeTunnel,
-    recordRevocation: (revocation) => {
-      revocations.push(revocation);
-    },
-    tunnelConnected: null,
-  };
+  harness = createAccountDepsHarness();
+  ({ db, closeTunnel, deps } = harness);
 });
 
 afterEach(() => {
-  database.close();
+  harness.close();
 });
 
-function seedUser(
+const seedUser = (
   id: string,
   over: { githubLogin?: string; image?: string } = {},
-): void {
-  const now = new Date();
-  db.insert(user)
-    .values({
-      id,
-      name: `Name ${id}`,
-      email: `${id}@example.com`,
-      emailVerified: true,
-      image: over.image ?? null,
-      githubLogin: over.githubLogin ?? null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
-}
+): void => harness.seedUser(id, over);
 
 const ORIGIN = { clientIp: "203.0.113.7", location: "203.0.113.7" };
 

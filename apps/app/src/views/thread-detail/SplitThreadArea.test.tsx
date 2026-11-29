@@ -4,12 +4,11 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { createStore, Provider as JotaiProvider } from "jotai";
+import { createStore } from "jotai";
 import {
   useContext,
   useEffect,
@@ -18,13 +17,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
-import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { renderWithProviders } from "@/test/renderWithProviders";
 import {
   DIM_INACTIVE_SPLITS_STORAGE_KEY,
   dimInactiveSplitsAtom,
@@ -159,22 +158,11 @@ vi.mock("@/hooks/queries/thread-queries", () => ({
   },
 }));
 
-vi.mock("@/components/commands/AppCommandProvider", () => ({
-  useAppCommandContext: () => undefined,
-  useAppCommandHandler: (command: string, handler: () => boolean) => {
-    commandHandlers.set(command, handler);
-  },
-  useAppCommandShortcut: () => null,
-  useIsAppCommandModifierHeld: () => false,
-  useIndexedAppCommandHandlers: (
-    commands: readonly string[],
-    handler: (index: number) => boolean,
-  ) => {
-    commands.forEach((command, index) =>
-      commandHandlers.set(command, () => handler(index)),
-    );
-  },
-}));
+vi.mock("@/components/commands/AppCommandProvider", async () =>
+  (await import("@/test/mocks/app-commands")).createAppCommandMock({
+    handlers: commandHandlers,
+  }),
+);
 
 vi.mock("react-resizable-panels", async () => {
   const React = await import("react");
@@ -811,40 +799,38 @@ function renderSplitArea(options: {
     store.set(maximizedPaneIdAtom, options.maximizedPaneId);
   }
 
-  render(
-    <TooltipProvider delayDuration={0}>
-      <JotaiProvider store={store}>
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter
-            initialEntries={[...(options.previousPaths ?? []), options.path]}
-          >
-            <RouteNavigationProvider>
-              <WindowTitleBarSlotsContext.Provider
-                value={options.titleBarSlots ?? null}
-              >
-                {options.pluginPanelLifecycle ? (
-                  <PluginPanelLifecycleHarness />
-                ) : options.leavableWorkspace ? (
-                  <LeavableWorkspace />
-                ) : options.routeAwareContent ? (
-                  <RouteAwareSplitArea />
-                ) : (
-                  <SplitThreadArea routeContent={options.routeContent} />
-                )}
-              </WindowTitleBarSlotsContext.Provider>
-              <LocationProbe />
-              {options.chatLinkTo !== undefined ? (
-                <SidebarChatLink href={options.chatLinkTo} />
-              ) : null}
-              {options.externalTo !== undefined ? (
-                <ExternalNav to={options.externalTo} />
-              ) : null}
-              {options.previousPaths !== undefined ? <HistoryBack /> : null}
-            </RouteNavigationProvider>
-          </MemoryRouter>
-        </QueryClientProvider>
-      </JotaiProvider>
-    </TooltipProvider>,
+  renderWithProviders(
+    <RouteNavigationProvider>
+      <WindowTitleBarSlotsContext.Provider
+        value={options.titleBarSlots ?? null}
+      >
+        {options.pluginPanelLifecycle ? (
+          <PluginPanelLifecycleHarness />
+        ) : options.leavableWorkspace ? (
+          <LeavableWorkspace />
+        ) : options.routeAwareContent ? (
+          <RouteAwareSplitArea />
+        ) : (
+          <SplitThreadArea routeContent={options.routeContent} />
+        )}
+      </WindowTitleBarSlotsContext.Provider>
+      <LocationProbe />
+      {options.chatLinkTo !== undefined ? (
+        <SidebarChatLink href={options.chatLinkTo} />
+      ) : null}
+      {options.externalTo !== undefined ? (
+        <ExternalNav to={options.externalTo} />
+      ) : null}
+      {options.previousPaths !== undefined ? <HistoryBack /> : null}
+    </RouteNavigationProvider>,
+    {
+      queryClient,
+      router: {
+        initialEntries: [...(options.previousPaths ?? []), options.path],
+      },
+      store,
+      tooltip: true,
+    },
   );
 
   return store;

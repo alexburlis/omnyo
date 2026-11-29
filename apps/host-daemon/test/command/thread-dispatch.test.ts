@@ -1,10 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { AgentRuntimeOptions } from "@omnyo/agent-runtime";
-import type {
-  HostDaemonBridgeLaunch,
-  HostDaemonCommand,
-} from "@omnyo/host-daemon-contract";
+import type { HostDaemonBridgeLaunch } from "@omnyo/host-daemon-contract";
 import {
   encodeClientTurnRequestIdNumber,
   PROMPT_ATTACHMENT_MAX_BYTES,
@@ -21,6 +18,8 @@ import {
   createFakeRuntime,
   createFakeWorkspace,
   createHarness,
+  createThreadStartCommand,
+  createTurnSubmitCommand,
   makeDispatchOptions,
   makeTempDir,
   DISPATCH_TEST_BRIDGE_LAUNCH,
@@ -63,50 +62,24 @@ describe("thread command dispatch", () => {
       workspacePath: "/tmp/env-loaded",
     });
 
-    const command: Extract<HostDaemonCommand, { type: "thread.start" }> = {
-      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-      type: "thread.start",
+    const command = createThreadStartCommand({
       environmentId: "env-loaded",
       threadId: "thread-stale-start",
-      workspaceContext: {
-        workspacePath: "/tmp/env-stale",
-      },
+      workspaceContext: { workspacePath: "/tmp/env-stale" },
       projectId: "project-stale-start",
-      providerId: "fake",
       requestId: nextClientRequestId(),
-      input: [textPromptInput("start")],
-      options: {
-        model: "gpt-5",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
-      instructions: "Be a helpful coding agent.",
-      dynamicTools: [],
-      contributedEnv: [],
-      injectedSkillSources: [],
-      instructionMode: "append",
-    };
+    });
 
     await expect(
       dispatchCommand(command, harness.dispatchOptions()),
-    ).rejects.toMatchObject({
-      code: "workspace_type_mismatch",
-    });
+    ).rejects.toMatchObject({ code: "workspace_type_mismatch" });
     expect(harness.runtimeState.startedThreadId).toBeUndefined();
     expect(harness.runtimeState.shutdownCount).toBe(1);
     expect(harness.workspaceState.destroyed).toBe(false);
 
     await expect(
       dispatchCommand(
-        {
-          ...command,
-          requestId: nextClientRequestId(),
-        },
+        { ...command, requestId: nextClientRequestId() },
         harness.dispatchOptions(),
       ),
     ).resolves.toMatchObject({
@@ -124,29 +97,15 @@ describe("thread command dispatch", () => {
 
     await expect(
       dispatchCommand(
-        {
-          bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          type: "turn.submit",
+        createTurnSubmitCommand({
           environmentId: "env-loaded",
           threadId: "thread-stale-turn",
           requestId: nextClientRequestId(),
           input: [textPromptInput("continue")],
-          options: {
-            model: "gpt-5",
-            serviceTier: "default",
-            reasoningLevel: "medium",
-            providerOptions: {},
-            permissionMode: "full",
-            permissionScope: "full",
-            approvalReviewer: null,
-            permissionEscalation: null,
-          },
           target: { mode: "start" },
           resumeContext: {
             bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-            workspaceContext: {
-              workspacePath: "/tmp/env-stale",
-            },
+            workspaceContext: { workspacePath: "/tmp/env-stale" },
             projectId: "project-stale-turn",
             providerId: "fake",
             providerThreadId: "provider-thread-stale-turn",
@@ -156,12 +115,10 @@ describe("thread command dispatch", () => {
             injectedSkillSources: [],
             instructionMode: "append",
           },
-        },
+        }),
         harness.dispatchOptions(),
       ),
-    ).rejects.toMatchObject({
-      code: "workspace_type_mismatch",
-    });
+    ).rejects.toMatchObject({ code: "workspace_type_mismatch" });
     expect(harness.runtimeState.ranTurnClientRequestId).toBeUndefined();
     expect(harness.runtimeState.resumedThreadId).toBeUndefined();
   });
@@ -176,22 +133,15 @@ describe("thread command dispatch", () => {
     const uploadedNotesContent = "content:notes-uploaded.txt";
 
     const fetchProjectAttachment = vi.fn<FetchProjectAttachment>(
-      async (args) => ({
-        bytes: Buffer.from(`content:${args.path}`),
-      }),
+      async (args) => ({ bytes: Buffer.from(`content:${args.path}`) }),
     );
 
     await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "thread.start",
+      createThreadStartCommand({
         environmentId: "env-attachments",
         threadId: "thread-attachments",
-        workspaceContext: {
-          workspacePath: "/tmp/env-attachments",
-        },
+        workspaceContext: { workspacePath: "/tmp/env-attachments" },
         projectId: "project-attachments",
-        providerId: "fake",
         requestId,
         input: [
           textPromptInput("inspect these"),
@@ -204,22 +154,7 @@ describe("thread command dispatch", () => {
           { type: "localImage", path: "screenshot-uploaded.png" },
           { type: "localFile", path: "/tmp/already-readable.txt" },
         ],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
-        instructions: "Be a helpful coding agent.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
+      }),
       {
         ...harness.dispatchOptions({ threadStorageRootPath }),
         fetchProjectAttachment,
@@ -304,34 +239,19 @@ describe("thread command dispatch", () => {
     const requestId = nextClientRequestId();
 
     const fetchProjectAttachment = vi.fn<FetchProjectAttachment>(
-      async (args) => ({
-        bytes: Buffer.from(`content:${args.path}`),
-      }),
+      async (args) => ({ bytes: Buffer.from(`content:${args.path}`) }),
     );
 
     await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "turn.submit",
+      createTurnSubmitCommand({
         environmentId: "env-submit-attachments",
         threadId: "thread-submit-attachments",
         requestId,
         input: [{ type: "localFile", path: "follow-up-uploaded.har" }],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        target: { mode: "start" },
         resumeContext: {
           bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          workspaceContext: {
-            workspacePath: "/tmp/env-submit-attachments",
-          },
+          workspaceContext: { workspacePath: "/tmp/env-submit-attachments" },
           projectId: "project-submit-attachments",
           providerId: "fake",
           providerThreadId: "provider-submit-attachments",
@@ -341,8 +261,7 @@ describe("thread command dispatch", () => {
           injectedSkillSources: [],
           instructionMode: "append",
         },
-        target: { mode: "start" },
-      },
+      }),
       {
         ...harness.dispatchOptions({ threadStorageRootPath }),
         fetchProjectAttachment,
@@ -389,15 +308,24 @@ describe("thread command dispatch", () => {
     );
 
     await dispatchCommand(
-      {
-        type: "thread.start",
+      createThreadStartCommand({
         environmentId: "env-bridge-start",
         threadId: "thread-bridge-start",
-        workspaceContext: {
-          workspacePath: "/tmp/env-bridge-start",
-        },
+        workspaceContext: { workspacePath: "/tmp/env-bridge-start" },
         projectId: "project-bridge-start",
         providerId: "echo-agent",
+        requestId: nextClientRequestId(),
+        input: [textPromptInput("hello")],
+        options: {
+          model: "echo-default",
+          serviceTier: "default",
+          reasoningLevel: "medium",
+          providerOptions: {},
+          permissionMode: "full",
+          permissionScope: "full",
+          approvalReviewer: null,
+          permissionEscalation: null,
+        },
         bridgeLaunch: {
           pluginId: "provider-echo",
           providerOptions: {},
@@ -416,28 +344,8 @@ describe("thread command dispatch", () => {
             fork: "none",
           },
         },
-        requestId: nextClientRequestId(),
-        input: [textPromptInput("hello")],
-        options: {
-          model: "echo-default",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
-        instructions: "Be a helpful coding agent.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
-      {
-        ...harness.dispatchOptions({ dataDir }),
-        fetchPluginHostArtifact,
-      },
+      }),
+      { ...harness.dispatchOptions({ dataDir }), fetchPluginHostArtifact },
     );
 
     const artifactPath = path.join(
@@ -527,9 +435,7 @@ describe("thread command dispatch", () => {
         type: "thread.archive",
         environmentId: "env-bridge-archive",
         threadId: "thread-bridge-archive",
-        workspaceContext: {
-          workspacePath: "/tmp/env-bridge-archive",
-        },
+        workspaceContext: { workspacePath: "/tmp/env-bridge-archive" },
         providerId: "echo-agent",
         providerThreadId: "provider-bridge-archive",
         bridgeLaunch,
@@ -568,13 +474,10 @@ describe("thread command dispatch", () => {
     );
 
     await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "turn.submit",
+      createTurnSubmitCommand({
         environmentId: "env-bridge-resume",
         threadId: "thread-bridge-resume",
         requestId: nextClientRequestId(),
-        input: [textPromptInput("follow up")],
         options: {
           model: "echo-default",
           serviceTier: "default",
@@ -585,10 +488,9 @@ describe("thread command dispatch", () => {
           approvalReviewer: null,
           permissionEscalation: null,
         },
+        target: { mode: "start" },
         resumeContext: {
-          workspaceContext: {
-            workspacePath: "/tmp/env-bridge-resume",
-          },
+          workspaceContext: { workspacePath: "/tmp/env-bridge-resume" },
           projectId: "project-bridge-resume",
           providerId: "echo-agent",
           providerThreadId: "provider-bridge-resume",
@@ -616,12 +518,8 @@ describe("thread command dispatch", () => {
           injectedSkillSources: [],
           instructionMode: "append",
         },
-        target: { mode: "start" },
-      },
-      {
-        ...harness.dispatchOptions({ dataDir }),
-        fetchPluginHostArtifact,
-      },
+      }),
+      { ...harness.dispatchOptions({ dataDir }), fetchPluginHostArtifact },
     );
 
     expect(harness.runtimeState.resumedBridgeLaunch).toEqual({
@@ -681,31 +579,18 @@ describe("thread command dispatch", () => {
         expect(harness.runtimeState.resumedThreadId).toBeUndefined();
         harness.threadControls.clearProviderSession(threadId);
 
-        return {
-          bytes: Buffer.from("content:follow-up-uploaded.txt"),
-        };
+        return { bytes: Buffer.from("content:follow-up-uploaded.txt") };
       },
     );
 
     await expect(
       dispatchCommand(
-        {
-          bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          type: "turn.submit",
+        createTurnSubmitCommand({
           environmentId: "env-reaped-during-staging",
           threadId,
           requestId: nextClientRequestId(),
           input: [{ type: "localFile", path: "follow-up-uploaded.txt" }],
-          options: {
-            model: "gpt-5",
-            serviceTier: "default",
-            reasoningLevel: "medium",
-            providerOptions: {},
-            permissionMode: "full",
-            permissionScope: "full",
-            approvalReviewer: null,
-            permissionEscalation: null,
-          },
+          target: { mode: "start" },
           resumeContext: {
             bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
             workspaceContext: {
@@ -720,8 +605,7 @@ describe("thread command dispatch", () => {
             injectedSkillSources: [],
             instructionMode: "append",
           },
-          target: { mode: "start" },
-        },
+        }),
         {
           ...harness.dispatchOptions({ threadStorageRootPath }),
           fetchProjectAttachment,
@@ -744,37 +628,17 @@ describe("thread command dispatch", () => {
     const fetchProjectAttachment = vi.fn<FetchProjectAttachment>();
 
     await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "thread.start",
+      createThreadStartCommand({
         environmentId: "env-no-stage-attachments",
         threadId: "thread-no-stage-attachments",
-        workspaceContext: {
-          workspacePath: "/tmp/env-no-stage-attachments",
-        },
+        workspaceContext: { workspacePath: "/tmp/env-no-stage-attachments" },
         projectId: "project-no-stage-attachments",
-        providerId: "fake",
         requestId: nextClientRequestId(),
         input: [
           { type: "localFile", path: "https://example.test/log.har" },
           { type: "localImage", path: "C:\\Users\\michael\\screenshot.png" },
         ],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
-        instructions: "Be a helpful coding agent.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
+      }),
       {
         ...harness.dispatchOptions({ threadStorageRootPath }),
         fetchProjectAttachment,
@@ -814,37 +678,17 @@ describe("thread command dispatch", () => {
     }));
 
     await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "thread.start",
+      createThreadStartCommand({
         environmentId: "env-restage-attachments",
         threadId: "thread-restage-attachments",
-        workspaceContext: {
-          workspacePath: "/tmp/env-restage-attachments",
-        },
+        workspaceContext: { workspacePath: "/tmp/env-restage-attachments" },
         projectId: "project-restage-attachments",
-        providerId: "fake",
         requestId,
         input: [
           { type: "localFile", path: "fresh-uploaded.txt" },
           { type: "localFile", path: "fresh-uploaded.txt" },
         ],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
-        instructions: "Be a helpful coding agent.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
+      }),
       {
         ...harness.dispatchOptions({ threadStorageRootPath }),
         fetchProjectAttachment,
@@ -1102,16 +946,13 @@ describe("thread command dispatch", () => {
 
     await expect(
       dispatchCommand(
-        {
-          bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          type: "thread.start",
+        createThreadStartCommand({
           environmentId: "env-oversized-stage-attachments",
           threadId: "thread-oversized-stage-attachments",
           workspaceContext: {
             workspacePath: "/tmp/env-oversized-stage-attachments",
           },
           projectId: "project-oversized-stage-attachments",
-          providerId: "fake",
           requestId,
           input: [
             {
@@ -1120,22 +961,7 @@ describe("thread command dispatch", () => {
               sizeBytes: 4,
             },
           ],
-          options: {
-            model: "gpt-5",
-            serviceTier: "default",
-            reasoningLevel: "medium",
-            providerOptions: {},
-            permissionMode: "full",
-            permissionScope: "full",
-            approvalReviewer: null,
-            permissionEscalation: null,
-          },
-          instructions: "Be a helpful coding agent.",
-          dynamicTools: [],
-          contributedEnv: [],
-          injectedSkillSources: [],
-          instructionMode: "append",
-        },
+        }),
         {
           ...harness.dispatchOptions({ threadStorageRootPath }),
           fetchProjectAttachment,
@@ -1172,34 +998,16 @@ describe("thread command dispatch", () => {
 
     await expect(
       dispatchCommand(
-        {
-          bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          type: "thread.start",
+        createThreadStartCommand({
           environmentId: "env-runtime-failed-start-attachments",
           threadId: "thread-runtime-failed-start-attachments",
           workspaceContext: {
             workspacePath: "/tmp/env-runtime-failed-start-attachments",
           },
           projectId: "project-runtime-failed-start-attachments",
-          providerId: "fake",
           requestId,
           input: [{ type: "localFile", path: "runtime-failed-uploaded.txt" }],
-          options: {
-            model: "gpt-5",
-            serviceTier: "default",
-            reasoningLevel: "medium",
-            providerOptions: {},
-            permissionMode: "full",
-            permissionScope: "full",
-            approvalReviewer: null,
-            permissionEscalation: null,
-          },
-          instructions: "Be a helpful coding agent.",
-          dynamicTools: [],
-          contributedEnv: [],
-          injectedSkillSources: [],
-          instructionMode: "append",
-        },
+        }),
         {
           ...harness.dispatchOptions({ threadStorageRootPath }),
           fetchProjectAttachment,
@@ -1235,23 +1043,12 @@ describe("thread command dispatch", () => {
 
     await expect(
       dispatchCommand(
-        {
-          bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          type: "turn.submit",
+        createTurnSubmitCommand({
           environmentId: "env-runtime-failed-turn-attachments",
           threadId: "thread-runtime-failed-turn-attachments",
           requestId,
           input: [{ type: "localFile", path: "runtime-turn-uploaded.txt" }],
-          options: {
-            model: "gpt-5",
-            serviceTier: "default",
-            reasoningLevel: "medium",
-            providerOptions: {},
-            permissionMode: "full",
-            permissionScope: "full",
-            approvalReviewer: null,
-            permissionEscalation: null,
-          },
+          target: { mode: "start" },
           resumeContext: {
             bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
             workspaceContext: {
@@ -1266,8 +1063,7 @@ describe("thread command dispatch", () => {
             injectedSkillSources: [],
             instructionMode: "append",
           },
-          target: { mode: "start" },
-        },
+        }),
         {
           ...harness.dispatchOptions({ threadStorageRootPath }),
           fetchProjectAttachment,
@@ -1300,28 +1096,15 @@ describe("thread command dispatch", () => {
 
     await expect(
       dispatchCommand(
-        {
-          bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          type: "turn.submit",
+        createTurnSubmitCommand({
           environmentId: "env-unconfirmed-turn",
           threadId: "thread-unconfirmed-turn",
           requestId: nextClientRequestId(),
           input: [{ type: "localFile", path: "unconfirmed-uploaded.txt" }],
-          options: {
-            model: "gpt-5",
-            serviceTier: "default",
-            reasoningLevel: "medium",
-            providerOptions: {},
-            permissionMode: "full",
-            permissionScope: "full",
-            approvalReviewer: null,
-            permissionEscalation: null,
-          },
+          target: { mode: "start" },
           resumeContext: {
             bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-            workspaceContext: {
-              workspacePath: "/tmp/env-unconfirmed-turn",
-            },
+            workspaceContext: { workspacePath: "/tmp/env-unconfirmed-turn" },
             projectId: "project-unconfirmed-turn",
             providerId: "fake",
             providerThreadId: "provider-unconfirmed-turn",
@@ -1331,8 +1114,7 @@ describe("thread command dispatch", () => {
             injectedSkillSources: [],
             instructionMode: "append",
           },
-          target: { mode: "start" },
-        },
+        }),
         {
           ...harness.dispatchOptions({ threadStorageRootPath }),
           fetchProjectAttachment,
@@ -1355,34 +1137,10 @@ describe("thread command dispatch", () => {
     const harness = createHarness();
 
     const startResult = await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "thread.start",
-        environmentId: "env-1",
-        threadId: "thread-1",
-        workspaceContext: {
-          workspacePath: "/tmp/env-1",
-        },
-        projectId: "project-1",
-        providerId: "fake",
+      createThreadStartCommand({
         requestId: nextClientRequestId(),
         input: [textPromptInput("hello")],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
-        instructions: "Be a helpful coding agent.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
+      }),
       harness.dispatchOptions(),
     );
 
@@ -1537,32 +1295,11 @@ describe("thread command dispatch", () => {
     const harness = createHarness();
 
     await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "thread.start",
-        environmentId: "env-1",
+      createThreadStartCommand({
         threadId: "thread-delete",
-        workspaceContext: { workspacePath: "/tmp/env-1" },
-        projectId: "project-1",
-        providerId: "fake",
         requestId: nextClientRequestId(),
         input: [textPromptInput("work until deleted")],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
-        instructions: "Be a helpful coding agent.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
+      }),
       harness.dispatchOptions({ threadStorageRootPath }),
     );
 
@@ -1633,34 +1370,13 @@ describe("thread command dispatch", () => {
     const harness = createHarness();
 
     await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "thread.start",
+      createThreadStartCommand({
         environmentId: "env-resume-after-archive",
         threadId: "thread-resume-after-archive",
-        workspaceContext: {
-          workspacePath: "/tmp/env-resume-after-archive",
-        },
-        projectId: "project-1",
-        providerId: "fake",
+        workspaceContext: { workspacePath: "/tmp/env-resume-after-archive" },
         requestId: nextClientRequestId(),
         input: [textPromptInput("hello")],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
-        instructions: "Be a helpful coding agent.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
+      }),
       harness.dispatchOptions(),
     );
 
@@ -1670,9 +1386,7 @@ describe("thread command dispatch", () => {
         type: "thread.archive",
         environmentId: "env-resume-after-archive",
         threadId: "thread-resume-after-archive",
-        workspaceContext: {
-          workspacePath: "/tmp/env-resume-after-archive",
-        },
+        workspaceContext: { workspacePath: "/tmp/env-resume-after-archive" },
         providerId: "fake",
         providerThreadId: "provider-thread-resume-after-archive",
       },
@@ -1683,28 +1397,14 @@ describe("thread command dispatch", () => {
     );
 
     await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "turn.submit",
+      createTurnSubmitCommand({
         environmentId: "env-resume-after-archive",
         threadId: "thread-resume-after-archive",
         requestId: nextClientRequestId(),
-        input: [textPromptInput("follow up")],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        target: { mode: "start" },
         resumeContext: {
           bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          workspaceContext: {
-            workspacePath: "/tmp/env-resume-after-archive",
-          },
+          workspaceContext: { workspacePath: "/tmp/env-resume-after-archive" },
           projectId: "project-1",
           providerId: "fake",
           providerThreadId: "provider-thread-resume-after-archive",
@@ -1714,8 +1414,7 @@ describe("thread command dispatch", () => {
           injectedSkillSources: [],
           instructionMode: "append",
         },
-        target: { mode: "start" },
-      },
+      }),
       harness.dispatchOptions(),
     );
 
@@ -1776,28 +1475,13 @@ describe("thread command dispatch", () => {
     });
 
     const runResult = await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "turn.submit",
-        environmentId: "env-1",
-        threadId: "thread-1",
+      createTurnSubmitCommand({
         requestId: runRequestId,
         input: [textPromptInput("hello")],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        target: { mode: "start" },
         resumeContext: {
           bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          workspaceContext: {
-            workspacePath: "/tmp/env-1",
-          },
+          workspaceContext: { workspacePath: "/tmp/env-1" },
           projectId: "project-1",
           providerId: "fake",
           providerThreadId: "provider-1",
@@ -1807,34 +1491,18 @@ describe("thread command dispatch", () => {
           injectedSkillSources: [],
           instructionMode: "append",
         },
-        target: { mode: "start" },
-      },
+      }),
       harness.dispatchOptions(),
     );
 
     const steerResult = await dispatchCommand(
-      {
-        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-        type: "turn.submit",
-        environmentId: "env-1",
-        threadId: "thread-1",
+      createTurnSubmitCommand({
         requestId: steerRequestId,
         input: [textPromptInput("adjust")],
-        options: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          providerOptions: {},
-          permissionMode: "full",
-          permissionScope: "full",
-          approvalReviewer: null,
-          permissionEscalation: null,
-        },
+        target: { mode: "auto", expectedTurnId: "turn-1" },
         resumeContext: {
           bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
-          workspaceContext: {
-            workspacePath: "/tmp/env-1",
-          },
+          workspaceContext: { workspacePath: "/tmp/env-1" },
           projectId: "project-1",
           providerId: "fake",
           providerThreadId: "provider-1",
@@ -1844,8 +1512,7 @@ describe("thread command dispatch", () => {
           injectedSkillSources: [],
           instructionMode: "append",
         },
-        target: { mode: "auto", expectedTurnId: "turn-1" },
-      },
+      }),
       harness.dispatchOptions(),
     );
 

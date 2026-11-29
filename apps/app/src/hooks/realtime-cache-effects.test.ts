@@ -1,12 +1,18 @@
 import { machineEnvironmentQueryKey } from "./queries/query-keys";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QueryObserver } from "@tanstack/react-query";
+import { QueryObserver, type QueryKey } from "@tanstack/react-query";
 import {
   ENVIRONMENT_CHANGE_KINDS,
   HOST_CHANGE_KINDS,
   PROJECT_CHANGE_KINDS,
   SYSTEM_CHANGE_KINDS,
   THREAD_CHANGE_KINDS,
+  type EnvironmentChangeKind,
+  type HostChangeKind,
+  type ProjectChangeKind,
+  type SystemChangeKind,
+  type ThreadChangeKind,
+  type ThreadChangeMetadata,
 } from "@omnyo/domain";
 import type { QueryClient } from "@tanstack/react-query";
 import type { CommandCatalogResponse } from "@omnyo/server-contract";
@@ -118,6 +124,73 @@ const NO_THREAD_ACTIVITY = {
   activeWorkflowCount: 0,
 } as const;
 
+const EMPTY_TIMELINE = {
+  rows: [],
+  timelinePage: {
+    kind: "latest",
+    topLevelLimit: 100,
+    returnedOlderTopLevelRowCount: 0,
+    hasOlderRows: false,
+    olderCursor: null,
+  },
+} as const;
+
+const EMPTY_SEARCH = {
+  active: { results: [], total: 0 },
+  archived: { results: [], total: 0 },
+} as const;
+
+const STORAGE_PREVIEW_OLD = {
+  kind: "text",
+  content: "old",
+  mimeType: "text/plain",
+  path: "notes.md",
+  url: "/old",
+} as const;
+
+const STORAGE_PREVIEW_NEW = {
+  kind: "text",
+  content: "new",
+  mimeType: "text/plain",
+  path: "notes.md",
+  url: "/new",
+} as const;
+
+function makeTurnSummaryKey(threadId = "thr_1", sourceSeqEnd = 2) {
+  return threadTimelineTurnSummaryDetailsQueryKey({
+    itemId: null,
+    threadId,
+    turnId: "turn_1",
+    sourceSeqStart: 1,
+    sourceSeqEnd,
+  });
+}
+
+function makeStatusChange(
+  status: "idle" | "active" = "active",
+  updatedAt = 200,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    activity: NO_THREAD_ACTIVITY,
+    latestAttentionAt: 100,
+    lastMessageAt: null,
+    runtime: { displayStatus: status },
+    status,
+    updatedAt,
+    ...overrides,
+  };
+}
+
+function makeStatusRow(
+  id = "thr_1",
+  status: "idle" | "active" = "idle",
+  updatedAt = 100,
+  overrides: Record<string, unknown> = {},
+) {
+  return { id, ...makeStatusChange(status, updatedAt, overrides) };
+}
+
 function createFakeVisibility(): FakeVisibility {
   let visible = true;
   const listeners = new Set<() => void>();
@@ -141,6 +214,8 @@ function createFakeVisibility(): FakeVisibility {
   };
 }
 
+const contextCleanups = new Set<() => void>();
+
 function createRealtimeEffectsTestContext(
   visibility?: RealtimeCacheEffectsVisibility,
 ) {
@@ -155,6 +230,7 @@ function createRealtimeEffectsTestContext(
   });
 
   const effects = createRealtimeCacheEffects({ queryClient, visibility });
+  const unsubscribers: Array<() => void> = [];
   const firstProjectHistoryKey = projectPromptHistoryQueryKey("project-1");
   const secondProjectHistoryKey = projectPromptHistoryQueryKey("project-2");
 
@@ -167,19 +243,97 @@ function createRealtimeEffectsTestContext(
   queryClient.setQueryData(secondProjectHistoryKey, []);
   queryClient.setQueryData(terminalKey, { sessions: [] });
 
+  contextCleanups.add(() => {
+    for (const unsubscribe of unsubscribers) {
+      unsubscribe();
+    }
+
+    effects.dispose();
+    queryClient.clear();
+  });
+
+  const invalidated = (key: QueryKey) =>
+    queryClient.getQueryState(key)?.isInvalidated;
+
+  const watch = <TData>(
+    queryKey: QueryKey,
+    queryFn: (context: { signal: AbortSignal }) => Promise<TData>,
+    extra: Record<string, unknown> = {},
+  ) => {
+    const observer = new QueryObserver<TData>(queryClient, {
+      queryKey,
+      queryFn: queryFn as never,
+      staleTime: Infinity,
+      ...extra,
+    });
+
+    const unsubscribe = observer.subscribe(() => {});
+    unsubscribers.push(unsubscribe);
+
+    return { observer, unsubscribe };
+  };
+
+  const emitThread = (
+    id: string | undefined,
+    changes: ThreadChangeKind[],
+    metadata?: ThreadChangeMetadata & Record<string, unknown>,
+  ) =>
+    effects.handleChanged({
+      type: "changed",
+      entity: "thread",
+      ...(id === undefined ? {} : { id }),
+      ...(metadata === undefined ? {} : { metadata }),
+      changes,
+    });
+
+  const emitEnv = (id: string, changes: EnvironmentChangeKind[]) =>
+    effects.handleChanged({
+      type: "changed",
+      entity: "environment",
+      id,
+      changes,
+    });
+
+  const emitProject = (id: string | undefined, changes: ProjectChangeKind[]) =>
+    effects.handleChanged({
+      type: "changed",
+      entity: "project",
+      ...(id === undefined ? {} : { id }),
+      changes,
+    });
+
+  const emitHost = (changes: HostChangeKind[], id?: string) =>
+    effects.handleChanged({
+      type: "changed",
+      entity: "host",
+      ...(id === undefined ? {} : { id }),
+      changes,
+    });
+
+  const emitSystem = (changes: SystemChangeKind[]) =>
+    effects.handleChanged({ type: "changed", entity: "system", changes });
+
   return {
     effects,
+    emitEnv,
+    emitHost,
+    emitProject,
+    emitSystem,
+    emitThread,
     firstProjectHistoryKey,
+    invalidated,
     queryClient,
     secondProjectHistoryKey,
     terminalKey,
+    watch,
   };
 }
 
 describe("createRealtimeCacheEffects", () => {
   it("catches up command readiness after an initial snapshot is already in flight", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitSystem, watch } = createRealtimeEffectsTestContext();
 
     const key = projectCommandCatalogQueryKey(
       "project-1",
@@ -217,40 +371,24 @@ describe("createRealtimeCacheEffects", () => {
         : Promise.resolve(ready);
     });
 
-    const observer = new QueryObserver(queryClient, {
-      queryKey: key,
-      queryFn,
-      staleTime: Infinity,
-    });
+    const { observer } = watch(key, queryFn);
 
-    const unsubscribe = observer.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryFn).toHaveBeenCalledTimes(1);
 
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(queryFn).toHaveBeenCalledTimes(1);
+    emitSystem(["command-catalog-changed"]);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(false);
 
-      effects.handleChanged({
-        type: "changed",
-        entity: "system",
-        changes: ["command-catalog-changed"],
-      });
-      expect(queryFn).toHaveBeenCalledTimes(1);
-      expect(signals[0]?.aborted).toBe(false);
+    firstSnapshot.resolve(preparing);
+    await vi.advanceTimersByTimeAsync(1_000);
 
-      firstSnapshot.resolve(preparing);
-      await vi.advanceTimersByTimeAsync(1_000);
+    expect(observer.getCurrentResult().data).toEqual(ready);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(signals[0]?.aborted).toBe(false);
 
-      expect(observer.getCurrentResult().data).toEqual(ready);
-      expect(queryFn).toHaveBeenCalledTimes(2);
-      expect(signals[0]?.aborted).toBe(false);
-
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(queryFn).toHaveBeenCalledTimes(2);
-    } finally {
-      unsubscribe();
-      effects.dispose();
-      queryClient.clear();
-    }
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(queryFn).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -262,7 +400,7 @@ describe("createRealtimeCacheEffects", () => {
     "drops commands from the previous workspace after %s",
     (change) => {
       vi.useFakeTimers();
-      const { effects, queryClient } = createRealtimeEffectsTestContext();
+      const { emitEnv, queryClient } = createRealtimeEffectsTestContext();
 
       const changed = projectCommandCatalogQueryKey(
         "project-1",
@@ -282,25 +420,18 @@ describe("createRealtimeCacheEffects", () => {
       queryClient.setQueryData(changed, data);
       queryClient.setQueryData(other, data);
 
-      effects.handleChanged({
-        type: "changed",
-        entity: "environment",
-        id: "env-1",
-        changes: [change],
-      });
+      emitEnv("env-1", [change]);
       vi.advanceTimersByTime(250);
 
       expect(queryClient.getQueryData(changed)).toBeUndefined();
       expect(queryClient.getQueryData(other)).toEqual(data);
-      effects.dispose();
-      queryClient.clear();
     },
   );
 
   it.each(["realtime", "mutation"] as const)(
     "drops only the affected project's command rows after a %s source change",
     (origin) => {
-      const { effects, queryClient } = createRealtimeEffectsTestContext();
+      const { emitProject, queryClient } = createRealtimeEffectsTestContext();
 
       const changed = projectCommandCatalogQueryKey(
         "project-1",
@@ -323,18 +454,11 @@ describe("createRealtimeCacheEffects", () => {
       if (origin === "mutation") {
         invalidateProjectSourceQueries({ queryClient, projectId: "project-1" });
       } else {
-        effects.handleChanged({
-          type: "changed",
-          entity: "project",
-          id: "project-1",
-          changes: ["project-sources-changed"],
-        });
+        emitProject("project-1", ["project-sources-changed"]);
       }
 
       expect(queryClient.getQueryData(changed)).toBeUndefined();
       expect(queryClient.getQueryData(other)).toEqual(data);
-      effects.dispose();
-      queryClient.clear();
     },
   );
 
@@ -416,6 +540,11 @@ describe("createRealtimeCacheEffects", () => {
   });
 
   afterEach(() => {
+    for (const cleanup of contextCleanups) {
+      cleanup();
+    }
+
+    contextCleanups.clear();
     vi.useRealTimers();
   });
 
@@ -450,59 +579,51 @@ describe("createRealtimeCacheEffects", () => {
   );
 
   it("refreshes only the server move status when a move changes", () => {
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitSystem, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const statusKey = serverMoveStatusQueryKey();
     const configKey = systemConfigQueryKey();
     queryClient.setQueryData(statusKey, { move: null, lastMove: null });
     queryClient.setQueryData(configKey, {});
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "system",
-      changes: ["server-move-changed"],
-    });
+    emitSystem(["server-move-changed"]);
 
-    expect(queryClient.getQueryState(statusKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(configKey)?.isInvalidated).toBe(false);
-    effects.dispose();
+    expect(invalidated(statusKey)).toBe(true);
+    expect(invalidated(configKey)).toBe(false);
   });
 
   it("refreshes only the app update status when the launcher reports progress", () => {
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitSystem, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const statusKey = systemAppUpdateQueryKey();
     const configKey = systemConfigQueryKey();
     queryClient.setQueryData(statusKey, {});
     queryClient.setQueryData(configKey, {});
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "system",
-      changes: ["app-update-changed"],
-    });
+    emitSystem(["app-update-changed"]);
 
-    expect(queryClient.getQueryState(statusKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(configKey)?.isInvalidated).toBe(false);
-    effects.dispose();
+    expect(invalidated(statusKey)).toBe(true);
+    expect(invalidated(configKey)).toBe(false);
   });
 
   it("invalidates the affected thread tabs when another client changes them", () => {
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const tabsKey = threadTabsQueryKey("thr_1");
     queryClient.setQueryData(tabsKey, { revision: 1, tabs: [] });
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["tabs-changed"],
-    });
+    emitThread("thr_1", ["tabs-changed"]);
 
-    expect(queryClient.getQueryState(tabsKey)?.isInvalidated).toBe(true);
-    effects.dispose();
+    expect(invalidated(tabsKey)).toBe(true);
   });
 
   it("keeps provider pickers cached on unrelated plugins-changed events", () => {
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitSystem, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const contributionsKey = pluginContributionsQueryKey();
     queryClient.setQueryData(contributionsKey, {
       threadActions: [],
@@ -530,27 +651,19 @@ describe("createRealtimeCacheEffects", () => {
     const environmentProvidersKey = systemEnvironmentProvidersQueryKey();
     queryClient.setQueryData(environmentProvidersKey, []);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "system",
-      changes: ["plugins-changed"],
-    });
+    emitSystem(["plugins-changed"]);
 
-    expect(queryClient.getQueryState(contributionsKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(queryClient.getQueryState(commandsKey)?.isInvalidated).toBe(true);
-    expect(
-      queryClient.getQueryState(environmentProvidersKey)?.isInvalidated,
-    ).toBe(true);
-    expect(queryClient.getQueryState(providersKey)?.isInvalidated).toBe(false);
-    expect(queryClient.getQueryState(executionOptionsKey)?.isInvalidated).toBe(
-      false,
-    );
+    expect(invalidated(contributionsKey)).toBe(true);
+    expect(invalidated(commandsKey)).toBe(true);
+    expect(invalidated(environmentProvidersKey)).toBe(true);
+    expect(invalidated(providersKey)).toBe(false);
+    expect(invalidated(executionOptionsKey)).toBe(false);
   });
 
   it("refreshes cached access configuration when an installed plugin is disabled", async () => {
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitSystem, queryClient, watch } =
+      createRealtimeEffectsTestContext();
+
     const key = systemConfigQueryKey();
 
     const initial = {
@@ -561,32 +674,18 @@ describe("createRealtimeCacheEffects", () => {
 
     const removed = { serverAccess: { providers: [] } };
     queryClient.setQueryData(key, initial);
+    watch(key, async () => removed);
 
-    const observer = new QueryObserver(queryClient, {
-      queryKey: key,
-      queryFn: async () => removed,
-      staleTime: Infinity,
-    });
-
-    const unsubscribe = observer.subscribe(() => {});
-
-    try {
-      effects.handleChanged({
-        type: "changed",
-        entity: "system",
-        changes: ["plugins-changed"],
-      });
-      await vi.waitFor(() =>
-        expect(queryClient.getQueryData(key)).toEqual(removed),
-      );
-    } finally {
-      unsubscribe();
-      effects.dispose();
-    }
+    emitSystem(["plugins-changed"]);
+    await vi.waitFor(() =>
+      expect(queryClient.getQueryData(key)).toEqual(removed),
+    );
   });
 
   it("invalidates provider pickers on provider registration changes", () => {
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitSystem, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const providersKey = systemProvidersQueryKey({ hostId: "host-1" });
     const providerCatalogKey = systemProviderCatalogQueryKey();
     queryClient.setQueryData(providersKey, []);
@@ -600,19 +699,11 @@ describe("createRealtimeCacheEffects", () => {
 
     queryClient.setQueryData(executionOptionsKey, {});
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "system",
-      changes: ["provider-registrations-changed"],
-    });
+    emitSystem(["provider-registrations-changed"]);
 
-    expect(queryClient.getQueryState(providersKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(providerCatalogKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(queryClient.getQueryState(executionOptionsKey)?.isInvalidated).toBe(
-      true,
-    );
+    expect(invalidated(providersKey)).toBe(true);
+    expect(invalidated(providerCatalogKey)).toBe(true);
+    expect(invalidated(executionOptionsKey)).toBe(true);
   });
 
   describe("host-scoped execution options", () => {
@@ -692,56 +783,43 @@ describe("createRealtimeCacheEffects", () => {
     ])(
       "refreshes only matching catalogs on a catalog push from $id while the primary host is $primaryHostId",
       ({ id, primaryHostId, expected }) => {
-        const { effects, queryClient } = createRealtimeEffectsTestContext();
-        const invalidated = seedExecutionOptions(queryClient, primaryHostId);
+        const { emitHost, queryClient } = createRealtimeEffectsTestContext();
 
-        effects.handleChanged({
-          type: "changed",
-          entity: "host",
-          ...(id === undefined ? {} : { id }),
-          changes: ["provider-model-catalog-changed"],
-        });
+        const invalidatedKeys = seedExecutionOptions(
+          queryClient,
+          primaryHostId,
+        );
 
-        expect(invalidated()).toEqual(expected);
-        effects.dispose();
+        emitHost(["provider-model-catalog-changed"], id);
+
+        expect(invalidatedKeys()).toEqual(expected);
       },
     );
 
     it("refreshes hosts and providers but not catalogs when a host disconnects", () => {
-      const { effects, queryClient } = createRealtimeEffectsTestContext();
-      const invalidated = seedExecutionOptions(queryClient, "host-a");
+      const { emitHost, invalidated, queryClient } =
+        createRealtimeEffectsTestContext();
+
+      const invalidatedKeys = seedExecutionOptions(queryClient, "host-a");
       const providersKey = systemProvidersQueryKey({ hostId: "host-a" });
       queryClient.setQueryData(hostsQueryKey(), []);
       queryClient.setQueryData(providersKey, []);
 
-      effects.handleChanged({
-        type: "changed",
-        entity: "host",
-        id: "host-a",
-        changes: ["host-disconnected"],
-      });
+      emitHost(["host-disconnected"], "host-a");
 
-      expect(queryClient.getQueryState(hostsQueryKey())?.isInvalidated).toBe(
-        true,
-      );
-      expect(queryClient.getQueryState(providersKey)?.isInvalidated).toBe(true);
-      expect(invalidated()).toEqual([]);
-      effects.dispose();
+      expect(invalidated(hostsQueryKey())).toBe(true);
+      expect(invalidated(providersKey)).toBe(true);
+      expect(invalidatedKeys()).toEqual([]);
     });
   });
 
   it("invalidates timelines when config changes provider event visibility", () => {
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitSystem, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const configKey = systemConfigQueryKey();
     const timelineKey = threadTimelineQueryKey("thr_1");
-
-    const summaryKey = threadTimelineTurnSummaryDetailsQueryKey({
-      itemId: null,
-      threadId: "thr_1",
-      turnId: "turn_1",
-      sourceSeqStart: 1,
-      sourceSeqEnd: 2,
-    });
+    const summaryKey = makeTurnSummaryKey();
 
     queryClient.setQueryData(configKey, {});
     queryClient.setQueryData(timelineKey, {});
@@ -753,19 +831,13 @@ describe("createRealtimeCacheEffects", () => {
 
     for (const key of environmentKeys) queryClient.setQueryData(key, {});
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "system",
-      changes: ["config-changed"],
-    });
+    emitSystem(["config-changed"]);
 
-    expect(queryClient.getQueryState(configKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(summaryKey)?.isInvalidated).toBe(true);
+    expect(invalidated(configKey)).toBe(true);
+    expect(invalidated(timelineKey)).toBe(true);
+    expect(invalidated(summaryKey)).toBe(true);
 
-    for (const key of environmentKeys)
-      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
-    effects.dispose();
+    for (const key of environmentKeys) expect(invalidated(key)).toBe(true);
   });
 
   it.each(PROJECT_PROMPT_HISTORY_THREAD_CHANGES)(
@@ -774,36 +846,21 @@ describe("createRealtimeCacheEffects", () => {
       vi.useFakeTimers();
 
       const {
-        effects,
+        emitThread,
         firstProjectHistoryKey,
-        queryClient,
+        invalidated,
         secondProjectHistoryKey,
       } = createRealtimeEffectsTestContext();
 
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        changes: [change],
-      });
+      emitThread("thr_1", [change]);
 
-      expect(
-        queryClient.getQueryState(firstProjectHistoryKey)?.isInvalidated,
-      ).not.toBe(true);
-      expect(
-        queryClient.getQueryState(secondProjectHistoryKey)?.isInvalidated,
-      ).not.toBe(true);
+      expect(invalidated(firstProjectHistoryKey)).not.toBe(true);
+      expect(invalidated(secondProjectHistoryKey)).not.toBe(true);
 
       vi.advanceTimersByTime(50);
 
-      expect(
-        queryClient.getQueryState(firstProjectHistoryKey)?.isInvalidated,
-      ).toBe(true);
-      expect(
-        queryClient.getQueryState(secondProjectHistoryKey)?.isInvalidated,
-      ).toBe(true);
-
-      effects.dispose();
+      expect(invalidated(firstProjectHistoryKey)).toBe(true);
+      expect(invalidated(secondProjectHistoryKey)).toBe(true);
     },
   );
 
@@ -811,35 +868,25 @@ describe("createRealtimeCacheEffects", () => {
     vi.useFakeTimers();
 
     const {
-      effects,
+      emitThread,
       firstProjectHistoryKey,
-      queryClient,
+      invalidated,
       secondProjectHistoryKey,
     } = createRealtimeEffectsTestContext();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1" },
-      changes: ["thread-created"],
-    });
-
+    emitThread("thr_1", ["thread-created"], { projectId: "project-1" });
     vi.advanceTimersByTime(50);
 
-    expect(
-      queryClient.getQueryState(firstProjectHistoryKey)?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(secondProjectHistoryKey)?.isInvalidated,
-    ).not.toBe(true);
-
-    effects.dispose();
+    expect(invalidated(firstProjectHistoryKey)).toBe(true);
+    expect(invalidated(secondProjectHistoryKey)).not.toBe(true);
   });
 
   it("invalidates the shelved list when another client shelves or unshelves a thread", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const shelvedListKey = shelvedThreadsListQueryKey();
 
     const otherProjectListKey = threadListQueryKey({
@@ -850,27 +897,18 @@ describe("createRealtimeCacheEffects", () => {
     queryClient.setQueryData(shelvedListKey, { pageParams: [0], pages: [[]] });
     queryClient.setQueryData(otherProjectListKey, []);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1" },
-      changes: ["shelf-state-changed"],
-    });
-
+    emitThread("thr_1", ["shelf-state-changed"], { projectId: "project-1" });
     vi.advanceTimersByTime(50);
 
-    expect(queryClient.getQueryState(shelvedListKey)?.isInvalidated).toBe(true);
-    expect(
-      queryClient.getQueryState(otherProjectListKey)?.isInvalidated,
-    ).not.toBe(true);
-
-    effects.dispose();
+    expect(invalidated(shelvedListKey)).toBe(true);
+    expect(invalidated(otherProjectListKey)).not.toBe(true);
   });
 
   it("uses thread project metadata to invalidate affected project and global thread lists", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
 
     const firstProjectThreadListKey = threadListQueryKey({
       archived: false,
@@ -886,93 +924,57 @@ describe("createRealtimeCacheEffects", () => {
       projectId: "project-2",
     });
 
-    const globalActiveThreadListKey = threadListQueryKey({
-      archived: false,
-    });
+    const globalActiveThreadListKey = threadListQueryKey({ archived: false });
 
     queryClient.setQueryData(firstProjectThreadListKey, []);
     queryClient.setQueryData(firstProjectArchivedThreadListKey, []);
     queryClient.setQueryData(secondProjectThreadListKey, []);
     queryClient.setQueryData(globalActiveThreadListKey, []);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1" },
-      changes: ["title-changed"],
-    });
-
+    emitThread("thr_1", ["title-changed"], { projectId: "project-1" });
     vi.advanceTimersByTime(50);
 
-    expect(
-      queryClient.getQueryState(firstProjectThreadListKey)?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(firstProjectArchivedThreadListKey)
-        ?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(globalActiveThreadListKey)?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(secondProjectThreadListKey)?.isInvalidated,
-    ).not.toBe(true);
-
-    effects.dispose();
+    expect(invalidated(firstProjectThreadListKey)).toBe(true);
+    expect(invalidated(firstProjectArchivedThreadListKey)).toBe(true);
+    expect(invalidated(globalActiveThreadListKey)).toBe(true);
+    expect(invalidated(secondProjectThreadListKey)).not.toBe(true);
   });
 
   it("invalidates cached thread search results only once a turn completes, not on every appended batch", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
 
     const threadSearchKey = threadSearchQueryKey({
       limitPerGroup: 20,
       query: "needle",
     });
 
-    queryClient.setQueryData(threadSearchKey, {
-      active: { results: [], total: 0 },
-      archived: { results: [], total: 0 },
-    });
+    queryClient.setQueryData(threadSearchKey, EMPTY_SEARCH);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { eventTypes: ["item/completed"], projectId: "project-1" },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["item/completed"],
+      projectId: "project-1",
     });
     vi.advanceTimersByTime(50);
 
-    expect(queryClient.getQueryState(threadSearchKey)?.isInvalidated).toBe(
-      false,
-    );
+    expect(invalidated(threadSearchKey)).toBe(false);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: {
-        eventTypes: ["item/completed", "turn/completed"],
-        projectId: "project-1",
-      },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["item/completed", "turn/completed"],
+      projectId: "project-1",
     });
     vi.advanceTimersByTime(50);
 
-    expect(queryClient.getQueryState(threadSearchKey)?.isInvalidated).toBe(
-      true,
-    );
-
-    effects.dispose();
+    expect(invalidated(threadSearchKey)).toBe(true);
   });
 
   it("refreshes an open search once per flush without aborting the request in flight, then once it settles", async () => {
     vi.useFakeTimers();
     const visibility = createFakeVisibility();
 
-    const { effects, queryClient } =
+    const { emitThread, queryClient, watch } =
       createRealtimeEffectsTestContext(visibility);
 
     const threadSearchKey = threadSearchQueryKey({
@@ -991,13 +993,7 @@ describe("createRealtimeCacheEffects", () => {
       });
     });
 
-    const searchObserver = new QueryObserver(queryClient, {
-      queryKey: threadSearchKey,
-      queryFn: searchQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeSearch = searchObserver.subscribe(() => {});
+    watch(threadSearchKey, searchQueryFn);
     await vi.advanceTimersByTimeAsync(0);
     expect(searchQueryFn).toHaveBeenCalledTimes(1);
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -1005,12 +1001,9 @@ describe("createRealtimeCacheEffects", () => {
     visibility.setVisible(false);
 
     for (const threadId of ["thr_1", "thr_2"]) {
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: threadId,
-        metadata: { eventTypes: ["turn/completed"], projectId: "project-1" },
-        changes: ["events-appended"],
+      emitThread(threadId, ["events-appended"], {
+        eventTypes: ["turn/completed"],
+        projectId: "project-1",
       });
     }
 
@@ -1028,31 +1021,25 @@ describe("createRealtimeCacheEffects", () => {
     expect(signals[0]?.aborted).toBe(false);
     expect(searchQueryFn).toHaveBeenCalledTimes(1);
 
-    resolveFetches[0]?.({
-      active: { results: [], total: 0 },
-      archived: { results: [], total: 0 },
-    });
+    resolveFetches[0]?.(EMPTY_SEARCH);
     await vi.advanceTimersByTimeAsync(0);
     expect(searchQueryFn).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(searchQueryFn).toHaveBeenCalledTimes(2);
     expect(signals[0]?.aborted).toBe(false);
 
-    resolveFetches[1]?.({
-      active: { results: [], total: 0 },
-      archived: { results: [], total: 0 },
-    });
+    resolveFetches[1]?.(EMPTY_SEARCH);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(searchQueryFn).toHaveBeenCalledTimes(2);
 
     invalidateSpy.mockRestore();
-    unsubscribeSearch();
-    effects.dispose();
   });
 
   it("refetches an in-flight search once it settles after a status change instead of aborting it", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient, watch } =
+      createRealtimeEffectsTestContext();
 
     const threadSearchKey = threadSearchQueryKey({
       limitPerGroup: 20,
@@ -1081,35 +1068,14 @@ describe("createRealtimeCacheEffects", () => {
       });
     });
 
-    const searchObserver = new QueryObserver(queryClient, {
-      queryKey: threadSearchKey,
-      queryFn: searchQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeSearch = searchObserver.subscribe(() => {});
+    const { observer: searchObserver } = watch(threadSearchKey, searchQueryFn);
     void searchObserver.refetch();
     await vi.advanceTimersByTimeAsync(0);
     expect(searchQueryFn).toHaveBeenCalledTimes(1);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: {
-        projectId: "project-1",
-        statusChange: {
-          activity: NO_THREAD_ACTIVITY,
-          latestAttentionAt: 100,
-          lastMessageAt: null,
-          runtime: {
-            displayStatus: "active",
-          },
-          status: "active",
-          updatedAt: 200,
-        },
-      },
-      changes: ["status-changed"],
+    emitThread("thr_1", ["status-changed"], {
+      projectId: "project-1",
+      statusChange: makeStatusChange("active", 200),
     });
     await vi.advanceTimersByTimeAsync(0);
 
@@ -1126,14 +1092,9 @@ describe("createRealtimeCacheEffects", () => {
     resolveFetches[1]?.(activeResponse);
     await vi.advanceTimersByTimeAsync(0);
     expect(queryClient.getQueryData(threadSearchKey)).toEqual(activeResponse);
-    expect(queryClient.getQueryState(threadSearchKey)?.isInvalidated).toBe(
-      false,
-    );
+    expect(invalidated(threadSearchKey)).toBe(false);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(searchQueryFn).toHaveBeenCalledTimes(2);
-
-    unsubscribeSearch();
-    effects.dispose();
   });
 
   it.each([
@@ -1144,7 +1105,10 @@ describe("createRealtimeCacheEffects", () => {
     "compares unviewed timeline sequence $cachedSequence with the notified sequence without invalidating or refetching it mid-turn",
     async ({ cachedSequence, isBehind }) => {
       vi.useFakeTimers();
-      const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+      const { emitThread, invalidated, queryClient, watch } =
+        createRealtimeEffectsTestContext();
+
       const viewedTimelineKey = threadTimelineQueryKey("thr_viewed");
       const unviewedTimelineKey = threadTimelineQueryKey("thr_unviewed");
       queryClient.setQueryData(unviewedTimelineKey, {
@@ -1157,36 +1121,22 @@ describe("createRealtimeCacheEffects", () => {
         maxSeq: 2,
       }));
 
-      const viewedObserver = new QueryObserver(queryClient, {
-        queryKey: viewedTimelineKey,
-        queryFn: viewedTimelineQueryFn,
-        staleTime: Infinity,
-      });
-
-      const unsubscribeViewed = viewedObserver.subscribe(() => {});
+      watch(viewedTimelineKey, viewedTimelineQueryFn);
       await vi.advanceTimersByTimeAsync(0);
       viewedTimelineQueryFn.mockClear();
       const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
       for (const threadId of ["thr_viewed", "thr_unviewed"]) {
-        effects.handleChanged({
-          type: "changed",
-          entity: "thread",
-          id: threadId,
-          metadata: {
-            eventTypes: ["item/completed"],
-            projectId: "project-1",
-            timelineSequence: 2,
-          },
-          changes: ["events-appended"],
+        emitThread(threadId, ["events-appended"], {
+          eventTypes: ["item/completed"],
+          projectId: "project-1",
+          timelineSequence: 2,
         });
       }
 
       await vi.advanceTimersByTimeAsync(50);
 
-      expect(
-        queryClient.getQueryState(unviewedTimelineKey)?.isInvalidated,
-      ).toBe(false);
+      expect(invalidated(unviewedTimelineKey)).toBe(false);
       expect(hasThreadTimelineUnseenEvents(queryClient, "thr_unviewed")).toBe(
         isBehind,
       );
@@ -1213,71 +1163,39 @@ describe("createRealtimeCacheEffects", () => {
       expect(viewedTimelineQueryFn).toHaveBeenCalledTimes(1);
 
       invalidateSpy.mockRestore();
-      unsubscribeViewed();
-      effects.dispose();
     },
   );
 
   it("refreshes the full conversation outline once at turn completion, not for streaming deltas", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitThread, watch } = createRealtimeEffectsTestContext();
     const threadId = "thr_outline";
-    const timelineKey = threadTimelineQueryKey(threadId);
-    const outlineKey = threadConversationOutlineQueryKey(threadId, "user");
     const timelineQueryFn = vi.fn(async () => ({ rows: [] }));
     const outlineQueryFn = vi.fn(async () => ({ items: [], maxSeq: 1 }));
 
-    const timelineObserver = new QueryObserver(queryClient, {
-      queryKey: timelineKey,
-      queryFn: timelineQueryFn,
-      staleTime: Infinity,
-    });
-
-    const outlineObserver = new QueryObserver(queryClient, {
-      queryKey: outlineKey,
-      queryFn: outlineQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeTimeline = timelineObserver.subscribe(() => {});
-    const unsubscribeOutline = outlineObserver.subscribe(() => {});
+    watch(threadTimelineQueryKey(threadId), timelineQueryFn);
+    watch(threadConversationOutlineQueryKey(threadId, "user"), outlineQueryFn);
     await vi.advanceTimersByTimeAsync(0);
     timelineQueryFn.mockClear();
     outlineQueryFn.mockClear();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: threadId,
-      metadata: {
-        eventTypes: ["item/agentMessage/delta"],
-        projectId: "project-1",
-      },
-      changes: ["events-appended"],
+    emitThread(threadId, ["events-appended"], {
+      eventTypes: ["item/agentMessage/delta"],
+      projectId: "project-1",
     });
     await vi.advanceTimersByTimeAsync(50);
 
     expect(timelineQueryFn).toHaveBeenCalledTimes(1);
     expect(outlineQueryFn).not.toHaveBeenCalled();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: threadId,
-      metadata: {
-        eventTypes: ["item/completed", "turn/completed"],
-        projectId: "project-1",
-      },
-      changes: ["events-appended"],
+    emitThread(threadId, ["events-appended"], {
+      eventTypes: ["item/completed", "turn/completed"],
+      projectId: "project-1",
     });
     await vi.advanceTimersByTimeAsync(50);
 
     expect(timelineQueryFn).toHaveBeenCalledTimes(2);
     expect(outlineQueryFn).toHaveBeenCalledTimes(1);
-
-    unsubscribeOutline();
-    unsubscribeTimeline();
-    effects.dispose();
   });
 
   it.each([
@@ -1295,7 +1213,9 @@ describe("createRealtimeCacheEffects", () => {
     "applies the thread list entry from $changes instead of refetching the sidebar",
     async ({ changes, metadata, fallback }) => {
       vi.useFakeTimers();
-      const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+      const { emitThread, invalidated, watch } =
+        createRealtimeEffectsTestContext();
 
       const cached = makeThreadListEntry({
         id: "thr_1",
@@ -1309,13 +1229,7 @@ describe("createRealtimeCacheEffects", () => {
         projects: [{ id: "project-1", threads: [cached] }],
       }));
 
-      const observer = new QueryObserver(queryClient, {
-        queryKey: sidebarNavigationQueryKey(),
-        queryFn: sidebarQueryFn,
-        staleTime: Infinity,
-      });
-
-      const unsubscribe = observer.subscribe(() => {});
+      const { observer } = watch(sidebarNavigationQueryKey(), sidebarQueryFn);
       await vi.advanceTimersByTimeAsync(0);
       sidebarQueryFn.mockClear();
 
@@ -1326,52 +1240,39 @@ describe("createRealtimeCacheEffects", () => {
         hasPendingInteraction: true,
       };
 
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        metadata: { ...metadata, projectId: "project-1", listEntry },
-        changes: [...changes],
+      emitThread("thr_1", [...changes], {
+        ...metadata,
+        projectId: "project-1",
+        listEntry,
       });
       await vi.advanceTimersByTimeAsync(1_500);
 
       expect(sidebarQueryFn).not.toHaveBeenCalled();
-      expect(
-        queryClient.getQueryState(sidebarNavigationQueryKey())?.isInvalidated,
-      ).toBe(false);
+      expect(invalidated(sidebarNavigationQueryKey())).toBe(false);
       expect(observer.getCurrentResult().data?.projects[0]?.threads[0]).toEqual(
         listEntry,
       );
 
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        metadata: {
-          ...metadata,
-          projectId: "project-1",
-          listEntry: { ...listEntry, sectionId: "section-1" },
-        },
-        changes: [...changes],
+      emitThread("thr_1", [...changes], {
+        ...metadata,
+        projectId: "project-1",
+        listEntry: { ...listEntry, sectionId: "section-1" },
       });
       await vi.advanceTimersByTimeAsync(1_500);
 
       if (fallback === "refetch") {
         expect(sidebarQueryFn).toHaveBeenCalledTimes(1);
       } else {
-        expect(
-          queryClient.getQueryState(sidebarNavigationQueryKey())?.isInvalidated,
-        ).toBe(true);
+        expect(invalidated(sidebarNavigationQueryKey())).toBe(true);
       }
-
-      unsubscribe();
-      effects.dispose();
     },
   );
 
   it("marks archived thread lists stale without refetching them for status changes", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, watch } =
+      createRealtimeEffectsTestContext();
 
     const activeListKey = threadListQueryKey({
       archived: false,
@@ -1387,27 +1288,9 @@ describe("createRealtimeCacheEffects", () => {
     const archivedListQueryFn = vi.fn(async () => []);
     const globalArchivedListQueryFn = vi.fn(async () => []);
 
-    const observers = [
-      new QueryObserver(queryClient, {
-        queryKey: activeListKey,
-        queryFn: activeListQueryFn,
-        staleTime: Infinity,
-      }),
-      new QueryObserver(queryClient, {
-        queryKey: archivedListKey,
-        queryFn: archivedListQueryFn,
-        staleTime: Infinity,
-      }),
-      new QueryObserver(queryClient, {
-        queryKey: globalArchivedListKey,
-        queryFn: globalArchivedListQueryFn,
-        staleTime: Infinity,
-      }),
-    ];
-
-    const unsubscribers = observers.map((observer) =>
-      observer.subscribe(() => {}),
-    );
+    watch(activeListKey, activeListQueryFn);
+    watch(archivedListKey, archivedListQueryFn);
+    watch(globalArchivedListKey, globalArchivedListQueryFn);
 
     await vi.advanceTimersByTimeAsync(0);
     activeListQueryFn.mockClear();
@@ -1415,13 +1298,7 @@ describe("createRealtimeCacheEffects", () => {
     globalArchivedListQueryFn.mockClear();
 
     for (const change of ["status-changed", "title-changed"] as const) {
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        metadata: { projectId: "project-1" },
-        changes: [change],
-      });
+      emitThread("thr_1", [change], { projectId: "project-1" });
       await vi.advanceTimersByTimeAsync(50);
     }
 
@@ -1430,36 +1307,23 @@ describe("createRealtimeCacheEffects", () => {
     expect(activeListQueryFn).toHaveBeenCalledTimes(2);
     expect(archivedListQueryFn).not.toHaveBeenCalled();
     expect(globalArchivedListQueryFn).not.toHaveBeenCalled();
-    expect(queryClient.getQueryState(archivedListKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(
-      queryClient.getQueryState(globalArchivedListKey)?.isInvalidated,
-    ).toBe(true);
+    expect(invalidated(archivedListKey)).toBe(true);
+    expect(invalidated(globalArchivedListKey)).toBe(true);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1" },
-      changes: ["archived-changed"],
-    });
+    emitThread("thr_1", ["archived-changed"], { projectId: "project-1" });
     await vi.advanceTimersByTimeAsync(50);
     expect(archivedListQueryFn).toHaveBeenCalledTimes(1);
     expect(globalArchivedListQueryFn).toHaveBeenCalledTimes(1);
-
-    for (const unsubscribe of unsubscribers) {
-      unsubscribe();
-    }
-
-    effects.dispose();
   });
 
   it.each(["thread detail", "sidebar navigation"] as const)(
     "refetches the active environment pull request from %s when a turn completes",
     async (cacheSource) => {
       vi.useFakeTimers();
-      const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+      const { emitThread, queryClient, watch } =
+        createRealtimeEffectsTestContext();
+
       const pullRequestKey = environmentPullRequestQueryKey("env-1");
 
       const nextPullRequest = {
@@ -1486,64 +1350,41 @@ describe("createRealtimeCacheEffects", () => {
       }
 
       queryClient.setQueryData(pullRequestKey, { outcome: "absent" });
+      watch(pullRequestKey, pullRequestQueryFn);
 
-      const pullRequestObserver = new QueryObserver(queryClient, {
-        queryFn: pullRequestQueryFn,
-        queryKey: pullRequestKey,
-        staleTime: Infinity,
-      });
-
-      const unsubscribePullRequest = pullRequestObserver.subscribe(() => {});
-
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        metadata: { eventTypes: ["turn/completed"] },
-        changes: ["events-appended"],
+      emitThread("thr_1", ["events-appended"], {
+        eventTypes: ["turn/completed"],
       });
       await vi.advanceTimersByTimeAsync(50);
 
       expect(pullRequestQueryFn).toHaveBeenCalledTimes(1);
       expect(queryClient.getQueryData(pullRequestKey)).toEqual(nextPullRequest);
-
-      unsubscribePullRequest();
-      effects.dispose();
     },
   );
 
   it("invalidates cached thread search results when environment metadata changes", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitEnv, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
 
     const threadSearchKey = threadSearchQueryKey({
       limitPerGroup: 20,
       query: "branch-label",
     });
 
-    queryClient.setQueryData(threadSearchKey, {
-      active: { results: [], total: 0 },
-      archived: { results: [], total: 0 },
-    });
-
-    effects.handleChanged({
-      type: "changed",
-      entity: "environment",
-      id: "env_1",
-      changes: ["metadata-changed"],
-    });
+    queryClient.setQueryData(threadSearchKey, EMPTY_SEARCH);
+    emitEnv("env_1", ["metadata-changed"]);
     vi.advanceTimersByTime(250);
 
-    expect(queryClient.getQueryState(threadSearchKey)?.isInvalidated).toBe(
-      true,
-    );
-
-    effects.dispose();
+    expect(invalidated(threadSearchKey)).toBe(true);
   });
 
   it("falls back to invalidating all cached thread lists when a thread list event has no project metadata", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
 
     const firstProjectThreadListKey = threadListQueryKey({
       archived: false,
@@ -1558,23 +1399,11 @@ describe("createRealtimeCacheEffects", () => {
     queryClient.setQueryData(firstProjectThreadListKey, []);
     queryClient.setQueryData(secondProjectThreadListKey, []);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["title-changed"],
-    });
-
+    emitThread("thr_1", ["title-changed"]);
     vi.advanceTimersByTime(50);
 
-    expect(
-      queryClient.getQueryState(firstProjectThreadListKey)?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(secondProjectThreadListKey)?.isInvalidated,
-    ).toBe(true);
-
-    effects.dispose();
+    expect(invalidated(firstProjectThreadListKey)).toBe(true);
+    expect(invalidated(secondProjectThreadListKey)).toBe(true);
   });
 
   it.each(NON_PROJECT_PROMPT_HISTORY_THREAD_CHANGES)(
@@ -1583,35 +1412,26 @@ describe("createRealtimeCacheEffects", () => {
       vi.useFakeTimers();
 
       const {
-        effects,
+        emitThread,
         firstProjectHistoryKey,
-        queryClient,
+        invalidated,
         secondProjectHistoryKey,
       } = createRealtimeEffectsTestContext();
 
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        changes: [change],
-      });
-
+      emitThread("thr_1", [change]);
       vi.advanceTimersByTime(50);
 
-      expect(
-        queryClient.getQueryState(firstProjectHistoryKey)?.isInvalidated,
-      ).not.toBe(true);
-      expect(
-        queryClient.getQueryState(secondProjectHistoryKey)?.isInvalidated,
-      ).not.toBe(true);
-
-      effects.dispose();
+      expect(invalidated(firstProjectHistoryKey)).not.toBe(true);
+      expect(invalidated(secondProjectHistoryKey)).not.toBe(true);
     },
   );
 
   it("does not refetch active thread queries for read-state changes", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient, watch } =
+      createRealtimeEffectsTestContext();
+
     const threadKey = threadQueryKey("thr_1");
 
     const threadListKey = threadListQueryKey({
@@ -1637,61 +1457,28 @@ describe("createRealtimeCacheEffects", () => {
       personalProject: { threads: [] },
     }));
 
-    const threadObserver = new QueryObserver(queryClient, {
-      queryKey: threadKey,
-      queryFn: threadQueryFn,
-      staleTime: Infinity,
-    });
-
-    const threadListObserver = new QueryObserver(queryClient, {
-      queryKey: threadListKey,
-      queryFn: threadListQueryFn,
-      staleTime: Infinity,
-    });
-
-    const sidebarNavigationObserver = new QueryObserver(queryClient, {
-      queryKey: sidebarNavigationKey,
-      queryFn: sidebarNavigationQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeThread = threadObserver.subscribe(() => {});
-    const unsubscribeThreadList = threadListObserver.subscribe(() => {});
-
-    const unsubscribeSidebarNavigation = sidebarNavigationObserver.subscribe(
-      () => {},
-    );
+    watch(threadKey, threadQueryFn);
+    watch(threadListKey, threadListQueryFn);
+    watch(sidebarNavigationKey, sidebarNavigationQueryFn);
 
     threadQueryFn.mockClear();
     threadListQueryFn.mockClear();
     sidebarNavigationQueryFn.mockClear();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["read-state-changed"],
-    });
+    emitThread("thr_1", ["read-state-changed"]);
     vi.advanceTimersByTime(50);
 
     expect(threadQueryFn).not.toHaveBeenCalled();
     expect(threadListQueryFn).not.toHaveBeenCalled();
     expect(sidebarNavigationQueryFn).not.toHaveBeenCalled();
-    expect(queryClient.getQueryState(threadKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(threadListKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(sidebarNavigationKey)?.isInvalidated).toBe(
-      true,
-    );
-
-    unsubscribeThread();
-    unsubscribeThreadList();
-    unsubscribeSidebarNavigation();
-    effects.dispose();
+    expect(invalidated(threadKey)).toBe(true);
+    expect(invalidated(threadListKey)).toBe(true);
+    expect(invalidated(sidebarNavigationKey)).toBe(true);
   });
 
   it("refetches the active diff TOC and work-status queries while retaining rendered patch cache for work-status changes", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitEnv, queryClient, watch } = createRealtimeEffectsTestContext();
     const diffFilesKey = environmentDiffFilesQueryKey("env-1", "all", "main");
 
     const diffPatchKey = environmentDiffPatchQueryKey(
@@ -1724,29 +1511,12 @@ describe("createRealtimeCacheEffects", () => {
 
     const workStatusQueryFn = vi.fn(async () => null);
 
-    const diffFilesObserver = new QueryObserver(queryClient, {
-      queryKey: diffFilesKey,
-      queryFn: diffFilesQueryFn,
-      staleTime: Infinity,
-    });
-
-    const workStatusObserver = new QueryObserver(queryClient, {
-      queryKey: workStatusKey,
-      queryFn: workStatusQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeDiffFiles = diffFilesObserver.subscribe(() => {});
-    const unsubscribeWorkStatus = workStatusObserver.subscribe(() => {});
+    watch(diffFilesKey, diffFilesQueryFn);
+    watch(workStatusKey, workStatusQueryFn);
     diffFilesQueryFn.mockClear();
     workStatusQueryFn.mockClear();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "environment",
-      id: "env-1",
-      changes: ["work-status-changed"],
-    });
+    emitEnv("env-1", ["work-status-changed"]);
     await vi.advanceTimersByTimeAsync(250);
 
     expect(diffFilesQueryFn).toHaveBeenCalledTimes(1);
@@ -1756,48 +1526,28 @@ describe("createRealtimeCacheEffects", () => {
       patch: "diff --git a/file.ts b/file.ts\n",
       truncated: false,
     });
-
-    unsubscribeDiffFiles();
-    unsubscribeWorkStatus();
-    effects.dispose();
   });
 
   it("does not refetch the environment pull request for work-status changes", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitEnv, invalidated, watch } = createRealtimeEffectsTestContext();
     const pullRequestKey = environmentPullRequestQueryKey("env-1");
     const pullRequestQueryFn = vi.fn(async () => ({ outcome: "absent" }));
 
-    const pullRequestObserver = new QueryObserver(queryClient, {
-      queryFn: pullRequestQueryFn,
-      queryKey: pullRequestKey,
-      staleTime: Infinity,
-    });
-
-    const unsubscribePullRequest = pullRequestObserver.subscribe(() => {});
+    watch(pullRequestKey, pullRequestQueryFn);
     await vi.advanceTimersByTimeAsync(0);
     pullRequestQueryFn.mockClear();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "environment",
-      id: "env-1",
-      changes: ["work-status-changed"],
-    });
+    emitEnv("env-1", ["work-status-changed"]);
     await vi.advanceTimersByTimeAsync(500);
 
     expect(pullRequestQueryFn).not.toHaveBeenCalled();
-    expect(queryClient.getQueryState(pullRequestKey)?.isInvalidated).toBe(
-      false,
-    );
-
-    unsubscribePullRequest();
-    effects.dispose();
+    expect(invalidated(pullRequestKey)).toBe(false);
   });
 
   it("paces work-status refetches to one per second and never aborts the probe in flight", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitEnv, watch } = createRealtimeEffectsTestContext();
     const workStatusKey = environmentWorkStatusQueryKey("env-1", "main");
     const signals: AbortSignal[] = [];
     const resolveFetches: Array<(value: unknown) => void> = [];
@@ -1810,26 +1560,14 @@ describe("createRealtimeCacheEffects", () => {
       });
     });
 
-    const workStatusObserver = new QueryObserver(queryClient, {
-      queryKey: workStatusKey,
-      queryFn: workStatusQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeWorkStatus = workStatusObserver.subscribe(() => {});
+    watch(workStatusKey, workStatusQueryFn);
     await vi.advanceTimersByTimeAsync(0);
     expect(workStatusQueryFn).toHaveBeenCalledTimes(1);
     resolveFetches[0]?.(null);
     await vi.advanceTimersByTimeAsync(0);
 
-    const emitWorkStatusChanged = () => {
-      effects.handleChanged({
-        type: "changed",
-        entity: "environment",
-        id: "env-1",
-        changes: ["work-status-changed"],
-      });
-    };
+    const emitWorkStatusChanged = () =>
+      emitEnv("env-1", ["work-status-changed"]);
 
     emitWorkStatusChanged();
     await vi.advanceTimersByTimeAsync(250);
@@ -1851,142 +1589,69 @@ describe("createRealtimeCacheEffects", () => {
     resolveFetches[2]?.(null);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(workStatusQueryFn).toHaveBeenCalledTimes(3);
-
-    unsubscribeWorkStatus();
-    effects.dispose();
   });
 
   it("refetches active thread storage preview queries for thread storage changes", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
-    const threadKey = threadQueryKey("thr_1");
+    const { emitEnv, queryClient, watch } = createRealtimeEffectsTestContext();
 
     const storagePreviewKey = threadStorageFilePreviewQueryKey(
       "thr_1",
       "notes.md",
     );
 
-    const initialStoragePreview = {
-      kind: "text",
-      content: "old",
-      mimeType: "text/plain",
-      path: "notes.md",
-      url: "/old",
-    };
-
-    const nextStoragePreview = {
-      kind: "text",
-      content: "new",
-      mimeType: "text/plain",
-      path: "notes.md",
-      url: "/new",
-    };
-
-    queryClient.setQueryData(threadKey, {
+    queryClient.setQueryData(threadQueryKey("thr_1"), {
       id: "thr_1",
       environmentId: "env-1",
     });
-    queryClient.setQueryData(storagePreviewKey, initialStoragePreview);
-    const storagePreviewQueryFn = vi.fn(async () => nextStoragePreview);
+    queryClient.setQueryData(storagePreviewKey, STORAGE_PREVIEW_OLD);
+    const storagePreviewQueryFn = vi.fn(async () => STORAGE_PREVIEW_NEW);
 
-    const storagePreviewObserver = new QueryObserver(queryClient, {
-      queryKey: storagePreviewKey,
-      queryFn: storagePreviewQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeStoragePreview = storagePreviewObserver.subscribe(
-      () => {},
-    );
-
+    watch(storagePreviewKey, storagePreviewQueryFn);
     storagePreviewQueryFn.mockClear();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "environment",
-      id: "env-1",
-      changes: ["thread-storage-changed"],
-    });
+    emitEnv("env-1", ["thread-storage-changed"]);
     await vi.advanceTimersByTimeAsync(250);
 
     expect(storagePreviewQueryFn).toHaveBeenCalledTimes(1);
     expect(queryClient.getQueryData(storagePreviewKey)).toEqual(
-      nextStoragePreview,
+      STORAGE_PREVIEW_NEW,
     );
-
-    unsubscribeStoragePreview();
-    effects.dispose();
   });
 
   it("refetches active thread storage preview queries when a thread environment changes", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, queryClient, watch } =
+      createRealtimeEffectsTestContext();
 
     const storagePreviewKey = threadStorageFilePreviewQueryKey(
       "thr_1",
       "notes.md",
     );
 
-    const initialStoragePreview = {
-      kind: "text",
-      content: "old",
-      mimeType: "text/plain",
-      path: "notes.md",
-      url: "/old",
-    };
+    queryClient.setQueryData(storagePreviewKey, STORAGE_PREVIEW_OLD);
+    const storagePreviewQueryFn = vi.fn(async () => STORAGE_PREVIEW_NEW);
 
-    const nextStoragePreview = {
-      kind: "text",
-      content: "new",
-      mimeType: "text/plain",
-      path: "notes.md",
-      url: "/new",
-    };
-
-    queryClient.setQueryData(storagePreviewKey, initialStoragePreview);
-    const storagePreviewQueryFn = vi.fn(async () => nextStoragePreview);
-
-    const storagePreviewObserver = new QueryObserver(queryClient, {
-      queryKey: storagePreviewKey,
-      queryFn: storagePreviewQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeStoragePreview = storagePreviewObserver.subscribe(
-      () => {},
-    );
-
+    watch(storagePreviewKey, storagePreviewQueryFn);
     storagePreviewQueryFn.mockClear();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["environment-changed"],
-    });
+    emitThread("thr_1", ["environment-changed"]);
     await vi.advanceTimersByTimeAsync(0);
 
     expect(storagePreviewQueryFn).toHaveBeenCalledTimes(1);
     expect(queryClient.getQueryData(storagePreviewKey)).toEqual(
-      nextStoragePreview,
+      STORAGE_PREVIEW_NEW,
     );
-
-    unsubscribeStoragePreview();
-    effects.dispose();
   });
 
   it("refetches active thread default execution options when a thread environment changes", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
-    const defaultOptionsKey = threadDefaultExecutionOptionsQueryKey("thr_1");
 
-    const initialDefaults = {
-      model: "gpt-5",
-      permissionMode: "auto",
-      reasoningLevel: "medium",
-      serviceTier: "default",
-      source: "client/turn/requested",
-    };
+    const { emitThread, queryClient, watch } =
+      createRealtimeEffectsTestContext();
+
+    const defaultOptionsKey = threadDefaultExecutionOptionsQueryKey("thr_1");
 
     const nextDefaults = {
       model: "gpt-5.5",
@@ -1996,39 +1661,31 @@ describe("createRealtimeCacheEffects", () => {
       source: "client/turn/requested",
     };
 
-    queryClient.setQueryData(defaultOptionsKey, initialDefaults);
+    queryClient.setQueryData(defaultOptionsKey, {
+      model: "gpt-5",
+      permissionMode: "auto",
+      reasoningLevel: "medium",
+      serviceTier: "default",
+      source: "client/turn/requested",
+    });
     const defaultOptionsQueryFn = vi.fn(async () => nextDefaults);
 
-    const defaultOptionsObserver = new QueryObserver(queryClient, {
-      queryKey: defaultOptionsKey,
-      queryFn: defaultOptionsQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeDefaultOptions = defaultOptionsObserver.subscribe(
-      () => {},
-    );
-
+    watch(defaultOptionsKey, defaultOptionsQueryFn);
     defaultOptionsQueryFn.mockClear();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["environment-changed"],
-    });
+    emitThread("thr_1", ["environment-changed"]);
     await vi.advanceTimersByTimeAsync(0);
 
     expect(defaultOptionsQueryFn).toHaveBeenCalledTimes(1);
     expect(queryClient.getQueryData(defaultOptionsKey)).toEqual(nextDefaults);
-
-    unsubscribeDefaultOptions();
-    effects.dispose();
   });
 
   it("refreshes execution defaults on accepted turns and supersedes an older read", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, queryClient, watch } =
+      createRealtimeEffectsTestContext();
+
     const key = threadDefaultExecutionOptionsQueryKey("thr_1");
     const signals: AbortSignal[] = [];
     const pending: Array<(value: { serviceTier: string }) => void> = [];
@@ -2041,24 +1698,15 @@ describe("createRealtimeCacheEffects", () => {
       );
     });
 
-    const observer = new QueryObserver(queryClient, { queryKey: key, queryFn });
-    const unsubscribe = observer.subscribe(() => {});
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["events-appended"],
-      metadata: { eventTypes: ["item/agentMessage/delta"] },
+    watch(key, queryFn, { staleTime: 0 });
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["item/agentMessage/delta"],
     });
     await vi.advanceTimersByTimeAsync(50);
     expect(queryFn).toHaveBeenCalledTimes(1);
     expect(signals[0]?.aborted).toBe(false);
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["events-appended"],
-      metadata: { eventTypes: ["client/turn/requested"] },
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["client/turn/requested"],
     });
     await vi.advanceTimersByTimeAsync(50);
     expect(signals[0]?.aborted).toBe(true);
@@ -2068,93 +1716,62 @@ describe("createRealtimeCacheEffects", () => {
     pending[0]?.({ serviceTier: "fast" });
     await vi.advanceTimersByTimeAsync(0);
     expect(queryClient.getQueryData(key)).toEqual({ serviceTier: "default" });
-    unsubscribe();
-    effects.dispose();
   });
 
   it("refreshes timeline immediately when status-changed rides the same publish", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const threadKey = threadQueryKey("thr_1");
     const timelineKey = threadTimelineQueryKey("thr_1");
     queryClient.setQueryData(threadKey, { id: "thr_1" });
-    queryClient.setQueryData(timelineKey, {
-      rows: [],
-      timelinePage: {
-        kind: "latest",
-        topLevelLimit: 100,
-        returnedOlderTopLevelRowCount: 0,
-        hasOlderRows: false,
-        olderCursor: null,
+    queryClient.setQueryData(timelineKey, EMPTY_TIMELINE);
+
+    emitThread(
+      "thr_1",
+      ["events-appended", "queue-changed", "status-changed"],
+      {
+        projectId: "project-1",
       },
-    });
+    );
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1" },
-      changes: ["events-appended", "queue-changed", "status-changed"],
-    });
-
-    expect(queryClient.getQueryState(threadKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
+    expect(invalidated(threadKey)).toBe(true);
+    expect(invalidated(timelineKey)).toBe(true);
 
     vi.advanceTimersByTime(50);
-    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
-
-    effects.dispose();
+    expect(invalidated(timelineKey)).toBe(true);
   });
 
   it("leaves another thread's buffered invalidations debounced when a status flip flushes", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const streamingTimelineKey = threadTimelineQueryKey("thr_streaming");
     const flippedThreadKey = threadQueryKey("thr_flipped");
     queryClient.setQueryData(flippedThreadKey, { id: "thr_flipped" });
-    queryClient.setQueryData(streamingTimelineKey, {
-      rows: [],
-      timelinePage: {
-        kind: "latest",
-        topLevelLimit: 100,
-        returnedOlderTopLevelRowCount: 0,
-        hasOlderRows: false,
-        olderCursor: null,
-      },
-    });
+    queryClient.setQueryData(streamingTimelineKey, EMPTY_TIMELINE);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_streaming",
-      metadata: { eventTypes: ["item/agentMessage/delta"] },
-      changes: ["events-appended"],
+    emitThread("thr_streaming", ["events-appended"], {
+      eventTypes: ["item/agentMessage/delta"],
     });
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_flipped",
-      changes: ["status-changed"],
-    });
+    emitThread("thr_flipped", ["status-changed"]);
 
-    expect(queryClient.getQueryState(flippedThreadKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(
-      queryClient.getQueryState(streamingTimelineKey)?.isInvalidated,
-    ).not.toBe(true);
+    expect(invalidated(flippedThreadKey)).toBe(true);
+    expect(invalidated(streamingTimelineKey)).not.toBe(true);
 
     vi.advanceTimersByTime(50);
-    expect(queryClient.getQueryState(streamingTimelineKey)?.isInvalidated).toBe(
-      true,
-    );
-
-    effects.dispose();
+    expect(invalidated(streamingTimelineKey)).toBe(true);
   });
 
   it("applies an id-less immediate change with undefined metadata like the global flush path", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
 
     const projectAListKey = threadListQueryKey({
       archived: false,
@@ -2169,122 +1786,78 @@ describe("createRealtimeCacheEffects", () => {
     queryClient.setQueryData(projectAListKey, []);
     queryClient.setQueryData(projectBListKey, []);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      metadata: { projectId: "project-a" },
-      changes: ["status-changed"],
-    });
+    emitThread(undefined, ["status-changed"], { projectId: "project-a" });
 
-    expect(queryClient.getQueryState(projectAListKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(queryClient.getQueryState(projectBListKey)?.isInvalidated).toBe(
-      true,
-    );
-
-    effects.dispose();
+    expect(invalidated(projectAListKey)).toBe(true);
+    expect(invalidated(projectBListKey)).toBe(true);
   });
 
   it("invalidates timeline but not thread detail or prompt history for non-turn-request events", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const threadKey = threadQueryKey("thr_1");
     const timelineKey = threadTimelineQueryKey("thr_1");
     const promptHistoryKey = threadPromptHistoryQueryKey("thr_1");
-
-    const turnDetailsKey = threadTimelineTurnSummaryDetailsQueryKey({
-      itemId: null,
-      threadId: "thr_1",
-      turnId: "turn_1",
-      sourceSeqStart: 1,
-      sourceSeqEnd: 5,
-    });
+    const turnDetailsKey = makeTurnSummaryKey("thr_1", 5);
 
     queryClient.setQueryData(threadKey, { id: "thr_1" });
     queryClient.setQueryData(promptHistoryKey, []);
     queryClient.setQueryData(turnDetailsKey, { rows: [] });
-    queryClient.setQueryData(timelineKey, {
-      rows: [],
-      timelinePage: {
-        kind: "latest",
-        topLevelLimit: 100,
-        returnedOlderTopLevelRowCount: 0,
-        hasOlderRows: false,
-        olderCursor: null,
-      },
-    });
+    queryClient.setQueryData(timelineKey, EMPTY_TIMELINE);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { eventTypes: ["system/error"], projectId: "project-1" },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["system/error"],
+      projectId: "project-1",
     });
     vi.advanceTimersByTime(50);
 
-    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(threadKey)?.isInvalidated).not.toBe(true);
-    expect(queryClient.getQueryState(promptHistoryKey)?.isInvalidated).not.toBe(
-      true,
-    );
-    expect(queryClient.getQueryState(turnDetailsKey)?.isInvalidated).not.toBe(
-      true,
-    );
-
-    effects.dispose();
+    expect(invalidated(timelineKey)).toBe(true);
+    expect(invalidated(threadKey)).not.toBe(true);
+    expect(invalidated(promptHistoryKey)).not.toBe(true);
+    expect(invalidated(turnDetailsKey)).not.toBe(true);
   });
 
   it("invalidates thread detail when background activity starts or settles", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const threadKey = threadQueryKey("thr_1");
     queryClient.setQueryData(threadKey, {
       activeBackgroundAgentCount: 0,
       id: "thr_1",
     });
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: {
-        backgroundActivityChanged: true,
-        eventTypes: ["item/started"],
-        projectId: "project-1",
-      },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      backgroundActivityChanged: true,
+      eventTypes: ["item/started"],
+      projectId: "project-1",
     });
     vi.advanceTimersByTime(50);
 
-    expect(queryClient.getQueryState(threadKey)?.isInvalidated).toBe(true);
+    expect(invalidated(threadKey)).toBe(true);
 
     queryClient.setQueryData(threadKey, {
       activeBackgroundAgentCount: 1,
       id: "thr_1",
     });
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: {
-        backgroundActivityChanged: true,
-        eventTypes: ["item/completed"],
-        projectId: "project-1",
-      },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      backgroundActivityChanged: true,
+      eventTypes: ["item/completed"],
+      projectId: "project-1",
     });
     vi.advanceTimersByTime(50);
 
-    expect(queryClient.getQueryState(threadKey)?.isInvalidated).toBe(true);
-
-    effects.dispose();
+    expect(invalidated(threadKey)).toBe(true);
   });
 
   it("does not cancel active timeline refetches for repeated event invalidations", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitThread, watch } = createRealtimeEffectsTestContext();
     const timelineKey = threadTimelineQueryKey("thr_1");
     const signals: AbortSignal[] = [];
     const resolveFetches: Array<(value: unknown) => void> = [];
@@ -2297,74 +1870,38 @@ describe("createRealtimeCacheEffects", () => {
       });
     });
 
-    const timelineObserver = new QueryObserver(queryClient, {
-      queryKey: timelineKey,
-      queryFn: timelineQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeTimeline = timelineObserver.subscribe(() => {});
+    watch(timelineKey, timelineQueryFn);
     await vi.advanceTimersByTimeAsync(0);
     expect(timelineQueryFn).toHaveBeenCalledTimes(1);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { eventTypes: ["system/error"], projectId: "project-1" },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["system/error"],
+      projectId: "project-1",
     });
     await vi.advanceTimersByTimeAsync(50);
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: {
-        eventTypes: ["item/completed"],
-        projectId: "project-1",
-        timelineSequence: 2,
-      },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["item/completed"],
+      projectId: "project-1",
+      timelineSequence: 2,
     });
     await vi.advanceTimersByTimeAsync(50);
 
     expect(signals[0]?.aborted).toBe(false);
     expect(timelineQueryFn).toHaveBeenCalledTimes(1);
 
-    resolveFetches[0]?.({
-      rows: [],
-      timelinePage: {
-        kind: "latest",
-        topLevelLimit: 100,
-        returnedOlderTopLevelRowCount: 0,
-        hasOlderRows: false,
-        olderCursor: null,
-      },
-    });
+    resolveFetches[0]?.(EMPTY_TIMELINE);
     await vi.advanceTimersByTimeAsync(0);
     expect(timelineQueryFn).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(200);
 
     expect(timelineQueryFn).toHaveBeenCalledTimes(2);
     expect(signals[0]?.aborted).toBe(false);
-    resolveFetches[1]?.({
-      rows: [],
-      timelinePage: {
-        kind: "latest",
-        topLevelLimit: 100,
-        returnedOlderTopLevelRowCount: 0,
-        hasOlderRows: false,
-        olderCursor: null,
-      },
-    });
-
-    unsubscribeTimeline();
-    effects.dispose();
+    resolveFetches[1]?.(EMPTY_TIMELINE);
   });
 
   it("supersedes an in-flight timeline read when a turn completes", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitThread, watch } = createRealtimeEffectsTestContext();
     const timelineKey = threadTimelineQueryKey("thr_1");
     const signals: AbortSignal[] = [];
     const resolveFetches: Array<(value: unknown) => void> = [];
@@ -2377,94 +1914,57 @@ describe("createRealtimeCacheEffects", () => {
       });
     });
 
-    const timelineObserver = new QueryObserver(queryClient, {
-      queryKey: timelineKey,
-      queryFn: timelineQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeTimeline = timelineObserver.subscribe(() => {});
+    watch(timelineKey, timelineQueryFn);
     await vi.advanceTimersByTimeAsync(0);
     expect(timelineQueryFn).toHaveBeenCalledTimes(1);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { eventTypes: ["item/agentMessage/delta"] },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["item/agentMessage/delta"],
     });
     await vi.advanceTimersByTimeAsync(50);
     expect(signals[0]?.aborted).toBe(false);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { eventTypes: ["turn/completed"] },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["turn/completed"],
     });
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["status-changed"],
-    });
+    emitThread("thr_1", ["status-changed"]);
     await vi.advanceTimersByTimeAsync(0);
 
     expect(signals[0]?.aborted).toBe(true);
     expect(timelineQueryFn).toHaveBeenCalledTimes(2);
 
-    resolveFetches[1]?.({
-      rows: [],
-      timelinePage: {
-        kind: "latest",
-        topLevelLimit: 100,
-        returnedOlderTopLevelRowCount: 0,
-        hasOlderRows: false,
-        olderCursor: null,
-      },
-    });
+    resolveFetches[1]?.(EMPTY_TIMELINE);
     await vi.advanceTimersByTimeAsync(1_500);
 
     expect(timelineQueryFn).toHaveBeenCalledTimes(2);
-
-    unsubscribeTimeline();
-    effects.dispose();
   });
 
   it("invalidates thread prompt history when a batched appended event includes a turn request", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const promptHistoryKey = threadPromptHistoryQueryKey("thr_1");
     queryClient.setQueryData(promptHistoryKey, []);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { eventTypes: ["client/turn/requested"] },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["client/turn/requested"],
     });
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { eventTypes: ["system/error"] },
-      changes: ["events-appended"],
+    emitThread("thr_1", ["events-appended"], {
+      eventTypes: ["system/error"],
     });
     vi.advanceTimersByTime(50);
 
-    expect(queryClient.getQueryState(promptHistoryKey)?.isInvalidated).toBe(
-      true,
-    );
-
-    effects.dispose();
+    expect(invalidated(promptHistoryKey)).toBe(true);
   });
 
   it("invalidates queued messages and prompt history but not thread detail for queue changes", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const threadKey = threadQueryKey("thr_1");
     const queuedMessagesKey = threadQueuedMessagesQueryKey("thr_1");
     const promptHistoryKey = threadPromptHistoryQueryKey("thr_1");
@@ -2472,29 +1972,19 @@ describe("createRealtimeCacheEffects", () => {
     queryClient.setQueryData(queuedMessagesKey, []);
     queryClient.setQueryData(promptHistoryKey, []);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1" },
-      changes: ["queue-changed"],
-    });
+    emitThread("thr_1", ["queue-changed"], { projectId: "project-1" });
     vi.advanceTimersByTime(50);
 
-    expect(queryClient.getQueryState(queuedMessagesKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(queryClient.getQueryState(promptHistoryKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(queryClient.getQueryState(threadKey)?.isInvalidated).not.toBe(true);
-
-    effects.dispose();
+    expect(invalidated(queuedMessagesKey)).toBe(true);
+    expect(invalidated(promptHistoryKey)).toBe(true);
+    expect(invalidated(threadKey)).not.toBe(true);
   });
 
   it("uses thread project metadata to mark only affected project thread lists stale for read-state changes", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient, watch } =
+      createRealtimeEffectsTestContext();
 
     const firstProjectThreadListKey = threadListQueryKey({
       archived: false,
@@ -2511,53 +2001,27 @@ describe("createRealtimeCacheEffects", () => {
     const firstProjectThreadListQueryFn = vi.fn(async () => []);
     const secondProjectThreadListQueryFn = vi.fn(async () => []);
 
-    const firstProjectThreadListObserver = new QueryObserver(queryClient, {
-      queryKey: firstProjectThreadListKey,
-      queryFn: firstProjectThreadListQueryFn,
-      staleTime: Infinity,
-    });
-
-    const secondProjectThreadListObserver = new QueryObserver(queryClient, {
-      queryKey: secondProjectThreadListKey,
-      queryFn: secondProjectThreadListQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeFirstProjectThreadList =
-      firstProjectThreadListObserver.subscribe(() => {});
-
-    const unsubscribeSecondProjectThreadList =
-      secondProjectThreadListObserver.subscribe(() => {});
+    watch(firstProjectThreadListKey, firstProjectThreadListQueryFn);
+    watch(secondProjectThreadListKey, secondProjectThreadListQueryFn);
 
     firstProjectThreadListQueryFn.mockClear();
     secondProjectThreadListQueryFn.mockClear();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1" },
-      changes: ["read-state-changed"],
-    });
+    emitThread("thr_1", ["read-state-changed"], { projectId: "project-1" });
     vi.advanceTimersByTime(50);
 
     expect(firstProjectThreadListQueryFn).not.toHaveBeenCalled();
     expect(secondProjectThreadListQueryFn).not.toHaveBeenCalled();
-    expect(
-      queryClient.getQueryState(firstProjectThreadListKey)?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(secondProjectThreadListKey)?.isInvalidated,
-    ).not.toBe(true);
-
-    unsubscribeFirstProjectThreadList();
-    unsubscribeSecondProjectThreadList();
-    effects.dispose();
+    expect(invalidated(firstProjectThreadListKey)).toBe(true);
+    expect(invalidated(secondProjectThreadListKey)).not.toBe(true);
   });
 
   it("patches cached thread list pending interaction state from notification metadata", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const threadKey = threadQueryKey("thr_1");
     const timelineKey = threadTimelineQueryKey("thr_1");
 
@@ -2568,16 +2032,7 @@ describe("createRealtimeCacheEffects", () => {
 
     const sidebarNavigationKey = sidebarNavigationQueryKey();
     queryClient.setQueryData(threadKey, { id: "thr_1" });
-    queryClient.setQueryData(timelineKey, {
-      rows: [],
-      timelinePage: {
-        kind: "latest",
-        topLevelLimit: 100,
-        returnedOlderTopLevelRowCount: 0,
-        hasOlderRows: false,
-        olderCursor: null,
-      },
-    });
+    queryClient.setQueryData(timelineKey, EMPTY_TIMELINE);
     queryClient.setQueryData<CachedThreadListEntryFixture[]>(threadListKey, [
       { hasPendingInteraction: false, id: "thr_1" },
     ]);
@@ -2591,12 +2046,9 @@ describe("createRealtimeCacheEffects", () => {
       },
     );
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { hasPendingInteraction: true, projectId: "project-1" },
-      changes: ["interactions-changed"],
+    emitThread("thr_1", ["interactions-changed"], {
+      hasPendingInteraction: true,
+      projectId: "project-1",
     });
     vi.advanceTimersByTime(50);
 
@@ -2611,15 +2063,15 @@ describe("createRealtimeCacheEffects", () => {
         ?.projects.at(0)
         ?.threads.at(0)?.hasPendingInteraction,
     ).toBe(true);
-    expect(queryClient.getQueryState(threadKey)?.isInvalidated).not.toBe(true);
-    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
-
-    effects.dispose();
+    expect(invalidated(threadKey)).not.toBe(true);
+    expect(invalidated(timelineKey)).toBe(true);
   });
 
   it("patches cached thread list status from notification metadata instead of refetching the sidebar bootstrap", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient, watch } =
+      createRealtimeEffectsTestContext();
 
     const threadListKey = threadListQueryKey({
       archived: false,
@@ -2627,27 +2079,11 @@ describe("createRealtimeCacheEffects", () => {
     });
 
     const sidebarNavigationKey = sidebarNavigationQueryKey();
+    const idleRow = makeStatusRow("thr_1", "idle", 100, { archivedAt: null });
 
-    const idleRow = {
-      activity: NO_THREAD_ACTIVITY,
-      archivedAt: null,
-      id: "thr_1",
-      latestAttentionAt: 100,
-      lastMessageAt: null,
-      runtime: { displayStatus: "idle" },
-      status: "idle",
-      updatedAt: 100,
-    };
-
-    const otherRow = {
-      activity: NO_THREAD_ACTIVITY,
-      id: "thr_2",
+    const otherRow = makeStatusRow("thr_2", "idle", 50, {
       latestAttentionAt: 50,
-      lastMessageAt: null,
-      runtime: { displayStatus: "idle" },
-      status: "idle",
-      updatedAt: 50,
-    };
+    });
 
     const threadListQueryFn = vi.fn(async () => [idleRow, otherRow]);
 
@@ -2656,52 +2092,26 @@ describe("createRealtimeCacheEffects", () => {
       personalProject: { threads: [] },
     }));
 
-    const observers = [
-      new QueryObserver(queryClient, {
-        queryKey: threadListKey,
-        queryFn: threadListQueryFn,
-        staleTime: Infinity,
-      }),
-      new QueryObserver(queryClient, {
-        queryKey: sidebarNavigationKey,
-        queryFn: sidebarQueryFn,
-        staleTime: Infinity,
-      }),
-    ];
-
-    const unsubscribers = observers.map((observer) =>
-      observer.subscribe(() => {}),
-    );
+    watch(threadListKey, threadListQueryFn);
+    watch(sidebarNavigationKey, sidebarQueryFn);
 
     await vi.advanceTimersByTimeAsync(0);
     expect(sidebarQueryFn).toHaveBeenCalledTimes(1);
     expect(threadListQueryFn).toHaveBeenCalledTimes(1);
 
-    const statusChange = {
+    const statusChange = makeStatusChange("active", 200, {
       activity: { ...NO_THREAD_ACTIVITY, activePlanModeCount: 1 },
-      latestAttentionAt: 100,
-      lastMessageAt: null,
-      runtime: {
-        displayStatus: "active",
-      },
-      status: "active",
-      updatedAt: 200,
-    } as const;
+    });
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1", statusChange },
-      changes: ["status-changed"],
+    emitThread("thr_1", ["status-changed"], {
+      projectId: "project-1",
+      statusChange,
     });
     await vi.advanceTimersByTimeAsync(50);
 
     expect(sidebarQueryFn).toHaveBeenCalledTimes(1);
     expect(threadListQueryFn).toHaveBeenCalledTimes(1);
-    expect(
-      queryClient.getQueryState(sidebarNavigationKey)?.isInvalidated,
-    ).not.toBe(true);
+    expect(invalidated(sidebarNavigationKey)).not.toBe(true);
 
     const sidebarThreads = queryClient.getQueryData<{
       projects: { threads: (typeof idleRow)[] }[];
@@ -2716,17 +2126,14 @@ describe("createRealtimeCacheEffects", () => {
     expect(
       queryClient.getQueryData<(typeof idleRow)[]>(threadListKey)?.[0],
     ).toEqual({ ...idleRow, ...statusChange, work: null });
-
-    for (const unsubscribe of unsubscribers) {
-      unsubscribe();
-    }
-
-    effects.dispose();
   });
 
   it("throttles the metadata-less status fallback to one active refetch per second", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, watch } =
+      createRealtimeEffectsTestContext();
+
     const sidebarNavigationKey = sidebarNavigationQueryKey();
 
     const sidebarQueryFn = vi.fn(async () => ({
@@ -2734,25 +2141,12 @@ describe("createRealtimeCacheEffects", () => {
       personalProject: { threads: [] },
     }));
 
-    const observer = new QueryObserver(queryClient, {
-      queryKey: sidebarNavigationKey,
-      queryFn: sidebarQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribe = observer.subscribe(() => {});
+    watch(sidebarNavigationKey, sidebarQueryFn);
     await vi.advanceTimersByTimeAsync(0);
     expect(sidebarQueryFn).toHaveBeenCalledTimes(1);
 
-    const emitBareStatusChange = () => {
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        metadata: { projectId: "project-1" },
-        changes: ["status-changed"],
-      });
-    };
+    const emitBareStatusChange = () =>
+      emitThread("thr_1", ["status-changed"], { projectId: "project-1" });
 
     emitBareStatusChange();
     await vi.advanceTimersByTimeAsync(0);
@@ -2762,20 +2156,15 @@ describe("createRealtimeCacheEffects", () => {
     emitBareStatusChange();
     await vi.advanceTimersByTimeAsync(100);
     expect(sidebarQueryFn).toHaveBeenCalledTimes(2);
-    expect(queryClient.getQueryState(sidebarNavigationKey)?.isInvalidated).toBe(
-      true,
-    );
+    expect(invalidated(sidebarNavigationKey)).toBe(true);
 
     await vi.advanceTimersByTimeAsync(1_000);
     expect(sidebarQueryFn).toHaveBeenCalledTimes(3);
-
-    unsubscribe();
-    effects.dispose();
   });
 
   it("refetches a project list and its forks list once each for a bare status change", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitThread, watch } = createRealtimeEffectsTestContext();
 
     const projectListKey = threadListQueryKey({
       archived: false,
@@ -2800,56 +2189,28 @@ describe("createRealtimeCacheEffects", () => {
     const projectQueryFn = createListQueryFn();
     const forksQueryFn = createListQueryFn();
 
-    const projectObserver = new QueryObserver(queryClient, {
-      queryKey: projectListKey,
-      queryFn: projectQueryFn,
-      staleTime: Infinity,
-    });
-
-    const forksObserver = new QueryObserver(queryClient, {
-      queryKey: forksListKey,
-      queryFn: forksQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribeProject = projectObserver.subscribe(() => {});
-    const unsubscribeForks = forksObserver.subscribe(() => {});
+    watch(projectListKey, projectQueryFn);
+    watch(forksListKey, forksQueryFn);
     await vi.advanceTimersByTimeAsync(20);
     expect(projectQueryFn).toHaveBeenCalledTimes(1);
     expect(forksQueryFn).toHaveBeenCalledTimes(1);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_2",
-      metadata: { projectId: "project-1" },
-      changes: ["status-changed"],
-    });
+    emitThread("thr_2", ["status-changed"], { projectId: "project-1" });
     await vi.advanceTimersByTimeAsync(1_500);
 
     expect(projectQueryFn).toHaveBeenCalledTimes(2);
     expect(forksQueryFn).toHaveBeenCalledTimes(2);
-
-    unsubscribeProject();
-    unsubscribeForks();
-    effects.dispose();
   });
 
   it("refetches over a patched row when a bare status-changed arrives while visible", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, queryClient, watch } =
+      createRealtimeEffectsTestContext();
+
     const sidebarNavigationKey = sidebarNavigationQueryKey();
 
-    const idleRow = {
-      activity: NO_THREAD_ACTIVITY,
-      id: "thr_1",
-      latestAttentionAt: 100,
-      lastMessageAt: null,
-      runtime: { displayStatus: "idle" },
-      status: "idle",
-      updatedAt: 100,
-    };
-
+    const idleRow = makeStatusRow("thr_1", "idle", 100);
     const stoppedRow = { ...idleRow, updatedAt: 300 };
     let serverRow = idleRow;
 
@@ -2858,34 +2219,13 @@ describe("createRealtimeCacheEffects", () => {
       personalProject: { threads: [] },
     }));
 
-    const observer = new QueryObserver(queryClient, {
-      queryKey: sidebarNavigationKey,
-      queryFn: sidebarQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribe = observer.subscribe(() => {});
+    watch(sidebarNavigationKey, sidebarQueryFn);
     await vi.advanceTimersByTimeAsync(0);
     expect(sidebarQueryFn).toHaveBeenCalledTimes(1);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: {
-        projectId: "project-1",
-        statusChange: {
-          activity: NO_THREAD_ACTIVITY,
-          latestAttentionAt: 100,
-          lastMessageAt: null,
-          runtime: {
-            displayStatus: "active",
-          },
-          status: "active",
-          updatedAt: 200,
-        },
-      },
-      changes: ["status-changed"],
+    emitThread("thr_1", ["status-changed"], {
+      projectId: "project-1",
+      statusChange: makeStatusChange("active", 200),
     });
 
     expect(sidebarQueryFn).toHaveBeenCalledTimes(1);
@@ -2896,12 +2236,7 @@ describe("createRealtimeCacheEffects", () => {
     ).toBe("active");
 
     serverRow = stoppedRow;
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["status-changed"],
-    });
+    emitThread("thr_1", ["status-changed"]);
     await vi.advanceTimersByTimeAsync(0);
 
     expect(sidebarQueryFn).toHaveBeenCalledTimes(2);
@@ -2910,32 +2245,18 @@ describe("createRealtimeCacheEffects", () => {
         projects: { threads: (typeof idleRow)[] }[];
       }>(sidebarNavigationKey)?.projects[0]?.threads[0],
     ).toEqual(stoppedRow);
-
-    unsubscribe();
-    effects.dispose();
   });
 
   it("restarts a sidebar fetch already in flight so its stale snapshot cannot overwrite the patched status", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, queryClient, watch } =
+      createRealtimeEffectsTestContext();
+
     const sidebarNavigationKey = sidebarNavigationQueryKey();
 
-    const idleRow = {
-      activity: NO_THREAD_ACTIVITY,
-      id: "thr_1",
-      latestAttentionAt: 100,
-      lastMessageAt: null,
-      runtime: { displayStatus: "idle" },
-      status: "idle",
-      updatedAt: 100,
-    };
-
-    const activeRow = {
-      ...idleRow,
-      runtime: { displayStatus: "active" },
-      status: "active",
-      updatedAt: 200,
-    };
+    const idleRow = makeStatusRow("thr_1", "idle", 100);
+    const activeRow = makeStatusRow("thr_1", "active", 200);
 
     let activated = false;
     const responses: { activated: boolean; resolve: () => void }[] = [];
@@ -2958,47 +2279,20 @@ describe("createRealtimeCacheEffects", () => {
         }),
     );
 
-    const observer = new QueryObserver(queryClient, {
-      queryKey: sidebarNavigationKey,
-      queryFn: sidebarQueryFn,
-      staleTime: Infinity,
-    });
-
-    const unsubscribe = observer.subscribe(() => {});
+    watch(sidebarNavigationKey, sidebarQueryFn);
     responses.shift()?.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(sidebarQueryFn).toHaveBeenCalledTimes(1);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1" },
-      changes: ["title-changed"],
-    });
+    emitThread("thr_1", ["title-changed"], { projectId: "project-1" });
     await vi.advanceTimersByTimeAsync(50);
     expect(sidebarQueryFn).toHaveBeenCalledTimes(2);
     const staleResponse = responses.shift();
 
     activated = true;
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: {
-        projectId: "project-1",
-        statusChange: {
-          activity: NO_THREAD_ACTIVITY,
-          latestAttentionAt: 100,
-          lastMessageAt: null,
-          runtime: {
-            displayStatus: "active",
-          },
-          status: "active",
-          updatedAt: 200,
-        },
-      },
-      changes: ["status-changed"],
+    emitThread("thr_1", ["status-changed"], {
+      projectId: "project-1",
+      statusChange: makeStatusChange("active", 200),
     });
     await vi.advanceTimersByTimeAsync(0);
 
@@ -3012,14 +2306,14 @@ describe("createRealtimeCacheEffects", () => {
         projects: { threads: (typeof idleRow)[] }[];
       }>(sidebarNavigationKey)?.projects[0]?.threads[0]?.status,
     ).toBe("active");
-
-    unsubscribe();
-    effects.dispose();
   });
 
   it("invalidates thread list and detail but not timeline for parent changes", () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const threadKey = threadQueryKey("thr_1");
     const timelineKey = threadTimelineQueryKey("thr_1");
 
@@ -3036,91 +2330,49 @@ describe("createRealtimeCacheEffects", () => {
     queryClient.setQueryData(threadKey, { id: "thr_1" });
     queryClient.setQueryData(firstProjectThreadListKey, []);
     queryClient.setQueryData(secondProjectThreadListKey, []);
-    queryClient.setQueryData(timelineKey, {
-      rows: [],
-      timelinePage: {
-        kind: "latest",
-        topLevelLimit: 100,
-        returnedOlderTopLevelRowCount: 0,
-        hasOlderRows: false,
-        olderCursor: null,
-      },
-    });
+    queryClient.setQueryData(timelineKey, EMPTY_TIMELINE);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      metadata: { projectId: "project-1" },
-      changes: ["parent-changed"],
-    });
+    emitThread("thr_1", ["parent-changed"], { projectId: "project-1" });
     vi.advanceTimersByTime(50);
 
-    expect(queryClient.getQueryState(threadKey)?.isInvalidated).toBe(true);
-    expect(
-      queryClient.getQueryState(firstProjectThreadListKey)?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(secondProjectThreadListKey)?.isInvalidated,
-    ).not.toBe(true);
-    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).not.toBe(
-      true,
-    );
-
-    effects.dispose();
+    expect(invalidated(threadKey)).toBe(true);
+    expect(invalidated(firstProjectThreadListKey)).toBe(true);
+    expect(invalidated(secondProjectThreadListKey)).not.toBe(true);
+    expect(invalidated(timelineKey)).not.toBe(true);
   });
 
   it("invalidates cached project prompt history only for the changed project on project threads-changed events", () => {
     const {
-      effects,
+      emitProject,
       firstProjectHistoryKey,
-      queryClient,
+      invalidated,
       secondProjectHistoryKey,
     } = createRealtimeEffectsTestContext();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "project",
-      id: "project-1",
-      changes: ["threads-changed"],
-    });
+    emitProject("project-1", ["threads-changed"]);
 
-    expect(
-      queryClient.getQueryState(firstProjectHistoryKey)?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(secondProjectHistoryKey)?.isInvalidated,
-    ).not.toBe(true);
-
-    effects.dispose();
+    expect(invalidated(firstProjectHistoryKey)).toBe(true);
+    expect(invalidated(secondProjectHistoryKey)).not.toBe(true);
   });
 
   it("falls back to invalidating all cached project prompt histories when a project threads-changed event has no id", () => {
     const {
-      effects,
+      emitProject,
       firstProjectHistoryKey,
-      queryClient,
+      invalidated,
       secondProjectHistoryKey,
     } = createRealtimeEffectsTestContext();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "project",
-      changes: ["threads-changed"],
-    });
+    emitProject(undefined, ["threads-changed"]);
 
-    expect(
-      queryClient.getQueryState(firstProjectHistoryKey)?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(secondProjectHistoryKey)?.isInvalidated,
-    ).toBe(true);
-
-    effects.dispose();
+    expect(invalidated(firstProjectHistoryKey)).toBe(true);
+    expect(invalidated(secondProjectHistoryKey)).toBe(true);
   });
 
   it("invalidates project source dependent queries for the changed project", () => {
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitProject, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const projectsKey = projectsQueryKey();
 
     const localPathKey = hostPathExistenceQueryKey("host-1", [
@@ -3164,45 +2416,25 @@ describe("createRealtimeCacheEffects", () => {
     queryClient.setQueryData(firstProjectSourceBranchesKey, []);
     queryClient.setQueryData(secondProjectSourceBranchesKey, []);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "project",
-      id: "project-1",
-      changes: ["project-sources-changed"],
-    });
+    emitProject("project-1", ["project-sources-changed"]);
 
-    expect(queryClient.getQueryState(projectsKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(localPathKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(firstProjectPathsKey)?.isInvalidated).toBe(
-      true,
-    );
-    expect(
-      queryClient.getQueryState(firstProjectSourceBranchesKey)?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(secondProjectPathsKey)?.isInvalidated,
-    ).not.toBe(true);
-    expect(
-      queryClient.getQueryState(secondProjectSourceBranchesKey)?.isInvalidated,
-    ).not.toBe(true);
-
-    effects.dispose();
+    expect(invalidated(projectsKey)).toBe(true);
+    expect(invalidated(localPathKey)).toBe(true);
+    expect(invalidated(firstProjectPathsKey)).toBe(true);
+    expect(invalidated(firstProjectSourceBranchesKey)).toBe(true);
+    expect(invalidated(secondProjectPathsKey)).not.toBe(true);
+    expect(invalidated(secondProjectSourceBranchesKey)).not.toBe(true);
   });
 
   it("marks the timeline stale and purges loaded turn details when an unviewed thread's history is compacted", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+
+    const { emitThread, invalidated, queryClient } =
+      createRealtimeEffectsTestContext();
+
     const timelineKey = threadTimelineQueryKey("thr_1");
     const outlineKey = threadConversationOutlineQueryKey("thr_1", "user");
-
-    const turnDetailsKey = threadTimelineTurnSummaryDetailsQueryKey({
-      itemId: null,
-      threadId: "thr_1",
-      turnId: "turn_1",
-      sourceSeqStart: 1,
-      sourceSeqEnd: 2,
-    });
-
+    const turnDetailsKey = makeTurnSummaryKey();
     const threadKey = threadQueryKey("thr_1");
     const sidebarNavigationKey = sidebarNavigationQueryKey();
 
@@ -3220,21 +2452,13 @@ describe("createRealtimeCacheEffects", () => {
       projects: [],
       personalProject: { threads: [] },
     });
-    queryClient.setQueryData(threadSearchKey, {
-      active: { results: [], total: 0 },
-      archived: { results: [], total: 0 },
-    });
+    queryClient.setQueryData(threadSearchKey, EMPTY_SEARCH);
     queryClient.setQueryData(promptHistoryKey, []);
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["history-compacted"],
-    });
+    emitThread("thr_1", ["history-compacted"]);
     await vi.advanceTimersByTimeAsync(50);
 
-    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
+    expect(invalidated(timelineKey)).toBe(true);
     expect(queryClient.getQueryData(turnDetailsKey)).toBeUndefined();
     expect(queryClient.getQueryState(turnDetailsKey)).toBeUndefined();
 
@@ -3245,65 +2469,39 @@ describe("createRealtimeCacheEffects", () => {
       threadSearchKey,
       promptHistoryKey,
     ]) {
-      expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
+      expect(invalidated(queryKey)).toBe(false);
     }
-
-    effects.dispose();
   });
 
   it("removes cached thread content when a remote deletion is confirmed", async () => {
     vi.useFakeTimers();
-    const { effects, queryClient } = createRealtimeEffectsTestContext();
+    const { emitThread, queryClient } = createRealtimeEffectsTestContext();
     const timelineKey = threadTimelineQueryKey("thr_1");
-
-    const turnDetailsKey = threadTimelineTurnSummaryDetailsQueryKey({
-      itemId: null,
-      threadId: "thr_1",
-      turnId: "turn_1",
-      sourceSeqStart: 1,
-      sourceSeqEnd: 2,
-    });
+    const turnDetailsKey = makeTurnSummaryKey();
 
     queryClient.setQueryData(timelineKey, { rows: [{ id: "stale-row" }] });
     queryClient.setQueryData(turnDetailsKey, {
       pages: [{ rows: [{ id: "stale-detail" }] }],
     });
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["thread-deleted"],
-    });
+    emitThread("thr_1", ["thread-deleted"]);
     await vi.advanceTimersByTimeAsync(50);
 
     expect(queryClient.getQueryData(timelineKey)).toBeUndefined();
     expect(queryClient.getQueryData(turnDetailsKey)).toBeUndefined();
-    effects.dispose();
   });
 
   it("invalidates cached thread terminals for terminal changes", () => {
     vi.useFakeTimers();
 
-    const { effects, queryClient, terminalKey } =
+    const { emitThread, invalidated, terminalKey } =
       createRealtimeEffectsTestContext();
 
-    effects.handleChanged({
-      type: "changed",
-      entity: "thread",
-      id: "thr_1",
-      changes: ["terminals-changed"],
-    });
-
-    expect(queryClient.getQueryState(terminalKey)?.isInvalidated).not.toBe(
-      true,
-    );
+    emitThread("thr_1", ["terminals-changed"]);
+    expect(invalidated(terminalKey)).not.toBe(true);
 
     vi.advanceTimersByTime(50);
-
-    expect(queryClient.getQueryState(terminalKey)?.isInvalidated).toBe(true);
-
-    effects.dispose();
+    expect(invalidated(terminalKey)).toBe(true);
   });
 
   it("keeps the fine-pointer cadence and widens it for coarse pointers", () => {
@@ -3724,27 +2922,19 @@ describe("createRealtimeCacheEffects", () => {
   it("skips the resume refetch while the document is hidden", () => {
     const visibility = createFakeVisibility();
 
-    const { effects, queryClient } =
+    const { effects, queryClient, watch } =
       createRealtimeEffectsTestContext(visibility);
 
     const sidebarFn = vi.fn<() => Promise<string>>().mockResolvedValue("s");
     queryClient.setQueryData(sidebarNavigationQueryKey(), "cached");
 
-    const observer = new QueryObserver<string>(queryClient, {
-      queryKey: sidebarNavigationQueryKey(),
-      queryFn: sidebarFn,
-      staleTime: Infinity,
+    watch(sidebarNavigationQueryKey(), sidebarFn, {
       refetchOnWindowFocus: false,
     });
-
-    const unsubscribe = observer.subscribe(() => {});
     visibility.setVisible(false);
 
     effects.handleResumed();
-
     expect(sidebarFn).not.toHaveBeenCalled();
-    unsubscribe();
-    effects.dispose();
   });
 
   describe("while the document is hidden", () => {
@@ -3752,7 +2942,7 @@ describe("createRealtimeCacheEffects", () => {
       vi.useFakeTimers();
       const visibility = createFakeVisibility();
 
-      const { effects, queryClient } =
+      const { emitThread, invalidated, queryClient } =
         createRealtimeEffectsTestContext(visibility);
 
       const threadKey = threadQueryKey("thr_1");
@@ -3766,41 +2956,26 @@ describe("createRealtimeCacheEffects", () => {
       );
 
       visibility.setVisible(false);
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        changes: ["status-changed"],
-      });
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        changes: ["events-appended"],
-      });
+      emitThread("thr_1", ["status-changed"]);
+      emitThread("thr_1", ["events-appended"]);
       vi.advanceTimersByTime(1000);
 
-      expect(queryClient.getQueryState(threadKey)?.isInvalidated).toBe(true);
-      expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
-      expect(
-        queryClient.getQueryState(sidebarNavigationKey)?.isInvalidated,
-      ).toBe(true);
+      expect(invalidated(threadKey)).toBe(true);
+      expect(invalidated(timelineKey)).toBe(true);
+      expect(invalidated(sidebarNavigationKey)).toBe(true);
 
       visibility.setVisible(true);
 
-      expect(queryClient.getQueryState(threadKey)?.isInvalidated).toBe(true);
-      expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
-      expect(
-        queryClient.getQueryState(sidebarNavigationKey)?.isInvalidated,
-      ).toBe(true);
-      effects.dispose();
+      expect(invalidated(threadKey)).toBe(true);
+      expect(invalidated(timelineKey)).toBe(true);
+      expect(invalidated(sidebarNavigationKey)).toBe(true);
     });
 
     it("patches carried status while invalidating the hidden thread", () => {
       vi.useFakeTimers();
       const visibility = createFakeVisibility();
 
-      const { effects, queryClient } =
+      const { emitThread, invalidated, queryClient } =
         createRealtimeEffectsTestContext(visibility);
 
       const threadKey = threadQueryKey("thr_1");
@@ -3825,22 +3000,14 @@ describe("createRealtimeCacheEffects", () => {
         personalProject: { threads: [] },
       });
 
-      const idleChange = {
-        activity: NO_THREAD_ACTIVITY,
+      const idleChange = makeStatusChange("idle", 300, {
         latestAttentionAt: 300,
-        lastMessageAt: null,
-        runtime: { displayStatus: "idle" },
-        status: "idle",
-        updatedAt: 300,
-      } as const;
+      });
 
       visibility.setVisible(false);
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        metadata: { projectId: "project-1", statusChange: idleChange },
-        changes: ["status-changed"],
+      emitThread("thr_1", ["status-changed"], {
+        projectId: "project-1",
+        statusChange: idleChange,
       });
 
       expect(queryClient.getQueryData(threadKey)).toEqual({
@@ -3853,22 +3020,16 @@ describe("createRealtimeCacheEffects", () => {
           projects: { threads: { latestAttentionAt: number }[] }[];
         }>(sidebarNavigationKey)?.projects[0]?.threads[0]?.latestAttentionAt,
       ).toBe(300);
-      expect(queryClient.getQueryState(threadKey)?.isInvalidated).toBe(true);
+      expect(invalidated(threadKey)).toBe(true);
 
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        metadata: {
-          projectId: "project-1",
-          statusChange: {
-            ...idleChange,
-            runtime: { displayStatus: "active" },
-            status: "active",
-            updatedAt: 200,
-          },
+      emitThread("thr_1", ["status-changed"], {
+        projectId: "project-1",
+        statusChange: {
+          ...idleChange,
+          runtime: { displayStatus: "active" },
+          status: "active",
+          updatedAt: 200,
         },
-        changes: ["status-changed"],
       });
       expect(queryClient.getQueryData(threadKey)).toMatchObject({
         status: "idle",
@@ -3876,28 +3037,18 @@ describe("createRealtimeCacheEffects", () => {
       });
 
       visibility.setVisible(true);
-      expect(queryClient.getQueryState(threadKey)?.isInvalidated).toBe(true);
-      effects.dispose();
+      expect(invalidated(threadKey)).toBe(true);
     });
 
     it("refetches when a bare status-changed follows one that carried the row", () => {
       vi.useFakeTimers();
       const visibility = createFakeVisibility();
 
-      const { effects, queryClient } =
+      const { emitThread, invalidated, queryClient } =
         createRealtimeEffectsTestContext(visibility);
 
       const sidebarNavigationKey = sidebarNavigationQueryKey();
-
-      const idleRow = {
-        activity: NO_THREAD_ACTIVITY,
-        id: "thr_1",
-        latestAttentionAt: 100,
-        lastMessageAt: null,
-        runtime: { displayStatus: "idle" },
-        status: "idle",
-        updatedAt: 100,
-      };
+      const idleRow = makeStatusRow("thr_1", "idle", 100);
 
       queryClient.setQueryData(sidebarNavigationKey, {
         projects: [{ threads: [idleRow] }],
@@ -3905,31 +3056,11 @@ describe("createRealtimeCacheEffects", () => {
       });
 
       visibility.setVisible(false);
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        metadata: {
-          projectId: "project-1",
-          statusChange: {
-            activity: NO_THREAD_ACTIVITY,
-            latestAttentionAt: 100,
-            lastMessageAt: null,
-            runtime: {
-              displayStatus: "active",
-            },
-            status: "active",
-            updatedAt: 200,
-          },
-        },
-        changes: ["status-changed"],
+      emitThread("thr_1", ["status-changed"], {
+        projectId: "project-1",
+        statusChange: makeStatusChange("active", 200),
       });
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        changes: ["status-changed"],
-      });
+      emitThread("thr_1", ["status-changed"]);
       visibility.setVisible(true);
 
       expect(
@@ -3937,38 +3068,19 @@ describe("createRealtimeCacheEffects", () => {
           projects: { threads: (typeof idleRow)[] }[];
         }>(sidebarNavigationKey)?.projects[0]?.threads[0],
       ).toMatchObject({ status: "active", updatedAt: 200 });
-      expect(
-        queryClient.getQueryState(sidebarNavigationKey)?.isInvalidated,
-      ).toBe(true);
-      effects.dispose();
+      expect(invalidated(sidebarNavigationKey)).toBe(true);
     });
 
     it("still resyncs the sidebar when a hidden flush precedes the reconnect", () => {
       vi.useFakeTimers();
       const visibility = createFakeVisibility();
 
-      const { effects, queryClient } =
+      const { effects, emitThread, invalidated, queryClient } =
         createRealtimeEffectsTestContext(visibility);
 
       const sidebarNavigationKey = sidebarNavigationQueryKey();
       queryClient.setQueryData(sidebarNavigationKey, {
-        projects: [
-          {
-            threads: [
-              {
-                activity: NO_THREAD_ACTIVITY,
-                id: "thr_1",
-                latestAttentionAt: 100,
-                lastMessageAt: null,
-                runtime: {
-                  displayStatus: "idle",
-                },
-                status: "idle",
-                updatedAt: 100,
-              },
-            ],
-          },
-        ],
+        projects: [{ threads: [makeStatusRow("thr_1", "idle", 100)] }],
         personalProject: { threads: [] },
       });
       vi.advanceTimersByTime(1000);
@@ -3976,41 +3088,31 @@ describe("createRealtimeCacheEffects", () => {
 
       visibility.setVisible(false);
       vi.advanceTimersByTime(1000);
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        metadata: {
-          projectId: "project-1",
-          statusChange: {
-            activity: NO_THREAD_ACTIVITY,
-            latestAttentionAt: 200,
-            lastMessageAt: null,
-            runtime: {
-              displayStatus: "active",
-            },
-            status: "active",
-            updatedAt: 200,
-          },
-        },
-        changes: ["status-changed"],
+      emitThread("thr_1", ["status-changed"], {
+        projectId: "project-1",
+        statusChange: makeStatusChange("active", 200, {
+          latestAttentionAt: 200,
+        }),
       });
       vi.advanceTimersByTime(60_000);
       visibility.setVisible(true);
       effects.handleConnected({ reconnected: true, disconnectedAt });
 
-      expect(
-        queryClient.getQueryState(sidebarNavigationKey)?.isInvalidated,
-      ).toBe(true);
-      effects.dispose();
+      expect(invalidated(sidebarNavigationKey)).toBe(true);
     });
 
     it("flushes thread changes while hidden and defers non-thread changes until visible", async () => {
       vi.useFakeTimers();
       const visibility = createFakeVisibility();
 
-      const { effects, queryClient } =
-        createRealtimeEffectsTestContext(visibility);
+      const {
+        emitEnv,
+        emitHost,
+        emitSystem,
+        emitThread,
+        invalidated,
+        queryClient,
+      } = createRealtimeEffectsTestContext(visibility);
 
       const timelineKey = threadTimelineQueryKey("thr_1");
       const workStatusKey = environmentWorkStatusQueryKey("env-1", "main");
@@ -4021,49 +3123,26 @@ describe("createRealtimeCacheEffects", () => {
       queryClient.setQueryData(projectsKey, []);
       queryClient.setQueryData(configKey, {});
 
-      effects.handleChanged({
-        type: "changed",
-        entity: "thread",
-        id: "thr_1",
-        changes: ["events-appended"],
-      });
+      emitThread("thr_1", ["events-appended"]);
       visibility.setVisible(false);
       vi.advanceTimersByTime(250);
-      effects.handleChanged({
-        type: "changed",
-        entity: "environment",
-        id: "env-1",
-        changes: ["work-status-changed"],
-      });
-      effects.handleChanged({
-        type: "changed",
-        entity: "host",
-        changes: ["host-connected"],
-      });
-      effects.handleChanged({
-        type: "changed",
-        entity: "system",
-        changes: ["config-changed"],
-      });
+      emitEnv("env-1", ["work-status-changed"]);
+      emitHost(["host-connected"]);
+      emitSystem(["config-changed"]);
       await vi.advanceTimersByTimeAsync(1000);
 
-      expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
-      expect(queryClient.getQueryState(workStatusKey)?.isInvalidated).toBe(
-        false,
-      );
-      expect(queryClient.getQueryState(projectsKey)?.isInvalidated).toBe(false);
-      expect(queryClient.getQueryState(configKey)?.isInvalidated).toBe(false);
+      expect(invalidated(timelineKey)).toBe(true);
+      expect(invalidated(workStatusKey)).toBe(false);
+      expect(invalidated(projectsKey)).toBe(false);
+      expect(invalidated(configKey)).toBe(false);
 
       visibility.setVisible(true);
       await vi.advanceTimersByTimeAsync(250);
 
-      expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true);
-      expect(queryClient.getQueryState(workStatusKey)?.isInvalidated).toBe(
-        true,
-      );
-      expect(queryClient.getQueryState(projectsKey)?.isInvalidated).toBe(true);
-      expect(queryClient.getQueryState(configKey)?.isInvalidated).toBe(true);
-      effects.dispose();
+      expect(invalidated(timelineKey)).toBe(true);
+      expect(invalidated(workStatusKey)).toBe(true);
+      expect(invalidated(projectsKey)).toBe(true);
+      expect(invalidated(configKey)).toBe(true);
     });
   });
 });

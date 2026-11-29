@@ -14,6 +14,7 @@ import {
   useResourceViewportPageSize,
 } from "@omnyo/shared-ui/resource-pagination";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 
 const ROWS = Array.from({ length: 30 }, (_, index) => index + 1);
 
@@ -195,23 +196,7 @@ function stubSize(node: HTMLElement, height: number, width: number): void {
   };
 }
 
-class TestResizeObserver implements ResizeObserver {
-  static instances: TestResizeObserver[] = [];
-
-  constructor(private readonly callback: ResizeObserverCallback) {
-    TestResizeObserver.instances.push(this);
-  }
-
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-
-  static emit(): void {
-    for (const instance of TestResizeObserver.instances) {
-      instance.callback([], instance);
-    }
-  }
-}
+let resizeObserver: ReturnType<typeof installControlledResizeObserver>;
 
 function ViewportProbe({
   measured,
@@ -274,8 +259,7 @@ async function settle(): Promise<void> {
 describe("useResourceViewportPageSize", () => {
   beforeEach(() => {
     rowMeasurements = 0;
-    TestResizeObserver.instances = [];
-    vi.stubGlobal("ResizeObserver", TestResizeObserver);
+    resizeObserver = installControlledResizeObserver();
   });
 
   afterEach(() => {
@@ -326,7 +310,7 @@ describe("useResourceViewportPageSize", () => {
       />,
     );
     await act(async () => {
-      TestResizeObserver.emit();
+      resizeObserver.trigger();
     });
     await settle();
     expect(measured.at(-1)).toBe(SHORT_ROW_PAGE_SIZE);

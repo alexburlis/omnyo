@@ -161,18 +161,28 @@ export function listPendingEventKeys(
   ].sort();
 }
 
+async function dispatchEventConditionWakes(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  args: { matches: (target: string) => boolean; result: string; now: number },
+): Promise<string[]> {
+  const ready = meetEventConditions(deps.db, args);
+
+  for (const waitId of ready) {
+    await dispatchWake(deps, { waitId, phase: "resume", now: args.now });
+  }
+
+  return ready;
+}
+
 export async function reportEvent(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: { key: string; result: string; now: number },
 ): Promise<number> {
-  const ready = meetEventConditions(deps.db, {
+  const ready = await dispatchEventConditionWakes(deps, {
     matches: (target) => target === args.key,
     result: args.result,
     now: args.now,
   });
-
-  for (const waitId of ready)
-    await dispatchWake(deps, { waitId, phase: "resume", now: args.now });
 
   return ready.length;
 }
@@ -181,14 +191,11 @@ export async function onHostReconnected(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: { hostId: string; now: number },
 ): Promise<void> {
-  const ready = meetEventConditions(deps.db, {
+  await dispatchEventConditionWakes(deps, {
     matches: (target) => target === `${HOST_RECONNECT_PREFIX}${args.hostId}`,
     result: "The machine reconnected.",
     now: args.now,
   });
-
-  for (const waitId of ready)
-    await dispatchWake(deps, { waitId, phase: "resume", now: args.now });
 }
 
 export async function sweepCoordinatorVersion(
@@ -199,7 +206,7 @@ export async function sweepCoordinatorVersion(
 
   if (running === null) return [];
 
-  const ready = meetEventConditions(deps.db, {
+  return dispatchEventConditionWakes(deps, {
     matches: (target) => {
       if (!target.startsWith(COORDINATOR_VERSION_PREFIX)) return false;
 
@@ -212,11 +219,6 @@ export async function sweepCoordinatorVersion(
     result: `The coordinator runs ${deps.config.appVersion}.`,
     now,
   });
-
-  for (const waitId of ready)
-    await dispatchWake(deps, { waitId, phase: "resume", now });
-
-  return ready;
 }
 
 function invalid(message: string): never {

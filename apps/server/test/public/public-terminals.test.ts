@@ -6,34 +6,22 @@ import {
   getTerminalSession,
   listTerminalSessions,
   setAppSettings,
-  updateTerminalSession,
-  updateTerminalSessions,
 } from "@omnyo/db";
-import type {
-  EnvironmentStatus,
-  TerminalSessionCloseReason,
-} from "@omnyo/domain";
 import {
   hostDaemonOnlineRpcResponseMessageSchema,
-  hostDaemonServerWsMessageSchema,
-  type HostDaemonServerWsMessage,
   type HostDaemonDaemonWsMessage,
 } from "@omnyo/host-daemon-contract";
 import {
   apiErrorSchema,
   terminalListResponseSchema,
-  terminalServerMessageSchema,
   terminalOutputResponseSchema,
-  type TerminalServerMessage,
   terminalSessionSchema,
 } from "@omnyo/server-contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readJson } from "../helpers/json.js";
 import {
   expireArchiveUndoGrace,
-  seedEnvironment,
   seedHost,
-  seedHostSession,
   seedPrimaryHost,
   seedProjectWithSource,
   seedSession,
@@ -49,402 +37,27 @@ import {
   handleHostSessionOpened,
 } from "../../src/internal/session-owner-side-effects.js";
 import { onDaemonSocketOpen } from "../../src/ws/daemon-protocol.js";
-
-interface FakeDaemonSocket {
-  close(code?: number, reason?: string): void;
-  send(data: string): void;
-  sentMessages: string[];
-}
-
-interface FakeBrowserSocket {
-  close(code?: number, reason?: string): void;
-  send(data: string): void;
-  sentMessages: string[];
-}
-
-interface TerminalRouteFixture {
-  environment: ReturnType<typeof seedEnvironment>;
-  harness: TestAppHarness;
-  host: ReturnType<typeof seedHost>;
-  session: ReturnType<typeof seedHostSession>["session"];
-  socket: FakeDaemonSocket;
-  thread: ReturnType<typeof seedThread>;
-}
-
-type TestDb = TestAppHarness["db"];
-
-function getTerminalSessionForThread(
-  db: TestDb,
-  args: { terminalId: string; threadId: string },
-) {
-  return getTerminalSession(db, {
-    kind: "terminal",
-    terminalId: args.terminalId,
-  });
-}
-
-function getThreadlessTerminalSessionForEnvironment(
-  db: TestDb,
-  args: { environmentId: string; terminalId: string },
-) {
-  return getTerminalSession(db, {
-    kind: "terminal",
-    terminalId: args.terminalId,
-  });
-}
-
-function listTerminalSessionsByThread(db: TestDb, threadId: string) {
-  return listTerminalSessions(db, {
-    scope: { kind: "thread", threadId },
-    visible: false,
-  });
-}
-
-function markTerminalSessionExited(
-  db: TestDb,
-  args: {
-    closeReason: TerminalSessionCloseReason;
-    exitCode: number | null;
-    terminalId: string;
-  },
-) {
-  return updateTerminalSession(db, {
-    scope: { kind: "terminal", terminalId: args.terminalId },
-    update: {
-      closeReason: args.closeReason,
-      exitCode: args.exitCode,
-      kind: "exit",
-    },
-  });
-}
-
-function seedExitedTerminalSession(
-  fixture: TerminalRouteFixture,
-  args: { daemonSessionId: string },
-) {
-  const session = createTerminalSession(fixture.harness.db, {
-    cols: 120,
-    daemonSessionId: args.daemonSessionId,
-    environmentId: fixture.environment.id,
-    hostId: fixture.host.id,
-    initialCwd: fixture.environment.path ?? "/tmp/terminal-workspace",
-    rows: 32,
-    status: "running",
-    threadId: fixture.thread.id,
-    title: "Terminal 1",
-  });
-
-  markTerminalSessionExited(fixture.harness.db, {
-    closeReason: "process-exit",
-    exitCode: 1,
-    terminalId: session.id,
-  });
-
-  return session;
-}
-
-function markTerminalSessionUserInput(
-  db: TestDb,
-  args: { now: number; terminalId: string; threadId: string },
-) {
-  return updateTerminalSession(db, {
-    now: args.now,
-    scope: { kind: "terminal", terminalId: args.terminalId },
-    update: { kind: "user-input" },
-  });
-}
-
-function markTerminalSessionsExited(
-  db: TestDb,
-  scope: Parameters<typeof updateTerminalSessions>[1]["scope"],
-  closeReason: TerminalSessionCloseReason,
-) {
-  return updateTerminalSessions(db, {
-    scope: { ...scope, statuses: ["starting", "running", "disconnected"] },
-    update: { closeReason, kind: "exit" },
-  });
-}
-
-function markThreadTerminalSessionsExited(
-  db: TestDb,
-  args: { closeReason: TerminalSessionCloseReason; threadId: string },
-) {
-  return markTerminalSessionsExited(
-    db,
-    { kind: "thread", threadId: args.threadId },
-    args.closeReason,
-  );
-}
-
-function markEnvironmentTerminalSessionsExited(
-  db: TestDb,
-  args: { closeReason: TerminalSessionCloseReason; environmentId: string },
-) {
-  return markTerminalSessionsExited(
-    db,
-    { environmentId: args.environmentId, kind: "environment" },
-    args.closeReason,
-  );
-}
-
-function markDaemonTerminalSessionsDisconnected(
-  db: TestDb,
-  args: { daemonSessionId: string },
-) {
-  return updateTerminalSessions(db, {
-    scope: {
-      daemonSessionId: args.daemonSessionId,
-      kind: "daemon",
-      statuses: ["starting", "running"],
-    },
-    update: { kind: "disconnect", retainDaemonSession: false },
-  });
-}
-
-type TerminalOpenMessage = Extract<
-  HostDaemonServerWsMessage,
-  { type: "terminal.open" }
->;
-
-interface PendingTerminalOpen {
-  openMessage: TerminalOpenMessage;
-  responsePromise: Promise<Response>;
-}
-
-interface CreateTerminalRouteFixtureArgs {
-  environmentStatus?: EnvironmentStatus;
-  terminalCloseTimeoutMs?: number;
-  terminalOpenTimeoutMs?: number;
-}
-
-function createFakeDaemonSocket(): FakeDaemonSocket {
-  const sentMessages: string[] = [];
-  const closeSocket: FakeDaemonSocket["close"] = () => {};
-
-  const sendSocketMessage: FakeDaemonSocket["send"] = (data) => {
-    sentMessages.push(data);
-  };
-
-  return {
-    close: vi.fn(closeSocket),
-    send: vi.fn(sendSocketMessage),
-    sentMessages,
-  };
-}
-
-function createFakeBrowserSocket(): FakeBrowserSocket {
-  const sentMessages: string[] = [];
-  const closeSocket: FakeBrowserSocket["close"] = () => {};
-
-  const sendSocketMessage: FakeBrowserSocket["send"] = (data) => {
-    sentMessages.push(data);
-  };
-
-  return {
-    close: vi.fn(closeSocket),
-    send: vi.fn(sendSocketMessage),
-    sentMessages,
-  };
-}
-
-function readBrowserMessages(
-  socket: FakeBrowserSocket,
-): TerminalServerMessage[] {
-  return socket.sentMessages.map((message) =>
-    terminalServerMessageSchema.parse(JSON.parse(message)),
-  );
-}
-
-function readDaemonOperationMessages(
-  socket: FakeDaemonSocket,
-  includeFlow = false,
-): HostDaemonServerWsMessage[] {
-  return socket.sentMessages
-    .map((message) =>
-      hostDaemonServerWsMessageSchema.parse(JSON.parse(message)),
-    )
-    .filter(
-      (message) =>
-        message.type !== "machine-environment.replace" &&
-        message.type !== "diagnostics-policy.replace" &&
-        message.type !== "command-catalog-retain" &&
-        (includeFlow ||
-          (message.type !== "terminal.stream" &&
-            message.type !== "terminal.ack" &&
-            message.type !== "transport.bulk-ack")),
-    );
-}
-
-async function waitForDaemonMessage(
-  socket: FakeDaemonSocket,
-  messageIndex = 0,
-): Promise<HostDaemonServerWsMessage> {
-  for (let attempt = 0; attempt < 600; attempt += 1) {
-    const message = readDaemonOperationMessages(socket)[messageIndex];
-
-    if (message !== undefined) {
-      return message;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-
-  throw new Error("Timed out waiting for daemon message");
-}
-
-async function createTerminalRouteFixture(
-  args: CreateTerminalRouteFixtureArgs = {},
-): Promise<TerminalRouteFixture> {
-  const harness = await createTestAppHarness({
-    ...(args.terminalCloseTimeoutMs === undefined
-      ? {}
-      : { terminalCloseTimeoutMs: args.terminalCloseTimeoutMs }),
-    ...(args.terminalOpenTimeoutMs === undefined
-      ? {}
-      : { terminalOpenTimeoutMs: args.terminalOpenTimeoutMs }),
-  });
-
-  const seeded = seedHostSession(harness.deps, { id: "terminal-host" });
-
-  const { project } = seedProjectWithSource(harness.deps, {
-    hostId: seeded.host.id,
-    path: "/tmp/terminal-project",
-  });
-
-  const environment = seedEnvironment(harness.deps, {
-    hostId: seeded.host.id,
-    path: "/tmp/terminal-workspace",
-    projectId: project.id,
-    status: args.environmentStatus ?? "ready",
-  });
-
-  const thread = seedThread(harness.deps, {
-    environmentId: environment.id,
-    projectId: project.id,
-    status: "idle",
-  });
-
-  const socket = createFakeDaemonSocket();
-  harness.hub.registerDaemon(seeded.session.id, seeded.host.id, socket);
-
-  return {
-    environment,
-    harness,
-    host: seeded.host,
-    session: seeded.session,
-    socket,
-    thread,
-  };
-}
-
-async function startPendingTerminalOpen(
-  fixture: TerminalRouteFixture,
-): Promise<PendingTerminalOpen> {
-  const responsePromise = Promise.resolve(
-    fixture.harness.app.request("/api/v1/terminals", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        cols: 100,
-        rows: 30,
-        target: { kind: "thread", threadId: fixture.thread.id },
-      }),
-    }),
-  );
-
-  const openMessage = await waitForDaemonMessage(fixture.socket);
-
-  if (openMessage.type !== "terminal.open") {
-    throw new Error(`Expected terminal.open, received ${openMessage.type}`);
-  }
-
-  return {
-    openMessage,
-    responsePromise,
-  };
-}
-
-async function startPendingEnvironmentTerminalOpen(
-  fixture: TerminalRouteFixture,
-): Promise<PendingTerminalOpen> {
-  const responsePromise = Promise.resolve(
-    fixture.harness.app.request("/api/v1/terminals", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        cols: 100,
-        rows: 30,
-        target: {
-          kind: "environment",
-          environmentId: fixture.environment.id,
-        },
-      }),
-    }),
-  );
-
-  const openMessage = await waitForDaemonMessage(fixture.socket);
-
-  if (openMessage.type !== "terminal.open") {
-    throw new Error(`Expected terminal.open, received ${openMessage.type}`);
-  }
-
-  return {
-    openMessage,
-    responsePromise,
-  };
-}
-
-async function startPendingStandaloneTerminalOpen(
-  fixture: TerminalRouteFixture,
-): Promise<PendingTerminalOpen> {
-  const responsePromise = Promise.resolve(
-    fixture.harness.app.request("/api/v1/terminals", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        cols: 100,
-        rows: 30,
-        target: {
-          kind: "host_path",
-          hostId: fixture.host.id,
-          cwd: "/tmp/standalone-terminal",
-        },
-      }),
-    }),
-  );
-
-  const openMessage = await waitForDaemonMessage(fixture.socket);
-
-  if (openMessage.type !== "terminal.open") {
-    throw new Error(`Expected terminal.open, received ${openMessage.type}`);
-  }
-
-  return {
-    openMessage,
-    responsePromise,
-  };
-}
-
-function acknowledgeTerminalOpen(
-  fixture: TerminalRouteFixture,
-  openMessage: TerminalOpenMessage,
-  initialCwd = "/tmp/terminal-workspace",
-): void {
-  fixture.harness.deps.terminalSessions.handleDaemonTerminalMessage({
-    hostId: fixture.host.id,
-    sessionId: fixture.session.id,
-    message: {
-      type: "terminal.opened",
-      requestId: openMessage.requestId,
-      terminalId: openMessage.terminalId,
-      shell: "/bin/zsh",
-      title: "zsh",
-      initialCwd,
-      cols: 100,
-      rows: 30,
-    },
-  });
-}
+import {
+  acknowledgeTerminalOpen,
+  createFakeBrowserSocket,
+  createFakeDaemonSocket,
+  createTerminalRouteFixture,
+  getTerminalSessionForThread,
+  getThreadlessTerminalSessionForEnvironment,
+  listTerminalSessionsByThread,
+  markDaemonTerminalSessionsDisconnected,
+  markEnvironmentTerminalSessionsExited,
+  markTerminalSessionExited,
+  markTerminalSessionUserInput,
+  markThreadTerminalSessionsExited,
+  readBrowserMessages,
+  readDaemonOperationMessages,
+  seedExitedTerminalSession,
+  startPendingEnvironmentTerminalOpen,
+  startPendingStandaloneTerminalOpen,
+  startPendingTerminalOpen,
+  waitForDaemonMessage,
+} from "../helpers/terminal-harness.js";
 
 describe("public terminal routes", () => {
   let harnesses: TestAppHarness[] = [];

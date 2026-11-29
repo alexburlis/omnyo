@@ -32,7 +32,7 @@ import { hostPathDirname, resolveSharedSkills } from "./shared-skills.js";
 import {
   DEFAULT_PATH_LIST_EXCLUDE_NAMES,
   SKILL_PATH_LIST_INCLUDE_HIDDEN,
-} from "../../routes/path-list-policy.js";
+} from "../../routes/route-helpers.js";
 import {
   providerHasNativeRootSurface,
   scanProviderNativeRoots,

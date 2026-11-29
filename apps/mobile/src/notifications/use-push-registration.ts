@@ -7,8 +7,10 @@ import {
   type PushSyncOutcome,
 } from "@/data/notifications";
 import { getPushNotificationsModule } from "./expo-push-module";
-import { getPushRegistrationController } from "./push-controller";
-import { usePushStoreSnapshot } from "./use-push-store";
+import {
+  getPushRegistrationController,
+  usePushStoreSnapshot,
+} from "./push-controller";
 
 export interface PushRegistration {
   available: boolean;

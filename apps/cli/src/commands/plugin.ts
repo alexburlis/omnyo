@@ -72,8 +72,47 @@ import {
   reviewBundledPluginReplacement,
 } from "../bundled-plugin-source.js";
 
-import { outputJson, type JsonOutputOptions } from "./helpers.js";
+import {
+  outputJson,
+  renderResult,
+  sdkAction,
+  type JsonOutputOptions,
+} from "./helpers.js";
 import { renderBorderlessTable } from "../table.js";
+
+function renderPluginJobTable<
+  T extends { id: string; displayName: string; state: string },
+>(
+  jobs: readonly T[],
+  emptyMessage: string,
+  detailOf: (job: T) => string,
+): void {
+  if (jobs.length === 0) {
+    console.log(emptyMessage);
+
+    return;
+  }
+
+  console.log(
+    renderBorderlessTable(
+      {
+        head: ["Job", "Plugin", "State", "Detail"],
+        colWidths: [38, 28, 12, 60],
+        trimTrailingWhitespace: true,
+      },
+      jobs.map((job) => [job.id, job.displayName, job.state, detailOf(job)]),
+    ),
+  );
+}
+
+function reportBackgroundPluginJob(
+  verb: "Installing" | "Updating",
+  job: { id: string; displayName: string },
+  followCommand: string,
+): void {
+  console.log(`${verb} ${job.displayName} in the background (job ${job.id}).`);
+  console.log(followCommand);
+}
 
 interface NewPluginTarget {
   packageName: string;
@@ -1219,10 +1258,9 @@ export function registerPluginCommands(
               return;
             }
 
-            console.log(
-              `Installing ${job.displayName} in the background (job ${job.id}).`,
-            );
-            console.log(
+            reportBackgroundPluginJob(
+              "Installing",
+              job,
               `Follow it with \`omnyo plugin install-jobs\`; cancel it with \`omnyo plugin cancel-install ${job.id}\`.`,
             );
 
@@ -1236,14 +1274,10 @@ export function registerPluginCommands(
 
           const result = { ok: true as const, plugin };
 
-          if (opts.json) {
-            outputJson(opts, result);
-
-            return;
-          }
-
-          console.log("Installed:");
-          printPlugin(plugin);
+          renderResult(opts, result, (data) => {
+            console.log("Installed:");
+            printPlugin(data.plugin);
+          });
         },
       ),
     );
@@ -1255,41 +1289,21 @@ export function registerPluginCommands(
     )
     .option("--json", "Output JSON")
     .action(
-      action(async (opts: JsonOutputOptions) => {
-        const jobs =
-          await createCliOmnyoSdk(getUrl()).plugins.installJobs.list();
+      sdkAction(getUrl, async (sdk, opts: JsonOutputOptions) => {
+        const jobs = await sdk.plugins.installJobs.list();
 
-        if (opts.json) {
-          outputJson(opts, { jobs });
-
-          return;
-        }
-
-        if (jobs.length === 0) {
-          console.log("No recent plugin installs.");
-
-          return;
-        }
-
-        console.log(
-          renderBorderlessTable(
-            {
-              head: ["Job", "Plugin", "State", "Detail"],
-              colWidths: [38, 28, 12, 60],
-              trimTrailingWhitespace: true,
-            },
-            jobs.map((job) => [
-              job.id,
-              job.displayName,
-              job.state,
+        renderResult(opts, { jobs }, (data) => {
+          renderPluginJobTable(
+            data.jobs,
+            "No recent plugin installs.",
+            (job) =>
               job.state === "failed"
                 ? job.error
                 : job.state === "succeeded"
                   ? job.plugin.id
                   : "",
-            ]),
-          ),
-        );
+          );
+        });
       }),
     );
 
@@ -1300,24 +1314,16 @@ export function registerPluginCommands(
     )
     .option("--json", "Output JSON")
     .action(
-      action(async (jobId: string, opts: JsonOutputOptions) => {
-        const job = await createCliOmnyoSdk(
-          getUrl(),
-        ).plugins.installJobs.cancel({
-          jobId,
+      sdkAction(getUrl, async (sdk, jobId: string, opts: JsonOutputOptions) => {
+        const job = await sdk.plugins.installJobs.cancel({ jobId });
+
+        renderResult(opts, { job }, ({ job: item }) => {
+          console.log(
+            item.state === "cancelling"
+              ? `Cancelling the ${item.displayName} install.`
+              : `The ${item.displayName} install is ${item.state}.`,
+          );
         });
-
-        if (opts.json) {
-          outputJson(opts, { job });
-
-          return;
-        }
-
-        console.log(
-          job.state === "cancelling"
-            ? `Cancelling the ${job.displayName} install.`
-            : `The ${job.displayName} install is ${job.state}.`,
-        );
       }),
     );
 
@@ -1326,40 +1332,35 @@ export function registerPluginCommands(
     .description("Check installed plugins for compatible updates")
     .option("--json", "Output the raw update results as JSON")
     .action(
-      action(async (opts: JsonOutputOptions) => {
-        const results =
-          await createCliOmnyoSdk(getUrl()).plugins.checkUpdates();
+      sdkAction(getUrl, async (sdk, opts: JsonOutputOptions) => {
+        const results = await sdk.plugins.checkUpdates();
 
-        if (opts.json) {
-          outputJson(opts, results);
+        renderResult(opts, results, (items) => {
+          const rows = items.map((result) => [
+            result.id,
+            result.installed.display,
+            result.candidate?.display ?? "—",
+            blockedSummary(result),
+            `${UPDATE_STATUS_LABELS[result.outcome]}${result.devMode ? " [dev build: engines.omnyo not enforced]" : ""}`,
+          ]);
 
-          return;
-        }
-
-        const rows = results.map((result) => [
-          result.id,
-          result.installed.display,
-          result.candidate?.display ?? "—",
-          blockedSummary(result),
-          `${UPDATE_STATUS_LABELS[result.outcome]}${result.devMode ? " [dev build: engines.omnyo not enforced]" : ""}`,
-        ]);
-
-        console.log(
-          renderBorderlessTable(
-            {
-              head: [
-                "Plugin",
-                "Installed",
-                "Latest compatible",
-                "Blocked newer",
-                "Status",
-              ],
-              colWidths: [22, 20, 22, 42, 54],
-              trimTrailingWhitespace: true,
-            },
-            rows,
-          ),
-        );
+          console.log(
+            renderBorderlessTable(
+              {
+                head: [
+                  "Plugin",
+                  "Installed",
+                  "Latest compatible",
+                  "Blocked newer",
+                  "Status",
+                ],
+                colWidths: [22, 20, 22, 42, 54],
+                trimTrailingWhitespace: true,
+              },
+              rows,
+            ),
+          );
+        });
       }),
     );
 
@@ -1370,49 +1371,32 @@ export function registerPluginCommands(
     )
     .option("--json", "Output JSON")
     .action(
-      action(async (jobId: string | undefined, opts: JsonOutputOptions) => {
-        const updates =
-          createCliOmnyoSdk(getUrl()).plugins.experimental_updateJobs;
+      sdkAction(
+        getUrl,
+        async (sdk, jobId: string | undefined, opts: JsonOutputOptions) => {
+          const updates = sdk.plugins.experimental_updateJobs;
 
-        const jobs =
-          jobId === undefined
-            ? await updates.list()
-            : [await updates.get({ jobId })];
+          const jobs =
+            jobId === undefined
+              ? await updates.list()
+              : [await updates.get({ jobId })];
 
-        if (opts.json) {
-          outputJson(opts, { jobs });
-
-          return;
-        }
-
-        if (jobs.length === 0) {
-          console.log("No recent plugin updates.");
-
-          return;
-        }
-
-        console.log(
-          renderBorderlessTable(
-            {
-              head: ["Job", "Plugin", "State", "Detail"],
-              colWidths: [38, 28, 12, 60],
-              trimTrailingWhitespace: true,
-            },
-            jobs.map((job) => [
-              job.id,
-              job.displayName,
-              job.state,
-              job.state === "running"
-                ? job.phase
-                : job.state === "failed"
-                  ? job.error
-                  : job.state === "completed"
-                    ? (job.result.detail ?? job.result.outcome)
-                    : "",
-            ]),
-          ),
-        );
-      }),
+          renderResult(opts, { jobs }, (data) => {
+            renderPluginJobTable(
+              data.jobs,
+              "No recent plugin updates.",
+              (job) =>
+                job.state === "running"
+                  ? job.phase
+                  : job.state === "failed"
+                    ? job.error
+                    : job.state === "completed"
+                      ? (job.result.detail ?? job.result.outcome)
+                      : "",
+            );
+          });
+        },
+      ),
     );
 
   plugin
@@ -1534,10 +1518,9 @@ export function registerPluginCommands(
                 bundledCandidate,
               });
 
-              console.log(
-                `Updating ${job.displayName} in the background (job ${job.id}).`,
-              );
-              console.log(
+              reportBackgroundPluginJob(
+                "Updating",
+                job,
                 `Follow it with \`omnyo plugin update-jobs ${job.id}\`.`,
               );
             } else {
@@ -1609,10 +1592,9 @@ export function registerPluginCommands(
                 pluginId: result.id,
               });
 
-              console.log(
-                `Updating ${job.displayName} in the background (job ${job.id}).`,
-              );
-              console.log(
+              reportBackgroundPluginJob(
+                "Updating",
+                job,
                 `Follow it with \`omnyo plugin update-jobs ${job.id}\`.`,
               );
               continue;

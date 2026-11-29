@@ -35,7 +35,6 @@ import {
   type InstalledPlugin,
   type PluginPathRelocationEntry,
   type PluginPathRelocationResponse,
-  type PluginRuntimeStatus,
   type PluginSourceSelection,
 } from "@omnyo/server-contract";
 import type { TelemetryEvent } from "../system/telemetry.js";
@@ -49,16 +48,13 @@ import {
 } from "./install-sources.js";
 import { gitRefNameForRow, gitSelectorForRow } from "./git-source-intent.js";
 import { readPluginManifest, type PluginManifest } from "./manifest.js";
-import {
-  forgetMutableRoot,
-  type SafeModeActivationRefusalArgs,
-} from "./plugin-runtime.js";
+import { forgetMutableRoot } from "./plugin-runtime.js";
 import type {
   InstallRegistrationIdentity,
   RegisterInstalledArgs,
 } from "./managed-plugin-artifacts.js";
 import { commitInstall } from "./install-cancellation.js";
-import type { PluginServiceDeps } from "./plugin-service-internal.js";
+import type { PluginSubsystemContext } from "./plugin-service-internal.js";
 import {
   gitResolvedVersion,
   resolveGitRef,
@@ -91,30 +87,7 @@ export function pluginInstalledTelemetryEvent(
   };
 }
 
-interface PluginRegistrationContext {
-  deps: PluginServiceDeps;
-  bundledPlugins: readonly BundledPluginRegistration[];
-  withLifecycleLock: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
-  disposeOne: (id: string) => Promise<void>;
-  disposeForReplacement: (id: string) => Promise<void>;
-  loadOne: (row: InstalledPluginRow) => Promise<string | null>;
-  statuses: ReadonlyMap<
-    string,
-    { status: PluginRuntimeStatus; detail: string | null }
-  >;
-  validateInstallDir: (args: RegisterInstalledArgs) => Promise<PluginManifest>;
-  checkEngineRange: (manifest: PluginManifest) => string | undefined;
-  checkPluginSdkRange: (manifest: PluginManifest) => string | undefined;
-  syncCliSkill: () => Promise<void>;
-  notifyPluginsChanged: () => void;
-  list: () => InstalledPlugin[];
-  runInstallHandlers: (id: string) => Promise<void>;
-  safeModeActivationRefusal: (
-    args: SafeModeActivationRefusalArgs,
-  ) => string | null;
-}
-
-export function createPluginRegistration(context: PluginRegistrationContext) {
+export function createPluginRegistration(context: PluginSubsystemContext) {
   const {
     deps,
     safeModeActivationRefusal,
@@ -124,7 +97,6 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
     disposeForReplacement,
     loadOne,
     statuses,
-    validateInstallDir,
     checkEngineRange,
     checkPluginSdkRange,
     syncCliSkill,
@@ -132,6 +104,9 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
     list,
     runInstallHandlers,
   } = context;
+
+  const validateInstallDir = (args: RegisterInstalledArgs) =>
+    context.artifacts.validateInstallDir(args);
 
   const logger = deps.logger;
 

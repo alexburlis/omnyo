@@ -6,6 +6,7 @@ import {
   collectLogLines,
   collectLogPayloads,
   getHelpOutput,
+  runCliCase,
   runCommand,
   setupCommandOutputTestEnvironment,
   stubServerApi,
@@ -65,32 +66,28 @@ describe("omnyo terminal command output", () => {
     ["thread", ["--thread", "thr-1"], { threadId: "thr-1" }],
     ["environment", ["--environment", "env-1"], { environmentId: "env-1" }],
   ])("lists the %s scope", async (_label, scopeArgs, query) => {
-    const list = vi.fn(async () => ({ sessions: [makeTerminalSession()] }));
-    stubServerApi({ "v1.terminals.$get": list });
+    const { lines, spies } = await runCliCase({
+      args: ["terminal", "list", ...scopeArgs],
+      register,
+      api: { "v1.terminals.$get": { sessions: [makeTerminalSession()] } },
+    });
 
-    await runCommand(["terminal", "list", ...scopeArgs], register);
-
-    expect(list).toHaveBeenCalledWith({ query });
-    expect(collectLogLines(vi.mocked(console.log)).join("\n")).toContain(
-      "Terminal 1",
-    );
+    expect(spies["v1.terminals.$get"]).toHaveBeenCalledWith({ query });
+    expect(lines().join("\n")).toContain("Terminal 1");
   });
 
   it("resolves an explicit machine and cwd without a primary-host fallback", async () => {
-    const hosts = vi.fn(async () => [makeHost()]);
-    const list = vi.fn(async () => ({ sessions: [] }));
-    stubServerApi({
-      "v1.hosts.$get": hosts,
-      "v1.terminals.$get": list,
+    const { spies } = await runCliCase({
+      args: ["terminal", "list", "--machine", "laptop", "--cwd", "/srv/app"],
+      register,
+      api: {
+        "v1.hosts.$get": [makeHost()],
+        "v1.terminals.$get": { sessions: [] },
+      },
     });
 
-    await runCommand(
-      ["terminal", "list", "--machine", "laptop", "--cwd", "/srv/app"],
-      register,
-    );
-
-    expect(hosts).toHaveBeenCalledOnce();
-    expect(list).toHaveBeenCalledWith({
+    expect(spies["v1.hosts.$get"]).toHaveBeenCalledOnce();
+    expect(spies["v1.terminals.$get"]).toHaveBeenCalledWith({
       query: { hostId: "host-1", cwd: "/srv/app" },
     });
   });
@@ -105,15 +102,13 @@ describe("omnyo terminal command output", () => {
   ])(
     "creates a terminal in the %s scope",
     async (_label, scopeArgs, target) => {
-      const create = vi.fn(async () => makeTerminalSession());
-      stubServerApi({ "v1.terminals.$post": create });
-
-      await runCommand(
-        ["terminal", "create", ...scopeArgs, "--command", "echo hi"],
+      const { spies } = await runCliCase({
+        args: ["terminal", "create", ...scopeArgs, "--command", "echo hi"],
         register,
-      );
+        api: { "v1.terminals.$post": makeTerminalSession() },
+      });
 
-      expect(create).toHaveBeenCalledWith({
+      expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
         json: {
           cols: 80,
           rows: 24,
@@ -126,11 +121,8 @@ describe("omnyo terminal command output", () => {
   );
 
   it("sends positional command arguments unquoted for the machine to quote", async () => {
-    const create = vi.fn(async () => makeTerminalSession());
-    stubServerApi({ "v1.terminals.$post": create });
-
-    await runCommand(
-      [
+    const { spies } = await runCliCase({
+      args: [
         "terminal",
         "create",
         "--thread",
@@ -141,9 +133,10 @@ describe("omnyo terminal command output", () => {
         "it's",
       ],
       register,
-    );
+      api: { "v1.terminals.$post": makeTerminalSession() },
+    });
 
-    expect(create).toHaveBeenCalledWith({
+    expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
       json: expect.objectContaining({
         start: {
           mode: "argv",
@@ -154,24 +147,20 @@ describe("omnyo terminal command output", () => {
   });
 
   it("creates a machine terminal at host home with an explicit host ID", async () => {
-    const hosts = vi.fn(async () => [makeHost()]);
-
-    const create = vi.fn(async () =>
-      makeTerminalSession({
-        threadId: null,
-        environmentId: null,
-        initialCwd: "/Users/test",
-      }),
-    );
-
-    stubServerApi({
-      "v1.hosts.$get": hosts,
-      "v1.terminals.$post": create,
+    const { spies } = await runCliCase({
+      args: ["terminal", "create", "--host", "host-1"],
+      register,
+      api: {
+        "v1.hosts.$get": [makeHost()],
+        "v1.terminals.$post": makeTerminalSession({
+          threadId: null,
+          environmentId: null,
+          initialCwd: "/Users/test",
+        }),
+      },
     });
 
-    await runCommand(["terminal", "create", "--host", "host-1"], register);
-
-    expect(create).toHaveBeenCalledWith({
+    expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
       json: {
         cols: 80,
         rows: 24,

@@ -15,6 +15,7 @@ import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadT
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import type { TimelineTitleActionResolver } from "./TimelineTitleView";
 import { sdk } from "@/lib/sdk";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { makeThreadListEntry as makeThreadListEntryFixture } from "@omnyo/test-helpers/domain-fixtures";
 import { GENERATED_MESSAGE_COLLAPSED_PREVIEW_CHAR_CAP } from "@omnyo/client-core";
@@ -300,48 +301,9 @@ function renderAgentMessage(
 }
 
 function mockResizeObserverDeliveries(): () => void {
-  const observers: Array<{
-    callback: ResizeObserverCallback;
-    instance: ResizeObserver;
-    targets: Set<Element>;
-  }> = [];
+  const observer = installControlledResizeObserver();
 
-  class ResizeObserverMock {
-    private readonly record: (typeof observers)[number];
-    constructor(callback: ResizeObserverCallback) {
-      this.record = {
-        callback,
-        instance: this as unknown as ResizeObserver,
-        targets: new Set(),
-      };
-      observers.push(this.record);
-    }
-    observe(target: Element): void {
-      this.record.targets.add(target);
-    }
-    unobserve(target: Element): void {
-      this.record.targets.delete(target);
-    }
-    disconnect(): void {
-      this.record.targets.clear();
-    }
-  }
-
-  vi.stubGlobal("ResizeObserver", ResizeObserverMock);
-
-  return () => {
-    act(() => {
-      for (const { callback, instance, targets } of observers) {
-        callback(
-          Array.from(
-            targets,
-            (target) => ({ target }) as unknown as ResizeObserverEntry,
-          ),
-          instance,
-        );
-      }
-    });
-  };
+  return () => act(() => observer.triggerObserved());
 }
 
 function mockInnerPreviewTextOverflow(text: string): () => void {

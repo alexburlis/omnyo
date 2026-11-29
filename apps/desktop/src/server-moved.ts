@@ -17,6 +17,7 @@ import {
 import { z } from "zod";
 import type { ServerProbeFetch } from "./server-probe.js";
 import {
+  BUILTIN_SERVER_NAME,
   normalizeCustomServerUrl,
   type ConnectServerRef,
   type ServerTargetFs,
@@ -764,4 +765,193 @@ export async function waitForServerMoveDestination(
   }
 
   return false;
+}
+
+export interface DesktopServerMoveCoordinatorOptions {
+  applyTarget: () => Promise<void>;
+  fetchImpl: ServerProbeFetch;
+  getDataDir: () => string | null;
+  getGeneration: () => number;
+  getLocalMove: () => DesktopServerMove | null;
+  getLocalServerUrl: () => string;
+  getTargetKind: () => "builtin" | "custom" | "connect" | undefined;
+  hasSpawnedRuntime: () => boolean;
+  isQuitting: () => boolean;
+  logInfo: (message: string) => void;
+  logWarning: (message: string) => void;
+  onActivateMove: (move: DesktopServerMove) => Promise<void>;
+  onClearLocalMove: () => void;
+  onSyncNow: () => void;
+  probeTimeoutMs: number;
+}
+
+export interface DesktopServerMoveCoordinator {
+  activateIfLocked(): Promise<void>;
+  confirmMove(
+    move: DesktopServerMove,
+    timeoutMs: number,
+    isCancelled: () => boolean,
+  ): Promise<boolean>;
+  readCommittedMove(): Promise<DesktopServerMove | null>;
+  startWatcher(): void;
+  stopWatcher(): void;
+}
+
+export function createDesktopServerMoveCoordinator(
+  options: DesktopServerMoveCoordinatorOptions,
+): DesktopServerMoveCoordinator {
+  let watcher: ServerMovedWatcher | null = null;
+
+  async function confirmMove(
+    move: DesktopServerMove,
+    timeoutMs: number,
+    isCancelled: () => boolean,
+  ): Promise<boolean> {
+    const dataDir = options.getDataDir();
+
+    if (dataDir === null) {
+      return false;
+    }
+
+    const localServerUrl = options.getLocalServerUrl();
+
+    const result = await waitForCommittedServerMove({
+      dataDir,
+      hasLiveLocalLauncher: async () =>
+        options.hasSpawnedRuntime() ||
+        (await hasLiveOmnyoAppLauncher({ dataDir })),
+      intervalMs: SERVER_MOVE_COMMIT_INTERVAL_MS,
+      isCancelled: () => options.isQuitting() || isCancelled(),
+      logWarning: options.logWarning,
+      move,
+      probeLocalServer: () =>
+        probeLocalServerMove({
+          serverUrl: localServerUrl,
+          timeoutMs: options.probeTimeoutMs,
+        }),
+      timeoutMs,
+    });
+
+    if (result === "withdrawn") {
+      options.logInfo(
+        `[desktop] server move ${move.moveId} was withdrawn before it finished; staying on ${BUILTIN_SERVER_NAME}`,
+      );
+    } else if (result === "timed-out" && timeoutMs > 0) {
+      options.logWarning(
+        `[desktop] server move ${move.moveId} is locked, but ${localServerUrl} did not report server_moved within ${timeoutMs}ms; staying on ${BUILTIN_SERVER_NAME}`,
+      );
+    }
+
+    return result === "committed";
+  }
+
+  async function readCommittedMove(): Promise<DesktopServerMove | null> {
+    const dataDir = options.getDataDir();
+
+    if (dataDir === null) {
+      return null;
+    }
+
+    const move = await readServerMovedLock({
+      dataDir,
+      logWarning: options.logWarning,
+    });
+
+    if (move === null || !(await confirmMove(move, 0, () => false))) {
+      return null;
+    }
+
+    return move;
+  }
+
+  async function activateIfLocked(): Promise<void> {
+    const move = await readCommittedMove();
+
+    if (move === null) {
+      options.onClearLocalMove();
+
+      return;
+    }
+
+    await options.onActivateMove(move);
+  }
+
+  function stopWatcher(): void {
+    watcher?.stop();
+    watcher = null;
+  }
+
+  async function handleWatchedMove(move: DesktopServerMove): Promise<void> {
+    if (
+      options.getLocalMove() !== null ||
+      options.getTargetKind() !== "builtin"
+    ) {
+      stopWatcher();
+
+      return;
+    }
+
+    try {
+      await options.onActivateMove(move);
+    } catch (error) {
+      options.logWarning(
+        `[desktop] could not switch to the moved Omnyo server: ${errorMessage(error)}`,
+      );
+
+      return;
+    }
+
+    const generation = options.getGeneration();
+
+    if (move.target.kind === "custom") {
+      await waitForServerMoveDestination({
+        fetchImpl: options.fetchImpl,
+        intervalMs: SERVER_MOVE_DESTINATION_INTERVAL_MS,
+        isCancelled: () =>
+          options.isQuitting() || options.getGeneration() !== generation,
+        serverUrl: move.target.url,
+        timeoutMs: SERVER_MOVE_DESTINATION_TIMEOUT_MS,
+      });
+    }
+
+    if (options.isQuitting() || options.getGeneration() !== generation) {
+      return;
+    }
+
+    await options.applyTarget();
+    options.onSyncNow();
+  }
+
+  function startWatcher(): void {
+    const dataDir = options.getDataDir();
+
+    if (
+      watcher !== null ||
+      options.getLocalMove() !== null ||
+      dataDir === null
+    ) {
+      return;
+    }
+
+    watcher = createServerMovedWatcher({
+      confirmMove: (move, isCancelled) =>
+        confirmMove(move, SERVER_MOVE_COMMIT_TIMEOUT_MS, isCancelled),
+      dataDir,
+      debounceMs: SERVER_MOVED_WATCH_DEBOUNCE_MS,
+      logWarning: options.logWarning,
+      onMove(move) {
+        void handleWatchedMove(move);
+      },
+      pollIntervalMs: SERVER_MOVED_POLL_INTERVAL_MS,
+    });
+    watcher.start();
+  }
+
+  return {
+    activateIfLocked,
+    confirmMove,
+    readCommittedMove,
+    startWatcher,
+    stopWatcher,
+  };
 }

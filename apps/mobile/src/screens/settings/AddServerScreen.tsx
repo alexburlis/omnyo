@@ -1,58 +1,34 @@
-import { iosHaptic } from "@/lib/haptics";
-import {
-  Stack,
-  useLocalSearchParams,
-  useNavigation,
-  useRouter,
-} from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { View, type TextInput } from "react-native";
 import { useProfiles } from "@/app-shell";
 import {
   PROFILE_LABEL_MAX_LENGTH,
-  probeServer,
   validateDirectServerUrl,
 } from "@/lib/profiles";
-import { describeError } from "@/lib/describe-error";
-import { Button, GroupedRow, Input, Text, toast } from "@/ui";
-import {
-  connectEnrollHref,
-  rawPathHref,
-  webViewShellHref,
-} from "../shell/hrefs";
-import { dismissToShell } from "../shell/dismiss-to-shell";
+import { Button, GroupedRow, Input, Text } from "@/ui";
+import { connectEnrollHref } from "../shell/hrefs";
 import { GroupedScreen } from "./GroupedScreen";
 import { PrivacyPolicyRow } from "./PrivacyPolicyRow";
 import { useBadgeColors } from "./settings-badges";
 import { SettingsSection } from "./SettingsRows";
-
-type SubmitState =
-  | { phase: "idle" }
-  | { phase: "probing" }
-  | { phase: "failed"; message: string }
-  | { phase: "saving" };
-
-function defaultLabel(serverUrl: string): string {
-  try {
-    return new URL(serverUrl).host;
-  } catch {
-    return serverUrl;
-  }
-}
+import {
+  defaultServerLabel,
+  useServerProbeAction,
+} from "./useServerProbeAction";
 
 const URL_HELP =
   "Use your server’s LAN or Tailscale address. Your phone must be able to reach it.";
 
 export function AddServerScreen() {
   const router = useRouter();
-  const navigation = useNavigation();
   const params = useLocalSearchParams<{ serverUrl?: string; next?: string }>();
   const colors = useBadgeColors();
-  const { profiles, addProfile, setActiveProfile } = useProfiles();
+  const { profiles } = useProfiles();
   const [url, setUrl] = useState(params.serverUrl ?? "");
   const [label, setLabel] = useState("");
   const [urlTouched, setUrlTouched] = useState(false);
-  const [submit, setSubmit] = useState<SubmitState>({ phase: "idle" });
+  const { submit, resetFailure, submitServer } = useServerProbeAction();
   const labelRef = useRef<TextInput>(null);
 
   const validation = validateDirectServerUrl(url);
@@ -63,63 +39,7 @@ export function AddServerScreen() {
 
   const onSubmit = async () => {
     setUrlTouched(true);
-
-    if (!validation.ok) {
-      iosHaptic("error");
-      setSubmit({ phase: "failed", message: validation.message });
-
-      return;
-    }
-
-    const { serverUrl } = validation;
-    setSubmit({ phase: "probing" });
-    const probe = await probeServer(serverUrl, fetch);
-
-    if (!probe.ok) {
-      iosHaptic("error");
-
-      const where =
-        probe.stage === "health"
-          ? "Could not reach the server"
-          : "Reached the server, but it does not look like Omnyo";
-
-      setSubmit({ phase: "failed", message: `${where}: ${probe.error}` });
-
-      return;
-    }
-
-    setSubmit({ phase: "saving" });
-
-    try {
-      const trimmedLabel = label.trim();
-
-      const profile = await addProfile({
-        mode: "direct",
-        serverUrl,
-        label: (trimmedLabel || defaultLabel(serverUrl)).slice(
-          0,
-          PROFILE_LABEL_MAX_LENGTH,
-        ),
-      });
-
-      await setActiveProfile(profile.id);
-      iosHaptic("success");
-      toast.success(`Added ${profile.label}`, {
-        description: probe.advertisedServerUrl
-          ? `Server reports ${probe.advertisedServerUrl}; keeping ${serverUrl}.`
-          : undefined,
-      });
-      dismissToShell(
-        router,
-        navigation,
-        params.next?.startsWith("/")
-          ? rawPathHref(params.next)
-          : webViewShellHref(),
-      );
-    } catch (error) {
-      iosHaptic("error");
-      setSubmit({ phase: "failed", message: describeError(error) });
-    }
+    await submitServer({ validation, label, next: params.next });
   };
 
   return (
@@ -171,8 +91,7 @@ export function AddServerScreen() {
               value={url}
               onChangeText={(next) => {
                 setUrl(next);
-
-                if (submit.phase === "failed") setSubmit({ phase: "idle" });
+                resetFailure();
               }}
               onBlur={() => setUrlTouched(true)}
               placeholder="https://omnyo.example.ts.net"
@@ -198,7 +117,7 @@ export function AddServerScreen() {
               onChangeText={setLabel}
               placeholder={
                 validation.ok
-                  ? `Label (${defaultLabel(validation.serverUrl)})`
+                  ? `Label (${defaultServerLabel(validation.serverUrl)})`
                   : "Label (optional)"
               }
               maxLength={PROFILE_LABEL_MAX_LENGTH}

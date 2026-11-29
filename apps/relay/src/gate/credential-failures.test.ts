@@ -7,7 +7,7 @@ import {
   openWs,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import {
   REJECTED_CREDENTIAL_ROWS_PER_CLIENT_PER_WINDOW,
   REJECTED_CREDENTIAL_ROWS_PER_WINDOW,

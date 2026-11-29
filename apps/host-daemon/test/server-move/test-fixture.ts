@@ -32,16 +32,19 @@ import {
   writeServerMovedFile,
 } from "@omnyo/server-archive";
 import { afterEach, vi } from "vitest";
-import type { CommandOf } from "../command-dispatch-support.js";
+import type { CommandOf } from "../../src/command-dispatch-support.js";
 import {
   createDefaultPendingServerLauncher,
   type PendingServerLaunchRequest,
-} from "./pending-server.js";
-import { ServerMoveService, type ServerMoveServiceOptions } from "./service.js";
+} from "../../src/server-move/pending-server.js";
+import {
+  ServerMoveService,
+  type ServerMoveServiceOptions,
+} from "../../src/server-move/service.js";
 import {
   defaultDetachedProcessSpawner,
   type DetachedSpawnRequest,
-} from "./service-manager.js";
+} from "../../src/server-move/service-manager.js";
 
 const roots: string[] = [];
 

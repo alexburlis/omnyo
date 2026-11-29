@@ -16,6 +16,7 @@ import {
   collectOption,
   confirmDestructiveAction,
   outputJson,
+  parseNonNegativeIntegerOption,
   type JsonOutputOptions,
 } from "./helpers.js";
 
@@ -54,14 +55,7 @@ function environmentId(options: SkillWorkspaceOptions): string | null {
 }
 
 function parseNonnegativeInteger(value: string | undefined, fallback: number) {
-  if (value === undefined) return fallback;
-  const parsed = Number(value);
-
-  if (!Number.isSafeInteger(parsed) || parsed < 0) {
-    throw new Error(`Expected a nonnegative integer, received "${value}".`);
-  }
-
-  return parsed;
+  return parseNonNegativeIntegerOption(value, "value", fallback);
 }
 
 function addWorkspaceOptions(command: Command): Command {

@@ -1,9 +1,13 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { AgentRuntime, AgentRuntimeOptions } from "@omnyo/agent-runtime";
+import {
+  createTempDirRegistry,
+  initTempGitRepo,
+  runGit,
+} from "../test/helpers/daemon-harness.js";
 import type { ThreadEvent } from "@omnyo/domain";
 import { threadScope, turnScope } from "@omnyo/domain";
 import type { HostDaemonInjectedSkillSource } from "@omnyo/host-daemon-contract";
@@ -27,7 +31,7 @@ import { createRuntimeShellEnvCache } from "./runtime-shell-env-cache.js";
 import {
   createFixture,
   registerServerMoveFixtureCleanup,
-} from "./server-move/test-fixture.js";
+} from "../test/server-move/test-fixture.js";
 import { dispatchOnlineRpcCommand } from "./command-dispatch.js";
 import {
   DISPATCH_TEST_BRIDGE_LAUNCH,
@@ -72,10 +76,6 @@ type RenameThreadArgs = Parameters<AgentRuntime["renameThread"]>[0];
 
 type ListModelsArgs = Parameters<AgentRuntime["listModels"]>[0];
 
-interface RunGitOptions {
-  cwd: string;
-}
-
 interface WriteInjectedSkillSourceArgs {
   dataDir: string;
   name: string;
@@ -93,40 +93,14 @@ interface RuntimeManagerProviderMaintenanceInternals {
   providerMaintenanceRuntime: AgentRuntime | null;
 }
 
-const execFileAsync = promisify(execFile);
+const tempDirRegistry = createTempDirRegistry("omnyo-runtime-manager-");
 
-const tempDirs: string[] = [];
-
-async function makeTempDir(prefix: string): Promise<string> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
-  tempDirs.push(dir);
-
-  return dir;
+function makeTempDir(prefix?: string): Promise<string> {
+  return tempDirRegistry.make(prefix);
 }
 
-async function runGit(
-  args: readonly string[],
-  options: RunGitOptions,
-): Promise<string> {
-  const result = await execFileAsync("git", [...args], {
-    cwd: options.cwd,
-  });
-
-  return result.stdout;
-}
-
-async function initRepo(): Promise<string> {
-  const repoPath = await makeTempDir("omnyo-runtime-manager-repo-");
-  await runGit(["init", "-b", "main"], { cwd: repoPath });
-  await runGit(["config", "user.name", "Omnyo Tests"], { cwd: repoPath });
-  await runGit(["config", "user.email", "omnyo@example.com"], {
-    cwd: repoPath,
-  });
-  await fs.writeFile(path.join(repoPath, "README.md"), "hello\n", "utf8");
-  await runGit(["add", "."], { cwd: repoPath });
-  await runGit(["commit", "-m", "Initial commit"], { cwd: repoPath });
-
-  return repoPath;
+function initRepo(): Promise<string> {
+  return initTempGitRepo(tempDirRegistry, "omnyo-runtime-manager-repo-");
 }
 
 async function writeInjectedSkillSource(
@@ -160,11 +134,7 @@ async function writeInjectedSkillSource(
 
 afterEach(async () => {
   vi.unstubAllEnvs();
-  await Promise.all(
-    tempDirs
-      .splice(0)
-      .map((dir) => fs.rm(dir, { recursive: true, force: true })),
-  );
+  await tempDirRegistry.cleanup();
 });
 
 function getProvisionWorkspacePath(args: ProvisionWorkspaceArgs): string {

@@ -1,7 +1,7 @@
 import "./compact-question-form.css";
 import { useRef, useState } from "react";
 import { MarkdownPreview } from "./markdown-preview";
-import { buildMarkdownMessageLinkRouting } from "./markdown-message-link-routing";
+import { buildMarkdownMessageLinkRouting } from "./markdown-link-routing";
 import { flushSync } from "react-dom";
 import {
   QuestionForm as SharedQuestionForm,

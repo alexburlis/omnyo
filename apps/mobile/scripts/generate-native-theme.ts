@@ -979,6 +979,7 @@ export function renderNativeThemeSource(model: NativeThemeModel): string {
 
 export function generateNativeThemeSource(): string {
   const sources = readSources();
+  const nativeModel = buildNativeThemeModel(sources);
 
   const android = buildNativeThemeModel({
     ...sources,
@@ -988,25 +989,75 @@ export function generateNativeThemeSource(): string {
     ),
   });
 
+  const overrideEntries = [...android.themes.entries()].flatMap(
+    ([id, modes]) => {
+      const base = nativeModel.themes.get(id);
+
+      if (!base) {
+        throw new Error(`Missing base native theme for "${id}"`);
+      }
+
+      const modeLines = MODES.flatMap((mode) => {
+        const diffKeys = android.tokenKeys.filter(
+          (key) => modes[mode][key] !== base[mode][key],
+        );
+
+        return diffKeys.length > 0
+          ? [`    ${mode}: ${emitTokenObject(modes[mode], diffKeys, "    ")},`]
+          : [];
+      });
+
+      return modeLines.length > 0
+        ? [`  ${quoteKey(id)}: {`, ...modeLines, "  },"]
+        : [];
+    },
+  );
+
   const androidSource = [
-    "export const androidThemes: Record<BuiltInThemeId, NativeThemeModes> = {",
-    ...[...android.themes.entries()].flatMap(([id, modes]) => [
-      `  ${quoteKey(id)}: {`,
-      ...MODES.map(
-        (mode) =>
-          `    ${mode}: ${emitTokenObject(modes[mode], android.tokenKeys, "    ")},`,
-      ),
-      "  },",
-    ]),
+    "type ThemeModeOverrides = {",
+    "  light?: Partial<NativeThemeTokens>;",
+    "  dark?: Partial<NativeThemeTokens>;",
     "};",
+    "",
+    "const androidThemeOverrides: Partial<",
+    "  Record<BuiltInThemeId, ThemeModeOverrides>",
+    "> = {",
+    ...overrideEntries,
+    "};",
+    "",
+    "function deriveAndroidThemes(",
+    "  base: Record<BuiltInThemeId, NativeThemeModes>,",
+    "  overrides: Partial<Record<BuiltInThemeId, ThemeModeOverrides>>,",
+    "): Record<BuiltInThemeId, NativeThemeModes> {",
+    "  const result = {} as Record<BuiltInThemeId, NativeThemeModes>;",
+    "",
+    "  for (const id of Object.keys(base) as BuiltInThemeId[]) {",
+    "    const patch = overrides[id];",
+    "",
+    "    result[id] = patch",
+    "      ? {",
+    "          light: patch.light",
+    "            ? { ...base[id].light, ...patch.light }",
+    "            : base[id].light,",
+    "          dark: patch.dark",
+    "            ? { ...base[id].dark, ...patch.dark }",
+    "            : base[id].dark,",
+    "        }",
+    "      : base[id];",
+    "  }",
+    "",
+    "  return result;",
+    "}",
+    "",
+    "export const androidThemes: Record<BuiltInThemeId, NativeThemeModes> =",
+    "  deriveAndroidThemes(nativeThemes, androidThemeOverrides);",
     "",
   ].join("\n");
 
-  return (
-    renderNativeThemeSource(buildNativeThemeModel()) +
-    "\n" +
-    androidSource
-  ).replace(/\/\*[\s\S]*?\*\/\n?/g, "");
+  return (renderNativeThemeSource(nativeModel) + "\n" + androidSource).replace(
+    /\/\*[\s\S]*?\*\/\n?/g,
+    "",
+  );
 }
 
 function main(): void {

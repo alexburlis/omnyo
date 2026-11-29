@@ -26,6 +26,7 @@ import {
   type VisitorGrant,
 } from "../contracts.js";
 import { clientAddressKey } from "../net/client-ip.js";
+import { readBoundedRequestBody } from "../net/http-helpers.js";
 import { BEARER_REJECTED_ACTION } from "../prune.js";
 import { tunnelOfflineResponse } from "../tunnel/offline.js";
 import {
@@ -511,60 +512,6 @@ function isAnyHostManagementMutation(
     isHostManagementMutation(method, path.hono) ||
     isHostManagementMutation(method, path.full)
   );
-}
-
-async function readBoundedRequestBody(
-  request: Request,
-  maxBytes: number,
-): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; bytesRead: number }> {
-  const declared = request.headers.get("content-length");
-
-  if (declared !== null) {
-    const length = Number(declared);
-
-    if (Number.isFinite(length) && length > maxBytes) {
-      await request.body?.cancel().catch(() => undefined);
-
-      return { ok: false, bytesRead: 0 };
-    }
-  }
-
-  if (request.body === null) {
-    return { ok: true, bytes: new Uint8Array(0) };
-  }
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytesRead = 0;
-
-  try {
-    for (;;) {
-      const next = await reader.read();
-
-      if (next.done) break;
-      bytesRead += next.value.byteLength;
-
-      if (bytesRead > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-
-        return { ok: false, bytesRead };
-      }
-
-      chunks.push(next.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(bytesRead);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return { ok: true, bytes };
 }
 
 function streamFromBytes(bytes: Uint8Array): ReadableStream<Uint8Array> | null {

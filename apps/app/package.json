@@ -34,7 +34,6 @@
     "@omnyo/sdk": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
     "@omnyo/shared-ui": "workspace:*",
-    "@omnyo/templates": "workspace:*",
     "@omnyo/text-utils": "workspace:*",
     "@omnyo/thread-view": "workspace:*",
     "@pierre/diffs": "^1.2.9",
@@ -106,6 +105,7 @@
   },
   "devDependencies": {
     "@omnyo/plugin-registry": "workspace:*",
+    "@omnyo/templates": "workspace:*",
     "@omnyo/test-helpers": "workspace:*",
     "@omnyo/tsconfig": "workspace:*",
     "@ladle/react": "^5.0.3",

@@ -29,6 +29,7 @@ import {
 } from "@/lib/plugin-slots";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 
 function messageActionRegistrationSet(
   messageActions: readonly PluginMessageActionRegistration[],
@@ -2006,23 +2007,7 @@ describe("ThreadTimelineRows shared message column width", () => {
 
   it("puts overflowing desktop actions in the menu after measuring the row list", async () => {
     mockSelectionMenuMedia({ isCompactViewport: true });
-
-    const observations: { callback: ResizeObserverCallback; node: Element }[] =
-      [];
-
-    class ControlledResizeObserver {
-      readonly #callback: ResizeObserverCallback;
-      constructor(callback: ResizeObserverCallback) {
-        this.#callback = callback;
-      }
-      observe(node: Element) {
-        observations.push({ callback: this.#callback, node });
-      }
-      unobserve() {}
-      disconnect() {}
-    }
-
-    vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
+    const resizeObserver = installControlledResizeObserver();
 
     const { container } = renderWithRouter(
       <ThreadTimelineRows
@@ -2048,18 +2033,17 @@ describe("ThreadTimelineRows shared message column width", () => {
 
     const reportListWidth = (width: number) => {
       act(() => {
-        for (const { callback, node } of observations) {
-          if (!node.hasAttribute("data-timeline-row-list")) continue;
-          callback(
-            [
-              {
-                target: node,
-                contentRect: { width, height: 600 },
-              } as unknown as ResizeObserverEntry,
-            ],
-            undefined as unknown as ResizeObserver,
-          );
-        }
+        resizeObserver.trigger(
+          Array.from(resizeObserver.observed)
+            .filter((node) => node.hasAttribute("data-timeline-row-list"))
+            .map((target) => ({
+              target,
+              contentRect: new DOMRect(0, 0, width, 600),
+              borderBoxSize: [],
+              contentBoxSize: [],
+              devicePixelContentBoxSize: [],
+            })),
+        );
       });
     };
 

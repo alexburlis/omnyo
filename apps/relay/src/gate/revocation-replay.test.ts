@@ -20,7 +20,7 @@ import {
 } from "../account/api.js";
 import { type RelayDatabase, openRelayDatabase } from "../db.js";
 import { sourceMigrationDirectories } from "../migrations.js";
-import { FakeTunnels } from "./gate-test-harness.js";
+import { FakeTunnels } from "../../test/gate-test-harness.js";
 import {
   isGitHubAccountBlocked,
   isUserBlocked,

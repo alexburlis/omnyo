@@ -7,7 +7,7 @@ import {
   SESSION_COOKIE,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import { AUTHORIZE_PATH, CALLBACK_PATH, newNonce } from "./handshake.js";
 
 const SHARED_IP = "198.51.100.40";

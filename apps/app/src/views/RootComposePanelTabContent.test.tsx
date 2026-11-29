@@ -12,41 +12,47 @@ import { RootComposePanelTabContent } from "./RootComposePanelTabContent";
 
 vi.mock("@/components/secondary-panel/lazySecondaryPanelComponents", () => ({
   LazyFilePreview: () => null,
-  LazyHostFilePreviewTabContent: () => null,
+  LazyFilePreviewTabContent: (
+    props:
+      | {
+          variant: "project";
+          activePath: string;
+          environmentId: string | null;
+          hostId: string | null;
+          projectId: string;
+        }
+      | {
+          variant: "workspace";
+          activePath: string;
+          environmentId: string;
+        }
+      | { variant: "host" | "host-scoped" | "thread-storage" | "attachment" },
+  ) => {
+    if (props.variant === "project") {
+      return (
+        <div
+          data-testid={`project-${props.activePath}`}
+          data-environment-id={props.environmentId}
+          data-host-id={props.hostId}
+          data-project-id={props.projectId}
+        />
+      );
+    }
+
+    if (props.variant === "workspace") {
+      return (
+        <div
+          data-testid={`workspace-${props.activePath}`}
+          data-environment-id={props.environmentId}
+        />
+      );
+    }
+
+    return null;
+  },
   LazyNewTabPage: () => null,
-  LazyProjectFilePreviewTabContent: ({
-    activePath,
-    environmentId,
-    hostId,
-    projectId,
-  }: {
-    activePath: string;
-    environmentId: string | null;
-    hostId: string | null;
-    projectId: string;
-  }) => (
-    <div
-      data-testid={`project-${activePath}`}
-      data-environment-id={environmentId}
-      data-host-id={hostId}
-      data-project-id={projectId}
-    />
-  ),
-  LazyThreadStorageFilePreviewTabContent: () => null,
   LazyThreadTerminalPanel: ({ terminalId }: { terminalId?: string }) => (
     <div data-testid={`terminal-${terminalId ?? "missing"}`} />
-  ),
-  LazyWorkspaceFilePreviewTabContent: ({
-    activePath,
-    environmentId,
-  }: {
-    activePath: string;
-    environmentId: string;
-  }) => (
-    <div
-      data-testid={`workspace-${activePath}`}
-      data-environment-id={environmentId}
-    />
   ),
 }));
 

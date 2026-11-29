@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createFakeSocketFactory } from "../realtime/fake-socket";
+import { createFakeSocketFactory } from "../../../test/helpers/fake-socket";
 import { MOBILE_APP_SURFACE_HEADER } from "./app-surface";
 import { createProfileClientRegistry } from "./client-registry";
 import { createMobileFetch, type ServerMovedResponse } from "./mobile-fetch";

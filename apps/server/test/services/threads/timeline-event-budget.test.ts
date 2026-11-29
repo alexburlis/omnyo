@@ -1,38 +1,32 @@
 import { describe, expect, it } from "vitest";
 import { getTimelineGroupingContext } from "../../../src/services/threads/timeline-context-order.js";
-import { prependOlderTimelineRows } from "@omnyo/client-core";
+import {
+  buildLoadedTimelineState,
+  mergeLoadedTimelineWithLatest,
+  prependOlderTimelineRows,
+} from "@omnyo/client-core";
 import {
   applyTimelineDelta,
   threadTimelineResponseSchema,
   type TimelineRow,
 } from "@omnyo/server-contract";
-import { defaultFeatureFlags } from "@omnyo/domain";
+import { defaultFeatureFlags, threadScope, turnScope } from "@omnyo/domain";
 import { createTestAppHarness } from "../../helpers/test-app.js";
-import {
-  mergeLoadedTimelineWithLatest,
-  buildLoadedTimelineState,
-} from "@omnyo/client-core";
-import {
-  encodeClientTurnRequestIdNumber,
-  threadScope,
-  turnScope,
-} from "@omnyo/domain";
-import type { ClientTurnRequestId, Thread } from "@omnyo/domain";
-import {
-  createConnection,
-  createProject,
-  createThread,
-  insertEvents,
-  migrate,
-  noopNotifier,
-  upsertHost,
-} from "@omnyo/db";
+import type { Thread } from "@omnyo/domain";
+import { createConnection, insertEvents, noopNotifier } from "@omnyo/db";
 import type { DbConnection } from "@omnyo/db";
 import type {
   ThreadTimelineResponse,
   TimelinePaginationCursor,
 } from "@omnyo/server-contract";
 import { buildThreadTimelineWithProfile } from "../../../src/services/threads/timeline.js";
+import {
+  buildTurnHeaderEvents,
+  setupTimelineTestDb as setup,
+  TIMELINE_PROVIDER_THREAD_ID as providerThreadId,
+  TIMELINE_TEST_EXECUTION as execution,
+  timelineRequestId as requestId,
+} from "../../helpers/timeline-scenario.js";
 
 const LARGE_BUDGET = 1_000_000;
 
@@ -106,45 +100,6 @@ it.each([
   }
 });
 
-const providerThreadId = "provider-root";
-
-const execution = {
-  model: "gpt-5",
-  serviceTier: "default",
-  reasoningLevel: "medium",
-  permissionMode: "full",
-  source: "client/turn/requested",
-} as const;
-
-function requestId(value: number): ClientTurnRequestId {
-  return encodeClientTurnRequestIdNumber({ value });
-}
-
-function setup(connection?: DbConnection): {
-  db: DbConnection;
-  thread: Thread;
-} {
-  const db = connection ?? createConnection(":memory:");
-
-  if (connection === undefined) migrate(db);
-
-  const host = upsertHost(db, noopNotifier, {
-    name: "test-host",
-  });
-
-  const { project } = createProject(db, noopNotifier, {
-    name: "test-project",
-    source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
-  });
-
-  const thread = createThread(db, noopNotifier, {
-    projectId: project.id,
-    providerId: "claude-code",
-  });
-
-  return { db, thread };
-}
-
 function insertTurns(
   db: DbConnection,
   thread: Thread,
@@ -154,54 +109,22 @@ function insertTurns(
   const events: Parameters<typeof insertEvents>[2] = [];
   let sequence = 0;
 
+  const push = (
+    event: Omit<
+      Parameters<typeof insertEvents>[2][number],
+      "sequence" | "threadId"
+    >,
+  ): void => {
+    sequence += 1;
+    events.push({ ...event, sequence, threadId: thread.id });
+  };
+
   for (let turn = 1; turn <= turnCount; turn += 1) {
     const turnId = `turn-${turn}`;
-    const clientRequestId = requestId(turn);
-    sequence += 1;
-    events.push({
-      threadId: thread.id,
-      sequence,
-      type: "client/turn/requested",
-      scope: threadScope(),
-      itemId: null,
-      itemKind: null,
-      parentToolCallId: null,
-      data: JSON.stringify({
-        direction: "outbound",
-        source: "tell",
-        initiator: "user",
-        request: { method: "turn/start", params: {} },
-        requestId: clientRequestId,
-        senderThreadId: null,
-        input: [{ type: "text", text: `User message ${turn}`, mentions: [] }],
-        target: turn === 1 ? { kind: "thread-start" } : { kind: "new-turn" },
-        execution,
-      }),
-    });
-    sequence += 1;
-    events.push({
-      threadId: thread.id,
-      sequence,
-      type: "turn/started",
-      scope: turnScope(turnId),
-      providerThreadId,
-      itemId: null,
-      itemKind: null,
-      parentToolCallId: null,
-      data: JSON.stringify({}),
-    });
-    sequence += 1;
-    events.push({
-      threadId: thread.id,
-      sequence,
-      type: "turn/input/accepted",
-      scope: turnScope(turnId),
-      providerThreadId,
-      itemId: null,
-      itemKind: null,
-      parentToolCallId: null,
-      data: JSON.stringify({ clientRequestId }),
-    });
+
+    for (const headerEvent of buildTurnHeaderEvents({ turn, turnId })) {
+      push(headerEvent);
+    }
 
     const items =
       typeof itemsPerTurn === "number"
@@ -209,10 +132,7 @@ function insertTurns(
         : (itemsPerTurn[turn - 1] ?? 1);
 
     for (let item = 0; item < items; item += 1) {
-      sequence += 1;
-      events.push({
-        threadId: thread.id,
-        sequence,
+      push({
         type: "item/completed",
         scope: turnScope(turnId),
         providerThreadId,

@@ -1,13 +1,31 @@
 import { PassThrough, type Readable } from "node:stream";
 import { spawn as spawnProcess } from "node:child_process";
-import type { ProviderInstallationCommand } from "@omnyo/provider-bridge-protocol";
+import { isDeepStrictEqual } from "node:util";
+import semver from "semver";
+import type {
+  ProviderInstallationCommand,
+  ProviderInstallationStatus,
+  ProviderInstallationVerification,
+} from "@omnyo/provider-bridge-protocol";
 import {
   providerCliInstallEventSchema,
+  type HostDaemonOnlineRpcResult,
   type ProviderCliInstallEvent,
+  type ProviderInstallationOperation,
 } from "@omnyo/host-daemon-contract";
 import { spawn as spawnPty } from "node-pty";
 import { createProcessStop, resolveExecutable } from "@omnyo/process-utils";
+import {
+  ExpectedCommandDispatchError,
+  getErrorCode,
+  requireServerMove,
+  resolveRuntimeBridgeLaunch,
+  runtimeUpdateBusyMessage,
+  type CommandDispatchOptions,
+  type CommandOf,
+} from "./command-dispatch-support.js";
 import type { HostDaemonLogger } from "./logger.js";
+import type { ServerMoveService } from "./server-move/service.js";
 import { ensureNodePtySpawnHelperExecutable } from "./terminals/terminal-manager.js";
 
 const nodePtyLogger: HostDaemonLogger = {
@@ -273,4 +291,444 @@ export function streamProviderInstallation(args: {
       release();
     },
   });
+}
+
+function providerCliEnvFromShellEnv(
+  shellEnv: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  return shellEnv.PATH ? { ...process.env, PATH: shellEnv.PATH } : process.env;
+}
+
+function handleProviderCliInstallEventLine(
+  line: string,
+  events: ProviderCliInstallEvent[],
+  onEvent?: (event: ProviderCliInstallEvent) => void,
+): void {
+  const trimmedLine = line.trim();
+
+  if (trimmedLine.length === 0) {
+    return;
+  }
+
+  const event = providerCliInstallEventSchema.parse(JSON.parse(trimmedLine));
+  events.push(event);
+  onEvent?.(event);
+}
+
+function collectProviderCliInstallEventLines(
+  buffer: string,
+  events: ProviderCliInstallEvent[],
+  onEvent?: (event: ProviderCliInstallEvent) => void,
+): string {
+  const lines = buffer.split(/\r?\n/u);
+  const lastLine = lines.pop();
+
+  for (const line of lines) {
+    handleProviderCliInstallEventLine(line, events, onEvent);
+  }
+
+  return lastLine ?? "";
+}
+
+async function readProviderCliInstallEvents(
+  stream: ReadableStream<Uint8Array>,
+  onEvent?: (event: ProviderCliInstallEvent) => void,
+): Promise<ProviderCliInstallEvent[]> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  const events: ProviderCliInstallEvent[] = [];
+  let buffer = "";
+
+  while (true) {
+    const result = await reader.read();
+
+    if (result.done) {
+      break;
+    }
+
+    buffer += decoder.decode(result.value, { stream: true });
+    buffer = collectProviderCliInstallEventLines(buffer, events, onEvent);
+  }
+
+  buffer += decoder.decode();
+  handleProviderCliInstallEventLine(buffer, events, onEvent);
+
+  return events;
+}
+
+function failProviderInstallationVerification(args: {
+  providerId: string;
+  events: ProviderCliInstallEvent[];
+  message: string;
+}): ProviderCliInstallEvent[] {
+  const verifiedEvents = [...args.events];
+
+  const completedIndex = verifiedEvents.findIndex(
+    (event) => event.type === "completed" && event.success,
+  );
+
+  const completedEvent = verifiedEvents[completedIndex];
+
+  if (completedEvent?.type !== "completed") {
+    return args.events;
+  }
+
+  verifiedEvents[completedIndex] = { ...completedEvent, success: false };
+  verifiedEvents.splice(completedIndex, 0, {
+    type: "error",
+    provider: args.providerId,
+    code: "provider_installation_verification_failed",
+    message: args.message,
+  });
+
+  return verifiedEvents;
+}
+
+function installationVerificationPassed(
+  verification: ProviderInstallationVerification,
+  status: ProviderInstallationStatus,
+): boolean {
+  switch (verification.kind) {
+    case "installed":
+      return status.installed;
+    case "version_at_least": {
+      const actual =
+        status.currentVersion === null
+          ? null
+          : semver.valid(status.currentVersion);
+
+      const expected = semver.valid(verification.version);
+
+      return (
+        actual !== null && expected !== null && semver.gte(actual, expected)
+      );
+    }
+
+    case "version_changed": {
+      const actual = status.currentVersion;
+
+      if (actual === null) return false;
+
+      const parsedActual = semver.valid(actual);
+      const parsedPrevious = semver.valid(verification.previousVersion);
+
+      return parsedActual !== null && parsedPrevious !== null
+        ? semver.gt(parsedActual, parsedPrevious)
+        : actual !== verification.previousVersion;
+    }
+  }
+
+  return false;
+}
+
+export async function runProviderInstallationOnHost(
+  command: CommandOf<"provider.installation.run">,
+  options: CommandDispatchOptions,
+): Promise<HostDaemonOnlineRpcResult<"provider.installation.run">> {
+  const admission = requireServerMove(options);
+
+  if (
+    !admission.tryAcquireProviderUpdateHold(
+      options.runtimeUpdateOwnCommands ?? 0,
+    )
+  ) {
+    throw new ExpectedCommandDispatchError(
+      "runtime_update_busy",
+      runtimeUpdateBusyMessage(
+        admission,
+        options.runtimeUpdateOwnCommands ?? 0,
+        null,
+        [],
+        "provider",
+      ),
+    );
+  }
+
+  try {
+    return await executeProviderInstallationOnHost(command, options);
+  } finally {
+    admission.releaseRuntimeUpdateHold();
+  }
+}
+
+async function executeProviderInstallationOnHost(
+  command:
+    | CommandOf<"provider.installation.run">
+    | CommandOf<"provider.installation.start">,
+  options: CommandDispatchOptions,
+  callbacks?: {
+    onVerifying: () => void;
+    onEvent: (event: ProviderCliInstallEvent) => void;
+  },
+): Promise<HostDaemonOnlineRpcResult<"provider.installation.run">> {
+  try {
+    const env = providerCliEnvFromShellEnv(
+      options.runtimeManager.getShellEnv(),
+    );
+
+    const bridgeLaunch = await resolveRuntimeBridgeLaunch(
+      command.bridgeLaunch,
+      options,
+    );
+
+    const maintenanceArgs = {
+      providerId: command.providerId,
+      bridgeLaunch,
+    };
+
+    const run = await options.providerInstallationRun({
+      ...maintenanceArgs,
+      action: command.action,
+    });
+
+    if (!run.available) {
+      return {
+        events: [
+          {
+            type: "error",
+            provider: command.providerId,
+            code: "provider_installation_unavailable",
+            message: run.message,
+          },
+        ],
+      };
+    }
+
+    const stream =
+      options.streamProviderInstallation ?? streamProviderInstallation;
+
+    let events = await readProviderCliInstallEvents(
+      stream({
+        providerId: command.providerId,
+        plan: run.command,
+        env,
+      }),
+      callbacks?.onEvent,
+    );
+
+    if (events.some((event) => event.type === "completed" && event.success)) {
+      callbacks?.onVerifying();
+
+      try {
+        const status =
+          await options.providerInstallationStatus(maintenanceArgs);
+
+        if (!installationVerificationPassed(run.verification, status)) {
+          events = failProviderInstallationVerification({
+            providerId: command.providerId,
+            events,
+            message: `${command.providerId} ${command.action} exited successfully, but the provider could not verify the installed result.`,
+          });
+        }
+      } catch {
+        events = failProviderInstallationVerification({
+          providerId: command.providerId,
+          events,
+          message: `${command.providerId} ${command.action} exited successfully, but its installation status could not be verified.`,
+        });
+      }
+    }
+
+    if (events.some((event) => event.type === "completed" && event.success)) {
+      await options.runtimeManager.invalidateProviderMaintenanceRuntime();
+    }
+
+    return { events };
+  } catch (error) {
+    if (error instanceof ProviderInstallationInProgressError) {
+      return {
+        events: [
+          {
+            type: "error",
+            provider: command.providerId,
+            code: "provider_installation_in_progress",
+            message: error.message,
+          },
+        ],
+      };
+    }
+
+    throw error;
+  }
+}
+
+interface ProviderInstallationOperationEntry {
+  command: CommandOf<"provider.installation.start">;
+  operation: ProviderInstallationOperation;
+}
+
+const providerInstallationOperations = new WeakMap<
+  ServerMoveService,
+  Map<string, ProviderInstallationOperationEntry>
+>();
+
+const PROVIDER_INSTALLATION_OPERATION_MAX_ENTRIES = 32;
+
+function installationOperationSnapshot(
+  operation: ProviderInstallationOperation,
+): ProviderInstallationOperation {
+  return {
+    ...operation,
+    events: operation.events
+      .filter(
+        (event) =>
+          event.type !== "completed" ||
+          operation.state === "completed" ||
+          operation.state === "failed",
+      )
+      .map((event) => ({ ...event })),
+  };
+}
+
+async function settleProviderInstallationOperation(args: {
+  entry: ProviderInstallationOperationEntry;
+  options: CommandDispatchOptions;
+  admission: ServerMoveService;
+}): Promise<void> {
+  const { entry, options, admission } = args;
+  const { command, operation } = entry;
+  let state: "completed" | "failed" = "failed";
+
+  try {
+    const result = await executeProviderInstallationOnHost(command, options, {
+      onVerifying: () => {
+        operation.state = "verifying";
+      },
+      onEvent: (event) => {
+        operation.events.push(event);
+      },
+    });
+
+    operation.events = result.events;
+    state = result.events.some(
+      (event) => event.type === "completed" && event.success,
+    )
+      ? "completed"
+      : "failed";
+  } catch (error) {
+    operation.events = operation.events.map((event) =>
+      event.type === "completed" ? { ...event, success: false } : event,
+    );
+    operation.events.push({
+      type: "error",
+      provider: command.providerId,
+      code: getErrorCode(error),
+      message: error instanceof Error ? error.message : String(error),
+    });
+  } finally {
+    try {
+      admission.releaseRuntimeUpdateHold(command.operationId);
+    } catch (error) {
+      state = "failed";
+      operation.events = operation.events.map((event) =>
+        event.type === "completed" ? { ...event, success: false } : event,
+      );
+      operation.events.push({
+        type: "error",
+        provider: command.providerId,
+        code: getErrorCode(error),
+        message: error instanceof Error ? error.message : String(error),
+      });
+      options.logger.warn(
+        { err: error, operationId: command.operationId },
+        "Provider installation admission could not be released",
+      );
+    }
+
+    operation.state = state;
+  }
+}
+
+export async function startProviderInstallationOnHost(
+  command: CommandOf<"provider.installation.start">,
+  options: CommandDispatchOptions,
+): Promise<ProviderInstallationOperation> {
+  const admission = requireServerMove(options);
+  let operations = providerInstallationOperations.get(admission);
+
+  if (operations === undefined) {
+    operations = new Map();
+    providerInstallationOperations.set(admission, operations);
+  }
+
+  const previous = operations.get(command.operationId);
+
+  if (previous !== undefined) {
+    if (!isDeepStrictEqual(previous.command, command)) {
+      throw new ExpectedCommandDispatchError(
+        "provider_installation_operation_conflict",
+        "Installation operation already exists with different inputs",
+      );
+    }
+
+    return installationOperationSnapshot(previous.operation);
+  }
+
+  if (
+    admission.runtimeUpdateStatus().held ||
+    !admission.tryAcquireProviderUpdateHold(
+      options.runtimeUpdateOwnCommands ?? 0,
+      command.operationId,
+    )
+  ) {
+    throw new ExpectedCommandDispatchError(
+      "runtime_update_busy",
+      runtimeUpdateBusyMessage(
+        admission,
+        options.runtimeUpdateOwnCommands ?? 0,
+        command.operationId,
+        [],
+        "provider",
+      ),
+    );
+  }
+
+  for (const [operationId, entry] of operations) {
+    if (operations.size < PROVIDER_INSTALLATION_OPERATION_MAX_ENTRIES) break;
+
+    if (
+      entry.operation.state === "completed" ||
+      entry.operation.state === "failed"
+    ) {
+      operations.delete(operationId);
+    }
+  }
+
+  const entry: ProviderInstallationOperationEntry = {
+    command,
+    operation: {
+      operationId: command.operationId,
+      providerId: command.providerId,
+      action: command.action,
+      state: "installing",
+      events: [],
+    },
+  };
+
+  operations.set(command.operationId, entry);
+  void settleProviderInstallationOperation({ entry, options, admission });
+
+  return installationOperationSnapshot(entry.operation);
+}
+
+export async function getProviderInstallationOnHost(
+  command: CommandOf<"provider.installation.get">,
+  options: CommandDispatchOptions,
+): Promise<HostDaemonOnlineRpcResult<"provider.installation.get">> {
+  const admission = requireServerMove(options);
+
+  const entry = providerInstallationOperations
+    .get(admission)
+    ?.get(command.operationId);
+
+  const { held, holdOwner } = admission.runtimeUpdateStatus();
+
+  return {
+    operation:
+      entry === undefined
+        ? null
+        : installationOperationSnapshot(entry.operation),
+    held,
+    holdOwner,
+  };
 }

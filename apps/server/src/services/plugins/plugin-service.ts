@@ -170,7 +170,6 @@ import { createPluginActivation } from "./plugin-activation.js";
 import {
   createManagedPluginArtifacts,
   type InstallContext,
-  type RegisterInstalledArgs,
 } from "./managed-plugin-artifacts.js";
 import {
   DEFAULT_PLUGIN_HOOK_TIMEOUT_MS,
@@ -194,21 +193,23 @@ import {
 } from "./plugin-time-box.js";
 import { createPluginUpdates } from "./plugin-updates.js";
 
-import type {
-  LoadedPlugin,
-  PluginAgentToolContribution,
-  PluginApplyUpdateOutcome,
-  PluginInstructionContribution,
-  PluginMentionProviderContribution,
-  PluginMentionResolveResult,
-  PluginMentionSearchGroup,
-  PluginMentionSearchItem,
-  PluginServiceDeps,
-  PluginThreadEventEmitter,
-  PluginWireLookup,
-  PluginResolvedAgentConfiguration,
-  PluginResolvedProviderEnv,
-  PluginResolvedProviderEnvHealth,
+import {
+  formatWireLookupFailure,
+  type LoadedPlugin,
+  type PluginAgentToolContribution,
+  type PluginApplyUpdateOutcome,
+  type PluginInstructionContribution,
+  type PluginMentionProviderContribution,
+  type PluginMentionResolveResult,
+  type PluginMentionSearchGroup,
+  type PluginMentionSearchItem,
+  type PluginServiceDeps,
+  type PluginSubsystemContext,
+  type PluginThreadEventEmitter,
+  type PluginWireLookup,
+  type PluginResolvedAgentConfiguration,
+  type PluginResolvedProviderEnv,
+  type PluginResolvedProviderEnvHealth,
 } from "./plugin-service-internal.js";
 import type { PluginMachineProviderBridge } from "./plugin-machine-provider-registry.js";
 import { fillPluginPresentation } from "./plugin-presentation.js";
@@ -808,51 +809,13 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     hostArtifactReconciliationReady = true;
   }
 
-  let managedValidateInstallDir!: (
-    args: RegisterInstalledArgs,
-  ) => Promise<PluginManifest>;
+  function sortedLoadedPlugins(): Array<[string, LoadedPlugin]> {
+    return [...loaded.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }
 
-  const {
-    assertInstallRegistrationAvailable,
-    backfillNormalizedPluginRegistrations,
-    emptyPluginUpdateState,
-    installBuiltinSource,
-    installPathSource,
-    installedUpdateVersion,
-    npmIntentForRow,
-    provenanceForRow,
-    reconcileBundled,
-    registerInstalled,
-    rebindInstalledPath,
-    relocatePathSources,
-    registrationMatchesForActivation,
-    refuseBuiltinShadow,
-    restoreRegistration,
-    sourceFingerprint,
-  } = createPluginRegistration({
-    runInstallHandlers,
-    safeModeActivationRefusal,
+  const subsystem = {
     deps,
     bundledPlugins,
-    withLifecycleLock,
-    disposeOne,
-    disposeForReplacement,
-    loadOne,
-    statuses,
-    validateInstallDir: (args) => managedValidateInstallDir(args),
-    checkEngineRange,
-    checkPluginSdkRange,
-    syncCliSkill,
-    notifyPluginsChanged,
-    list,
-  });
-
-  const {
-    activateManagedUpdate,
-    recoverIncompletePluginRollbacks,
-    runArtifactGc,
-  } = createPluginActivation({
-    deps,
     now,
     artifactRetentionMs,
     stabilizationWindowMs,
@@ -860,52 +823,47 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     stabilizingPluginIds,
     statuses,
     statusListeners,
+    registrationMutationKey: REGISTRATION_MUTATION_KEY,
     withArtifactLock,
     withLifecycleLock,
+    withPluginOperationLock,
     disposeOne,
     disposeForReplacement,
     loadOne,
-    restoreRegistration,
-    provenanceForRow,
-    registrationMatchesForActivation,
-    emptyPluginUpdateState,
-    sourceFingerprint,
-    syncCliSkill,
-    notifyPluginsChanged,
-  });
-
-  const managedPluginArtifacts = createManagedPluginArtifacts({
-    deps,
-    withArtifactLock,
-    sourceKind,
     checkEngineRange,
     checkPluginSdkRange,
+    checkCompatibility: (manifest: PluginManifest) =>
+      checkEngineRange(manifest) ?? checkPluginSdkRange(manifest),
+    sourceKind,
     isPackagedBuiltinEntry,
-    registerInstalled,
-    assertInstallRegistrationAvailable,
-    refuseBuiltinShadow,
-    activateManagedUpdate,
-  });
+    safeModeActivationRefusal,
+    syncCliSkill,
+    notifyPluginsChanged,
+    list,
+    runInstallHandlers,
+  } as PluginSubsystemContext;
 
-  managedValidateInstallDir = managedPluginArtifacts.validateInstallDir;
+  subsystem.registration = createPluginRegistration(subsystem);
+  subsystem.activation = createPluginActivation(subsystem);
+  subsystem.artifacts = createManagedPluginArtifacts(subsystem);
+
+  const {
+    backfillNormalizedPluginRegistrations,
+    installBuiltinSource,
+    installPathSource,
+    reconcileBundled,
+    rebindInstalledPath,
+    refuseBuiltinShadow,
+    relocatePathSources,
+  } = subsystem.registration;
+
+  const { recoverIncompletePluginRollbacks, runArtifactGc } =
+    subsystem.activation;
+
+  const managedPluginArtifacts = subsystem.artifacts;
   const { installGitSource, installNpmSource } = managedPluginArtifacts;
 
-  const pluginUpdates = createPluginUpdates({
-    deps,
-    bundledPlugins,
-    checkCompatibility: (manifest) =>
-      checkEngineRange(manifest) ?? checkPluginSdkRange(manifest),
-    activateManagedUpdate,
-    safeModeActivationRefusal,
-    registrationMutationKey: REGISTRATION_MUTATION_KEY,
-    withLifecycleLock,
-    withPluginOperationLock,
-    notifyPluginsChanged,
-    installedUpdateVersion,
-    npmIntentForRow,
-    managedArtifacts: managedPluginArtifacts,
-    runArtifactGc,
-  });
+  const pluginUpdates = createPluginUpdates(subsystem);
 
   function resolveAgentToolPresentation(
     pluginId: string,
@@ -977,9 +935,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     const seen = new Set<string>(RESERVED_AGENT_TOOL_NAMES);
     const out: Array<{ pluginId: string; record: PluginAgentToolRecord }> = [];
 
-    for (const [id, plugin] of [...loaded.entries()].sort(([a], [b]) =>
-      a.localeCompare(b),
-    )) {
+    for (const [id, plugin] of sortedLoadedPlugins()) {
       for (const record of plugin.handle.agentTools) {
         if (seen.has(record.name)) continue;
         seen.add(record.name);
@@ -2694,14 +2650,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     listSkillRootContributions() {
-      return [...loaded.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .flatMap(([pluginId, plugin]) =>
-          plugin.manifest.skillsRootPaths.map((rootPath) => ({
-            pluginId,
-            rootPath,
-          })),
-        );
+      return sortedLoadedPlugins().flatMap(([pluginId, plugin]) =>
+        plugin.manifest.skillsRootPaths.map((rootPath) => ({
+          pluginId,
+          rootPath,
+        })),
+      );
     },
 
     listAgentTools() {
@@ -2716,13 +2670,11 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       const selectedSkillIdsByPlugin = new Map<string, ReadonlySet<string>>();
       const dynamicInstructions: Array<{ pluginId: string; text: string }> = [];
 
-      const plugins = [...loaded.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([pluginId, plugin]) => ({
-          pluginId,
-          plugin,
-          provider: plugin.handle.agentConfigurationProvider,
-        }));
+      const plugins = sortedLoadedPlugins().map(([pluginId, plugin]) => ({
+        pluginId,
+        plugin,
+        provider: plugin.handle.agentConfigurationProvider,
+      }));
 
       const configuringPluginIds = plugins
         .filter(({ provider }) => provider !== null)
@@ -3033,9 +2985,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     async searchMentions(args) {
-      const entries = [...loaded.entries()].sort(([a], [b]) =>
-        a.localeCompare(b),
-      );
+      const entries = sortedLoadedPlugins();
 
       if (entries.length === 0) return [];
       const tasks: Array<Promise<PluginMentionSearchGroup | null>> = [];
@@ -3099,23 +3049,14 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         ),
       );
 
-      if (lookup.outcome === "unknown-plugin") {
-        return { ok: false, error: `unknown plugin "${pluginId}"` };
-      }
-
-      if (lookup.outcome === "not-running") {
-        const detail = lookup.detail ? ` — ${lookup.detail}` : "";
-
+      if (lookup.outcome !== "found") {
         return {
           ok: false,
-          error: `plugin "${pluginId}" is not running (status: ${lookup.status}${detail})`,
-        };
-      }
-
-      if (lookup.outcome === "not-found") {
-        return {
-          ok: false,
-          error: `plugin "${pluginId}" has no mention provider "${providerId}"`,
+          error: formatWireLookupFailure(
+            lookup,
+            pluginId,
+            `plugin "${pluginId}" has no mention provider "${providerId}"`,
+          ).error,
         };
       }
 

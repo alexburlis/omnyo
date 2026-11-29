@@ -603,24 +603,40 @@ function MatrixGroupLabel({ group }: { group: ModelPickerMatrixGroup }) {
   );
 }
 
-function MatrixGroupNotice({ notice }: { notice: ModelPickerNotice }) {
+function MatrixNoticeRow({
+  providerId,
+  className,
+  children,
+}: {
+  providerId: string;
+  className: string;
+  children: ReactNode;
+}) {
   return (
     <div
       role="row"
       className="col-span-full"
-      data-model-picker-notice={notice.providerId}
+      data-model-picker-notice={providerId}
       onContextMenu={keepNativeContextMenu}
     >
-      <div
-        role="gridcell"
-        className="px-2 pb-1 pt-0.5 text-xs leading-relaxed max-md:pointer-coarse:pb-2"
-      >
-        <span className="block text-warning-text">{notice.summary}</span>
-        {notice.detail === null ? null : (
-          <span className="block text-muted-foreground">{notice.detail}</span>
-        )}
+      <div role="gridcell" className={className}>
+        {children}
       </div>
     </div>
+  );
+}
+
+function MatrixGroupNotice({ notice }: { notice: ModelPickerNotice }) {
+  return (
+    <MatrixNoticeRow
+      providerId={notice.providerId}
+      className="px-2 pb-1 pt-0.5 text-xs leading-relaxed max-md:pointer-coarse:pb-2"
+    >
+      <span className="block text-warning-text">{notice.summary}</span>
+      {notice.detail === null ? null : (
+        <span className="block text-muted-foreground">{notice.detail}</span>
+      )}
+    </MatrixNoticeRow>
   );
 }
 
@@ -632,22 +648,13 @@ function FavoritesNoticeRow({
   const NoticeIcon = entry.icon;
 
   return (
-    <div
-      role="row"
-      className="col-span-full"
-      data-model-picker-notice={entry.notice.providerId}
-      onContextMenu={keepNativeContextMenu}
+    <MatrixNoticeRow
+      providerId={entry.notice.providerId}
+      className="flex items-start gap-1.5 px-2 py-1 text-xs leading-relaxed text-warning-text"
     >
-      <div
-        role="gridcell"
-        className="flex items-start gap-1.5 px-2 py-1 text-xs leading-relaxed text-warning-text"
-      >
-        {NoticeIcon ? (
-          <NoticeIcon className="mt-0.5 size-3.5 shrink-0" />
-        ) : null}
-        <span className="min-w-0">{modelPickerNoticeLine(entry.notice)}</span>
-      </div>
-    </div>
+      {NoticeIcon ? <NoticeIcon className="mt-0.5 size-3.5 shrink-0" /> : null}
+      <span className="min-w-0">{modelPickerNoticeLine(entry.notice)}</span>
+    </MatrixNoticeRow>
   );
 }
 

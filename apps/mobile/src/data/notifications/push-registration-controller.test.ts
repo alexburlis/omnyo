@@ -1,59 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+  createFakePushApi,
+  createFakePushModule,
+  deferred,
+} from "../../../test/helpers/mobile-kit";
 import { createPushRegistrationController } from "./push-registration-controller";
-import type { PushNotificationsModule } from "./push-registration";
 import { createMemoryPushStorage, createPushStore } from "./push-store";
-import type { PushSubscriptionsApi } from "./push-subscriptions-api";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-
-  return { promise, resolve };
-}
 
 function setup() {
   const store = createPushStore(createMemoryPushStorage());
   const tokenGate = deferred<string>();
-  let tokenListener: ((deviceToken: string) => void) | null = null;
 
-  const notifications: PushNotificationsModule = {
-    projectId: "eas",
+  const notifications = createFakePushModule({
     platform: "android",
-    getPermission: async () => "granted",
-    requestPermission: async () => "granted",
-    getExpoPushToken: vi.fn(() => tokenGate.promise),
-    unregisterDevicePushToken: vi.fn(async () => undefined),
-    addTokenListener(listener) {
-      tokenListener = listener;
+    projectId: "eas",
+    token: () => tokenGate.promise,
+  });
 
-      return () => {
-        tokenListener = null;
-      };
-    },
-    setBadgeCount: async () => undefined,
-  };
-
-  const api = {
-    register: vi.fn<PushSubscriptionsApi["register"]>(async () => ({
-      subscriptionId: "sub_1",
-    })),
-    unregister: vi.fn<PushSubscriptionsApi["unregister"]>(
-      async () => undefined,
-    ),
-    list: vi.fn<PushSubscriptionsApi["list"]>(async () => [
-      {
-        id: "sub_1",
-        platform: "android",
-        deviceLabel: "phone",
-        createdAt: 1,
-        lastSeenAt: 1,
-        tokenSuffix: "tok",
-      },
-    ]),
-  };
+  const api = createFakePushApi("android");
 
   const controller = createPushRegistrationController({
     notifications,
@@ -69,9 +33,7 @@ function setup() {
     api,
     controller,
     tokenGate,
-    emitDeviceToken(deviceToken: string) {
-      tokenListener?.(deviceToken);
-    },
+    emitDeviceToken: notifications.rollToken,
   };
 }
 
@@ -178,7 +140,7 @@ describe("device push token consent", () => {
     const { controller, notifications, tokenGate } = setup();
     tokenGate.resolve("tok");
     await controller.setEnabled(profile, true);
-    notifications.getPermission = async () => "denied";
+    notifications.setPermission("denied");
     vi.mocked(notifications.getExpoPushToken).mockClear();
     await controller.sync(profile);
     expect(notifications.getExpoPushToken).not.toHaveBeenCalled();

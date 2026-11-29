@@ -18,7 +18,7 @@ import {
   cookieValue,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import { verifyMachineCredential, verifyServerCredential } from "./resolve.js";
 
 const ALICE_HOST = "alice.relay.test";

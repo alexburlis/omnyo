@@ -2,7 +2,7 @@ import type { EnvironmentRemoval } from "@omnyo/domain";
 import type { PluginThreadEventPayloads } from "@omnyo/plugin-sdk";
 import type { MachineEnrollmentService } from "../machines/machine-services.js";
 import type { AiServiceRegistry } from "../ai/ai-service-registry.js";
-import type { DbConnection, HostRow } from "@omnyo/db";
+import type { DbConnection, HostRow, InstalledPluginRow } from "@omnyo/db";
 import type { SecretVault } from "@omnyo/secret-storage";
 import type {
   DynamicTool,
@@ -15,9 +15,14 @@ import type {
   HostDaemonContributedEnvEntry,
 } from "@omnyo/host-daemon-contract";
 import type {
+  InstalledPlugin,
   PluginApplyUpdateResult,
   PluginRuntimeStatus,
 } from "@omnyo/server-contract";
+import type { SafeModeActivationRefusalArgs } from "./plugin-runtime.js";
+import type { createPluginActivation } from "./plugin-activation.js";
+import type { createPluginRegistration } from "./plugin-registration.js";
+import type { createManagedPluginArtifacts } from "./managed-plugin-artifacts.js";
 import type { ServerLogger } from "../../types.js";
 import type { TelemetryService } from "../system/telemetry.js";
 import type { NotificationHub } from "../../ws/hub.js";
@@ -256,6 +261,77 @@ export type PluginWireLookup<T> =
     }
   | { outcome: "not-found" }
   | { outcome: "found"; value: T; owner: LoadedPlugin };
+
+export type PluginWireLookupFailure = Exclude<
+  PluginWireLookup<unknown>,
+  { outcome: "found" }
+>;
+
+export function formatWireLookupFailure(
+  lookup: PluginWireLookupFailure,
+  pluginId: string,
+  notFoundMessage: string,
+): { status: 404 | 503; error: string } {
+  if (lookup.outcome === "unknown-plugin") {
+    return { status: 404, error: `unknown plugin "${pluginId}"` };
+  }
+
+  if (lookup.outcome === "not-running") {
+    const detail = lookup.detail ? ` — ${lookup.detail}` : "";
+
+    return {
+      status: 503,
+      error: `plugin "${pluginId}" is not running (status: ${lookup.status}${detail})`,
+    };
+  }
+
+  return { status: 404, error: notFoundMessage };
+}
+
+export interface PluginSubsystemContext {
+  deps: PluginServiceDeps;
+  bundledPlugins: readonly BundledPluginRegistration[];
+  now: () => number;
+  artifactRetentionMs: number;
+  stabilizationWindowMs: number;
+  scheduleStabilizationWindow: (
+    durationMs: number,
+    onElapsed: () => void,
+  ) => () => void;
+  stabilizingPluginIds: Set<string>;
+  statuses: Map<string, { status: PluginRuntimeStatus; detail: string | null }>;
+  statusListeners: Map<
+    string,
+    Set<(status: PluginRuntimeStatus, detail: string | null) => void>
+  >;
+  registrationMutationKey: string;
+  withArtifactLock: <T>(key: string, fn: () => Promise<T>) => Promise<T>;
+  withLifecycleLock: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
+  withPluginOperationLock: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
+  disposeOne: (id: string) => Promise<void>;
+  disposeForReplacement: (id: string) => Promise<void>;
+  loadOne: (row: InstalledPluginRow) => Promise<string | null>;
+  checkEngineRange: (manifest: PluginManifest) => string | undefined;
+  checkPluginSdkRange: (manifest: PluginManifest) => string | undefined;
+  checkCompatibility: (manifest: PluginManifest) => string | undefined;
+  sourceKind: (source: string) => "path" | "git" | "npm" | "builtin";
+  isPackagedBuiltinEntry: (args: {
+    kind: "path" | "git" | "npm" | "builtin";
+    manifest: PluginManifest;
+    rootDir: string;
+    artifact: "app" | "server" | "host";
+  }) => boolean;
+  safeModeActivationRefusal: (
+    args: SafeModeActivationRefusalArgs,
+  ) => string | null;
+  syncCliSkill: () => Promise<void>;
+  notifyPluginsChanged: () => void;
+  list: () => InstalledPlugin[];
+  runInstallHandlers: (id: string) => Promise<void>;
+  registration: ReturnType<typeof createPluginRegistration>;
+  activation: ReturnType<typeof createPluginActivation>;
+  artifacts: ReturnType<typeof createManagedPluginArtifacts>;
+}
 
 export type PluginApplyUpdateOutcome =
   | { ok: true; result: PluginApplyUpdateResult }

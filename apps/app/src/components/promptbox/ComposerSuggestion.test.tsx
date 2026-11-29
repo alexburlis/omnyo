@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { stubMatchMedia } from "@/test/mocks/browser-apis";
 import type { ExperimentalComposerSuggestion } from "@omnyo/plugin-sdk";
 import type { PromptDraftState } from "@omnyo/client-core";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -336,19 +337,9 @@ describe("composer suggestion", () => {
   ])(
     "inserts the suggestion as an editable draft with one click on Insert (clicked in first: $engagedFirst, touch: $touch)",
     async ({ engagedFirst, touch }) => {
-      const originalMatchMedia = window.matchMedia;
-
-      if (touch)
-        window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-          matches: query.includes("pointer: coarse"),
-          media: query,
-          onchange: null,
-          addListener: () => {},
-          removeListener: () => {},
-          addEventListener: () => {},
-          removeEventListener: () => {},
-          dispatchEvent: () => false,
-        }));
+      const restoreMatchMedia = touch
+        ? stubMatchMedia((query) => query.includes("pointer: coarse"))
+        : undefined;
 
       try {
         const { submitDraft } = renderComposer();
@@ -370,7 +361,7 @@ describe("composer suggestion", () => {
         expect(submitDraft).not.toHaveBeenCalled();
         expect(suggestion.onDismiss).not.toHaveBeenCalled();
       } finally {
-        window.matchMedia = originalMatchMedia;
+        restoreMatchMedia?.();
       }
     },
   );
@@ -646,17 +637,9 @@ describe("composer suggestion card on compact viewports", () => {
   });
 
   it("leaves the composer row to voice: one mic as the primary action and no suggestion send", async () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query.includes("pointer: coarse"),
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }));
+    const restoreMatchMedia = stubMatchMedia((query) =>
+      query.includes("pointer: coarse"),
+    );
 
     try {
       renderComposer("", { compactViewport: true });
@@ -681,7 +664,7 @@ describe("composer suggestion card on compact viewports", () => {
         ),
       ).toBe(true);
     } finally {
-      window.matchMedia = originalMatchMedia;
+      restoreMatchMedia();
     }
   });
 

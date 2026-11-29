@@ -69,56 +69,68 @@ async function getJson(
   }
 }
 
+async function probeStep<T>(
+  fetchImpl: ProbeFetch,
+  base: string,
+  path: string,
+  stage: ProbeStage,
+  schema: z.ZodType<T>,
+  invalidMessage: string,
+): Promise<
+  | { ok: true; data: T }
+  | { ok: false; serverUrl: string; stage: ProbeStage; error: string }
+> {
+  const response = await getJson(
+    fetchImpl,
+    `${base}${path}`,
+    DEFAULT_PROBE_TIMEOUT_MS,
+  );
+
+  if (!response.ok) {
+    return { ok: false, serverUrl: base, stage, error: response.error };
+  }
+
+  const parsed = schema.safeParse(response.body);
+
+  if (!parsed.success) {
+    return { ok: false, serverUrl: base, stage, error: invalidMessage };
+  }
+
+  return { ok: true, data: parsed.data };
+}
+
 export async function probeServer(
   serverUrl: string,
   fetchImpl: ProbeFetch,
 ): Promise<ProbeServerResult> {
   const base = serverUrl.replace(/\/+$/u, "");
 
-  const health = await getJson(
+  const health = await probeStep(
     fetchImpl,
-    `${base}/health`,
-    DEFAULT_PROBE_TIMEOUT_MS,
+    base,
+    "/health",
+    "health",
+    healthSchema,
+    "Not an Omnyo server (unexpected /health response)",
   );
 
-  if (!health.ok) {
-    return { ok: false, serverUrl: base, stage: "health", error: health.error };
-  }
+  if (!health.ok) return health;
 
-  if (!healthSchema.safeParse(health.body).success) {
-    return {
-      ok: false,
-      serverUrl: base,
-      stage: "health",
-      error: "Not an Omnyo server (unexpected /health response)",
-    };
-  }
-
-  const config = await getJson(
+  const config = await probeStep(
     fetchImpl,
-    `${base}/api/v1/system/config`,
-    DEFAULT_PROBE_TIMEOUT_MS,
+    base,
+    "/api/v1/system/config",
+    "config",
+    probeConfigSchema,
+    "Not an Omnyo server (unexpected /system/config response)",
   );
 
-  if (!config.ok) {
-    return { ok: false, serverUrl: base, stage: "config", error: config.error };
-  }
-
-  const parsed = probeConfigSchema.safeParse(config.body);
-
-  if (!parsed.success) {
-    return {
-      ok: false,
-      serverUrl: base,
-      stage: "config",
-      error: "Not an Omnyo server (unexpected /system/config response)",
-    };
-  }
+  if (!config.ok) return config;
 
   return {
     ok: true,
     serverUrl: base,
-    advertisedServerUrl: advertisedServerUrl(base, parsed.data.serverUrl),
+    advertisedServerUrl: advertisedServerUrl(base, config.data.serverUrl),
   };
 }
 

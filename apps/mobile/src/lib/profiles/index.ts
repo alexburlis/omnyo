@@ -5,7 +5,10 @@ export {
   type ServerProfilePatch,
 } from "./profile";
 
-export { validateDirectServerUrl } from "./direct-url";
+export {
+  validateDirectServerUrl,
+  type DirectUrlValidation,
+} from "./direct-url";
 
 export { probeServer } from "./probe";
 

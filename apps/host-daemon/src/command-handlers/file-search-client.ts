@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 import { shouldCreateProcessGroup } from "@omnyo/process-utils";
+import { resolveSiblingEntryPath } from "../lib/managed-child-ipc.js";
 import {
   fileSearchResponseSchema,
   type FileSearchQuery,
@@ -39,7 +39,10 @@ export function searchInFileSearchWorker(
 }
 
 function startWorker(): Worker {
-  const created = createWorker(workerEntryPath());
+  const created = createWorker(
+    resolveSiblingEntryPath(import.meta.url, WORKER_ENTRY_CANDIDATES),
+  );
+
   worker = created;
 
   created.on("message", (message: unknown) => {
@@ -116,16 +119,4 @@ function createWorker(entryPath: string): Worker {
     env: SHARE_ENV,
     workerData: { inheritProcessGroup: !shouldCreateProcessGroup() },
   });
-}
-
-function workerEntryPath(): string {
-  for (const candidate of WORKER_ENTRY_CANDIDATES) {
-    const candidatePath = fileURLToPath(new URL(candidate, import.meta.url));
-
-    if (existsSync(candidatePath)) return candidatePath;
-  }
-
-  throw new Error(
-    `file search worker entry not found beside ${fileURLToPath(import.meta.url)} (looked for ${WORKER_ENTRY_CANDIDATES.join(", ")})`,
-  );
 }

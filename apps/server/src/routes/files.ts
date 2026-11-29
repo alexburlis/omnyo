@@ -39,7 +39,7 @@ import {
 import {
   DEFAULT_PATH_LIST_EXCLUDE_NAMES,
   WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
-} from "./path-list-policy.js";
+} from "./route-helpers.js";
 
 const HOST_FILE_LIST_LIMIT_DEFAULT = 1000;
 

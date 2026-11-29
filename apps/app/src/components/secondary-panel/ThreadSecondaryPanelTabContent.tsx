@@ -2,7 +2,11 @@ import { type ReactNode, useEffect, useMemo } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { DiffPresentation } from "@/components/code/code-rendering";
 import type { WorkspaceDiffTarget } from "@omnyo/domain";
-import type { MarkdownLinkRouting } from "@/components/ui/markdown-link-routing.js";
+import {
+  buildMarkdownFileImageRouting,
+  buildMarkdownHostFileImageRouting,
+  type MarkdownLinkRouting,
+} from "@/components/ui/markdown-link-routing.js";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { DiffLoadingSkeleton } from "@/components/code/code-loading-skeletons";
 import { OmnyoDiffSplit } from "@/components/code/OmnyoDiffSplit";
@@ -44,10 +48,6 @@ import { clearDiffFileCardStates } from "./git-diff/diffFilesStore";
 import { buildGitDiffIdentity } from "./git-diff/gitDiffPanelHelpers";
 import { useDiffFileContentsRequester } from "./git-diff/useDiffFileContentsRequester";
 import { SecondaryPanelFilePreview } from "./ThreadStorageFilePreview";
-import {
-  buildMarkdownFileImageRouting,
-  buildMarkdownHostFileImageRouting,
-} from "@/components/ui/markdown-file-image-routing";
 import { getAbsoluteDirname } from "@/lib/absolute-file-path";
 
 const GIT_DIFF_SKELETON_FILE_COUNT = 3;
@@ -66,73 +66,75 @@ interface GitDiffTabContentProps {
   workspaceRootPath?: string | null;
 }
 
-interface WorkspaceFilePreviewTabContentProps {
-  activePath: string;
-  isPanelOpen: boolean;
-  copyPath?: string | null;
-  environmentId?: string | null;
-  lineRange: FilePreviewLineRange | null;
-  markdownLinkRouting?: MarkdownLinkRouting;
-  onSelectionAddToChat?: (text: string) => void;
-  onOpenInEditor?: (path: string) => void;
-  source: EnvironmentFilePreviewSource | null;
-  statusLabel: WorkspaceFilePreviewStatusLabel | null;
-  threadId?: string | null;
-}
-
-interface ProjectFilePreviewTabContentProps {
-  activePath: string;
-  isPanelOpen: boolean;
-  copyPath?: string | null;
-  environmentId: string | null;
-  hostId: string | null;
-  lineRange: FilePreviewLineRange | null;
-  markdownLinkRouting?: MarkdownLinkRouting;
-  onSelectionAddToChat?: (text: string) => void;
-  onOpenInEditor?: (path: string) => void;
-  projectId: string;
-  rootPath?: string | null;
-  threadId?: string | null;
-}
-
-interface HostFilePreviewTabContentProps {
-  activePath: string;
-  isPanelOpen: boolean;
-  copyPath: string;
-  environmentId?: string | null;
-  lineRange: FilePreviewLineRange | null;
-  markdownLinkRouting?: MarkdownLinkRouting;
-  onSelectionAddToChat?: (text: string) => void;
-  onOpenInEditor?: (path: string) => void;
-  threadId: string;
-}
-
-interface HostScopedFilePreviewTabContentProps {
-  activePath: string;
-  hostId: string;
-  isPanelOpen: boolean;
-  lineRange: FilePreviewLineRange | null;
-  onOpenInEditor?: (path: string) => void;
-}
-
-interface AttachmentFilePreviewTabContentProps {
-  isPanelOpen: boolean;
-  name: string;
-  onSelectionAddToChat?: (text: string) => void;
-  path: string;
-  projectId: string;
-}
-
-interface ThreadStorageFilePreviewTabContentProps {
-  activePath: string;
-  isPanelOpen: boolean;
-  copyPath?: string | null;
-  lineRange: FilePreviewLineRange | null;
-  markdownLinkRouting?: MarkdownLinkRouting;
-  onSelectionAddToChat?: (text: string) => void;
-  onOpenInEditor?: (path: string) => void;
-  threadId: string;
-}
+export type FilePreviewTabContentProps =
+  | {
+      variant: "workspace";
+      activePath: string;
+      isPanelOpen: boolean;
+      copyPath?: string | null;
+      environmentId?: string | null;
+      lineRange: FilePreviewLineRange | null;
+      markdownLinkRouting?: MarkdownLinkRouting;
+      onSelectionAddToChat?: (text: string) => void;
+      onOpenInEditor?: (path: string) => void;
+      source: EnvironmentFilePreviewSource | null;
+      statusLabel: WorkspaceFilePreviewStatusLabel | null;
+      threadId?: string | null;
+    }
+  | {
+      variant: "project";
+      activePath: string;
+      isPanelOpen: boolean;
+      copyPath?: string | null;
+      environmentId: string | null;
+      hostId: string | null;
+      lineRange: FilePreviewLineRange | null;
+      markdownLinkRouting?: MarkdownLinkRouting;
+      onSelectionAddToChat?: (text: string) => void;
+      onOpenInEditor?: (path: string) => void;
+      projectId: string;
+      rootPath?: string | null;
+      threadId?: string | null;
+    }
+  | {
+      variant: "host";
+      activePath: string;
+      isPanelOpen: boolean;
+      copyPath: string;
+      environmentId?: string | null;
+      lineRange: FilePreviewLineRange | null;
+      markdownLinkRouting?: MarkdownLinkRouting;
+      onSelectionAddToChat?: (text: string) => void;
+      onOpenInEditor?: (path: string) => void;
+      threadId: string;
+    }
+  | {
+      variant: "host-scoped";
+      activePath: string;
+      hostId: string;
+      isPanelOpen: boolean;
+      lineRange: FilePreviewLineRange | null;
+      onOpenInEditor?: (path: string) => void;
+    }
+  | {
+      variant: "thread-storage";
+      activePath: string;
+      isPanelOpen: boolean;
+      copyPath?: string | null;
+      lineRange: FilePreviewLineRange | null;
+      markdownLinkRouting?: MarkdownLinkRouting;
+      onSelectionAddToChat?: (text: string) => void;
+      onOpenInEditor?: (path: string) => void;
+      threadId: string;
+    }
+  | {
+      variant: "attachment";
+      isPanelOpen: boolean;
+      name: string;
+      onSelectionAddToChat?: (text: string) => void;
+      path: string;
+      projectId: string;
+    };
 
 function filePreviewQueryProps(query: UseQueryResult<FilePreview>) {
   return {
@@ -421,7 +423,7 @@ export function GitDiffTabContent({
   );
 }
 
-export function WorkspaceFilePreviewTabContent({
+function WorkspaceFilePreviewTabContent({
   activePath,
   copyPath = null,
   environmentId,
@@ -433,7 +435,7 @@ export function WorkspaceFilePreviewTabContent({
   source,
   statusLabel,
   threadId,
-}: WorkspaceFilePreviewTabContentProps) {
+}: Extract<FilePreviewTabContentProps, { variant: "workspace" }>) {
   const environmentQuery = useEnvironment(environmentId ?? null, {
     enabled:
       environmentId !== null &&
@@ -492,7 +494,7 @@ export function WorkspaceFilePreviewTabContent({
   );
 }
 
-export function ProjectFilePreviewTabContent({
+function ProjectFilePreviewTabContent({
   activePath,
   copyPath = null,
   environmentId,
@@ -505,7 +507,7 @@ export function ProjectFilePreviewTabContent({
   projectId,
   rootPath = null,
   threadId = null,
-}: ProjectFilePreviewTabContentProps) {
+}: Extract<FilePreviewTabContentProps, { variant: "project" }>) {
   const projectFilePreviewQuery = useProjectFilePreview(
     projectId,
     activePath,
@@ -550,7 +552,7 @@ export function ProjectFilePreviewTabContent({
   );
 }
 
-export function HostFilePreviewTabContent({
+function HostFilePreviewTabContent({
   activePath,
   copyPath,
   environmentId,
@@ -560,7 +562,7 @@ export function HostFilePreviewTabContent({
   onSelectionAddToChat,
   onOpenInEditor,
   threadId,
-}: HostFilePreviewTabContentProps) {
+}: Extract<FilePreviewTabContentProps, { variant: "host" }>) {
   const hostFilePreviewQuery = useThreadHostFilePreview(
     threadId,
     environmentId,
@@ -596,13 +598,13 @@ export function HostFilePreviewTabContent({
   );
 }
 
-export function HostScopedFilePreviewTabContent({
+function HostScopedFilePreviewTabContent({
   activePath,
   hostId,
   isPanelOpen,
   lineRange,
   onOpenInEditor,
-}: HostScopedFilePreviewTabContentProps) {
+}: Extract<FilePreviewTabContentProps, { variant: "host-scoped" }>) {
   const hostFilePreviewQuery = useHostFilePreview(hostId, activePath, {
     enabled: isPanelOpen,
   });
@@ -629,7 +631,7 @@ export function HostScopedFilePreviewTabContent({
   );
 }
 
-export function ThreadStorageFilePreviewTabContent({
+function ThreadStorageFilePreviewTabContent({
   activePath,
   copyPath = null,
   isPanelOpen,
@@ -638,7 +640,7 @@ export function ThreadStorageFilePreviewTabContent({
   onSelectionAddToChat,
   onOpenInEditor,
   threadId,
-}: ThreadStorageFilePreviewTabContentProps) {
+}: Extract<FilePreviewTabContentProps, { variant: "thread-storage" }>) {
   const threadStorageFilePreviewQuery = useThreadStorageFilePreview(
     threadId,
     activePath,
@@ -671,13 +673,13 @@ export function ThreadStorageFilePreviewTabContent({
   );
 }
 
-export function AttachmentFilePreviewTabContent({
+function AttachmentFilePreviewTabContent({
   isPanelOpen,
   name,
   onSelectionAddToChat,
   path,
   projectId,
-}: AttachmentFilePreviewTabContentProps) {
+}: Extract<FilePreviewTabContentProps, { variant: "attachment" }>) {
   const attachmentPreviewQuery = useProjectAttachmentPreview(
     projectId,
     path,
@@ -695,4 +697,21 @@ export function AttachmentFilePreviewTabContent({
       statusLabel={null}
     />
   );
+}
+
+export function FilePreviewTabContent(props: FilePreviewTabContentProps) {
+  switch (props.variant) {
+    case "workspace":
+      return <WorkspaceFilePreviewTabContent {...props} />;
+    case "project":
+      return <ProjectFilePreviewTabContent {...props} />;
+    case "host":
+      return <HostFilePreviewTabContent {...props} />;
+    case "host-scoped":
+      return <HostScopedFilePreviewTabContent {...props} />;
+    case "thread-storage":
+      return <ThreadStorageFilePreviewTabContent {...props} />;
+    case "attachment":
+      return <AttachmentFilePreviewTabContent {...props} />;
+  }
 }

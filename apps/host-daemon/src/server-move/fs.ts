@@ -1,22 +1,6 @@
-import { randomUUID } from "node:crypto";
-import {
-  access,
-  mkdir,
-  open,
-  realpath,
-  rename,
-  rm,
-  rmdir,
-} from "node:fs/promises";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { access, realpath, rmdir } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { writeAtomicFile } from "../lib/atomic-json.js";
 
 interface WriteFileAtomicallyArgs {
   path: string;
@@ -27,36 +11,11 @@ interface WriteFileAtomicallyArgs {
 export async function writeFileAtomically(
   args: WriteFileAtomicallyArgs,
 ): Promise<void> {
-  const directory = dirname(args.path);
-  await mkdir(directory, { recursive: true });
-
-  const temporaryPath = join(
-    directory,
-    `.${basename(args.path)}.${process.pid}.${randomUUID()}.tmp`,
-  );
-
-  try {
-    const file = await open(temporaryPath, "wx", args.mode);
-
-    try {
-      await file.writeFile(args.content, "utf8");
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-
-    await rename(temporaryPath, args.path);
-    const parent = await open(directory, "r");
-
-    try {
-      await parent.sync();
-    } finally {
-      await parent.close();
-    }
-  } catch (error) {
-    await rm(temporaryPath, { force: true });
-    throw error;
-  }
+  await writeAtomicFile(args.path, args.content, {
+    ensureDir: true,
+    mode: args.mode,
+    sync: true,
+  });
 }
 
 export async function pathExists(path: string): Promise<boolean> {

@@ -192,21 +192,25 @@ export function useUpdateThread(options?: UpdateThreadMutationOptions) {
   });
 }
 
-export function usePinThread() {
+function useThreadPinMutation({
+  beginTransaction,
+  errorMessage,
+  request,
+}: {
+  beginTransaction: (
+    queryClient: QueryClient,
+    threadId: string,
+  ) => Promise<ThreadListMutationTransaction>;
+  errorMessage: string;
+  request: (threadId: string) => Promise<ThreadResponse>;
+}) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    meta: {
-      errorMessage: "Failed to pin thread.",
-    },
-    mutationFn: ({ id }: ThreadMutationRequest) =>
-      sdk.threads.pin({ threadId: id }),
+    meta: { errorMessage },
+    mutationFn: ({ id }: ThreadMutationRequest) => request(id),
     onMutate: async ({ id }): Promise<ThreadListMutationTransaction> =>
-      beginPinThreadTransaction({
-        pinnedAt: Date.now(),
-        queryClient,
-        threadId: id,
-      }),
+      beginTransaction(queryClient, id),
     onError: (_error, variables, context) => {
       rollbackThreadListMutationTransaction({
         queryClient,
@@ -227,34 +231,25 @@ export function usePinThread() {
   });
 }
 
-export function useUnpinThread() {
-  const queryClient = useQueryClient();
+export function usePinThread() {
+  return useThreadPinMutation({
+    errorMessage: "Failed to pin thread.",
+    request: (threadId) => sdk.threads.pin({ threadId }),
+    beginTransaction: (queryClient, threadId) =>
+      beginPinThreadTransaction({
+        pinnedAt: Date.now(),
+        queryClient,
+        threadId,
+      }),
+  });
+}
 
-  return useMutation({
-    meta: {
-      errorMessage: "Failed to unpin thread.",
-    },
-    mutationFn: ({ id }: ThreadMutationRequest) =>
-      sdk.threads.unpin({ threadId: id }),
-    onMutate: async ({ id }): Promise<ThreadListMutationTransaction> =>
-      beginUnpinThreadTransaction({ queryClient, threadId: id }),
-    onError: (_error, variables, context) => {
-      rollbackThreadListMutationTransaction({
-        queryClient,
-        threadId: variables.id,
-        transaction: context,
-      });
-    },
-    onSuccess: (thread) => {
-      applyThreadPinStateResult({ queryClient, thread, pinSortKey: null });
-    },
-    onSettled: (_data, _error, variables, context) => {
-      settleThreadPatchTransaction(context);
-      settleThreadListMembershipMutation({
-        queryClient,
-        threadId: variables.id,
-      });
-    },
+export function useUnpinThread() {
+  return useThreadPinMutation({
+    errorMessage: "Failed to unpin thread.",
+    request: (threadId) => sdk.threads.unpin({ threadId }),
+    beginTransaction: (queryClient, threadId) =>
+      beginUnpinThreadTransaction({ queryClient, threadId }),
   });
 }
 
@@ -481,23 +476,33 @@ export function useDeleteThread() {
   });
 }
 
-export function useMarkThreadRead() {
+function useThreadReadStateMutation({
+  errorMessage,
+  getLastReadAt,
+  onRollback,
+  request,
+}: {
+  errorMessage: string;
+  getLastReadAt: () => number | null;
+  onRollback: typeof rollbackThreadReadStateTransaction;
+  request: (input: ThreadReadMutationInput) => Promise<ThreadResponse>;
+}) {
   const queryClient = useQueryClient();
 
   return useMutation({
     meta: {
-      errorMessage: "Failed to mark thread read.",
+      errorMessage,
       showErrorToast: false,
     },
-    mutationFn: (input: ThreadReadMutationInput) => sdk.threads.markRead(input),
+    mutationFn: request,
     onMutate: (input): Promise<ThreadReadStateTransaction> =>
       beginThreadReadStateTransaction({
-        lastReadAt: Date.now(),
+        lastReadAt: getLastReadAt(),
         queryClient,
         threadId: input.threadId,
       }),
     onError: (_error, input, context) => {
-      rollbackThreadReadStateTransaction({
+      onRollback({
         queryClient,
         threadId: input.threadId,
         transaction: context,
@@ -512,35 +517,21 @@ export function useMarkThreadRead() {
   });
 }
 
-export function useMarkThreadUnread() {
-  const queryClient = useQueryClient();
+export function useMarkThreadRead() {
+  return useThreadReadStateMutation({
+    errorMessage: "Failed to mark thread read.",
+    getLastReadAt: () => Date.now(),
+    onRollback: rollbackThreadReadStateTransaction,
+    request: (input) => sdk.threads.markRead(input),
+  });
+}
 
-  return useMutation({
-    meta: {
-      errorMessage: "Failed to mark thread unread.",
-      showErrorToast: false,
-    },
-    mutationFn: (input: ThreadReadMutationInput) =>
-      sdk.threads.markUnread(input),
-    onMutate: (input): Promise<ThreadReadStateTransaction> =>
-      beginThreadReadStateTransaction({
-        lastReadAt: null,
-        queryClient,
-        threadId: input.threadId,
-      }),
-    onError: (_error, input, context) => {
-      rollbackThreadListMutationTransaction({
-        queryClient,
-        threadId: input.threadId,
-        transaction: context,
-      });
-    },
-    onSuccess: (thread) => {
-      applyThreadReadStateResult({ queryClient, thread });
-    },
-    onSettled: (_data, _error, _input, transaction) => {
-      settleThreadReadStateTransaction({ queryClient, transaction });
-    },
+export function useMarkThreadUnread() {
+  return useThreadReadStateMutation({
+    errorMessage: "Failed to mark thread unread.",
+    getLastReadAt: () => null,
+    onRollback: rollbackThreadListMutationTransaction,
+    request: (input) => sdk.threads.markUnread(input),
   });
 }
 

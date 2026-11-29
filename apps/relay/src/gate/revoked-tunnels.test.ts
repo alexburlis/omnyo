@@ -14,7 +14,7 @@ import {
   openWs,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import { TUNNEL_OFFLINE_HEADER } from "./protocol-headers.js";
 import {
   GATE_KEY_LABEL,

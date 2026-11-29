@@ -1,19 +1,14 @@
+import { ipcMain } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL } from "../src/desktop-window-command-ipc.js";
 import { registerDesktopWindowFocusIpc } from "../src/desktop-window-focus.js";
+import {
+  asFakeIpcMain,
+  createFakeIpcEvent,
+  type FakeIpcSender,
+} from "./helpers/fake-electron.js";
 
 const mock = vi.hoisted(() => {
-  interface FakeSender {
-    id: number;
-    mainFrame: { url: string };
-    isDestroyed(): boolean;
-  }
-
-  const listeners = new Map<
-    string,
-    (event: { sender: FakeSender; senderFrame: { url: string } | null }) => void
-  >();
-
   const window = {
     isDestroyed: vi.fn(() => false),
     isMinimized: vi.fn(() => false),
@@ -23,27 +18,21 @@ const mock = vi.hoisted(() => {
   };
 
   return {
-    listeners,
     window,
-    fromWebContents: vi.fn((_sender: FakeSender) => window),
-    on: vi.fn(
-      (
-        channel: string,
-        listener: (event: {
-          sender: FakeSender;
-          senderFrame: { url: string } | null;
-        }) => void,
-      ) => {
-        listeners.set(channel, listener);
-      },
-    ),
+    fromWebContents: vi.fn((_sender: FakeIpcSender) => window),
   };
 });
 
-vi.mock("electron", () => ({
-  BrowserWindow: { fromWebContents: mock.fromWebContents },
-  ipcMain: { on: mock.on },
-}));
+vi.mock("electron", async () => {
+  const { createFakeIpcMain } = await import("./helpers/fake-electron.js");
+
+  return {
+    BrowserWindow: { fromWebContents: mock.fromWebContents },
+    ipcMain: createFakeIpcMain(),
+  };
+});
+
+const fakeIpc = asFakeIpcMain(ipcMain);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -57,12 +46,13 @@ beforeEach(() => {
 });
 
 function request(id: number, options?: { url?: string; subframe?: boolean }) {
-  const mainFrame = { url: options?.url ?? "https://app.omnyo.test/thread/1" };
-
-  mock.listeners.get(OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL)?.({
-    sender: { id, mainFrame, isDestroyed: () => false },
-    senderFrame: options?.subframe ? { url: mainFrame.url } : mainFrame,
-  });
+  fakeIpc.emit(
+    OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL,
+    createFakeIpcEvent(id, {
+      url: options?.url ?? "https://app.omnyo.test/thread/1",
+      subframe: options?.subframe,
+    }),
+  );
 }
 
 describe("desktop notification window activation", () => {

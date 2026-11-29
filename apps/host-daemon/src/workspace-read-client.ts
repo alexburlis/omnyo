@@ -1,16 +1,13 @@
 import type { HostWatcher, CatalogCacheScope } from "@omnyo/host-watcher";
 import { CatalogWatchOwner } from "./catalog-watch-owner.js";
-import { fork, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
 import { Socket } from "node:net";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
-  killPortableProcess,
-  killProcessGroup,
-  sanitizeInheritedChildProcessEnv,
-  supportsProcessGroups,
-} from "@omnyo/process-utils";
+  abandonManagedChild,
+  forkManagedIpcChild,
+  shutdownManagedIpcChild,
+} from "./lib/managed-child-ipc.js";
 import {
   createProvisionedWorkspace,
   WorkspaceError,
@@ -83,30 +80,11 @@ const IDLE_TIMEOUT_MS = 60_000;
 
 const STOP_TIMEOUT_MS = 1_000;
 
-function abandonChild(child: ChildProcess): void {
-  if (supportsProcessGroups()) killProcessGroup({ child, signal: "SIGKILL" });
-  else killPortableProcess(child, "SIGKILL");
-
-  if (child.connected) child.disconnect();
-  child.stderr?.destroy();
-  child.unref();
-}
-
-function entryPath(): string {
-  const candidates = [
-    "./omnyo-workspace-read-child.mjs",
-    "./workspace-read-child.js",
-    "./workspace-read-child.ts",
-  ];
-
-  for (const candidate of candidates) {
-    const resolved = fileURLToPath(new URL(candidate, import.meta.url));
-
-    if (existsSync(resolved)) return resolved;
-  }
-
-  throw new Error("Workspace read child entry is missing");
-}
+const READER_ENTRY_CANDIDATES = [
+  "./omnyo-workspace-read-child.mjs",
+  "./workspace-read-child.js",
+  "./workspace-read-child.ts",
+];
 
 class WorkspaceReadProcess {
   private child: ChildProcess | null = null;
@@ -280,41 +258,20 @@ class WorkspaceReadProcess {
 
     if (child === null) return;
 
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        abandonChild(child);
-        resolve();
-      }, STOP_TIMEOUT_MS);
-
-      child.once("exit", () => {
-        clearTimeout(timer);
-
-        if (supportsProcessGroups())
-          killProcessGroup({ child, signal: "SIGKILL" });
-        resolve();
-      });
-
-      try {
-        if (child.connected) child.send({ kind: "shutdown" });
-        else abandonChild(child);
-      } catch {
-        abandonChild(child);
-      }
+    await shutdownManagedIpcChild(child, STOP_TIMEOUT_MS, {
+      kind: "shutdown",
     });
   }
 
   private ensureChild(): void {
     if (this.child !== null) return;
-    const entry = entryPath();
 
-    const child = fork(entry, [], {
-      detached: supportsProcessGroups(),
-      env: sanitizeInheritedChildProcessEnv({ env: process.env }),
-      execArgv: entry.endsWith(".ts")
-        ? ["--conditions=source", "--import", import.meta.resolve("tsx")]
-        : [],
-      ...(this.options.mutating ? {} : { serialization: "advanced" }),
-      stdio: ["ignore", "ignore", "pipe", "ipc"],
+    const { child } = forkManagedIpcChild({
+      baseUrl: import.meta.url,
+      candidates: READER_ENTRY_CANDIDATES,
+      missingMessage: "Workspace read child entry is missing",
+      serialization: this.options.mutating ? undefined : "advanced",
+      stderr: "pipe",
     });
 
     this.child = child;
@@ -445,7 +402,7 @@ class WorkspaceReadProcess {
         if (child.connected) child.disconnect();
         child.stderr?.destroy();
         child.unref();
-      } else abandonChild(child);
+      } else abandonManagedChild(child);
     }
 
     this.onChange();

@@ -14,7 +14,7 @@ import {
   type TestUser,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import { assignMachineLabel } from "./machine-label.js";
 import {
   GATE_AUTH_HEADER,

@@ -1,3 +1,4 @@
+import { ipcMain } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   OMNYO_DESKTOP_BROWSER_MAX_URL_LENGTH,
@@ -29,62 +30,32 @@ import {
 } from "../src/desktop-browser-ipc.js";
 import { registerDesktopBrowserIpc } from "../src/desktop-browser-main-ipc.js";
 import type { DesktopBrowserViewManager } from "../src/desktop-browser-view.js";
+import { asFakeIpcMain } from "./helpers/fake-electron.js";
 
-const electronMock = vi.hoisted(() => {
-  interface FakeFrame {
-    url: string;
-  }
+const hoisted = vi.hoisted(() => ({
+  windowsBySender: new Map<object, { label: string }>(),
+}));
 
-  interface FakeWebContents {
-    id: number;
-    mainFrame: FakeFrame;
-    isDestroyed(): boolean;
-  }
-
-  interface FakeBrowserWindow {
-    label: string;
-  }
-
-  interface FakeIpcEvent {
-    sender: FakeWebContents;
-    senderFrame: FakeFrame | null;
-  }
-
-  type FakeIpcListener = (event: FakeIpcEvent, payload: unknown) => void;
-
-  type FakeIpcHandler = (
-    event: FakeIpcEvent,
-    payload: unknown,
-  ) => Promise<unknown>;
-
-  const listeners = new Map<string, FakeIpcListener>();
-  const handlers = new Map<string, FakeIpcHandler>();
-  const windowsBySender = new Map<FakeWebContents, FakeBrowserWindow>();
+vi.mock("electron", async () => {
+  const { createFakeIpcMain } = await import("./helpers/fake-electron.js");
 
   return {
-    handlers,
-    listeners,
-    windowsBySender,
     BrowserWindow: {
-      fromWebContents(sender: FakeWebContents): FakeBrowserWindow | null {
-        return windowsBySender.get(sender) ?? null;
+      fromWebContents(sender: object) {
+        return hoisted.windowsBySender.get(sender) ?? null;
       },
     },
-    ipcMain: {
-      on(channel: string, listener: FakeIpcListener): void {
-        listeners.set(channel, listener);
-      },
-      handle(channel: string, handler: FakeIpcHandler): void {
-        handlers.set(channel, handler);
-      },
-    },
+    ipcMain: createFakeIpcMain(),
   };
 });
 
-vi.mock("electron", () => ({
-  BrowserWindow: electronMock.BrowserWindow,
-  ipcMain: electronMock.ipcMain,
-}));
+const fakeIpc = asFakeIpcMain(ipcMain);
+
+const electronMock = {
+  handlers: fakeIpc.handlers,
+  listeners: fakeIpc.listeners,
+  windowsBySender: hoisted.windowsBySender,
+};
 
 type AttachCall = Parameters<DesktopBrowserViewManager["attach"]>[0];
 

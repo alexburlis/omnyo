@@ -55,13 +55,15 @@ import { providerInputsControlRequired } from "@/components/pickers/environment-
 import { useMachineProviderInputs } from "@/components/pickers/machine-provider-inputs";
 import { formatModelLoadErrorText } from "@/components/pickers/model-load-error-message";
 import {
-  buildSessionOptionMenuSections,
   declaredSessionOptionViews,
-  resolveScopedPickerSessionOptions,
   SessionOptionsMenu,
-  splitSessionOptionsByPlacement,
   type SessionOptionChoices,
 } from "@/components/pickers/SessionOptionsMenu";
+import {
+  buildExecutionControlsProps,
+  usePlacedSessionOptions,
+} from "./composer-execution-controls";
+import { useComposerTypeahead } from "@/components/thread/embedded-chat/useComposerTypeahead";
 import {
   NewThreadPromptBox,
   type NewThreadPromptBoxProps,
@@ -71,7 +73,6 @@ import {
   type NewChatDockConfig,
 } from "@/components/promptbox/dock/new-chat-where";
 import { rankLauncherProjects } from "@/components/promptbox/dock/project-ranking";
-import { buildProviderPromptActionProps } from "@omnyo/client-core";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import {
   type PluginComposerHost,
@@ -109,7 +110,6 @@ import {
 } from "@/hooks/queries/project-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
-import { useCommandSuggestions } from "@/hooks/useCommandSuggestions";
 import {
   usePromptDraftController,
   usePromptDraftInputEmpty,
@@ -119,7 +119,6 @@ import {
   type PromptDraftController,
   type PromptDraftScope,
 } from "@/hooks/usePromptDraftStorage";
-import { usePromptMentions } from "@/hooks/usePromptMentions";
 import { usePromptBoxMachinePreference } from "@/hooks/thread-creation-options/persisted-selection-fields";
 import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
@@ -1072,43 +1071,30 @@ export function NewThreadComposer({
 
   const selectedThreadModel = activeModel?.model ?? selectedModel;
 
-  const builtInPolicyOwnsMode =
-    permissionModeOptions.some((option) => option.value === "auto") &&
-    selectedProviderComposerActions.some((action) => action.kind === "plan");
-
-  const placedSessionOptions = useMemo(
+  const declaredSessionOptionList = useMemo(
     () =>
-      splitSessionOptionsByPlacement(
-        declaredSessionOptionViews(
-          declaredSessionOptions,
-          sessionOptionSelections,
-          activeModel?.sessionOptions ?? [],
-        ),
-        { excludeMode: builtInPolicyOwnsMode },
+      declaredSessionOptionViews(
+        declaredSessionOptions,
+        sessionOptionSelections,
+        activeModel?.sessionOptions ?? [],
       ),
     [
       activeModel?.sessionOptions,
-      builtInPolicyOwnsMode,
       declaredSessionOptions,
       sessionOptionSelections,
     ],
   );
 
-  const pickerSessionOptionSections = useMemo(() => {
-    const scoped = resolveScopedPickerSessionOptions({
-      options: placedSessionOptions.picker,
+  const { placedSessionOptions, pickerSessionOptionSections } =
+    usePlacedSessionOptions({
+      options: declaredSessionOptionList,
+      permissionModeOptions,
+      selectedProviderComposerActions,
       activeModel,
-      modelOptions: [...catalogModelOptions, ...moreModelOptions],
+      catalogModelOptions,
+      moreModelOptions,
       choices: NO_SESSION_OPTION_CHOICES,
     });
-
-    return buildSessionOptionMenuSections(scoped.options, scoped.choices);
-  }, [
-    activeModel,
-    catalogModelOptions,
-    moreModelOptions,
-    placedSessionOptions.picker,
-  ]);
 
   const providerIds = useMemo(
     () => providerOptions.map((option) => option.value),
@@ -1799,15 +1785,6 @@ export function NewThreadComposer({
     reuseThreadOptions,
   );
 
-  const promptMentions = usePromptMentions(
-    isProjectless ? undefined : projectId,
-    {
-      environmentId: reuseEnvironmentId,
-      hostId: projectHostId,
-      threadStorageThreadId: panelThreadId ?? undefined,
-    },
-  );
-
   const defaultMentionLinkResolver = useCallback<PromptMentionLinkResolver>(
     (resource) => {
       if (resource.kind === "thread") {
@@ -1831,28 +1808,16 @@ export function NewThreadComposer({
     [navigate, projectId],
   );
 
-  const [commandState, setCommandState] = useState<{
-    query: string | null;
-    trigger: import("@omnyo/domain").PromptMentionCommandTrigger | null;
-  }>({ query: null, trigger: null });
-
-  const providerPromptActions = useMemo(
-    () => buildProviderPromptActionProps(selectedProviderComposerActions),
-    [selectedProviderComposerActions],
-  );
-
-  const { promptActions } = providerPromptActions;
-
-  const commandSuggestions = useCommandSuggestions({
+  const { typeaheadConfig, promptActions } = useComposerTypeahead({
     projectId,
+    mentionsProjectId: isProjectless ? null : projectId,
     providerId: selectedProviderId,
     commandScope: "new-thread",
-    skillsTriggers: providerPromptActions.skillsTriggers,
-    activeTrigger: commandState.trigger,
-    promptActions,
     environmentId: reuseEnvironmentId,
     hostId: projectHostId,
-    query: commandState.query,
+    threadStorageThreadId: panelThreadId ?? undefined,
+    selectedProviderComposerActions,
+    resolveMentionLink: defaultMentionLinkResolver,
   });
 
   const promptHistoryEnabled = usePromptHistoryEnabled();
@@ -2457,31 +2422,17 @@ export function NewThreadComposer({
             onSelectEntry: restoreHistoryDraft,
             resetKey: projectId,
           }}
-          typeahead={{
-            mention: {
-              triggers: promptMentions.triggers,
-              results: promptMentions.results,
-              isLoading: promptMentions.isLoading,
-              isRefreshing: promptMentions.isRefreshing,
-              isError: promptMentions.isError,
-              onQueryChange: promptMentions.setQuery,
-              resolveLink:
-                options.resolveMentionLink ?? defaultMentionLinkResolver,
-            },
-            command: {
-              triggers: commandSuggestions.triggers,
-              suggestions: commandSuggestions.suggestions,
-              isLoading: commandSuggestions.isLoading,
-              isUpdating: commandSuggestions.isUpdating,
-              isError: commandSuggestions.isError,
-              errorMessage: commandSuggestions.errorMessage,
-              hasMore: commandSuggestions.hasMore,
-              isLoadingMore: commandSuggestions.isLoadingMore,
-              loadMore: commandSuggestions.loadMore,
-              onQueryChange: (query, trigger) =>
-                setCommandState({ query, trigger }),
-            },
-          }}
+          typeahead={
+            options.resolveMentionLink
+              ? {
+                  ...typeaheadConfig,
+                  mention: {
+                    ...typeaheadConfig.mention,
+                    resolveLink: options.resolveMentionLink,
+                  },
+                }
+              : typeaheadConfig
+          }
           attachments={{
             pendingUploads,
             projectId,
@@ -2601,56 +2552,45 @@ export function NewThreadComposer({
             options.selectionLayout === "stage" ? "stage" : "launcher"
           }
           projectShelf={options.projectShelf ?? null}
-          execution={{
+          execution={buildExecutionControlsProps({
             disabled: locks.execution,
             providerRouting: executionOptionsRouting,
-            catalog: {
-              providers: executionProviders,
-              verified: modelCatalogIsVerified,
-              modelOptions: catalogModelOptions,
-            },
-            selection: { onChange: applyExecutionTuple },
+            providers: executionProviders,
+            modelCatalogIsVerified,
+            catalogModelOptions,
+            onApplySelection: applyExecutionTuple,
             favoriteChips: !locks.provider && !locks.execution,
             selects: MODEL_PICKER_SELECTS[selectionScope],
-            provider: {
-              options: providerOptions,
-              selectedId: selectedProviderId,
-              onChange: locks.provider ? undefined : handleProviderChange,
-              hasMultiple: hasMultipleProviders,
-              sessionOptionSelectionsForProvider,
-            },
-            model: {
-              active: activeModel,
-              selected: selectedModel,
-              options: modelOptions,
-              moreOptions: moreModelOptions,
-              isLoading: isLoadingModels,
-              loadFailed: modelLoadFailed,
-              loadError: modelLoadError,
-              notice: modelNotice,
-              onChange: handleModelChange,
-            },
-            serviceTier: {
-              value: serviceTier,
-              onChange: handleServiceTierChange,
-              supported: supportsServiceTier,
-              options: serviceTierOptions,
-            },
-            reasoning: {
-              value: reasoningLevel,
-              options: reasoningOptions,
-              isLoading: isLoadingReasoning,
-              onChange: handleReasoningChange,
-            },
-            ...(pickerSessionOptionSections.length === 0
-              ? {}
-              : {
-                  agentOptions: {
+            providerOptions,
+            selectedProviderId,
+            onProviderChange: locks.provider ? undefined : handleProviderChange,
+            hasMultipleProviders,
+            sessionOptionSelectionsForProvider,
+            activeModel,
+            selectedModel,
+            modelOptions,
+            moreModelOptions,
+            isLoadingModels,
+            modelLoadFailed,
+            modelLoadError,
+            modelNotice,
+            onModelChange: handleModelChange,
+            serviceTier,
+            onServiceTierChange: handleServiceTierChange,
+            supportsServiceTier,
+            serviceTierOptions,
+            reasoningLevel,
+            reasoningOptions,
+            isLoadingReasoning,
+            onReasoningChange: handleReasoningChange,
+            agentOptions:
+              pickerSessionOptionSections.length === 0
+                ? null
+                : {
                     sections: pickerSessionOptionSections,
                     onChange: setSessionOption,
                   },
-                }),
-          }}
+          })}
         />
       );
     },
@@ -2660,8 +2600,6 @@ export function NewThreadComposer({
       attachmentError,
       attachmentTargetHostId,
       catalogModelOptions,
-      commandSuggestions,
-      defaultMentionLinkResolver,
       effectiveEnvironmentValue,
       environmentProviders,
       environmentProvidersByHostId,
@@ -2703,7 +2641,6 @@ export function NewThreadComposer({
       promptDraft,
       promptHistoryDrafts,
       restoreHistoryDraft,
-      promptMentions,
       pluginComposerHost,
       providerOptions,
       reasoningLevel,
@@ -2733,6 +2670,7 @@ export function NewThreadComposer({
       pickerSessionOptionSections,
       placedSessionOptions.footer,
       setSessionOption,
+      typeaheadConfig,
     ],
   );
 

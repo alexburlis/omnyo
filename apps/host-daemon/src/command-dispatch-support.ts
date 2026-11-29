@@ -47,7 +47,10 @@ import type { RuntimeManager, RuntimeEntry } from "./runtime-manager.js";
 import type { FetchProjectAttachment } from "./project-attachments.js";
 import type { FetchSkillTree } from "./skill-trees.js";
 import type { HostDaemonLogger } from "./logger.js";
-import type { ServerMoveService } from "./server-move/service.js";
+import type {
+  ServerMoveService,
+  WorkerUpdateScope,
+} from "./server-move/service.js";
 import {
   ensureCachedPluginHostArtifact,
   type FetchPluginHostArtifact,
@@ -304,4 +307,60 @@ export async function requireWorkspaceEnvironment(
       : {}),
     workspacePath: args.workspaceContext.workspacePath,
   });
+}
+
+export function requireServerMove(
+  options: CommandDispatchOptions,
+): ServerMoveService {
+  if (!options.serverMove) {
+    throw new Error("Server move is unavailable on this daemon");
+  }
+
+  return options.serverMove;
+}
+
+export function runtimeUpdateBusyMessage(
+  admission: ServerMoveService,
+  ownCommands: number,
+  ownerId: string | null,
+  pluginIds: string[],
+  scope: WorkerUpdateScope = "runtime",
+): string {
+  const status = admission.runtimeUpdateStatus(scope);
+
+  const blockers = [
+    ...(status.held && status.holdOwner !== ownerId
+      ? ["another update holds admission"]
+      : []),
+    ...(status.directProbe ? ["direct probe"] : []),
+    ...(status.activation ? ["server activation"] : []),
+    ...(status.activity === null
+      ? ["activity unknown"]
+      : Object.entries(status.activity).flatMap(([kind, count]) => {
+          if (count === undefined) return [];
+
+          if (!Number.isSafeInteger(count) || count < 0)
+            return [`${kind} invalid`];
+
+          if (
+            scope === "provider" &&
+            (kind === "terminals" ||
+              kind === "previews" ||
+              kind === "pluginHosts")
+          )
+            return [];
+
+          const busy = kind === "commands" ? count - ownCommands : count;
+
+          if (busy <= 0) return [];
+
+          return kind === "pluginHosts" && pluginIds.length > 0
+            ? [`${kind} ${String(busy)} (${pluginIds.join(", ")})`]
+            : [`${kind} ${String(busy)}`];
+        })),
+  ];
+
+  return blockers.length === 0
+    ? `Worker activity prevents a ${scope} update`
+    : `Worker activity prevents a ${scope} update: ${blockers.join(", ")}`;
 }

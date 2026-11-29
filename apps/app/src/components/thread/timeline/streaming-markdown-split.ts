@@ -17,7 +17,7 @@ interface StreamingMarkdownSplit {
 const STREAMING_MARKDOWN_BYPASS_PATTERN =
   /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*::[a-zA-Z]|`{3}|~{3}/mu;
 
-const STREAMING_MARKDOWN_REPAIR_MARKER_PATTERN = /[*_`~\[]/u;
+const STREAMING_MARKDOWN_REPAIR_MARKER_PATTERN = /[*_`~[]/u;
 
 export function repairStreamingMarkdownTail(tail: string): string {
   if (STREAMING_MARKDOWN_BYPASS_PATTERN.test(tail)) {
