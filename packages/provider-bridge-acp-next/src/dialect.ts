@@ -4,13 +4,13 @@ import { z } from "zod";
 import {
   CURSOR_ACP_MAINTENANCE,
   type AcpMaintenanceDialect,
-} from "@omnyo/provider-bridge-protocol/acp/provider-maintenance";
-import { delegationPresentation } from "@omnyo/provider-bridge-protocol/acp/presentation";
+} from "./acp/provider-maintenance.js";
+import { delegationPresentation } from "./acp/presentation.js";
 import {
   commandRawOutputSchema,
   type AcpClassifiedToolCall,
   type AcpCommandResult,
-} from "@omnyo/provider-bridge-protocol/acp/tool-classification";
+} from "./acp/tool-classification.js";
 import {
   acpToolKindSchema,
   type AcpToolCallUpdateEvent,

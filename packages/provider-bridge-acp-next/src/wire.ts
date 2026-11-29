@@ -4,7 +4,7 @@ import {
   acpOptionalString,
   acpPermissionToolCallSchema,
   acpToolCallUpdateEventSchema,
-} from "@omnyo/provider-bridge-protocol/acp/tool-call-wire";
+} from "./acp/tool-call-wire.js";
 
 export {
   ACP_TOOL_CALL_STATUSES,
@@ -17,7 +17,7 @@ export {
   type AcpToolCallStatus,
   type AcpToolCallUpdateEvent,
   type AcpToolKind,
-} from "@omnyo/provider-bridge-protocol/acp/tool-call-wire";
+} from "./acp/tool-call-wire.js";
 
 export const acpAgentMessageChunkUpdateSchema = z
   .object({

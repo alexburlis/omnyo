@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildAcpMcpServerConfig,
   type AcpMcpServerConfig,
-} from "@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp";
+} from "../acp/tool-proxy-mcp.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -265,8 +265,7 @@ describe("omnyo-bridge MCP catalog transport", () => {
   });
 
   it("removes its catalog directory when the launcher exits", () => {
-    const module = import.meta
-      .resolve("@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp");
+    const module = new URL("../acp/tool-proxy-mcp.ts", import.meta.url).href;
 
     const code = `
       import { buildAcpMcpServerConfig } from ${JSON.stringify(module)};
@@ -298,8 +297,7 @@ describe("omnyo-bridge MCP catalog transport", () => {
   it.each(["initialization", "write"])(
     "cleans up after a catalog %s failure and permits retry",
     (failure) => {
-      const module = import.meta
-        .resolve("@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp");
+      const module = new URL("../acp/tool-proxy-mcp.ts", import.meta.url).href;
 
       const code = `
       import fs from "node:fs";

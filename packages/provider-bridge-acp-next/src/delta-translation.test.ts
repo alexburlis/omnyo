@@ -18,7 +18,7 @@ import {
   type AcpDeltaTranslator,
 } from "./delta-translation.js";
 import { resolveAcpDialect } from "./dialect.js";
-import { ACP_TOOL_PAYLOAD_MAX_CHARS } from "@omnyo/provider-bridge-protocol/acp/tool-classification";
+import { ACP_TOOL_PAYLOAD_MAX_CHARS } from "./acp/tool-classification.js";
 import type { AcpToolCallUpdateEvent } from "./wire.js";
 
 const THREAD_ID = "t-acp-translation";

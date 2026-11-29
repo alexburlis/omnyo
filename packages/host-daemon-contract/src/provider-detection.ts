@@ -12,6 +12,7 @@ export const acpDetectionAgentSchema = z
 export const onboardingProviderExecutables = [
   { id: "claude-code", displayName: "Claude Code", command: "claude" },
   { id: "codex", displayName: "Codex", command: "codex" },
+  { id: "acp-antigravity", displayName: "Antigravity", command: "agy" },
   { id: "acp-cursor", displayName: "Cursor", command: "cursor-agent" },
   { id: "acp-opencode", displayName: "OpenCode", command: "opencode" },
   { id: "acp-omp", displayName: "oh-my-pi", command: "omp" },

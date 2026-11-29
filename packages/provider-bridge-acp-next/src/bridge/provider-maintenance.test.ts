@@ -1,8 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   CURSOR_ACP_MAINTENANCE,
   __testing,
-} from "@omnyo/provider-bridge-protocol/acp/provider-maintenance";
+  getAcpProviderHealth,
+  getAcpProviderInstallationStatus,
+  getAcpProviderUsage,
+} from "../acp/provider-maintenance.js";
 
 function cursorMissingInstallationStatus() {
   return {
@@ -96,6 +102,112 @@ describe("ACP provider maintenance", () => {
     ).toEqual({
       available: false,
       message: "opencode install is not available on this host.",
+    });
+  });
+
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function createFakeAgyBinary(versionOutput: string): {
+    command: string;
+    env: NodeJS.ProcessEnv;
+  } {
+    const dir = mkdtempSync(path.join(tmpdir(), "omnyo-agy-maint-"));
+    tempDirs.push(dir);
+    const binPath = path.join(dir, "agy");
+    writeFileSync(binPath, `#!/bin/sh\necho "${versionOutput}"\n`, "utf8");
+    chmodSync(binPath, 0o755);
+
+    return {
+      command: binPath,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` },
+    };
+  }
+
+  it("flags Antigravity versions older than 1.5.1 as unsupported_version and reports unsupported usage", async () => {
+    const { command, env } = createFakeAgyBinary("antigravity 1.5.0");
+
+    const health = await getAcpProviderHealth({
+      maintenance: undefined,
+      command,
+      dialectId: "antigravity",
+      env,
+    });
+
+    expect(health).toMatchObject({
+      supported: true,
+      health: {
+        status: "unsupported_version",
+        installedVersion: "1.5.0",
+        minimumSupportedVersion: "1.5.1",
+        loginCommand: "agy acp --login",
+      },
+    });
+    expect(health.supported ? health.health.statusMessage : null).toContain(
+      "1.5.1",
+    );
+
+    const installation = await getAcpProviderInstallationStatus({
+      maintenance: undefined,
+      command,
+      dialectId: "antigravity",
+      env,
+    });
+
+    expect(installation).toMatchObject({
+      installed: true,
+      currentVersion: "1.5.0",
+      minimumSupportedVersion: "1.5.1",
+      versionUnsupported: true,
+    });
+
+    const usage = await getAcpProviderUsage({
+      maintenance: undefined,
+      command,
+      dialectId: "antigravity",
+      env,
+    });
+
+    expect(usage).toEqual({ supported: false });
+  });
+
+  it("reports Antigravity 1.5.20 as ready and version-supported", async () => {
+    const { command, env } = createFakeAgyBinary("antigravity 1.5.20");
+
+    const health = await getAcpProviderHealth({
+      maintenance: undefined,
+      command,
+      dialectId: "antigravity",
+      env,
+    });
+
+    expect(health).toMatchObject({
+      supported: true,
+      health: {
+        status: "ready",
+        installedVersion: "1.5.20",
+        minimumSupportedVersion: "1.5.1",
+        loginCommand: "agy acp --login",
+      },
+    });
+
+    const installation = await getAcpProviderInstallationStatus({
+      maintenance: undefined,
+      command,
+      dialectId: "antigravity",
+      env,
+    });
+
+    expect(installation).toMatchObject({
+      installed: true,
+      currentVersion: "1.5.20",
+      minimumSupportedVersion: "1.5.1",
+      versionUnsupported: false,
     });
   });
 });

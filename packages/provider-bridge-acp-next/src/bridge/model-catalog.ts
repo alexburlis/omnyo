@@ -1,11 +1,13 @@
-import { compareReasoningLevels } from "@omnyo/domain";
+import {
+  compareReasoningLevels,
+  formatAcpModelDisplayName,
+} from "@omnyo/domain";
 import type {
   AvailableModel,
   ReasoningLevel,
   ServiceTier,
 } from "@omnyo/domain";
 import type { AcpConfigOption, AcpSessionModels } from "../wire.js";
-import { formatAcpModelDisplayName } from "../gemini-model-names.js";
 
 interface RawAgentModel {
   id: string;

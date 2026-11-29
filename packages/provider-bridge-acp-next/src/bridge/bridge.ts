@@ -18,10 +18,7 @@ import type {
   SessionOptionSelections,
   ThreadSessionOption,
 } from "@omnyo/domain";
-import {
-  acpLaunchSpecSchema,
-  type AcpLaunchSpec,
-} from "@omnyo/provider-bridge-protocol/acp/launch-spec";
+import { acpLaunchSpecSchema, type AcpLaunchSpec } from "../acp/launch-spec.js";
 import {
   BRIDGE_INBOUND_REQUEST_METHODS,
   BRIDGE_JSON_RPC_ERRORS,
@@ -96,7 +93,7 @@ import {
   type AcpDialect,
 } from "../dialect.js";
 import { isOmnyoBridgeToolPermission } from "./omnyo-bridge-permission.js";
-import type { AcpMaintenanceDialect } from "@omnyo/provider-bridge-protocol/acp/provider-maintenance";
+import type { AcpMaintenanceDialect } from "../acp/provider-maintenance.js";
 import { describeAcpSignIn } from "../auth-guidance.js";
 import { planAcpElicitation } from "../elicitation.js";
 import {
@@ -118,7 +115,7 @@ import {
   getAcpProviderInstallationRun,
   getAcpProviderInstallationStatus,
   getAcpProviderUsage,
-} from "@omnyo/provider-bridge-protocol/acp/provider-maintenance";
+} from "../acp/provider-maintenance.js";
 import {
   type AcpConfigOption,
   acpConfigStateResultSchema,
@@ -147,18 +144,13 @@ import {
   type AcpAgentConnection,
   type AcpAgentRequestResponder,
 } from "./agent-connection.js";
-import { createAntigravityStreamConnection } from "./antigravity-stream-connection.js";
 import {
-  ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS,
   antigravityExecutionModeForPolicy,
+  antigravityUnsupportedVersionMessage,
   buildAntigravityModelCatalog,
-  buildAntigravityOrchestratorAcpConfigOptions,
-  isAntigravityOrchestratorModelId,
-  readAntigravityCliOrchestratorDefaults,
-  resolveAntigravityOrchestratorLaunchConfig,
-  type AntigravityCatalogSnapshot,
-  type ResolvedAntigravityOrchestratorLaunchConfig,
-} from "../antigravity-orchestrator.js";
+  isAntigravityVersionSupported,
+  resolveAntigravityNativeModelId,
+} from "../antigravity-catalog.js";
 import { buildAcpAgentEnv } from "./agent-env.js";
 import type { AcpAgentCapabilities } from "../client/capabilities.js";
 import { ACP_RESOURCE_NOT_FOUND_CODE } from "../client/acp-client.js";
@@ -177,7 +169,7 @@ import {
   approveCursorSessionMcpServer,
   revokeCursorSessionMcpServer,
   type CursorMcpApproval,
-} from "@omnyo/provider-bridge-protocol/acp/cursor-mcp-approval";
+} from "../acp/cursor-mcp-approval.js";
 import {
   buildAgentModelCatalog,
   buildAcpNativeReasoningSupport,
@@ -198,7 +190,7 @@ import {
   dynamicToolBridgeRequestSchema,
   runAcpDynamicToolMcpServer,
   type AcpMcpServerConfig,
-} from "@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp";
+} from "../acp/tool-proxy-mcp.js";
 
 interface AcpSessionPolicy {
   permissionMode: PermissionMode;
@@ -225,8 +217,6 @@ interface AcpNativeConfigState {
 
 type AcpSessionRebuildCause = "cancel-error" | "lost-session";
 
-type AcpThreadTransportKind = "acp" | "antigravity-stream-json";
-
 interface AcpThreadSession {
   appThreadId: string;
   construction: AcpSessionParams;
@@ -234,10 +224,6 @@ interface AcpThreadSession {
   providerThreadId: string;
   cwd: string;
   dialect: AcpDialect;
-  transportKind: AcpThreadTransportKind;
-  antigravityOrchestratorConfig?:
-    | ResolvedAntigravityOrchestratorLaunchConfig
-    | undefined;
   translator: AcpDeltaTranslator;
   connection: AcpAgentConnection;
   model: AcpSessionModel;
@@ -784,16 +770,6 @@ function modelHasNoAdvertisedReasoning(model: AvailableModel): boolean {
   );
 }
 
-function selectedModelIdFromSelection(
-  selection: AcpSessionParams["modelSelection"],
-): string | undefined {
-  if (!selection) {
-    return undefined;
-  }
-
-  return "modelId" in selection ? selection.modelId : selection.model;
-}
-
 function applyNativeReasoningHintToModel(
   model: AvailableModel,
   nativeReasoning: AcpBridgeNativeReasoning | undefined,
@@ -974,6 +950,21 @@ function resolveAcpAuthMethodId(
   }
 
   return undefined;
+}
+
+function assertSupportedAcpAgentVersion(
+  dialectId: string,
+  capabilities: AcpAgentCapabilities,
+): void {
+  if (
+    dialectId === "antigravity" &&
+    capabilities.agentInfo?.version !== undefined &&
+    !isAntigravityVersionSupported(capabilities.agentInfo.version)
+  ) {
+    throw new Error(
+      antigravityUnsupportedVersionMessage(capabilities.agentInfo.version),
+    );
+  }
 }
 
 async function authenticateAcpAgent(args: {
@@ -1167,6 +1158,7 @@ async function loadDeclaredSessionOptions(
           fsAccess: false,
         });
 
+        assertSupportedAcpAgentVersion(effectiveDialectId, capabilities);
         await authenticateAcpAgent({
           connection,
           env: childEnv,
@@ -1210,8 +1202,6 @@ function settleDeclaredSessionOptions(key: string): ThreadSessionOption[] {
 }
 
 let sessionModelDiscoveryQueue = Promise.resolve();
-
-let cachedAntigravityCatalog: AntigravityCatalogSnapshot | null = null;
 
 async function loadSessionDiscoveredModels(
   agent: AcpAgentCommandParam,
@@ -1314,6 +1304,7 @@ async function loadSessionDiscoveredModelsSerial(
         });
 
         discoveredCapabilities = capabilities;
+        assertSupportedAcpAgentVersion(effectiveDialectId, capabilities);
         await authenticateAcpAgent({
           connection,
           env: childEnv,
@@ -1340,7 +1331,6 @@ async function loadSessionDiscoveredModelsSerial(
       const builtAntigravity = buildAntigravityModelCatalog({
         configOptions: newSession.configOptions,
         sessionModels: newSession.models,
-        cliDefaults: readAntigravityCliOrchestratorDefaults(childEnv),
       });
 
       if (builtAntigravity) {
@@ -1349,7 +1339,6 @@ async function loadSessionDiscoveredModelsSerial(
           selectedOnlyModels: builtAntigravity.selectedOnlyModels,
         };
 
-        cachedAntigravityCatalog = builtAntigravity.snapshot;
         cachedSessionDiscoveredModels = {
           key,
           catalog,
@@ -1807,15 +1796,25 @@ async function selectAcpNativeModel(args: {
   const modelOption = findAcpModelConfigOption(configOptions);
   const availableSessionModels = models?.availableModels ?? [];
 
+  const availableModelIds = [
+    ...(modelOption?.options ?? []).map((entry) => entry.value),
+    ...availableSessionModels.map((model) => model.modelId),
+  ];
+
+  const targetModelId =
+    session.dialect.id === "antigravity"
+      ? resolveAntigravityNativeModelId(selection.modelId, availableModelIds)
+      : selection.modelId;
+
   const sessionModelsIncludeSelection = availableSessionModels.some(
-    (model) => model.modelId === selection.modelId,
+    (model) => model.modelId === targetModelId,
   );
 
   const shouldSetModel =
-    (modelOption && modelOption.currentValue !== selection.modelId) ||
+    (modelOption && modelOption.currentValue !== targetModelId) ||
     (!modelOption &&
       sessionModelsIncludeSelection &&
-      models?.currentModelId !== selection.modelId);
+      models?.currentModelId !== targetModelId);
 
   if (shouldSetModel) {
     let configState: AcpConfigStateResult | null = null;
@@ -1828,7 +1827,7 @@ async function selectAcpNativeModel(args: {
           params: {
             sessionId: args.sessionId,
             configId: modelOption.id,
-            value: selection.modelId,
+            value: targetModelId,
           },
           resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
           timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
@@ -1843,7 +1842,7 @@ async function selectAcpNativeModel(args: {
     if (setModel) {
       configState = await session.connection.request({
         method: "session/set_model",
-        params: { sessionId: args.sessionId, modelId: selection.modelId },
+        params: { sessionId: args.sessionId, modelId: targetModelId },
         resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
         timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
       });
@@ -1856,13 +1855,13 @@ async function selectAcpNativeModel(args: {
         withAcpConfigValue(
           current.configOptions,
           modelOption?.id,
-          selection.modelId,
+          targetModelId,
         ),
       models:
         configState?.models ??
         (current.models && {
           ...current.models,
-          currentModelId: selection.modelId,
+          currentModelId: targetModelId,
         }),
     };
   }
@@ -1974,7 +1973,7 @@ function antigravityNativeModeDrifted(
     promptMode?: PromptMode | undefined;
   },
 ): boolean {
-  if (session.dialect.id !== "antigravity" || session.transportKind !== "acp") {
+  if (session.dialect.id !== "antigravity") {
     return false;
   }
 
@@ -1999,7 +1998,7 @@ async function syncAntigravityNativeMode(args: {
 }): Promise<void> {
   const { session } = args;
 
-  if (session.dialect.id !== "antigravity" || session.transportKind !== "acp") {
+  if (session.dialect.id !== "antigravity") {
     return;
   }
 
@@ -2896,16 +2895,6 @@ async function startAgentSessionWhilePending(
     command: params.agent.command,
   });
 
-  const selectedModelId = selectedModelIdFromSelection(params.modelSelection);
-
-  const isAntigravityOrchestrator =
-    dialect.id === "antigravity" &&
-    isAntigravityOrchestratorModelId(selectedModelId);
-
-  const transportKind: AcpThreadTransportKind = isAntigravityOrchestrator
-    ? "antigravity-stream-json"
-    : "acp";
-
   const translator = createAcpDeltaTranslator({
     cwd: params.cwd,
     dialect,
@@ -2941,9 +2930,7 @@ async function startAgentSessionWhilePending(
     });
   };
 
-  const launch = isAntigravityOrchestrator
-    ? { args: [] as string[], warning: undefined }
-    : await resolveAgentLaunchArgs(params);
+  const launch = await resolveAgentLaunchArgs(params);
 
   if (pending.stopRequested) {
     throw sessionReleasedDuringConstruction(appThreadId);
@@ -2964,145 +2951,50 @@ async function startAgentSessionWhilePending(
     trustedOverrides: dialectLaunchEnv(dialect.id, params.permissionMode),
   });
 
-  const cliOrchestratorDefaults =
-    dialect.id === "antigravity"
-      ? readAntigravityCliOrchestratorDefaults(childEnv)
-      : {};
+  const connection = createAcpAgentConnection({
+    command: params.agent.command,
+    args: launch.args,
+    cwd: params.cwd,
+    env: childEnv,
+    recordThreadId: appThreadId,
+    requestMethods: [
+      ...ACP_CORE_CLIENT_REQUEST_METHODS,
+      ...(dialect.clientRequestMethods ?? []),
+    ],
+    onResponse: (method, result) => noteAgentResponse(session, method, result),
+    onNotification: (method, notificationParams) =>
+      handleAgentNotification(session, method, notificationParams),
+    onRequest: (method, requestParams, responder) =>
+      handleAgentRequest(session, method, requestParams, responder),
+    onExit: (info) => {
+      const wasCurrent = sessionsByOmnyoThreadId.get(appThreadId) === session;
 
-  const antigravityOrchestratorConfig = isAntigravityOrchestrator
-    ? resolveAntigravityOrchestratorLaunchConfig({
-        modelId: selectedModelId,
-        sessionOptions: params.sessionOptions,
-        snapshot: cachedAntigravityCatalog ?? undefined,
-        cliDefaults: cliOrchestratorDefaults,
-      })
-    : undefined;
+      cancelPendingPermissions(session);
 
-  const effectiveConstructionParams: AcpSessionParams =
-    antigravityOrchestratorConfig === undefined
-      ? params
-      : {
-          ...params,
-          sessionOptions: {
-            ...params.sessionOptions,
-            ...antigravityOrchestratorConfig.effectiveSessionOptions,
-          },
-        };
+      if (!wasCurrent || session.stopping || session.providerThreadId === "") {
+        removeSession(session);
 
-  const streamConfigOptions = antigravityOrchestratorConfig
-    ? buildAntigravityOrchestratorAcpConfigOptions({
-        sessionOptions: effectiveConstructionParams.sessionOptions,
-        snapshot: cachedAntigravityCatalog ?? undefined,
-        cliDefaults: cliOrchestratorDefaults,
-      })
-    : [];
+        return;
+      }
 
-  const spawnStreamConnection = (
-    resumeConversationId: string | undefined,
-  ): AcpAgentConnection =>
-    createAntigravityStreamConnection({
-      command: params.agent.command,
-      cwd: params.cwd,
-      env: childEnv,
-      recordThreadId: appThreadId,
-      orchestratorModelSlug:
-        antigravityOrchestratorConfig!.orchestratorModelSlug,
-      settingsJson: antigravityOrchestratorConfig!.settingsJson,
-      permissionMode: params.permissionMode,
-      ...(params.promptMode !== undefined
-        ? { promptMode: params.promptMode }
-        : {}),
-      workspaceWriteRoots: params.workspaceWriteRoots,
-      resumeConversationId,
-      configOptions: streamConfigOptions,
-      onResponse: (method, result) =>
-        noteAgentResponse(session, method, result),
-      onNotification: (method, notificationParams) =>
-        handleAgentNotification(session, method, notificationParams),
-      onExit: (info) => {
-        const wasCurrent = sessionsByOmnyoThreadId.get(appThreadId) === session;
-        cancelPendingPermissions(session);
-
-        if (
-          !wasCurrent ||
-          session.stopping ||
-          session.providerThreadId === ""
-        ) {
-          removeSession(session);
-
-          return;
-        }
-
-        if (session.cancelRequested) {
-          return;
-        }
-
-        emitSessionError(
-          session,
-          `Antigravity Orchestrator exited unexpectedly` +
-            `${info.code !== null ? ` (code ${info.code})` : ""}` +
-            `${info.stderrTail ? `: ${info.stderrTail}` : ""}`,
-        );
-        setActivePromptKind(session, null);
-      },
-    });
-
-  let connection = isAntigravityOrchestrator
-    ? spawnStreamConnection(
-        request.kind === "resume" ? request.resumeProviderThreadId : undefined,
-      )
-    : createAcpAgentConnection({
-        command: params.agent.command,
-        args: launch.args,
-        cwd: params.cwd,
-        env: childEnv,
-        recordThreadId: appThreadId,
-        requestMethods: [
-          ...ACP_CORE_CLIENT_REQUEST_METHODS,
-          ...(dialect.clientRequestMethods ?? []),
-        ],
-        onResponse: (method, result) =>
-          noteAgentResponse(session, method, result),
-        onNotification: (method, notificationParams) =>
-          handleAgentNotification(session, method, notificationParams),
-        onRequest: (method, requestParams, responder) =>
-          handleAgentRequest(session, method, requestParams, responder),
-        onExit: (info) => {
-          const wasCurrent =
-            sessionsByOmnyoThreadId.get(appThreadId) === session;
-
-          cancelPendingPermissions(session);
-
-          if (
-            !wasCurrent ||
-            session.stopping ||
-            session.providerThreadId === ""
-          ) {
-            removeSession(session);
-
-            return;
-          }
-
-          void releaseCursorMcpApproval(session);
-          emitSessionError(
-            session,
-            `ACP agent "${agentLabel}" exited unexpectedly` +
-              `${info.code !== null ? ` (code ${info.code})` : ""}` +
-              `${info.stderrTail ? `: ${info.stderrTail}` : ""}`,
-          );
-          setActivePromptKind(session, null);
-        },
-      });
+      void releaseCursorMcpApproval(session);
+      emitSessionError(
+        session,
+        `ACP agent "${agentLabel}" exited unexpectedly` +
+          `${info.code !== null ? ` (code ${info.code})` : ""}` +
+          `${info.stderrTail ? `: ${info.stderrTail}` : ""}`,
+      );
+      setActivePromptKind(session, null);
+    },
+  });
 
   session = {
     appThreadId: appThreadId,
-    construction: effectiveConstructionParams,
+    construction: params,
     nativeConfig: { configOptions: undefined, models: undefined },
     providerThreadId: "",
     cwd: params.cwd,
     dialect,
-    transportKind,
-    antigravityOrchestratorConfig,
     translator,
     connection,
     model: createAcpSessionModel({ generation: 1 }),
@@ -3147,10 +3039,12 @@ async function startAgentSessionWhilePending(
     const capabilities = await requestAcpInitialize(connection, {
       parameterizedModelPicker: params.parameterizedModelPicker,
       fsAccess: true,
+      fsWriteAccess: dialect.id !== "antigravity",
       elicitation: true,
     });
 
     session.capabilities = capabilities;
+    assertSupportedAcpAgentVersion(dialect.id, capabilities);
     await authenticateAcpAgent({
       connection,
       env: childEnv,
@@ -3169,9 +3063,7 @@ async function startAgentSessionWhilePending(
     session.supportsLoadSession =
       supportsLoadSession || capabilities.session.resume;
 
-    const mcpServers = isAntigravityOrchestrator
-      ? []
-      : await buildSessionMcpServers(params);
+    const mcpServers = await buildSessionMcpServers(params);
 
     const mcpServer = mcpServers[0];
 
@@ -3284,12 +3176,6 @@ async function startAgentSessionWhilePending(
       session.loadingSessionId = undefined;
       session.pendingLoadUsageUpdate = undefined;
 
-      if (isAntigravityOrchestrator && connection.exited) {
-        await connection.kill();
-        connection = spawnStreamConnection(undefined);
-        session.connection = connection;
-      }
-
       const newSession = await connection.request({
         method: "session/new",
         params: { cwd: params.cwd, mcpServers },
@@ -3305,20 +3191,18 @@ async function startAgentSessionWhilePending(
         models: newSession.models,
       };
 
-      if (!isAntigravityOrchestrator) {
-        await selectAcpNativeModel({
-          session,
-          sessionId,
-          modelSelection: params.modelSelection,
-          nativeReasoning: params.nativeReasoning,
-        });
-        await syncAntigravityNativeMode({
-          session,
-          sessionId,
-          permissionMode: params.permissionMode,
-          promptMode: params.promptMode,
-        });
-      }
+      await selectAcpNativeModel({
+        session,
+        sessionId,
+        modelSelection: params.modelSelection,
+        nativeReasoning: params.nativeReasoning,
+      });
+      await syncAntigravityNativeMode({
+        session,
+        sessionId,
+        permissionMode: params.permissionMode,
+        promptMode: params.promptMode,
+      });
 
       if (request.kind === "resume") {
         emitStartNotification(ACP_WARNING_METHOD, {
@@ -3333,20 +3217,18 @@ async function startAgentSessionWhilePending(
       };
       session.pendingInstructions = undefined;
 
-      if (!isAntigravityOrchestrator) {
-        await selectAcpNativeModel({
-          session,
-          sessionId,
-          modelSelection: params.modelSelection,
-          nativeReasoning: params.nativeReasoning,
-        });
-        await syncAntigravityNativeMode({
-          session,
-          sessionId,
-          permissionMode: params.permissionMode,
-          promptMode: params.promptMode,
-        });
-      }
+      await selectAcpNativeModel({
+        session,
+        sessionId,
+        modelSelection: params.modelSelection,
+        nativeReasoning: params.nativeReasoning,
+      });
+      await syncAntigravityNativeMode({
+        session,
+        sessionId,
+        permissionMode: params.permissionMode,
+        promptMode: params.promptMode,
+      });
 
       const loadUsageUpdate = session.pendingLoadUsageUpdate;
       session.loading = false;
@@ -3623,18 +3505,10 @@ async function applySessionOptionSelections(
   session: AcpThreadSession,
   selections: SessionOptionSelections,
 ): Promise<void> {
-  if (session.transportKind === "antigravity-stream-json") {
-    return;
-  }
-
   const excludeMode = session.dialect.id === "antigravity";
 
   for (const [selectedOptionId, value] of Object.entries(selections)) {
     const optionId = canonicalAcpConfigOptionIdV1(selectedOptionId);
-
-    if (ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.has(optionId)) {
-      continue;
-    }
 
     const option = session.model
       .snapshot()
@@ -3718,47 +3592,6 @@ function publishSessionSnapshot(session: AcpThreadSession): void {
   const options = toThreadSessionOptionsState(snapshot.configOptions, {
     excludeMode,
   });
-
-  if (session.dialect.id === "antigravity" && session.transportKind === "acp") {
-    const extraConfig = buildAntigravityOrchestratorAcpConfigOptions({
-      sessionOptions: session.construction.sessionOptions,
-      snapshot: cachedAntigravityCatalog ?? undefined,
-      cliDefaults: readAntigravityCliOrchestratorDefaults(
-        buildAcpAgentEnv({ envVars: session.construction.envVars }),
-      ),
-    });
-
-    const decodedExtra = toThreadSessionOptionsState(
-      extraConfig.map((opt) => ({
-        id: opt.id,
-        name: opt.name ?? opt.id,
-        ...(typeof opt["description"] === "string"
-          ? { description: opt["description"] }
-          : {}),
-        ...(typeof opt.category === "string" ? { category: opt.category } : {}),
-        type: "select" as const,
-        setMethod: "session/set_config_option" as const,
-        currentValue: opt.currentValue ?? "",
-        values: (opt.options ?? []).map((entry) => ({
-          value: entry.value,
-          name: entry.name ?? entry.value,
-          ...(typeof entry["description"] === "string"
-            ? { description: entry["description"] }
-            : {}),
-        })),
-        groups: [],
-      })),
-      { excludeMode },
-    );
-
-    const seen = new Set(options.options.map((opt) => opt.id));
-
-    for (const opt of decodedExtra.options) {
-      if (!seen.has(opt.id)) {
-        options.options.push(opt);
-      }
-    }
-  }
 
   publishThreadState(
     session,
@@ -3877,10 +3710,6 @@ function requestSteerCancel(session: AcpThreadSession): void {
   }
 
   session.cancelRequested = true;
-
-  if (session.transportKind === "antigravity-stream-json") {
-    session.rebuildBeforeNextPrompt ??= "cancel-error";
-  }
 
   cancelPendingPermissions(session);
   session.connection.notify("session/cancel", {
@@ -4277,38 +4106,7 @@ function reconcileExecutionSettings(
     workspaceWriteRoots,
   };
 
-  const nextSelectedModelId = selectedModelIdFromSelection(
-    construction.modelSelection,
-  );
-
-  const nextIsAntigravityOrchestrator =
-    session.dialect.id === "antigravity" &&
-    isAntigravityOrchestratorModelId(nextSelectedModelId);
-
-  const nextAntigravityOrchestratorConfig = nextIsAntigravityOrchestrator
-    ? resolveAntigravityOrchestratorLaunchConfig({
-        modelId: nextSelectedModelId,
-        sessionOptions: construction.sessionOptions,
-        snapshot: cachedAntigravityCatalog ?? undefined,
-        cliDefaults: readAntigravityCliOrchestratorDefaults(
-          buildAcpAgentEnv({ envVars }),
-        ),
-      })
-    : undefined;
-
-  const antigravityTransportChanged =
-    nextIsAntigravityOrchestrator !==
-      (session.transportKind === "antigravity-stream-json") ||
-    (nextIsAntigravityOrchestrator &&
-      (!isDeepStrictEqual(
-        nextAntigravityOrchestratorConfig,
-        session.antigravityOrchestratorConfig,
-      ) ||
-        construction.permissionMode !== session.construction.permissionMode ||
-        construction.promptMode !== session.construction.promptMode));
-
   const launchArgsChanged =
-    antigravityTransportChanged ||
     !isDeepStrictEqual(
       permissionCliArgsForMode(
         session.construction.permissionCli,
@@ -4350,12 +4148,11 @@ function reconcileExecutionSettings(
   }
 
   const needsModelSync =
-    session.transportKind !== "antigravity-stream-json" &&
-    (!isDeepStrictEqual(
+    !isDeepStrictEqual(
       construction.modelSelection,
       session.construction.modelSelection,
     ) ||
-      acpNativeModelDrifted(session.nativeConfig, construction.modelSelection));
+    acpNativeModelDrifted(session.nativeConfig, construction.modelSelection);
 
   const needsAntigravityModeSync = antigravityNativeModeDrifted(session, {
     permissionMode: construction.permissionMode,

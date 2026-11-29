@@ -964,7 +964,7 @@ describe("builtin plugin reconciliation", () => {
       "agent-annotations": true,
       "storage-retention": true,
       "browser-automation": true,
-      "provider-acp-next": false,
+      "provider-acp-next": true,
       "provider-pi": false,
       "provider-usage": false,
       "concurrency-limit": true,

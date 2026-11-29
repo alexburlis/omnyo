@@ -1208,19 +1208,39 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
 
     return {
       providers: [...candidates.values()].map(
-        ({ id, displayName, command, cwd }) => ({
-          id,
-          displayName,
-          installed:
-            resolveExecutable(command, { cwd, env }) !== undefined ||
-            (id === "claude-code" &&
-              command === "claude" &&
-              process.platform === "win32" &&
-              resolveExecutable(
-                join(homedir(), ".local", "bin", "claude.exe"),
-                { cwd, env },
-              ) !== undefined),
-        }),
+        ({ id, displayName, command, cwd }) => {
+          const homeDir =
+            env.HOME?.trim() ||
+            (process.platform === "win32"
+              ? env.USERPROFILE?.trim() || homedir()
+              : undefined);
+
+          return {
+            id,
+            displayName,
+            installed:
+              resolveExecutable(command, { cwd, env }) !== undefined ||
+              (id === "claude-code" &&
+                command === "claude" &&
+                process.platform === "win32" &&
+                resolveExecutable(
+                  join(homedir(), ".local", "bin", "claude.exe"),
+                  { cwd, env },
+                ) !== undefined) ||
+              (id === "acp-antigravity" &&
+                command === "agy" &&
+                homeDir !== undefined &&
+                resolveExecutable(
+                  join(
+                    homeDir,
+                    ".local",
+                    "bin",
+                    process.platform === "win32" ? "agy.exe" : "agy",
+                  ),
+                  { cwd, env },
+                ) !== undefined),
+          };
+        },
       ),
     };
   },

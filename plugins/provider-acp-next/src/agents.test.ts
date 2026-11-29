@@ -402,7 +402,7 @@ describe("acpProviderDeclaration", () => {
       dark: "#F5F5F5",
     });
     expect(antigravity.experimental_visibility).toBe("installed");
-    expect(antigravity.maintenance?.usage).toBe(true);
+    expect(antigravity.maintenance?.usage).toBe(false);
     expect(antigravity.maintenance?.installation).toBe(true);
     expect(antigravity.capabilities.supportsManualCompaction).toBe(true);
     expect(antigravity.capabilities.fork).toBe("none");

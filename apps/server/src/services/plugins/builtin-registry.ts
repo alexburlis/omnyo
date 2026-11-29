@@ -148,7 +148,7 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = [
   {
     name: "provider-acp-next",
     pluginId: "omnyo--provider-acp-next",
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
   {
     name: "keep-awake",

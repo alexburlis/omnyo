@@ -57,7 +57,6 @@ import { formatModelLoadErrorText } from "@/components/pickers/model-load-error-
 import {
   buildSessionOptionMenuSections,
   declaredSessionOptionViews,
-  resolveScopedPickerSessionOptions,
   SessionOptionsMenu,
   splitSessionOptionsByPlacement,
   type SessionOptionChoices,
@@ -1094,21 +1093,14 @@ export function NewThreadComposer({
     ],
   );
 
-  const pickerSessionOptionSections = useMemo(() => {
-    const scoped = resolveScopedPickerSessionOptions({
-      options: placedSessionOptions.picker,
-      activeModel,
-      modelOptions: [...catalogModelOptions, ...moreModelOptions],
-      choices: NO_SESSION_OPTION_CHOICES,
-    });
-
-    return buildSessionOptionMenuSections(scoped.options, scoped.choices);
-  }, [
-    activeModel,
-    catalogModelOptions,
-    moreModelOptions,
-    placedSessionOptions.picker,
-  ]);
+  const pickerSessionOptionSections = useMemo(
+    () =>
+      buildSessionOptionMenuSections(
+        placedSessionOptions.picker,
+        NO_SESSION_OPTION_CHOICES,
+      ),
+    [placedSessionOptions.picker],
+  );
 
   const providerIds = useMemo(
     () => providerOptions.map((option) => option.value),

@@ -39,7 +39,7 @@ import type {
 import { z } from "zod";
 
 import { handleLine } from "./bridge.js";
-import { ACP_BRIDGE_MCP_SERVER_NAME } from "@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp";
+import { ACP_BRIDGE_MCP_SERVER_NAME } from "../acp/tool-proxy-mcp.js";
 
 const FAKE_AGENT_PATH = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -6435,5 +6435,114 @@ describe("acp bridge: live session state", () => {
     expect(planAfterFullProbe.argv).not.toContain(
       "--dangerously-skip-permissions",
     );
+  }, 20_000);
+
+  it("enforces minimum Antigravity 1.5.1 version on initialize and disables writeTextFile client capability", async () => {
+    const unsupportedEnv = {
+      FAKE_ACP_MODEL_CONFIG: "1",
+      FAKE_ACP_AGENT_VERSION: "1.5.0",
+    };
+
+    const unsupportedModels = await waitForResponse(
+      sendModelList({
+        dialectId: "antigravity",
+        envVars: unsupportedEnv,
+      }),
+    );
+
+    expect(unsupportedModels.error?.message).toContain("1.5.1");
+
+    const unsupportedStart = await waitForResponse(
+      sendRequest("thread/start", {
+        threadId: "thr-agy-unsupported-version",
+        cwd: workspaceDir,
+        instructionMode: "append",
+        options: executionOptions({
+          providerOptions: launchProviderOptions({
+            dialectId: "antigravity",
+            envVars: unsupportedEnv,
+          }),
+        }),
+      }),
+    );
+
+    expect(unsupportedStart.error?.message).toContain("1.5.1");
+
+    const supportedRequestLog = join(
+      workspaceDir,
+      "agy-supported-requests.log",
+    );
+
+    await startThread({
+      dialectId: "antigravity",
+      envVars: {
+        FAKE_ACP_MODEL_CONFIG: "1",
+        FAKE_ACP_AGENT_VERSION: "1.5.1",
+        FAKE_ACP_REQUEST_LOG: supportedRequestLog,
+      },
+    });
+
+    const logged = readFileSync(supportedRequestLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { method?: string; params?: unknown });
+
+    const initialize = logged.find((entry) => entry.method === "initialize");
+
+    expect(initialize?.params).toMatchObject({
+      clientCapabilities: {
+        fs: {
+          readTextFile: true,
+          writeTextFile: false,
+        },
+      },
+    });
+  }, 20_000);
+
+  it("maps legacy antigravity-orchestrator selection to native gemini-pro-orchestrator over ACP and disables provider/usage", async () => {
+    const requestLog = join(workspaceDir, "agy-legacy-orch-requests.log");
+
+    const customModels = [
+      { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+      { value: "gemini-pro-orchestrator", name: "Gemini Pro Orchestrator" },
+    ];
+
+    await startThread({
+      dialectId: "antigravity",
+      model: "antigravity-orchestrator",
+      envVars: {
+        FAKE_ACP_MODEL_CONFIG: "1",
+        FAKE_ACP_AGENT_VERSION: "1.5.20",
+        FAKE_ACP_INITIAL_MODEL: "gemini-4-neon",
+        FAKE_ACP_CUSTOM_MODELS: JSON.stringify(customModels),
+        FAKE_ACP_REQUEST_LOG: requestLog,
+      },
+    });
+
+    const logged = readFileSync(requestLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { method?: string; params?: unknown });
+
+    const setModelOption = logged.find(
+      (entry) => entry.method === "session/set_config_option",
+    );
+
+    expect(setModelOption?.params).toMatchObject({
+      configId: "model",
+      value: "gemini-pro-orchestrator",
+    });
+
+    const usageResponse = await waitForResponse(
+      sendRequest("provider/usage", {
+        providerId: "acp-antigravity",
+        providerOptions: launchProviderOptions({
+          dialectId: "antigravity",
+        }),
+      }),
+    );
+
+    expect(usageResponse.error).toBeUndefined();
+    expect(usageResponse.result).toEqual({ supported: false });
   }, 20_000);
 });

@@ -5,12 +5,12 @@
   "type": "module",
   "description": "ACP agent providers for Omnyo threads.",
   "author": {
-    "name": "bb",
-    "url": "https://github.com/get-bb"
+    "name": "Omnyo",
+    "url": "https://omnyohq.com"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/get-bb/bb.git#b9084d150d7e9e956f15f13cb06e058b042b9f25",
+    "url": "git+https://github.com/alexburlis/omnyo.git",
     "directory": "plugins/provider-acp-next"
   },
   "engines": {
@@ -31,7 +31,6 @@
         "antigravity": "./icons/antigravity.svg",
         "registry-agoragentic-acp": "./icons/registry-agoragentic-acp.svg",
         "registry-amp-acp": "./icons/registry-amp-acp.svg",
-        "registry-antigravity-acp": "./icons/registry-antigravity-acp.svg",
         "registry-auggie": "./icons/registry-auggie.svg",
         "registry-autohand": "./icons/registry-autohand.svg",
         "registry-claude-acp": "./icons/registry-claude-acp.svg",

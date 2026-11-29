@@ -27,16 +27,14 @@ const PLUGIN_LOAD_INTERVAL_MS = 1_000;
 
 const HOST_PLUGIN_WORKER_TIMEOUT_MS = 60_000;
 
-const EXPECTED_DISABLED_BUILTIN_PLUGINS = [
-  "omnyo--provider-acp-next",
-  "resources",
-];
+const EXPECTED_DISABLED_BUILTIN_PLUGINS = ["resources"];
 
 const EXPECTED_RUNNING_BUILTIN_PLUGINS = [
   "automations",
   "omnyo--chat-importer",
   "concurrency-limit",
   "glance",
+  "omnyo--provider-acp-next",
   "provider-claude-code",
   "provider-codex",
   "push-notifications",

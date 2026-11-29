@@ -1,6 +1,6 @@
 import { isPathWithinDirectory } from "@omnyo/process-utils";
 import path from "node:path";
-import { toOptionalString } from "../bridge-kit/index.js";
+import { toOptionalString } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { z } from "zod";
 import type { AcpToolCallContent } from "./tool-call-wire.js";
 

@@ -3,7 +3,6 @@ import { PLUGIN_ID } from "./plugin-id.js";
 export const REGISTRY_ICON_AGENT_IDS: readonly string[] = [
   "agoragentic-acp",
   "amp-acp",
-  "antigravity-acp",
   "auggie",
   "autohand",
   "claude-acp",
@@ -44,9 +43,19 @@ export const REGISTRY_ICON_AGENT_IDS: readonly string[] = [
   "vtcode",
 ];
 
+const BUILT_IN_ICON_BY_REGISTRY_ID: Readonly<Record<string, string>> = {
+  "antigravity-acp": "antigravity",
+};
+
 const registryIconAgentIds = new Set(REGISTRY_ICON_AGENT_IDS);
 
 export function registryAgentIcon(agentId: string): string | undefined {
+  const builtInIcon = BUILT_IN_ICON_BY_REGISTRY_ID[agentId];
+
+  if (builtInIcon !== undefined) {
+    return `${PLUGIN_ID}/${builtInIcon}`;
+  }
+
   return registryIconAgentIds.has(agentId)
     ? `${PLUGIN_ID}/registry-${agentId}`
     : undefined;

@@ -120,7 +120,7 @@ const FIRST_PARTY_PROVIDER_DECLARATIONS = [
     supportsThreadRename: false,
     fork: "none",
     supportsManualCompaction: true,
-    supportsUsage: true,
+    supportsUsage: false,
     visibility: "installed",
     hasLogo: true,
   },

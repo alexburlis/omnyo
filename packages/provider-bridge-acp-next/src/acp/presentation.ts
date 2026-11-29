@@ -1,9 +1,9 @@
-import type { DeltaPresentation } from "../index.js";
+import type { DeltaPresentation } from "@omnyo/provider-bridge-protocol";
 import {
   presentationFileName,
   presentationTitle,
   withTitle,
-} from "../bridge-kit/index.js";
+} from "@omnyo/provider-bridge-protocol/bridge-kit";
 import type { AcpToolKind } from "./tool-call-wire.js";
 
 function stripCodeTicks(text: string): string {

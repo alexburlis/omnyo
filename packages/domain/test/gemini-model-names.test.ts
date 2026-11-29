@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatAcpModelDisplayName,
   formatGeminiModelSlug,
-} from "./gemini-model-names.js";
+} from "../src/gemini-model-names.js";
 
 describe("formatGeminiModelSlug", () => {
   it("formats Antigravity orchestrator slugs", () => {

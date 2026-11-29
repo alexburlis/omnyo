@@ -403,10 +403,11 @@ export function createAcpAgentConnection(
 function acpClientCapabilities(
   parameterizedModelPicker: boolean,
   fsAccess: boolean,
+  fsWriteAccess: boolean,
   elicitation: boolean,
 ) {
   return {
-    fs: { readTextFile: fsAccess, writeTextFile: fsAccess },
+    fs: { readTextFile: fsAccess, writeTextFile: fsWriteAccess },
     terminal: false,
     auth: { terminal: true },
     ...(elicitation ? { elicitation: { form: {} } } : {}),
@@ -423,10 +424,12 @@ export async function requestAcpInitialize(
   {
     parameterizedModelPicker,
     fsAccess,
+    fsWriteAccess = fsAccess,
     elicitation = false,
   }: {
     parameterizedModelPicker: boolean;
     fsAccess: boolean;
+    fsWriteAccess?: boolean;
     elicitation?: boolean;
   },
 ): Promise<AcpAgentCapabilities> {
@@ -438,6 +441,7 @@ export async function requestAcpInitialize(
       clientCapabilities: acpClientCapabilities(
         parameterizedModelPicker,
         fsAccess,
+        fsWriteAccess,
         elicitation,
       ),
     },
