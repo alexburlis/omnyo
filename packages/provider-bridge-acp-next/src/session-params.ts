@@ -1,6 +1,7 @@
 import type {
   DynamicTool,
   PermissionMode,
+  PromptMode,
   ReasoningLevel,
   ServiceTier,
   SessionOptionSelections,
@@ -14,12 +15,14 @@ import {
   type AcpBridgeReasoningCli,
 } from "./bridge-protocol.js";
 import { cursorParameterizedSelection } from "./cursor-model-selection.js";
+import { resolveAcpDialect } from "./dialect.js";
 import type { AcpLaunchSpec } from "@omnyo/provider-bridge-protocol/acp/launch-spec";
 
 export interface AcpSessionExecutionOptions {
   model?: string | undefined;
   serviceTier?: ServiceTier | undefined;
   reasoningLevel?: ReasoningLevel | undefined;
+  promptMode?: PromptMode | undefined;
   sessionOptions?: SessionOptionSelections | undefined;
   instructions?: string | undefined;
   envVars?: Record<string, string> | undefined;
@@ -76,7 +79,8 @@ export interface AcpSessionParams {
   nativeReasoning?: AcpBridgeNativeReasoning;
   parameterizedModelPicker: boolean;
   permissionCli?: AcpBridgePermissionCli;
-  permissionMode: "accept-edits" | "full";
+  permissionMode: PermissionMode;
+  promptMode?: PromptMode | undefined;
   sessionOptions?: SessionOptionSelections;
   workspaceWriteRoots: string[];
   envVars?: Record<string, string>;
@@ -350,7 +354,12 @@ export function buildAcpSessionParams(
     ...(options.envVars ?? {}),
   };
 
-  if (options.permissionMode === "auto") {
+  const dialect = resolveAcpDialect({
+    ...(args.dialectId === undefined ? {} : { dialectId: args.dialectId }),
+    command: launchSpec.command,
+  });
+
+  if (options.permissionMode === "auto" && dialect.id !== "antigravity") {
     throw new Error(
       `Provider "${args.providerLabel}" does not support permission mode "auto".`,
     );
@@ -381,6 +390,9 @@ export function buildAcpSessionParams(
       ? { permissionCli: launchSpec.permissionCli }
       : {}),
     permissionMode: options.permissionMode,
+    ...(options.promptMode !== undefined
+      ? { promptMode: options.promptMode }
+      : {}),
     ...(options.sessionOptions && Object.keys(options.sessionOptions).length > 0
       ? { sessionOptions: options.sessionOptions }
       : {}),

@@ -1,3 +1,4 @@
+import type { PermissionMode, PromptMode } from "@omnyo/domain";
 import {
   isClosedProcessStdinError,
   spawnManagedProcess,
@@ -25,8 +26,8 @@ export interface BuildAntigravityStreamArgsOptions {
   cwd: string;
   orchestratorModelSlug: string;
   settingsJson: string;
-  permissionMode: "accept-edits" | "full";
-  mode?: string | undefined;
+  permissionMode: PermissionMode;
+  promptMode?: PromptMode | undefined;
   workspaceWriteRoots?: readonly string[] | undefined;
   resumeConversationId?: string | undefined;
 }
@@ -106,10 +107,12 @@ export function buildAntigravityStreamArgs(
     args.push("--conversation", options.resumeConversationId);
   }
 
-  if (options.mode === "plan") {
+  if (options.promptMode === "plan") {
     args.push("--mode", "plan");
   } else if (options.permissionMode === "full") {
     args.push("--dangerously-skip-permissions");
+  } else if (options.permissionMode === "auto") {
+    args.push("--mode", "auto");
   } else {
     args.push("--mode", "accept-edits");
   }

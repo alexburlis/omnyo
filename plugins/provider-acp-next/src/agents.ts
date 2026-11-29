@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { PluginProviderReasoningLevel } from "@omnyo/plugin-sdk";
+import type {
+  PluginProviderCapabilities,
+  PluginProviderDeclaration,
+  PluginProviderReasoningLevel,
+} from "@omnyo/plugin-sdk";
 import { experimental_acpLaunchSpecSchema } from "@omnyo/plugin-sdk/provider-bridge/acp-next";
 import type { AcpLaunchSpec } from "@omnyo/plugin-sdk/provider-bridge/acp-next";
 import type { AcpNativeRootsResolver } from "./native-roots/resolver.js";
@@ -27,6 +31,9 @@ export interface AcpAgentDefinition {
   iconTint?: { light: string; dark: string };
   supportsManualCompaction?: boolean;
   fork?: "none" | "tip";
+  permissionModes?: PluginProviderCapabilities["permissionModes"];
+  composerActions?: PluginProviderDeclaration["composerActions"];
+  planModeCopy?: string;
   reasoningLevels?: readonly PluginProviderReasoningLevel[];
   providerUsage?: boolean;
   providerInstallation?: boolean;

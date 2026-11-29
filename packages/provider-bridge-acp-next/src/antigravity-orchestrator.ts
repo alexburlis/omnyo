@@ -2,6 +2,8 @@ import {
   compareReasoningLevels,
   reasoningEffortsForLevels,
   type AvailableModel,
+  type PermissionMode,
+  type PromptMode,
   type ReasoningLevel,
   type SessionOptionSelections,
   type ThreadSessionOption,
@@ -931,12 +933,34 @@ export function resolveAntigravityOrchestratorLaunchConfig(args: {
   };
 }
 
+export type AntigravityExecutionMode =
+  | "default"
+  | "accept-edits"
+  | "auto"
+  | "plan";
+
+export function antigravityExecutionModeForPolicy(policy: {
+  permissionMode: PermissionMode;
+  promptMode?: PromptMode | undefined;
+}): AntigravityExecutionMode {
+  if (policy.promptMode === "plan") {
+    return "plan";
+  }
+
+  switch (policy.permissionMode) {
+    case "full":
+      return "default";
+    case "auto":
+      return "auto";
+    case "accept-edits":
+      return "accept-edits";
+  }
+}
+
 export function buildAntigravityOrchestratorAcpConfigOptions(args: {
   sessionOptions?: SessionOptionSelections | undefined;
   snapshot?: AntigravityCatalogSnapshot | undefined;
   cliDefaults?: AntigravityCliOrchestratorDefaults | undefined;
-  includeModeOption?: boolean | undefined;
-  currentMode?: string | undefined;
 }): AcpConfigOption[] {
   const snapshot = args.snapshot ?? buildFallbackSnapshot();
 
@@ -948,44 +972,6 @@ export function buildAntigravityOrchestratorAcpConfigOptions(args: {
   });
 
   const configOptions: AcpConfigOption[] = [];
-
-  if (args.includeModeOption) {
-    configOptions.push({
-      id: "mode",
-      name: "Mode",
-      category: "mode",
-      type: "select",
-      currentValue:
-        args.currentMode &&
-        ["default", "accept-edits", "auto", "plan"].includes(args.currentMode)
-          ? args.currentMode
-          : "default",
-      options: [
-        {
-          value: "default",
-          name: "Default",
-          description:
-            "Ask before edits and commands, per your permission settings.",
-        },
-        {
-          value: "accept-edits",
-          name: "Accept edits",
-          description: "Approve file edits in the workspace without asking.",
-        },
-        {
-          value: "auto",
-          name: "Auto",
-          description:
-            "Approve edits and safe commands; ask before irreversible actions.",
-        },
-        {
-          value: "plan",
-          name: "Plan",
-          description: "Plan carefully before executing a task.",
-        },
-      ],
-    });
-  }
 
   for (const option of options) {
     if (option.type !== "select") {

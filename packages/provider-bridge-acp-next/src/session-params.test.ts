@@ -391,10 +391,49 @@ gemini-3.5-flash claude-sonnet-4 gpt-5-mini gemini-2.5-flash kimi-k3 kimi-k2.7-c
     expect(params.modelSelection).toEqual({ modelId: "custom/strong" });
   });
 
-  it("rejects permission mode auto, which no ACP agent can honor", () => {
+  it("rejects permission mode auto for non-Antigravity ACP agents", () => {
     expect(() => cursorSessionParams({ permissionMode: "auto" })).toThrow(
       'does not support permission mode "auto"',
     );
+  });
+
+  it("allows permission mode auto and forwards promptMode for Antigravity", () => {
+    const paramsFromDialect = buildAcpSessionParams({
+      additionalWorkspaceWriteRoots: [],
+      cwd: "/workspace",
+      dialectId: "antigravity",
+      options: { permissionMode: "auto", promptMode: "plan" },
+      parameterizedModelPicker: false,
+      launchSpec: launchSpecFor({
+        displayName: "Antigravity",
+        command: "custom-wrapper",
+        args: ["acp"],
+        env: {},
+      }),
+      providerLabel: "acp-antigravity",
+      threadId: "thread-1",
+    });
+
+    expect(paramsFromDialect.permissionMode).toBe("auto");
+    expect(paramsFromDialect.promptMode).toBe("plan");
+
+    const paramsFromCommand = buildAcpSessionParams({
+      additionalWorkspaceWriteRoots: [],
+      cwd: "/workspace",
+      options: { permissionMode: "auto" },
+      parameterizedModelPicker: false,
+      launchSpec: launchSpecFor({
+        displayName: "Antigravity",
+        command: "agy",
+        args: ["acp"],
+        env: {},
+      }),
+      providerLabel: "acp-antigravity",
+      threadId: "thread-2",
+    });
+
+    expect(paramsFromCommand.permissionMode).toBe("auto");
+    expect("promptMode" in paramsFromCommand).toBe(false);
   });
 });
 

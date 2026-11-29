@@ -705,11 +705,6 @@ export function ThreadDetailPromptArea({
     options: sessionOptions,
   });
 
-  const placedSessionOptions = useMemo(
-    () => splitSessionOptionsByPlacement(sessionOptions ?? []),
-    [sessionOptions],
-  );
-
   const liveSessionOptionSelections = useMemo(
     () =>
       isHandoffSelection
@@ -772,6 +767,18 @@ export function ThreadDetailPromptArea({
     initialPermissionMode: defaultExecutionOptions?.permissionMode,
     initialEnvironmentSelectionValue: thread.environmentId ?? undefined,
   });
+
+  const builtInPolicyOwnsMode =
+    permissionModeOptions.some((option) => option.value === "auto") &&
+    selectedProviderComposerActions.some((action) => action.kind === "plan");
+
+  const placedSessionOptions = useMemo(
+    () =>
+      splitSessionOptionsByPlacement(sessionOptions ?? [], {
+        excludeMode: builtInPolicyOwnsMode,
+      }),
+    [builtInPolicyOwnsMode, sessionOptions],
+  );
 
   const pickerSessionOptionSections = useMemo(() => {
     const scoped = resolveScopedPickerSessionOptions({

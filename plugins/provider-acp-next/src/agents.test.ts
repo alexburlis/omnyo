@@ -375,6 +375,11 @@ describe("acpProviderDeclaration", () => {
       "xhigh",
       "max",
     ]);
+    expect(cursor.capabilities.permissionModes).toEqual([
+      "accept-edits",
+      "full",
+    ]);
+    expect(cursor.composerActions).toEqual([]);
     expect(cursor.experimental_visibility).toBeUndefined();
     expect(cursor.maintenance?.usage).toBe(true);
     expect(cursor.maintenance?.installation).toBe(true);
@@ -389,6 +394,9 @@ describe("acpProviderDeclaration", () => {
     expect(antigravity.strings?.installUrl).toBe(
       "https://antigravity.google/docs/getting-started",
     );
+    expect(antigravity.strings?.planModeCopy).toBe(
+      "Antigravity will plan without normal full-access execution.",
+    );
     expect(antigravity.strings?.iconTint).toEqual({
       light: "#111827",
       dark: "#F5F5F5",
@@ -398,6 +406,12 @@ describe("acpProviderDeclaration", () => {
     expect(antigravity.maintenance?.installation).toBe(true);
     expect(antigravity.capabilities.supportsManualCompaction).toBe(true);
     expect(antigravity.capabilities.fork).toBe("none");
+    expect(antigravity.capabilities.permissionModes).toEqual([
+      "accept-edits",
+      "auto",
+      "full",
+    ]);
+    expect(antigravity.composerActions).toEqual(["plan"]);
     expect(antigravity.capabilities.reasoningLevels).toEqual([
       "low",
       "medium",

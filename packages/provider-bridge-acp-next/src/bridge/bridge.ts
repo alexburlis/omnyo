@@ -11,7 +11,9 @@ import type {
   AvailableModel,
   ExtensionKind,
   JsonValue,
+  PermissionMode,
   PromptInput,
+  PromptMode,
   ReasoningLevel,
   SessionOptionSelections,
   ThreadSessionOption,
@@ -148,6 +150,7 @@ import {
 import { createAntigravityStreamConnection } from "./antigravity-stream-connection.js";
 import {
   ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS,
+  antigravityExecutionModeForPolicy,
   buildAntigravityModelCatalog,
   buildAntigravityOrchestratorAcpConfigOptions,
   isAntigravityOrchestratorModelId,
@@ -198,7 +201,8 @@ import {
 } from "@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp";
 
 interface AcpSessionPolicy {
-  permissionMode: "accept-edits" | "full";
+  permissionMode: PermissionMode;
+  promptMode?: PromptMode | undefined;
   workspaceWriteRoots: string[];
 }
 
@@ -885,8 +889,9 @@ function nativeReasoningToThoughtLevelOption(
 function permissionCliArgsForMode(
   permissionCli: AcpBridgePermissionCli | undefined,
   permissionMode: AcpSessionPolicy["permissionMode"],
+  promptMode?: PromptMode | undefined,
 ): string[] {
-  if (permissionCli === undefined) {
+  if (permissionCli === undefined || promptMode === "plan") {
     return [];
   }
 
@@ -894,6 +899,7 @@ function permissionCliArgsForMode(
     case "full":
       return permissionCli.full ?? [];
     case "accept-edits":
+    case "auto":
       return permissionCli.workspaceWrite ?? [];
   }
 }
@@ -902,10 +908,12 @@ function applyPermissionCliArgs(
   agentArgs: readonly string[],
   permissionCli: AcpBridgePermissionCli | undefined,
   permissionMode: AcpSessionPolicy["permissionMode"],
+  promptMode?: PromptMode | undefined,
 ): string[] {
   const permissionArgs = permissionCliArgsForMode(
     permissionCli,
     permissionMode,
+    promptMode,
   );
 
   if (permissionArgs.length === 0) {
@@ -1061,13 +1069,15 @@ let cachedDeclaredSessionOptions: {
 function declaredSessionOptionsKey(
   agent: AcpAgentCommandParam,
   parameterizedModelPicker: boolean,
+  dialectId: string,
 ): string {
-  return JSON.stringify({ agent, parameterizedModelPicker });
+  return JSON.stringify({ agent, parameterizedModelPicker, dialectId });
 }
 
 function rememberDeclaredSessionOptions(
   key: string,
   sessionSetup: unknown,
+  dialectId: string,
 ): void {
   const model = createAcpSessionModel({ generation: 1 });
 
@@ -1077,8 +1087,9 @@ function rememberDeclaredSessionOptions(
 
   cachedDeclaredSessionOptions = {
     key,
-    options: toThreadSessionOptionsState(model.snapshot().configOptions)
-      .options,
+    options: toThreadSessionOptionsState(model.snapshot().configOptions, {
+      excludeMode: dialectId === "antigravity",
+    }).options,
     fetchedAt: Date.now(),
   };
 }
@@ -1096,8 +1107,19 @@ function freshDeclaredSessionOptions(
 async function loadDeclaredSessionOptions(
   agent: AcpAgentCommandParam,
   parameterizedModelPicker: boolean,
+  dialectId: string | undefined,
 ): Promise<ThreadSessionOption[]> {
-  const key = declaredSessionOptionsKey(agent, parameterizedModelPicker);
+  const effectiveDialectId = resolveAcpDialect({
+    dialectId,
+    command: agent.command,
+  }).id;
+
+  const key = declaredSessionOptionsKey(
+    agent,
+    parameterizedModelPicker,
+    effectiveDialectId,
+  );
+
   const cached = freshDeclaredSessionOptions(key);
 
   if (cached !== null) {
@@ -1114,7 +1136,7 @@ async function loadDeclaredSessionOptions(
     recordThreadId: null,
     onResponse: (method, result) => {
       if (method === "session/new") {
-        rememberDeclaredSessionOptions(key, result);
+        rememberDeclaredSessionOptions(key, result, effectiveDialectId);
       }
     },
     onNotification: () => {},
@@ -1251,8 +1273,13 @@ async function loadSessionDiscoveredModelsSerial(
     onResponse: (method, result) => {
       if (method === "session/new") {
         rememberDeclaredSessionOptions(
-          declaredSessionOptionsKey(agent, parameterizedModelPicker),
+          declaredSessionOptionsKey(
+            agent,
+            parameterizedModelPicker,
+            effectiveDialectId,
+          ),
           result,
+          effectiveDialectId,
         );
       }
     },
@@ -1402,7 +1429,11 @@ async function loadSessionDiscoveredModelsSerial(
 
     await connection.kill();
     settleDeclaredSessionOptions(
-      declaredSessionOptionsKey(agent, parameterizedModelPicker),
+      declaredSessionOptionsKey(
+        agent,
+        parameterizedModelPicker,
+        effectiveDialectId,
+      ),
     );
   }
 }
@@ -1700,6 +1731,7 @@ async function resolveAgentLaunchArgs(
     params.agent.args,
     params.permissionCli,
     params.permissionMode,
+    params.promptMode,
   );
 
   const prefixArgs: string[] = [];
@@ -1887,6 +1919,153 @@ function acpNativeModelDrifted(
   return (
     currentModelId !== undefined && currentModelId !== modelSelection.modelId
   );
+}
+
+function findAcpModeConfigOption(session: AcpThreadSession):
+  | {
+      id: string;
+      setMethod: "session/set_config_option" | "session/set_mode";
+      currentValue: string;
+      values: string[];
+    }
+  | undefined {
+  const decoded = session.model
+    .snapshot()
+    .configOptions.find(
+      (option) =>
+        option.type === "select" &&
+        (option.category === "mode" || option.id === "mode"),
+    );
+
+  if (decoded?.type === "select") {
+    return {
+      id: decoded.id,
+      setMethod:
+        decoded.setMethod === "session/set_mode"
+          ? "session/set_mode"
+          : "session/set_config_option",
+      currentValue: decoded.currentValue,
+      values: decoded.values.map((entry) => entry.value),
+    };
+  }
+
+  const raw = session.nativeConfig.configOptions?.find(
+    (option) =>
+      option.type === "select" &&
+      (option.category === "mode" || option.id === "mode"),
+  );
+
+  if (!raw || typeof raw.currentValue !== "string") {
+    return undefined;
+  }
+
+  return {
+    id: raw.id,
+    setMethod: "session/set_config_option",
+    currentValue: raw.currentValue,
+    values: (raw.options ?? []).map((entry) => entry.value),
+  };
+}
+
+function antigravityNativeModeDrifted(
+  session: AcpThreadSession,
+  policy: {
+    permissionMode: PermissionMode;
+    promptMode?: PromptMode | undefined;
+  },
+): boolean {
+  if (session.dialect.id !== "antigravity" || session.transportKind !== "acp") {
+    return false;
+  }
+
+  const modeOption = findAcpModeConfigOption(session);
+
+  if (!modeOption) {
+    return false;
+  }
+
+  const target = antigravityExecutionModeForPolicy(policy);
+
+  return (
+    modeOption.currentValue !== target && modeOption.values.includes(target)
+  );
+}
+
+async function syncAntigravityNativeMode(args: {
+  session: AcpThreadSession;
+  sessionId: string;
+  permissionMode: PermissionMode;
+  promptMode?: PromptMode | undefined;
+}): Promise<void> {
+  const { session } = args;
+
+  if (session.dialect.id !== "antigravity" || session.transportKind !== "acp") {
+    return;
+  }
+
+  const modeOption = findAcpModeConfigOption(session);
+
+  if (!modeOption) {
+    return;
+  }
+
+  const target = antigravityExecutionModeForPolicy({
+    permissionMode: args.permissionMode,
+    promptMode: args.promptMode,
+  });
+
+  if (
+    modeOption.currentValue === target ||
+    !modeOption.values.includes(target)
+  ) {
+    return;
+  }
+
+  let configState: AcpConfigStateResult | null = null;
+
+  try {
+    if (modeOption.setMethod === "session/set_mode") {
+      await session.connection.request({
+        method: "session/set_mode",
+        params: { sessionId: args.sessionId, modeId: target },
+        resultSchema: z.unknown(),
+        timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
+      });
+    } else {
+      configState = await session.connection.request({
+        method: "session/set_config_option",
+        params: {
+          sessionId: args.sessionId,
+          configId: modeOption.id,
+          value: target,
+        },
+        resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
+        timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
+      });
+    }
+  } catch (error) {
+    if (isLostSessionError(error)) {
+      scheduleRebuildIfSessionLost(session, error);
+      throw error;
+    }
+
+    emitForSession(session, ACP_WARNING_METHOD, {
+      threadId: session.appThreadId,
+      summary: "Antigravity did not apply permission mode",
+      details: error instanceof Error ? error.message : String(error),
+    });
+
+    return;
+  }
+
+  recordAcpConfigValue(session, configState, modeOption.id, target);
+
+  if (!configState?.configOptions) {
+    publishSessionStateEvents(
+      session,
+      session.model.applyConfigOptionValue(modeOption.id, target),
+    );
+  }
 }
 
 async function selectAcpNativeReasoning(args: {
@@ -2260,7 +2439,10 @@ function handlePermissionRequest(
     options: parsed.data.options,
   };
 
-  if (session.policy.permissionMode === "full") {
+  if (
+    session.policy.permissionMode === "full" &&
+    session.policy.promptMode !== "plan"
+  ) {
     respondPermission(pending, "allow_once");
 
     return;
@@ -2504,7 +2686,8 @@ async function handleFsWriteTextFile(
   }
 
   if (
-    session.policy.permissionMode === "accept-edits" &&
+    (session.policy.permissionMode !== "full" ||
+      session.policy.promptMode === "plan") &&
     !(await isPathInsideRoots(
       parsed.data.path,
       session.policy.workspaceWriteRoots,
@@ -2512,7 +2695,11 @@ async function handleFsWriteTextFile(
   ) {
     responder.error(
       -32000,
-      `File writes outside the workspace are denied by Omnyo's accept-edits permission mode: ${parsed.data.path}`,
+      `File writes outside the workspace are denied by Omnyo's ${
+        session.policy.promptMode === "plan"
+          ? "plan mode"
+          : `${session.policy.permissionMode} permission mode`
+      }: ${parsed.data.path}`,
     );
 
     return;
@@ -2804,12 +2991,6 @@ async function startAgentSessionWhilePending(
 
   const streamConfigOptions = antigravityOrchestratorConfig
     ? buildAntigravityOrchestratorAcpConfigOptions({
-        includeModeOption: true,
-        currentMode:
-          typeof effectiveConstructionParams.sessionOptions?.["mode"] ===
-          "string"
-            ? effectiveConstructionParams.sessionOptions["mode"]
-            : undefined,
         sessionOptions: effectiveConstructionParams.sessionOptions,
         snapshot: cachedAntigravityCatalog ?? undefined,
         cliDefaults: cliOrchestratorDefaults,
@@ -2828,10 +3009,9 @@ async function startAgentSessionWhilePending(
         antigravityOrchestratorConfig!.orchestratorModelSlug,
       settingsJson: antigravityOrchestratorConfig!.settingsJson,
       permissionMode: params.permissionMode,
-      mode:
-        typeof effectiveConstructionParams.sessionOptions?.["mode"] === "string"
-          ? effectiveConstructionParams.sessionOptions["mode"]
-          : undefined,
+      ...(params.promptMode !== undefined
+        ? { promptMode: params.promptMode }
+        : {}),
       workspaceWriteRoots: params.workspaceWriteRoots,
       resumeConversationId,
       configOptions: streamConfigOptions,
@@ -2936,6 +3116,9 @@ async function startAgentSessionWhilePending(
     supportsLoadSession: false,
     policy: {
       permissionMode: params.permissionMode,
+      ...(params.promptMode !== undefined
+        ? { promptMode: params.promptMode }
+        : {}),
       workspaceWriteRoots: params.workspaceWriteRoots,
     },
     pendingInstructions: params.instructions,
@@ -3129,6 +3312,12 @@ async function startAgentSessionWhilePending(
           modelSelection: params.modelSelection,
           nativeReasoning: params.nativeReasoning,
         });
+        await syncAntigravityNativeMode({
+          session,
+          sessionId,
+          permissionMode: params.permissionMode,
+          promptMode: params.promptMode,
+        });
       }
 
       if (request.kind === "resume") {
@@ -3150,6 +3339,12 @@ async function startAgentSessionWhilePending(
           sessionId,
           modelSelection: params.modelSelection,
           nativeReasoning: params.nativeReasoning,
+        });
+        await syncAntigravityNativeMode({
+          session,
+          sessionId,
+          permissionMode: params.permissionMode,
+          promptMode: params.promptMode,
         });
       }
 
@@ -3432,6 +3627,8 @@ async function applySessionOptionSelections(
     return;
   }
 
+  const excludeMode = session.dialect.id === "antigravity";
+
   for (const [selectedOptionId, value] of Object.entries(selections)) {
     const optionId = canonicalAcpConfigOptionIdV1(selectedOptionId);
 
@@ -3445,7 +3642,7 @@ async function applySessionOptionSelections(
 
     if (
       option === undefined ||
-      !isUserSelectableSessionOption(option) ||
+      !isUserSelectableSessionOption(option, { excludeMode }) ||
       option.currentValue === value
     ) {
       continue;
@@ -3516,7 +3713,11 @@ function publishSessionSnapshot(session: AcpThreadSession): void {
     commands,
     commands.commands.length === 0,
   );
-  const options = toThreadSessionOptionsState(snapshot.configOptions);
+  const excludeMode = session.dialect.id === "antigravity";
+
+  const options = toThreadSessionOptionsState(snapshot.configOptions, {
+    excludeMode,
+  });
 
   if (session.dialect.id === "antigravity" && session.transportKind === "acp") {
     const extraConfig = buildAntigravityOrchestratorAcpConfigOptions({
@@ -3547,6 +3748,7 @@ function publishSessionSnapshot(session: AcpThreadSession): void {
         })),
         groups: [],
       })),
+      { excludeMode },
     );
 
     const seen = new Set(options.options.map((opt) => opt.id));
@@ -4016,7 +4218,10 @@ function reconcileExecutionSettings(
   session: AcpThreadSession,
   options: BridgeExecutionOptions,
 ): AcpThreadSession | Promise<AcpThreadSession> {
-  if (options.permissionMode === "auto") {
+  if (
+    options.permissionMode === "auto" &&
+    session.dialect.id !== "antigravity"
+  ) {
     throw new Error('ACP does not support permission mode "auto".');
   }
 
@@ -4054,8 +4259,11 @@ function reconcileExecutionSettings(
     ...options.sessionOptions,
   };
 
+  const { promptMode: _previousPromptMode, ...baseConstruction } =
+    session.construction;
+
   const construction: AcpSessionParams = {
-    ...session.construction,
+    ...baseConstruction,
     modelSelection: modelParams.modelSelection,
     launchReasoningLevel: modelParams.launchReasoningLevel,
     ...(Object.keys(mergedSessionOptions).length > 0
@@ -4063,6 +4271,9 @@ function reconcileExecutionSettings(
       : {}),
     envVars,
     permissionMode: options.permissionMode,
+    ...(options.promptMode !== undefined
+      ? { promptMode: options.promptMode }
+      : {}),
     workspaceWriteRoots,
   };
 
@@ -4085,9 +4296,6 @@ function reconcileExecutionSettings(
       })
     : undefined;
 
-  const antigravityMode = (source: SessionOptionSelections | undefined) =>
-    typeof source?.["mode"] === "string" ? source["mode"] : undefined;
-
   const antigravityTransportChanged =
     nextIsAntigravityOrchestrator !==
       (session.transportKind === "antigravity-stream-json") ||
@@ -4096,8 +4304,8 @@ function reconcileExecutionSettings(
         nextAntigravityOrchestratorConfig,
         session.antigravityOrchestratorConfig,
       ) ||
-        antigravityMode(construction.sessionOptions) !==
-          antigravityMode(session.construction.sessionOptions)));
+        construction.permissionMode !== session.construction.permissionMode ||
+        construction.promptMode !== session.construction.promptMode));
 
   const launchArgsChanged =
     antigravityTransportChanged ||
@@ -4105,10 +4313,12 @@ function reconcileExecutionSettings(
       permissionCliArgsForMode(
         session.construction.permissionCli,
         session.construction.permissionMode,
+        session.construction.promptMode,
       ),
       permissionCliArgsForMode(
         construction.permissionCli,
         construction.permissionMode,
+        construction.promptMode,
       ),
     ) ||
     !isDeepStrictEqual(
@@ -4129,6 +4339,9 @@ function reconcileExecutionSettings(
   cancelPendingPermissions(session);
   session.policy = {
     permissionMode: options.permissionMode,
+    ...(options.promptMode !== undefined
+      ? { promptMode: options.promptMode }
+      : {}),
     workspaceWriteRoots,
   };
 
@@ -4136,20 +4349,26 @@ function reconcileExecutionSettings(
     return rebuildAgentSession(session, construction);
   }
 
-  if (
-    session.transportKind === "antigravity-stream-json" ||
-    (isDeepStrictEqual(
+  const needsModelSync =
+    session.transportKind !== "antigravity-stream-json" &&
+    (!isDeepStrictEqual(
       construction.modelSelection,
       session.construction.modelSelection,
-    ) &&
-      !acpNativeModelDrifted(session.nativeConfig, construction.modelSelection))
-  ) {
+    ) ||
+      acpNativeModelDrifted(session.nativeConfig, construction.modelSelection));
+
+  const needsAntigravityModeSync = antigravityNativeModeDrifted(session, {
+    permissionMode: construction.permissionMode,
+    promptMode: construction.promptMode,
+  });
+
+  if (!needsModelSync && !needsAntigravityModeSync) {
     session.construction = construction;
 
     return session;
   }
 
-  return applyNativeModelSelection(session, construction);
+  return applyNativeExecutionSelection(session, construction, needsModelSync);
 }
 
 function launchModelSelection(params: AcpSessionParams): {
@@ -4165,16 +4384,27 @@ function launchModelSelection(params: AcpSessionParams): {
   };
 }
 
-async function applyNativeModelSelection(
+async function applyNativeExecutionSelection(
   session: AcpThreadSession,
   construction: AcpSessionParams,
+  needsModelSync: boolean,
 ): Promise<AcpThreadSession> {
-  await selectAcpNativeModel({
+  if (needsModelSync) {
+    await selectAcpNativeModel({
+      session,
+      sessionId: session.providerThreadId,
+      modelSelection: construction.modelSelection,
+      nativeReasoning: construction.nativeReasoning,
+    });
+  }
+
+  await syncAntigravityNativeMode({
     session,
     sessionId: session.providerThreadId,
-    modelSelection: construction.modelSelection,
-    nativeReasoning: construction.nativeReasoning,
+    permissionMode: construction.permissionMode,
+    promptMode: construction.promptMode,
   });
+
   session.construction = construction;
 
   return session;
@@ -4496,6 +4726,7 @@ async function handleModelList(
       ? loadDeclaredSessionOptions(
           params.optionsAgent,
           params.parameterizedModelPicker,
+          dialectId,
         )
       : Promise.resolve([]);
 

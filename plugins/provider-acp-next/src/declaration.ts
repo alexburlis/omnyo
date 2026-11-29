@@ -36,6 +36,9 @@ function acpStrings(agent: AcpAgentDefinition): PluginProviderStrings {
         ? `Your ${agent.displayName} session expired. Sign in on the machine, then reload.`
         : `Your ${agent.displayName} session expired. Run \`${signIn}\`, then reload.`,
     installUrl: agent.installUrl ?? "https://agentclientprotocol.com",
+    ...(agent.planModeCopy === undefined
+      ? {}
+      : { planModeCopy: agent.planModeCopy }),
     ...(agent.iconTint === undefined ? {} : { iconTint: agent.iconTint }),
   };
 }
@@ -83,7 +86,10 @@ export function acpProviderDeclaration(
     capabilities: {
       ...ACP_BASE_CAPABILITIES,
       fork: agent.fork ?? DEFAULT_FORK,
-      permissionModes: [...ACP_BASE_CAPABILITIES.permissionModes],
+      permissionModes:
+        agent.permissionModes === undefined
+          ? [...ACP_BASE_CAPABILITIES.permissionModes]
+          : [...agent.permissionModes],
       ...(agent.supportsManualCompaction === true
         ? { supportsManualCompaction: true }
         : {}),
@@ -92,6 +98,7 @@ export function acpProviderDeclaration(
           ? [...ACP_BASE_CAPABILITIES.reasoningLevels]
           : [...agent.reasoningLevels],
     },
-    composerActions: [],
+    composerActions:
+      agent.composerActions === undefined ? [] : [...agent.composerActions],
   };
 }

@@ -50,6 +50,13 @@ describe("session option placement", () => {
     const placed = splitSessionOptionsByPlacement([web, mode]);
     expect(placed.footer.map((option) => option.id)).toEqual(["mode"]);
     expect(placed.picker.map((option) => option.id)).toEqual(["web"]);
+
+    const withoutMode = splitSessionOptionsByPlacement([web, mode], {
+      excludeMode: true,
+    });
+
+    expect(withoutMode.footer).toEqual([]);
+    expect(withoutMode.picker.map((option) => option.id)).toEqual(["web"]);
   });
 
   it("reads the value each option will have on the next turn", () => {

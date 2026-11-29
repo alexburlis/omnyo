@@ -8,6 +8,7 @@ import {
   ANTIGRAVITY_ORCHESTRATOR_MODEL_ID,
   ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID,
   ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID,
+  antigravityExecutionModeForPolicy,
   buildAntigravityModelCatalog,
   buildAntigravityOrchestratorAcpConfigOptions,
   isAntigravityOrchestratorModelId,
@@ -292,10 +293,32 @@ describe("antigravity orchestrator catalog and settings", () => {
     }
   });
 
-  it("builds ACP config options including optional mode for stream-json sessions", () => {
+  it("maps built-in permission and plan policies to Antigravity execution modes", () => {
+    expect(
+      antigravityExecutionModeForPolicy({ permissionMode: "accept-edits" }),
+    ).toBe("accept-edits");
+    expect(antigravityExecutionModeForPolicy({ permissionMode: "auto" })).toBe(
+      "auto",
+    );
+    expect(antigravityExecutionModeForPolicy({ permissionMode: "full" })).toBe(
+      "default",
+    );
+    expect(
+      antigravityExecutionModeForPolicy({
+        permissionMode: "full",
+        promptMode: "plan",
+      }),
+    ).toBe("plan");
+    expect(
+      antigravityExecutionModeForPolicy({
+        permissionMode: "accept-edits",
+        promptMode: "plan",
+      }),
+    ).toBe("plan");
+  });
+
+  it("builds ACP config options without a separate mode option for stream-json sessions", () => {
     const options = buildAntigravityOrchestratorAcpConfigOptions({
-      includeModeOption: true,
-      currentMode: "plan",
       sessionOptions: {
         [ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID]: "gemini-4-neon",
         [ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID]: "xhigh",
@@ -305,11 +328,11 @@ describe("antigravity orchestrator catalog and settings", () => {
     });
 
     expect(options.map((o) => [o.id, o.currentValue])).toEqual([
-      ["mode", "plan"],
       [ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID, "gemini-4-neon"],
       [ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID, "xhigh"],
       [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID, "gemini-4-carbon"],
       [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID, "medium"],
     ]);
+    expect(options.find((o) => o.id === "mode")).toBeUndefined();
   });
 });

@@ -39,6 +39,31 @@ describe("antigravity stream connection", () => {
     expect(args).not.toContain("acp");
   });
 
+  it("maps permissionMode and promptMode into stream-json CLI flags", () => {
+    const base = {
+      cwd: "/tmp/work",
+      orchestratorModelSlug: "gemini-pro-orchestrator-neon",
+      settingsJson: "{}",
+    };
+
+    expect(
+      buildAntigravityStreamArgs({ ...base, permissionMode: "accept-edits" }),
+    ).toEqual(expect.arrayContaining(["--mode", "accept-edits"]));
+
+    expect(
+      buildAntigravityStreamArgs({ ...base, permissionMode: "auto" }),
+    ).toEqual(expect.arrayContaining(["--mode", "auto"]));
+
+    const planArgs = buildAntigravityStreamArgs({
+      ...base,
+      permissionMode: "full",
+      promptMode: "plan",
+    });
+
+    expect(planArgs).toEqual(expect.arrayContaining(["--mode", "plan"]));
+    expect(planArgs).not.toContain("--dangerously-skip-permissions");
+  });
+
   it("formats text and file links for stream-json stdin messages", () => {
     expect(
       formatAntigravityStreamPromptContent([
@@ -86,16 +111,7 @@ describe("antigravity stream connection", () => {
       orchestratorModelSlug: "gemini-pro-orchestrator-neon",
       settingsJson: "{}",
       permissionMode: "accept-edits",
-      configOptions: [
-        {
-          id: "mode",
-          name: "Mode",
-          category: "mode",
-          type: "select",
-          currentValue: "default",
-          options: [{ value: "default", name: "Default" }],
-        },
-      ],
+      configOptions: [],
       onNotification: (method, params) => {
         notifications.push({ method, params });
       },

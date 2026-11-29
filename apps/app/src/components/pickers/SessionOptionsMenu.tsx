@@ -116,14 +116,18 @@ export function sessionOptionViewSelections(
 
 export function splitSessionOptionsByPlacement(
   options: readonly ThreadTimelineSessionOption[],
+  placementOptions?: { excludeMode?: boolean | undefined },
 ): {
   footer: ThreadTimelineSessionOption[];
   picker: ThreadTimelineSessionOption[];
 } {
   return {
-    footer: options.filter(
-      (option) => option.category === SESSION_OPTION_MODE_CATEGORY,
-    ),
+    footer:
+      placementOptions?.excludeMode === true
+        ? []
+        : options.filter(
+            (option) => option.category === SESSION_OPTION_MODE_CATEGORY,
+          ),
     picker: options.filter(
       (option) => option.category !== SESSION_OPTION_MODE_CATEGORY,
     ),

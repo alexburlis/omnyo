@@ -211,6 +211,9 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     providerInstallation: true,
     supportsManualCompaction: true,
     fork: "none",
+    permissionModes: ["accept-edits", "auto", "full"],
+    composerActions: ["plan"],
+    planModeCopy: "Antigravity will plan without normal full-access execution.",
     reasoningLevels: ["low", "medium", "high", "xhigh"],
     launch: {
       displayName: "Antigravity",

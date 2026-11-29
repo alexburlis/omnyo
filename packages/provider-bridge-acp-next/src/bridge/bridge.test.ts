@@ -13,7 +13,12 @@ import { dirname, join, resolve, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStandaloneBuiltinCompactCommandInput } from "@omnyo/domain";
-import type { DynamicTool, ReasoningLevel } from "@omnyo/domain";
+import type {
+  DynamicTool,
+  PermissionMode,
+  PromptMode,
+  ReasoningLevel,
+} from "@omnyo/domain";
 import {
   BRIDGE_JSON_RPC_ERRORS,
   PROVIDER_BRIDGE_PROTOCOL_VERSION,
@@ -164,7 +169,8 @@ function omnyoThreadIdFor(providerThreadId: string): string {
 const CLIENT_REQUEST_ID = "creq_abcdefghjk";
 
 function executionOptions(args: {
-  permissionMode?: "accept-edits" | "full";
+  permissionMode?: PermissionMode;
+  promptMode?: PromptMode;
   permissionEscalation?: "ask" | "deny" | null;
   envVars?: Record<string, string>;
   instructions?: string;
@@ -172,6 +178,7 @@ function executionOptions(args: {
   reasoningLevel?: ReasoningLevel;
   serviceTier?: "default" | "fast";
   providerOptions?: Record<string, unknown>;
+  sessionOptions?: Record<string, string | boolean>;
 }): Record<string, unknown> {
   const permissionMode = args.permissionMode ?? "full";
 
@@ -183,12 +190,21 @@ function executionOptions(args: {
           approvalReviewer: null,
           permissionEscalation: null,
         }
-      : {
-          permissionMode: "accept-edits",
-          permissionScope: "workspace",
-          approvalReviewer: "user",
-          permissionEscalation: args.permissionEscalation ?? "ask",
-        }),
+      : permissionMode === "auto"
+        ? {
+            permissionMode: "auto",
+            permissionScope: "workspace",
+            approvalReviewer: "automatic",
+            permissionEscalation: args.permissionEscalation ?? "ask",
+          }
+        : {
+            permissionMode: "accept-edits",
+            permissionScope: "workspace",
+            approvalReviewer: "user",
+            permissionEscalation: args.permissionEscalation ?? "ask",
+          }),
+    ...(args.promptMode ? { promptMode: args.promptMode } : {}),
+    ...(args.sessionOptions ? { sessionOptions: args.sessionOptions } : {}),
     ...(args.envVars ? { envVars: args.envVars } : {}),
     ...(args.instructions ? { instructions: args.instructions } : {}),
     ...(args.model ? { model: args.model } : {}),
@@ -269,7 +285,8 @@ function launchProviderOptions(args: AgentLaunchArgs): Record<string, unknown> {
 }
 
 interface StartThreadArgs extends AgentLaunchArgs {
-  permissionMode?: "accept-edits" | "full";
+  permissionMode?: PermissionMode;
+  promptMode?: PromptMode;
   permissionEscalation?: "ask" | "deny" | null;
   instructions?: string;
   dynamicTools?: DynamicTool[];
@@ -6292,4 +6309,131 @@ describe("acp bridge: live session state", () => {
       error: "Dynamic tool request too large",
     });
   });
+
+  it("hides the separate mode option and drives Antigravity mode from Omnyo access policy and plan mode", async () => {
+    const requestLog = join(workspaceDir, "agy-requests.log");
+
+    const launchArgs: AgentLaunchArgs = {
+      dialectId: "antigravity",
+      permissionCli: {
+        full: ["--dangerously-skip-permissions"],
+        insertAfterArgs: 1,
+      },
+      envVars: {
+        FAKE_ACP_ANTIGRAVITY_MODE_CONFIG: "1",
+        FAKE_ACP_LOAD_SESSION: "1",
+        FAKE_ACP_REQUEST_LOG: requestLog,
+      },
+    };
+
+    const antigravityModelsResponse = await waitForResponse(
+      sendModelList(launchArgs),
+    );
+
+    const antigravityModels = (
+      antigravityModelsResponse.result as {
+        models: {
+          id: string;
+          sessionOptions?: { id: string }[];
+        }[];
+      }
+    ).models;
+
+    expect(
+      antigravityModels.flatMap((model) =>
+        (model.sessionOptions ?? []).map((option) => option.id),
+      ),
+    ).not.toContain("mode");
+    expect(
+      antigravityModels[0]?.sessionOptions?.map((option) => option.id),
+    ).toEqual(expect.arrayContaining(["web"]));
+
+    const { providerThreadId } = await startThread({
+      ...launchArgs,
+      permissionMode: "auto",
+    });
+
+    const publishedOptionIds = threadStates("core/session-options").flatMap(
+      (state) =>
+        (state as { options: { id: string }[] }).options.map(
+          (option) => option.id,
+        ),
+    );
+
+    expect(publishedOptionIds).not.toContain("mode");
+    expect(publishedOptionIds).toContain("web");
+    expect(setConfigRequests(requestLog)).toContainEqual({
+      sessionId: providerThreadId,
+      configId: "mode",
+      value: "auto",
+    });
+
+    const providerOpts = launchProviderOptions(launchArgs);
+
+    const probePolicy = async (args: {
+      permissionMode: PermissionMode;
+      promptMode?: PromptMode;
+      sessionOptions?: Record<string, string | boolean>;
+    }) => {
+      await completeTurnWith(
+        providerThreadId,
+        "echo-antigravity-mode-and-argv",
+        executionOptions({
+          ...args,
+          providerOptions: providerOpts,
+          envVars: launchArgs.envVars,
+        }),
+      );
+
+      const text = agentMessageTexts().at(-1);
+
+      if (!text) {
+        throw new Error("Expected agent mode/argv probe message");
+      }
+
+      return z
+        .object({
+          mode: z.string(),
+          argv: z.array(z.string()),
+        })
+        .parse(JSON.parse(text));
+    };
+
+    const autoProbe = await probePolicy({ permissionMode: "auto" });
+    expect(autoProbe.mode).toBe("auto");
+    expect(autoProbe.argv).not.toContain("--dangerously-skip-permissions");
+
+    const acceptEditsProbe = await probePolicy({
+      permissionMode: "accept-edits",
+      sessionOptions: { mode: "plan" },
+    });
+
+    expect(acceptEditsProbe.mode).toBe("accept-edits");
+    expect(acceptEditsProbe.argv).not.toContain(
+      "--dangerously-skip-permissions",
+    );
+
+    const planProbe = await probePolicy({
+      permissionMode: "full",
+      promptMode: "plan",
+    });
+
+    expect(planProbe.mode).toBe("plan");
+    expect(planProbe.argv).not.toContain("--dangerously-skip-permissions");
+
+    const fullProbe = await probePolicy({ permissionMode: "full" });
+
+    expect(fullProbe.mode).toBe("default");
+    expect(fullProbe.argv).toContain("--dangerously-skip-permissions");
+
+    const planAfterFullProbe = await probePolicy({
+      permissionMode: "full",
+      promptMode: "plan",
+    });
+
+    expect(planAfterFullProbe.mode).toBe("plan");
+    expect(planAfterFullProbe.argv).not.toContain(
+      "--dangerously-skip-permissions",
+    );
+  }, 20_000);
 });

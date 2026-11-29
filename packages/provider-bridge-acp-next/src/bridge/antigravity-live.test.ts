@@ -229,9 +229,7 @@ describe.skipIf(AGY_EXECUTABLE === undefined)(
           (option) => option.id === "mode",
         );
 
-        expect(modeOption?.values?.map((value) => value.id)).toEqual(
-          expect.arrayContaining(["default", "accept-edits", "auto", "plan"]),
-        );
+        expect(modeOption).toBeUndefined();
 
         const flashCatalogResponse = await waitForResponse(
           sendRequest("model/list", {
@@ -307,10 +305,10 @@ describe.skipIf(AGY_EXECUTABLE === undefined)(
               model: "gemini-3.8-flash",
               reasoningLevel: "low",
               permissionMode: "accept-edits",
+              promptMode: "plan",
               permissionScope: "workspace",
               approvalReviewer: "user",
               permissionEscalation: "ask",
-              sessionOptions: { mode: "plan" },
               providerOptions: { acpLaunchSpec: ANTIGRAVITY_LAUNCH_SPEC },
             },
           }),
@@ -337,11 +335,17 @@ describe.skipIf(AGY_EXECUTABLE === undefined)(
             : [],
         );
 
-        expect(sessionOptionStates.at(-1)).toMatchObject({
-          options: expect.arrayContaining([
-            expect.objectContaining({ id: "mode", value: "plan" }),
-          ]),
-        });
+        for (const payload of sessionOptionStates) {
+          const parsedPayload = z
+            .object({
+              options: z.array(z.object({ id: z.string() }).passthrough()),
+            })
+            .parse(payload);
+
+          expect(
+            parsedPayload.options.find((option) => option.id === "mode"),
+          ).toBeUndefined();
+        }
 
         const textsByItemId = new Map<string, string>();
 

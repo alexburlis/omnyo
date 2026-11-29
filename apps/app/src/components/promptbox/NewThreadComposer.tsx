@@ -1072,6 +1072,10 @@ export function NewThreadComposer({
 
   const selectedThreadModel = activeModel?.model ?? selectedModel;
 
+  const builtInPolicyOwnsMode =
+    permissionModeOptions.some((option) => option.value === "auto") &&
+    selectedProviderComposerActions.some((action) => action.kind === "plan");
+
   const placedSessionOptions = useMemo(
     () =>
       splitSessionOptionsByPlacement(
@@ -1080,9 +1084,11 @@ export function NewThreadComposer({
           sessionOptionSelections,
           activeModel?.sessionOptions ?? [],
         ),
+        { excludeMode: builtInPolicyOwnsMode },
       ),
     [
       activeModel?.sessionOptions,
+      builtInPolicyOwnsMode,
       declaredSessionOptions,
       sessionOptionSelections,
     ],

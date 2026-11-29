@@ -37,10 +37,15 @@ const acceptNativeReasoning =
 
 const sessionOptionsConfig = process.env.FAKE_ACP_SESSION_OPTIONS === "1";
 
+const antigravityModeConfig =
+  process.env.FAKE_ACP_ANTIGRAVITY_MODE_CONFIG === "1";
+
 const sessionOptionRejectedValue =
   process.env.FAKE_ACP_SESSION_OPTION_REJECTED_VALUE;
 
 let selectedApproach = "build";
+
+let selectedAntigravityMode = "default";
 
 let webSearchEnabled = false;
 
@@ -347,6 +352,30 @@ function sessionOptionConfigOptions() {
 function configOptions() {
   if (cursorParameterizedModels) {
     return cursorConfigOptions();
+  }
+
+  if (antigravityModeConfig) {
+    return [
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        type: "select",
+        currentValue: selectedAntigravityMode,
+        options: [
+          { value: "default", name: "Default" },
+          { value: "accept-edits", name: "Accept edits" },
+          { value: "auto", name: "Auto" },
+          { value: "plan", name: "Plan" },
+        ],
+      },
+      {
+        id: "web",
+        name: "Web search",
+        type: "boolean",
+        currentValue: webSearchEnabled,
+      },
+    ];
   }
 
   if (sessionOptionsConfig) {
@@ -786,6 +815,15 @@ async function handlePrompt(message) {
     );
   } else if (text.includes("echo-argv")) {
     notifyUpdate(messageChunk(`argv:${process.argv.slice(2).join(" ")}`));
+  } else if (text.includes("echo-antigravity-mode-and-argv")) {
+    notifyUpdate(
+      messageChunk(
+        JSON.stringify({
+          mode: selectedAntigravityMode,
+          argv: process.argv.slice(2),
+        }),
+      ),
+    );
   } else if (text.includes("self-switch-model")) {
     selectedModel = "fake/strong";
     notifyUpdate({ sessionUpdate: "config_option_update", ...configState() });
@@ -1251,6 +1289,26 @@ async function handleMessage(message) {
 
         selectedFast = value;
         saveSettings();
+        send({ jsonrpc: "2.0", id: message.id, result: configState() });
+
+        return;
+      }
+
+      if (configId === "mode" && antigravityModeConfig) {
+        if (
+          typeof value !== "string" ||
+          !["default", "accept-edits", "auto", "plan"].includes(value)
+        ) {
+          send({
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32602, message: `mode not found: ${value}` },
+          });
+
+          return;
+        }
+
+        selectedAntigravityMode = value;
         send({ jsonrpc: "2.0", id: message.id, result: configState() });
 
         return;
