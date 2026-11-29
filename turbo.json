@@ -591,6 +591,7 @@
         "$TURBO_ROOT$/scripts/*.mjs",
         "$TURBO_ROOT$/turbo.json",
         "$TURBO_ROOT$/plugins/*/package.json",
+        "$TURBO_ROOT$/standalone-plugins/*/package.json",
         "$TURBO_ROOT$/plugins/plugin-api-docs/src/first-party-plugins.json",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
@@ -1121,6 +1122,9 @@
       ],
       "outputs": [".vitest-report/**"]
     },
+    "omnyo-plugin-branch-tree#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
     "omnyo-plugin-browser-automation#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
@@ -1137,6 +1141,53 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-canvas#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-canvas#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-chat-groups#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-chat-topics#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-chat-topics#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-chief#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-chief#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-chime-local#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-chime-local#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
       ],
       "outputs": [".vitest-report/**"]
     },
@@ -1177,6 +1228,17 @@
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-custom-instructions#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-decisions#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-decisions#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
@@ -1269,6 +1331,39 @@
       ],
       "outputs": [".vitest-report/**"]
     },
+    "omnyo-plugin-fastloop#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-fastloop#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-glance#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-glance#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-inline-ui#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-inline-ui#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
     "omnyo-plugin-inline-vis#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
@@ -1306,6 +1401,20 @@
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
       "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-leftover-processes#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-leftover-processes#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-local-voice#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-memory#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
@@ -1547,6 +1656,17 @@
       ],
       "outputs": [".vitest-report/**"]
     },
+    "omnyo-plugin-project-actions#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-project-actions#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
     "omnyo-plugin-provider-claude-code#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
@@ -1600,6 +1720,17 @@
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-provider-retry#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-pursue#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-pursue#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
@@ -1681,6 +1812,28 @@
       ],
       "outputs": [".vitest-report/**"]
     },
+    "omnyo-plugin-self-improvement#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-self-improvement#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-sentry#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-sentry#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
     "omnyo-plugin-side-chat#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
@@ -1719,7 +1872,43 @@
       ],
       "outputs": [".vitest-report/**"]
     },
+    "omnyo-plugin-skill-discovery#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
     "omnyo-plugin-slack-bot#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-smart-queues#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-smart-queues#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-state-machines#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-state-machines#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-stats#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-stats#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
@@ -1787,6 +1976,28 @@
       ],
       "outputs": [".vitest-report/**"]
     },
+    "omnyo-plugin-tidy#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-tidy#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-workdesk#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-workdesk#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
     "omnyo-plugin-workflows#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
@@ -1803,6 +2014,17 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [".vitest-report/**"]
+    },
+    "omnyo-plugin-workspace-github#typecheck": {
+      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
+    },
+    "omnyo-plugin-workspace-github#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@omnyo/plugin-sdk#build",
+        "topo"
       ],
       "outputs": [".vitest-report/**"]
     },

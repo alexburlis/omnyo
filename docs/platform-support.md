@@ -221,12 +221,11 @@ rebuild the native dependency, for example `npm rebuild better-sqlite3`.
 ## CI And Validation
 
 - Public GitHub Actions CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
-  runs on Ubuntu with Node.js 22 as the required support gate for formatting,
-  linting, typechecking, root script tests, forkable plugin checks, and the
-  sharded workspace test suites (including isolated local server-move
-  integration tests).
-- Change selection uses `scripts/plan-ci.mjs` and `scripts/ci-test-shards.json`
-  on pull requests and runs full coverage on `main` pushes and manual
-  dispatches.
-- `apps/mobile` typecheck, lint, and unit tests run inside the Ubuntu `Checks`
-  and `Tests` jobs like every other workspace package.
+  runs a single `Checks` job on Ubuntu with Node.js 22 on `push` to `main`,
+  pull requests, and manual dispatches. It verifies source NUL bytes, Turbo
+  plugin task sync, formatting, linting, typechecking, and root script tests.
+- Full sharded workspace test suites (`pnpm test:full`) and forkable plugin
+  checks (`pnpm check:plugin-forks`) are run locally or on demand rather than on
+  every CI push.
+- `apps/mobile` typecheck and lint run inside the Ubuntu `Checks` job like every
+  other workspace package.

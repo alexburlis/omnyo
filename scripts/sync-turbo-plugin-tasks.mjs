@@ -5,7 +5,12 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-const PLUGIN_SCAN_ROOTS = ["plugins", "examples/plugins", "tests"];
+const PLUGIN_SCAN_ROOTS = [
+  "plugins",
+  "examples/plugins",
+  "standalone-plugins",
+  "tests",
+];
 
 const BEGIN_MARKER = "    // ---- BEGIN GENERATED PLUGIN TASKS ----";
 
