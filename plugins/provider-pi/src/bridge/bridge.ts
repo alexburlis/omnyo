@@ -8,33 +8,21 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   BRIDGE_JSON_RPC_ERRORS,
-  BRIDGE_NOTIFICATION_METHODS,
   PROVIDER_BRIDGE_PROTOCOL_VERSION,
   THREAD_DELTA_GRAMMAR_V3,
-  THREAD_DELTA_NOTIFICATION_METHOD,
   buildShellEnvOverrides,
-  createBridgeIo,
-  createBridgeLineHandler,
   createPendingToolCallTracker,
-  decodeBridgeJsonRpcResponse,
-  experimental_createBridgeCommandDecoder,
-  experimental_defineProviderBridge,
-  initializeParamsSchema,
-  providerInstallationRunParamsSchema,
-  providerInstallationStatusParamsSchema,
-  providerMaintenanceParamsSchema,
+  experimental_STANDARD_BRIDGE_COMMAND_PARAMS,
+  experimental_createBridgeRuntime,
+  experimental_createStandardBridgeCommandSchema,
   isStandaloneBuiltinCompactCommand,
-  modelListParamsSchema,
-  runBridgeRequest,
-  skillsConfigureParamsSchema,
   threadDiscardParamsSchema,
   threadForkParamsSchema,
-  threadResumeParamsSchema,
   threadStartParamsSchema,
   threadStopParamsSchema,
   turnStartParamsSchema,
   turnSteerParamsSchema,
-  type BridgeToolCallRequest,
+  type BridgeCommandDiscriminatedUnion,
   type InitializeResult,
   type ThreadDelta,
   type ThreadEventContextWindowUsage,
@@ -52,7 +40,6 @@ import {
   createExtensionUiCoordinator,
   type ExtensionUiCoordinator,
 } from "./extension-ui.js";
-import { type InteractionUiRequest } from "../extension-ui-contract.js";
 import {
   getPiInstallGate,
   getPiProviderInstallationRun,
@@ -76,66 +63,33 @@ import {
 } from "./session-paths.js";
 import { extractPiPromptInput } from "./turn-input.js";
 
-const piCommandSchema = z.discriminatedUnion("method", [
-  z.object({
-    method: z.literal("initialize"),
-    params: initializeParamsSchema,
-  }),
-  z.object({ method: z.literal("model/list"), params: modelListParamsSchema }),
-  z.object({
-    method: z.literal("provider/health"),
-    params: providerMaintenanceParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/usage"),
-    params: providerMaintenanceParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/installation/status"),
-    params: providerInstallationStatusParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/installation/run"),
-    params: providerInstallationRunParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/start"),
-    params: threadStartParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/resume"),
-    params: threadResumeParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/fork"),
-    params: threadForkParamsSchema,
-  }),
-  z.object({ method: z.literal("turn/start"), params: turnStartParamsSchema }),
-  z.object({ method: z.literal("turn/steer"), params: turnSteerParamsSchema }),
-  z.object({
-    method: z.literal("thread/stop"),
-    params: threadStopParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/discard"),
-    params: threadDiscardParamsSchema,
-  }),
-  z.object({
-    method: z.literal("skills/configure"),
-    params: skillsConfigureParamsSchema,
-  }),
-]);
+const PI_COMMAND_METHODS = [
+  "initialize",
+  "model/list",
+  "provider/health",
+  "provider/usage",
+  "provider/installation/status",
+  "provider/installation/run",
+  "thread/start",
+  "thread/resume",
+  "thread/fork",
+  "turn/start",
+  "turn/steer",
+  "thread/stop",
+  "thread/discard",
+  "skills/configure",
+] as const;
 
-type PiCommand = z.infer<typeof piCommandSchema>;
+type PiCommand = {
+  [M in (typeof PI_COMMAND_METHODS)[number]]: {
+    method: M;
+    params: z.infer<(typeof experimental_STANDARD_BRIDGE_COMMAND_PARAMS)[M]>;
+  };
+}[(typeof PI_COMMAND_METHODS)[number]];
 
-const decodePiJsonRpcRequest =
-  experimental_createBridgeCommandDecoder(piCommandSchema);
-
-interface BridgeEventNotification {
-  jsonrpc: "2.0";
-  method: string;
-  params: Record<string, unknown>;
-}
+const piCommandSchema = experimental_createStandardBridgeCommandSchema(
+  PI_COMMAND_METHODS,
+) as BridgeCommandDiscriminatedUnion<PiCommand>;
 
 interface CurrentThreadSessionArgs {
   sessionSerial: number;
@@ -156,9 +110,35 @@ let sessionSerialCounter = 0;
 
 const THREAD_STOP_CLOSE_TIMEOUT_MS = 8_000;
 
-const { send, sendResult, sendError } = createBridgeIo<
-  BridgeEventNotification | BridgeToolCallRequest | InteractionUiRequest
->();
+const SHUTDOWN_MESSAGE_BY_REASON = {
+  close: "Pi bridge shutting down while tool call was pending",
+  sigterm: "Pi bridge terminated while tool call was pending",
+  sigint: "Pi bridge interrupted while tool call was pending",
+} as const;
+
+const bridgeRuntime = experimental_createBridgeRuntime({
+  commandSchema: piCommandSchema,
+  handleRequest,
+  onResponse: (response) =>
+    extensionUi.handleRuntimeResponse(response) ||
+    handleToolCallResponse(response),
+  onStart: (context) => {
+    bridgeDataDir = context.dataDir;
+    scratchDir = join(context.tempDir, "pi");
+    scratchDirIsPrivate = false;
+    mkdirSync(scratchDir, { recursive: true });
+  },
+  onShutdown: (reason) => {
+    void closeThreadSessionsGracefully(SHUTDOWN_MESSAGE_BY_REASON[reason])
+      .catch(() => undefined)
+      .then(() => closeAllPiCatalogs().catch(() => undefined))
+      .finally(() => {
+        process.exit(0);
+      });
+  },
+});
+
+const { send, sendResult, sendError } = bridgeRuntime;
 
 const sessions = new Map<string, ThreadSession>();
 
@@ -281,15 +261,7 @@ function sendThreadDeltas(
   threadId: string,
   deltas: readonly ThreadDelta[],
 ): void {
-  if (deltas.length === 0) {
-    return;
-  }
-
-  send({
-    jsonrpc: "2.0",
-    method: THREAD_DELTA_NOTIFICATION_METHOD,
-    params: { threadId, deltas: [...deltas] },
-  });
+  bridgeRuntime.sendThreadDeltas(threadId, deltas);
 }
 
 function emitForSession(
@@ -307,10 +279,10 @@ function emitForSession(
 }
 
 function sendThreadIdentity(threadId: string, providerThreadId: string): void {
-  send({
-    jsonrpc: "2.0",
-    method: BRIDGE_NOTIFICATION_METHODS.threadIdentity,
-    params: { threadId, providerThreadId, sessionRestorable: true },
+  bridgeRuntime.sendThreadIdentity({
+    threadId,
+    providerThreadId,
+    sessionRestorable: true,
   });
 }
 
@@ -319,11 +291,7 @@ function sendSessionScopedError(
   providerThreadId: string,
   message: string,
 ): void {
-  send({
-    jsonrpc: "2.0",
-    method: BRIDGE_NOTIFICATION_METHODS.error,
-    params: { threadId, providerThreadId, message },
-  });
+  bridgeRuntime.emitSessionError({ threadId, providerThreadId, message });
 }
 
 function emitSessionError(
@@ -1110,16 +1078,12 @@ async function reconcileTurnOptions(
 
   sendThreadIdentity(threadId, replacement.providerThreadId);
   sendSessionResetBoundary(threadId);
-  send({
-    jsonrpc: "2.0",
-    method: BRIDGE_NOTIFICATION_METHODS.sessionReplaced,
-    params: {
-      threadId,
-      providerThreadId: replacement.providerThreadId,
-      reason:
-        "Execution settings changed; the pi session was rebuilt to apply them.",
-      contextLost: false,
-    },
+  bridgeRuntime.sendSessionReplaced({
+    threadId,
+    providerThreadId: replacement.providerThreadId,
+    reason:
+      "Execution settings changed; the pi session was rebuilt to apply them.",
+    contextLost: false,
   });
 
   return replacement;
@@ -1276,49 +1240,7 @@ async function handleThreadDiscard(
   return { ok: true };
 }
 
-function handleParsedMessage(parsed: unknown): void {
-  const response = decodeBridgeJsonRpcResponse(parsed);
-
-  if (response) {
-    if (extensionUi.handleRuntimeResponse(response)) {
-      return;
-    }
-
-    if (handleToolCallResponse(response)) {
-      return;
-    }
-  }
-
-  const decoded = decodePiJsonRpcRequest(parsed);
-
-  if (decoded.kind === "ignored") {
-    return;
-  }
-
-  if (decoded.kind === "unknown-method") {
-    sendError(
-      decoded.id,
-      BRIDGE_JSON_RPC_ERRORS.METHOD_NOT_FOUND,
-      `Unknown method "${decoded.method}"`,
-    );
-
-    return;
-  }
-
-  if (decoded.kind === "invalid-params") {
-    sendError(
-      decoded.id,
-      BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS,
-      `Invalid params for "${decoded.method}": ${decoded.issues}`,
-    );
-
-    return;
-  }
-
-  runBridgeRequest({ request: decoded.request, handleRequest, sendError });
-}
-
-export const handleLine = createBridgeLineHandler({ handleParsedMessage });
+export const handleLine = bridgeRuntime.handleLine;
 
 /** @internal Test inspection: where this process writes its scratch files. */
 export function experimental_scratchDirForTests(): string {
@@ -1343,37 +1265,4 @@ export async function experimental_closeAllForTests(): Promise<void> {
   }
 }
 
-let shuttingDown = false;
-
-function shutdownBridge(message: string): void {
-  if (shuttingDown) {
-    return;
-  }
-
-  shuttingDown = true;
-  void closeThreadSessionsGracefully(message)
-    .catch(() => undefined)
-    .then(() => closeAllPiCatalogs().catch(() => undefined))
-    .finally(() => {
-      process.exit(0);
-    });
-}
-
-export const experimental_providerBridge = experimental_defineProviderBridge({
-  handleLine,
-  start: (context) => {
-    bridgeDataDir = context.dataDir;
-    scratchDir = join(context.tempDir, "pi");
-    scratchDirIsPrivate = false;
-    mkdirSync(scratchDir, { recursive: true });
-  },
-  onClose: () => {
-    shutdownBridge("Pi bridge shutting down while tool call was pending");
-  },
-  onSigterm: () => {
-    shutdownBridge("Pi bridge terminated while tool call was pending");
-  },
-  onSigint: () => {
-    shutdownBridge("Pi bridge interrupted while tool call was pending");
-  },
-});
+export const experimental_providerBridge = bridgeRuntime.providerBridge;

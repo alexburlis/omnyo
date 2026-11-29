@@ -1,4 +1,5 @@
 import {
+  experimental_classifyHttpErrorCategory,
   type ProviderErrorCategory,
   type ProviderErrorInfo,
 } from "@omnyo/plugin-sdk/provider-bridge";
@@ -12,36 +13,6 @@ interface BuildClaudeProviderErrorInfoArgs {
   httpStatusCode?: number | null;
   resultSubtype?: string;
   detail?: string;
-}
-
-function getProviderErrorCategoryFromHttpStatus(
-  httpStatusCode: number,
-): ProviderErrorCategory {
-  if (httpStatusCode === 402) {
-    return "billing";
-  }
-
-  if (httpStatusCode === 401 || httpStatusCode === 403) {
-    return "unauthorized";
-  }
-
-  if (httpStatusCode === 429) {
-    return "rate-limit";
-  }
-
-  if (httpStatusCode === 529) {
-    return "overloaded";
-  }
-
-  if (httpStatusCode >= 400 && httpStatusCode < 500) {
-    return "bad-request";
-  }
-
-  if (httpStatusCode >= 500 && httpStatusCode < 600) {
-    return "internal";
-  }
-
-  return "unknown";
 }
 
 function getProviderErrorCategoryFromClaudeCode(
@@ -69,7 +40,7 @@ function getProviderErrorCategoryFromClaudeCode(
       return "max-output-tokens";
     case "unknown":
       return httpStatusCode !== null
-        ? getProviderErrorCategoryFromHttpStatus(httpStatusCode)
+        ? experimental_classifyHttpErrorCategory(httpStatusCode)
         : "unknown";
   }
 }
@@ -131,7 +102,7 @@ export function buildClaudeProviderErrorInfo(
     args.code !== undefined
       ? getProviderErrorCategoryFromClaudeCode(args.code, httpStatusCode)
       : httpStatusCode !== null
-        ? getProviderErrorCategoryFromHttpStatus(httpStatusCode)
+        ? experimental_classifyHttpErrorCategory(httpStatusCode)
         : resultSubtype
           ? getProviderErrorCategoryFromClaudeResultSubtype(resultSubtype)
           : "unknown";

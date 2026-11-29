@@ -37,30 +37,28 @@ const PLUGIN_ID = "provider-retry";
 
 type RateLimits = NonNullable<PluginTurnFailedEvent["rateLimits"]>;
 
-function rateLimits(overrides: Partial<RateLimits> = {}): RateLimits {
-  return {
-    providerId: "codex",
-    status: "blocked",
-    kind: "subscription-window",
-    windows: [
-      {
-        providerKey: "primary",
-        label: "Current session",
-        status: "blocked",
-        resetsAtMs: RESET_AT_MS,
-      },
-    ],
-    reachedReason: "rate_limit_reached",
-    overageStatus: null,
-    overageReason: null,
-    ...overrides,
-  };
-}
+const rateLimits = (overrides: Partial<RateLimits> = {}): RateLimits => ({
+  providerId: "codex",
+  status: "blocked",
+  kind: "subscription-window",
+  windows: [
+    {
+      providerKey: "primary",
+      label: "Current session",
+      status: "blocked",
+      resetsAtMs: RESET_AT_MS,
+    },
+  ],
+  reachedReason: "rate_limit_reached",
+  overageStatus: null,
+  overageReason: null,
+  ...overrides,
+});
 
-function failure(
+const failure = (
   overrides: Partial<PluginTurnFailedEvent> = {},
-): PluginTurnFailedEvent {
-  return makeTurnFailedEvent({
+): PluginTurnFailedEvent =>
+  makeTurnFailedEvent({
     threadId: THREAD_ID,
     requestId: REQUEST_ID,
     errorInfo: {
@@ -71,12 +69,9 @@ function failure(
     rateLimits: rateLimits(),
     ...overrides,
   });
-}
 
-function overloadedFailure(
-  overrides: Partial<PluginTurnFailedEvent> = {},
-): PluginTurnFailedEvent {
-  return failure({
+const overloadedFailure = (overrides: Partial<PluginTurnFailedEvent> = {}) =>
+  failure({
     errorInfo: {
       category: "overloaded",
       providerCode: "serverOverloaded",
@@ -85,10 +80,9 @@ function overloadedFailure(
     rateLimits: null,
     ...overrides,
   });
-}
 
-function queuedRetry(overrides: Partial<QueueEntry> = {}): QueueEntry {
-  return makeQueueEntry({
+const queuedRetry = (overrides: Partial<QueueEntry> = {}): QueueEntry =>
+  makeQueueEntry({
     id: "queued_1",
     threadId: THREAD_ID,
     sendAt: RESET_AT_MS + RESET_BUFFER_MS,
@@ -101,7 +95,16 @@ function queuedRetry(overrides: Partial<QueueEntry> = {}): QueueEntry {
     },
     ...overrides,
   });
-}
+
+const decide = (overrides: Partial<Parameters<typeof decideRetry>[0]> = {}) =>
+  decideRetry({
+    availability: { kind: "not-routed" },
+    failure: failure(),
+    maximumWaitMs: null,
+    now: NOW_MS,
+    random: 0,
+    ...overrides,
+  });
 
 interface QueuedMessageTarget {
   threadId: string;
@@ -119,6 +122,22 @@ interface RetryRequest {
   reason?: string;
 }
 
+const poolAvailabilityPlugins = (
+  callRpc: () => Promise<RetryAvailability>,
+): NonNullable<CreateFakePluginHostOptions["sdk"]>["plugins"] => ({
+  experimental_discoverRpc: async () => [
+    {
+      pluginId: "account-pool",
+      displayName: "Account Pooler",
+      method: retryAvailabilityMethod,
+    },
+  ],
+  callRpc,
+});
+
+let activeHarnesses: Array<ReturnType<typeof createFakePluginHost>["harness"]> =
+  [];
+
 function createHost(
   queued: QueueEntry[] = [],
   plugins: NonNullable<CreateFakePluginHostOptions["sdk"]>["plugins"] = {
@@ -129,62 +148,58 @@ function createHost(
   const sent: QueuedMessageSend[] = [];
   const retries: RetryRequest[] = [];
 
-  const sdk: CreateFakePluginHostOptions["sdk"] = {
-    plugins,
-    threads: {
-      queue: { list: async () => queued },
-      retry: async (args: RetryRequest) => {
-        retries.push(args);
+  const host = createFakePluginHost({
+    pluginId: PLUGIN_ID,
+    sdk: {
+      plugins,
+      threads: {
+        queue: { list: async () => queued },
+        retry: async (args: RetryRequest) => {
+          retries.push(args);
 
-        return {
-          ok: true,
-          delivery: "queued",
-          turnRequestId: args.turnRequestId ?? REQUEST_ID,
-          attempt: 2,
-          queuedMessageId: "queued_1",
-          waitingOn: { kind: "time" },
-          sendAt: args.sendAt ?? null,
-        };
-      },
-      queuedMessages: {
-        delete: async (args: QueuedMessageTarget) => {
-          deleted.push(args);
-
-          return { ok: true };
+          return {
+            ok: true,
+            delivery: "queued",
+            turnRequestId: args.turnRequestId ?? REQUEST_ID,
+            attempt: 2,
+            queuedMessageId: "queued_1",
+            waitingOn: { kind: "time" },
+            sendAt: args.sendAt ?? null,
+          };
         },
-        send: async (args: QueuedMessageSend) => {
-          sent.push(args);
+        queuedMessages: {
+          delete: async (args: QueuedMessageTarget) => {
+            deleted.push(args);
 
-          return { ok: true };
+            return { ok: true };
+          },
+          send: async (args: QueuedMessageSend) => {
+            sent.push(args);
+
+            return { ok: true };
+          },
         },
       },
     },
-  };
+  });
 
-  return {
-    ...createFakePluginHost({ pluginId: PLUGIN_ID, sdk }),
-    deleted,
-    retries,
-    sent,
-  };
+  activeHarnesses.push(host.harness);
+
+  return { ...host, deleted, retries, sent };
 }
 
 describe("provider retry policy", () => {
   it.each(["stream-disconnected", "connection-failed"] as const)(
     "resumes a transient %s with bounded backoff",
     (category) => {
-      const decision = decideRetry({
-        availability: { kind: "not-routed" },
-        failure: failure({
-          errorInfo: { category, providerCode: null, httpStatusCode: null },
-          rateLimits: null,
+      expect(
+        decide({
+          failure: failure({
+            errorInfo: { category, providerCode: null, httpStatusCode: null },
+            rateLimits: null,
+          }),
         }),
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
-      });
-
-      expect(decision).toMatchObject({
+      ).toMatchObject({
         kind: "retry",
         sendAt: NOW_MS + OVERLOAD_RETRY_BASE_MS,
       });
@@ -210,47 +225,32 @@ describe("provider retry policy", () => {
   ])(
     "recovery eligibility for $category / $httpStatusCode",
     ({ category, httpStatusCode, retry }) => {
-      const input = {
-        availability: { kind: "not-routed" as const },
-        failure: failure({
-          errorInfo: { category, providerCode: null, httpStatusCode },
-          rateLimits: null,
-        }),
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
-      };
+      const f = failure({
+        errorInfo: { category, providerCode: null, httpStatusCode },
+        rateLimits: null,
+      });
 
-      expect(decideRetry(input).kind).toBe(retry ? "retry" : "decline");
+      expect(decide({ failure: f }).kind).toBe(retry ? "retry" : "decline");
       expect(
-        decideRetry({
-          ...input,
-          failure: { ...input.failure, attemptNumber: MAX_RETRY_ATTEMPTS },
-        }),
+        decide({ failure: { ...f, attemptNumber: MAX_RETRY_ATTEMPTS } }),
       ).toEqual({ kind: "decline", reason: "attempts-exhausted" });
     },
   );
 
   it("rechecks unknown account availability slowly and respects an explicit cap", () => {
-    const input = {
-      availability: {
-        kind: "unavailable" as const,
-        reason: "reset-unknown" as const,
-      },
-      failure: failure(),
-      maximumWaitMs: null,
-      now: NOW_MS,
-      random: 0,
+    const availability = {
+      kind: "unavailable" as const,
+      reason: "reset-unknown" as const,
     };
 
-    expect(decideRetry(input)).toEqual({
+    expect(decide({ availability })).toEqual({
       kind: "retry",
       sendAt: NOW_MS + OVERLOAD_SLOW_RETRY_INTERVAL_MS,
       reason: "Checking account availability",
     });
     expect(
-      decideRetry({
-        ...input,
+      decide({
+        availability,
         maximumWaitMs: 3_600_000,
         failure: failure({ attemptNumber: 5 }),
       }),
@@ -258,27 +258,13 @@ describe("provider retry policy", () => {
   });
 
   it("waits for the reported reset plus a buffer, jittered within its bound", () => {
-    const earliest = decideRetry({
-      availability: { kind: "not-routed" },
-      failure: failure(),
-      maximumWaitMs: null,
-      now: NOW_MS,
-      random: 0,
-    });
-
-    const latest = decideRetry({
-      availability: { kind: "not-routed" },
-      failure: failure(),
-      maximumWaitMs: null,
-      now: NOW_MS,
-      random: 0.999_999,
-    });
-
-    expect(earliest).toEqual({
+    expect(decide()).toEqual({
       kind: "retry",
       sendAt: RESET_AT_MS + RESET_BUFFER_MS,
       reason: "Rate limited",
     });
+
+    const latest = decide({ random: 0.999_999 });
     expect(latest.kind).toBe("retry");
 
     if (latest.kind !== "retry") return;
@@ -289,9 +275,8 @@ describe("provider retry policy", () => {
   });
 
   it("retries a temporary direct subscription limit without a reset time within its wait and attempt bounds", () => {
-    const decide = (attemptNumber: number, maximumWaitMs: number | null) =>
-      decideRetry({
-        availability: { kind: "not-routed" },
+    const evalLimit = (attemptNumber: number, maximumWaitMs: number | null) =>
+      decide({
         failure: failure({
           attemptNumber,
           rateLimits: rateLimits({
@@ -306,49 +291,44 @@ describe("provider retry policy", () => {
           }),
         }),
         maximumWaitMs,
-        now: NOW_MS,
         random: 0.5,
       });
 
     const delayMs =
       OVERLOAD_SLOW_RETRY_INTERVAL_MS + OVERLOAD_SLOW_RETRY_JITTER_MS / 2;
 
-    expect(decide(1, delayMs)).toEqual({
+    expect(evalLimit(1, delayMs)).toEqual({
       kind: "retry",
       sendAt: NOW_MS + delayMs,
       reason: "The account reset time is unknown",
     });
-    expect(decide(2, delayMs)).toEqual({
+    expect(evalLimit(2, delayMs)).toEqual({
       kind: "decline",
       reason: "beyond-maximum-wait",
     });
-    expect(decide(MAX_RETRY_ATTEMPTS, null)).toEqual({
+    expect(evalLimit(MAX_RETRY_ATTEMPTS, null)).toEqual({
       kind: "decline",
       reason: "attempts-exhausted",
     });
   });
 
   it("never schedules a retry in the past when the reset has already passed", () => {
-    const decision = decideRetry({
-      availability: { kind: "not-routed" },
-      failure: failure({
-        rateLimits: rateLimits({
-          windows: [
-            {
-              providerKey: "primary",
-              label: "Current session",
-              status: "blocked",
-              resetsAtMs: NOW_MS - 60_000,
-            },
-          ],
+    expect(
+      decide({
+        failure: failure({
+          rateLimits: rateLimits({
+            windows: [
+              {
+                providerKey: "primary",
+                label: "Current session",
+                status: "blocked",
+                resetsAtMs: NOW_MS - 60_000,
+              },
+            ],
+          }),
         }),
       }),
-      maximumWaitMs: null,
-      now: NOW_MS,
-      random: 0,
-    });
-
-    expect(decision).toEqual({
+    ).toEqual({
       kind: "retry",
       sendAt: NOW_MS + RESET_BUFFER_MS,
       reason: "Rate limited",
@@ -357,33 +337,28 @@ describe("provider retry policy", () => {
 
   it("waits for the latest blocked window, not the first to open", () => {
     const weekly = RESET_AT_MS + 48 * 60 * 60 * 1_000;
-
-    const decision = decideRetry({
-      availability: { kind: "not-routed" },
-      failure: failure({
-        rateLimits: rateLimits({
-          windows: [
-            {
-              providerKey: "session",
-              label: "Session",
-              status: "blocked",
-              resetsAtMs: RESET_AT_MS,
-            },
-            {
-              providerKey: "weekly",
-              label: "Weekly",
-              status: "blocked",
-              resetsAtMs: weekly,
-            },
-          ],
+    expect(
+      decide({
+        failure: failure({
+          rateLimits: rateLimits({
+            windows: [
+              {
+                providerKey: "session",
+                label: "Session",
+                status: "blocked",
+                resetsAtMs: RESET_AT_MS,
+              },
+              {
+                providerKey: "weekly",
+                label: "Weekly",
+                status: "blocked",
+                resetsAtMs: weekly,
+              },
+            ],
+          }),
         }),
       }),
-      maximumWaitMs: null,
-      now: NOW_MS,
-      random: 0,
-    });
-
-    expect(decision).toEqual({
+    ).toEqual({
       kind: "retry",
       sendAt: weekly + RESET_BUFFER_MS,
       reason: "Rate limited",
@@ -391,47 +366,23 @@ describe("provider retry policy", () => {
   });
 
   it("declines a reset beyond the configured maximum wait", () => {
-    expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
-        failure: failure(),
-        maximumWaitMs: 60 * 60 * 1_000,
-        now: NOW_MS,
-        random: 0,
-      }),
-    ).toEqual({ kind: "decline", reason: "beyond-maximum-wait" });
-    expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
-        failure: failure(),
-        maximumWaitMs: 24 * 60 * 60 * 1_000,
-        now: NOW_MS,
-        random: 0,
-      }).kind,
-    ).toBe("retry");
+    expect(decide({ maximumWaitMs: 60 * 60 * 1_000 })).toEqual({
+      kind: "decline",
+      reason: "beyond-maximum-wait",
+    });
+    expect(decide({ maximumWaitMs: 24 * 60 * 60 * 1_000 }).kind).toBe("retry");
   });
 
   it("retries overloads with exponential backoff and bounded jitter", () => {
     const overloaded = overloadedFailure();
-    expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
-        failure: overloaded,
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
-      }),
-    ).toEqual({
+    expect(decide({ failure: overloaded })).toEqual({
       kind: "retry",
       sendAt: NOW_MS + OVERLOAD_RETRY_BASE_MS,
       reason: "Provider overloaded",
     });
 
-    const fourthAttempt = decideRetry({
-      availability: { kind: "not-routed" },
+    const fourthAttempt = decide({
       failure: { ...overloaded, attemptNumber: 4 },
-      maximumWaitMs: null,
-      now: NOW_MS,
       random: 0.999_999,
     });
 
@@ -445,8 +396,7 @@ describe("provider retry policy", () => {
 
   it("declines failures that are not retryable, and limits that do not reset", () => {
     expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
+      decide({
         failure: failure({
           errorInfo: {
             category: "bad-request",
@@ -454,53 +404,29 @@ describe("provider retry policy", () => {
             httpStatusCode: 400,
           },
         }),
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
       }),
     ).toEqual({ kind: "decline", reason: "not-retryable" });
+    expect(decide({ failure: failure({ rateLimits: null }) })).toEqual({
+      kind: "decline",
+      reason: "no-rate-limit-state",
+    });
     expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
-        failure: failure({ rateLimits: null }),
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
-      }),
-    ).toEqual({ kind: "decline", reason: "no-rate-limit-state" });
-    expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
+      decide({
         failure: failure({ rateLimits: rateLimits({ kind: "credits" }) }),
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
       }),
     ).toEqual({ kind: "decline", reason: "not-resettable" });
   });
 
   it("keeps known-reset retries scheduled while bounding connection retries", () => {
     expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
-        failure: failure({ attemptNumber: MAX_RETRY_ATTEMPTS }),
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
-      }),
+      decide({ failure: failure({ attemptNumber: MAX_RETRY_ATTEMPTS }) }),
     ).toMatchObject({ kind: "retry", reason: "Rate limited" });
     expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
-        failure: failure({ attemptNumber: MAX_RETRY_ATTEMPTS - 1 }),
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
-      }).kind,
+      decide({ failure: failure({ attemptNumber: MAX_RETRY_ATTEMPTS - 1 }) })
+        .kind,
     ).toBe("retry");
     expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
+      decide({
         failure: failure({
           errorInfo: {
             category: "stream-disconnected",
@@ -510,51 +436,39 @@ describe("provider retry policy", () => {
           rateLimits: null,
           attemptNumber: MAX_RETRY_ATTEMPTS,
         }),
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
       }),
     ).toEqual({ kind: "decline", reason: "attempts-exhausted" });
   });
 
   it("keeps retrying a model at capacity every 15 minutes until the maximum wait", () => {
-    const decide = (attemptNumber: number, random = 0) =>
-      decideRetry({
-        availability: { kind: "not-routed" },
+    const evalOverload = (attemptNumber: number, random = 0) =>
+      decide({
         failure: overloadedFailure({ attemptNumber }),
         maximumWaitMs: DEFAULT_MAXIMUM_WAIT_MS,
-        now: NOW_MS,
         random,
       });
 
     expect(slowOverloadRetryLimit(DEFAULT_MAXIMUM_WAIT_MS)).toBe(24);
-    expect(decide(MAX_RETRY_ATTEMPTS)).toEqual({
+    expect(evalOverload(MAX_RETRY_ATTEMPTS)).toEqual({
       kind: "retry",
       sendAt: NOW_MS + OVERLOAD_SLOW_RETRY_INTERVAL_MS,
       reason: "Provider overloaded",
     });
 
-    const jittered = decide(MAX_RETRY_ATTEMPTS, 0.999_999);
-
+    const jittered = evalOverload(MAX_RETRY_ATTEMPTS, 0.999_999);
     expect(jittered.kind).toBe("retry");
 
     if (jittered.kind !== "retry") return;
     expect(jittered.sendAt).toBeLessThan(
       NOW_MS + OVERLOAD_SLOW_RETRY_INTERVAL_MS + OVERLOAD_SLOW_RETRY_JITTER_MS,
     );
-    expect(decide(MAX_RETRY_ATTEMPTS + 23).kind).toBe("retry");
-    expect(decide(MAX_RETRY_ATTEMPTS + 24)).toEqual({
+    expect(evalOverload(MAX_RETRY_ATTEMPTS + 23).kind).toBe("retry");
+    expect(evalOverload(MAX_RETRY_ATTEMPTS + 24)).toEqual({
       kind: "decline",
       reason: "attempts-exhausted",
     });
     expect(
-      decideRetry({
-        availability: { kind: "not-routed" },
-        failure: overloadedFailure({ attemptNumber: 500 }),
-        maximumWaitMs: null,
-        now: NOW_MS,
-        random: 0,
-      }).kind,
+      decide({ failure: overloadedFailure({ attemptNumber: 500 }) }).kind,
     ).toBe("retry");
   });
 });
@@ -564,14 +478,19 @@ describe("provider retry plugin", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW_MS);
   });
-  afterEach(() => {
+
+  afterEach(async () => {
     vi.useRealTimers();
+
+    for (const harness of activeHarnesses.splice(0)) {
+      await harness.dispose();
+    }
   });
 
   it("listens for one event and answers no hook", async () => {
     const host = createHost();
-    await plugin(host.api);
 
+    await plugin(host.api);
     expect(host.harness.registrations.settingsDescriptors).toEqual({
       maximumWait: {
         type: "select",
@@ -586,14 +505,14 @@ describe("provider retry plugin", () => {
       1,
     );
     expect(host.harness.registrations.hooks["message.dispatch"]).toBeNull();
-    expect(
-      host.harness.registrations.cli?.commands.map((command) => command.name),
-    ).toEqual(["status", "explain", "cancel", "retry"]);
-    await host.harness.dispose();
+    expect(host.harness.registrations.cli?.commands.map((c) => c.name)).toEqual(
+      ["status", "explain", "cancel", "retry"],
+    );
   });
 
   it("asks core to retry the failed turn at the reset window", async () => {
     const host = createHost();
+
     await plugin(host.api);
 
     const { errors } = await host.harness.behavior.emitThreadEvent(
@@ -608,7 +527,6 @@ describe("provider retry plugin", () => {
     expect(retry?.turnRequestId).toBe(REQUEST_ID);
     expect(retry?.sendAt).toBeGreaterThanOrEqual(RESET_AT_MS + RESET_BUFFER_MS);
     expect(retry?.reason).toBe("Rate limited");
-    await host.harness.dispose();
   });
 
   it.each<{
@@ -639,16 +557,10 @@ describe("provider retry plugin", () => {
   ])(
     "uses pool availability $availability and records an explainable decision",
     async ({ availability, scheduled, reason }) => {
-      const host = createHost([], {
-        experimental_discoverRpc: async () => [
-          {
-            pluginId: "account-pool",
-            displayName: "Account Pooler",
-            method: retryAvailabilityMethod,
-          },
-        ],
-        callRpc: async () => availability,
-      });
+      const host = createHost(
+        [],
+        poolAvailabilityPlugins(async () => availability),
+      );
 
       await plugin(host.api);
       expect(
@@ -680,7 +592,6 @@ describe("provider retry plugin", () => {
           threadId: THREAD_ID,
         }),
       ).toMatchObject(expected);
-      await host.harness.dispose();
     },
   );
 
@@ -740,20 +651,16 @@ describe("provider retry plugin", () => {
         },
       },
     ]);
-    await host.harness.dispose();
   });
 
   it("retries a pooled HTTP 429 wrapped by Codex native retry exhaustion", async () => {
-    const host = createHost([], {
-      experimental_discoverRpc: async () => [
-        {
-          pluginId: "account-pool",
-          displayName: "Account Pooler",
-          method: retryAvailabilityMethod,
-        },
-      ],
-      callRpc: async () => ({ kind: "blocked", retryAt: RESET_AT_MS }),
-    });
+    const host = createHost(
+      [],
+      poolAvailabilityPlugins(async () => ({
+        kind: "blocked",
+        retryAt: RESET_AT_MS,
+      })),
+    );
 
     await plugin(host.api);
 
@@ -774,7 +681,6 @@ describe("provider retry plugin", () => {
     expect(host.retries[0]?.sendAt).toBeGreaterThanOrEqual(
       RESET_AT_MS + RESET_BUFFER_MS,
     );
-    await host.harness.dispose();
   });
 
   it.each([
@@ -786,18 +692,12 @@ describe("provider retry plugin", () => {
   ])(
     "retries soon after a failed availability lookup ($name) instead of using a stale provider snapshot",
     async (lookupError) => {
-      const host = createHost([], {
-        experimental_discoverRpc: async () => [
-          {
-            pluginId: "account-pool",
-            displayName: "Account Pooler",
-            method: retryAvailabilityMethod,
-          },
-        ],
-        callRpc: async () => {
+      const host = createHost(
+        [],
+        poolAvailabilityPlugins(async () => {
           throw lookupError;
-        },
-      });
+        }),
+      );
 
       await plugin(host.api);
       expect(
@@ -827,23 +727,16 @@ describe("provider retry plugin", () => {
       expect(
         (await host.harness.runCli(["explain", THREAD_ID])).stdout,
       ).toContain("availability lookup failed");
-      await host.harness.dispose();
     },
   );
 
   it("slows failed availability lookups after the quick attempt limit", async () => {
-    const host = createHost([], {
-      experimental_discoverRpc: async () => [
-        {
-          pluginId: "account-pool",
-          displayName: "Account Pooler",
-          method: retryAvailabilityMethod,
-        },
-      ],
-      callRpc: async () => {
+    const host = createHost(
+      [],
+      poolAvailabilityPlugins(async () => {
         throw new Error("source stopped");
-      },
-    });
+      }),
+    );
 
     await plugin(host.api);
     expect(
@@ -866,11 +759,11 @@ describe("provider retry plugin", () => {
       availability: { kind: "lookup-failed" },
       decision: { kind: "retry", reason: "Checking account availability" },
     });
-    await host.harness.dispose();
   });
 
   it("re-reads the maximum wait when the setting changes", async () => {
     const host = createHost();
+
     await plugin(host.api);
     await host.harness.setSettings({ maximumWait: "6 hours" });
 
@@ -893,11 +786,11 @@ describe("provider retry plugin", () => {
     await host.harness.setSettings({ maximumWait: "No limit" });
     await host.harness.behavior.emitThreadEvent("turn.failed", beyondSixHours);
     expect(host.retries).toHaveLength(1);
-    await host.harness.dispose();
   });
 
   it("queues slow retries for a model at capacity once the quick retries are spent", async () => {
     const host = createHost();
+
     await plugin(host.api);
     await host.harness.setSettings({ maximumWait: "6 hours" });
 
@@ -929,13 +822,12 @@ describe("provider retry plugin", () => {
     ).toMatchObject({
       decision: { kind: "decline", reason: "attempts-exhausted" },
     });
-    await host.harness.dispose();
   });
 
   it("reports pending retries from the queue rather than private state", async () => {
     const host = createHost([queuedRetry()]);
-    await plugin(host.api);
 
+    await plugin(host.api);
     const status = await host.harness.runCli(["status", THREAD_ID, "--json"]);
     expect(status.exitCode).toBe(0);
     expect(JSON.parse(status.stdout ?? "")).toEqual({
@@ -950,13 +842,12 @@ describe("provider retry plugin", () => {
     expect(
       host.harness.inspection.sdk.callsTo("threads.queue.list")[0]?.[0],
     ).toEqual({ threadId: THREAD_ID });
-    await host.harness.dispose();
   });
 
   it("cancels by deleting the queued row and retries by sending it now", async () => {
     const host = createHost([queuedRetry()]);
-    await plugin(host.api);
 
+    await plugin(host.api);
     const cancelled = await host.harness.runCli(["cancel", THREAD_ID]);
     expect(cancelled.exitCode).toBe(0);
     expect(host.deleted).toEqual([
@@ -968,23 +859,22 @@ describe("provider retry plugin", () => {
     expect(host.sent).toEqual([
       { threadId: THREAD_ID, queuedMessageId: "queued_1", mode: "auto" },
     ]);
-    await host.harness.dispose();
   });
 
   it("reports no pending retry when no row is queued", async () => {
     const host = createHost();
-    await plugin(host.api);
 
-    const status = await host.harness.runCli(["status"]);
-    expect(status.stdout).toBe("No provider retries are pending.\n");
-    const cancelled = await host.harness.runCli(["cancel", THREAD_ID]);
-    expect(cancelled.exitCode).toBe(1);
+    await plugin(host.api);
+    expect((await host.harness.runCli(["status"])).stdout).toBe(
+      "No provider retries are pending.\n",
+    );
+    expect((await host.harness.runCli(["cancel", THREAD_ID])).exitCode).toBe(1);
     expect(host.deleted).toEqual([]);
-    await host.harness.dispose();
   });
 
   it("acts on the invoking thread and says how to name one outside a thread", async () => {
     const host = createHost([queuedRetry()]);
+
     await plugin(host.api);
 
     const cancelled = await host.harness.runCli(["cancel"], {
@@ -1001,19 +891,19 @@ describe("provider retry plugin", () => {
     expect(missing.stderr).toContain(
       "A thread id is required: omnyo provider-retry cancel <thread-id>",
     );
-    await host.harness.dispose();
   });
 
   it("documents the optional thread id, exits 2 on usage errors, and reports errors as JSON", async () => {
     const host = createHost();
-    await plugin(host.api);
 
+    await plugin(host.api);
     const help = (await host.harness.runCli(["retry", "--help"])).stdout;
     expect(help).toContain("omnyo provider-retry retry");
     expect(help).toContain("[<thread-id>]");
 
-    const stray = await host.harness.runCli(["retry", THREAD_ID, "extra"]);
-    expect(stray.exitCode).toBe(2);
+    expect(
+      (await host.harness.runCli(["retry", THREAD_ID, "extra"])).exitCode,
+    ).toBe(2);
     expect(host.sent).toEqual([]);
 
     const envelope = await host.harness.runCli(["cancel", THREAD_ID, "--json"]);
@@ -1026,6 +916,5 @@ describe("provider retry plugin", () => {
       },
     });
     expect(host.deleted).toEqual([]);
-    await host.harness.dispose();
   });
 });

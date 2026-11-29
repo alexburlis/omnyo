@@ -8,8 +8,7 @@ import {
   getBuiltinProviders,
 } from "@earendil-works/pi-ai/providers/all";
 import {
-  experimental_createDeltaAssembler as createDeltaAssembler,
-  type DeltaAssembler,
+  experimental_createDeltaTranslationTestHarness as createDeltaTranslationTestHarness,
   type ThreadEvent,
 } from "@omnyo/plugin-sdk/provider-bridge/testing";
 import {
@@ -26,27 +25,18 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const FIXTURES = resolve(__dirname, "./__fixtures__/pi");
 
-function threadScope(): ThreadEvent["scope"] {
-  return { kind: "thread" };
-}
-
-function turnScope(turnId: string): ThreadEvent["scope"] {
-  return { kind: "turn", turnId };
-}
-
 const THREAD_ID = "omnyo-thread-1";
 
-const ENTROPY = "pi-test";
+const NON_EMPTY = /^.+$/u;
 
-const TURN_ID_PATTERN = /^pi-test-t\d+$/;
-
-const ITEM_ID_PATTERN = /^pi-test-i\d+$/;
-
-function loadFixture(name: string): AgentSessionEvent {
-  return JSON.parse(
+const loadFixture = (name: string): AgentSessionEvent =>
+  JSON.parse(
     readFileSync(resolve(FIXTURES, name), "utf8"),
   ) as AgentSessionEvent;
-}
+
+const agentStart = () => loadFixture("agent-start.json");
+
+const agentEndWithMessage = () => loadFixture("agent-end-with-message.json");
 
 interface PiTestContext {
   cwd?: string;
@@ -54,175 +44,170 @@ interface PiTestContext {
   parentToolCallId?: string;
 }
 
-interface PiEquivalenceHarness {
-  assembler: DeltaAssembler;
-  translate(event: unknown, context?: PiTestContext): ThreadEvent[];
-  openTurnId(): string;
-}
-
 function createHarness(options?: {
   resolveModelContextWindow?: PiModelContextWindowResolver;
-}): PiEquivalenceHarness {
+}) {
   const translator = createPiDeltaTranslator({
     resolveModelContextWindow:
       options?.resolveModelContextWindow ?? builtinCatalogResolver,
   });
 
-  const assembler = createDeltaAssembler({
+  const base = createDeltaTranslationTestHarness({
     providerId: "pi",
-    entropyPrefix: ENTROPY,
-    textDeltaFlushMs: 0,
+    threadId: THREAD_ID,
+    translate: () => [],
   });
+
+  const assembler = base.createAssembler();
+
+  const translate = (event: unknown, context?: PiTestContext): ThreadEvent[] =>
+    assembler.assemble({
+      threadId: context?.threadId ?? THREAD_ID,
+      deltas: translator.translate(event, context),
+    });
 
   return {
     assembler,
-    translate(event, context) {
-      return assembler.assemble({
-        threadId: context?.threadId ?? THREAD_ID,
-        deltas: translator.translate(event, context),
-      });
-    },
-    openTurnId() {
-      return assembler.getOpenTurnId(THREAD_ID) ?? "";
-    },
+    translator,
+    translate,
+    threadScope: base.threadScope,
+    turnScope: base.turnScope,
+    openTurnId: () => assembler.getOpenTurnId(THREAD_ID) ?? "",
   };
 }
 
-function sdkMessage(message: unknown) {
+function withTurn(options?: {
+  resolveModelContextWindow?: PiModelContextWindowResolver;
+}) {
+  const h = createHarness(options);
+  h.translate(agentStart());
+
   return {
-    jsonrpc: "2.0" as const,
-    method: "sdk/message",
-    params: { threadId: "pi-thread-1", message },
+    ...h,
+    turnId: h.openTurnId(),
+    send: h.translate,
   };
 }
 
-function createPiCustomMessage(args: {
+const sdkMessage = (message: unknown, threadId = "pi-thread-1") => ({
+  jsonrpc: "2.0" as const,
+  method: "sdk/message",
+  params: { threadId, message },
+});
+
+const toolStart = (
+  toolCallId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+) =>
+  ({
+    type: "tool_execution_start",
+    toolCallId,
+    toolName,
+    args,
+  }) as AgentSessionEvent;
+
+const toolEnd = (
+  toolCallId: string,
+  toolName: string,
+  isError: boolean,
+  result: unknown,
+) =>
+  ({
+    type: "tool_execution_end",
+    toolCallId,
+    toolName,
+    isError,
+    result,
+  }) as AgentSessionEvent;
+
+const customMsg = (args: {
   content: string | Array<Record<string, unknown>>;
   display?: boolean;
-}) {
-  return {
-    role: "custom",
-    customType: "ad-process:notification",
-    content: args.content,
-    display: args.display ?? true,
-    details: { attention: "turn", kind: "success", processId: "proc_551c" },
-    timestamp: 1_786_919_243_630,
-  };
-}
+}) => ({
+  role: "custom",
+  customType: "ad-process:notification",
+  content: args.content,
+  display: args.display ?? true,
+  details: { attention: "turn", kind: "success", processId: "proc_551c" },
+  timestamp: 1_786_919_243_630,
+});
 
-function createPiAgentErrorEvent(
+const errorEnd = (
   errorMessage: string,
   willRetry: boolean,
-): AgentSessionEvent {
-  return {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        content: [],
-        stopReason: "error",
-        errorMessage,
-        api: "anthropic-messages",
-        provider: "anthropic",
-        model: "claude-haiku-4-5",
-        usage: {
-          input: 0,
-          output: 0,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 0,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-        },
-        timestamp: 1777995781000,
+): AgentSessionEvent => ({
+  type: "agent_end",
+  messages: [
+    {
+      role: "assistant",
+      content: [],
+      stopReason: "error",
+      errorMessage,
+      api: "anthropic-messages",
+      provider: "anthropic",
+      model: "claude-haiku-4-5",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
-    ],
-    willRetry,
-  };
-}
-
-interface PiBashStartEventArgs {
-  command: string;
-  cwd?: string;
-  toolCallId: string;
-}
-
-function createPiBashStartEvent(args: PiBashStartEventArgs): AgentSessionEvent {
-  return {
-    type: "tool_execution_start",
-    toolCallId: args.toolCallId,
-    toolName: "bash",
-    args: { command: args.command, cwd: args.cwd ?? "/repo" },
-  };
-}
-
-interface PiBashUpdateEventArgs {
-  text: string;
-  threadId: string;
-  toolCallId: string;
-}
-
-function createPiBashUpdateEvent(args: PiBashUpdateEventArgs) {
-  return {
-    jsonrpc: "2.0" as const,
-    method: "sdk/message",
-    params: {
-      threadId: args.threadId,
-      message: {
-        type: "tool_execution_update" as const,
-        toolCallId: args.toolCallId,
-        toolName: "bash" as const,
-        partialResult: {
-          content: [{ type: "text" as const, text: args.text }],
-        },
-      },
+      timestamp: 1777995781000,
     },
-  };
-}
+  ],
+  willRetry,
+});
 
-function createTextDeltaEvent(): AgentSessionEvent {
-  return loadFixture("message-update-delta.json");
-}
-
-function agentMessageDeltaId(events: ThreadEvent[]): string | undefined {
-  const delta = events.find(
-    (
-      event,
-    ): event is Extract<ThreadEvent, { type: "item/agentMessage/delta" }> =>
-      event.type === "item/agentMessage/delta",
+const bashUpdate = (threadId: string, toolCallId: string, text: string) =>
+  sdkMessage(
+    {
+      type: "tool_execution_update" as const,
+      toolCallId,
+      toolName: "bash" as const,
+      partialResult: { content: [{ type: "text" as const, text }] },
+    },
+    threadId,
   );
 
-  return delta?.itemId;
-}
+const agentMessageDeltaId = (events: ThreadEvent[]) =>
+  events.find(
+    (e): e is Extract<ThreadEvent, { type: "item/agentMessage/delta" }> =>
+      e.type === "item/agentMessage/delta",
+  )?.itemId;
+
+const itemStartedOf = (event: ThreadEvent | undefined) =>
+  event?.type === "item/started" ? event.item : undefined;
+
+const completedMsgs = (events: ThreadEvent[]) =>
+  events.flatMap((e) =>
+    e.type === "item/completed" && e.item.type === "agentMessage"
+      ? [e.item]
+      : [],
+  );
 
 describe("pi delta translation equivalence", () => {
   it("keeps turn_start as internal noise while agent_start owns the Omnyo turn", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate({
-      type: "turn_start",
-    } as AgentSessionEvent);
-
-    expect(events).toEqual([]);
+    const { send } = withTurn();
+    expect(send({ type: "turn_start" } as AgentSessionEvent)).toEqual([]);
   });
 
   it("agent_start opens exactly one Omnyo turn", () => {
-    const harness = createHarness();
-    const events = harness.translate(loadFixture("agent-start.json"));
-    expect(events).toEqual([
+    const h = createHarness();
+    expect(h.translate(agentStart())).toEqual([
       expect.objectContaining({ type: "turn/started", threadId: "" }),
     ]);
-    expect(harness.openTurnId()).toMatch(TURN_ID_PATTERN);
-    expect(harness.translate(loadFixture("agent-start.json"))).toEqual([]);
+    expect(h.openTurnId()).toMatch(NON_EMPTY);
+    expect(h.translate(agentStart())).toEqual([]);
   });
 
   it("agent_end emits agentMessage + turn/completed", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
+    const { send, turnId, turnScope } = withTurn();
 
-    const events = harness.translate({
-      ...loadFixture("agent-end-with-message.json"),
+    const events = send({
+      ...agentEndWithMessage(),
       providerCheckpointId: "pi-entry-42",
     });
 
@@ -243,12 +228,11 @@ describe("pi delta translation equivalence", () => {
         providerCheckpointId: "pi-entry-42",
       }),
     );
-    expect(events.some((event) => event.type === "provider/error")).toBe(false);
+    expect(events.some((e) => e.type === "provider/error")).toBe(false);
   });
 
   it("completes each assistant message at its own message_end, once", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+    const { send } = withTurn();
 
     const assistant = (text: string) => {
       const message = {
@@ -257,50 +241,42 @@ describe("pi delta translation equivalence", () => {
         stopReason: "stop",
       };
 
-      const events = [
-        ...harness.translate({ type: "message_start", message }),
-        ...harness.translate({
-          type: "message_update",
-          message,
-          assistantMessageEvent: {
-            type: "text_delta",
-            contentIndex: 0,
-            delta: text,
-          },
-        }),
-        ...harness.translate({ type: "message_end", message }),
-      ];
-
-      return { message, events };
+      return {
+        message,
+        events: [
+          ...send({ type: "message_start", message }),
+          ...send({
+            type: "message_update",
+            message,
+            assistantMessageEvent: {
+              type: "text_delta",
+              contentIndex: 0,
+              delta: text,
+            },
+          }),
+          ...send({ type: "message_end", message }),
+        ],
+      };
     };
 
-    const completedMessages = (events: ThreadEvent[]) =>
-      events.flatMap((event) =>
-        event.type === "item/completed" && event.item.type === "agentMessage"
-          ? [event.item]
-          : [],
-      );
-
     const first = assistant("Checking the workspace.");
-    expect(completedMessages(first.events)).toEqual([
+    expect(completedMsgs(first.events)).toEqual([
       expect.objectContaining({
         id: agentMessageDeltaId(first.events),
         text: "Checking the workspace.",
       }),
     ]);
 
-    harness.translate(
-      createPiBashStartEvent({ command: "pwd", toolCallId: "tool-1" }),
-    );
-    harness.translate(loadFixture("tool-execution-end-bash.json"));
+    send(toolStart("tool-1", "bash", { command: "pwd", cwd: "/repo" }));
+    send(loadFixture("tool-execution-end-bash.json"));
     const last = assistant("The workspace is ready.");
 
-    const end = harness.translate({
+    const end = send({
       type: "agent_end",
       messages: [first.message, last.message],
     });
 
-    expect(completedMessages(last.events)).toEqual([
+    expect(completedMsgs(last.events)).toEqual([
       expect.objectContaining({
         id: agentMessageDeltaId(last.events),
         text: "The workspace is ready.",
@@ -309,18 +285,16 @@ describe("pi delta translation equivalence", () => {
     expect(agentMessageDeltaId(last.events)).not.toBe(
       agentMessageDeltaId(first.events),
     );
-    expect(completedMessages(end)).toEqual([]);
+    expect(completedMsgs(end)).toEqual([]);
     expect(end).toContainEqual(
       expect.objectContaining({ type: "turn/completed", status: "completed" }),
     );
   });
 
   it("completes extension-triggered turns when agent_end includes string custom content", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
+    const { send, turnId, turnScope } = withTurn();
 
-    const events = harness.translate({
+    const events = send({
       type: "agent_end",
       messages: [
         {
@@ -364,69 +338,61 @@ describe("pi delta translation equivalence", () => {
         status: "completed",
       }),
     );
-    expect(events.some((event) => event.type === "provider/unhandled")).toBe(
-      false,
-    );
+    expect(events.some((e) => e.type === "provider/unhandled")).toBe(false);
   });
 
   it("records a displayed Pi custom message as the input of the turn it triggered", () => {
-    const harness = createHarness();
-    harness.translate(sdkMessage(loadFixture("agent-start.json")));
-    const turnId = harness.openTurnId();
+    const h = createHarness();
+    h.translate(sdkMessage(agentStart()));
+    const turnId = h.openTurnId();
 
-    const message = createPiCustomMessage({
+    const message = customMsg({
       content:
         '<process_event kind="success" process_id="proc_551c">Process completed successfully</process_event>',
     });
 
-    const startEvents = harness.translate(
-      sdkMessage({ type: "message_start", message }),
-    );
-
-    const endEvents = harness.translate(
-      sdkMessage({ type: "message_end", message }),
-    );
-
-    expect(startEvents).toEqual([
-      {
-        type: "item/completed",
-        threadId: "",
-        providerThreadId: "",
-        scope: turnScope(turnId),
-        item: {
-          type: "userMessage",
-          id: expect.stringMatching(ITEM_ID_PATTERN),
-          content: [
-            {
-              type: "text",
-              text: '<process_event kind="success" process_id="proc_551c">Process completed successfully</process_event>',
-            },
-          ],
+    expect(h.translate(sdkMessage({ type: "message_start", message }))).toEqual(
+      [
+        {
+          type: "item/completed",
+          threadId: "",
+          providerThreadId: "",
+          scope: h.turnScope(turnId),
+          item: {
+            type: "userMessage",
+            id: expect.stringMatching(NON_EMPTY),
+            content: [
+              {
+                type: "text",
+                text: '<process_event kind="success" process_id="proc_551c">Process completed successfully</process_event>',
+              },
+            ],
+          },
         },
-      },
-    ]);
-    expect(endEvents).toEqual([]);
-    expect(harness.openTurnId()).toBe(turnId);
+      ],
+    );
+    expect(h.translate(sdkMessage({ type: "message_end", message }))).toEqual(
+      [],
+    );
+    expect(h.openTurnId()).toBe(turnId);
   });
 
   it("joins the text blocks of an array-content Pi custom message", () => {
-    const harness = createHarness();
-    harness.translate(sdkMessage(loadFixture("agent-start.json")));
-
-    const events = harness.translate(
-      sdkMessage({
-        type: "message_start",
-        message: createPiCustomMessage({
-          content: [
-            { type: "text", text: "first" },
-            { type: "image", data: "AAAA", mimeType: "image/png" },
-            { type: "text", text: "second" },
-          ],
+    const { send } = withTurn();
+    expect(
+      send(
+        sdkMessage({
+          type: "message_start",
+          message: customMsg({
+            content: [
+              { type: "text", text: "first" },
+              { type: "image", data: "AAAA", mimeType: "image/png" },
+              { type: "text", text: "second" },
+            ],
+          }),
         }),
-      }),
-    );
-
-    expect(events).toEqual([
+      ),
+    ).toEqual([
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -438,51 +404,36 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("drops hidden and idle Pi custom messages without surfacing them as unhandled", () => {
-    const harness = createHarness();
-
-    const idleMessage = createPiCustomMessage({ content: "idle context note" });
+    const h = createHarness();
+    const idleMessage = customMsg({ content: "idle context note" });
     expect(
-      harness.translate(
-        sdkMessage({ type: "message_start", message: idleMessage }),
-      ),
+      h.translate(sdkMessage({ type: "message_start", message: idleMessage })),
     ).toEqual([]);
     expect(
-      harness.translate(
-        sdkMessage({ type: "message_end", message: idleMessage }),
-      ),
+      h.translate(sdkMessage({ type: "message_end", message: idleMessage })),
     ).toEqual([]);
-    expect(harness.openTurnId()).toBe("");
+    expect(h.openTurnId()).toBe("");
 
-    harness.translate(sdkMessage(loadFixture("agent-start.json")));
-
-    const hiddenMessage = createPiCustomMessage({
-      content: "hidden",
-      display: false,
-    });
-
+    h.translate(sdkMessage(agentStart()));
+    const hiddenMessage = customMsg({ content: "hidden", display: false });
     expect(
-      harness.translate(
+      h.translate(
         sdkMessage({ type: "message_start", message: hiddenMessage }),
       ),
     ).toEqual([]);
     expect(
-      harness.translate(
-        sdkMessage({ type: "message_end", message: hiddenMessage }),
-      ),
+      h.translate(sdkMessage({ type: "message_end", message: hiddenMessage })),
     ).toEqual([]);
   });
 
   it("agent_end preserves the checkpoint when Pi assistant stop errors fail the turn", () => {
-    const harness = createHarness();
+    const { send, turnId, turnScope } = withTurn();
 
     const quotaMessage =
       '400 {"type":"error","error":{"type":"invalid_request_error","message":"You\'re out of extra usage. Add more at claude.ai/settings/usage and keep going."},"request_id":"req_011CajgGfxCAhmznZJw7t6Br"}';
 
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-
-    const events = harness.translate({
-      ...createPiAgentErrorEvent(quotaMessage, false),
+    const events = send({
+      ...errorEnd(quotaMessage, false),
       providerCheckpointId: "pi-failed-entry",
     });
 
@@ -509,21 +460,13 @@ describe("pi delta translation equivalence", () => {
         providerCheckpointId: "pi-failed-entry",
       },
     ]);
-    expect(events.some((event) => event.type === "item/completed")).toBe(false);
+    expect(events.some((e) => e.type === "item/completed")).toBe(false);
   });
 
   it("keeps the Pi turn active while the SDK retries an assistant error", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-
-    const retryEvents = harness.translate(
-      createPiAgentErrorEvent("temporary provider failure", true),
-    );
-
-    const completedEvents = harness.translate(
-      loadFixture("agent-end-with-message.json"),
-    );
+    const { send, turnId, turnScope } = withTurn();
+    const retryEvents = send(errorEnd("temporary provider failure", true));
+    const completedEvents = send(agentEndWithMessage());
 
     expect(retryEvents).toEqual([
       expect.objectContaining({
@@ -532,9 +475,7 @@ describe("pi delta translation equivalence", () => {
         willRetry: true,
       }),
     ]);
-    expect(retryEvents.some((event) => event.type === "turn/completed")).toBe(
-      false,
-    );
+    expect(retryEvents.some((e) => e.type === "turn/completed")).toBe(false);
     expect(completedEvents).toContainEqual(
       expect.objectContaining({
         type: "turn/completed",
@@ -545,16 +486,13 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("compaction_start emits a compaction item in the open turn", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-
-    const events = harness.translate({
-      type: "compaction_start",
-      reason: "threshold",
-    } satisfies AgentSessionEvent);
-
-    expect(events).toEqual([
+    const { send, turnId, turnScope } = withTurn();
+    expect(
+      send({
+        type: "compaction_start",
+        reason: "threshold",
+      } satisfies AgentSessionEvent),
+    ).toEqual([
       expect.objectContaining({
         type: "item/started",
         threadId: "",
@@ -562,30 +500,27 @@ describe("pi delta translation equivalence", () => {
         scope: turnScope(turnId),
         item: {
           type: "contextCompaction",
-          id: expect.stringMatching(ITEM_ID_PATTERN),
+          id: expect.stringMatching(NON_EMPTY),
         },
       }),
     ]);
   });
 
   it("compaction_end emits thread/compacted", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-    harness.translate({
+    const { send, turnId, turnScope } = withTurn();
+    send({
       type: "compaction_start",
       reason: "threshold",
     } satisfies AgentSessionEvent);
-
-    const events = harness.translate({
-      type: "compaction_end",
-      reason: "threshold",
-      result: undefined,
-      aborted: false,
-      willRetry: false,
-    } satisfies AgentSessionEvent);
-
-    expect(events).toContainEqual(
+    expect(
+      send({
+        type: "compaction_end",
+        reason: "threshold",
+        result: undefined,
+        aborted: false,
+        willRetry: false,
+      } satisfies AgentSessionEvent),
+    ).toContainEqual(
       expect.objectContaining({
         type: "thread/compacted",
         threadId: "",
@@ -607,15 +542,13 @@ describe("pi delta translation equivalence", () => {
       detail: "Automatic context compaction was interrupted",
     },
   ])("terminates a $label automatic compaction", ({ end, detail }) => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-    harness.translate({
+    const { send, turnId, turnScope } = withTurn();
+    send({
       type: "compaction_start",
       reason: "threshold",
     } satisfies AgentSessionEvent);
 
-    const events = harness.translate({
+    const events = send({
       type: "compaction_end",
       reason: "threshold",
       result: undefined,
@@ -630,25 +563,23 @@ describe("pi delta translation equivalence", () => {
         detail,
       }),
     );
-    expect(events.some((event) => event.type === "thread/compacted")).toBe(
-      false,
-    );
+    expect(events.some((e) => e.type === "thread/compacted")).toBe(false);
   });
 
   function translateManualCompaction(args: {
     aborted: boolean;
     errorMessage?: string;
   }) {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const started = harness.translate({
+    const started = h.translate({
       type: "compaction_start",
       reason: "manual",
     } satisfies AgentSessionEvent);
 
-    const turnId = harness.openTurnId();
+    const turnId = h.openTurnId();
 
-    const completed = harness.translate({
+    const completed = h.translate({
       type: "compaction_end",
       reason: "manual",
       result: undefined,
@@ -656,15 +587,17 @@ describe("pi delta translation equivalence", () => {
       ...args,
     } satisfies AgentSessionEvent);
 
-    return { completed, started, turnId };
+    return { completed, started, turnId, turnScope: h.turnScope };
   }
 
   it("manual compaction owns a complete maintenance turn", () => {
-    const { completed, started, turnId } = translateManualCompaction({
-      aborted: false,
-    });
+    const { completed, started, turnId, turnScope } = translateManualCompaction(
+      {
+        aborted: false,
+      },
+    );
 
-    expect(started.map((event) => event.type)).toEqual([
+    expect(started.map((e) => e.type)).toEqual([
       "turn/started",
       "item/started",
     ]);
@@ -687,7 +620,7 @@ describe("pi delta translation equivalence", () => {
   ])(
     "manual compaction refusal %j completes the turn as a no-op",
     (errorMessage) => {
-      const { completed, turnId } = translateManualCompaction({
+      const { completed, turnId, turnScope } = translateManualCompaction({
         aborted: false,
         errorMessage,
       });
@@ -706,9 +639,7 @@ describe("pi delta translation equivalence", () => {
           status: "completed",
         }),
       ]);
-      expect(completed.some((event) => event.type === "thread/compacted")).toBe(
-        false,
-      );
+      expect(completed.some((e) => e.type === "thread/compacted")).toBe(false);
     },
   );
 
@@ -721,9 +652,7 @@ describe("pi delta translation equivalence", () => {
       },
       expected: {
         status: "failed",
-        error: {
-          message: "Compaction failed: Summarization failed: 500",
-        },
+        error: { message: "Compaction failed: Summarization failed: 500" },
       },
     },
     {
@@ -734,7 +663,7 @@ describe("pi delta translation equivalence", () => {
   ])(
     "$label manual compaction does not report success",
     ({ args, expected }) => {
-      const { completed, turnId } = translateManualCompaction(args);
+      const { completed, turnId, turnScope } = translateManualCompaction(args);
       expect(completed).toEqual([
         expect.objectContaining({
           type: "turn/completed",
@@ -746,39 +675,35 @@ describe("pi delta translation equivalence", () => {
   );
 
   it("compaction_end without a known turn is unhandled", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      type: "compaction_end",
-      reason: "threshold",
-      result: undefined,
-      aborted: false,
-      willRetry: false,
-    } satisfies AgentSessionEvent);
-
-    expect(events).toEqual([
+    const h = createHarness();
+    expect(
+      h.translate({
+        type: "compaction_end",
+        reason: "threshold",
+        result: undefined,
+        aborted: false,
+        willRetry: false,
+      } satisfies AgentSessionEvent),
+    ).toEqual([
       expect.objectContaining({
         type: "provider/unhandled",
         providerId: "pi",
         rawType: "sdk/compaction_end",
-        scope: threadScope(),
+        scope: h.threadScope(),
         rawEvent: expect.objectContaining({ method: "sdk/message" }),
       }),
     ]);
   });
 
   it("compaction_start reuses the last completed turn id without opening a new turn", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-    harness.translate(loadFixture("agent-end-with-message.json"));
-
-    const events = harness.translate({
-      type: "compaction_start",
-      reason: "threshold",
-    } satisfies AgentSessionEvent);
-
-    expect(events).toEqual([
+    const { openTurnId, send, turnId, turnScope } = withTurn();
+    send(agentEndWithMessage());
+    expect(
+      send({
+        type: "compaction_start",
+        reason: "threshold",
+      } satisfies AgentSessionEvent),
+    ).toEqual([
       {
         type: "item/started",
         threadId: "",
@@ -786,26 +711,21 @@ describe("pi delta translation equivalence", () => {
         scope: turnScope(turnId),
         item: {
           type: "contextCompaction",
-          id: expect.stringMatching(ITEM_ID_PATTERN),
+          id: expect.stringMatching(NON_EMPTY),
         },
       },
     ]);
-    expect(harness.openTurnId()).toBe("");
+    expect(openTurnId()).toBe("");
   });
 
   it("reuses the streamed assistant item id when the turn ends", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const deltaEvents = harness.translate(createTextDeltaEvent());
+    const { send } = withTurn();
+    const deltaEvents = send(loadFixture("message-update-delta.json"));
     const deltaItemId = agentMessageDeltaId(deltaEvents);
+    const completedEvents = send(agentEndWithMessage());
 
-    const completedEvents = harness.translate(
-      loadFixture("agent-end-with-message.json"),
-    );
-
-    expect(deltaItemId).toMatch(ITEM_ID_PATTERN);
-    expect(deltaEvents.map((event) => event.type)).toEqual([
+    expect(deltaItemId).toMatch(NON_EMPTY);
+    expect(deltaEvents.map((e) => e.type)).toEqual([
       "item/started",
       "item/agentMessage/delta",
     ]);
@@ -821,33 +741,24 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("assigns a new assistant id after a tool call interrupts streaming", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+    const { send } = withTurn();
 
-    const preDelta = harness.translate(createTextDeltaEvent());
-    const preItemId = agentMessageDeltaId(preDelta);
-
-    harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-bash-1",
-      toolName: "bash",
-      args: { command: "ls" },
-    });
-
-    const postDelta = harness.translate(createTextDeltaEvent());
-    const postItemId = agentMessageDeltaId(postDelta);
-
-    const endEvents = harness.translate(
-      loadFixture("agent-end-with-message.json"),
+    const preItemId = agentMessageDeltaId(
+      send(loadFixture("message-update-delta.json")),
     );
 
-    const completed = endEvents.find(
-      (event) =>
-        event.type === "item/completed" && event.item.type === "agentMessage",
+    send(toolStart("tool-bash-1", "bash", { command: "ls" }));
+
+    const postItemId = agentMessageDeltaId(
+      send(loadFixture("message-update-delta.json")),
     );
 
-    expect(preItemId).toMatch(ITEM_ID_PATTERN);
-    expect(postItemId).toMatch(ITEM_ID_PATTERN);
+    const completed = send(agentEndWithMessage()).find(
+      (e) => e.type === "item/completed" && e.item.type === "agentMessage",
+    );
+
+    expect(preItemId).toMatch(NON_EMPTY);
+    expect(postItemId).toMatch(NON_EMPTY);
     expect(preItemId).not.toBe(postItemId);
     expect(completed).toBeDefined();
 
@@ -860,10 +771,9 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("streams and finalizes Pi thinking with a stable reasoning id", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+    const { send } = withTurn();
 
-    const deltaEvents = harness.translate({
+    const deltaEvents = send({
       type: "message_update",
       assistantMessageEvent: {
         type: "thinking_delta",
@@ -873,13 +783,11 @@ describe("pi delta translation equivalence", () => {
     } as AgentSessionEvent);
 
     const reasoningDelta = deltaEvents.find(
-      (
-        event,
-      ): event is Extract<ThreadEvent, { type: "item/reasoning/textDelta" }> =>
-        event.type === "item/reasoning/textDelta",
+      (e): e is Extract<ThreadEvent, { type: "item/reasoning/textDelta" }> =>
+        e.type === "item/reasoning/textDelta",
     );
 
-    const completedEvents = harness.translate({
+    const completedEvents = send({
       type: "message_update",
       assistantMessageEvent: {
         type: "thinking_end",
@@ -888,7 +796,7 @@ describe("pi delta translation equivalence", () => {
       },
     } as AgentSessionEvent);
 
-    expect(reasoningDelta?.itemId).toMatch(ITEM_ID_PATTERN);
+    expect(reasoningDelta?.itemId).toMatch(NON_EMPTY);
     expect(completedEvents).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
@@ -902,19 +810,16 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("surfaces Pi thinking without contentIndex as provider/unhandled", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-
-    const events = harness.translate({
-      type: "message_update",
-      assistantMessageEvent: {
-        type: "thinking_delta",
-        delta: "Thinking without a scope.",
-      },
-    } as AgentSessionEvent);
-
-    expect(events).toEqual([
+    const { send, turnId, turnScope } = withTurn();
+    expect(
+      send({
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "thinking_delta",
+          delta: "Thinking without a scope.",
+        },
+      } as AgentSessionEvent),
+    ).toEqual([
       expect.objectContaining({
         type: "provider/unhandled",
         providerId: "pi",
@@ -925,111 +830,81 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("tool_execution_start emits item/started with an assembler-minted id", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate(
-      loadFixture("tool-execution-start-bash.json"),
-    );
-
+    const { assembler, send } = withTurn();
+    const events = send(loadFixture("tool-execution-start-bash.json"));
     expect(events).toEqual([
       expect.objectContaining({
         type: "item/started",
         item: expect.objectContaining({
           type: "commandExecution",
-          id: expect.stringMatching(ITEM_ID_PATTERN),
+          id: expect.stringMatching(NON_EMPTY),
           status: "pending",
         }),
       }),
     ]);
 
-    const startedId =
-      events[0]?.type === "item/started" ? events[0].item.id : "";
-
-    expect(harness.assembler.getProviderItemId(THREAD_ID, startedId)).toBe(
+    const startedId = itemStartedOf(events[0])?.id ?? "";
+    expect(assembler.getProviderItemId(THREAD_ID, startedId)).toBe(
       "tc_01a2b3c4d5e6f7g8h9i0j1k2",
     );
   });
 
   it("keeps the call's own cwd over the session's", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate(
-      loadFixture("tool-execution-start-bash.json"),
-      { threadId: THREAD_ID, cwd: "/work/tree" },
-    );
-
-    expect(events[0]).toMatchObject({
+    const { send } = withTurn();
+    expect(
+      send(loadFixture("tool-execution-start-bash.json"), {
+        threadId: THREAD_ID,
+        cwd: "/work/tree",
+      })[0],
+    ).toMatchObject({
       type: "item/started",
       item: { type: "commandExecution", cwd: "/Users/developer/project" },
     });
   });
 
   it("never fabricates a command item without a cwd, on start or on a close without start", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+    const { send } = withTurn();
+    expect(
+      send(
+        sdkMessage(toolStart("tool-bash-nocwd", "bash", { command: "ls" })),
+      )[0],
+    ).toMatchObject({ type: "item/started", item: { type: "toolCall" } });
 
-    const started = harness.translate(
-      sdkMessage({
-        type: "tool_execution_start",
-        toolCallId: "tool-bash-nocwd",
-        toolName: "bash",
-        args: { command: "ls" },
-      }),
-    );
-
-    expect(started[0]).toMatchObject({
-      type: "item/started",
-      item: { type: "toolCall" },
-    });
-
-    const closed = harness.translate(
-      sdkMessage({
-        type: "tool_execution_end",
-        toolCallId: "tool-bash-unseen",
-        toolName: "bash",
-        result: { content: [{ type: "text", text: "done" }] },
-        isError: false,
-      }),
+    const closed = send(
+      sdkMessage(
+        toolEnd("tool-bash-unseen", "bash", false, {
+          content: [{ type: "text", text: "done" }],
+        }),
+      ),
     );
 
     expect(
       closed.some(
-        (event) =>
-          event.type === "item/started" || event.type === "item/completed",
+        (e) => e.type === "item/started" || e.type === "item/completed",
       ),
     ).toBe(true);
     expect(JSON.stringify(closed)).not.toContain('"cwd":""');
     expect(
-      closed.every(
-        (event) => !("item" in event) || event.item.type !== "commandExecution",
-      ),
+      closed.every((e) => !("item" in e) || e.item.type !== "commandExecution"),
     ).toBe(true);
   });
 
   it("maps parent_tool_use_id on nested sdk/message events to the parent's minted id", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+    const { send } = withTurn();
 
-    const events = harness.translate({
+    const started = send({
       jsonrpc: "2.0",
       method: "sdk/message",
       params: {
         threadId: "pi-thread-1",
         parent_tool_use_id: "agent-parent-1",
-        message: {
-          type: "tool_execution_start",
-          toolCallId: "tool-bash-1",
-          toolName: "bash",
-          args: { command: "ls", cwd: "/repo" },
-        },
+        message: toolStart("tool-bash-1", "bash", {
+          command: "ls",
+          cwd: "/repo",
+        }),
       },
-    });
-
-    const started = events.find(
-      (event) =>
-        event.type === "item/started" && event.item.type === "commandExecution",
+    }).find(
+      (e) => e.type === "item/started" && e.item.type === "commandExecution",
     );
 
     if (started?.type !== "item/started") {
@@ -1038,36 +913,19 @@ describe("pi delta translation equivalence", () => {
 
     expect(started.item.parentToolCallId).toBeDefined();
     expect(started.item.parentToolCallId).not.toBe("agent-parent-1");
-
-    const parentEvents = harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "agent-parent-1",
-      toolName: "spawn_agent",
-      args: {},
-    } as AgentSessionEvent);
-
-    expect(parentEvents).toContainEqual(
+    expect(send(toolStart("agent-parent-1", "spawn_agent", {}))).toContainEqual(
       expect.objectContaining({
         type: "item/started",
-        item: expect.objectContaining({
-          id: started.item.parentToolCallId,
-        }),
+        item: expect.objectContaining({ id: started.item.parentToolCallId }),
       }),
     );
   });
 
   it("falls back to a generic tool call when bash args are malformed", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-bash-1",
-      toolName: "bash",
-      args: { command: 42 },
-    } as AgentSessionEvent);
-
-    expect(events).toContainEqual(
+    const { send } = withTurn();
+    expect(
+      send(toolStart("tool-bash-1", "bash", { command: 42 })),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/started",
         item: expect.objectContaining({
@@ -1079,59 +937,23 @@ describe("pi delta translation equivalence", () => {
     );
   });
 
-  it("surfaces malformed handled sdk envelopes as provider/unhandled", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "sdk/message",
-      params: {
-        threadId: "pi-thread-1",
-        message: { type: "agent_end" },
-      },
-    });
-
-    expect(events).toEqual([
+  it("surfaces malformed handled sdk envelopes as provider/unhandled and drops agent_settled", () => {
+    const h = createHarness();
+    expect(h.translate(sdkMessage({ type: "agent_end" }))).toEqual([
       expect.objectContaining({
         type: "provider/unhandled",
         providerId: "pi",
         rawType: "sdk/agent_end",
-        scope: threadScope(),
+        scope: h.threadScope(),
         rawEvent: expect.objectContaining({ method: "sdk/message" }),
       }),
     ]);
+    expect(h.translate(sdkMessage({ type: "agent_settled" }))).toEqual([]);
   });
 
-  it("drops agent_settled instead of surfacing it in the transcript", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "sdk/message",
-      params: {
-        threadId: "pi-thread-1",
-        message: { type: "agent_settled" },
-      },
-    });
-
-    expect(events).toEqual([]);
-  });
-
-  it("scopes unknown sdk envelopes to the active turn", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "sdk/message",
-      params: {
-        threadId: "pi-thread-1",
-        message: { type: "future_event", value: true },
-      },
-    });
-
-    expect(events).toEqual([
+  it("scopes unknown sdk envelopes to the active turn and keeps late ones thread scoped", () => {
+    const { send, turnId, turnScope, threadScope } = withTurn();
+    expect(send(sdkMessage({ type: "future_event", value: true }))).toEqual([
       expect.objectContaining({
         type: "provider/unhandled",
         providerId: "pi",
@@ -1139,23 +961,8 @@ describe("pi delta translation equivalence", () => {
         rawEvent: expect.objectContaining({ method: "sdk/message" }),
       }),
     ]);
-  });
-
-  it("keeps late unknown sdk envelopes thread scoped", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    harness.translate(loadFixture("agent-end-with-message.json"));
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "sdk/message",
-      params: {
-        threadId: "pi-thread-1",
-        message: { type: "future_event", value: true },
-      },
-    });
-
-    expect(events).toEqual([
+    send(agentEndWithMessage());
+    expect(send(sdkMessage({ type: "future_event", value: true }))).toEqual([
       expect.objectContaining({
         type: "provider/unhandled",
         providerId: "pi",
@@ -1166,21 +973,16 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("tool_execution_start with edit args emits fileChange with diff", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-edit-1",
-      toolName: "edit",
-      args: {
-        path: "src/app.ts",
-        oldText: "const enabled = false;\n",
-        newText: "const enabled = true;\n",
-      },
-    } as AgentSessionEvent);
-
-    expect(events).toContainEqual(
+    const { send } = withTurn();
+    expect(
+      send(
+        toolStart("tool-edit-1", "edit", {
+          path: "src/app.ts",
+          oldText: "const enabled = false;\n",
+          newText: "const enabled = true;\n",
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/started",
         item: expect.objectContaining({
@@ -1198,25 +1000,19 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("tool_execution_start with edit batch args marks the change as an update", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+    const { send } = withTurn();
 
-    const events = harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-edit-batch",
-      toolName: "edit",
-      args: {
+    const started = send(
+      toolStart("tool-edit-batch", "edit", {
         path: "src/app.ts",
         edits: [
           { oldText: "before", newText: "after" },
           { oldText: "second before", newText: "second after" },
         ],
-      },
-    } as AgentSessionEvent);
-
-    const started = events.find(
-      (event): event is Extract<ThreadEvent, { type: "item/started" }> =>
-        event.type === "item/started",
+      }),
+    ).find(
+      (e): e is Extract<ThreadEvent, { type: "item/started" }> =>
+        e.type === "item/started",
     );
 
     expect(started?.item).toMatchObject({
@@ -1237,22 +1033,16 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("falls back to an update without a diff for unrecognized edit batches", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+    const { send } = withTurn();
 
-    const events = harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-edit-unknown-batch",
-      toolName: "edit",
-      args: {
+    const started = send(
+      toolStart("tool-edit-unknown-batch", "edit", {
         path: "src/app.ts",
         edits: [{ old: "before", replacement: "after" }],
-      },
-    } as AgentSessionEvent);
-
-    const started = events.find(
-      (event): event is Extract<ThreadEvent, { type: "item/started" }> =>
-        event.type === "item/started",
+      }),
+    ).find(
+      (e): e is Extract<ThreadEvent, { type: "item/started" }> =>
+        e.type === "item/started",
     );
 
     expect(started?.item).toMatchObject({
@@ -1266,19 +1056,16 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("tool_execution_start with content-only write args marks the change as an add", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+    const { send } = withTurn();
 
-    const events = harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-write-1",
-      toolName: "write",
-      args: { path: "src/app.ts", content: "console.log('updated');\n" },
-    } as AgentSessionEvent);
-
-    const started = events.find(
-      (event): event is Extract<ThreadEvent, { type: "item/started" }> =>
-        event.type === "item/started",
+    const started = send(
+      toolStart("tool-write-1", "write", {
+        path: "src/app.ts",
+        content: "console.log('updated');\n",
+      }),
+    ).find(
+      (e): e is Extract<ThreadEvent, { type: "item/started" }> =>
+        e.type === "item/started",
     );
 
     expect(started?.item).toMatchObject({
@@ -1292,17 +1079,16 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("tool_execution_start with read args preserves structured tool arguments", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-read-1",
-      toolName: "read",
-      args: { path: "src/app.ts", offset: 1, limit: 20 },
-    } as AgentSessionEvent);
-
-    expect(events).toContainEqual(
+    const { send } = withTurn();
+    expect(
+      send(
+        toolStart("tool-read-1", "read", {
+          path: "src/app.ts",
+          offset: 1,
+          limit: 20,
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/started",
         item: expect.objectContaining({
@@ -1320,21 +1106,13 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("tool_execution_end emits item/completed under the started item's id", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const started = harness.translate(
-      loadFixture("tool-execution-start-bash.json"),
-    );
+    const { send } = withTurn();
 
     const startedId =
-      started[0]?.type === "item/started" ? started[0].item.id : "";
+      itemStartedOf(send(loadFixture("tool-execution-start-bash.json"))[0])
+        ?.id ?? "";
 
-    const events = harness.translate(
-      loadFixture("tool-execution-end-bash.json"),
-    );
-
-    expect(events).toContainEqual(
+    expect(send(loadFixture("tool-execution-end-bash.json"))).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -1347,25 +1125,13 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("tool_execution_end marks bash failures", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-bash-1",
-      toolName: "bash",
-      args: { command: "npm test", cwd: "/repo" },
-    } as AgentSessionEvent);
-
-    const events = harness.translate({
-      type: "tool_execution_end",
-      toolCallId: "tool-bash-1",
-      toolName: "bash",
-      isError: true,
-      result: "tests failed",
-    } as AgentSessionEvent);
-
-    expect(events).toContainEqual(
+    const { send } = withTurn();
+    send(
+      toolStart("tool-bash-1", "bash", { command: "npm test", cwd: "/repo" }),
+    );
+    expect(
+      send(toolEnd("tool-bash-1", "bash", true, "tests failed")),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -1381,25 +1147,17 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("recovers non-bash tool results from the started item", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-read-1",
-      toolName: "read",
-      args: { path: "src/app.ts", offset: 1, limit: 20 },
-    } as AgentSessionEvent);
-
-    const events = harness.translate({
-      type: "tool_execution_end",
-      toolCallId: "tool-read-1",
-      toolName: "read",
-      isError: false,
-      result: "file contents",
-    } as AgentSessionEvent);
-
-    expect(events).toContainEqual(
+    const { send } = withTurn();
+    send(
+      toolStart("tool-read-1", "read", {
+        path: "src/app.ts",
+        offset: 1,
+        limit: 20,
+      }),
+    );
+    expect(
+      send(toolEnd("tool-read-1", "read", false, "file contents")),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -1418,44 +1176,30 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("maps bash tool execution updates to command output deltas", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const started = harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-bash-1",
-      toolName: "bash",
-      args: { command: "printf 'FIRST\\nSECOND\\n'", cwd: "/repo" },
-    } as AgentSessionEvent);
+    const { send } = withTurn();
 
     const startedId =
-      started[0]?.type === "item/started" ? started[0].item.id : "";
+      itemStartedOf(
+        send(
+          toolStart("tool-bash-1", "bash", {
+            command: "printf 'FIRST\\nSECOND\\n'",
+            cwd: "/repo",
+          }),
+        )[0],
+      )?.id ?? "";
 
-    const firstEvents = harness.translate(
-      createPiBashUpdateEvent({
-        threadId: "pi-thread-1",
-        toolCallId: "tool-bash-1",
-        text: "FIRST\n",
-      }),
-    );
-
-    expect(firstEvents).toContainEqual(
+    expect(
+      send(bashUpdate("pi-thread-1", "tool-bash-1", "FIRST\n")),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/commandExecution/outputDelta",
         itemId: startedId,
         delta: "FIRST\n",
       }),
     );
-
-    const secondEvents = harness.translate(
-      createPiBashUpdateEvent({
-        threadId: "pi-thread-1",
-        toolCallId: "tool-bash-1",
-        text: "FIRST\nSECOND\n",
-      }),
-    );
-
-    expect(secondEvents).toContainEqual(
+    expect(
+      send(bashUpdate("pi-thread-1", "tool-bash-1", "FIRST\nSECOND\n")),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/commandExecution/outputDelta",
         itemId: startedId,
@@ -1465,32 +1209,17 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("emits the full bash delta when Pi resets cumulative output", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    harness.translate(
-      createPiBashStartEvent({
-        toolCallId: "tool-bash-1",
+    const { send } = withTurn();
+    send(
+      toolStart("tool-bash-1", "bash", {
         command: "printf 'FIRST\\nSECOND\\n'",
+        cwd: "/repo",
       }),
     );
-
-    harness.translate(
-      createPiBashUpdateEvent({
-        threadId: "pi-thread-1",
-        toolCallId: "tool-bash-1",
-        text: "FIRST\nSECOND\n",
-      }),
-    );
-
-    const resetEvents = harness.translate(
-      createPiBashUpdateEvent({
-        threadId: "pi-thread-1",
-        toolCallId: "tool-bash-1",
-        text: "RESET\n",
-      }),
-    );
-
-    expect(resetEvents).toContainEqual(
+    send(bashUpdate("pi-thread-1", "tool-bash-1", "FIRST\nSECOND\n"));
+    expect(
+      send(bashUpdate("pi-thread-1", "tool-bash-1", "RESET\n")),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/commandExecution/outputDelta",
         delta: "RESET\n",
@@ -1500,42 +1229,26 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("clears bash output snapshots when a turn completes", () => {
-    const harness = createHarness();
-
-    harness.translate(loadFixture("agent-start.json"));
-    harness.translate(
-      createPiBashStartEvent({
-        toolCallId: "tool-bash-1",
+    const { send } = withTurn();
+    send(
+      toolStart("tool-bash-1", "bash", {
         command: "printf 'FIRST\\n'",
+        cwd: "/repo",
       }),
     );
-    harness.translate(
-      createPiBashUpdateEvent({
-        threadId: THREAD_ID,
-        toolCallId: "tool-bash-1",
-        text: "FIRST\n",
-      }),
-    );
+    send(bashUpdate(THREAD_ID, "tool-bash-1", "FIRST\n"));
+    send(agentEndWithMessage());
 
-    harness.translate(loadFixture("agent-end-with-message.json"));
-
-    harness.translate(loadFixture("agent-start.json"));
-    harness.translate(
-      createPiBashStartEvent({
-        toolCallId: "tool-bash-1",
+    send(agentStart());
+    send(
+      toolStart("tool-bash-1", "bash", {
         command: "printf 'FIRST\\nSECOND\\n'",
+        cwd: "/repo",
       }),
     );
-
-    const events = harness.translate(
-      createPiBashUpdateEvent({
-        threadId: THREAD_ID,
-        toolCallId: "tool-bash-1",
-        text: "FIRST\nSECOND\n",
-      }),
-    );
-
-    expect(events).toContainEqual(
+    expect(
+      send(bashUpdate(THREAD_ID, "tool-bash-1", "FIRST\nSECOND\n")),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/commandExecution/outputDelta",
         delta: "FIRST\nSECOND\n",
@@ -1543,83 +1256,32 @@ describe("pi delta translation equivalence", () => {
     );
   });
 
-  it("skips empty bash updates with no content", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+  it.each(["", "(no output)"])(
+    "skips empty or placeholder bash updates %j",
+    (text) => {
+      const { send } = withTurn();
+      expect(send(bashUpdate("pi-thread-1", "tool-bash-1", text))).toEqual([]);
+    },
+  );
 
-    const events = harness.translate(
-      createPiBashUpdateEvent({
-        threadId: "pi-thread-1",
-        toolCallId: "tool-bash-1",
-        text: "",
-      }),
-    );
+  it("keeps non-bash tool execution updates as shared tool progress and falls back when empty", () => {
+    const update = (content: unknown[]) =>
+      sdkMessage({
+        type: "tool_execution_update",
+        toolCallId: "tool-read-1",
+        toolName: "read",
+        partialResult: { content },
+      });
 
-    expect(events).toEqual([]);
-  });
-
-  it("skips Pi bash update placeholders", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate(
-      createPiBashUpdateEvent({
-        threadId: "pi-thread-1",
-        toolCallId: "tool-bash-1",
-        text: "(no output)",
-      }),
-    );
-
-    expect(events).toEqual([]);
-  });
-
-  it("keeps non-bash tool execution updates as shared tool progress", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "sdk/message",
-      params: {
-        threadId: "pi-thread-1",
-        message: {
-          type: "tool_execution_update",
-          toolCallId: "tool-read-1",
-          toolName: "read",
-          partialResult: {
-            content: [{ type: "text", text: "partial output" }],
-          },
-        },
-      },
-    });
-
-    expect(events).toContainEqual(
+    expect(
+      withTurn().send(update([{ type: "text", text: "partial output" }])),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/toolCall/progress",
         message: "partial output",
       }),
     );
-  });
-
-  it("falls back to legacy non-bash progress text when partial output is empty", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "sdk/message",
-      params: {
-        threadId: "pi-thread-1",
-        message: {
-          type: "tool_execution_update",
-          toolCallId: "tool-read-1",
-          toolName: "read",
-          partialResult: { content: [] },
-        },
-      },
-    });
-
-    expect(events).toContainEqual(
+    expect(withTurn().send(update([]))).toContainEqual(
       expect.objectContaining({
         type: "item/toolCall/progress",
         message: "read progress update",
@@ -1628,26 +1290,16 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("strips Pi no-output placeholders from bash completions", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-bash-1",
-      toolName: "bash",
-      args: { command: "true", cwd: "/repo" },
-    } as AgentSessionEvent);
+    const { send } = withTurn();
+    send(toolStart("tool-bash-1", "bash", { command: "true", cwd: "/repo" }));
 
-    const events = harness.translate({
-      type: "tool_execution_end",
-      toolCallId: "tool-bash-1",
-      toolName: "bash",
-      isError: false,
-      result: { content: [{ type: "text", text: "(no output)" }] },
-    } as AgentSessionEvent);
-
-    const completedEvent = events.find(
-      (event): event is Extract<ThreadEvent, { type: "item/completed" }> =>
-        event.type === "item/completed",
+    const completedEvent = send(
+      toolEnd("tool-bash-1", "bash", false, {
+        content: [{ type: "text", text: "(no output)" }],
+      }),
+    ).find(
+      (e): e is Extract<ThreadEvent, { type: "item/completed" }> =>
+        e.type === "item/completed",
     );
 
     expect(completedEvent?.item).toMatchObject({
@@ -1665,53 +1317,32 @@ describe("pi delta translation equivalence", () => {
     expect(completedEvent.item.aggregatedOutput).toBeUndefined();
   });
 
-  it("surfaces tool events without an active turn as provider/unhandled", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "sdk/message",
-      params: {
-        threadId: "pi-thread-1",
-        message: {
-          type: "tool_execution_start",
-          toolCallId: "tool-bash-1",
-          toolName: "bash",
-          args: { command: "npm test" },
-        },
-      },
-    });
-
-    expect(events).toEqual([
+  it("surfaces tool events without an active turn as provider/unhandled and ignores auto retry", () => {
+    const h = createHarness();
+    expect(
+      h.translate(
+        sdkMessage(toolStart("tool-bash-1", "bash", { command: "npm test" })),
+      ),
+    ).toEqual([
       expect.objectContaining({
         type: "provider/unhandled",
         providerId: "pi",
         rawType: "sdk/tool_execution_start",
-        scope: threadScope(),
+        scope: h.threadScope(),
         rawEvent: expect.objectContaining({ method: "sdk/message" }),
       }),
     ]);
-    expect(harness.openTurnId()).toBe("");
-  });
-
-  it("ignores auto retry notifications for now", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "sdk/message",
-      params: {
-        threadId: "pi-thread-1",
-        message: {
+    expect(h.openTurnId()).toBe("");
+    expect(
+      h.translate(
+        sdkMessage({
           type: "auto_retry_start",
           attempt: 1,
           maxAttempts: 2,
           delayMs: 2000,
-        },
-      },
-    });
-
-    expect(events).toEqual([]);
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it.each([
@@ -1723,10 +1354,9 @@ describe("pi delta translation equivalence", () => {
   ])(
     "preserves independently omitted Pi cache counts %j",
     (counts, expected) => {
-      const harness = createHarness();
-      harness.translate(loadFixture("agent-start.json"));
+      const { send } = withTurn();
 
-      const events = harness.translate({
+      const event = send({
         type: "agent_end",
         messages: [
           {
@@ -1735,19 +1365,15 @@ describe("pi delta translation equivalence", () => {
             usage: { input: 80, output: 20, ...counts },
           },
         ],
-      });
-
-      const event = events.find(
-        (event) => event.type === "thread/tokenUsage/updated",
-      );
+      }).find((e) => e.type === "thread/tokenUsage/updated");
 
       expect(event).toBeDefined();
       expect(event?.tokenUsage.last).toMatchObject(expected);
       expect(
         Object.keys(event?.tokenUsage.last ?? {})
           .filter(
-            (key) =>
-              key === "cacheReadInputTokens" || key === "cacheWriteInputTokens",
+            (k) =>
+              k === "cacheReadInputTokens" || k === "cacheWriteInputTokens",
           )
           .sort(),
       ).toEqual(Object.keys(expected).sort());
@@ -1755,7 +1381,7 @@ describe("pi delta translation equivalence", () => {
   );
 
   it("reports the prompt cache TTL of the latest cache write across turns", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
     const turns: [Record<string, unknown>, number | undefined][] = [
       [{ cacheWrite: 9 }, undefined],
@@ -1766,9 +1392,9 @@ describe("pi delta translation equivalence", () => {
     ];
 
     const reported = turns.map(([cache]) => {
-      harness.translate(loadFixture("agent-start.json"));
+      h.translate(agentStart());
 
-      const event = harness
+      const event = h
         .translate({
           type: "agent_end",
           messages: [
@@ -1779,7 +1405,7 @@ describe("pi delta translation equivalence", () => {
             },
           ],
         })
-        .find((event) => event.type === "thread/tokenUsage/updated");
+        .find((e) => e.type === "thread/tokenUsage/updated");
 
       expect(event?.tokenUsage.last.inputTokens).toBe(80);
 
@@ -1793,10 +1419,9 @@ describe("pi delta translation equivalence", () => {
     "invalid %s cannot discard Pi completion or valid usage",
     (field) => {
       for (const invalid of [-1, null, "invalid", Infinity, NaN]) {
-        const harness = createHarness();
-        harness.translate(loadFixture("agent-start.json"));
+        const { openTurnId, send } = withTurn();
 
-        const events = harness.translate({
+        const events = send({
           type: "agent_end",
           providerCheckpointId: "checkpoint-cache",
           messages: [
@@ -1826,10 +1451,10 @@ describe("pi delta translation equivalence", () => {
             providerCheckpointId: "checkpoint-cache",
           }),
         );
-        expect(harness.openTurnId()).toBe("");
+        expect(openTurnId()).toBe("");
 
         const event = events.find(
-          (event) => event.type === "thread/tokenUsage/updated",
+          (e) => e.type === "thread/tokenUsage/updated",
         );
 
         const validCounts =
@@ -1850,10 +1475,9 @@ describe("pi delta translation equivalence", () => {
   );
 
   it("invalid cache counts in earlier messages cannot discard Pi error settlement", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
+    const { openTurnId, send } = withTurn();
 
-    const events = harness.translate({
+    const events = send({
       type: "agent_end",
       messages: [
         { role: "assistant", content: [], usage: { cacheRead: -1 } },
@@ -1876,39 +1500,23 @@ describe("pi delta translation equivalence", () => {
     expect(events).toContainEqual(
       expect.objectContaining({ type: "turn/completed", status: "failed" }),
     );
-    expect(harness.openTurnId()).toBe("");
+    expect(openTurnId()).toBe("");
   });
 
   it("accumulates Pi token usage across turns", () => {
-    const harness = createHarness({
-      resolveModelContextWindow: () => 123_456,
-    });
+    const { send } = withTurn({ resolveModelContextWindow: () => 123_456 });
+    const firstTurnEvents = send(agentEndWithMessage());
+    send(agentStart());
+    const secondTurnEvents = send(agentEndWithMessage());
 
-    harness.translate(loadFixture("agent-start.json"));
+    const usageOf = (events: ThreadEvent[]) =>
+      events.find(
+        (e): e is Extract<ThreadEvent, { type: "thread/tokenUsage/updated" }> =>
+          e.type === "thread/tokenUsage/updated",
+      );
 
-    const firstTurnEvents = harness.translate(
-      loadFixture("agent-end-with-message.json"),
-    );
-
-    harness.translate(loadFixture("agent-start.json"));
-
-    const secondTurnEvents = harness.translate(
-      loadFixture("agent-end-with-message.json"),
-    );
-
-    const firstTokenUsage = firstTurnEvents.find(
-      (
-        event,
-      ): event is Extract<ThreadEvent, { type: "thread/tokenUsage/updated" }> =>
-        event.type === "thread/tokenUsage/updated",
-    );
-
-    const secondTokenUsage = secondTurnEvents.find(
-      (
-        event,
-      ): event is Extract<ThreadEvent, { type: "thread/tokenUsage/updated" }> =>
-        event.type === "thread/tokenUsage/updated",
-    );
+    const firstTokenUsage = usageOf(firstTurnEvents);
+    const secondTokenUsage = usageOf(secondTurnEvents);
 
     expect(firstTokenUsage?.tokenUsage.last).toMatchObject({
       totalTokens: 7736,
@@ -1934,26 +1542,23 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("maps bridge context-window usage updates into the meter event", () => {
-    const harness = createHarness();
+    const { send, turnId, turnScope } = withTurn();
+    send(agentEndWithMessage());
 
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-    harness.translate(loadFixture("agent-end-with-message.json"));
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "thread/contextWindowUsage/updated",
-      params: {
-        threadId: THREAD_ID,
-        contextWindowUsage: {
-          usedTokens: 54321,
-          modelContextWindow: 123456,
-          estimated: true,
+    expect(
+      send({
+        jsonrpc: "2.0",
+        method: "thread/contextWindowUsage/updated",
+        params: {
+          threadId: THREAD_ID,
+          contextWindowUsage: {
+            usedTokens: 54321,
+            modelContextWindow: 123456,
+            estimated: true,
+          },
         },
-      },
-    });
-
-    expect(events).toContainEqual(
+      }),
+    ).toContainEqual(
       expect.objectContaining({
         type: "thread/contextWindowUsage/updated",
         threadId: "",
@@ -1969,28 +1574,16 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("clears stale tool state when a turn ends without tool results", () => {
-    const harness = createHarness();
+    const { send } = withTurn();
+    send(
+      toolStart("tool-bash-1", "bash", { command: "npm test", cwd: "/repo" }),
+    );
+    send(agentEndWithMessage());
+    send(agentStart());
 
-    harness.translate(loadFixture("agent-start.json"));
-    harness.translate({
-      type: "tool_execution_start",
-      toolCallId: "tool-bash-1",
-      toolName: "bash",
-      args: { command: "npm test", cwd: "/repo" },
-    } as AgentSessionEvent);
-    harness.translate(loadFixture("agent-end-with-message.json"));
-
-    harness.translate(loadFixture("agent-start.json"));
-
-    const events = harness.translate({
-      type: "tool_execution_end",
-      toolCallId: "tool-bash-1",
-      toolName: "bash",
-      isError: false,
-      result: "late output",
-    } as AgentSessionEvent);
-
-    expect(events).toContainEqual(
+    expect(
+      send(toolEnd("tool-bash-1", "bash", false, "late output")),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -2003,7 +1596,7 @@ describe("pi delta translation equivalence", () => {
   });
 
   it("prompt-settled settles only a turn owed to accepted input", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
     const settled = {
       jsonrpc: "2.0",
@@ -2011,9 +1604,8 @@ describe("pi delta translation equivalence", () => {
       params: { threadId: THREAD_ID, status: "completed" as const },
     };
 
-    expect(harness.translate(settled)).toEqual([]);
-
-    harness.assembler.assemble({
+    expect(h.translate(settled)).toEqual([]);
+    h.assembler.assemble({
       threadId: THREAD_ID,
       deltas: [
         {
@@ -2022,21 +1614,20 @@ describe("pi delta translation equivalence", () => {
         },
       ],
     });
-    const events = harness.translate(settled);
-    expect(events.map((event) => event.type)).toEqual([
+    expect(h.translate(settled).map((e) => e.type)).toEqual([
       "turn/started",
       "turn/input/accepted",
       "turn/completed",
     ]);
+    expect(h.openTurnId()).toBe("");
   });
 
   it.each(["aborted", "error"])(
     "structured %s without errorMessage cannot complete successfully",
     (stopReason) => {
-      const harness = createHarness();
-      harness.translate(loadFixture("agent-start.json"));
+      const { send } = withTurn();
 
-      const events = harness.translate(
+      const events = send(
         sdkMessage({
           type: "agent_end",
           messages: [
@@ -2057,8 +1648,7 @@ describe("pi delta translation equivalence", () => {
       );
       expect(
         events.some(
-          (event) =>
-            event.type === "turn/completed" && event.status === "completed",
+          (e) => e.type === "turn/completed" && e.status === "completed",
         ),
       ).toBe(false);
     },
@@ -2084,8 +1674,8 @@ describe("pi delta translation equivalence", () => {
       }),
     );
 
-    expect(initial.some((delta) => delta.kind === "turn.boundary")).toBe(false);
-    expect(initial.filter((delta) => delta.kind === "usage")).toHaveLength(1);
+    expect(initial.some((d) => d.kind === "turn.boundary")).toBe(false);
+    expect(initial.filter((d) => d.kind === "usage")).toHaveLength(1);
 
     const settled = translator.translate(
       sdkMessage({
@@ -2117,23 +1707,23 @@ describe("pi delta translation equivalence", () => {
       resolveModelContextWindow: builtinCatalogResolver,
     });
 
-    const failedAttempt = translator.translate(
-      sdkMessage({
-        type: "agent_end",
-        deferSettlement: true,
-        messages: [
-          {
-            role: "assistant",
-            stopReason: "error",
-            errorMessage: "original prompt failed",
-            content: [],
-            usage: { input: 0, output: 0 },
-          },
-        ],
-      }),
-    );
-
-    expect(failedAttempt).toEqual([]);
+    expect(
+      translator.translate(
+        sdkMessage({
+          type: "agent_end",
+          deferSettlement: true,
+          messages: [
+            {
+              role: "assistant",
+              stopReason: "error",
+              errorMessage: "original prompt failed",
+              content: [],
+              usage: { input: 0, output: 0 },
+            },
+          ],
+        }),
+      ),
+    ).toEqual([]);
     expect(
       translator.translate(
         sdkMessage({
@@ -2173,9 +1763,7 @@ describe("pi delta translation equivalence", () => {
       }),
     );
 
-    expect(
-      compaction.filter((delta) => delta.kind === "provider.error"),
-    ).toEqual([
+    expect(compaction.filter((d) => d.kind === "provider.error")).toEqual([
       expect.objectContaining({ detail: "overflow recovery exhausted" }),
     ]);
     expect(
@@ -2214,25 +1802,21 @@ describe("pi delta translation equivalence", () => {
       );
       expect(
         deltas.some(
-          (delta) =>
-            delta.kind === "turn.boundary" && delta.status === "completed",
+          (d) => d.kind === "turn.boundary" && d.status === "completed",
         ),
       ).toBe(false);
     },
   );
 
   it("session error envelopes settle the open turn as failed", () => {
-    const harness = createHarness();
-    harness.translate(loadFixture("agent-start.json"));
-    const turnId = harness.openTurnId();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "error",
-      params: { threadId: THREAD_ID, message: "pi exploded" },
-    });
-
-    expect(events).toEqual([
+    const { send, turnId, turnScope } = withTurn();
+    expect(
+      send({
+        jsonrpc: "2.0",
+        method: "error",
+        params: { threadId: THREAD_ID, message: "pi exploded" },
+      }),
+    ).toEqual([
       expect.objectContaining({
         type: "provider/error",
         scope: turnScope(turnId),

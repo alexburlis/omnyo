@@ -38,58 +38,130 @@ let requestLogPath: string;
 
 let scriptPath: string;
 
+let nextRequestId = 1;
+
+type RpcParams = Parameters<typeof harness.sendRequest>[2];
+
+const writeScript = (patch: Record<string, unknown> = {}) =>
+  writeFileSync(scriptPath, JSON.stringify({ requestLogPath, ...patch }));
+
+const send = (method: string, params: RpcParams) => {
+  const id = nextRequestId++;
+
+  harness.sendRequest(id, method, params);
+
+  return id;
+};
+
+const rpc = async (method: string, params: RpcParams) => {
+  const id = send(method, params);
+
+  return harness.waitForResponse(id);
+};
+
+const replacedMessages = () =>
+  harness.messages.filter((m) => m.method === "session/replaced");
+
+const constructParams = (
+  method: "thread/start" | "thread/resume" | "thread/fork",
+  options: RpcParams,
+  targetId?: string,
+) => ({
+  threadId: THREAD_ID,
+  cwd: workspaceDir,
+  instructionMode: "append",
+  options,
+  ...(method === "thread/resume" && targetId
+    ? { providerThreadId: targetId }
+    : {}),
+  ...(method === "thread/fork" && targetId
+    ? { sourceProviderThreadId: targetId }
+    : {}),
+});
+
+async function startSession(options: RpcParams = FULL_ACCESS_SESSION_OPTIONS) {
+  const started = await rpc(
+    "thread/start",
+    constructParams("thread/start", options),
+  );
+
+  expect(started.error).toBeUndefined();
+
+  return z.object({ providerThreadId: z.string() }).parse(started.result)
+    .providerThreadId;
+}
+
+const sendTurn = async (
+  providerThreadId: string,
+  options: RpcParams,
+  text = "say hello",
+  clientRequestId = `creq_${String(nextRequestId)
+    .replaceAll("0", "a")
+    .replaceAll("1", "b")
+    .padStart(10, "2")}`,
+) =>
+  rpc("turn/start", {
+    threadId: THREAD_ID,
+    providerThreadId,
+    clientRequestId,
+    input: [{ type: "text", text, mentions: [] }],
+    options,
+  });
+
+function recordedRequests() {
+  const schema = z.object({
+    method: z.string(),
+    params: z.looseObject({ serviceTier: z.string().nullable().optional() }),
+  });
+
+  return readFileSync(requestLogPath, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => schema.parse(JSON.parse(line)));
+}
+
 beforeEach(() => {
+  nextRequestId = 1;
   workspaceDir = mkdtempSync(join(tmpdir(), "omnyo-codex-signature-ws-"));
   requestLogPath = join(workspaceDir, "requests.jsonl");
   scriptPath = join(workspaceDir, "script.json");
-  writeFileSync(scriptPath, JSON.stringify({ requestLogPath }));
+  writeScript();
   stubFakeCodexAppServer(scriptPath);
   harness = createBridgeJsonRpcTestHarness(handleLine);
 });
 
 afterEach(async () => {
-  const cleanupId = 991_001;
-  harness.sendRequest(cleanupId, "thread/stop", {
+  await rpc("thread/stop", {
     threadId: THREAD_ID,
     providerThreadId: "signature-cleanup",
     intent: "release",
     activeTurnId: null,
-  });
-  await harness.waitForResponse(cleanupId).catch(() => undefined);
+  }).catch(() => undefined);
   harness.restore();
   vi.unstubAllEnvs();
   rmSync(workspaceDir, { recursive: true, force: true });
 });
 
 it("keeps the constructed session for a turn whose options carry no envVars", async () => {
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: {
-      ...FULL_ACCESS_SESSION_OPTIONS,
-      envVars: { PATH: "/usr/bin:/bin" },
-    },
+  const providerThreadId = await startSession({
+    ...FULL_ACCESS_SESSION_OPTIONS,
+    envVars: { PATH: "/usr/bin:/bin" },
   });
-  const started = await harness.waitForResponse(1);
 
-  const { providerThreadId } = z
-    .object({ providerThreadId: z.string() })
-    .parse(started.result);
-
-  harness.sendRequest(2, "turn/start", {
-    threadId: THREAD_ID,
+  const turn = await sendTurn(
     providerThreadId,
-    clientRequestId: "creq_signature2",
-    input: [{ type: "text", text: "say hello", mentions: [] }],
-    options: { ...FULL_ACCESS_SESSION_OPTIONS },
-  });
-  const turn = await harness.waitForResponse(2);
+    { ...FULL_ACCESS_SESSION_OPTIONS },
+    "say hello",
+    "creq_signature2",
+  );
 
   expect(turn.error).toBeUndefined();
-  expect(
-    harness.messages.filter((message) => message.method === "session/replaced"),
-  ).toEqual([]);
+  expect(turn.result).toBeDefined();
+  expect(providerThreadId).not.toBe("");
+  expect(turn.result).toBeDefined();
+  expect(providerThreadId).not.toBe("");
+  expect(replacedMessages()).toEqual([]);
 }, 30_000);
 
 it("passes contributed environment to Codex children without overriding their shell environment policy", async () => {
@@ -98,7 +170,6 @@ it("passes contributed environment to Codex children without overriding their sh
   vi.stubEnv("NODE_OPTIONS", "--no-warnings");
   vi.stubEnv("OPENAI_API_KEY", "inherited");
   vi.stubEnv("OPENAI_BASE_URL", "http://127.0.0.1:1/trusted");
-
   vi.stubEnv("CODEX_TEST_CONTROL", "inherited");
   vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:2/trusted");
   vi.stubEnv("SSL_CERT_FILE", "/synthetic/trusted/certificate.pem");
@@ -117,41 +188,27 @@ it("passes contributed environment to Codex children without overriding their sh
   };
 
   const launchLogPath = join(workspaceDir, "launches.jsonl");
-  writeFileSync(
-    scriptPath,
-    JSON.stringify({
-      requestLogPath,
-      launchLogPath,
-      captureTestEnvironment: true,
-    }),
-  );
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: {
-      ...FULL_ACCESS_SESSION_OPTIONS,
-      envVars: { ...processControls, PROJECT_FIXTURE_VALUE: "first" },
-    },
+
+  writeScript({ launchLogPath, captureTestEnvironment: true });
+
+  const providerThreadId = await startSession({
+    ...FULL_ACCESS_SESSION_OPTIONS,
+    envVars: { ...processControls, PROJECT_FIXTURE_VALUE: "first" },
   });
-  const response = await harness.waitForResponse(1);
-  expect(response.error).toBeUndefined();
 
-  const { providerThreadId } = z
-    .object({ providerThreadId: z.string() })
-    .parse(response.result);
-
-  harness.sendRequest(2, "turn/start", {
-    threadId: THREAD_ID,
+  const turn = await sendTurn(
     providerThreadId,
-    clientRequestId: "creq_22222222aa",
-    input: [{ type: "text", text: "Continue", mentions: [] }],
-    options: {
+    {
       ...FULL_ACCESS_SESSION_OPTIONS,
       envVars: { ...processControls, PROJECT_FIXTURE_VALUE: "second" },
     },
-  });
-  expect((await harness.waitForResponse(2)).error).toBeUndefined();
+    "Continue",
+    "creq_22222222aa",
+  );
+
+  expect(turn.error).toBeUndefined();
+  expect(turn.result).toBeDefined();
+  expect(providerThreadId).not.toBe("");
 
   const launches = readFileSync(launchLogPath, "utf8")
     .trim()
@@ -167,11 +224,12 @@ it("passes contributed environment to Codex children without overriding their sh
         .parse(JSON.parse(line)),
     );
 
-  expect(
-    launches.map((launch) => launch.testEnvironment.PROJECT_FIXTURE_VALUE),
-  ).toEqual(["first", "second"]);
+  expect(launches.map((l) => l.testEnvironment.PROJECT_FIXTURE_VALUE)).toEqual([
+    "first",
+    "second",
+  ]);
 
-  for (const launch of launches)
+  for (const launch of launches) {
     expect(launch.testEnvironment.trustedProcessControls).toEqual({
       path: true,
       home: true,
@@ -183,6 +241,7 @@ it("passes contributed environment to Codex children without overriding their sh
       tls: true,
       launchOverrideAbsent: true,
     });
+  }
 
   for (const request of recordedRequests().filter(
     (entry) =>
@@ -195,22 +254,12 @@ it("passes contributed environment to Codex children without overriding their sh
 }, 30_000);
 
 it("rebuilds the session only when a turn changes or removes an env var", async () => {
-  const original = {
-    OMNYO_TEST_SECRET: "original",
-    OMNYO_TEST_REMOVED: "gone",
-  };
-
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: { ...FULL_ACCESS_SESSION_OPTIONS, envVars: original },
+  const providerThreadId = await startSession({
+    ...FULL_ACCESS_SESSION_OPTIONS,
+    envVars: { OMNYO_TEST_SECRET: "original", OMNYO_TEST_REMOVED: "gone" },
   });
-  const started = await harness.waitForResponse(1);
 
-  const { providerThreadId } = z
-    .object({ providerThreadId: z.string() })
-    .parse(started.result);
+  const replacementsAfterTurn: number[] = [];
 
   const turnEnvVars: Record<string, string>[] = [
     { OMNYO_TEST_REMOVED: "gone", OMNYO_TEST_SECRET: "original" },
@@ -219,38 +268,29 @@ it("rebuilds the session only when a turn changes or removes an env var", async 
     { OMNYO_TEST_SECRET: "rotated" },
   ];
 
-  const replacementsAfterTurn: number[] = [];
-
   for (const [index, envVars] of turnEnvVars.entries()) {
-    const id = index + 2;
-    harness.sendRequest(id, "turn/start", {
-      threadId: THREAD_ID,
+    const res = await sendTurn(
       providerThreadId,
-      clientRequestId: `creq_envswapxx${id}`,
-      input: [{ type: "text", text: "say hello", mentions: [] }],
-      options: { ...FULL_ACCESS_SESSION_OPTIONS, envVars },
-    });
-    expect((await harness.waitForResponse(id)).error).toBeUndefined();
-    replacementsAfterTurn.push(
-      harness.messages.filter(
-        (message) => message.method === "session/replaced",
-      ).length,
+      { ...FULL_ACCESS_SESSION_OPTIONS, envVars },
+      "say hello",
+      `creq_envswapxx${index + 2}`,
     );
+
+    expect(res.error).toBeUndefined();
+    replacementsAfterTurn.push(replacedMessages().length);
   }
 
   expect(replacementsAfterTurn).toEqual([0, 1, 2, 2]);
 
   const resumeConfigs = recordedRequests()
-    .filter((request) => request.method === "thread/resume")
-    .map((request) =>
-      z
-        .object({ config: z.record(z.string(), z.unknown()) })
-        .parse(request.params),
+    .filter((r) => r.method === "thread/resume")
+    .map((r) =>
+      z.object({ config: z.record(z.string(), z.unknown()) }).parse(r.params),
     )
     .map(({ config }) =>
       Object.fromEntries(
-        Object.entries(config).filter(([key]) =>
-          key.startsWith("shell_environment_policy.set.OMNYO_TEST_"),
+        Object.entries(config).filter(([k]) =>
+          k.startsWith("shell_environment_policy.set.OMNYO_TEST_"),
         ),
       ),
     );
@@ -259,69 +299,38 @@ it("rebuilds the session only when a turn changes or removes an env var", async 
 }, 30_000);
 
 it("keeps an auto-reviewed session when only escalation intent changes", async () => {
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: autoAskSessionOptions,
-  });
-  const started = await harness.waitForResponse(1);
+  const providerThreadId = await startSession(autoAskSessionOptions);
 
-  const { providerThreadId } = z
-    .object({ providerThreadId: z.string() })
-    .parse(started.result);
-
-  harness.sendRequest(2, "turn/start", {
-    threadId: THREAD_ID,
+  const turn = await sendTurn(
     providerThreadId,
-    clientRequestId: "creq_signature3",
-    input: [{ type: "text", text: "say hello", mentions: [] }],
-    options: autoDenySessionOptions,
-  });
-  const turn = await harness.waitForResponse(2);
+    autoDenySessionOptions,
+    "say hello",
+    "creq_signature3",
+  );
 
   expect(turn.error).toBeUndefined();
-  expect(
-    harness.messages.filter((message) => message.method === "session/replaced"),
-  ).toEqual([]);
+  expect(turn.result).toBeDefined();
+  expect(providerThreadId).not.toBe("");
+  expect(turn.result).toBeDefined();
+  expect(providerThreadId).not.toBe("");
+  expect(replacedMessages()).toEqual([]);
 }, 30_000);
 
-function recordedRequests() {
-  const schema = z.object({
-    method: z.string(),
-    params: z.looseObject({ serviceTier: z.string().nullable().optional() }),
-  });
-
-  return readFileSync(requestLogPath, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => schema.parse(JSON.parse(line)));
-}
-
 it("clears Fast for the next turn without replacing the session", async () => {
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: { ...FULL_ACCESS_SESSION_OPTIONS, serviceTier: "fast" },
+  const providerThreadId = await startSession({
+    ...FULL_ACCESS_SESSION_OPTIONS,
+    serviceTier: "fast",
   });
-  const started = await harness.waitForResponse(1);
-  expect(started.error).toBeUndefined();
-
-  const { providerThreadId } = z
-    .object({ providerThreadId: z.string() })
-    .parse(started.result);
 
   for (const [index, serviceTier] of ["fast", "default", "fast"].entries()) {
-    const id = index + 2;
-    harness.sendRequest(id, "turn/start", {
-      threadId: THREAD_ID,
+    const res = await sendTurn(
       providerThreadId,
-      clientRequestId: `creq_tiertestx${id}`,
-      input: [{ type: "text", text: "say hello", mentions: [] }],
-      options: { ...FULL_ACCESS_SESSION_OPTIONS, serviceTier },
-    });
-    expect((await harness.waitForResponse(id)).error).toBeUndefined();
+      { ...FULL_ACCESS_SESSION_OPTIONS, serviceTier },
+      "say hello",
+      `creq_tiertestx${index + 2}`,
+    );
+
+    expect(res.error).toBeUndefined();
     expect(recordedRequests().at(-1)).toEqual({
       method: "turn/start",
       params: expect.objectContaining({
@@ -330,25 +339,26 @@ it("clears Fast for the next turn without replacing the session", async () => {
     });
   }
 
-  expect(
-    harness.messages.filter((message) => message.method === "session/replaced"),
-  ).toEqual([]);
+  expect(replacedMessages()).toEqual([]);
 }, 30_000);
 
 it.each(["start", "resume", "fork"] as const)(
   "sends an explicit default reset when constructing a %s session",
   async (kind) => {
-    harness.sendRequest(1, `thread/${kind}`, {
-      threadId: THREAD_ID,
-      ...(kind === "resume" ? { providerThreadId: "provider-fast" } : {}),
-      ...(kind === "fork" ? { sourceProviderThreadId: "provider-fast" } : {}),
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: { ...FULL_ACCESS_SESSION_OPTIONS, serviceTier: "default" },
-    });
-    expect((await harness.waitForResponse(1)).error).toBeUndefined();
+    const method = `thread/${kind}` as const;
+
+    const res = await rpc(
+      method,
+      constructParams(
+        method,
+        { ...FULL_ACCESS_SESSION_OPTIONS, serviceTier: "default" },
+        "provider-fast",
+      ),
+    );
+
+    expect(res.error).toBeUndefined();
     expect(recordedRequests()).toContainEqual({
-      method: `thread/${kind}`,
+      method,
       params: expect.objectContaining({ serviceTier: null }),
     });
   },
@@ -387,28 +397,14 @@ it.each([
 ])(
   "applies $sandbox before steering (start response pending: $beforeResponse, initial compaction: $compaction)",
   async ({ before, after, sandbox, beforeResponse, compaction }) => {
-    if (compaction)
+    if (compaction) {
       vi.stubEnv("FAKE_CODEX_COMPACTION_MODE", "wait-for-interrupt");
-    writeFileSync(
-      scriptPath,
-      JSON.stringify({
-        requestLogPath,
-        startResponseDelayMs: beforeResponse ? 2000 : 0,
-      }),
-    );
-    harness.sendRequest(1, "thread/start", {
-      threadId: THREAD_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: before,
-    });
-    const started = await harness.waitForResponse(1);
+    }
 
-    const { providerThreadId } = z
-      .object({ providerThreadId: z.string() })
-      .parse(started.result);
+    writeScript({ startResponseDelayMs: beforeResponse ? 2000 : 0 });
+    const providerThreadId = await startSession(before);
 
-    harness.sendRequest(2, "turn/start", {
+    const turnReqId = send("turn/start", {
       threadId: THREAD_ID,
       providerThreadId,
       clientRequestId: "creq_permstart2",
@@ -439,7 +435,7 @@ it.each([
     });
 
     if (!beforeResponse) {
-      expect((await harness.waitForResponse(2)).error).toBeUndefined();
+      expect((await harness.waitForResponse(turnReqId)).error).toBeUndefined();
     }
 
     await vi.waitFor(() =>
@@ -456,10 +452,10 @@ it.each([
     );
 
     if (beforeResponse) {
-      expect(harness.messages.some((message) => message.id === 2)).toBe(false);
+      expect(harness.messages.some((m) => m.id === turnReqId)).toBe(false);
     }
 
-    harness.sendRequest(3, "turn/steer", {
+    const steerRes = await rpc("turn/steer", {
       threadId: THREAD_ID,
       providerThreadId,
       expectedTurnId: "turn-fx-1",
@@ -473,21 +469,16 @@ it.each([
       ],
       options: after,
     });
-    expect((await harness.waitForResponse(3)).error).toBeUndefined();
-    expect(
-      harness.messages.filter(
-        (message) => message.method === "session/replaced",
-      ),
-    ).toEqual([]);
+
+    expect(steerRes.error).toBeUndefined();
+    expect(replacedMessages()).toEqual([]);
     const requests = recordedRequests();
-    expect(requests.filter((entry) => entry.method === "turn/steer")).toEqual(
-      [],
+    expect(requests.filter((e) => e.method === "turn/steer")).toEqual([]);
+    expect(requests.filter((e) => e.method === "turn/interrupt")).toHaveLength(
+      1,
     );
     expect(
-      requests.filter((entry) => entry.method === "turn/interrupt"),
-    ).toHaveLength(1);
-    expect(
-      requests.filter((entry) => entry.method === "turn/start").at(-1)?.params,
+      requests.filter((e) => e.method === "turn/start").at(-1)?.params,
     ).toMatchObject({
       threadId: providerThreadId,
       sandboxPolicy: { type: sandbox },
@@ -497,20 +488,9 @@ it.each([
 );
 
 it("applies follow-up permission changes in both directions without replacing the app-server", async () => {
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: FULL_ACCESS_SESSION_OPTIONS,
-  });
-  const started = await harness.waitForResponse(1);
-  expect(started.error).toBeUndefined();
+  const providerThreadId = await startSession(FULL_ACCESS_SESSION_OPTIONS);
 
-  const { providerThreadId } = z
-    .object({ providerThreadId: z.string() })
-    .parse(started.result);
-
-  const cases = [
+  for (const [index, tc] of [
     {
       options: autoAskSessionOptions,
       approvalPolicy: "on-request",
@@ -534,33 +514,29 @@ it("applies follow-up permission changes in both directions without replacing th
       approvalsReviewer: "user",
       sandbox: "workspaceWrite",
     },
-  ] as const;
-
-  for (const [index, testCase] of cases.entries()) {
-    const id = index + 2;
-    harness.sendRequest(id, "turn/start", {
-      threadId: THREAD_ID,
+  ].entries()) {
+    const res = await sendTurn(
       providerThreadId,
-      clientRequestId: `creq_permtestx${id}`,
-      input: [{ type: "text", text: "say hello", mentions: [] }],
-      options: testCase.options,
-    });
-    expect((await harness.waitForResponse(id)).error).toBeUndefined();
+      tc.options,
+      "say hello",
+      `creq_permtestx${index + 2}`,
+    );
+
+    expect(res.error).toBeUndefined();
     expect(recordedRequests().at(-1)).toMatchObject({
       method: "turn/start",
       params: {
-        approvalPolicy: testCase.approvalPolicy,
-        approvalsReviewer: testCase.approvalsReviewer,
-        sandboxPolicy: { type: testCase.sandbox },
+        approvalPolicy: tc.approvalPolicy,
+        approvalsReviewer: tc.approvalsReviewer,
+        sandboxPolicy: { type: tc.sandbox },
       },
     });
   }
 
+  expect(providerThreadId).not.toBe("");
+  expect(replacedMessages()).toEqual([]);
   expect(
-    harness.messages.filter((message) => message.method === "session/replaced"),
-  ).toEqual([]);
-  expect(
-    recordedRequests().filter((request) => request.method === "initialize"),
+    recordedRequests().filter((r) => r.method === "initialize"),
   ).toHaveLength(1);
 }, 30_000);
 
@@ -575,71 +551,62 @@ it.each([
   "pins %s to the canonical provider only for explicit pool routing (%s)",
   async (method, pooled) => {
     const originalNativeId = "opaque-source-bb-account-pool-v1";
-    writeFileSync(
-      scriptPath,
-      JSON.stringify({
-        requestLogPath,
-        threadReadResults: {
-          [originalNativeId]: {
-            id: originalNativeId,
-            modelProvider: "omnyo-account-pool",
-          },
-        },
-      }),
-    );
-    harness.sendRequest(501, method, {
-      threadId: THREAD_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: {
-        ...FULL_ACCESS_SESSION_OPTIONS,
-        envVars: {
-          CODEX_OPENAI_BASE_URL: pooled ? "http://127.0.0.1:1/v1" : "",
-          CODEX_POOL_AUTH_TOKEN: pooled ? "synthetic-pool-token" : "",
+
+    writeScript({
+      threadReadResults: {
+        [originalNativeId]: {
+          id: originalNativeId,
+          modelProvider: "omnyo-account-pool",
         },
       },
-      ...(method === "thread/resume"
-        ? { providerThreadId: originalNativeId }
-        : {}),
-      ...(method === "thread/fork"
-        ? { sourceProviderThreadId: originalNativeId }
-        : {}),
     });
-    const response = await harness.waitForResponse(501);
-    expect(response.error).toBeUndefined();
-    const requests = recordedRequests();
-    expect(
-      requests.find((request) => request.method === "initialize")?.params,
-    ).toMatchObject({ clientInfo: { name: "omnyo" } });
 
-    const construction = requests.filter(
-      (request) => request.method === method,
+    const res = await rpc(
+      method,
+      constructParams(
+        method,
+        {
+          ...FULL_ACCESS_SESSION_OPTIONS,
+          envVars: {
+            CODEX_OPENAI_BASE_URL: pooled ? "http://127.0.0.1:1/v1" : "",
+            CODEX_POOL_AUTH_TOKEN: pooled ? "synthetic-pool-token" : "",
+          },
+        },
+        originalNativeId,
+      ),
     );
 
+    expect(res.error).toBeUndefined();
+    const requests = recordedRequests();
+    expect(
+      requests.find((r) => r.method === "initialize")?.params,
+    ).toMatchObject({ clientInfo: { name: "omnyo" } });
+    const construction = requests.filter((r) => r.method === method);
+    expect(construction).toHaveLength(1);
     expect(construction[0]?.params?.modelProvider).toBe(
       pooled ? "omnyo-account-pool" : undefined,
     );
 
-    expect(construction).toHaveLength(1);
-
-    if (pooled)
+    if (pooled) {
       expect(construction[0]?.params).toMatchObject({
         config: { model_provider: "omnyo-account-pool" },
       });
-    else
+    } else {
       expect(construction[0]?.params).not.toHaveProperty(
         "config.model_provider",
       );
+    }
 
-    if (method !== "thread/start")
+    if (method !== "thread/start") {
       expect(construction[0]?.params).toHaveProperty(
         "threadId",
         originalNativeId,
       );
+    }
   },
 );
 
-const workspaceNetworkCases = [
+it.each([
   { name: "unset Codex network config", script: {}, networkAccess: true },
   {
     name: "Codex config turning network off",
@@ -662,40 +629,28 @@ const workspaceNetworkCases = [
     },
     networkAccess: false,
   },
-];
-
-it.each(workspaceNetworkCases)(
+])(
   "sends workspace turns the network access resolved from $name",
   async ({ script, networkAccess }) => {
-    writeFileSync(scriptPath, JSON.stringify({ requestLogPath, ...script }));
-    harness.sendRequest(1, "thread/start", {
-      threadId: THREAD_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: autoAskSessionOptions,
-    });
-    const started = await harness.waitForResponse(1);
-    expect(started.error).toBeUndefined();
+    writeScript(script);
+    const providerThreadId = await startSession(autoAskSessionOptions);
 
-    const { providerThreadId } = z
-      .object({ providerThreadId: z.string() })
-      .parse(started.result);
-
-    harness.sendRequest(2, "turn/start", {
-      threadId: THREAD_ID,
+    const turn = await sendTurn(
       providerThreadId,
-      clientRequestId: "creq_netwrkaccs",
-      input: [{ type: "text", text: "say hello", mentions: [] }],
-      options: autoAskSessionOptions,
-    });
-    expect((await harness.waitForResponse(2)).error).toBeUndefined();
+      autoAskSessionOptions,
+      "say hello",
+      "creq_netwrkaccs",
+    );
 
+    expect(turn.error).toBeUndefined();
+    expect(turn.result).toBeDefined();
+    expect(providerThreadId).not.toBe("");
     const requests = recordedRequests();
+    expect(requests.find((e) => e.method === "config/read")?.params).toEqual({
+      cwd: workspaceDir,
+    });
     expect(
-      requests.find((entry) => entry.method === "config/read")?.params,
-    ).toEqual({ cwd: workspaceDir });
-    expect(
-      requests.filter((entry) => entry.method === "turn/start").at(-1)?.params,
+      requests.filter((e) => e.method === "turn/start").at(-1)?.params,
     ).toMatchObject({
       sandboxPolicy: { type: "workspaceWrite", networkAccess },
     });
@@ -704,204 +659,156 @@ it.each(workspaceNetworkCases)(
 );
 
 it("fails visibly when Codex sandbox configuration cannot be read", async () => {
-  writeFileSync(
-    scriptPath,
-    JSON.stringify({ requestLogPath, configReadError: true }),
+  writeScript({ configReadError: true });
+
+  const res = await rpc(
+    "thread/start",
+    constructParams("thread/start", autoAskSessionOptions),
   );
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: autoAskSessionOptions,
-  });
-  expect((await harness.waitForResponse(1)).error?.message).toContain(
-    "Configuration read unavailable",
+
+  expect(res.error?.message).toContain("Configuration read unavailable");
+  expect(recordedRequests().some((e) => e.method === "thread/start")).toBe(
+    false,
   );
-  expect(
-    recordedRequests().some((entry) => entry.method === "thread/start"),
-  ).toBe(false);
 });
 
 it.each(["thread/start", "thread/resume", "thread/fork"] as const)(
   "preserves a read-only named profile through %s and turn/start",
   async (method) => {
-    writeFileSync(
-      scriptPath,
-      JSON.stringify({
-        requestLogPath,
-        configRead: { config: { default_permissions: ":read-only" } },
-        permissionProfileListPages: {
-          first: {
-            data: [{ id: ":danger-full-access", allowed: false }],
-            nextCursor: "second",
-          },
-          second: {
-            data: [{ id: ":read-only", allowed: true }],
-            nextCursor: null,
-          },
+    writeScript({
+      configRead: { config: { default_permissions: ":read-only" } },
+      permissionProfileListPages: {
+        first: {
+          data: [{ id: ":danger-full-access", allowed: false }],
+          nextCursor: "second",
         },
-      }),
-    );
-    harness.sendRequest(1, method, {
-      threadId: THREAD_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: autoAskSessionOptions,
-      ...(method === "thread/resume"
-        ? { providerThreadId: "native-profile" }
-        : {}),
-      ...(method === "thread/fork"
-        ? { sourceProviderThreadId: "native-profile" }
-        : {}),
+        second: {
+          data: [{ id: ":read-only", allowed: true }],
+          nextCursor: null,
+        },
+      },
     });
-    const response = await harness.waitForResponse(1);
-    expect(response.error).toBeUndefined();
+
+    const res = await rpc(
+      method,
+      constructParams(method, autoAskSessionOptions, "native-profile"),
+    );
+
+    expect(res.error).toBeUndefined();
 
     const { providerThreadId } = z
       .object({ providerThreadId: z.string() })
-      .parse(response.result);
+      .parse(res.result);
 
-    harness.sendRequest(2, "turn/start", {
-      threadId: THREAD_ID,
+    const turn = await sendTurn(
       providerThreadId,
-      clientRequestId: "creq_22222222ab",
-      input: [{ type: "text", text: "Inspect files", mentions: [] }],
-      options: autoAskSessionOptions,
-    });
-    expect((await harness.waitForResponse(2)).error).toBeUndefined();
+      autoAskSessionOptions,
+      "Inspect files",
+      "creq_22222222ab",
+    );
 
-    for (const request of recordedRequests().filter(
-      (entry) => entry.method === method || entry.method === "turn/start",
+    expect(turn.error).toBeUndefined();
+    expect(turn.result).toBeDefined();
+    expect(providerThreadId).not.toBe("");
+
+    for (const req of recordedRequests().filter(
+      (e) => e.method === method || e.method === "turn/start",
     )) {
-      expect(request.params).toMatchObject({ permissions: ":read-only" });
-      expect(request.params).not.toHaveProperty("sandbox");
-      expect(request.params).not.toHaveProperty("sandboxPolicy");
+      expect(req.params).toMatchObject({ permissions: ":read-only" });
+      expect(req.params).not.toHaveProperty("sandbox");
+      expect(req.params).not.toHaveProperty("sandboxPolicy");
     }
 
     expect(
       recordedRequests()
-        .filter((entry) => entry.method === "permissionProfile/list")
-        .map((entry) => entry.params),
+        .filter((e) => e.method === "permissionProfile/list")
+        .map((e) => e.params),
     ).toEqual([{ cwd: workspaceDir }, { cwd: workspaceDir, cursor: "second" }]);
   },
 );
 
 it("allows explicitly requested full access when only the full profile is permitted", async () => {
-  writeFileSync(
-    scriptPath,
-    JSON.stringify({
-      requestLogPath,
-      configRequirementsRead: {
-        requirements: {
-          defaultPermissions: ":danger-full-access",
-          allowedPermissionProfiles: {
-            ":workspace": false,
-            ":danger-full-access": true,
-          },
+  writeScript({
+    configRequirementsRead: {
+      requirements: {
+        defaultPermissions: ":danger-full-access",
+        allowedPermissionProfiles: {
+          ":workspace": false,
+          ":danger-full-access": true,
         },
       },
-      permissionProfileList: {
-        data: [
-          { id: ":workspace", allowed: false },
-          { id: ":danger-full-access", allowed: true },
-        ],
-      },
-    }),
-  );
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: FULL_ACCESS_SESSION_OPTIONS,
+    },
+    permissionProfileList: {
+      data: [
+        { id: ":workspace", allowed: false },
+        { id: ":danger-full-access", allowed: true },
+      ],
+    },
   });
-  expect((await harness.waitForResponse(1)).error).toBeUndefined();
+  const providerThreadId = await startSession(FULL_ACCESS_SESSION_OPTIONS);
+  expect(providerThreadId).not.toBe("");
   expect(
-    recordedRequests().find((entry) => entry.method === "thread/start")?.params,
+    recordedRequests().find((e) => e.method === "thread/start")?.params,
   ).toMatchObject({ permissions: ":danger-full-access" });
 });
 
 function writeProfileScript(fullAccessAllowed: boolean): void {
-  writeFileSync(
-    scriptPath,
-    JSON.stringify({
-      requestLogPath,
-      configRequirementsRead: {
-        requirements: {
-          defaultPermissions: "sandboxed",
-          allowedPermissionProfiles: {
-            sandboxed: true,
-            ":danger-full-access": fullAccessAllowed,
-          },
+  writeScript({
+    configRequirementsRead: {
+      requirements: {
+        defaultPermissions: "sandboxed",
+        allowedPermissionProfiles: {
+          sandboxed: true,
+          ":danger-full-access": fullAccessAllowed,
         },
       },
-      permissionProfileList: {
-        data: [
-          { id: ":workspace", allowed: false },
-          { id: ":danger-full-access", allowed: fullAccessAllowed },
-          { id: "sandboxed", allowed: true },
-        ],
-      },
-    }),
-  );
+    },
+    permissionProfileList: {
+      data: [
+        { id: ":workspace", allowed: false },
+        { id: ":danger-full-access", allowed: fullAccessAllowed },
+        { id: "sandboxed", allowed: true },
+      ],
+    },
+  });
 }
 
 it("runs workspace and full-access turns under Codex permission profiles required by the admin", async () => {
   writeProfileScript(true);
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: autoAskSessionOptions,
-  });
-  const started = await harness.waitForResponse(1);
-  expect(started.error).toBeUndefined();
+  const providerThreadId = await startSession(autoAskSessionOptions);
 
-  const { providerThreadId } = z
-    .object({ providerThreadId: z.string() })
-    .parse(started.result);
-
-  for (const [id, options] of [
-    [2, autoAskSessionOptions],
-    [3, FULL_ACCESS_SESSION_OPTIONS],
-  ] as const) {
-    harness.sendRequest(id, "turn/start", {
-      threadId: THREAD_ID,
-      providerThreadId,
-      clientRequestId: `creq_prfwrkxxx${id}`,
-      input: [{ type: "text", text: "say hello", mentions: [] }],
-      options,
-    });
-    expect((await harness.waitForResponse(id)).error).toBeUndefined();
+  for (const options of [autoAskSessionOptions, FULL_ACCESS_SESSION_OPTIONS]) {
+    expect((await sendTurn(providerThreadId, options)).error).toBeUndefined();
   }
 
   const requests = recordedRequests();
-  const threadStart = requests.find((entry) => entry.method === "thread/start");
+  const threadStart = requests.find((e) => e.method === "thread/start");
   expect(threadStart?.params).toMatchObject({ permissions: "sandboxed" });
   expect(threadStart?.params).not.toHaveProperty("sandbox");
-  const turns = requests.filter((entry) => entry.method === "turn/start");
-  expect(turns.map((entry) => entry.params.permissions)).toEqual([
+  const turns = requests.filter((e) => e.method === "turn/start");
+  expect(turns.map((e) => e.params.permissions)).toEqual([
     "sandboxed",
     ":danger-full-access",
   ]);
-  expect(turns.some((entry) => "sandboxPolicy" in entry.params)).toBe(false);
+  expect(turns.some((e) => "sandboxPolicy" in e.params)).toBe(false);
 }, 30_000);
 
 it("rejects a full-access thread when Codex requirements disallow full access", async () => {
   writeProfileScript(false);
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: FULL_ACCESS_SESSION_OPTIONS,
-  });
-  const started = await harness.waitForResponse(1);
 
+  const started = await rpc(
+    "thread/start",
+    constructParams("thread/start", FULL_ACCESS_SESSION_OPTIONS),
+  );
+
+  expect(started.result).toBeUndefined();
   expect(started.error?.message).toContain(
     "Codex requirements on this machine do not allow full access",
   );
-  expect(
-    recordedRequests().filter((entry) => entry.method === "thread/start"),
-  ).toEqual([]);
+  expect(recordedRequests().filter((e) => e.method === "thread/start")).toEqual(
+    [],
+  );
+  expect(replacedMessages()).toEqual([]);
 }, 30_000);
 
 const SAVED_NATIVE_ID = "00000000-0000-4000-8000-000000000041";
@@ -911,10 +818,12 @@ function savedPoolFixture(originator = "bb") {
   const nativePath = join(codexHome, "sessions", "original.jsonl");
   const launchLogPath = join(workspaceDir, "launches.jsonl");
   const processLogPath = join(workspaceDir, "processes.log");
+
   mkdirSync(join(codexHome, "sessions"), { recursive: true });
   vi.stubEnv("CODEX_HOME", codexHome);
   const configPath = join(codexHome, "config.toml");
   const config = 'model = "fixture-model"\n';
+
   writeFileSync(configPath, config);
 
   const header = {
@@ -952,18 +861,13 @@ function savedPoolFixture(originator = "bb") {
   const configure = (
     patch: Record<string, unknown> = {},
     scriptPatch: Record<string, unknown> = {},
-  ) => {
-    writeFileSync(
-      scriptPath,
-      JSON.stringify({
-        requestLogPath,
-        launchLogPath,
-        processLogPath,
-        threadReadResults: { [SAVED_NATIVE_ID]: { ...metadata, ...patch } },
-        ...scriptPatch,
-      }),
-    );
-  };
+  ) =>
+    writeScript({
+      launchLogPath,
+      processLogPath,
+      threadReadResults: { [SAVED_NATIVE_ID]: { ...metadata, ...patch } },
+      ...scriptPatch,
+    });
 
   configure();
 
@@ -976,7 +880,6 @@ function savedPoolFixture(originator = "bb") {
   };
 
   return {
-    codexHome,
     nativePath,
     launchLogPath,
     processLogPath,
@@ -984,48 +887,37 @@ function savedPoolFixture(originator = "bb") {
     config,
     header,
     original,
-    metadata,
     configure,
     options,
   };
 }
 
-function poolFixtureLaunches(path: string) {
-  return readFileSync(path, "utf8")
+const poolFixtureLaunches = (path: string) =>
+  readFileSync(path, "utf8")
     .trim()
     .split("\n")
     .map((line) =>
       z
-        .object({
-          pid: z.number(),
-          args: z.array(z.string()),
-        })
+        .object({ pid: z.number(), args: z.array(z.string()) })
         .parse(JSON.parse(line)),
     );
-}
 
 it.each(["bb", "bb_composer_predictions"])(
   "resumes an owned V1 native provider with %s origin without rewriting original bytes",
   async (originator) => {
     const fixture = savedPoolFixture(originator);
-    harness.sendRequest(601, "thread/resume", {
-      threadId: THREAD_ID,
-      providerThreadId: SAVED_NATIVE_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: fixture.options,
-    });
-    const response = await harness.waitForResponse(601);
-    expect(response.error).toBeUndefined();
-    expect(response.result).toMatchObject({
-      providerThreadId: SAVED_NATIVE_ID,
-    });
 
-    const construction = recordedRequests().filter(
-      (request) => request.method === "thread/resume",
+    const res = await rpc(
+      "thread/resume",
+      constructParams("thread/resume", fixture.options, SAVED_NATIVE_ID),
     );
 
-    expect(construction).toEqual([
+    expect(res.error).toBeUndefined();
+    expect(res.result).toMatchObject({ providerThreadId: SAVED_NATIVE_ID });
+
+    expect(
+      recordedRequests().filter((r) => r.method === "thread/resume"),
+    ).toEqual([
       {
         method: "thread/resume",
         params: expect.objectContaining({
@@ -1048,22 +940,22 @@ it.each(["bb", "bb_composer_predictions"])(
       'model_providers.bb-account-pool.env_http_headers.x-omnyo-account-pool-token="CODEX_POOL_AUTH_TOKEN"',
     );
     expect(
-      launches[1]?.args.some((arg) =>
-        arg.startsWith("model_providers.omnyo-account-pool."),
+      launches[1]?.args.some((a) =>
+        a.startsWith("model_providers.omnyo-account-pool."),
       ),
     ).toBe(false);
     expect(
       recordedRequests()
-        .filter((request) => request.method === "initialize")
+        .filter((r) => r.method === "initialize")
         .every(
-          (request) =>
+          (r) =>
             z
               .object({ clientInfo: z.object({ name: z.literal("omnyo") }) })
-              .safeParse(request.params).success,
+              .safeParse(r.params).success,
         ),
     ).toBe(true);
     expect(
-      recordedRequests().filter((request) => request.method === "thread/read"),
+      recordedRequests().filter((r) => r.method === "thread/read"),
     ).toEqual([
       {
         method: "thread/read",
@@ -1086,6 +978,7 @@ it.each(["bb", "bb_composer_predictions"])(
     expect(readFileSync(fixture.nativePath, "utf8")).toBe(fixture.original);
     expect(readFileSync(fixture.configPath, "utf8")).toBe(fixture.config);
   },
+  30_000,
 );
 
 it.each([
@@ -1105,23 +998,30 @@ it.each([
     const fixture = savedPoolFixture();
     const differentId = "00000000-0000-4000-8000-000000000042";
 
-    if (failure === "unknown-provider")
+    if (failure === "unknown-provider") {
       fixture.configure({ modelProvider: "unowned-provider" });
-
-    if (failure === "foreign-origin")
+    } else if (failure === "foreign-origin") {
       fixture.header.payload.originator = "foreign-client";
-
-    if (failure === "different-native-id")
+    } else if (failure === "different-native-id") {
       fixture.header.payload.id = differentId;
-
-    if (failure === "different-session-id")
+    } else if (failure === "different-session-id") {
       fixture.header.payload.session_id = differentId;
-
-    if (failure === "different-cli-metadata")
+    } else if (failure === "different-cli-metadata") {
       fixture.header.payload.cli_version = "0.163.0";
-
-    if (failure === "different-parent-link")
+    } else if (failure === "different-parent-link") {
       fixture.configure({ parentThreadId: differentId });
+    } else if (failure === "malformed-first-line") {
+      writeFileSync(fixture.nativePath, "{invalid-native-metadata}\n");
+    } else if (failure === "missing-first-line") {
+      writeFileSync(fixture.nativePath, "");
+    } else if (failure === "oversized-first-line") {
+      writeFileSync(fixture.nativePath, " ".repeat(1024 * 1024 + 1) + "\n");
+    } else if (failure === "foreign-history-root") {
+      const foreign = join(workspaceDir, "outside-native-home.jsonl");
+
+      writeFileSync(foreign, fixture.original);
+      fixture.configure({ path: foreign });
+    }
 
     if (
       [
@@ -1130,37 +1030,22 @@ it.each([
         "different-session-id",
         "different-cli-metadata",
       ].includes(failure)
-    )
+    ) {
       writeFileSync(fixture.nativePath, JSON.stringify(fixture.header) + "\n");
-
-    if (failure === "malformed-first-line")
-      writeFileSync(fixture.nativePath, "{invalid-native-metadata}\n");
-
-    if (failure === "missing-first-line") writeFileSync(fixture.nativePath, "");
-
-    if (failure === "oversized-first-line")
-      writeFileSync(fixture.nativePath, " ".repeat(1024 * 1024 + 1) + "\n");
-
-    if (failure === "foreign-history-root") {
-      const foreign = join(workspaceDir, "outside-native-home.jsonl");
-      writeFileSync(foreign, fixture.original);
-      fixture.configure({ path: foreign });
     }
 
     const original = readFileSync(fixture.nativePath);
-    harness.sendRequest(602, "thread/resume", {
-      threadId: THREAD_ID,
-      providerThreadId: SAVED_NATIVE_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: fixture.options,
-    });
-    const response = await harness.waitForResponse(602);
-    expect(response.error).toBeDefined();
+
+    const res = await rpc(
+      "thread/resume",
+      constructParams("thread/resume", fixture.options, SAVED_NATIVE_ID),
+    );
+
+    expect(res.error).toBeDefined();
     expect(
-      recordedRequests().filter((request) =>
+      recordedRequests().filter((r) =>
         ["thread/start", "thread/resume", "thread/fork", "turn/start"].includes(
-          request.method,
+          r.method,
         ),
       ),
     ).toEqual([]);
@@ -1168,22 +1053,21 @@ it.each([
     expect(readFileSync(fixture.nativePath)).toEqual(original);
     expect(readFileSync(fixture.configPath, "utf8")).toBe(fixture.config);
   },
+  30_000,
 );
 
 it("refuses an original V1 native fork without emitting an old-provider new identity", async () => {
   const fixture = savedPoolFixture();
-  harness.sendRequest(603, "thread/fork", {
-    threadId: THREAD_ID,
-    sourceProviderThreadId: SAVED_NATIVE_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: fixture.options,
-  });
-  const response = await harness.waitForResponse(603);
-  expect(response.error?.message).toContain("cannot be forked");
-  expect(
-    recordedRequests().some((request) => request.method === "thread/fork"),
-  ).toBe(false);
+
+  const res = await rpc(
+    "thread/fork",
+    constructParams("thread/fork", fixture.options, SAVED_NATIVE_ID),
+  );
+
+  expect(res.error?.message).toContain("cannot be forked");
+  expect(recordedRequests().some((r) => r.method === "thread/fork")).toBe(
+    false,
+  );
   expect(poolFixtureLaunches(fixture.launchLogPath)).toHaveLength(1);
   expect(readFileSync(fixture.nativePath, "utf8")).toBe(fixture.original);
 });
@@ -1191,18 +1075,16 @@ it("refuses an original V1 native fork without emitting an old-provider new iden
 it("reuses the canonical native connection for a current saved provider", async () => {
   const fixture = savedPoolFixture();
   fixture.configure({ modelProvider: "omnyo-account-pool", path: null });
-  harness.sendRequest(604, "thread/resume", {
-    threadId: THREAD_ID,
-    providerThreadId: SAVED_NATIVE_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: fixture.options,
-  });
-  expect((await harness.waitForResponse(604)).error).toBeUndefined();
+
+  const res = await rpc(
+    "thread/resume",
+    constructParams("thread/resume", fixture.options, SAVED_NATIVE_ID),
+  );
+
+  expect(res.error).toBeUndefined();
   expect(poolFixtureLaunches(fixture.launchLogPath)).toHaveLength(1);
   expect(
-    recordedRequests().find((request) => request.method === "thread/resume")
-      ?.params,
+    recordedRequests().find((r) => r.method === "thread/resume")?.params,
   ).toMatchObject({ modelProvider: "omnyo-account-pool" });
   expect(readFileSync(fixture.nativePath, "utf8")).toBe(fixture.original);
 });
@@ -1210,17 +1092,15 @@ it("reuses the canonical native connection for a current saved provider", async 
 it("forks a default-provider native session into the pool route without touching the original", async () => {
   const fixture = savedPoolFixture("codex-tui");
   fixture.configure({ modelProvider: "openai", path: null });
-  harness.sendRequest(605, "thread/fork", {
-    threadId: THREAD_ID,
-    sourceProviderThreadId: SAVED_NATIVE_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: fixture.options,
-  });
-  expect((await harness.waitForResponse(605)).error).toBeUndefined();
+
+  const res = await rpc(
+    "thread/fork",
+    constructParams("thread/fork", fixture.options, SAVED_NATIVE_ID),
+  );
+
+  expect(res.error).toBeUndefined();
   expect(
-    recordedRequests().find((request) => request.method === "thread/fork")
-      ?.params,
+    recordedRequests().find((r) => r.method === "thread/fork")?.params,
   ).toMatchObject({
     threadId: SAVED_NATIVE_ID,
     modelProvider: "omnyo-account-pool",
@@ -1237,64 +1117,59 @@ it.each([
   async (method, modelProvider) => {
     const fixture = savedPoolFixture("codex-tui");
     fixture.configure({ modelProvider, path: null });
-    harness.sendRequest(606, method, {
-      threadId: THREAD_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: fixture.options,
-      ...(method === "thread/resume"
-        ? { providerThreadId: SAVED_NATIVE_ID }
-        : { sourceProviderThreadId: SAVED_NATIVE_ID }),
-    });
-    expect((await harness.waitForResponse(606)).error?.message).toContain(
+
+    const res = await rpc(
+      method,
+      constructParams(method, fixture.options, SAVED_NATIVE_ID),
+    );
+
+    expect(res.error?.message).toContain(
       "does not match the configured Account Pool route",
     );
-    expect(
-      recordedRequests().some((request) => request.method === method),
-    ).toBe(false);
+    expect(recordedRequests().some((r) => r.method === method)).toBe(false);
     expect(readFileSync(fixture.nativePath, "utf8")).toBe(fixture.original);
   },
 );
 
 it("keeps V1 provider admission on the existing session rebuild path", async () => {
   const fixture = savedPoolFixture();
-  harness.sendRequest(605, "thread/resume", {
-    threadId: THREAD_ID,
-    providerThreadId: SAVED_NATIVE_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: fixture.options,
-  });
-  expect((await harness.waitForResponse(605)).error).toBeUndefined();
-  harness.sendRequest(606, "turn/start", {
-    threadId: THREAD_ID,
-    providerThreadId: SAVED_NATIVE_ID,
-    clientRequestId: "creq_finitev222",
-    input: [{ type: "text", text: "fixture-only turn", mentions: [] }],
-    options: { ...fixture.options, reasoningLevel: "high" },
-  });
-  expect((await harness.waitForResponse(606)).error).toBeUndefined();
+  expect(
+    (
+      await rpc(
+        "thread/resume",
+        constructParams("thread/resume", fixture.options, SAVED_NATIVE_ID),
+      )
+    ).error,
+  ).toBeUndefined();
+  expect(
+    (
+      await sendTurn(
+        SAVED_NATIVE_ID,
+        { ...fixture.options, reasoningLevel: "high" },
+        "fixture-only turn",
+        "creq_finitev222",
+      )
+    ).error,
+  ).toBeUndefined();
 
   const resumes = recordedRequests().filter(
-    (request) => request.method === "thread/resume",
+    (r) => r.method === "thread/resume",
   );
 
   expect(resumes).toHaveLength(2);
   expect(
     resumes.every(
-      (request) =>
+      (r) =>
         z
           .object({
             threadId: z.literal(SAVED_NATIVE_ID),
             modelProvider: z.literal("bb-account-pool"),
           })
-          .safeParse(request.params).success,
+          .safeParse(r.params).success,
     ),
   ).toBe(true);
   expect(poolFixtureLaunches(fixture.launchLogPath)).toHaveLength(4);
-  expect(
-    harness.messages.filter((message) => message.method === "session/replaced"),
-  ).toEqual([
+  expect(replacedMessages()).toEqual([
     expect.objectContaining({
       params: expect.objectContaining({
         providerThreadId: SAVED_NATIVE_ID,
@@ -1308,33 +1183,35 @@ it("keeps V1 provider admission on the existing session rebuild path", async () 
 it("stops V1 metadata admission before a released session can install a native writer", async () => {
   const fixture = savedPoolFixture();
   fixture.configure({}, { threadReadDelayMs: 2000 });
-  harness.sendRequest(607, "thread/resume", {
-    threadId: THREAD_ID,
-    providerThreadId: SAVED_NATIVE_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: fixture.options,
-  });
+
+  const resumeReq = send(
+    "thread/resume",
+    constructParams("thread/resume", fixture.options, SAVED_NATIVE_ID),
+  );
+
   await vi.waitFor(
     () => {
-      expect(
-        recordedRequests().some((request) => request.method === "thread/read"),
-      ).toBe(true);
+      expect(recordedRequests().some((r) => r.method === "thread/read")).toBe(
+        true,
+      );
     },
     { timeout: 3000 },
   );
-  harness.sendRequest(608, "thread/stop", {
-    threadId: THREAD_ID,
-    providerThreadId: SAVED_NATIVE_ID,
-    intent: "release",
-    activeTurnId: null,
-  });
-  expect((await harness.waitForResponse(608)).error).toBeUndefined();
-  expect((await harness.waitForResponse(607)).error).toBeDefined();
-  expect(poolFixtureLaunches(fixture.launchLogPath)).toHaveLength(1);
   expect(
-    recordedRequests().some((request) => request.method === "thread/resume"),
-  ).toBe(false);
+    (
+      await rpc("thread/stop", {
+        threadId: THREAD_ID,
+        providerThreadId: SAVED_NATIVE_ID,
+        intent: "release",
+        activeTurnId: null,
+      })
+    ).error,
+  ).toBeUndefined();
+  expect((await harness.waitForResponse(resumeReq)).error).toBeDefined();
+  expect(poolFixtureLaunches(fixture.launchLogPath)).toHaveLength(1);
+  expect(recordedRequests().some((r) => r.method === "thread/resume")).toBe(
+    false,
+  );
   expect(readFileSync(fixture.nativePath, "utf8")).toBe(fixture.original);
 });
 
@@ -1342,84 +1219,66 @@ it.each([true, false])(
   "does not carry V1 provider admission into a fresh session (pooled: %s)",
   async (pooled) => {
     const fixture = savedPoolFixture();
-    harness.sendRequest(609, "thread/resume", {
-      threadId: THREAD_ID,
-      providerThreadId: SAVED_NATIVE_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: fixture.options,
-    });
-    expect((await harness.waitForResponse(609)).error).toBeUndefined();
-    harness.sendRequest(610, "thread/start", {
-      threadId: THREAD_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      options: pooled
+    expect(
+      (
+        await rpc(
+          "thread/resume",
+          constructParams("thread/resume", fixture.options, SAVED_NATIVE_ID),
+        )
+      ).error,
+    ).toBeUndefined();
+    await startSession(
+      pooled
         ? fixture.options
         : {
             ...FULL_ACCESS_SESSION_OPTIONS,
             envVars: { CODEX_OPENAI_BASE_URL: "", CODEX_POOL_AUTH_TOKEN: "" },
           },
-    });
-    expect((await harness.waitForResponse(610)).error).toBeUndefined();
+    );
     const launches = poolFixtureLaunches(fixture.launchLogPath);
     expect(launches).toHaveLength(3);
     expect(
-      launches.at(-1)?.args.some((arg) => arg.includes("bb-account-pool")),
+      launches.at(-1)?.args.some((a) => a.includes("bb-account-pool")),
     ).toBe(false);
 
-    const started = recordedRequests().find(
-      (request) => request.method === "thread/start",
-    );
-
+    const started = recordedRequests().find((r) => r.method === "thread/start");
     expect(started?.params).toMatchObject(
       pooled ? { modelProvider: "omnyo-account-pool" } : {},
     );
 
-    if (!pooled) expect(started?.params).not.toHaveProperty("modelProvider");
+    if (!pooled) {
+      expect(started?.params).not.toHaveProperty("modelProvider");
+    }
+
     expect(
-      recordedRequests().filter((request) => request.method === "thread/read"),
+      recordedRequests().filter((r) => r.method === "thread/read"),
     ).toHaveLength(1);
     expect(readFileSync(fixture.nativePath, "utf8")).toBe(fixture.original);
   },
 );
 
 it.each(["root", "child"])("changes speed with %s turns", async (mode) => {
-  writeFileSync(
-    scriptPath,
-    JSON.stringify({ requestLogPath, interruptQueueMode: mode }),
-  );
-  harness.sendRequest(1, "thread/start", {
-    threadId: THREAD_ID,
-    cwd: workspaceDir,
-    instructionMode: "append",
-    options: FULL_ACCESS_SESSION_OPTIONS,
-  });
+  writeScript({ interruptQueueMode: mode });
+  const providerThreadId = await startSession();
+  expect(
+    (
+      await sendTurn(
+        providerThreadId,
+        FULL_ACCESS_SESSION_OPTIONS,
+        "keep working",
+        "creq_speedstart",
+      )
+    ).error,
+  ).toBeUndefined();
 
-  const { providerThreadId } = z
-    .object({ providerThreadId: z.string() })
-    .parse((await harness.waitForResponse(1)).result);
-
-  harness.sendRequest(2, "turn/start", {
-    threadId: THREAD_ID,
-    providerThreadId,
-    clientRequestId: "creq_speedstart",
-    input: [{ type: "text", text: "keep working", mentions: [] }],
-    options: FULL_ACCESS_SESSION_OPTIONS,
-  });
-  expect((await harness.waitForResponse(2)).error).toBeUndefined();
-
-  for (const [index, serviceTier] of [
-    "fast",
-    "ultrafast",
-    "default",
-  ].entries()) {
-    harness.sendRequest(3 + index, "thread/speed/set", {
+  for (const serviceTier of ["fast", "ultrafast", "default"]) {
+    const res = await rpc("thread/speed/set", {
       threadId: THREAD_ID,
       providerThreadId,
       serviceTier,
     });
-    expect((await harness.waitForResponse(3 + index)).error).toBeUndefined();
+
+    expect(res.error).toBeUndefined();
     expect(recordedRequests().slice(-2)).toEqual([
       {
         method: "thread/settings/update",
@@ -1440,14 +1299,12 @@ it.each(["root", "child"])("changes speed with %s turns", async (mode) => {
   }
 
   expect(
-    recordedRequests().filter((request) => request.method === "turn/start"),
+    recordedRequests().filter((r) => r.method === "turn/start"),
   ).toHaveLength(1);
-  expect(
-    recordedRequests().some((request) => request.method === "turn/interrupt"),
-  ).toBe(false);
-  expect(
-    harness.messages.some((message) => message.method === "session/replaced"),
-  ).toBe(false);
+  expect(recordedRequests().some((r) => r.method === "turn/interrupt")).toBe(
+    false,
+  );
+  expect(replacedMessages()).toEqual([]);
 });
 
 it.each([
@@ -1475,30 +1332,22 @@ it.each([
 ] as const)(
   "$method selects compatible subagent configuration for $userAgent",
   async ({ method, userAgent, modern }) => {
-    writeFileSync(
-      scriptPath,
-      JSON.stringify({
-        requestLogPath,
-        initializeResult: { userAgent },
-      }),
+    writeScript({ initializeResult: { userAgent } });
+
+    const res = await rpc(
+      method,
+      constructParams(
+        method,
+        {
+          ...FULL_ACCESS_SESSION_OPTIONS,
+          providerOptions: { providerSubagentsEnabled: false },
+        },
+        "existing-thread",
+      ),
     );
-    harness.sendRequest(1, method, {
-      threadId: THREAD_ID,
-      cwd: workspaceDir,
-      instructionMode: "append",
-      ...(method === "thread/resume"
-        ? { providerThreadId: "existing-thread" }
-        : {}),
-      ...(method === "thread/fork"
-        ? { sourceProviderThreadId: "existing-thread" }
-        : {}),
-      options: {
-        ...FULL_ACCESS_SESSION_OPTIONS,
-        providerOptions: { providerSubagentsEnabled: false },
-      },
-    });
-    expect((await harness.waitForResponse(1)).error).toBeUndefined();
-    const request = recordedRequests().find((entry) => entry.method === method);
+
+    expect(res.error).toBeUndefined();
+    const request = recordedRequests().find((e) => e.method === method);
 
     const { config } = z
       .object({ config: z.record(z.string(), z.unknown()) })
@@ -1507,16 +1356,13 @@ it.each([
     expect(
       Object.fromEntries(
         Object.entries(config).filter(
-          ([key]) =>
-            key.startsWith("features.multi_agent") || key === "agents.enabled",
+          ([k]) =>
+            k.startsWith("features.multi_agent") || k === "agents.enabled",
         ),
       ),
     ).toEqual(
       modern
-        ? {
-            "agents.enabled": false,
-            "features.multi_agent_v2": false,
-          }
+        ? { "agents.enabled": false, "features.multi_agent_v2": false }
         : {
             "features.multi_agent": false,
             "features.multi_agent_v2.max_concurrent_threads_per_session": 1,

@@ -2,13 +2,19 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { JsonObject, ProviderRecoveryKind } from "@omnyo/domain";
+import type {
+  JsonObject,
+  ProviderRecoveryKind,
+  ThreadEvent,
+} from "@omnyo/domain";
 import { createAgentRuntime } from "../runtime.js";
+import { promptTextInput } from "./prompt-input.js";
 import type {
   AgentRuntime,
   AgentRuntimeBridgeLaunch,
   AgentRuntimeExecutionOptions,
   AgentRuntimeOptions,
+  AgentRuntimeProviderRecoveryHint,
 } from "../types.js";
 
 export {
@@ -284,4 +290,110 @@ export function createScriptedEchoRequestRecord(): ScriptedEchoRequestRecord {
       return undefined;
     },
   };
+}
+
+let testReqSeq = 1;
+
+export const nextClientRequestId = () =>
+  `creq_${String(testReqSeq++)
+    .replaceAll("0", "a")
+    .replaceAll("1", "b")
+    .padStart(10, "2")}`;
+
+export const startDefaultThread = (
+  runtime: LaunchBoundAgentRuntime,
+  overrides: Partial<
+    Parameters<LaunchBoundAgentRuntime["startThread"]>[0]
+  > = {},
+) =>
+  runtime.startThread({
+    environmentId: "env-1",
+    threadId: "t1",
+    projectId: "p1",
+    providerId: "fake",
+    options: fullRuntimeOptions,
+    ...overrides,
+  });
+
+export const resumeDefaultThread = (
+  runtime: LaunchBoundAgentRuntime,
+  providerThreadId: string,
+  overrides: Partial<
+    Parameters<LaunchBoundAgentRuntime["resumeThread"]>[0]
+  > = {},
+) =>
+  runtime.resumeThread({
+    environmentId: "env-1",
+    threadId: "t1",
+    projectId: "p1",
+    providerThreadId,
+    providerId: "fake",
+    options: fullRuntimeOptions,
+    ...overrides,
+  });
+
+export const runPromptTurn = (
+  runtime: LaunchBoundAgentRuntime,
+  text: string,
+  overrides: Partial<Parameters<LaunchBoundAgentRuntime["runTurn"]>[0]> = {},
+) =>
+  runtime.runTurn({
+    clientRequestId: nextClientRequestId(),
+    threadId: "t1",
+    input: [promptTextInput({ text })],
+    options: fullRuntimeOptions,
+    ...overrides,
+  });
+
+export const steerPromptTurn = (
+  runtime: LaunchBoundAgentRuntime,
+  expectedTurnId: string,
+  text: string,
+  overrides: Partial<Parameters<LaunchBoundAgentRuntime["steerTurn"]>[0]> = {},
+) =>
+  runtime.steerTurn({
+    clientRequestId: nextClientRequestId(),
+    threadId: "t1",
+    expectedTurnId,
+    input: [promptTextInput({ text })],
+    options: fullRuntimeOptions,
+    ...overrides,
+  });
+
+export interface RuntimeHarnessContext {
+  events: ThreadEvent[];
+  hints: AgentRuntimeProviderRecoveryHint[];
+  processLog: ScriptedEchoProcessLog;
+  record: ScriptedEchoRequestRecord;
+  runtime: LaunchBoundAgentRuntime;
+  stderr: string[];
+}
+
+export function createRuntimeHarnessContext(args: {
+  workspacePath: string;
+  runtimes?: AgentRuntime[];
+  runtime?: Omit<Partial<AgentRuntimeOptions>, "workspacePath">;
+  launch?: CreateScriptedEchoLaunchOptions;
+}): RuntimeHarnessContext {
+  const events: ThreadEvent[] = [];
+  const hints: AgentRuntimeProviderRecoveryHint[] = [];
+  const stderr: string[] = [];
+  const record = createScriptedEchoRequestRecord();
+  const processLog = createScriptedEchoProcessLog();
+
+  const runtime = createScriptedEchoRuntime({
+    runtime: {
+      workspacePath: args.workspacePath,
+      onEvent: (event) => events.push(event),
+      onProviderRecovery: (hint) => hints.push(hint),
+      onStderr: (line) => stderr.push(line),
+      ...args.runtime,
+      env: { ...record.env, ...processLog.env, ...args.runtime?.env },
+    },
+    launch: args.launch,
+  });
+
+  args.runtimes?.push(runtime);
+
+  return { events, hints, processLog, record, runtime, stderr };
 }

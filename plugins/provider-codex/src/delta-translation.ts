@@ -5,10 +5,8 @@ import {
   type ProviderRateLimitState,
   type ProviderRateLimitStatus,
   type ProviderRateLimitWindow,
-  providerRawEventSchema,
   type DeltaItemShape,
   type DeltaPresentation,
-  type ProviderRawEvent,
   type ThreadDelta,
   type ThreadEventItemStatus,
   type ThreadEventTurnStatus,
@@ -16,6 +14,7 @@ import {
   type ProviderRuntimeEvent,
   experimental_COMPACTION_PRESENTATION as COMPACTION_PRESENTATION,
   experimental_REASONING_PRESENTATION as REASONING_PRESENTATION,
+  experimental_createDeltaVisibilityHelpers,
   experimental_toolPresentation as toolPresentation,
   experimental_webFetchPresentation as webFetchPresentation,
   experimental_webSearchPresentation as webSearchPresentation,
@@ -642,53 +641,8 @@ function resolveCodexErrorInfo(
     : errorInfo;
 }
 
-function toRawEvent(rawEvent: JsonRpcMessage): ProviderRawEvent {
-  const parsed = providerRawEventSchema.safeParse(rawEvent);
-
-  if (parsed.success) {
-    return parsed.data;
-  }
-
-  return {
-    jsonrpc: "2.0",
-    ...(rawEvent.id !== undefined ? { id: rawEvent.id } : {}),
-    method: rawEvent.method,
-    params: {
-      serializationError:
-        "Provider raw event params were not JSON-serializable.",
-    },
-  };
-}
-
-interface CodexUnhandledDeltaArgs {
-  rawEvent: JsonRpcMessage;
-  rawType?: string;
-  providerTurnId?: string;
-  parentRef?: string;
-}
-
-function buildUnhandledCodexDeltas(
-  args: CodexUnhandledDeltaArgs,
-): ThreadDelta[] {
-  const description = codexVisibilityMetadata.describeRawEvent(args.rawEvent);
-
-  if (description.coverage !== "unknown" && args.rawType === undefined) {
-    return [];
-  }
-
-  return [
-    {
-      kind: "unhandled",
-      raw: toRawEvent(args.rawEvent),
-      rawType: args.rawType ?? description.kind,
-      vouchedTurn: args.providerTurnId !== undefined,
-      ...(args.providerTurnId !== undefined
-        ? { providerTurnId: args.providerTurnId }
-        : {}),
-      ...(args.parentRef !== undefined ? { parentRef: args.parentRef } : {}),
-    },
-  ];
-}
+const { unhandledDeltas: buildUnhandledCodexDeltas } =
+  experimental_createDeltaVisibilityHelpers(codexVisibilityMetadata);
 
 function toTurnStatus(status: CodexTurnStatus): ThreadEventTurnStatus {
   switch (status) {

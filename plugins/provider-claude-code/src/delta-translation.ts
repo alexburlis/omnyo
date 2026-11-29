@@ -12,14 +12,13 @@ import {
   ZERO_TOKEN_USAGE,
   addTokenUsage,
   errorEnvelopeSchema,
+  experimental_createDeltaVisibilityHelpers,
   extractResultText,
   jsonRpcEnvelopeSchema,
-  providerRawEventSchema,
   sdkMessageEnvelopeSchema,
   threadIdentityEnvelopeSchema,
   toOptionalRecord,
   type ClientTurnRequestId,
-  type ProviderRawEvent,
   experimental_COMPACTION_PRESENTATION as COMPACTION_PRESENTATION,
   experimental_planStepsPresentation as planStepsPresentation,
 } from "@omnyo/plugin-sdk/provider-bridge";
@@ -615,23 +614,9 @@ export function createClaudeDeltaTranslator(
     return state.suppressUnacceptedTurnStart && !state.mirror.turnOpen;
   }
 
-  function toRawEvent(rawEvent: JsonRpcMessage): ProviderRawEvent {
-    const parsed = providerRawEventSchema.safeParse(rawEvent);
-
-    if (parsed.success) {
-      return parsed.data;
-    }
-
-    return {
-      jsonrpc: "2.0",
-      ...(rawEvent.id !== undefined ? { id: rawEvent.id } : {}),
-      method: rawEvent.method,
-      params: {
-        serializationError:
-          "Provider raw event params were not JSON-serializable.",
-      },
-    };
-  }
+  const { toRawEvent } = experimental_createDeltaVisibilityHelpers(
+    claudeCodeVisibilityMetadata,
+  );
 
   function sdkEnvelopeFor(
     rawMessage: unknown,

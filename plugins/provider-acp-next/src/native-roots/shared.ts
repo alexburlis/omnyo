@@ -1,3 +1,4 @@
+import { experimental_isPathWithinDirectory } from "@omnyo/plugin-sdk/provider-bridge";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { z } from "zod";
@@ -5,6 +6,8 @@ import type {
   AcpNativeRootsEnvironment,
   AcpResolvedSkillRoot,
 } from "./resolver.js";
+
+export { experimental_isPathWithinDirectory as isPathWithinDirectory };
 
 export type ResolvedRootOrigin = "project" | "user";
 
@@ -100,20 +103,6 @@ export async function readParsedFile<T>(
   const parsed = schema.safeParse(value);
 
   return parsed.success ? parsed.data : null;
-}
-
-export function isPathWithinDirectory(
-  directoryPath: string,
-  candidatePath: string,
-): boolean {
-  const relativePath = path.relative(directoryPath, candidatePath);
-
-  return (
-    relativePath === "" ||
-    (relativePath !== ".." &&
-      !relativePath.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relativePath))
-  );
 }
 
 async function hasProjectRootMarker(directoryPath: string): Promise<boolean> {

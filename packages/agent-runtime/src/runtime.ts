@@ -63,6 +63,7 @@ import {
   stampThreadEventScope,
 } from "./runtime-thread-identity.js";
 import { RuntimeThreadGoalState } from "./runtime-thread-goal-state.js";
+import { createThreadRewindManager } from "./runtime-thread-rewind.js";
 import {
   RuntimeBackgroundWorkState,
   type RuntimeStoppedBackgroundTaskEvent,
@@ -102,26 +103,6 @@ interface RunThreadOperationArgs<TResult> {
   threadId: string;
   work: () => Promise<TResult>;
 }
-
-interface PreparedThreadRewind {
-  state: "prepared";
-  cleanupPromise: Promise<void> | null;
-  cleanupTimer: ReturnType<typeof setTimeout> | null;
-  retainHistoryForForks: boolean;
-  processKey: string;
-  providerId: string;
-  providerState: RuntimeProviderProcess["identity"];
-  providerThreadId: string;
-  stagingThreadId: string;
-  threadId: string;
-}
-
-interface PreparingThreadRewind {
-  state: "preparing";
-  promise: Promise<{ providerThreadId: string }>;
-}
-
-type StagedThreadRewind = PreparingThreadRewind | PreparedThreadRewind;
 
 interface ReapIdleProviderSessionCandidate {
   processId: number | null;
@@ -269,10 +250,6 @@ const threadGoalClearResultSchema = z.object({ cleared: z.boolean() }).strict();
 
 const THREAD_GOAL_CLEAR_EVENT_TIMEOUT_MS = 5_000;
 
-const PREPARED_THREAD_REWIND_TTL_MS = 5 * 60_000;
-
-const PREPARED_THREAD_REWIND_RETRY_MS = 30_000;
-
 interface ThreadRuntimeConfig {
   bridgeLaunch: AgentRuntimeBridgeLaunch;
   skillRoots: readonly AgentRuntimeSkillRoot[];
@@ -413,7 +390,6 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
   const threadOperationCounts = new Map<string, number>();
-  const stagedThreadRewinds = new Map<string, StagedThreadRewind>();
   const suppressedThreadEventIds = new Set<string>();
   const threadGoalState = new RuntimeThreadGoalState();
   const turnState = new RuntimeTurnState();
@@ -1617,162 +1593,149 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     });
   }
 
-  function schedulePreparedThreadRewindCleanup(
-    leaseId: string,
-    prepared: PreparedThreadRewind,
-    delayMs: number,
-  ): void {
-    if (prepared.cleanupTimer !== null) {
-      clearTimeout(prepared.cleanupTimer);
-    }
-
-    prepared.cleanupTimer = setTimeout(() => {
-      void discardStagedThreadRewind(leaseId);
-    }, delayMs);
-    prepared.cleanupTimer.unref?.();
-  }
-
-  function finishPreparedThreadRewindCleanup(
-    leaseId: string,
-    prepared: PreparedThreadRewind,
-  ): void {
-    if (prepared.cleanupTimer !== null) {
-      clearTimeout(prepared.cleanupTimer);
-      prepared.cleanupTimer = null;
-    }
-
-    if (stagedThreadRewinds.get(leaseId) === prepared) {
-      stagedThreadRewinds.delete(leaseId);
-    }
-
-    suppressedThreadEventIds.delete(prepared.stagingThreadId);
-  }
-
-  async function sendStagedThreadDiscard(
-    proc: ProviderProcess,
-    stagingThreadId: string,
-    providerThreadId: string,
-  ): Promise<void> {
-    const command = proc.adapter.buildCommandPlan({
-      type: "thread/discard",
-      threadId: stagingThreadId,
-      providerThreadId,
+  async function ensureReadyProviderProcess(args: {
+    bridgeLaunch: AgentRuntimeBridgeLaunch;
+    providerId: string;
+    skillRoots?: readonly AgentRuntimeSkillRoot[];
+    options?: AgentRuntimeExecutionOptions;
+  }): Promise<{ processKey: string; proc: ProviderProcess }> {
+    const processKey = resolveProviderProcessKey({
+      bridgeLaunch: args.bridgeLaunch,
+      providerId: args.providerId,
+      skillRoots: args.skillRoots,
     });
 
-    if (command.kind === "request") {
-      await sendCommand({
-        proc,
-        message: command,
-        resultSchema: ignoredJsonRpcResultSchema,
+    await runtime.ensureProvider({
+      providerId: args.providerId,
+      bridgeLaunch: args.bridgeLaunch,
+      skillRoots: args.skillRoots,
+    });
+
+    const proc = providerProcesses.requireProviderProcess({
+      processKey,
+      providerId: args.providerId,
+    });
+
+    if (args.options !== undefined) {
+      assertProviderSupportsExecutionOptions({
+        adapter: proc.adapter,
+        options: args.options,
+        providerId: args.providerId,
       });
     }
+
+    return { processKey, proc };
   }
 
-  async function discardStagedThreadRewind(leaseId: string): Promise<void> {
-    const staged = stagedThreadRewinds.get(leaseId);
+  function initializeThreadSession(args: {
+    bridgeLaunch: AgentRuntimeBridgeLaunch;
+    contributedEnv: readonly AgentRuntimeContributedEnvEntry[];
+    dynamicTools?: DynamicTool[];
+    environmentId: string;
+    instructionMode: InstructionMode;
+    instructions?: string;
+    options: AgentRuntimeExecutionOptions;
+    proc: ProviderProcess;
+    processKey: string;
+    projectId?: string;
+    providerId: string;
+    skillRoots: readonly AgentRuntimeSkillRoot[];
+    threadId: string;
+  }) {
+    const resolvedEnvironment = resolveRuntimeThreadEnvironment({
+      contributedEnv: args.contributedEnv,
+      environmentId: args.environmentId,
+      projectId: args.projectId,
+      threadId: args.threadId,
+    });
 
-    if (staged?.state === "preparing") {
-      try {
-        await staged.promise;
-      } catch {
-        return;
-      }
-    }
+    threadIdentityRegistry.registerThreadProvider({
+      providerId: args.providerId,
+      providerState: args.proc.identity,
+      threadId: args.threadId,
+    });
+    setThreadRuntimeConfig(args.threadId, {
+      bridgeLaunch: args.bridgeLaunch,
+      skillRoots: args.skillRoots,
+      contributedEnv: args.contributedEnv,
+      dynamicTools: args.dynamicTools,
+      environmentId: args.environmentId,
+      envVars: resolvedEnvironment.envVars,
+      instructionMode: args.instructionMode,
+      instructions: args.instructions,
+      options: args.options,
+      processKey: args.processKey,
+      projectId: args.projectId,
+      providerId: args.providerId,
+      sessionRestorable: false,
+    });
 
-    const prepared = stagedThreadRewinds.get(leaseId);
-
-    if (prepared === undefined || prepared.state !== "prepared") {
-      return;
-    }
-
-    if (prepared.cleanupPromise !== null) {
-      await prepared.cleanupPromise;
-
-      return;
-    }
-
-    const cleanup = (async () => {
-      let proc: ProviderProcess;
-
-      try {
-        proc = providerProcesses.requireProviderProcess({
-          processKey: prepared.processKey,
-          providerId: prepared.providerId,
-        });
-      } catch {
-        forgetThreadRuntimeStateForProviderState(
-          prepared.providerState,
-          prepared.stagingThreadId,
-          "staged-rewind-released",
-        );
-        finishPreparedThreadRewindCleanup(leaseId, prepared);
-
-        return;
-      }
-
-      if (prepared.retainHistoryForForks) {
-        await releaseThreadOnBridgeBestEffort({
-          proc,
-          threadId: prepared.stagingThreadId,
-        });
-        forgetThreadRuntimeStateForProviderState(
-          proc.identity,
-          prepared.stagingThreadId,
-          "staged-rewind-released",
-        );
-        finishPreparedThreadRewindCleanup(leaseId, prepared);
-
-        return;
-      }
-
-      try {
-        await sendStagedThreadDiscard(
-          proc,
-          prepared.stagingThreadId,
-          prepared.providerThreadId,
-        );
-      } catch (error) {
-        schedulePreparedThreadRewindCleanup(
-          leaseId,
-          prepared,
-          PREPARED_THREAD_REWIND_RETRY_MS,
-        );
-        options.onStderr?.(
-          `Failed to discard staged rewind ${leaseId}; retrying: ${error instanceof Error ? error.message : String(error)}`,
-        );
-
-        return;
-      }
-
-      forgetThreadRuntimeStateForProviderState(
-        proc.identity,
-        prepared.stagingThreadId,
-        "staged-rewind-released",
-      );
-      finishPreparedThreadRewindCleanup(leaseId, prepared);
-
-      try {
-        await releaseIdleProviderProcess(proc);
-      } catch (error) {
-        options.onStderr?.(
-          `Failed to stop the idle provider after discarding staged rewind ${leaseId}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    })();
-
-    prepared.cleanupPromise = cleanup;
-
-    try {
-      await cleanup;
-    } finally {
-      if (
-        stagedThreadRewinds.get(leaseId) === prepared &&
-        prepared.cleanupPromise === cleanup
-      ) {
-        prepared.cleanupPromise = null;
-      }
-    }
+    return {
+      resolvedEnvironment,
+      executionContext: toProviderExecutionContext({
+        envVars: resolvedEnvironment.envVars,
+        execOpts: args.options,
+        instructions: args.instructions,
+      }),
+    };
   }
+
+  async function sendProcessCommand<TResult>(args: {
+    providerId: string;
+    bridgeLaunch: AgentRuntimeBridgeLaunch;
+    command: AdapterCommand;
+    resultSchema: z.ZodType<TResult>;
+    allowNoop?: boolean;
+  }): Promise<
+    | { supported: true; proc: ProviderProcess; result: TResult }
+    | { supported: false }
+  > {
+    const { proc } = await ensureReadyProviderProcess({
+      bridgeLaunch: args.bridgeLaunch,
+      providerId: args.providerId,
+    });
+
+    const plan = proc.adapter.buildCommandPlan(args.command);
+
+    if (args.allowNoop && plan.kind === "noop") {
+      return { supported: false };
+    }
+
+    const message = requireProviderRequestPlan({
+      commandType: args.command.type,
+      plan,
+      providerId: args.providerId,
+    });
+
+    const result = await sendCommand({
+      proc,
+      message,
+      resultSchema: args.resultSchema,
+    });
+
+    return { supported: true, proc, result };
+  }
+
+  const threadRewinds = createThreadRewindManager({
+    workspacePath: options.workspacePath,
+    threadCreationRequestTimeoutMs,
+    suppressedThreadEventIds,
+    onStderr: options.onStderr,
+    runThreadOperation,
+    ensureReadyProviderProcess,
+    requireProviderProcess: (args) =>
+      providerProcesses.requireProviderProcess(args),
+    resolveRuntimeThreadEnvironment,
+    registerThreadProvider: (args) =>
+      threadIdentityRegistry.registerThreadProvider(args),
+    recordProviderThreadIdentity,
+    forgetThreadIdentity: (args) => threadIdentityRegistry.forgetThread(args),
+    forgetThreadRuntimeStateForProviderState,
+    releaseThreadOnBridgeBestEffort,
+    releaseIdleProviderProcess,
+    requireProviderRequestPlan,
+    sendCommand,
+  });
 
   const runtime: AgentRuntime = {
     async ensureProvider({
@@ -1811,62 +1774,29 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return runThreadOperation({
         threadId,
         work: async () => {
-          const processKey = resolveProviderProcessKey({
+          const { processKey, proc } = await ensureReadyProviderProcess({
             bridgeLaunch,
             providerId,
             skillRoots: sessionSkillRoots,
-          });
-
-          await runtime.ensureProvider({
-            providerId,
-            bridgeLaunch,
-            skillRoots: sessionSkillRoots,
-          });
-
-          const proc = providerProcesses.requireProviderProcess({
-            processKey,
-            providerId,
-          });
-
-          assertProviderSupportsExecutionOptions({
-            adapter: proc.adapter,
             options: execOpts,
-            providerId,
           });
 
-          const resolvedEnvironment = resolveRuntimeThreadEnvironment({
-            contributedEnv,
-            environmentId,
-            projectId,
-            threadId,
-          });
-
-          threadIdentityRegistry.registerThreadProvider({
-            providerId,
-            providerState: proc.identity,
-            threadId,
-          });
-          setThreadRuntimeConfig(threadId, {
-            bridgeLaunch,
-            skillRoots: sessionSkillRoots,
-            contributedEnv,
-            dynamicTools,
-            environmentId,
-            envVars: resolvedEnvironment.envVars,
-            instructionMode,
-            instructions,
-            options: execOpts,
-            processKey,
-            projectId,
-            providerId,
-            sessionRestorable: false,
-          });
-
-          const providerExecutionContext = toProviderExecutionContext({
-            envVars: resolvedEnvironment.envVars,
-            execOpts,
-            instructions,
-          });
+          const { resolvedEnvironment, executionContext } =
+            initializeThreadSession({
+              bridgeLaunch,
+              contributedEnv,
+              dynamicTools,
+              environmentId,
+              instructionMode,
+              instructions,
+              options: execOpts,
+              proc,
+              processKey,
+              projectId,
+              providerId,
+              skillRoots: sessionSkillRoots,
+              threadId,
+            });
 
           const adapterCommand: AdapterCommand = fork
             ? {
@@ -1880,7 +1810,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         fork.sourceProviderCheckpointId,
                     }
                   : {}),
-                options: providerExecutionContext,
+                options: executionContext,
                 dynamicTools,
                 instructionMode,
               }
@@ -1888,20 +1818,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 type: "thread/start",
                 threadId,
                 cwd: options.workspacePath,
-                options: providerExecutionContext,
+                options: executionContext,
                 dynamicTools,
                 instructionMode,
               };
 
           if (fork) {
-            for (const staged of stagedThreadRewinds.values()) {
-              if (
-                staged.state === "prepared" &&
-                staged.providerThreadId === fork.sourceProviderThreadId
-              ) {
-                staged.retainHistoryForForks = true;
-              }
-            }
+            threadRewinds.markRetainedForForks(fork.sourceProviderThreadId);
           }
 
           let resolved: string;
@@ -1983,195 +1906,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       });
     },
 
-    async prepareThreadRewind({
-      environmentId,
-      threadId,
-      leaseId,
-      projectId,
-      providerId,
-      contributedEnv = [],
-      sourceProviderThreadId,
-      retainThroughProviderCheckpoint,
-      bridgeLaunch,
-      skillRoots: sessionSkillRoots = skillRoots,
-      options: execOpts,
-      instructions,
-      dynamicTools,
-      instructionMode = "append",
-    }) {
-      const existing = stagedThreadRewinds.get(leaseId);
-
-      if (existing !== undefined) {
-        return existing.state === "preparing"
-          ? existing.promise
-          : { providerThreadId: existing.providerThreadId };
-      }
-
-      const preparation = runThreadOperation({
-        threadId,
-        work: async () => {
-          const processKey = resolveProviderProcessKey({
-            bridgeLaunch,
-            providerId,
-            skillRoots: sessionSkillRoots,
-          });
-
-          await runtime.ensureProvider({
-            providerId,
-            bridgeLaunch,
-            skillRoots: sessionSkillRoots,
-          });
-
-          const proc = providerProcesses.requireProviderProcess({
-            processKey,
-            providerId,
-          });
-
-          if (!proc.adapter.capabilities.supportsFork) {
-            throw new Error(
-              `Preparing a thread rewind is not supported by ${providerId}`,
-            );
-          }
-
-          assertProviderSupportsExecutionOptions({
-            adapter: proc.adapter,
-            options: execOpts,
-            providerId,
-          });
-
-          const stagingThreadId = `${threadId}:rewind:${leaseId}`;
-          suppressedThreadEventIds.add(stagingThreadId);
-          threadIdentityRegistry.registerThreadProvider({
-            providerId,
-            providerState: proc.identity,
-            threadId: stagingThreadId,
-          });
-          let retainedForDiscard = false;
-          let providerThreadIdForCleanup: string | undefined;
-
-          try {
-            const resolvedEnvironment = resolveRuntimeThreadEnvironment({
-              contributedEnv,
-              environmentId,
-              projectId,
-              threadId,
-            });
-
-            const adapterCommand: AdapterCommand = {
-              type: "thread/fork",
-              threadId: stagingThreadId,
-              cwd: options.workspacePath,
-              sourceProviderThreadId,
-              sourceProviderCheckpointId: retainThroughProviderCheckpoint,
-              options: toProviderExecutionContext({
-                envVars: resolvedEnvironment.envVars,
-                execOpts,
-                instructions,
-              }),
-              dynamicTools,
-              instructionMode,
-            };
-
-            const command = requireProviderRequestPlan({
-              commandType: adapterCommand.type,
-              plan: proc.adapter.buildCommandPlan(adapterCommand),
-              providerId,
-            });
-
-            const result = await sendCommand({
-              proc,
-              message: command,
-              resultSchema: threadIdentityResultSchema,
-              timeoutMs: threadCreationRequestTimeoutMs,
-              recovery: {
-                bridgeLaunch,
-                providerId,
-                providerThreadId: sourceProviderThreadId,
-                threadId: stagingThreadId,
-              },
-            });
-
-            const providerThreadId = result.providerThreadId;
-            providerThreadIdForCleanup = providerThreadId;
-            recordProviderThreadIdentity(
-              proc,
-              stagingThreadId,
-              providerThreadId,
-            );
-
-            const prepared: PreparedThreadRewind = {
-              state: "prepared",
-              cleanupPromise: null,
-              cleanupTimer: null,
-              retainHistoryForForks: false,
-              processKey,
-              providerId,
-              providerState: proc.identity,
-              providerThreadId,
-              stagingThreadId,
-              threadId,
-            };
-
-            stagedThreadRewinds.set(leaseId, prepared);
-            schedulePreparedThreadRewindCleanup(
-              leaseId,
-              prepared,
-              PREPARED_THREAD_REWIND_TTL_MS,
-            );
-            retainedForDiscard = true;
-
-            return { providerThreadId };
-          } finally {
-            if (!retainedForDiscard) {
-              if (providerThreadIdForCleanup !== undefined) {
-                try {
-                  await sendStagedThreadDiscard(
-                    proc,
-                    stagingThreadId,
-                    providerThreadIdForCleanup,
-                  );
-                } catch (error) {
-                  options.onStderr?.(
-                    `Failed to discard unretained staged rewind ${leaseId}: ${error instanceof Error ? error.message : String(error)}`,
-                  );
-                }
-              } else {
-                await releaseThreadOnBridgeBestEffort({
-                  proc,
-                  threadId: stagingThreadId,
-                });
-              }
-
-              suppressedThreadEventIds.delete(stagingThreadId);
-              threadIdentityRegistry.forgetThread({
-                providerState: proc.identity,
-                threadId: stagingThreadId,
-              });
-            }
-          }
-        },
+    async prepareThreadRewind(args) {
+      return threadRewinds.prepare({
+        ...args,
+        skillRoots: args.skillRoots ?? skillRoots,
       });
-
-      stagedThreadRewinds.set(leaseId, {
-        state: "preparing",
-        promise: preparation,
-      });
-
-      try {
-        return await preparation;
-      } catch (error) {
-        const current = stagedThreadRewinds.get(leaseId);
-
-        if (current?.state === "preparing" && current.promise === preparation) {
-          stagedThreadRewinds.delete(leaseId);
-        }
-
-        throw error;
-      }
     },
 
     async discardThreadRewind({ leaseId }) {
-      await discardStagedThreadRewind(leaseId);
+      await threadRewinds.discard(leaseId);
     },
 
     async resumeThread({
@@ -2191,27 +1934,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return runThreadOperation({
         threadId,
         work: async () => {
-          const processKey = resolveProviderProcessKey({
+          const { processKey, proc } = await ensureReadyProviderProcess({
             bridgeLaunch,
             providerId,
             skillRoots: sessionSkillRoots,
-          });
-
-          await runtime.ensureProvider({
-            providerId,
-            bridgeLaunch,
-            skillRoots: sessionSkillRoots,
-          });
-
-          const proc = providerProcesses.requireProviderProcess({
-            processKey,
-            providerId,
-          });
-
-          assertProviderSupportsExecutionOptions({
-            adapter: proc.adapter,
             options: execOpts,
-            providerId,
           });
 
           if (providerThreadId !== undefined) {
@@ -2228,33 +1955,22 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             }
           }
 
-          const resolvedEnvironment = resolveRuntimeThreadEnvironment({
-            contributedEnv,
-            environmentId,
-            projectId,
-            threadId,
-          });
-
-          threadIdentityRegistry.registerThreadProvider({
-            providerId,
-            providerState: proc.identity,
-            threadId,
-          });
-          setThreadRuntimeConfig(threadId, {
-            bridgeLaunch,
-            skillRoots: sessionSkillRoots,
-            contributedEnv,
-            dynamicTools,
-            environmentId,
-            envVars: resolvedEnvironment.envVars,
-            instructionMode,
-            instructions,
-            options: execOpts,
-            processKey,
-            projectId,
-            providerId,
-            sessionRestorable: false,
-          });
+          const { resolvedEnvironment, executionContext } =
+            initializeThreadSession({
+              bridgeLaunch,
+              contributedEnv,
+              dynamicTools,
+              environmentId,
+              instructionMode,
+              instructions,
+              options: execOpts,
+              proc,
+              processKey,
+              projectId,
+              providerId,
+              skillRoots: sessionSkillRoots,
+              threadId,
+            });
 
           if (providerThreadId) {
             recordProviderThreadIdentity(proc, threadId, providerThreadId);
@@ -2266,11 +1982,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             cwd: options.workspacePath,
             providerThreadId:
               providerThreadId ?? requireProviderThreadId(threadId),
-            options: toProviderExecutionContext({
-              envVars: resolvedEnvironment.envVars,
-              execOpts,
-              instructions,
-            }),
+            options: executionContext,
             dynamicTools,
             instructionMode,
           };
@@ -2861,60 +2573,43 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       selectedModel,
       contributedEnv = [],
     }) {
-      await runtime.ensureProvider({ providerId, bridgeLaunch });
-
-      const proc = providerProcesses.requireProviderProcess({
-        processKey: resolveProviderProcessKey({ bridgeLaunch, providerId }),
-        providerId,
-      });
-
       const envVars = resolveProviderCommandEnvVars(
         contributedEnv,
         options.shellEnv?.OMNYO_SERVER_URL,
       );
 
-      const command = requireProviderRequestPlan({
-        commandType: "model/list",
-        plan: proc.adapter.buildCommandPlan({
+      const response = await sendProcessCommand({
+        providerId,
+        bridgeLaunch,
+        command: {
           type: "model/list",
           ...(selectedModel === undefined ? {} : { selectedModel }),
           ...(cwd !== undefined ? { cwd } : {}),
           ...(envVars === null ? {} : { envVars }),
-        }),
-        providerId,
-      });
-
-      const result = await sendCommand({
-        proc,
-        message: command,
+        },
         resultSchema: ignoredJsonRpcResultSchema,
       });
 
-      return proc.adapter.parseModelListResult(result);
+      if (!response.supported) {
+        throw new Error(`Provider "${providerId}" does not support model/list`);
+      }
+
+      return response.proc.adapter.parseModelListResult(response.result);
     },
 
     async providerHealth({ providerId, bridgeLaunch, cwd }) {
-      await runtime.ensureProvider({ providerId, bridgeLaunch });
-
-      const proc = providerProcesses.requireProviderProcess({
-        processKey: resolveProviderProcessKey({ bridgeLaunch, providerId }),
+      const response = await sendProcessCommand({
         providerId,
-      });
-
-      const plan = proc.adapter.buildCommandPlan({
-        type: "provider/health",
-        ...(cwd !== undefined ? { cwd } : {}),
-      });
-
-      if (plan.kind === "noop") {
-        return { supported: false };
-      }
-
-      return await sendCommand({
-        proc,
-        message: plan,
+        bridgeLaunch,
+        command: {
+          type: "provider/health",
+          ...(cwd !== undefined ? { cwd } : {}),
+        },
         resultSchema: providerHealthResultSchema,
+        allowNoop: true,
       });
+
+      return response.supported ? response.result : { supported: false };
     },
 
     async providerUsage({
@@ -2923,33 +2618,24 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       cwd,
       contributedEnv = [],
     }) {
-      await runtime.ensureProvider({ providerId, bridgeLaunch });
-
-      const proc = providerProcesses.requireProviderProcess({
-        processKey: resolveProviderProcessKey({ bridgeLaunch, providerId }),
-        providerId,
-      });
-
       const envVars = resolveProviderCommandEnvVars(
         contributedEnv,
         options.shellEnv?.OMNYO_SERVER_URL,
       );
 
-      const plan = proc.adapter.buildCommandPlan({
-        type: "provider/usage",
-        ...(cwd !== undefined ? { cwd } : {}),
-        ...(envVars === null ? {} : { envVars }),
-      });
-
-      if (plan.kind === "noop") {
-        return { supported: false };
-      }
-
-      return await sendCommand({
-        proc,
-        message: plan,
+      const response = await sendProcessCommand({
+        providerId,
+        bridgeLaunch,
+        command: {
+          type: "provider/usage",
+          ...(cwd !== undefined ? { cwd } : {}),
+          ...(envVars === null ? {} : { envVars }),
+        },
         resultSchema: providerUsageResultSchema,
+        allowNoop: true,
       });
+
+      return response.supported ? response.result : { supported: false };
     },
 
     async providerInstallationStatus({
@@ -2959,54 +2645,46 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       requirement,
       checkUpdates = true,
     }) {
-      await runtime.ensureProvider({ providerId, bridgeLaunch });
-
-      const proc = providerProcesses.requireProviderProcess({
-        processKey: resolveProviderProcessKey({ bridgeLaunch, providerId }),
+      const response = await sendProcessCommand({
         providerId,
-      });
-
-      const plan = requireProviderRequestPlan({
-        commandType: "provider/installation/status",
-        plan: proc.adapter.buildCommandPlan({
+        bridgeLaunch,
+        command: {
           type: "provider/installation/status",
           checkUpdates,
           ...(cwd !== undefined ? { cwd } : {}),
           ...(requirement !== undefined ? { requirement } : {}),
-        }),
-        providerId,
-      });
-
-      return await sendCommand({
-        proc,
-        message: plan,
+        },
         resultSchema: providerInstallationStatusSchema,
       });
+
+      if (!response.supported) {
+        throw new Error(
+          `Provider "${providerId}" does not support provider/installation/status`,
+        );
+      }
+
+      return response.result;
     },
 
     async providerInstallationRun({ providerId, bridgeLaunch, cwd, action }) {
-      await runtime.ensureProvider({ providerId, bridgeLaunch });
-
-      const proc = providerProcesses.requireProviderProcess({
-        processKey: resolveProviderProcessKey({ bridgeLaunch, providerId }),
+      const response = await sendProcessCommand({
         providerId,
-      });
-
-      const plan = requireProviderRequestPlan({
-        commandType: "provider/installation/run",
-        plan: proc.adapter.buildCommandPlan({
+        bridgeLaunch,
+        command: {
           type: "provider/installation/run",
           action,
           ...(cwd !== undefined ? { cwd } : {}),
-        }),
-        providerId,
-      });
-
-      return await sendCommand({
-        proc,
-        message: plan,
+        },
         resultSchema: providerInstallationRunResultSchema,
       });
+
+      if (!response.supported) {
+        throw new Error(
+          `Provider "${providerId}" does not support provider/installation/run`,
+        );
+      }
+
+      return response.result;
     },
 
     listRunningProviders() {
@@ -3135,11 +2813,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     async shutdown() {
       turnStartWatchdogStopped = true;
       refreshTurnStartWatchdog();
-      await Promise.all(
-        [...stagedThreadRewinds.keys()].map((leaseId) =>
-          discardStagedThreadRewind(leaseId),
-        ),
-      );
+      await threadRewinds.discardAll();
       idleProviderSessionSinceMsByThreadId.clear();
       pendingTurnStarts.clear();
       threadOperationCounts.clear();

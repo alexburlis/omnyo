@@ -1,24 +1,14 @@
 import {
   dynamicToolSchema,
-  initializeParamsSchema,
+  experimental_STANDARD_BRIDGE_COMMAND_PARAMS,
+  experimental_createStandardBridgeCommandSchema,
   instructionModeValues,
   permissionEscalationValues,
   reasoningLevelSchema,
   runtimePermissionScopeValues,
-  threadDiscardParamsSchema as canonicalThreadDiscardParamsSchema,
-  threadForkParamsSchema as canonicalThreadForkParamsSchema,
-  threadResumeParamsSchema as canonicalThreadResumeParamsSchema,
-  threadStartParamsSchema as canonicalThreadStartParamsSchema,
   threadStopParamsSchema as canonicalThreadStopParamsSchema,
-  turnStartParamsSchema as canonicalTurnStartParamsSchema,
-  turnSteerParamsSchema as canonicalTurnSteerParamsSchema,
-  skillsConfigureParamsSchema,
-  threadSpeedSetParamsSchema,
-  modelListParamsSchema,
-  experimental_createBridgeCommandDecoder as createBridgeCommandDecoder,
   providerMaintenanceParamsSchema,
-  providerInstallationRunParamsSchema,
-  providerInstallationStatusParamsSchema,
+  type BridgeCommandDiscriminatedUnion,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import { z } from "zod";
 import { claudePermissionModeSchema } from "../interactive-contract.js";
@@ -110,75 +100,45 @@ export const claudeTurnSteerParamsSchema = claudeTurnStartParamsSchema
   .omit({ config: true })
   .extend({ expectedTurnId: z.string() });
 
-const claudeCodeCommandSchema = z.discriminatedUnion("method", [
-  z.object({
-    method: z.literal("initialize"),
-    params: initializeParamsSchema,
-  }),
-  z.object({
-    method: z.literal("model/list"),
-    params: modelListParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/health"),
-    params: providerMaintenanceParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/usage"),
-    params: providerMaintenanceParamsSchema.extend({
-      envVars: z.record(z.string(), z.string()).optional(),
-    }),
-  }),
-  z.object({
-    method: z.literal("provider/installation/status"),
-    params: providerInstallationStatusParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/installation/run"),
-    params: providerInstallationRunParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/start"),
-    params: canonicalThreadStartParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/resume"),
-    params: canonicalThreadResumeParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/fork"),
-    params: canonicalThreadForkParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/speed/set"),
-    params: threadSpeedSetParamsSchema,
-  }),
-  z.object({
-    method: z.literal("turn/start"),
-    params: canonicalTurnStartParamsSchema,
-  }),
-  z.object({
-    method: z.literal("turn/steer"),
-    params: canonicalTurnSteerParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/stop"),
-    params: canonicalThreadStopParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/discard"),
-    params: canonicalThreadDiscardParamsSchema,
-  }),
-  z.object({
-    method: z.literal("skills/configure"),
-    params: skillsConfigureParamsSchema,
-  }),
-]);
+const CLAUDE_CODE_COMMAND_METHODS = [
+  "initialize",
+  "model/list",
+  "provider/health",
+  "provider/usage",
+  "provider/installation/status",
+  "provider/installation/run",
+  "thread/start",
+  "thread/resume",
+  "thread/fork",
+  "thread/speed/set",
+  "turn/start",
+  "turn/steer",
+  "thread/stop",
+  "thread/discard",
+  "skills/configure",
+] as const;
 
-type ClaudeCodeCommand = z.infer<typeof claudeCodeCommandSchema>;
+const providerUsageParamsWithEnvSchema = providerMaintenanceParamsSchema.extend(
+  {
+    envVars: z.record(z.string(), z.string()).optional(),
+  },
+);
+
+export type ClaudeCodeCommand = {
+  [M in (typeof CLAUDE_CODE_COMMAND_METHODS)[number]]: {
+    method: M;
+    params: M extends "provider/usage"
+      ? z.infer<typeof providerUsageParamsWithEnvSchema>
+      : z.infer<(typeof experimental_STANDARD_BRIDGE_COMMAND_PARAMS)[M]>;
+  };
+}[(typeof CLAUDE_CODE_COMMAND_METHODS)[number]];
+
+export const claudeCodeCommandSchema =
+  experimental_createStandardBridgeCommandSchema(CLAUDE_CODE_COMMAND_METHODS, {
+    "provider/usage": providerUsageParamsWithEnvSchema,
+  }) as BridgeCommandDiscriminatedUnion<ClaudeCodeCommand>;
 
 export type ClaudeCodeJsonRpcRequest = ClaudeCodeCommand & {
-  jsonrpc: "2.0";
   id: string | number;
 };
 
@@ -193,47 +153,3 @@ export type TurnStartParams = z.infer<typeof claudeTurnStartParamsSchema>;
 export type TurnSteerParams = z.infer<typeof claudeTurnSteerParamsSchema>;
 
 export type ThreadStopParams = z.infer<typeof canonicalThreadStopParamsSchema>;
-
-const decodeClaudeCodeBridgeCommand = createBridgeCommandDecoder(
-  claudeCodeCommandSchema,
-);
-
-type ClaudeCodeJsonRpcRequestDecodeResult =
-  | { kind: "request"; request: ClaudeCodeJsonRpcRequest }
-  | { kind: "not_a_request" }
-  | { kind: "unknown_method"; id: string | number; method: string }
-  | {
-      kind: "invalid_params";
-      id: string | number;
-      method: string;
-      issues: string;
-    };
-
-export function decodeClaudeCodeJsonRpcRequest(
-  raw: unknown,
-): ClaudeCodeJsonRpcRequestDecodeResult {
-  const decoded = decodeClaudeCodeBridgeCommand(raw);
-
-  switch (decoded.kind) {
-    case "ignored":
-      return { kind: "not_a_request" };
-    case "unknown-method":
-      return {
-        kind: "unknown_method",
-        id: decoded.id,
-        method: decoded.method,
-      };
-    case "invalid-params":
-      return {
-        kind: "invalid_params",
-        id: decoded.id,
-        method: decoded.method,
-        issues: decoded.issues,
-      };
-    case "request":
-      return {
-        kind: "request",
-        request: { ...decoded.request, jsonrpc: "2.0" },
-      };
-  }
-}

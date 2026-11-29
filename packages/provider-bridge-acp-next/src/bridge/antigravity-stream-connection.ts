@@ -4,6 +4,7 @@ import {
   spawnManagedProcess,
 } from "@omnyo/process-utils";
 import {
+  createStderrTailCollector,
   experimental_recordProviderChildIo,
   readBoundedLines,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
@@ -17,10 +18,6 @@ import {
 import type { AcpConfigOption, AcpContentBlock, AcpToolKind } from "../wire.js";
 
 const STREAM_MAX_LINE_BYTES = 4 * 1024 * 1024;
-
-const STDERR_TAIL_MAX_CHUNKS = 40;
-
-const STDERR_LINE_MAX_BYTES = 64 * 1024;
 
 export interface BuildAntigravityStreamArgsOptions {
   cwd: string;
@@ -300,7 +297,7 @@ export function createAntigravityStreamConnection(
     threadId: options.recordThreadId,
   });
 
-  const stderrChunks: string[] = [];
+  const stderr = createStderrTailCollector(child.stderr);
   let conversationId: string | undefined;
   let pendingInit: PendingInit | undefined;
   let pendingTurn: PendingTurn | undefined;
@@ -313,7 +310,7 @@ export function createAntigravityStreamConnection(
   function stopAgent(gracePeriodMs = 1_000): Promise<void> {
     stopPromise ??= managed.stop({ gracePeriodMs }).then((result) => {
       if (result.treeTermination === "unverified") {
-        stderrChunks.push(
+        stderr.append(
           "Antigravity agent exited, but descendant cleanup could not be confirmed",
         );
       }
@@ -563,26 +560,7 @@ export function createAntigravityStreamConnection(
       maxLineBytes: STREAM_MAX_LINE_BYTES,
       onLine: handleStreamLine,
       onOverflow: (bytes) => {
-        stderrChunks.push(`[stdout line omitted: ${bytes} bytes]`);
-      },
-    });
-  }
-
-  if (child.stderr) {
-    const pushStderrLine = (line: string): void => {
-      stderrChunks.push(line);
-
-      if (stderrChunks.length > STDERR_TAIL_MAX_CHUNKS) {
-        stderrChunks.shift();
-      }
-    };
-
-    readBoundedLines({
-      input: child.stderr,
-      maxLineBytes: STDERR_LINE_MAX_BYTES,
-      onLine: pushStderrLine,
-      onOverflow: (bytes) => {
-        pushStderrLine(`[stderr line omitted: ${bytes} bytes]`);
+        stderr.append(`[stdout line omitted: ${bytes} bytes]`);
       },
     });
   }
@@ -602,7 +580,7 @@ export function createAntigravityStreamConnection(
     options.onExit({
       code: null,
       signal: null,
-      stderrTail: [...stderrChunks, message].join("\n"),
+      stderrTail: [...stderr.chunks(), message].join("\n"),
     });
   });
 
@@ -626,7 +604,7 @@ export function createAntigravityStreamConnection(
     }
 
     exited = true;
-    const stderrTail = stderrChunks.join("\n");
+    const stderrTail = stderr.formatTail();
     rejectPending(
       new AcpAgentExitedError(
         `Antigravity CLI "${options.command}" exited (code ${code ?? "null"}, signal ${signal ?? "null"})${
@@ -644,7 +622,7 @@ export function createAntigravityStreamConnection(
       options.onExit({
         code,
         signal,
-        stderrTail: [...stderrChunks, ...cleanupDetail].join("\n"),
+        stderrTail: [...stderr.chunks(), ...cleanupDetail].join("\n"),
       });
     };
 

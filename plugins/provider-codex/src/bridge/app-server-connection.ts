@@ -3,6 +3,9 @@ import {
   bridgeErrorDataSchema,
   type ProviderErrorInfo,
   type ProviderRateLimitState,
+  type StderrTailCollector,
+  experimental_createStderrTailCollector,
+  experimental_isClosedProcessStdinError,
   experimental_killPortableProcess,
   experimental_readBoundedLines,
   experimental_recordProviderChildIo,
@@ -12,19 +15,11 @@ import { z } from "zod";
 import { codexKnownErrorInfoSchema } from "../schemas.js";
 import { toProviderErrorInfo } from "../delta-translation.js";
 
-const STDERR_TAIL_MAX_CHUNKS = 40;
-
 const CLOSE_AFTER_EXIT_GRACE_MS = 1_000;
 
 const TERMINATE_ESCALATION_MS = 1_000;
 
 const KILL_ESCALATION_MS = 4_000;
-
-const CLOSED_STDIN_ERROR_CODES = new Set([
-  "EPIPE",
-  "EOF",
-  "ERR_STREAM_DESTROYED",
-]);
 
 export interface CodexAppServerRequestResponder {
   result(value: unknown): void;
@@ -162,14 +157,6 @@ function parseChildLine(line: string): ParsedChildMessage | null {
   return parsed as ParsedChildMessage;
 }
 
-function isClosedChildStdinError(error: Error): boolean {
-  return (
-    "code" in error &&
-    typeof error.code === "string" &&
-    CLOSED_STDIN_ERROR_CODES.has(error.code)
-  );
-}
-
 export function createCodexAppServerConnection(
   options: CreateCodexAppServerConnectionOptions,
 ): CodexAppServerConnection {
@@ -186,7 +173,11 @@ export function createCodexAppServerConnection(
   });
 
   const pending = new Map<number, PendingChildRequest>();
-  const stderrChunks: string[] = [];
+
+  const stderr: StderrTailCollector = experimental_createStderrTailCollector(
+    child.stderr,
+  );
+
   let nextRequestId = 1;
   let finalized = false;
   let spawnFailed = false;
@@ -204,14 +195,6 @@ export function createCodexAppServerConnection(
   const exitPromise = new Promise<void>((resolve) => {
     resolveExit = resolve;
   });
-
-  function pushStderrChunk(chunk: string): void {
-    stderrChunks.push(chunk);
-
-    if (stderrChunks.length > STDERR_TAIL_MAX_CHUNKS) {
-      stderrChunks.shift();
-    }
-  }
 
   function rejectAllPending(error: Error): void {
     for (const [, request] of pending) {
@@ -269,7 +252,7 @@ export function createCodexAppServerConnection(
 
     const detail = `stdin failed${code}: ${error.message}`;
     stdinFailure = new CodexAppServerExitedError(`codex app-server ${detail}`);
-    pushStderrChunk(detail);
+    stderr.append(detail);
     killStarted = true;
     experimental_killPortableProcess(child, "SIGKILL");
   }
@@ -309,7 +292,7 @@ export function createCodexAppServerConnection(
 
     child.stdout?.destroy();
     child.stderr?.destroy();
-    const stderrTail = stderrChunks.join("\n");
+    const stderrTail = stderr.formatTail();
     rejectAllPending(
       new CodexAppServerExitedError(
         `codex app-server exited (code ${status.code ?? "null"}, signal ${status.signal ?? "null"})${
@@ -334,7 +317,7 @@ export function createCodexAppServerConnection(
           return;
         }
 
-        pushStderrChunk(`stdout line exceeded limit (${bytes} bytes)`);
+        stderr.append(`stdout line exceeded limit (${bytes} bytes)`);
         killStarted = true;
         experimental_killPortableProcess(child, "SIGKILL");
       },
@@ -415,27 +398,14 @@ export function createCodexAppServerConnection(
     });
   }
 
-  if (child.stderr) {
-    experimental_readBoundedLines({
-      input: child.stderr,
-      maxLineBytes: 64 * 1024,
-      onLine: (line) => {
-        pushStderrChunk(line);
-      },
-      onOverflow: (bytes) => {
-        pushStderrChunk(`[stderr line truncated: ${bytes} bytes]`);
-      },
-    });
-  }
-
   child.on("error", (error) => {
     spawnFailed = true;
-    pushStderrChunk(error.message);
+    stderr.append(error.message);
     finalizeExit({ code: null, signal: null });
   });
 
   child.stdin?.on("error", (error) => {
-    if (!isClosedChildStdinError(error)) {
+    if (!experimental_isClosedProcessStdinError(error)) {
       throw error;
     }
 

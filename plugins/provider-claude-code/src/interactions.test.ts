@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   providerInteractionOutcomeSchema,
-  type PendingInteractionResolution,
   type UserQuestionPendingInteractionPayload,
   type UserQuestionPendingInteractionResolution,
 } from "@omnyo/plugin-sdk/provider-bridge";
@@ -13,113 +12,136 @@ import {
 import {
   claudeUserQuestionInputSchema,
   type ClaudePermissionRequestApprovalParams,
-  type ClaudeUserQuestionRequestParams,
 } from "./interactive-contract.js";
 
-function decodeApproval(params: ClaudePermissionRequestApprovalParams) {
-  return buildClaudeApprovalInteractionPayload(params);
-}
+const BASE_REQ = {
+  threadId: "thr_1",
+  providerThreadId: "claude-session-1",
+  reason: "Needs approval",
+  permissions: { network: null, fileSystem: null },
+  suggestedRules: [],
+};
 
-function decodeUserQuestion(params: ClaudeUserQuestionRequestParams) {
-  return buildClaudeUserQuestionPayload(params);
-}
+const approvalParams = (
+  overrides: Partial<ClaudePermissionRequestApprovalParams> &
+    Pick<
+      ClaudePermissionRequestApprovalParams,
+      "turnId" | "itemId" | "toolName" | "input"
+    >,
+): ClaudePermissionRequestApprovalParams => ({ ...BASE_REQ, ...overrides });
 
-function createClaudeUserQuestionPayload(): UserQuestionPendingInteractionPayload {
+const TARGET_QUESTION_PROMPT = "Which deployment target should I use?";
+
+const QUESTION_ID = "toolu_question:question-1";
+
+const STAGING_OPTION = {
+  value: `${QUESTION_ID}:option-1`,
+  label: "Staging",
+  description: "Deploy to the staging environment.",
+};
+
+const PROD_OPTION = {
+  value: `${QUESTION_ID}:option-2`,
+  label: "Production",
+  description: "Deploy to production.",
+};
+
+function createUserQuestionPayload(
+  overrides: Partial<
+    UserQuestionPendingInteractionPayload["questions"][number]
+  > = {},
+): UserQuestionPendingInteractionPayload {
   return {
     kind: "user_question",
     questions: [
       {
-        id: "toolu_question:question-1",
-        prompt: "Which deployment target should I use?",
+        id: QUESTION_ID,
+        prompt: TARGET_QUESTION_PROMPT,
         shortLabel: "Target",
         multiSelect: false,
-        options: [
-          {
-            value: "toolu_question:question-1:option-1",
-            label: "Staging",
-            description: "Deploy to the staging environment.",
-          },
-          {
-            value: "toolu_question:question-1:option-2",
-            label: "Production",
-            description: "Deploy to production.",
-          },
-        ],
+        options: [STAGING_OPTION, PROD_OPTION],
         allowFreeText: true,
+        ...overrides,
       },
     ],
   };
 }
 
-interface InvalidClaudeUserQuestionAnswerCase {
-  expectedMessage: string;
+const claudeOption = (
+  o: { label: string; description: string },
+  extra = {},
+) => ({
+  label: o.label,
+  description: o.description,
+  ...extra,
+});
+
+type Outcome = Parameters<typeof buildClaudeInteractiveResponse>[0];
+
+type ApprovalOutcome = Extract<Outcome, { payload: { kind: "approval" } }>;
+
+type QuestionOutcome = Extract<Outcome, { payload: { kind: "user_question" } }>;
+
+const respondApproval = (
+  payload: ApprovalOutcome["payload"],
+  resolution: ApprovalOutcome["resolution"],
+  suggestedRules: Parameters<typeof buildClaudeInteractiveResponse>[1] = [],
+) => buildClaudeInteractiveResponse({ payload, resolution }, suggestedRules);
+
+const respondQuestion = (
+  payload: QuestionOutcome["payload"],
+  resolution: QuestionOutcome["resolution"],
+) => buildClaudeInteractiveResponse({ payload, resolution }, []);
+
+const INVALID_ANSWERS: {
   name: string;
   resolution: UserQuestionPendingInteractionResolution;
-}
-
-const invalidClaudeUserQuestionAnswerCases: InvalidClaudeUserQuestionAnswerCase[] =
-  [
-    {
-      name: "missing answer",
-      resolution: {
-        kind: "user_answer",
-        answers: {},
+  expectedMessage: string;
+}[] = [
+  {
+    name: "missing answer",
+    resolution: { kind: "user_answer", answers: {} },
+    expectedMessage: "Missing answer for user question",
+  },
+  {
+    name: "unknown selected option",
+    resolution: {
+      kind: "user_answer",
+      answers: {
+        [QUESTION_ID]: { selected: [`${QUESTION_ID}:option-missing`] },
       },
-      expectedMessage: "Missing answer for user question",
     },
-    {
-      name: "unknown selected option",
-      resolution: {
-        kind: "user_answer",
-        answers: {
-          "toolu_question:question-1": {
-            selected: ["toolu_question:question-1:option-missing"],
-          },
-        },
-      },
-      expectedMessage: "Unknown selected option",
+    expectedMessage: "Unknown selected option",
+  },
+  {
+    name: "empty answer",
+    resolution: {
+      kind: "user_answer",
+      answers: { [QUESTION_ID]: { selected: [] } },
     },
-    {
-      name: "empty answer",
-      resolution: {
-        kind: "user_answer",
-        answers: {
-          "toolu_question:question-1": {
-            selected: [],
-          },
-        },
-      },
-      expectedMessage: "Answer for user question",
-    },
-  ];
+    expectedMessage: "Answer for user question",
+  },
+];
 
 describe("claude-code interactive requests", () => {
   it("decodes Claude permission approval requests into pending interactions", () => {
     expect(
-      decodeApproval({
-        threadId: "thr_1",
-        providerThreadId: "claude-session-1",
-        turnId: "turn-provider",
-        itemId: "toolu_1",
-        toolName: "WebFetch",
-        input: { url: "https://example.com" },
-        reason: "Needs approval",
-        permissions: {
-          network: { enabled: true },
-          fileSystem: null,
-        },
-        suggestedRules: [],
-      }),
+      buildClaudeApprovalInteractionPayload(
+        approvalParams({
+          turnId: "turn-provider",
+          itemId: "toolu_1",
+          toolName: "WebFetch",
+          input: { url: "https://example.com" },
+          permissions: { network: { enabled: true }, fileSystem: null },
+        }),
+      ),
     ).toEqual({
       kind: "approval",
       subject: {
         kind: "permission_grant",
         itemId: "toolu_1",
         toolName: "WebFetch",
-        permissions: {
-          network: { enabled: true },
-          fileSystem: null,
-        },
+        permissions: { network: { enabled: true }, fileSystem: null },
       },
       reason: "Needs approval",
       availableDecisions: ["allow_once", "allow_for_session", "deny"],
@@ -127,24 +149,17 @@ describe("claude-code interactive requests", () => {
   });
 
   it("decodes Claude Bash approvals with command execution scope", () => {
+    const fileSystem = { read: ["/tmp/project"], write: ["/tmp/project"] };
     expect(
-      decodeApproval({
-        threadId: "thr_1",
-        providerThreadId: "claude-session-1",
-        turnId: "turn-bash",
-        itemId: "toolu_bash",
-        toolName: "Bash",
-        input: { command: "git status", cwd: "/tmp/project" },
-        reason: "Needs approval",
-        permissions: {
-          network: null,
-          fileSystem: {
-            read: ["/tmp/project"],
-            write: ["/tmp/project"],
-          },
-        },
-        suggestedRules: [],
-      }),
+      buildClaudeApprovalInteractionPayload(
+        approvalParams({
+          turnId: "turn-bash",
+          itemId: "toolu_bash",
+          toolName: "Bash",
+          input: { command: "git status", cwd: "/tmp/project" },
+          permissions: { network: null, fileSystem },
+        }),
+      ),
     ).toMatchObject({
       kind: "approval",
       subject: {
@@ -153,30 +168,23 @@ describe("claude-code interactive requests", () => {
         command: "git status",
         cwd: "/tmp/project",
         actions: [{ type: "unknown", command: "git status" }],
-        sessionGrant: {
-          network: null,
-          fileSystem: {
-            read: ["/tmp/project"],
-            write: ["/tmp/project"],
-          },
-        },
+        sessionGrant: { network: null, fileSystem },
       },
     });
   });
 
   it("offers a session approval for Bash commands when Claude Code suggests a rule", () => {
     expect(
-      decodeApproval({
-        threadId: "thr_1",
-        providerThreadId: "claude-session-1",
-        turnId: "turn-bash-rule",
-        itemId: "toolu_bash_rule",
-        toolName: "Bash",
-        input: { command: "npm --version" },
-        reason: "This command requires approval",
-        permissions: { network: null, fileSystem: null },
-        suggestedRules: [{ toolName: "Bash", ruleContent: "npm --version" }],
-      }),
+      buildClaudeApprovalInteractionPayload(
+        approvalParams({
+          turnId: "turn-bash-rule",
+          itemId: "toolu_bash_rule",
+          toolName: "Bash",
+          input: { command: "npm --version" },
+          reason: "This command requires approval",
+          suggestedRules: [{ toolName: "Bash", ruleContent: "npm --version" }],
+        }),
+      ),
     ).toMatchObject({
       kind: "approval",
       subject: {
@@ -189,17 +197,15 @@ describe("claude-code interactive requests", () => {
 
   it("offers only allow once for Bash commands without a suggested rule or folder", () => {
     expect(
-      decodeApproval({
-        threadId: "thr_1",
-        providerThreadId: "claude-session-1",
-        turnId: "turn-bash-plain",
-        itemId: "toolu_bash_plain",
-        toolName: "Bash",
-        input: { command: "git push origin main" },
-        reason: "Push the branch to origin",
-        permissions: { network: null, fileSystem: null },
-        suggestedRules: [],
-      }),
+      buildClaudeApprovalInteractionPayload(
+        approvalParams({
+          turnId: "turn-bash-plain",
+          itemId: "toolu_bash_plain",
+          toolName: "Bash",
+          input: { command: "git push origin main" },
+          reason: "Push the branch to origin",
+        }),
+      ),
     ).toMatchObject({
       kind: "approval",
       availableDecisions: ["allow_once", "deny"],
@@ -208,20 +214,18 @@ describe("claude-code interactive requests", () => {
 
   it("decodes ExitPlanMode approvals into a plan review the user can judge", () => {
     expect(
-      decodeApproval({
-        threadId: "thr_1",
-        providerThreadId: "claude-session-1",
-        turnId: "turn-plan",
-        itemId: "toolu_plan",
-        toolName: "ExitPlanMode",
-        input: {
-          plan: "# Plan\n\nShip it.",
-          planFilePath: "/tmp/plans/ship-it.md",
-        },
-        reason: null,
-        permissions: { network: null, fileSystem: null },
-        suggestedRules: [],
-      }),
+      buildClaudeApprovalInteractionPayload(
+        approvalParams({
+          turnId: "turn-plan",
+          itemId: "toolu_plan",
+          toolName: "ExitPlanMode",
+          input: {
+            plan: "# Plan\n\nShip it.",
+            planFilePath: "/tmp/plans/ship-it.md",
+          },
+          reason: null,
+        }),
+      ),
     ).toMatchObject({
       kind: "approval",
       availableDecisions: ["allow_once", "deny"],
@@ -235,9 +239,9 @@ describe("claude-code interactive requests", () => {
   });
 
   it("tells the model to gather feedback when the user rejects a plan", () => {
-    const response = buildClaudeInteractiveResponse(
-      {
-        payload: {
+    expect(
+      respondApproval(
+        {
           kind: "approval",
           reason: null,
           availableDecisions: ["allow_once", "deny"],
@@ -248,107 +252,61 @@ describe("claude-code interactive requests", () => {
             planFilePath: null,
           },
         },
-        resolution: { decision: "deny" },
-      },
-      [],
-    );
-
-    expect(response).toMatchObject({
+        { decision: "deny" },
+      ),
+    ).toMatchObject({
       behavior: "deny",
       message: expect.stringContaining("AskUserQuestion"),
     });
   });
 
   it("decodes Claude Edit approvals with file-change execution scope", () => {
+    const fileSystem = { read: [], write: ["/tmp/project"] };
     expect(
-      decodeApproval({
-        threadId: "thr_1",
-        providerThreadId: "claude-session-1",
-        turnId: "turn-edit",
-        itemId: "toolu_edit",
-        toolName: "Edit",
-        input: {
-          file_path: "/tmp/project/README.md",
-          old_string: "before",
-          new_string: "after",
-        },
-        reason: "Needs approval",
-        permissions: {
-          network: null,
-          fileSystem: {
-            read: [],
-            write: ["/tmp/project"],
+      buildClaudeApprovalInteractionPayload(
+        approvalParams({
+          turnId: "turn-edit",
+          itemId: "toolu_edit",
+          toolName: "Edit",
+          input: {
+            file_path: "/tmp/project/README.md",
+            old_string: "before",
+            new_string: "after",
           },
-        },
-        suggestedRules: [],
-      }),
+          permissions: { network: null, fileSystem },
+        }),
+      ),
     ).toMatchObject({
       kind: "approval",
       subject: {
         kind: "file_change",
         itemId: "toolu_edit",
         writeScope: null,
-        sessionGrant: {
-          network: null,
-          fileSystem: {
-            read: [],
-            write: ["/tmp/project"],
-          },
-        },
+        sessionGrant: { network: null, fileSystem },
       },
     });
   });
 
   it("decodes Claude AskUserQuestion requests into user-question interactions", () => {
     expect(
-      decodeUserQuestion({
+      buildClaudeUserQuestionPayload({
         threadId: "thr_1",
         providerThreadId: "claude-session-1",
         turnId: "turn-question",
         itemId: "toolu_question",
         questions: [
           {
-            question: "Which deployment target should I use?",
+            question: TARGET_QUESTION_PROMPT,
             header: "Target",
             options: [
-              {
-                label: "Staging",
-                description: "Deploy to the staging environment.",
-              },
-              {
-                label: "Production",
-                description: "Deploy to production.",
-                preview: "prod",
-              },
+              claudeOption(STAGING_OPTION),
+              claudeOption(PROD_OPTION, { preview: "prod" }),
             ],
             multiSelect: false,
           },
         ],
       }),
-    ).toEqual({
-      kind: "user_question",
-      questions: [
-        {
-          id: "toolu_question:question-1",
-          prompt: "Which deployment target should I use?",
-          shortLabel: "Target",
-          multiSelect: false,
-          options: [
-            {
-              value: "toolu_question:question-1:option-1",
-              label: "Staging",
-              description: "Deploy to the staging environment.",
-            },
-            {
-              value: "toolu_question:question-1:option-2",
-              label: "Production",
-              description: "Deploy to production.",
-            },
-          ],
-          allowFreeText: true,
-        },
-      ],
-    });
+    ).toEqual(createUserQuestionPayload());
   });
 
   it("rejects Claude AskUserQuestion requests with duplicate prompts", () => {
@@ -356,32 +314,20 @@ describe("claude-code interactive requests", () => {
       claudeUserQuestionInputSchema.safeParse({
         questions: [
           {
-            question: "Which deployment target should I use?",
+            question: TARGET_QUESTION_PROMPT,
             header: "Target",
-            options: [
-              {
-                label: "Staging",
-                description: "Deploy to the staging environment.",
-              },
-              {
-                label: "Production",
-                description: "Deploy to production.",
-              },
-            ],
+            options: [claudeOption(STAGING_OPTION), claudeOption(PROD_OPTION)],
             multiSelect: false,
           },
           {
-            question: "Which deployment target should I use?",
+            question: TARGET_QUESTION_PROMPT,
             header: "Fallback",
             options: [
               {
                 label: "Rollback",
                 description: "Rollback to the previous release.",
               },
-              {
-                label: "Pause",
-                description: "Pause deployment.",
-              },
+              { label: "Pause", description: "Pause deployment." },
             ],
             multiSelect: false,
           },
@@ -391,32 +337,21 @@ describe("claude-code interactive requests", () => {
   });
 
   it("builds Claude permission approval responses", () => {
+    const permissions = { network: { enabled: true }, fileSystem: null };
     expect(
-      buildClaudeInteractiveResponse(
+      respondApproval(
         {
-          payload: {
-            kind: "approval",
-            subject: {
-              kind: "permission_grant",
-              itemId: "toolu_3",
-              toolName: "WebFetch",
-              permissions: {
-                network: { enabled: true },
-                fileSystem: null,
-              },
-            },
-            reason: "Needs network",
-            availableDecisions: ["allow_once", "allow_for_session", "deny"],
+          kind: "approval",
+          subject: {
+            kind: "permission_grant",
+            itemId: "toolu_3",
+            toolName: "WebFetch",
+            permissions,
           },
-          resolution: {
-            decision: "allow_for_session",
-            grantedPermissions: {
-              network: { enabled: true },
-              fileSystem: null,
-            },
-          },
+          reason: "Needs network",
+          availableDecisions: ["allow_once", "allow_for_session", "deny"],
         },
-        [],
+        { decision: "allow_for_session", grantedPermissions: permissions },
       ),
     ).toEqual({
       kind: "permission_request",
@@ -435,71 +370,32 @@ describe("claude-code interactive requests", () => {
 
   it("builds Claude AskUserQuestion answer responses", () => {
     expect(
-      buildClaudeInteractiveResponse(
-        {
-          payload: {
-            kind: "user_question",
-            questions: [
-              {
-                id: "toolu_question:question-1",
-                prompt: "Which deployment target should I use?",
-                shortLabel: "Target",
-                multiSelect: false,
-                options: [
-                  {
-                    value: "toolu_question:question-1:option-1",
-                    label: "Staging",
-                    description: "Deploy to the staging environment.",
-                  },
-                  {
-                    value: "toolu_question:question-1:option-2",
-                    label: "Production",
-                    description: "Deploy to production.",
-                  },
-                ],
-                allowFreeText: true,
-              },
-            ],
-          },
-          resolution: {
-            kind: "user_answer",
-            answers: {
-              "toolu_question:question-1": {
-                selected: ["toolu_question:question-1:option-1"],
-                freeText: "Use staging until QA signs off.",
-              },
-            },
+      respondQuestion(createUserQuestionPayload(), {
+        kind: "user_answer",
+        answers: {
+          [QUESTION_ID]: {
+            selected: [STAGING_OPTION.value],
+            freeText: "Use staging until QA signs off.",
           },
         },
-        [],
-      ),
+      }),
     ).toEqual({
       kind: "user_question",
       behavior: "allow",
       updatedInput: {
         questions: [
           {
-            question: "Which deployment target should I use?",
+            question: TARGET_QUESTION_PROMPT,
             header: "Target",
-            options: [
-              {
-                label: "Staging",
-                description: "Deploy to the staging environment.",
-              },
-              {
-                label: "Production",
-                description: "Deploy to production.",
-              },
-            ],
+            options: [claudeOption(STAGING_OPTION), claudeOption(PROD_OPTION)],
             multiSelect: false,
           },
         ],
         answers: {
-          "Which deployment target should I use?":
-            "Staging; Use staging until QA signs off.",
+          [TARGET_QUESTION_PROMPT]: "Staging; Use staging until QA signs off.",
         },
         annotations: {
-          "Which deployment target should I use?": {
+          [TARGET_QUESTION_PROMPT]: {
             notes: "Use staging until QA signs off.",
           },
         },
@@ -509,248 +405,121 @@ describe("claude-code interactive requests", () => {
 
   it("keeps free-text-only Claude AskUserQuestion answers in the primary answer text", () => {
     expect(
-      buildClaudeInteractiveResponse(
+      respondQuestion(
+        createUserQuestionPayload({ options: [STAGING_OPTION] }),
         {
-          payload: {
-            kind: "user_question",
-            questions: [
-              {
-                id: "toolu_question:question-1",
-                prompt: "Which deployment target should I use?",
-                shortLabel: "Target",
-                multiSelect: false,
-                options: [
-                  {
-                    value: "toolu_question:question-1:option-1",
-                    label: "Staging",
-                    description: "Deploy to the staging environment.",
-                  },
-                ],
-                allowFreeText: true,
-              },
-            ],
-          },
-          resolution: {
-            kind: "user_answer",
-            answers: {
-              "toolu_question:question-1": {
-                selected: [],
-                freeText: "Use the target from the release ticket.",
-              },
+          kind: "user_answer",
+          answers: {
+            [QUESTION_ID]: {
+              selected: [],
+              freeText: "Use the target from the release ticket.",
             },
           },
         },
-        [],
       ),
     ).toMatchObject({
       updatedInput: {
         answers: {
-          "Which deployment target should I use?":
-            "Use the target from the release ticket.",
+          [TARGET_QUESTION_PROMPT]: "Use the target from the release ticket.",
         },
       },
     });
   });
 
   it("combines multi-select and free-text Claude AskUserQuestion answers", () => {
+    const prompt = "Which deployment targets should I use?";
     expect(
-      buildClaudeInteractiveResponse(
+      respondQuestion(
+        createUserQuestionPayload({
+          prompt,
+          shortLabel: "Targets",
+          multiSelect: true,
+        }),
         {
-          payload: {
-            kind: "user_question",
-            questions: [
-              {
-                id: "toolu_question:question-1",
-                prompt: "Which deployment targets should I use?",
-                shortLabel: "Targets",
-                multiSelect: true,
-                options: [
-                  {
-                    value: "toolu_question:question-1:option-1",
-                    label: "Staging",
-                    description: "Deploy to the staging environment.",
-                  },
-                  {
-                    value: "toolu_question:question-1:option-2",
-                    label: "Production",
-                    description: "Deploy to production.",
-                  },
-                ],
-                allowFreeText: true,
-              },
-            ],
-          },
-          resolution: {
-            kind: "user_answer",
-            answers: {
-              "toolu_question:question-1": {
-                selected: [
-                  "toolu_question:question-1:option-1",
-                  "toolu_question:question-1:option-2",
-                ],
-                freeText: "Use staging first.",
-              },
+          kind: "user_answer",
+          answers: {
+            [QUESTION_ID]: {
+              selected: [STAGING_OPTION.value, PROD_OPTION.value],
+              freeText: "Use staging first.",
             },
           },
         },
-        [],
       ),
     ).toMatchObject({
       updatedInput: {
-        answers: {
-          "Which deployment targets should I use?":
-            "Staging, Production; Use staging first.",
-        },
-        annotations: {
-          "Which deployment targets should I use?": {
-            notes: "Use staging first.",
-          },
-        },
+        answers: { [prompt]: "Staging, Production; Use staging first." },
+        annotations: { [prompt]: { notes: "Use staging first." } },
       },
     });
   });
 
   it("rejects Claude AskUserQuestion responses with duplicate prompts", () => {
-    const payload = createClaudeUserQuestionPayload();
-    const firstQuestion = payload.questions[0];
-
-    if (!firstQuestion) {
-      throw new Error("Expected user-question helper to create a question");
-    }
-
-    const duplicatePromptPayload: UserQuestionPendingInteractionPayload = {
-      ...payload,
-      questions: [
-        firstQuestion,
-        {
-          ...firstQuestion,
-          id: "toolu_question:question-2",
-        },
-      ],
-    };
-
+    const payload = createUserQuestionPayload();
+    const first = payload.questions[0]!;
     expect(() =>
-      buildClaudeInteractiveResponse(
+      respondQuestion(
         {
-          payload: duplicatePromptPayload,
-          resolution: {
-            kind: "user_answer",
-            answers: {
-              "toolu_question:question-1": {
-                selected: ["toolu_question:question-1:option-1"],
-              },
-              "toolu_question:question-2": {
-                selected: ["toolu_question:question-1:option-2"],
-              },
-            },
+          ...payload,
+          questions: [first, { ...first, id: "toolu_question:question-2" }],
+        },
+        {
+          kind: "user_answer",
+          answers: {
+            [QUESTION_ID]: { selected: [STAGING_OPTION.value] },
+            "toolu_question:question-2": { selected: [PROD_OPTION.value] },
           },
         },
-        [],
       ),
     ).toThrow(
-      "Claude user-question prompts must be unique; duplicate prompt 'Which deployment target should I use?'",
+      `Claude user-question prompts must be unique; duplicate prompt '${TARGET_QUESTION_PROMPT}'`,
     );
   });
 
-  it.each(invalidClaudeUserQuestionAnswerCases)(
+  it.each(INVALID_ANSWERS)(
     "rejects invalid Claude AskUserQuestion answers: $name",
-    (testCase) => {
+    ({ resolution, expectedMessage }) => {
       expect(() =>
-        buildClaudeInteractiveResponse(
-          {
-            payload: createClaudeUserQuestionPayload(),
-            resolution: testCase.resolution,
-          },
-          [],
-        ),
-      ).toThrow(testCase.expectedMessage);
+        respondQuestion(createUserQuestionPayload(), resolution),
+      ).toThrow(expectedMessage);
     },
   );
 
   it("cannot pair an AskUserQuestion payload with an approval decision: the wire parse rejects it", () => {
-    const resolution: PendingInteractionResolution = {
-      decision: "deny",
-    };
-
     expect(
       providerInteractionOutcomeSchema.safeParse({
-        payload: createClaudeUserQuestionPayload(),
-        resolution,
+        payload: createUserQuestionPayload(),
+        resolution: { decision: "deny" },
       }).success,
     ).toBe(false);
   });
 
   it("rejects Claude AskUserQuestion response payloads without returnable options", () => {
-    const payload: UserQuestionPendingInteractionPayload = {
-      kind: "user_question",
-      questions: [
-        {
-          id: "toolu_question:question-1",
-          prompt: "Which deployment target should I use?",
-          shortLabel: "Target",
-          multiSelect: false,
-          allowFreeText: true,
-        },
-      ],
-    };
-
     expect(() =>
-      buildClaudeInteractiveResponse(
-        {
-          payload,
-          resolution: {
-            kind: "user_answer",
-            answers: {
-              "toolu_question:question-1": {
-                selected: [],
-                freeText: "Use the target from the release ticket.",
-              },
-            },
+      respondQuestion(createUserQuestionPayload({ options: undefined }), {
+        kind: "user_answer",
+        answers: {
+          [QUESTION_ID]: {
+            selected: [],
+            freeText: "Use the target from the release ticket.",
           },
         },
-        [],
-      ),
+      }),
     ).toThrow("has no options to return to Claude");
   });
 
   it("fills missing Claude AskUserQuestion option descriptions with option labels", () => {
-    const payload: UserQuestionPendingInteractionPayload = {
-      kind: "user_question",
-      questions: [
-        {
-          id: "toolu_question:question-1",
-          prompt: "Which deployment target should I use?",
-          shortLabel: "Target",
-          multiSelect: false,
-          options: [
-            {
-              value: "toolu_question:question-1:option-1",
-              label: "Staging",
-            },
-            {
-              value: "toolu_question:question-1:option-2",
-              label: "Production",
-            },
-          ],
-          allowFreeText: true,
-        },
-      ],
-    };
-
     expect(
-      buildClaudeInteractiveResponse(
+      respondQuestion(
+        createUserQuestionPayload({
+          options: [
+            { value: STAGING_OPTION.value, label: "Staging" },
+            { value: PROD_OPTION.value, label: "Production" },
+          ],
+        }),
         {
-          payload,
-          resolution: {
-            kind: "user_answer",
-            answers: {
-              "toolu_question:question-1": {
-                selected: ["toolu_question:question-1:option-1"],
-              },
-            },
-          },
+          kind: "user_answer",
+          answers: { [QUESTION_ID]: { selected: [STAGING_OPTION.value] } },
         },
-        [],
       ),
     ).toMatchObject({
       kind: "user_question",
@@ -758,14 +527,8 @@ describe("claude-code interactive requests", () => {
         questions: [
           {
             options: [
-              {
-                label: "Staging",
-                description: "Staging",
-              },
-              {
-                label: "Production",
-                description: "Production",
-              },
+              { label: "Staging", description: "Staging" },
+              { label: "Production", description: "Production" },
             ],
           },
         ],
@@ -774,40 +537,27 @@ describe("claude-code interactive requests", () => {
   });
 
   it("builds Claude session permission updates for command approvals", () => {
+    const grant = {
+      network: null,
+      fileSystem: { read: ["/tmp/project"], write: ["/tmp/project"] },
+    };
+
     expect(
-      buildClaudeInteractiveResponse(
+      respondApproval(
         {
-          payload: {
-            kind: "approval",
-            subject: {
-              kind: "command",
-              itemId: "toolu_3b",
-              command: "pwd",
-              cwd: null,
-              actions: [],
-              sessionGrant: {
-                network: null,
-                fileSystem: {
-                  read: ["/tmp/project"],
-                  write: ["/tmp/project"],
-                },
-              },
-            },
-            reason: "Needs approval",
-            availableDecisions: ["allow_once", "allow_for_session", "deny"],
+          kind: "approval",
+          subject: {
+            kind: "command",
+            itemId: "toolu_3b",
+            command: "pwd",
+            cwd: null,
+            actions: [],
+            sessionGrant: grant,
           },
-          resolution: {
-            decision: "allow_for_session",
-            grantedPermissions: {
-              network: null,
-              fileSystem: {
-                read: ["/tmp/project"],
-                write: ["/tmp/project"],
-              },
-            },
-          },
+          reason: "Needs approval",
+          availableDecisions: ["allow_once", "allow_for_session", "deny"],
         },
-        [],
+        { decision: "allow_for_session", grantedPermissions: grant },
       ),
     ).toEqual({
       kind: "permission_request",
@@ -824,28 +574,25 @@ describe("claude-code interactive requests", () => {
   });
 
   it("returns Claude Code's suggested rules for Bash session approvals", () => {
+    const grant = { network: null, fileSystem: null };
+    const rules = [{ toolName: "Bash", ruleContent: "npm --version" }];
     expect(
-      buildClaudeInteractiveResponse(
+      respondApproval(
         {
-          payload: {
-            kind: "approval",
-            subject: {
-              kind: "command",
-              itemId: "toolu_bash_rule",
-              command: "npm --version",
-              cwd: null,
-              actions: [],
-              sessionGrant: { network: null, fileSystem: null },
-            },
-            reason: "This command requires approval",
-            availableDecisions: ["allow_once", "allow_for_session", "deny"],
+          kind: "approval",
+          subject: {
+            kind: "command",
+            itemId: "toolu_bash_rule",
+            command: "npm --version",
+            cwd: null,
+            actions: [],
+            sessionGrant: grant,
           },
-          resolution: {
-            decision: "allow_for_session",
-            grantedPermissions: { network: null, fileSystem: null },
-          },
+          reason: "This command requires approval",
+          availableDecisions: ["allow_once", "allow_for_session", "deny"],
         },
-        [{ toolName: "Bash", ruleContent: "npm --version" }],
+        { decision: "allow_for_session", grantedPermissions: grant },
+        rules,
       ),
     ).toEqual({
       kind: "permission_request",
@@ -854,7 +601,7 @@ describe("claude-code interactive requests", () => {
       updatedPermissions: [
         {
           type: "addRules",
-          rules: [{ toolName: "Bash", ruleContent: "npm --version" }],
+          rules,
           behavior: "allow",
           destination: "session",
         },
@@ -863,38 +610,25 @@ describe("claude-code interactive requests", () => {
   });
 
   it("builds Claude session directory updates for file-change approvals", () => {
+    const grant = {
+      network: null,
+      fileSystem: { read: [], write: ["/tmp/project"] },
+    };
+
     expect(
-      buildClaudeInteractiveResponse(
+      respondApproval(
         {
-          payload: {
-            kind: "approval",
-            subject: {
-              kind: "file_change",
-              itemId: "toolu_3d",
-              writeScope: null,
-              sessionGrant: {
-                network: null,
-                fileSystem: {
-                  read: [],
-                  write: ["/tmp/project"],
-                },
-              },
-            },
-            reason: "Needs file access",
-            availableDecisions: ["allow_once", "allow_for_session", "deny"],
+          kind: "approval",
+          subject: {
+            kind: "file_change",
+            itemId: "toolu_3d",
+            writeScope: null,
+            sessionGrant: grant,
           },
-          resolution: {
-            decision: "allow_for_session",
-            grantedPermissions: {
-              network: null,
-              fileSystem: {
-                read: [],
-                write: ["/tmp/project"],
-              },
-            },
-          },
+          reason: "Needs file access",
+          availableDecisions: ["allow_once", "allow_for_session", "deny"],
         },
-        [],
+        { decision: "allow_for_session", grantedPermissions: grant },
       ),
     ).toEqual({
       kind: "permission_request",
@@ -912,52 +646,40 @@ describe("claude-code interactive requests", () => {
 
   it("rejects session-scoped Claude approvals without an explicit resolution grant", () => {
     expect(() =>
-      buildClaudeInteractiveResponse(
+      respondApproval(
         {
-          payload: {
-            kind: "approval",
-            subject: {
-              kind: "file_change",
-              itemId: "toolu_3e",
-              writeScope: null,
-              sessionGrant: null,
-            },
-            reason: "Needs file access",
-            availableDecisions: ["allow_once", "allow_for_session", "deny"],
+          kind: "approval",
+          subject: {
+            kind: "file_change",
+            itemId: "toolu_3e",
+            writeScope: null,
+            sessionGrant: null,
           },
-          resolution: {
-            decision: "allow_for_session",
-            grantedPermissions: null,
-          },
+          reason: "Needs file access",
+          availableDecisions: ["allow_once", "allow_for_session", "deny"],
         },
-        [],
+        { decision: "allow_for_session", grantedPermissions: null },
       ),
     ).toThrow("Session approval resolution must include granted permissions");
   });
 
   it("keeps turn-scoped Claude permission approvals scoped to the current tool request", () => {
     expect(
-      buildClaudeInteractiveResponse(
+      respondApproval(
         {
-          payload: {
-            kind: "approval",
-            subject: {
-              kind: "command",
-              itemId: "toolu_3c",
-              command: "pwd",
-              cwd: null,
-              actions: [],
-              sessionGrant: null,
-            },
-            reason: "Needs approval",
-            availableDecisions: ["allow_once", "deny"],
+          kind: "approval",
+          subject: {
+            kind: "command",
+            itemId: "toolu_3c",
+            command: "pwd",
+            cwd: null,
+            actions: [],
+            sessionGrant: null,
           },
-          resolution: {
-            decision: "allow_once",
-            grantedPermissions: null,
-          },
+          reason: "Needs approval",
+          availableDecisions: ["allow_once", "deny"],
         },
-        [],
+        { decision: "allow_once", grantedPermissions: null },
       ),
     ).toEqual({
       kind: "permission_request",

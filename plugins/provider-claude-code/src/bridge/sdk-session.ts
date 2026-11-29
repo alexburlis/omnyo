@@ -12,8 +12,10 @@ import {
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
+  experimental_createStderrTailCollector,
   experimental_isProviderBridgeRecording,
   experimental_recordProviderChildIo,
+  type StderrTailCollector,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import type { ClaudePermissionMode } from "../interactive-contract.js";
 import {
@@ -81,30 +83,15 @@ interface BuildSdkPermissionOptionsArgs {
   permissionMode: ClaudePermissionMode | undefined;
 }
 
-interface AppendBoundedTextArgs {
-  chunk: string;
-  current: string;
-}
-
 interface BuildSdkDoneErrorMessageArgs {
   error: unknown;
   stderrTail: string;
 }
 
-const SDK_STDERR_TAIL_MAX_CHARS = 4_000;
+const SDK_STDERR_TAIL_MAX_BYTES = 4_000;
 
 export function isBypassPermissionsAvailable(): boolean {
   return process.getuid?.() !== 0;
-}
-
-function appendBoundedText(args: AppendBoundedTextArgs): string {
-  const next = `${args.current}${args.chunk}`;
-
-  if (next.length <= SDK_STDERR_TAIL_MAX_CHARS) {
-    return next;
-  }
-
-  return next.slice(next.length - SDK_STDERR_TAIL_MAX_CHARS);
 }
 
 function getErrorMessage(error: unknown): string {
@@ -180,7 +167,10 @@ export class SdkSession {
   private readonly abortController = new AbortController();
   private readonly completion: Promise<void>;
   private complete: (() => void) | null = null;
-  private stderrTail = "";
+  private stderr: StderrTailCollector = experimental_createStderrTailCollector(
+    undefined,
+    { maxBytes: SDK_STDERR_TAIL_MAX_BYTES },
+  );
 
   constructor(
     private readonly options: SdkSessionOptions,
@@ -240,7 +230,9 @@ export class SdkSession {
       this.sessionId = this.options.sessionId;
     }
 
-    this.stderrTail = "";
+    this.stderr = experimental_createStderrTailCollector(undefined, {
+      maxBytes: SDK_STDERR_TAIL_MAX_BYTES,
+    });
 
     const permissionOptions = buildSdkPermissionOptions({
       allowBypassPermissions: this.options.allowBypassPermissions,
@@ -248,10 +240,7 @@ export class SdkSession {
     });
 
     const onStderr = (data: string): void => {
-      this.stderrTail = appendBoundedText({
-        current: this.stderrTail,
-        chunk: data,
-      });
+      this.stderr.append(data);
     };
 
     const recordThreadId = this.options.recordThreadId;
@@ -504,7 +493,7 @@ export class SdkSession {
         new Error(
           buildSdkDoneErrorMessage({
             error,
-            stderrTail: this.stderrTail,
+            stderrTail: this.stderr.formatTail(),
           }),
         ),
       );

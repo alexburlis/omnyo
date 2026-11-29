@@ -1,7 +1,8 @@
-import { providerRawEventSchema, threadUsageCostSchema } from "@omnyo/domain";
-import type { ProviderRawEvent, ThreadUsageCost } from "@omnyo/domain";
+import { threadUsageCostSchema } from "@omnyo/domain";
+import type { ThreadUsageCost } from "@omnyo/domain";
 import {
   COMPACTION_PRESENTATION,
+  createDeltaVisibilityHelpers,
   errorEnvelopeSchema,
   jsonRpcEnvelopeSchema,
   planStepsPresentation,
@@ -426,23 +427,7 @@ export function createAcpDeltaTranslator(
     return true;
   }
 
-  function toRawEvent(rawEvent: JsonRpcMessage): ProviderRawEvent {
-    const parsed = providerRawEventSchema.safeParse(rawEvent);
-
-    if (parsed.success) {
-      return parsed.data;
-    }
-
-    return {
-      jsonrpc: "2.0",
-      ...(rawEvent.id !== undefined ? { id: rawEvent.id } : {}),
-      method: rawEvent.method,
-      params: {
-        serializationError:
-          "Provider raw event params were not JSON-serializable.",
-      },
-    };
-  }
+  const { toRawEvent } = createDeltaVisibilityHelpers(acpVisibilityMetadata);
 
   function noTurnFallbackFor(rawEvent: JsonRpcMessage): DeltaNoTurnFallback {
     return {

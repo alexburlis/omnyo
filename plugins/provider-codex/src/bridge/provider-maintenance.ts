@@ -6,11 +6,13 @@ import {
   type ProviderUsage,
   type ProviderUsageResult,
   type ProviderUsageWindow,
+  experimental_buildHealthResult as buildHealthResult,
+  experimental_buildInstallationRun as buildInstallationRun,
+  experimental_buildInstallationStatus as buildInstallationStatus,
   experimental_clampPercent as clampPercent,
   experimental_commandOutput as commandOutput,
   experimental_compareVersions as compareVersions,
   experimental_formatCommand as formatCommand,
-  experimental_installationVerification as installationVerification,
   experimental_npmGlobalInstallCommand as npmGlobalInstallCommand,
   experimental_npmGlobalInstallSource as npmGlobalInstallSource,
   experimental_npmLatestVersion as npmLatestVersion,
@@ -185,7 +187,7 @@ export async function getCodexProviderInstallationStatus(
         ? "update"
         : null;
 
-  return {
+  return buildInstallationStatus({
     executableName: "codex",
     executablePath: resolvedExecutable,
     installed,
@@ -209,7 +211,7 @@ export async function getCodexProviderInstallationStatus(
           },
     needsUpdate,
     versionUnsupported,
-  };
+  });
 }
 
 export async function getCodexProviderInstallationRun(
@@ -231,14 +233,14 @@ function buildCodexProviderInstallationRun(
     };
   }
 
-  return {
-    available: true,
+  return buildInstallationRun({
+    action,
+    status,
     command:
       action === "install"
         ? codexNpmInstallCommand(status.latestVersion)
         : codexUpdateCommand(status.installSource, status.latestVersion),
-    verification: installationVerification(status, action),
-  };
+  });
 }
 
 function healthResult(
@@ -255,21 +257,17 @@ function healthResult(
     statusMessage?: string | null;
   } = {},
 ): ProviderHealthResult {
-  return {
-    supported: true,
-    health: {
-      status,
-      statusMessage: args.statusMessage ?? null,
-      accountEmail: args.accountEmail ?? null,
-      planLabel: null,
-      installedVersion: args.installedVersion ?? null,
-      minimumSupportedVersion: CODEX_MINIMUM_SUPPORTED_VERSION,
-      canInstall: true,
-      canUpdate: status !== "not_installed",
-      loginCommand: "codex login --device-auth",
-      localLoginCommand: "codex login",
-    },
-  };
+  return buildHealthResult({
+    status,
+    statusMessage: args.statusMessage ?? null,
+    accountEmail: args.accountEmail ?? null,
+    installedVersion: args.installedVersion ?? null,
+    minimumSupportedVersion: CODEX_MINIMUM_SUPPORTED_VERSION,
+    canInstall: true,
+    canUpdate: status !== "not_installed",
+    loginCommand: "codex login --device-auth",
+    localLoginCommand: "codex login",
+  });
 }
 
 export async function getCodexProviderHealth(): Promise<ProviderHealthResult> {
