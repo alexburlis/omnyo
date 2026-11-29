@@ -133,6 +133,7 @@ function fileChangeItemEvent({
   itemId = "file-edit-1",
   seq,
   status,
+  turnId = "turn-1",
   type,
 }: {
   changes: ThreadEventFileChange[];
@@ -140,13 +141,14 @@ function fileChangeItemEvent({
   itemId?: string;
   seq: number;
   status?: ThreadEventItemStatus;
+  turnId?: string;
   type: "item/completed" | "item/started";
 }): ThreadEventWithMeta {
   return wrapEvent(seq, {
     type,
     threadId: "thread-1",
     providerThreadId: "provider-thread-1",
-    scope: turnScope("turn-1"),
+    scope: turnScope(turnId),
     item: {
       type: "fileChange",
       id: itemId,
@@ -291,12 +293,18 @@ function planItemCompletedEvent({
   });
 }
 
-function turnStartedEvent({ seq }: { seq: number }): ThreadEventWithMeta {
+function turnStartedEvent({
+  seq,
+  turnId = "turn-1",
+}: {
+  seq: number;
+  turnId?: string;
+}): ThreadEventWithMeta {
   return wrapEvent(seq, {
     type: "turn/started",
     threadId: "thread-1",
     providerThreadId: "provider-thread-1",
-    scope: turnScope("turn-1"),
+    scope: turnScope(turnId),
   });
 }
 
@@ -2852,64 +2860,35 @@ describe("buildThreadTimelineFromEvents", () => {
   });
 
   it("keeps file changes from different turns that reuse the same item id", () => {
-    const turn2Started: ThreadEventWithMeta = {
-      event: {
-        type: "turn/started",
-        threadId: "thread-1",
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-2"),
-      },
-      meta: { id: "event-2", seq: 2, createdAt: 2 },
-    };
-
-    const turn2FileChange: ThreadEventWithMeta = {
-      event: {
+    const fileChangeForTurn = (turnId: string, seq: number) => [
+      turnStartedEvent({ seq, turnId }),
+      fileChangeItemEvent({
+        changes: [
+          {
+            path: "src/a.ts",
+            kind: "update",
+            diff: `@@ -1 +1 @@\n-old a\n+${turnId} a`,
+          },
+        ],
+        itemId: "file-edit-1",
+        seq: seq + 1,
+        turnId,
         type: "item/completed",
-        threadId: "thread-1",
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-2"),
-        item: {
-          type: "fileChange",
-          id: "file-edit-1",
-          changes: [
-            {
-              path: "src/a.ts",
-              kind: "update",
-              diff: "@@ -1 +1 @@\n-old a\n+turn 2 a",
-            },
-          ],
-          status: "completed",
-          approvalStatus: null,
-        },
-      },
-      meta: { id: "event-3", seq: 3, createdAt: 3 },
-    };
+      }),
+    ];
 
     const rows = collectFileChangeRows(
       buildTimelineRows([
-        turnStartedEvent({ seq: 0 }),
-        fileChangeItemEvent({
-          changes: [
-            {
-              path: "src/a.ts",
-              kind: "update",
-              diff: "@@ -1 +1 @@\n-old a\n+turn 1 a",
-            },
-          ],
-          itemId: "file-edit-1",
-          seq: 1,
-          type: "item/completed",
-        }),
-        turn2Started,
-        turn2FileChange,
+        ...fileChangeForTurn("turn-1", 0),
+        ...fileChangeForTurn("turn-2", 2),
       ]),
     );
 
     expect(rows).toHaveLength(2);
     expect(new Set(rows.map((row) => row.id)).size).toBe(2);
     expect(rows.map((row) => row.change.diff)).toEqual([
-      "@@ -1 +1 @@\n-old a\n+turn 1 a",
-      "@@ -1 +1 @@\n-old a\n+turn 2 a",
+      "@@ -1 +1 @@\n-old a\n+turn-1 a",
+      "@@ -1 +1 @@\n-old a\n+turn-2 a",
     ]);
   });
 
@@ -2919,79 +2898,36 @@ describe("buildThreadTimelineFromEvents", () => {
       startSeq: number,
       output: string,
     ): ThreadEventWithMeta[] {
-      const scope = turnScope(turnId);
-
-      const change = {
-        path: "src/a.ts",
-        kind: "update" as const,
-        diff: `@@ -1 +1 @@\n-old a\n+${turnId} a`,
-      };
+      const changes: ThreadEventFileChange[] = [
+        {
+          path: "src/a.ts",
+          kind: "update",
+          diff: `@@ -1 +1 @@\n-old a\n+${turnId} a`,
+        },
+      ];
 
       return [
-        {
-          event: {
-            type: "turn/started",
-            threadId: "thread-1",
-            providerThreadId: "provider-thread-1",
-            scope,
-          },
-          meta: { id: `event-${startSeq}`, seq: startSeq, createdAt: startSeq },
-        },
-        {
-          event: {
-            type: "item/started",
-            threadId: "thread-1",
-            providerThreadId: "provider-thread-1",
-            scope,
-            item: {
-              type: "fileChange",
-              id: "file-edit-1",
-              changes: [change],
-              status: "pending",
-              approvalStatus: null,
-            },
-          },
-          meta: {
-            id: `event-${startSeq + 1}`,
-            seq: startSeq + 1,
-            createdAt: startSeq + 1,
-          },
-        },
-        {
-          event: {
-            type: "item/fileChange/outputDelta",
-            threadId: "thread-1",
-            providerThreadId: "provider-thread-1",
-            scope,
-            itemId: "file-edit-1",
-            delta: output,
-          },
-          meta: {
-            id: `event-${startSeq + 2}`,
-            seq: startSeq + 2,
-            createdAt: startSeq + 2,
-          },
-        },
-        {
-          event: {
-            type: "item/completed",
-            threadId: "thread-1",
-            providerThreadId: "provider-thread-1",
-            scope,
-            item: {
-              type: "fileChange",
-              id: "file-edit-1",
-              changes: [change],
-              status: "completed",
-              approvalStatus: null,
-            },
-          },
-          meta: {
-            id: `event-${startSeq + 3}`,
-            seq: startSeq + 3,
-            createdAt: startSeq + 3,
-          },
-        },
+        turnStartedEvent({ seq: startSeq, turnId }),
+        fileChangeItemEvent({
+          changes,
+          seq: startSeq + 1,
+          turnId,
+          type: "item/started",
+        }),
+        wrapEvent(startSeq + 2, {
+          type: "item/fileChange/outputDelta",
+          threadId: "thread-1",
+          providerThreadId: "provider-thread-1",
+          scope: turnScope(turnId),
+          itemId: "file-edit-1",
+          delta: output,
+        }),
+        fileChangeItemEvent({
+          changes,
+          seq: startSeq + 3,
+          turnId,
+          type: "item/completed",
+        }),
       ];
     }
 

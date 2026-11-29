@@ -1206,15 +1206,15 @@ describe("server-contract canonical schemas", () => {
   });
 
   it("parses request contracts", () => {
-    expect(
-      createThreadRequestSchema.parse({
-        projectId: "proj_123",
-        providerId: "codex",
-        origin: "app",
-        input: [{ type: "text", text: "Ship it" }],
-        environment: HOST_ENV_UNMANAGED,
-      }),
-    ).toMatchObject({
+    const baseThreadReq = {
+      projectId: "proj_123",
+      providerId: "codex",
+      origin: "app" as const,
+      input: [{ type: "text" as const, text: "Ship it" }],
+      environment: HOST_ENV_UNMANAGED,
+    };
+
+    expect(createThreadRequestSchema.parse(baseThreadReq)).toMatchObject({
       projectId: "proj_123",
     });
 
@@ -1223,9 +1223,7 @@ describe("server-contract canonical schemas", () => {
         input: [{ type: "text", text: "Follow up" }],
         mode: "queue-if-active",
       }),
-    ).toMatchObject({
-      mode: "queue-if-active",
-    });
+    ).toMatchObject({ mode: "queue-if-active" });
 
     expect(sendQueuedMessageRequestSchema.parse({ mode: "auto" })).toEqual({
       mode: "auto",
@@ -1242,33 +1240,28 @@ describe("server-contract canonical schemas", () => {
         input: [{ type: "text", text: "Edited queued message" }],
       }),
     ).toThrow();
-    expect(
-      reorderQueuedMessageRequestSchema.parse({
-        previousQueuedMessageId: null,
-        nextQueuedMessageId: "qmsg_next",
-      }),
-    ).toEqual({
+
+    const reorderQueue = {
       previousQueuedMessageId: null,
       nextQueuedMessageId: "qmsg_next",
-    });
+    };
+
+    expect(reorderQueuedMessageRequestSchema.parse(reorderQueue)).toEqual(
+      reorderQueue,
+    );
     expect(() =>
       reorderQueuedMessageRequestSchema.parse({
         nextQueuedMessageId: "qmsg_next",
       }),
     ).toThrow();
-    expect(
-      reorderPinnedThreadRequestSchema.parse({
-        previousThreadId: null,
-        nextThreadId: "thr_next",
-      }),
-    ).toEqual({
-      previousThreadId: null,
-      nextThreadId: "thr_next",
-    });
+
+    const reorderPin = { previousThreadId: null, nextThreadId: "thr_next" };
+
+    expect(reorderPinnedThreadRequestSchema.parse(reorderPin)).toEqual(
+      reorderPin,
+    );
     expect(() =>
-      reorderPinnedThreadRequestSchema.parse({
-        nextThreadId: "thr_next",
-      }),
+      reorderPinnedThreadRequestSchema.parse({ nextThreadId: "thr_next" }),
     ).toThrow();
 
     expect(
@@ -1302,9 +1295,7 @@ describe("server-contract canonical schemas", () => {
           lastMessageAt: null,
           createdAt: 1,
           updatedAt: 2,
-          runtime: {
-            displayStatus: "idle",
-          },
+          runtime: { displayStatus: "idle" },
           activity: {
             activeWorkflowCount: 0,
             activeBackgroundAgentCount: 0,
@@ -1371,135 +1362,90 @@ describe("server-contract canonical schemas", () => {
       ]),
     ).toHaveLength(1);
 
-    expect(
-      resolvePendingInteractionRequestSchema.parse({
-        decision: "allow_for_session",
-        grantedPermissions: null,
-      }),
-    ).toMatchObject({
-      decision: "allow_for_session",
-    });
+    for (const interaction of [
+      { decision: "allow_for_session", grantedPermissions: null },
+      { decision: "deny" },
+    ]) {
+      const parsed = resolvePendingInteractionRequestSchema.parse(interaction);
+      expect(parsed).toMatchObject({ decision: interaction.decision });
+      expect("decision" in parsed ? parsed.decision : null).toBe(
+        interaction.decision,
+      );
+    }
 
-    expect(
-      resolvePendingInteractionRequestSchema.parse({
-        decision: "deny",
-      }),
-    ).toMatchObject({
-      decision: "deny",
-    });
+    for (const action of [
+      { action: "commit" },
+      { action: "pull_request_ready" },
+      { action: "pull_request_merge", options: { method: "rebase" } },
+      { action: "pull_request_draft" },
+    ]) {
+      const parsed = environmentActionRequestSchema.parse(action);
+      expect(parsed).toMatchObject(action);
+      expect(parsed.action).toBe(action.action);
+    }
 
-    expect(
-      environmentActionRequestSchema.parse({
-        action: "commit",
-      }),
-    ).toMatchObject({
-      action: "commit",
-    });
+    for (const invalidAction of [
+      { action: "squash_merge", options: { mergeBaseBranch: "main" } },
+      { action: "pull_request_merge", options: { method: "admin" } },
+      { action: "commit", threadId: "thr_123" },
+    ]) {
+      const parsed = environmentActionRequestSchema.safeParse(invalidAction);
 
-    expect(
-      environmentActionRequestSchema.parse({
-        action: "pull_request_ready",
-      }),
-    ).toMatchObject({
-      action: "pull_request_ready",
-    });
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.length).toBeGreaterThan(0);
+      expect(parsed.error?.issues[0]?.message.length).toBeGreaterThan(0);
+    }
 
-    expect(
-      environmentActionRequestSchema.parse({
-        action: "pull_request_merge",
-        options: { method: "rebase" },
-      }),
-    ).toMatchObject({
-      action: "pull_request_merge",
-      options: { method: "rebase" },
-    });
-
-    expect(
-      environmentActionRequestSchema.parse({
-        action: "pull_request_draft",
-      }),
-    ).toMatchObject({
-      action: "pull_request_draft",
-    });
-
-    expect(() =>
-      environmentActionRequestSchema.parse({
-        action: "squash_merge",
-        options: { mergeBaseBranch: "main" },
-      }),
-    ).toThrow();
-
-    expect(() =>
-      environmentActionRequestSchema.parse({
-        action: "pull_request_merge",
-        options: { method: "admin" },
-      }),
-    ).toThrow();
-
-    expect(() =>
-      environmentActionRequestSchema.parse({
-        action: "commit",
-        threadId: "thr_123",
-      }),
-    ).toThrow();
-
-    expect(() =>
-      contract.environmentActionResponseSchema.parse({
+    for (const invalidResp of [
+      {
         action: "commit",
         commitSha: "sha",
         commitSubject: "subject",
         message: "",
         ok: true,
-      }),
-    ).toThrow();
-
-    expect(() =>
-      contract.environmentActionResponseSchema.parse({
+      },
+      {
         action: "squash_merge",
         commitSha: "sha",
         commitSubject: "subject",
         merged: true,
         message: "Squash merge completed",
         ok: true,
-      }),
-    ).toThrow();
+      },
+    ]) {
+      const parsed =
+        contract.environmentActionResponseSchema.safeParse(invalidResp);
 
-    expect(
-      contract.environmentActionResponseSchema.parse({
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.length).toBeGreaterThan(0);
+      expect(parsed.error?.issues[0]?.message.length).toBeGreaterThan(0);
+    }
+
+    for (const validResp of [
+      {
         action: "pull_request_merge",
         method: "squash",
         message: "Pull request merge started",
         ok: true,
-      }),
-    ).toMatchObject({
-      action: "pull_request_merge",
-      method: "squash",
-    });
-
-    expect(
-      contract.environmentActionResponseSchema.parse({
+      },
+      {
         action: "pull_request_draft",
         message: "Pull request converted to draft",
         ok: true,
-      }),
-    ).toMatchObject({
-      action: "pull_request_draft",
-    });
+      },
+    ]) {
+      const parsed = contract.environmentActionResponseSchema.parse(validResp);
+      expect(parsed).toMatchObject({ action: validResp.action });
+      expect(parsed.ok).toBe(true);
+      expect(parsed.message).toBe(validResp.message);
+    }
 
     expect(
-      updateEnvironmentRequestSchema.parse({
-        mergeBaseBranch: null,
-      }),
-    ).toEqual({
-      mergeBaseBranch: null,
-    });
+      updateEnvironmentRequestSchema.parse({ mergeBaseBranch: null }),
+    ).toEqual({ mergeBaseBranch: null });
     expect(
-      updateEnvironmentRequestSchema.parse({
-        name: "  Review workspace  ",
-      }),
-    ).toEqual({
-      name: "Review workspace",
-    });
+      updateEnvironmentRequestSchema.parse({ name: "  Review workspace  " }),
+    ).toEqual({ name: "Review workspace" });
 
     expect(
       createProjectSourceRequestSchema.parse({
@@ -1507,10 +1453,7 @@ describe("server-contract canonical schemas", () => {
         type: "local_path",
         path: " /tmp/project/ ",
       }),
-    ).toMatchObject({
-      type: "local_path",
-      path: "/tmp/project",
-    });
+    ).toMatchObject({ type: "local_path", path: "/tmp/project" });
 
     expect(() =>
       createProjectSourceRequestSchema.parse({
@@ -1543,132 +1486,104 @@ describe("server-contract canonical schemas", () => {
 
     expect(
       timelineTurnSummaryDetailsResponseSchema.parse({ rows: [] }),
-    ).toEqual({
-      rows: [],
-    });
+    ).toEqual({ rows: [] });
+  });
+
+  const makeCreateThread = (overrides: Record<string, unknown> = {}) => ({
+    projectId: "proj_123",
+    providerId: "codex",
+    origin: "app" as const,
+    input: [{ type: "text" as const, text: "Ship it" }],
+    environment: HOST_ENV_UNMANAGED,
+    ...overrides,
   });
 
   it("normalizes the deprecated writable alias without widening readonly", () => {
-    const createBase = {
-      projectId: "proj_123",
-      providerId: "codex",
-      origin: "app" as const,
-      input: [{ type: "text" as const, text: "Ship it" }],
-      environment: HOST_ENV_UNMANAGED,
+    const createBase = makeCreateThread();
+
+    const sendBase = {
+      input: [{ type: "text" as const, text: "Follow up" }],
+      mode: "queue-if-active" as const,
     };
 
-    expect(
-      createThreadRequestSchema.parse({
-        ...createBase,
-        permissionMode: "workspace-write",
-      }).permissionMode,
-    ).toBe("accept-edits");
-    expect(
-      sendMessageRequestSchema.parse({
-        input: [{ type: "text", text: "Follow up" }],
-        mode: "queue-if-active",
-        permissionMode: "workspace-write",
-      }).permissionMode,
-    ).toBe("accept-edits");
-    expect(
-      createQueuedMessageRequestSchema.parse({
-        input: [{ type: "text", text: "Later" }],
-        permissionMode: "workspace-write",
-      }).permissionMode,
-    ).toBe("accept-edits");
+    const queuedBase = { input: [{ type: "text" as const, text: "Later" }] };
 
-    expect(() =>
-      createThreadRequestSchema.parse({
-        ...createBase,
+    for (const [schema, payload] of [
+      [createThreadRequestSchema, createBase],
+      [sendMessageRequestSchema, sendBase],
+      [createQueuedMessageRequestSchema, queuedBase],
+    ] as const) {
+      expect(
+        schema.parse({ ...payload, permissionMode: "workspace-write" })
+          .permissionMode,
+      ).toBe("accept-edits");
+
+      const rejected = schema.safeParse({
+        ...payload,
         permissionMode: "readonly",
-      }),
-    ).toThrow();
-    expect(() =>
-      sendMessageRequestSchema.parse({
-        input: [{ type: "text", text: "Follow up" }],
-        mode: "queue-if-active",
-        permissionMode: "readonly",
-      }),
-    ).toThrow();
-    expect(() =>
-      createQueuedMessageRequestSchema.parse({
-        input: [{ type: "text", text: "Later" }],
-        permissionMode: "readonly",
-      }),
-    ).toThrow();
+      });
+
+      expect(rejected.success).toBe(false);
+      expect(rejected.error?.issues.length).toBeGreaterThan(0);
+    }
   });
 
   it("keeps only intentional optional request fields", () => {
-    expect(
-      createThreadRequestSchema.parse({
-        projectId: "proj_123",
-        providerId: "codex",
-        origin: "app",
-        input: [{ type: "text", text: "Ship it" }],
-        environment: HOST_ENV_UNMANAGED,
-      }),
-    ).toMatchObject({
-      environment: {
-        type: "host",
-      },
+    expect(createThreadRequestSchema.parse(makeCreateThread())).toMatchObject({
+      environment: { type: "host" },
     });
 
     expect(
-      createThreadRequestSchema.parse({
-        projectId: "proj_personal",
-        providerId: "codex",
-        origin: "app",
-        input: [{ type: "text", text: "Ship it without a project" }],
-        environment: {
-          type: "host",
-          workspace: { type: "personal" },
-        },
-      }),
+      createThreadRequestSchema.parse(
+        makeCreateThread({
+          projectId: "proj_personal",
+          input: [{ type: "text", text: "Ship it without a project" }],
+          environment: { type: "host", workspace: { type: "personal" } },
+        }),
+      ),
     ).toMatchObject({
-      environment: {
-        type: "host",
-        workspace: { type: "personal" },
-      },
+      environment: { type: "host", workspace: { type: "personal" } },
     });
 
-    expect(() =>
-      createThreadRequestSchema.parse({
-        projectId: "proj_123",
-        providerId: "codex",
-        origin: "app",
+    const missingHost = createThreadRequestSchema.safeParse(
+      makeCreateThread({
         input: [{ type: "text", text: "Missing host" }],
         environment: {
           type: "host",
           workspace: { type: "unmanaged", path: null },
         },
       }),
-    ).toThrow();
+    );
 
-    expect(
-      sendMessageRequestSchema.parse({
-        input: [{ type: "text", text: "Use the thread defaults" }],
-        mode: "queue-if-active",
-      }),
-    ).toMatchObject({
+    expect(missingHost.success).toBe(false);
+    expect(missingHost.error?.issues.length).toBeGreaterThan(0);
+
+    const parsedSend = sendMessageRequestSchema.parse({
+      input: [{ type: "text", text: "Use the thread defaults" }],
       mode: "queue-if-active",
     });
 
-    expect(
-      createQueuedMessageRequestSchema.parse({
-        input: [{ type: "text", text: "Queue this with inherited defaults" }],
-      }),
-    ).toMatchObject({
+    expect(parsedSend).toMatchObject({ mode: "queue-if-active" });
+    expect(parsedSend.input).toHaveLength(1);
+
+    const parsedQueued = createQueuedMessageRequestSchema.parse({
       input: [{ type: "text", text: "Queue this with inherited defaults" }],
     });
 
-    expect(() =>
-      createThreadRequestSchema.parse({
-        projectId: "proj_123",
-        providerId: "codex",
-        input: [{ type: "text", text: "Ship it" }],
-        environment: HOST_ENV_UNMANAGED,
-      }),
-    ).toThrow();
+    expect(parsedQueued).toMatchObject({
+      input: [{ type: "text", text: "Queue this with inherited defaults" }],
+    });
+    expect(parsedQueued.input).toHaveLength(1);
+
+    const missingOrigin = createThreadRequestSchema.safeParse({
+      projectId: "proj_123",
+      providerId: "codex",
+      input: [{ type: "text", text: "Ship it" }],
+      environment: HOST_ENV_UNMANAGED,
+    });
+
+    expect(missingOrigin.success).toBe(false);
+    expect(missingOrigin.error?.issues.length).toBeGreaterThan(0);
   });
 
   it("round-trips plugin mention resources on message input (plugin design §4.9)", () => {
@@ -1717,38 +1632,32 @@ describe("server-contract canonical schemas", () => {
   });
 
   it("defaults startedOnBehalfOf and originKind to null", () => {
-    const parsed = createThreadRequestSchema.parse({
-      projectId: "proj_123",
-      providerId: "codex",
-      origin: "app",
-      input: [{ type: "text", text: "Normal user start" }],
-      environment: HOST_ENV_UNMANAGED,
-    });
+    const parsed = createThreadRequestSchema.parse(
+      makeCreateThread({
+        input: [{ type: "text", text: "Normal user start" }],
+      }),
+    );
 
     expect(parsed.startedOnBehalfOf).toBeNull();
     expect(parsed.originKind).toBeNull();
   });
 
   it("accepts sdk as a thread creation origin", () => {
-    const parsed = createThreadRequestSchema.parse({
-      projectId: "proj_123",
-      providerId: "codex",
-      origin: "sdk",
-      input: [{ type: "text", text: "Scripted start" }],
-      environment: HOST_ENV_UNMANAGED,
-    });
-
-    expect(parsed.origin).toBe("sdk");
+    expect(
+      createThreadRequestSchema.parse(
+        makeCreateThread({
+          origin: "sdk",
+          input: [{ type: "text", text: "Scripted start" }],
+        }),
+      ).origin,
+    ).toBe("sdk");
   });
 
   it("accepts generic hidden thread visibility without changing omitted requests", () => {
-    const base = {
-      projectId: "proj_123",
-      providerId: "codex",
-      origin: "sdk" as const,
-      input: [{ type: "text" as const, text: "Scripted start" }],
-      environment: HOST_ENV_UNMANAGED,
-    };
+    const base = makeCreateThread({
+      origin: "sdk",
+      input: [{ type: "text", text: "Scripted start" }],
+    });
 
     expect(createThreadRequestSchema.parse(base).visibility).toBeUndefined();
     expect(
@@ -1759,68 +1668,54 @@ describe("server-contract canonical schemas", () => {
 
   it("allows assigning a hidden thread to a section at creation", () => {
     expect(
-      createThreadRequestSchema.parse({
-        projectId: "proj_123",
-        providerId: "codex",
-        origin: "sdk",
-        input: [{ type: "text", text: "Background work" }],
-        visibility: "hidden",
-        sectionId: "sec_work",
-        environment: HOST_ENV_UNMANAGED,
-      }).sectionId,
+      createThreadRequestSchema.parse(
+        makeCreateThread({
+          origin: "sdk",
+          input: [{ type: "text", text: "Background work" }],
+          visibility: "hidden",
+          sectionId: "sec_work",
+        }),
+      ).sectionId,
     ).toBe("sec_work");
   });
 
   it("rejects empty input for a normal thread start", () => {
     expect(() =>
-      createThreadRequestSchema.parse({
-        projectId: "proj_123",
-        providerId: "codex",
-        origin: "app",
-        input: [],
-        environment: HOST_ENV_UNMANAGED,
-      }),
+      createThreadRequestSchema.parse(makeCreateThread({ input: [] })),
     ).toThrow("input must contain at least one entry");
   });
 
   it("accepts empty input for an idle fork", () => {
-    const parsed = createThreadRequestSchema.parse({
-      projectId: "proj_123",
-      providerId: "codex",
-      origin: "app",
-      input: [],
-      environment: HOST_ENV_UNMANAGED,
-      originKind: "fork",
-      sourceSeqEnd: 12,
-      sourceThreadId: "thr_source",
-      startedOnBehalfOf: null,
-    });
-
-    expect(parsed.input).toEqual([]);
+    expect(
+      createThreadRequestSchema.parse(
+        makeCreateThread({
+          input: [],
+          originKind: "fork",
+          sourceSeqEnd: 12,
+          sourceThreadId: "thr_source",
+          startedOnBehalfOf: null,
+        }),
+      ).input,
+    ).toEqual([]);
   });
 
   it("rejects sourceSeqEnd on normal thread starts", () => {
     expect(() =>
-      createThreadRequestSchema.parse({
-        projectId: "proj_123",
-        providerId: "codex",
-        origin: "app",
-        input: [{ type: "text", text: "Start normally", mentions: [] }],
-        environment: HOST_ENV_UNMANAGED,
-        sourceSeqEnd: 12,
-      }),
+      createThreadRequestSchema.parse(
+        makeCreateThread({
+          input: [{ type: "text", text: "Start normally", mentions: [] }],
+          sourceSeqEnd: 12,
+        }),
+      ),
     ).toThrow("sourceSeqEnd requires originKind fork");
   });
 
   it("requires a first message and no fork point for a handoff", () => {
-    const handoff = {
-      projectId: "proj_123",
-      providerId: "codex",
-      origin: "app",
-      environment: HOST_ENV_UNMANAGED,
+    const handoff = makeCreateThread({
+      input: undefined,
       originKind: "handoff",
       sourceThreadId: "thr_source",
-    };
+    });
 
     expect(
       createThreadRequestSchema.parse({
@@ -1841,15 +1736,13 @@ describe("server-contract canonical schemas", () => {
   });
 
   it("accepts an agent startedOnBehalfOf with a sender thread", () => {
-    const parsed = createThreadRequestSchema.parse({
-      projectId: "proj_123",
-      providerId: "codex",
-      origin: "app",
-      input: [{ type: "text", text: "Forked anchor" }],
-      environment: HOST_ENV_UNMANAGED,
-      startedOnBehalfOf: { initiator: "agent", senderThreadId: "thr_source" },
-      originKind: "fork",
-    });
+    const parsed = createThreadRequestSchema.parse(
+      makeCreateThread({
+        input: [{ type: "text", text: "Forked anchor" }],
+        startedOnBehalfOf: { initiator: "agent", senderThreadId: "thr_source" },
+        originKind: "fork",
+      }),
+    );
 
     expect(parsed.startedOnBehalfOf).toEqual({
       initiator: "agent",
@@ -1859,45 +1752,33 @@ describe("server-contract canonical schemas", () => {
   });
 
   it("rejects startedOnBehalfOf without a sender thread or with initiator user", () => {
-    const baseRequest = {
-      projectId: "proj_123",
-      providerId: "codex",
-      origin: "app" as const,
-      input: [{ type: "text", text: "Bad anchor" }],
-      environment: HOST_ENV_UNMANAGED,
-    };
+    for (const startedOnBehalfOf of [
+      { initiator: "agent" },
+      { initiator: "agent", senderThreadId: "" },
+      { initiator: "user", senderThreadId: "thr_source" },
+    ]) {
+      const parsed = createThreadRequestSchema.safeParse(
+        makeCreateThread({
+          input: [{ type: "text", text: "Bad anchor" }],
+          startedOnBehalfOf,
+        }),
+      );
 
-    expect(() =>
-      createThreadRequestSchema.parse({
-        ...baseRequest,
-        startedOnBehalfOf: { initiator: "agent" },
-      }),
-    ).toThrow();
-    expect(() =>
-      createThreadRequestSchema.parse({
-        ...baseRequest,
-        startedOnBehalfOf: { initiator: "agent", senderThreadId: "" },
-      }),
-    ).toThrow();
-    expect(() =>
-      createThreadRequestSchema.parse({
-        ...baseRequest,
-        startedOnBehalfOf: { initiator: "user", senderThreadId: "thr_source" },
-      }),
-    ).toThrow();
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.length).toBeGreaterThan(0);
+    }
   });
 
   it("rejects an unknown originKind", () => {
-    expect(() =>
-      createThreadRequestSchema.parse({
-        projectId: "proj_123",
-        providerId: "codex",
-        origin: "app",
+    const parsed = createThreadRequestSchema.safeParse(
+      makeCreateThread({
         input: [{ type: "text", text: "Bad origin" }],
-        environment: HOST_ENV_UNMANAGED,
         originKind: "branch",
       }),
-    ).toThrow();
+    );
+
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.length).toBeGreaterThan(0);
   });
 
   it("accepts input parts marked agent-only", () => {

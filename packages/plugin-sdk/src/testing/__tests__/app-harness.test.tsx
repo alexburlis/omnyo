@@ -1245,111 +1245,84 @@ describe("loadPluginApp", () => {
     ]);
   });
 
-  it("rejects a malformed fixed-tab target contract", async () => {
-    await expect(
-      buildApp((builder) => {
-        builder.slots.navPanel({
-          id: "tasks",
-          title: "Tasks",
-          icon: "ListTodo",
-          path: "tasks",
+  it.each([
+    [
+      "a malformed fixed-tab target contract",
+      [
+        {
+          panelId: "tasks",
+          id: "details",
+          title: "Details",
+          icon: "Info",
           component: Panel,
-          fixedTabs: [
-            {
-              panelId: "tasks",
-              id: "details",
-              title: "Details",
-              icon: "Info",
-              component: Panel,
-              experimental_target: {
-                // @ts-expect-error Runtime collector coverage for malformed JS.
-                validate: "not-a-function",
-              },
-            },
-          ],
-        });
-      }),
-    ).rejects.toThrow(
+          experimental_target: {
+            validate: "not-a-function",
+          },
+        },
+      ],
       '"experimental_target.validate" must be a function when set',
-    );
-  });
-
-  it("rejects a fixed-tab reference scoped to a different nav panel", async () => {
-    await expect(
-      buildApp((builder) => {
-        builder.slots.navPanel({
-          id: "tasks",
-          title: "Tasks",
-          icon: "ListTodo",
-          path: "tasks",
+    ],
+    [
+      "a fixed-tab reference scoped to a different nav panel",
+      [
+        {
+          panelId: "other-page",
+          id: "navigation",
+          title: "Navigation",
+          icon: "PanelRight",
           component: Panel,
-          fixedTabs: [
-            {
-              panelId: "other-page",
-              id: "navigation",
-              title: "Navigation",
-              icon: "PanelRight",
-              component: Panel,
-            },
-          ],
-        });
-      }),
-    ).rejects.toThrow(
+        },
+      ],
       '"panelId" must match its containing navPanel id "tasks"',
-    );
-  });
-
-  it("rejects a fixed-tab registration without an owner panel", async () => {
-    await expect(
-      buildApp((builder) => {
-        builder.slots.navPanel({
-          id: "tasks",
-          title: "Tasks",
-          icon: "ListTodo",
-          path: "tasks",
+    ],
+    [
+      "a fixed-tab registration without an owner panel",
+      [
+        {
+          id: "navigation",
+          title: "Navigation",
+          icon: "PanelRight",
           component: Panel,
-          fixedTabs: [
-            // @ts-expect-error Runtime collector coverage for malformed JS.
-            {
-              id: "navigation",
-              title: "Navigation",
-              icon: "PanelRight",
-              component: Panel,
-            },
-          ],
-        });
-      }),
-    ).rejects.toThrow('"panelId" must be a non-empty string');
-  });
-
-  it("rejects duplicate nav panel fixed tab ids", async () => {
-    await expect(
-      buildApp((builder) => {
-        builder.slots.navPanel({
-          id: "tasks",
-          title: "Tasks",
-          icon: "ListTodo",
-          path: "tasks",
+        },
+      ],
+      '"panelId" must be a non-empty string',
+    ],
+    [
+      "duplicate nav panel fixed tab ids",
+      [
+        {
+          panelId: "tasks",
+          id: "navigation",
+          title: "First",
+          icon: "PanelRight",
           component: Panel,
-          fixedTabs: [
-            {
-              panelId: "tasks",
-              id: "navigation",
-              title: "First",
-              icon: "PanelRight",
-              component: Panel,
-            },
-            {
-              panelId: "tasks",
-              id: "navigation",
-              title: "Second",
-              icon: "PanelRight",
-              component: Panel,
-            },
-          ],
-        });
-      }),
-    ).rejects.toThrow('duplicate id "navigation"');
+        },
+        {
+          panelId: "tasks",
+          id: "navigation",
+          title: "Second",
+          icon: "PanelRight",
+          component: Panel,
+        },
+      ],
+      'duplicate id "navigation"',
+    ],
+  ])("rejects %s", async (_label, fixedTabs, expectedMessage) => {
+    const failure = await buildApp((builder) => {
+      builder.slots.navPanel({
+        id: "tasks",
+        title: "Tasks",
+        icon: "ListTodo",
+        path: "tasks",
+        component: Panel,
+        fixedTabs: fixedTabs as Parameters<
+          typeof builder.slots.navPanel
+        >[0]["fixedTabs"],
+      });
+    }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toContain(expectedMessage);
   });
 
   it("captures messageDirective registrations", () => {

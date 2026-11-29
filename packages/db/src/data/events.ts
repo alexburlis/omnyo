@@ -930,65 +930,84 @@ function buildThreadEventSearchSegment(args: {
   ];
 }
 
-function listThreadSearchSegmentsForStoredEventArgs(args: {
-  eventArgs: AppendStoredThreadEventArgs;
+function threadSearchSegmentsFromPayload(args: {
+  threadId: string;
   sequence: number;
+  type: ThreadEventType;
+  input?: readonly PromptInput[];
+  item?: { type: string; text?: string };
+  text?: string;
 }): UpsertThreadSearchSegmentInput[] {
-  switch (args.eventArgs.type) {
+  switch (args.type) {
     case "client/turn/requested":
       return buildThreadEventSearchSegment({
-        threadId: args.eventArgs.threadId,
+        threadId: args.threadId,
         sequence: args.sequence,
         sourceKind: "user_message",
-        text: extractVisiblePromptText(args.eventArgs.data.input),
+        text: extractVisiblePromptText(args.input ?? []),
       });
     case "item/completed":
-      if (args.eventArgs.data.item.type !== "agentMessage") {
-        return [];
-      }
+      if (args.item?.type !== "agentMessage") return [];
 
       return buildThreadEventSearchSegment({
-        threadId: args.eventArgs.threadId,
+        threadId: args.threadId,
         sequence: args.sequence,
         sourceKind: "assistant_message",
-        text: args.eventArgs.data.item.text,
+        text: args.item.text ?? "",
       });
     case "system/manager/user_message":
       return buildThreadEventSearchSegment({
-        threadId: args.eventArgs.threadId,
+        threadId: args.threadId,
         sequence: args.sequence,
         sourceKind: "system_message",
-        text: args.eventArgs.data.text,
+        text: args.text ?? "",
       });
     default:
       return [];
   }
 }
 
+function isConversationMessagePayload(
+  type: ThreadEventType,
+  itemType?: string,
+): boolean {
+  return (
+    type === "client/turn/requested" ||
+    type === "system/manager/user_message" ||
+    (type === "item/completed" && itemType === "agentMessage")
+  );
+}
+
+function listThreadSearchSegmentsForStoredEventArgs(args: {
+  eventArgs: AppendStoredThreadEventArgs;
+  sequence: number;
+}): UpsertThreadSearchSegmentInput[] {
+  const { eventArgs, sequence } = args;
+
+  return threadSearchSegmentsFromPayload({
+    threadId: eventArgs.threadId,
+    sequence,
+    type: eventArgs.type,
+    ...("input" in eventArgs.data ? { input: eventArgs.data.input } : {}),
+    ...("item" in eventArgs.data ? { item: eventArgs.data.item } : {}),
+    ...("text" in eventArgs.data ? { text: eventArgs.data.text } : {}),
+  });
+}
+
 function isConversationMessageThreadEvent(event: ThreadEvent): boolean {
-  switch (event.type) {
-    case "client/turn/requested":
-    case "system/manager/user_message":
-      return true;
-    case "item/completed":
-      return event.item.type === "agentMessage";
-    default:
-      return false;
-  }
+  return isConversationMessagePayload(
+    event.type,
+    event.type === "item/completed" ? event.item.type : undefined,
+  );
 }
 
 function isConversationMessageStoredEventArgs(
   args: AppendStoredThreadEventArgs,
 ): boolean {
-  switch (args.type) {
-    case "client/turn/requested":
-    case "system/manager/user_message":
-      return true;
-    case "item/completed":
-      return args.data.item.type === "agentMessage";
-    default:
-      return false;
-  }
+  return isConversationMessagePayload(
+    args.type,
+    args.type === "item/completed" ? args.data.item.type : undefined,
+  );
 }
 
 function setThreadLastMessageAt(
@@ -1020,35 +1039,16 @@ function listThreadSearchSegmentsForThreadEvent(args: {
   event: ThreadEvent;
   sequence: number;
 }): UpsertThreadSearchSegmentInput[] {
-  switch (args.event.type) {
-    case "client/turn/requested":
-      return buildThreadEventSearchSegment({
-        threadId: args.event.threadId,
-        sequence: args.sequence,
-        sourceKind: "user_message",
-        text: extractVisiblePromptText(args.event.input),
-      });
-    case "item/completed":
-      if (args.event.item.type !== "agentMessage") {
-        return [];
-      }
+  const { event, sequence } = args;
 
-      return buildThreadEventSearchSegment({
-        threadId: args.event.threadId,
-        sequence: args.sequence,
-        sourceKind: "assistant_message",
-        text: args.event.item.text,
-      });
-    case "system/manager/user_message":
-      return buildThreadEventSearchSegment({
-        threadId: args.event.threadId,
-        sequence: args.sequence,
-        sourceKind: "system_message",
-        text: args.event.text,
-      });
-    default:
-      return [];
-  }
+  return threadSearchSegmentsFromPayload({
+    threadId: event.threadId,
+    sequence,
+    type: event.type,
+    ...("input" in event ? { input: event.input } : {}),
+    ...("item" in event ? { item: event.item } : {}),
+    ...("text" in event ? { text: event.text } : {}),
+  });
 }
 
 function parseDaemonThreadEvent(
@@ -4280,15 +4280,19 @@ function selectStoredConversationOutlineEventRows(
       )
     : undefined;
 
+  const beforeCutoff =
+    args.beforeSequence === undefined
+      ? undefined
+      : lt(events.sequence, args.beforeSequence);
+
+  const outlineWhere = (where: SQL | undefined) =>
+    and(rootWhere, beforeCutoff, where);
+
   const lifecycleRows = db
     .select(storedEventRowFields)
     .from(events)
     .where(
-      and(
-        rootWhere,
-        args.beforeSequence === undefined
-          ? undefined
-          : lt(events.sequence, args.beforeSequence),
+      outlineWhere(
         storedConversationOutlineLifecycleWhere(
           args.threadId,
           args.sequenceStart,
@@ -4300,11 +4304,7 @@ function selectStoredConversationOutlineEventRows(
     .select(storedEventRowFields)
     .from(events)
     .where(
-      and(
-        rootWhere,
-        args.beforeSequence === undefined
-          ? undefined
-          : lt(events.sequence, args.beforeSequence),
+      outlineWhere(
         storedConversationOutlineCompletedWhere(
           args.threadId,
           args.sequenceStart,
@@ -4316,36 +4316,34 @@ function selectStoredConversationOutlineEventRows(
     .select(storedConversationOutlineStructuralEventRowFields())
     .from(events)
     .where(
-      and(
-        rootWhere,
-        args.beforeSequence === undefined
-          ? undefined
-          : lt(events.sequence, args.beforeSequence),
-        storedConversationOutlineStructuralWhere(
-          args.threadId,
-          args.sequenceStart,
+      outlineWhere(
+        and(
+          storedConversationOutlineStructuralWhere(
+            args.threadId,
+            args.sequenceStart,
+          ),
+          or(
+            eq(events.itemKind, "delegation"),
+            eq(events.type, "item/started"),
+            sql`json_extract(${events.data}, '$.item.status') <> 'completed'`,
+            sql`NOT EXISTS (
+              SELECT 1
+              FROM events AS earlier_structural_start
+                INDEXED BY events_item_lifecycle_thread_item_sequence_idx
+              WHERE earlier_structural_start.thread_id = ${events.threadId}
+                AND earlier_structural_start.item_id = ${events.itemId}
+                AND earlier_structural_start.type IN (
+                  'item/started',
+                  'item/completed',
+                  'item/backgroundTask/completed'
+                )
+                AND earlier_structural_start.type = 'item/started'
+                AND earlier_structural_start.item_kind = ${events.itemKind}
+                AND earlier_structural_start.sequence < ${events.sequence}
+            )`,
+          ),
+          isNotSupersededBackgroundTaskProgress,
         ),
-        or(
-          eq(events.itemKind, "delegation"),
-          eq(events.type, "item/started"),
-          sql`json_extract(${events.data}, '$.item.status') <> 'completed'`,
-          sql`NOT EXISTS (
-            SELECT 1
-            FROM events AS earlier_structural_start
-              INDEXED BY events_item_lifecycle_thread_item_sequence_idx
-            WHERE earlier_structural_start.thread_id = ${events.threadId}
-              AND earlier_structural_start.item_id = ${events.itemId}
-              AND earlier_structural_start.type IN (
-                'item/started',
-                'item/completed',
-                'item/backgroundTask/completed'
-              )
-              AND earlier_structural_start.type = 'item/started'
-              AND earlier_structural_start.item_kind = ${events.itemKind}
-              AND earlier_structural_start.sequence < ${events.sequence}
-          )`,
-        ),
-        isNotSupersededBackgroundTaskProgress,
       ),
     );
 
@@ -4853,9 +4851,17 @@ export function listStoredTimelineWindowEventRows(
     .all();
 }
 
-function getLatestContextWindowBoundary(
+function selectLatestContextWindowUsageRow(
   db: DbQueryConnection,
-  args: { threadId: string; sequenceStart: number; beforeSequence?: number },
+  args: {
+    beforeSequence?: number;
+    eventType:
+      | "thread/contextWindowUsage/updated"
+      | "thread/tokenUsage/updated";
+    sequenceStart: number;
+    threadId: string;
+  },
+  extraWhere?: SQL,
 ): StoredEventRow | undefined {
   return db
     .select(storedEventRowSqlFields(null))
@@ -4867,19 +4873,21 @@ function getLatestContextWindowBoundary(
         args.beforeSequence === undefined
           ? undefined
           : lt(events.sequence, args.beforeSequence),
-        eq(events.type, "thread/contextWindowUsage/updated"),
+        eq(events.type, args.eventType),
         isNotNestedTurnUsageEvent,
-        sql`(
-          json_extract(${events.data}, '$.contextWindowUsage.snapshot') IS NOT NULL
-          OR json_extract(${events.data}, '$.contextWindowUsage.usedTokens') IS NULL
-          OR json_extract(${events.data}, '$.contextWindowUsage.estimated') = 0
-        )`,
+        extraWhere,
       ),
     )
     .orderBy(desc(events.sequence))
     .limit(1)
     .get();
 }
+
+const contextWindowBoundaryWhere = sql`(
+  json_extract(${events.data}, '$.contextWindowUsage.snapshot') IS NOT NULL
+  OR json_extract(${events.data}, '$.contextWindowUsage.usedTokens') IS NULL
+  OR json_extract(${events.data}, '$.contextWindowUsage.estimated') = 0
+)`;
 
 function listLatestRowsForContextWindowUsage(
   db: DbConnection,
@@ -4893,48 +4901,23 @@ function listLatestRowsForContextWindowUsage(
     threadId: string;
   },
 ): StoredEventRow[] {
-  const latestRow = db
-    .select(storedEventRowSqlFields(null))
-    .from(sql`${events} INDEXED BY events_thread_type_sequence_idx`)
-    .where(
-      and(
-        eq(events.threadId, args.threadId),
-        gte(events.sequence, args.sequenceStart),
-        args.beforeSequence === undefined
-          ? undefined
-          : lt(events.sequence, args.beforeSequence),
-        eq(events.type, args.eventType),
-        isNotNestedTurnUsageEvent,
-      ),
-    )
-    .orderBy(desc(events.sequence))
-    .limit(1)
-    .get();
+  const latestRow = selectLatestContextWindowUsageRow(db, args);
 
   if (!latestRow) {
     return [];
   }
 
-  const latestContextRow = db
-    .select(storedEventRowSqlFields(null))
-    .from(sql`${events} INDEXED BY events_thread_type_sequence_idx`)
-    .where(
-      and(
-        eq(events.threadId, args.threadId),
-        gte(events.sequence, args.sequenceStart),
-        args.beforeSequence === undefined
-          ? undefined
-          : lt(events.sequence, args.beforeSequence),
-        eq(events.type, args.eventType),
-        isNotNestedTurnUsageEvent,
-        sql`json_extract(${events.data}, ${args.contextWindowJsonPath}) IS NOT NULL`,
-      ),
-    )
-    .orderBy(desc(events.sequence))
-    .limit(1)
-    .get();
+  const latestContextRow = selectLatestContextWindowUsageRow(
+    db,
+    args,
+    sql`json_extract(${events.data}, ${args.contextWindowJsonPath}) IS NOT NULL`,
+  );
 
-  const latestWindowBoundary = getLatestContextWindowBoundary(db, args);
+  const latestWindowBoundary = selectLatestContextWindowUsageRow(
+    db,
+    { ...args, eventType: "thread/contextWindowUsage/updated" },
+    contextWindowBoundaryWhere,
+  );
 
   return [
     ...new Map(
@@ -5735,10 +5718,15 @@ function pruneUsageSnapshots(
 
   const boundarySequence =
     args.eventType === "thread/contextWindowUsage/updated"
-      ? (getLatestContextWindowBoundary(db, {
-          threadId: args.threadId,
-          sequenceStart: 0,
-        })?.sequence ?? 0)
+      ? (selectLatestContextWindowUsageRow(
+          db,
+          {
+            threadId: args.threadId,
+            sequenceStart: 0,
+            eventType: "thread/contextWindowUsage/updated",
+          },
+          contextWindowBoundaryWhere,
+        )?.sequence ?? 0)
       : 0;
 
   const sequences = [

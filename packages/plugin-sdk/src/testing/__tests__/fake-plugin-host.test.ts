@@ -2571,6 +2571,29 @@ describe("environment targets", () => {
     expect(harness.recheckCount).toBe(1);
   });
 
+  const baseEnv = {
+    id: "env",
+    displayName: "Environment",
+    description: "Prepare a workspace for this thread.",
+    icon: "Folder",
+    create: async () => TRANSIENT_FAILED,
+    remove: async () => ({ status: "removed" as const }),
+  };
+
+  const baseMachine = {
+    description: "Provision a test machine.",
+    icon: "Terminal",
+    id: "test-machine",
+    displayName: "Test machine",
+    reconcileCleanup: async () => ({ status: "removed" as const }),
+    create: async () => ({
+      status: "created" as const,
+      name: "Test machine",
+      resource: { target: "staging" },
+    }),
+    remove: async () => ({ status: "removed" as const }),
+  };
+
   it("enforces environment icon ownership and rejects escaping asset paths", () => {
     const { api } = createFakePluginHost({
       pluginId: "environment-test",
@@ -2578,20 +2601,17 @@ describe("environment targets", () => {
     });
 
     const register = (icon: string) =>
-      api.experimental_environments.register({
-        id: "env",
-        displayName: "Environment",
-        description: "Prepare a workspace for this thread.",
-        icon,
-        create: async () => TRANSIENT_FAILED,
-        remove: async () => ({ status: "removed" }),
-      });
+      api.experimental_environments.register({ ...baseEnv, icon });
 
     expect(() => register("environment-test/mark")).not.toThrow();
-    expect(() => register("other/mark")).toThrow("not an icon declared");
-    expect(() => register("environment-test/missing")).toThrow(
-      "not an icon declared",
-    );
+
+    for (const [icon, expected] of [
+      ["other/mark", "not an icon declared"],
+      ["environment-test/missing", "not an icon declared"],
+    ] as const) {
+      expect(() => register(icon)).toThrow(expected);
+    }
+
     expect(() => register("./../private.svg")).toThrow();
     expect(() => register("/private.svg")).toThrow();
   });
@@ -2599,16 +2619,13 @@ describe("environment targets", () => {
   it("defaults every requirement to false", () => {
     const { api, harness } = createFakePluginHost();
     api.experimental_environments.register({
+      ...baseEnv,
       id: "plain",
       displayName: "Plain",
-      description: "Prepare a workspace for this thread.",
-      icon: "Folder",
-      create: async () => TRANSIENT_FAILED,
-      remove: async () => ({ status: "removed" }),
     });
-    expect(
-      harness.registrations.environmentProviders.get("plain"),
-    ).toMatchObject({
+
+    const registered = harness.registrations.environmentProviders.get("plain");
+    expect(registered).toMatchObject({
       requires: {
         projectCheckout: false,
         gitCheckout: false,
@@ -2619,46 +2636,39 @@ describe("environment targets", () => {
       inputsJsonSchema: null,
       availability: null,
     });
+    expect(registered?.displayName).toBe("Plain");
   });
 
   it("refuses inputs that are not a Standard Schema validator", () => {
     const { api } = createFakePluginHost();
     expect(() =>
       api.experimental_environments.register({
+        ...baseEnv,
         id: "ok",
         displayName: "x",
-        description: "Prepare a workspace for this thread.",
-        icon: "Folder",
         // @ts-expect-error deliberately not a schema
         inputs: { type: "object" },
-        create: async () => TRANSIENT_FAILED,
-        remove: async () => ({ status: "removed" }),
       }),
     ).toThrow(/inputs that is not a Standard Schema v1 validator/);
   });
 
   it("refuses a bad id or a declaration without create", () => {
     const { api } = createFakePluginHost();
+
     expect(() =>
       api.experimental_environments.register({
+        ...baseEnv,
         id: "bad id!",
         displayName: "x",
-        description: "Prepare a workspace for this thread.",
-        icon: "Folder",
-        create: async () => TRANSIENT_FAILED,
-        remove: async () => ({ status: "removed" }),
       }),
     ).toThrow(/invalid environment provider id/);
 
     for (const id of ["x", "Uppercase", "under_score"]) {
       expect(() =>
         api.experimental_environments.register({
+          ...baseEnv,
           id,
           displayName: "x",
-          description: "Prepare a workspace for this thread.",
-          icon: "Folder",
-          create: async () => TRANSIENT_FAILED,
-          remove: async () => ({ status: "removed" }),
         }),
       ).toThrow(/invalid environment provider id/);
     }
@@ -2669,150 +2679,115 @@ describe("environment targets", () => {
         {
           id: "ok",
           displayName: "x",
-          description: "Prepare a workspace for this thread.",
+          description: baseEnv.description,
           icon: "Folder",
         },
       ),
     ).toThrow(/create/);
   });
 
-  it("refuses a non-boolean requirement", () => {
-    const { api } = createFakePluginHost();
-    expect(() =>
-      api.experimental_environments.register({
-        id: "ok",
-        displayName: "x",
-        description: "Prepare a workspace for this thread.",
-        icon: "Folder",
-        // @ts-expect-error deliberately not a boolean
-        requires: { gitRemote: "yes" },
-        create: async () => TRANSIENT_FAILED,
-        remove: async () => ({ status: "removed" }),
-      }),
-    ).toThrow(/requires\.gitRemote that is not a boolean/);
-  });
-
-  it("refuses projectless together with a project requirement", () => {
-    const { api } = createFakePluginHost();
-    expect(() =>
-      api.experimental_environments.register({
+  it.each([
+    [
+      "a non-boolean requirement",
+      { id: "ok", displayName: "x", requires: { gitRemote: "yes" } },
+      /requires\.gitRemote that is not a boolean/,
+    ],
+    [
+      "projectless together with a project requirement",
+      {
         id: "scratch",
         displayName: "Scratch",
-        description: "Prepare a workspace for this thread.",
-        icon: "Folder",
         requires: { gitRemote: true, projectless: true },
-        create: async () => TRANSIENT_FAILED,
-        remove: async () => ({ status: "removed" }),
-      }),
-    ).toThrow(/requires\.projectless together with a project requirement/);
-  });
-
-  it("refuses projectless together with projectCheckout", () => {
-    const { api } = createFakePluginHost();
-    expect(() =>
-      api.experimental_environments.register({
+      },
+      /requires\.projectless together with a project requirement/,
+    ],
+    [
+      "projectless together with projectCheckout",
+      {
         id: "scratch",
         displayName: "Scratch",
-        description: "Prepare a workspace for this thread.",
-        icon: "Folder",
         requires: { projectCheckout: true, projectless: true },
-        create: async () => TRANSIENT_FAILED,
-        remove: async () => ({ status: "removed" }),
-      }),
-    ).toThrow(/requires\.projectless together with a project requirement/);
+      },
+      /requires\.projectless together with a project requirement/,
+    ],
+  ])("refuses %s", (_label, overrides, pattern) => {
+    const { api, harness } = createFakePluginHost();
+    expect(() =>
+      api.experimental_environments.register({
+        ...baseEnv,
+        ...overrides,
+      } as never),
+    ).toThrow(pattern);
+    expect(harness.registrations.environmentProviders.size).toBe(0);
   });
 
-  it("normalizes a checkout provider that does not need git", () => {
+  it.each([
+    [
+      "a checkout provider that does not need git",
+      "syncy",
+      "Syncy",
+      { projectCheckout: true },
+      { projectCheckout: true, gitCheckout: false },
+    ],
+    [
+      "a host-scoped checkout provider",
+      "branchy",
+      "Branchy",
+      { gitCheckout: true },
+      { projectCheckout: true, gitCheckout: true },
+    ],
+  ])("normalizes %s", (_label, id, displayName, requires, expectedRequires) => {
     const { api, harness } = createFakePluginHost();
     api.experimental_environments.register({
-      id: "syncy",
-      displayName: "Syncy",
-      description: "Prepare a workspace for this thread.",
-      icon: "Folder",
-      requires: { projectCheckout: true },
-      create: async () => TRANSIENT_FAILED,
-      remove: async () => ({ status: "removed" }),
+      ...baseEnv,
+      id,
+      displayName,
+      requires,
     });
-    expect(
-      harness.registrations.environmentProviders.get("syncy"),
-    ).toMatchObject({
+
+    const registered = harness.registrations.environmentProviders.get(id);
+    expect(registered).toMatchObject({
       requires: {
-        projectCheckout: true,
-        gitCheckout: false,
+        ...expectedRequires,
         gitRemote: false,
         projectless: false,
       },
     });
-  });
-
-  it("normalizes a host-scoped checkout provider", () => {
-    const { api, harness } = createFakePluginHost();
-    api.experimental_environments.register({
-      id: "branchy",
-      displayName: "Branchy",
-      description: "Prepare a workspace for this thread.",
-      icon: "Folder",
-      requires: { gitCheckout: true },
-      create: async () => TRANSIENT_FAILED,
-      remove: async () => ({ status: "removed" }),
-    });
-    expect(
-      harness.registrations.environmentProviders.get("branchy"),
-    ).toMatchObject({
-      requires: {
-        projectCheckout: true,
-        gitCheckout: true,
-        gitRemote: false,
-        projectless: false,
-      },
-    });
+    expect(registered?.displayName).toBe(displayName);
+    expect(registered?.icon).toBe("Folder");
   });
 
   it("accepts a machine provider without suspend and resume", () => {
     const { api, harness } = createFakePluginHost();
-    api.experimental_machines.register({
-      description: "Provision a test machine.",
-      icon: "Terminal",
-      id: "test-machine",
-      displayName: "Test machine",
+    api.experimental_machines.register(baseMachine);
 
-      reconcileCleanup: async () => ({ status: "removed" }),
-      create: async () => ({
-        status: "created",
-        name: "Test machine",
-        resource: { target: "staging" },
-      }),
-      remove: async () => ({ status: "removed" }),
-    });
-    expect(
-      harness.registrations.machineProviders.get("test-machine"),
-    ).toMatchObject({
+    const registered =
+      harness.registrations.machineProviders.get("test-machine");
+
+    expect(registered).toMatchObject({
       icon: "Terminal",
       ephemeral: false,
       suspend: null,
       resume: null,
     });
+    expect(registered?.displayName).toBe("Test machine");
   });
 
   it("normalizes ephemeral machine lifecycle policy", () => {
     const { api, harness } = createFakePluginHost();
     api.experimental_machines.register({
+      ...baseMachine,
       description: "Provision temporary compute.",
-      icon: "Terminal",
       id: "temporary-machine",
       displayName: "Temporary machine",
       ephemeral: true,
-      reconcileCleanup: async () => ({ status: "removed" }),
-      create: async () => ({
-        status: "created",
-        name: "Temporary machine",
-        resource: {},
-      }),
-      remove: async () => ({ status: "removed" }),
     });
-    expect(
-      harness.registrations.machineProviders.get("temporary-machine"),
-    ).toMatchObject({ ephemeral: true });
+
+    const registered =
+      harness.registrations.machineProviders.get("temporary-machine");
+
+    expect(registered).toMatchObject({ ephemeral: true });
+    expect(registered?.displayName).toBe("Temporary machine");
   });
 
   it.each([
@@ -2822,39 +2797,21 @@ describe("environment targets", () => {
     const { api } = createFakePluginHost();
     expect(() =>
       api.experimental_machines.register({
+        ...baseMachine,
         id: "invalid-metadata",
         displayName: "Invalid metadata",
         ...metadata,
-        create: async () => ({
-          status: "created",
-          name: "Test machine",
-          resource: {},
-        }),
-        reconcileCleanup: async () => ({ status: "removed" }),
-        remove: async () => ({ status: "removed" }),
       }),
     ).toThrow();
   });
 
   it("requires machine suspend and resume as a pair", () => {
-    const create = async () => ({
-      status: "created" as const,
-      name: "Test machine",
-      resource: {},
-    });
-
-    const remove = async () => ({ status: "removed" as const });
-    const lifecycle = async () => ({ resource: {} });
     expect(() =>
       createFakePluginHost().api.experimental_machines.register({
-        description: "Provision a test machine.",
-        icon: "Terminal",
+        ...baseMachine,
         id: "half-lifecycle",
         displayName: "Half lifecycle",
-        create,
-        reconcileCleanup: remove,
-        suspend: lifecycle,
-        remove,
+        suspend: async () => ({ resource: {} }),
       }),
     ).toThrow(/declare suspend and resume together/);
   });

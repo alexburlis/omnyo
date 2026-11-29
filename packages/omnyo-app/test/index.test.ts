@@ -578,6 +578,58 @@ function superviseTestProcesses(
   });
 }
 
+function makeDataDir(
+  prefix: string,
+  files: Record<string, unknown> = {},
+): string {
+  const dataDir = mkdtempSync(join(tmpdir(), prefix));
+
+  for (const [name, content] of Object.entries(files)) {
+    writeFileSync(
+      join(dataDir, name),
+      typeof content === "string" ? content : JSON.stringify(content),
+      "utf8",
+    );
+  }
+
+  return dataDir;
+}
+
+async function withConfigReloadServer<T>(
+  run: (server: ConfigReloadTestServer) => Promise<T>,
+): Promise<T> {
+  const server = await startConfigReloadTestServer();
+
+  try {
+    return await run(server);
+  } finally {
+    await server.close();
+  }
+}
+
+async function withServerUrlEnv<T>(
+  value: string | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  const previous = process.env.OMNYO_SERVER_URL;
+
+  if (value === undefined) {
+    delete process.env.OMNYO_SERVER_URL;
+  } else {
+    process.env.OMNYO_SERVER_URL = value;
+  }
+
+  try {
+    return await run();
+  } finally {
+    if (previous === undefined) {
+      delete process.env.OMNYO_SERVER_URL;
+    } else {
+      process.env.OMNYO_SERVER_URL = previous;
+    }
+  }
+}
+
 describe("omnyo-app launcher", () => {
   it("waits for the expected host daemon identity and connection", async () => {
     let statusRequests = 0;
@@ -1123,44 +1175,29 @@ describe("omnyo-app launcher", () => {
   });
 
   it("uses managed config server URL when env and flags omit it", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-config-"));
-    writeFileSync(
-      join(dataDir, "config.json"),
-      JSON.stringify({ serverUrl: "https://omnyo.example.test" }),
-      "utf8",
-    );
+    const dataDir = makeDataDir("omnyo-app-config-", {
+      "config.json": { serverUrl: "https://omnyo.example.test" },
+    });
 
-    const context = (
-      await resolveOmnyoAppRuntimeState({
-        entrypointUrl: pathToFileURL(
-          "/repo/packages/omnyo-app/dist/omnyo-app.js",
-        ).href,
-        env: { OMNYO_DATA_DIR: dataDir },
-        homeDir: "/home/tester",
-        options: { help: false },
-        serverUrlMode: "managed",
-      })
-    ).context;
+    const { context } = await resolveTestRuntimeState({
+      env: { OMNYO_DATA_DIR: dataDir },
+      options: { help: false },
+      serverUrlMode: "managed",
+    });
 
     expect(context.serverUrl).toBe("https://omnyo.example.test");
   });
 
   it("uses managed config server URL over ambient env", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-server-config-"));
-    writeFileSync(
-      join(dataDir, "config.json"),
-      JSON.stringify({ serverUrl: "https://stored.example.test" }),
-      "utf8",
-    );
+    const dataDir = makeDataDir("omnyo-app-server-config-", {
+      "config.json": { serverUrl: "https://stored.example.test" },
+    });
 
-    const runtime = await resolveOmnyoAppRuntimeState({
-      entrypointUrl: pathToFileURL("/repo/packages/omnyo-app/dist/omnyo-app.js")
-        .href,
+    const runtime = await resolveTestRuntimeState({
       env: {
         OMNYO_DATA_DIR: dataDir,
         OMNYO_SERVER_URL: "https://ambient.example.test",
       },
-      homeDir: "/home/tester",
       options: { help: false },
       serverUrlMode: "managed",
     });
@@ -1170,49 +1207,28 @@ describe("omnyo-app launcher", () => {
   });
 
   it("keeps full-stack startup local even when managed config has a server URL", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-local-config-"));
-    writeFileSync(
-      join(dataDir, "config.json"),
-      JSON.stringify({ serverUrl: "https://omnyo.example.test" }),
-      "utf8",
-    );
+    const dataDir = makeDataDir("omnyo-app-local-config-", {
+      "config.json": { serverUrl: "https://omnyo.example.test" },
+    });
 
-    const context = (
-      await resolveOmnyoAppRuntimeState({
-        entrypointUrl: pathToFileURL(
-          "/repo/packages/omnyo-app/dist/omnyo-app.js",
-        ).href,
-        env: { OMNYO_DATA_DIR: dataDir },
-        homeDir: "/home/tester",
-        options: { help: false },
-        serverUrlMode: "local",
-      })
-    ).context;
+    const { context } = await resolveTestRuntimeState({
+      env: { OMNYO_DATA_DIR: dataDir },
+      options: { help: false },
+    });
 
     expect(context.serverUrl).toBe("http://127.0.0.1:38886");
   });
 
   it("applies managed config environment values over ambient env", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-env-config-"));
-    writeFileSync(
-      join(dataDir, "config.json"),
-      JSON.stringify({
+    const dataDir = makeDataDir("omnyo-app-env-config-", {
+      "config.json": {
         config: {
           OMNYO_APP_URL: "https://omnyo.example.test",
           OMNYO_LOG_LEVEL: "debug",
         },
-      }),
-      "utf8",
-    );
-    writeFileSync(
-      join(dataDir, "env.json"),
-      JSON.stringify({
-        env: {
-          OPENAI_API_KEY: "stored-openai-key",
-        },
-      }),
-      "utf8",
-    );
+      },
+      "env.json": { env: { OPENAI_API_KEY: "stored-openai-key" } },
+    });
 
     const runtime = await resolveTestRuntimeState({
       env: { OMNYO_DATA_DIR: dataDir, OPENAI_API_KEY: "ambient-openai-key" },
@@ -1227,7 +1243,7 @@ describe("omnyo-app launcher", () => {
   });
 
   it("applies the worktree policy after conflicting saved environment values", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-worktree-policy-"));
+    const dataDir = makeDataDir("omnyo-app-worktree-policy-");
     const storedDataDir = join(dataDir, "stored-data");
     writeFileSync(
       join(dataDir, "env.json"),
@@ -1286,21 +1302,15 @@ describe("omnyo-app launcher", () => {
   });
 
   it("uses launcher flags over managed config and ambient server URL", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-flag-config-"));
-    writeFileSync(
-      join(dataDir, "config.json"),
-      JSON.stringify({ serverUrl: "https://stored.example.test" }),
-      "utf8",
-    );
+    const dataDir = makeDataDir("omnyo-app-flag-config-", {
+      "config.json": { serverUrl: "https://stored.example.test" },
+    });
 
-    const runtime = await resolveOmnyoAppRuntimeState({
-      entrypointUrl: pathToFileURL("/repo/packages/omnyo-app/dist/omnyo-app.js")
-        .href,
+    const runtime = await resolveTestRuntimeState({
       env: {
         OMNYO_DATA_DIR: dataDir,
         OMNYO_SERVER_URL: "https://ambient.example.test",
       },
-      homeDir: "/home/tester",
       options: {
         help: false,
         serverUrl: "https://flag.example.test",
@@ -1572,25 +1582,19 @@ describe("omnyo-app launcher", () => {
   });
 
   it("names the env file when a persisted server bind host is invalid", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-bad-bind-env-"));
-    const envPath = join(dataDir, "env.json");
-    writeFileSync(
-      envPath,
-      JSON.stringify({ env: { OMNYO_SERVER_BIND_HOST: "localhost" } }),
-      "utf8",
-    );
+    const dataDir = makeDataDir("omnyo-app-bad-bind-env-", {
+      "env.json": { env: { OMNYO_SERVER_BIND_HOST: "localhost" } },
+    });
 
-    await expect(runApp(["--data-dir", dataDir])).rejects.toThrow(envPath);
+    await expect(runApp(["--data-dir", dataDir])).rejects.toThrow(
+      join(dataDir, "env.json"),
+    );
   });
 
   it("blames the flag, not the env file, for an invalid flag value", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-bad-bind-flag-"));
-    const envPath = join(dataDir, "env.json");
-    writeFileSync(
-      envPath,
-      JSON.stringify({ env: { OMNYO_SERVER_BIND_HOST: "localhost" } }),
-      "utf8",
-    );
+    const dataDir = makeDataDir("omnyo-app-bad-bind-flag-", {
+      "env.json": { env: { OMNYO_SERVER_BIND_HOST: "localhost" } },
+    });
 
     const failure = await runApp([
       "--data-dir",
@@ -1601,11 +1605,11 @@ describe("omnyo-app launcher", () => {
 
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message).toContain("OMNYO_SERVER_BIND_HOST");
-    expect((failure as Error).message).not.toContain(envPath);
+    expect((failure as Error).message).not.toContain(join(dataDir, "env.json"));
   });
 
   it("rejects invalid env key names", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-invalid-env-"));
+    const dataDir = makeDataDir("omnyo-app-invalid-env-");
 
     await expect(
       runApp(["--data-dir", dataDir, "env", "set", "1BAD", "value"]),
@@ -1613,12 +1617,10 @@ describe("omnyo-app launcher", () => {
   });
 
   it("uses the explicit server bind host flag over managed env", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-bind-host-env-"));
-    writeFileSync(
-      join(dataDir, "env.json"),
-      JSON.stringify({ env: { OMNYO_SERVER_BIND_HOST: "0.0.0.0" } }),
-      "utf8",
-    );
+    const dataDir = makeDataDir("omnyo-app-bind-host-env-", {
+      "env.json": { env: { OMNYO_SERVER_BIND_HOST: "0.0.0.0" } },
+    });
+
     const parsedArgs = parseLauncherArgs(["--server-bind-host", "127.0.0.1"]);
 
     const runtime = await resolveTestRuntimeState({
@@ -1630,27 +1632,17 @@ describe("omnyo-app launcher", () => {
   });
 
   it("rejects invalid managed config values before writing or reloading", async () => {
-    const server = await startConfigReloadTestServer();
+    await withConfigReloadServer(async (server) => {
+      const initialConfig = {
+        config: {
+          OMNYO_APP_URL: "https://existing.example.test",
+        },
+      };
 
-    try {
       for (const testCase of invalidConfigCommandCases) {
-        const dataDir = mkdtempSync(
-          join(tmpdir(), "omnyo-app-invalid-config-"),
-        );
-
-        const configPath = join(dataDir, "config.json");
-
-        const initialConfig = {
-          config: {
-            OMNYO_APP_URL: "https://existing.example.test",
-          },
-        };
-
-        writeFileSync(
-          configPath,
-          `${JSON.stringify(initialConfig, null, 2)}\n`,
-          "utf8",
-        );
+        const dataDir = makeDataDir("omnyo-app-invalid-config-", {
+          "config.json": `${JSON.stringify(initialConfig, null, 2)}\n`,
+        });
 
         await expect(
           runApp([
@@ -1665,25 +1657,19 @@ describe("omnyo-app launcher", () => {
           ]),
         ).rejects.toThrow(testCase.expectedError);
 
-        expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual(
-          initialConfig,
-        );
+        expect(
+          JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")),
+        ).toEqual(initialConfig);
       }
 
       expect(server.reloadCount()).toBe(0);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   it("prints a restart notice when setting a startup-only config key", async () => {
-    const dataDir = mkdtempSync(
-      join(tmpdir(), "omnyo-app-startup-config-set-"),
-    );
+    const dataDir = makeDataDir("omnyo-app-startup-config-set-");
 
-    const server = await startConfigReloadTestServer();
-
-    try {
+    await withConfigReloadServer(async (server) => {
       const output = await captureStdout(() =>
         runApp([
           "--data-dir",
@@ -1704,19 +1690,13 @@ describe("omnyo-app launcher", () => {
       expect(server.reloadRequests()).toEqual([
         expectedConfigReloadRequest(server),
       ]);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   it("prints restart notices for every server startup-only managed env key", async () => {
-    const server = await startConfigReloadTestServer();
-
-    try {
+    await withConfigReloadServer(async (server) => {
       for (const testCase of startupOnlyManagedEnvCases) {
-        const dataDir = mkdtempSync(
-          join(tmpdir(), "omnyo-app-startup-env-set-"),
-        );
+        const dataDir = makeDataDir("omnyo-app-startup-env-set-");
 
         const output = await captureStdout(() =>
           runApp([
@@ -1738,24 +1718,15 @@ describe("omnyo-app launcher", () => {
       }
 
       expect(server.reloadCount()).toBe(startupOnlyManagedEnvCases.length);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   it("warns that wildcard exposure remains after unsetting the server bind host", async () => {
-    const dataDir = mkdtempSync(
-      join(tmpdir(), "omnyo-app-startup-bind-unset-"),
-    );
+    const dataDir = makeDataDir("omnyo-app-startup-bind-unset-", {
+      "env.json": { env: { OMNYO_SERVER_BIND_HOST: "0.0.0.0" } },
+    });
 
-    writeFileSync(
-      join(dataDir, "env.json"),
-      JSON.stringify({ env: { OMNYO_SERVER_BIND_HOST: "0.0.0.0" } }),
-      "utf8",
-    );
-    const server = await startConfigReloadTestServer();
-
-    try {
+    await withConfigReloadServer(async (server) => {
       const output = await captureStdout(() =>
         runApp([
           "--data-dir",
@@ -1778,19 +1749,13 @@ describe("omnyo-app launcher", () => {
       expect(server.reloadRequests()).toEqual([
         expectedConfigReloadRequest(server),
       ]);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   it("keeps the reload confirmation for reloadable keys", async () => {
-    const dataDir = mkdtempSync(
-      join(tmpdir(), "omnyo-app-reloadable-env-set-"),
-    );
+    const dataDir = makeDataDir("omnyo-app-reloadable-env-set-");
 
-    const server = await startConfigReloadTestServer();
-
-    try {
+    await withConfigReloadServer(async (server) => {
       const output = await captureStdout(() =>
         runApp([
           "--data-dir",
@@ -1806,15 +1771,11 @@ describe("omnyo-app launcher", () => {
 
       expect(output).toContain("Reloaded running Omnyo server config.");
       expect(output).not.toContain("is startup-only");
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   it("reports that startup-only config will apply on next start without a running server", async () => {
-    const dataDir = mkdtempSync(
-      join(tmpdir(), "omnyo-app-startup-next-start-"),
-    );
+    const dataDir = makeDataDir("omnyo-app-startup-next-start-");
 
     const unavailableServer = await startConfigReloadTestServer();
     const unavailablePort = unavailableServer.port;
@@ -1838,27 +1799,19 @@ describe("omnyo-app launcher", () => {
   });
 
   it("notes configured startup-only keys after explicit refresh", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-startup-refresh-"));
-    writeFileSync(
-      join(dataDir, "config.json"),
-      JSON.stringify({ config: { OMNYO_LOG_LEVEL: "debug" } }),
-      "utf8",
-    );
-    writeFileSync(
-      join(dataDir, "env.json"),
-      JSON.stringify({
+    const dataDir = makeDataDir("omnyo-app-startup-refresh-", {
+      "config.json": { config: { OMNYO_LOG_LEVEL: "debug" } },
+      "env.json": {
         env: {
           OMNYO_FF_PLACEHOLDER: "true",
           OMNYO_SERVER_BIND_HOST: "0.0.0.0",
           OMNYO_SERVER_PORT: "48886",
           OMNYO_TELEMETRY: "false",
         },
-      }),
-      "utf8",
-    );
-    const server = await startConfigReloadTestServer();
+      },
+    });
 
-    try {
+    await withConfigReloadServer(async (server) => {
       const output = await captureStdout(() =>
         runApp([
           "--data-dir",
@@ -1874,46 +1827,27 @@ describe("omnyo-app launcher", () => {
       expect(output).toContain(
         "Startup-only settings currently configured (OMNYO_FF_PLACEHOLDER, OMNYO_LOG_LEVEL, OMNYO_SERVER_BIND_HOST, OMNYO_SERVER_PORT, OMNYO_TELEMETRY) apply on the next full omnyo-app restart.",
       );
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   it("uses OMNYO_SERVER_URL for config refresh when set", async () => {
-    const dataDir = mkdtempSync(
-      join(tmpdir(), "omnyo-app-config-env-refresh-"),
-    );
+    const dataDir = makeDataDir("omnyo-app-config-env-refresh-");
 
-    const server = await startConfigReloadTestServer();
-    const previousServerUrl = process.env.OMNYO_SERVER_URL;
+    await withConfigReloadServer(async (server) => {
+      await withServerUrlEnv(server.url, async () => {
+        await runApp(["--data-dir", dataDir, "config", "refresh"]);
 
-    try {
-      process.env.OMNYO_SERVER_URL = server.url;
-
-      await runApp(["--data-dir", dataDir, "config", "refresh"]);
-
-      expect(server.reloadRequests()).toEqual([
-        expectedConfigReloadRequest(server),
-      ]);
-    } finally {
-      if (previousServerUrl === undefined) {
-        delete process.env.OMNYO_SERVER_URL;
-      } else {
-        process.env.OMNYO_SERVER_URL = previousServerUrl;
-      }
-
-      await server.close();
-    }
+        expect(server.reloadRequests()).toEqual([
+          expectedConfigReloadRequest(server),
+        ]);
+      });
+    });
   });
 
   it("uses persisted OMNYO_SERVER_URL for config refresh without env or flags", async () => {
-    const dataDir = mkdtempSync(
-      join(tmpdir(), "omnyo-app-config-persisted-url-"),
-    );
+    const dataDir = makeDataDir("omnyo-app-config-persisted-url-");
 
-    const server = await startConfigReloadTestServer();
-
-    try {
+    await withConfigReloadServer(async (server) => {
       await runApp([
         "--data-dir",
         dataDir,
@@ -1935,54 +1869,43 @@ describe("omnyo-app launcher", () => {
       expect(server.reloadRequests()).toEqual([
         expectedConfigReloadRequest(server),
       ]);
-    } finally {
-      await server.close();
-    }
+    });
   });
 
   it("uses --server-url over env and persisted config for config refresh", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-config-flag-url-"));
-    const configServer = await startConfigReloadTestServer();
-    const envServer = await startConfigReloadTestServer();
-    const flagServer = await startConfigReloadTestServer();
-    const previousServerUrl = process.env.OMNYO_SERVER_URL;
+    const dataDir = makeDataDir("omnyo-app-config-flag-url-");
 
-    try {
-      await runApp([
-        "--data-dir",
-        dataDir,
-        "config",
-        "set",
-        "OMNYO_SERVER_URL",
-        configServer.url,
-      ]);
+    await withConfigReloadServer(async (configServer) =>
+      withConfigReloadServer(async (envServer) =>
+        withConfigReloadServer(async (flagServer) => {
+          await runApp([
+            "--data-dir",
+            dataDir,
+            "config",
+            "set",
+            "OMNYO_SERVER_URL",
+            configServer.url,
+          ]);
 
-      process.env.OMNYO_SERVER_URL = envServer.url;
-      await runApp([
-        "--data-dir",
-        dataDir,
-        "--server-url",
-        flagServer.url,
-        "config",
-        "refresh",
-      ]);
+          await withServerUrlEnv(envServer.url, async () => {
+            await runApp([
+              "--data-dir",
+              dataDir,
+              "--server-url",
+              flagServer.url,
+              "config",
+              "refresh",
+            ]);
+          });
 
-      expect(configServer.reloadRequests()).toEqual([]);
-      expect(envServer.reloadRequests()).toEqual([]);
-      expect(flagServer.reloadRequests()).toEqual([
-        expectedConfigReloadRequest(flagServer),
-      ]);
-    } finally {
-      if (previousServerUrl === undefined) {
-        delete process.env.OMNYO_SERVER_URL;
-      } else {
-        process.env.OMNYO_SERVER_URL = previousServerUrl;
-      }
-
-      await flagServer.close();
-      await envServer.close();
-      await configServer.close();
-    }
+          expect(configServer.reloadRequests()).toEqual([]);
+          expect(envServer.reloadRequests()).toEqual([]);
+          expect(flagServer.reloadRequests()).toEqual([
+            expectedConfigReloadRequest(flagServer),
+          ]);
+        }),
+      ),
+    );
   });
 
   it("observes child processes that exited before wait registration", async () => {

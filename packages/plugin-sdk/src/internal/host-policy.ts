@@ -1104,6 +1104,32 @@ function validateProviderEnvPassthrough(
   return Object.freeze([...seen]);
 }
 
+function parseProviderNativeRootsStep<T>(
+  providerId: string,
+  field: "experimental_nativeSkillRoots" | "experimental_nativeCommandRoots",
+  schema: {
+    safeParse: (input: unknown) =>
+      | { success: true; data: T }
+      | {
+          success: false;
+          error: { issues: Array<{ path: PropertyKey[]; message: string }> };
+        };
+  },
+  value: unknown,
+): T {
+  const parsed = schema.safeParse(value);
+
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue?.path.length ? `.${issue.path.join(".")}` : "";
+    throw new Error(
+      `provider "${providerId}" ${field}${where} ${issue?.message ?? "is invalid"}`,
+    );
+  }
+
+  return parsed.data;
+}
+
 /**
  * A provider's own skill or command roots: the declaration's input form
  * (paths or paths with options) checked and normalized with the domain's own
@@ -1117,33 +1143,49 @@ function validateProviderNativeRoots(
   field: "experimental_nativeSkillRoots" | "experimental_nativeCommandRoots",
   value: unknown,
 ): ProviderNativeRoots {
-  const input = providerNativeRootsInputSchema.safeParse(value);
+  const input = parseProviderNativeRootsStep(
+    providerId,
+    field,
+    providerNativeRootsInputSchema,
+    value,
+  );
 
-  if (!input.success) {
-    const issue = input.error.issues[0];
-    const where = issue?.path.length ? `.${issue.path.join(".")}` : "";
-    throw new Error(
-      `provider "${providerId}" ${field}${where} ${issue?.message ?? "is invalid"}`,
-    );
-  }
+  const normalized = normalizeProviderNativeRoots(input);
 
-  const normalized = normalizeProviderNativeRoots(input.data);
-  const wire = providerNativeRootsSchema.safeParse(normalized);
-
-  if (!wire.success) {
-    const issue = wire.error.issues[0];
-    const where = issue?.path.length ? `.${issue.path.join(".")}` : "";
-    throw new Error(
-      `provider "${providerId}" ${field}${where} ${issue?.message ?? "is invalid"}`,
-    );
-  }
+  const wire = parseProviderNativeRootsStep(
+    providerId,
+    field,
+    providerNativeRootsSchema,
+    normalized,
+  );
 
   return Object.freeze({
-    user: Object.freeze(wire.data.user.map((root) => Object.freeze(root))),
-    project: Object.freeze(
-      wire.data.project.map((root) => Object.freeze(root)),
-    ),
+    user: Object.freeze(wire.user.map((root) => Object.freeze(root))),
+    project: Object.freeze(wire.project.map((root) => Object.freeze(root))),
   }) as ProviderNativeRoots;
+}
+
+function validateProviderEnumField<T extends string>(args: {
+  providerId: string;
+  field: string;
+  value: unknown;
+  allowed: readonly T[];
+  defaultValue: T;
+}): T {
+  if (args.value === undefined) {
+    return args.defaultValue;
+  }
+
+  if (
+    typeof args.value !== "string" ||
+    !(args.allowed as readonly string[]).includes(args.value)
+  ) {
+    throw new Error(
+      `provider "${args.providerId}" ${args.field} must be one of ${args.allowed.join(", ")}`,
+    );
+  }
+
+  return args.value as T;
 }
 
 const PROVIDER_MODEL_CATALOG_SCOPES = [
@@ -1160,20 +1202,13 @@ function validateProviderModelCatalogScope(
   providerId: string,
   value: unknown,
 ): PluginProviderModelCatalogScope {
-  if (value === undefined) {
-    return "workspace";
-  }
-
-  if (
-    typeof value !== "string" ||
-    !(PROVIDER_MODEL_CATALOG_SCOPES as readonly string[]).includes(value)
-  ) {
-    throw new Error(
-      `provider "${providerId}" models.scope must be one of ${PROVIDER_MODEL_CATALOG_SCOPES.join(", ")}`,
-    );
-  }
-
-  return value as PluginProviderModelCatalogScope;
+  return validateProviderEnumField({
+    providerId,
+    field: "models.scope",
+    value,
+    allowed: PROVIDER_MODEL_CATALOG_SCOPES,
+    defaultValue: "workspace",
+  });
 }
 
 const PROVIDER_COMPLETED_TURN_DISPLAYS =
@@ -1183,20 +1218,13 @@ function validateProviderCompletedTurnDisplay(
   providerId: string,
   value: unknown,
 ): PluginProviderCompletedTurnDisplay {
-  if (value === undefined) {
-    return DEFAULT_COMPLETED_TURN_DISPLAY;
-  }
-
-  if (
-    typeof value !== "string" ||
-    !(PROVIDER_COMPLETED_TURN_DISPLAYS as readonly string[]).includes(value)
-  ) {
-    throw new Error(
-      `provider "${providerId}" completedTurnDisplay must be one of ${PROVIDER_COMPLETED_TURN_DISPLAYS.join(", ")}`,
-    );
-  }
-
-  return value as PluginProviderCompletedTurnDisplay;
+  return validateProviderEnumField({
+    providerId,
+    field: "completedTurnDisplay",
+    value,
+    allowed: PROVIDER_COMPLETED_TURN_DISPLAYS,
+    defaultValue: DEFAULT_COMPLETED_TURN_DISPLAY,
+  });
 }
 
 /**

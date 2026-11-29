@@ -2015,18 +2015,16 @@ export class Workspace {
           }),
         ]);
 
-        const entries = parseNameStatusSourceEntries(nameStatus.stdout);
-        const sections = splitPatchIntoSections(patch.stdout);
+        const patchByPath = mapAlignedDiffSections(
+          nameStatus.stdout,
+          patch.stdout,
+        );
 
-        if (entries.length === sections.length) {
-          return new Map(
-            entries.map(
-              (entry, index) => [entry.path, sections[index]] as const,
-            ),
-          );
+        if (patchByPath !== null) {
+          return patchByPath;
         }
 
-        const patchByPath = new Map<string, string>();
+        const fallbackByPath = new Map<string, string>();
 
         for (const relativePath of indexedPaths) {
           const result = await this.runGit(
@@ -2043,10 +2041,10 @@ export class Workspace {
             },
           );
 
-          patchByPath.set(relativePath, result.stdout);
+          fallbackByPath.set(relativePath, result.stdout);
         }
 
-        return patchByPath;
+        return fallbackByPath;
       },
     );
   }
@@ -2060,20 +2058,10 @@ export class Workspace {
       return new Map();
     }
 
-    const entries = parseNameStatusSourceEntries(combined.nameStatus);
-    const sections = splitPatchIntoSections(combined.patch);
-
-    if (sections.length !== entries.length) {
-      return this.readTrackedPatchByPathPerFile(args);
-    }
-
-    const patchByPath = new Map<string, string>();
-
-    for (let index = 0; index < entries.length; index += 1) {
-      patchByPath.set(entries[index].path, sections[index]);
-    }
-
-    return patchByPath;
+    return (
+      mapAlignedDiffSections(combined.nameStatus, combined.patch) ??
+      this.readTrackedPatchByPathPerFile(args)
+    );
   }
 
   private async readTrackedPatchByPathPerFile(
@@ -2739,6 +2727,22 @@ function joinDiffArtifactOutput(parts: string[]): string {
   const combined = joinDiffArtifactLines(parts);
 
   return combined.length > 0 ? `${combined}\n` : "";
+}
+
+function mapAlignedDiffSections(
+  nameStatusOutput: string,
+  combinedPatch: string,
+): Map<string, string> | null {
+  const entries = parseNameStatusSourceEntries(nameStatusOutput);
+  const sections = splitPatchIntoSections(combinedPatch);
+
+  if (entries.length !== sections.length) {
+    return null;
+  }
+
+  return new Map(
+    entries.map((entry, index) => [entry.path, sections[index]] as const),
+  );
 }
 
 const DIFF_SECTION_HEADER = "diff --git ";

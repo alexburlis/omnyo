@@ -1601,6 +1601,27 @@ export function claimNextQueuedThreadMessageGroup(
   return claimedQueuedMessages;
 }
 
+function mapReorderGroupBoundaryResult(
+  groupResult: SetQueuedThreadMessageGroupBoundaryResult,
+): ReorderQueuedThreadMessageResult | null {
+  switch (groupResult.kind) {
+    case "not_found":
+    case "stale_neighbor":
+      return { kind: "stale_neighbor" };
+    case "claimed":
+    case "invalid_sender":
+    case "invalid_execution_options":
+      return groupResult;
+    case "updated":
+      return {
+        kind: "reordered",
+        queuedMessages: groupResult.queuedMessages,
+      };
+    case "unchanged":
+      return null;
+  }
+}
+
 export function reorderQueuedThreadMessage({
   db,
   groupBoundaryQueuedMessageId,
@@ -1667,38 +1688,17 @@ export function reorderQueuedThreadMessage({
           currentNextQueuedMessageId === nextQueuedMessageId
         ) {
           if (groupBoundaryQueuedMessageId !== undefined) {
-            const groupResult = applyQueuedThreadMessageGroupBoundary(
-              tx,
-              null,
-              threadId,
-              groupBoundaryQueuedMessageId,
+            const mapped = mapReorderGroupBoundaryResult(
+              applyQueuedThreadMessageGroupBoundary(
+                tx,
+                null,
+                threadId,
+                groupBoundaryQueuedMessageId,
+              ),
             );
 
-            if (groupResult.kind === "not_found") {
-              return { kind: "stale_neighbor" };
-            }
-
-            if (groupResult.kind === "claimed") {
-              return { kind: "claimed" };
-            }
-
-            if (groupResult.kind === "stale_neighbor") {
-              return { kind: "stale_neighbor" };
-            }
-
-            if (groupResult.kind === "invalid_sender") {
-              return { kind: "invalid_sender" };
-            }
-
-            if (groupResult.kind === "invalid_execution_options") {
-              return { kind: "invalid_execution_options" };
-            }
-
-            if (groupResult.kind === "updated") {
-              return {
-                kind: "reordered",
-                queuedMessages: groupResult.queuedMessages,
-              };
+            if (mapped) {
+              return mapped;
             }
           }
 
@@ -1733,46 +1733,21 @@ export function reorderQueuedThreadMessage({
         }
 
         if (groupBoundaryQueuedMessageId !== undefined) {
-          const groupResult = applyQueuedThreadMessageGroupBoundary(
-            tx,
-            null,
-            threadId,
-            groupBoundaryQueuedMessageId,
+          const mapped = mapReorderGroupBoundaryResult(
+            applyQueuedThreadMessageGroupBoundary(
+              tx,
+              null,
+              threadId,
+              groupBoundaryQueuedMessageId,
+            ),
           );
 
-          if (groupResult.kind === "not_found") {
-            throw new ReorderQueuedThreadMessageRollback({
-              kind: "stale_neighbor",
-            });
+          if (mapped && mapped.kind !== "reordered") {
+            throw new ReorderQueuedThreadMessageRollback(mapped);
           }
 
-          if (groupResult.kind === "claimed") {
-            throw new ReorderQueuedThreadMessageRollback({ kind: "claimed" });
-          }
-
-          if (groupResult.kind === "stale_neighbor") {
-            throw new ReorderQueuedThreadMessageRollback({
-              kind: "stale_neighbor",
-            });
-          }
-
-          if (groupResult.kind === "invalid_sender") {
-            throw new ReorderQueuedThreadMessageRollback({
-              kind: "invalid_sender",
-            });
-          }
-
-          if (groupResult.kind === "invalid_execution_options") {
-            throw new ReorderQueuedThreadMessageRollback({
-              kind: "invalid_execution_options",
-            });
-          }
-
-          if (groupResult.kind === "updated") {
-            return {
-              kind: "reordered",
-              queuedMessages: groupResult.queuedMessages,
-            };
+          if (mapped) {
+            return mapped;
           }
         } else {
           applyPreservedLeadGroupAfterReorder(
@@ -2090,6 +2065,21 @@ function automaticallyDrainableQueuedThreadMessage() {
   );
 }
 
+function liveQueuedThreadParentExists(db: DbQueryConnection) {
+  return exists(
+    db
+      .select({ live: sql`1` })
+      .from(threads)
+      .where(
+        and(
+          eq(threads.id, queuedThreadMessages.threadId),
+          isNull(threads.archivedAt),
+          isNull(threads.deletedAt),
+        ),
+      ),
+  );
+}
+
 function drainableQueuedThreadMessage() {
   return and(
     automaticallyDrainableQueuedThreadMessage(),
@@ -2293,18 +2283,7 @@ export function listRetryableFailedQueuedThreadMessages(
         isNotNull(queuedThreadMessages.nextAttemptAt),
         lte(queuedThreadMessages.nextAttemptAt, now),
         liveQueuedThreadMessage(),
-        exists(
-          db
-            .select({ live: sql`1` })
-            .from(threads)
-            .where(
-              and(
-                eq(threads.id, queuedThreadMessages.threadId),
-                isNull(threads.archivedAt),
-                isNull(threads.deletedAt),
-              ),
-            ),
-        ),
+        liveQueuedThreadParentExists(db),
       ),
     )
     .orderBy(
@@ -2360,18 +2339,7 @@ export function listDueScheduledQueuedThreadMessages(
         isNotNull(queuedThreadMessages.sendAt),
         lte(queuedThreadMessages.sendAt, now),
         automaticallyDrainableQueuedThreadMessage(),
-        exists(
-          db
-            .select({ live: sql`1` })
-            .from(threads)
-            .where(
-              and(
-                eq(threads.id, queuedThreadMessages.threadId),
-                isNull(threads.archivedAt),
-                isNull(threads.deletedAt),
-              ),
-            ),
-        ),
+        liveQueuedThreadParentExists(db),
       ),
     )
     .orderBy(asc(queuedThreadMessages.sendAt), asc(queuedThreadMessages.id))

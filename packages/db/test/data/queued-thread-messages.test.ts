@@ -1396,16 +1396,23 @@ describe("queued thread messages", () => {
       content: textInput("third"),
     });
 
-    const moveToFront = reorderQueuedThreadMessage({
-      db,
-      notifier: noopNotifier,
-      threadId: thread.id,
-      queuedMessageId: thirdQueuedMessage.id,
-      previousQueuedMessageId: null,
-      nextQueuedMessageId: firstQueuedMessage.id,
-    });
+    const reorder = (
+      queuedMessageId: string,
+      previousQueuedMessageId: string | null,
+      nextQueuedMessageId: string | null,
+    ) =>
+      reorderQueuedThreadMessage({
+        db,
+        notifier: noopNotifier,
+        threadId: thread.id,
+        queuedMessageId,
+        previousQueuedMessageId,
+        nextQueuedMessageId,
+      });
 
-    expect(moveToFront.kind).toBe("reordered");
+    expect(
+      reorder(thirdQueuedMessage.id, null, firstQueuedMessage.id).kind,
+    ).toBe("reordered");
     expect(
       listQueuedThreadMessages(db, thread.id).map((row) => row.id),
     ).toEqual([
@@ -1414,16 +1421,13 @@ describe("queued thread messages", () => {
       secondQueuedMessage.id,
     ]);
 
-    const moveToMiddle = reorderQueuedThreadMessage({
-      db,
-      notifier: noopNotifier,
-      threadId: thread.id,
-      queuedMessageId: secondQueuedMessage.id,
-      previousQueuedMessageId: thirdQueuedMessage.id,
-      nextQueuedMessageId: firstQueuedMessage.id,
-    });
-
-    expect(moveToMiddle.kind).toBe("reordered");
+    expect(
+      reorder(
+        secondQueuedMessage.id,
+        thirdQueuedMessage.id,
+        firstQueuedMessage.id,
+      ).kind,
+    ).toBe("reordered");
     expect(
       listQueuedThreadMessages(db, thread.id).map((row) => row.id),
     ).toEqual([
@@ -1432,16 +1436,9 @@ describe("queued thread messages", () => {
       firstQueuedMessage.id,
     ]);
 
-    const moveToEnd = reorderQueuedThreadMessage({
-      db,
-      notifier: noopNotifier,
-      threadId: thread.id,
-      queuedMessageId: thirdQueuedMessage.id,
-      previousQueuedMessageId: firstQueuedMessage.id,
-      nextQueuedMessageId: null,
-    });
-
-    expect(moveToEnd.kind).toBe("reordered");
+    expect(
+      reorder(thirdQueuedMessage.id, firstQueuedMessage.id, null).kind,
+    ).toBe("reordered");
     expect(
       listQueuedThreadMessages(db, thread.id).map((row) => row.id),
     ).toEqual([
@@ -1597,35 +1594,32 @@ describe("queued thread messages", () => {
 
     const otherQueuedMessage = q(db, otherThread.id);
 
-    expect(
+    const reorderKind = (
+      queuedMessageId: string,
+      previousQueuedMessageId: string | null,
+      nextQueuedMessageId: string | null,
+    ) =>
       reorderQueuedThreadMessage({
         db,
         notifier: noopNotifier,
         threadId: thread.id,
-        queuedMessageId: "qmsg_missing",
-        previousQueuedMessageId: null,
-        nextQueuedMessageId: firstQueuedMessage.id,
-      }).kind,
-    ).toBe("not_found");
+        queuedMessageId,
+        previousQueuedMessageId,
+        nextQueuedMessageId,
+      }).kind;
+
+    expect(reorderKind("qmsg_missing", null, firstQueuedMessage.id)).toBe(
+      "not_found",
+    );
     expect(
-      reorderQueuedThreadMessage({
-        db,
-        notifier: noopNotifier,
-        threadId: thread.id,
-        queuedMessageId: thirdQueuedMessage.id,
-        previousQueuedMessageId: otherQueuedMessage.id,
-        nextQueuedMessageId: null,
-      }).kind,
+      reorderKind(thirdQueuedMessage.id, otherQueuedMessage.id, null),
     ).toBe("stale_neighbor");
     expect(
-      reorderQueuedThreadMessage({
-        db,
-        notifier: noopNotifier,
-        threadId: thread.id,
-        queuedMessageId: firstQueuedMessage.id,
-        previousQueuedMessageId: thirdQueuedMessage.id,
-        nextQueuedMessageId: secondQueuedMessage.id,
-      }).kind,
+      reorderKind(
+        firstQueuedMessage.id,
+        thirdQueuedMessage.id,
+        secondQueuedMessage.id,
+      ),
     ).toBe("invalid_neighbor_order");
 
     const claimedQueuedMessage = claimQueuedThreadMessageGroup(
@@ -1640,24 +1634,10 @@ describe("queued thread messages", () => {
     }
 
     expect(
-      reorderQueuedThreadMessage({
-        db,
-        notifier: noopNotifier,
-        threadId: thread.id,
-        queuedMessageId: secondQueuedMessage.id,
-        previousQueuedMessageId: null,
-        nextQueuedMessageId: firstQueuedMessage.id,
-      }).kind,
+      reorderKind(secondQueuedMessage.id, null, firstQueuedMessage.id),
     ).toBe("claimed");
     expect(
-      reorderQueuedThreadMessage({
-        db,
-        notifier: noopNotifier,
-        threadId: thread.id,
-        queuedMessageId: thirdQueuedMessage.id,
-        previousQueuedMessageId: null,
-        nextQueuedMessageId: secondQueuedMessage.id,
-      }).kind,
+      reorderKind(thirdQueuedMessage.id, null, secondQueuedMessage.id),
     ).toBe("stale_neighbor");
   });
 

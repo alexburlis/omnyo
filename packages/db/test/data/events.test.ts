@@ -11,15 +11,17 @@ import {
   turnScope,
   type ThreadEventType,
 } from "@omnyo/domain";
-import { noopNotifier } from "../../src/notifier.js";
-import type { DbNotifier } from "../../src/notifier.js";
+import type { DbConnection } from "../../src/connection.js";
+import { createEnvironment } from "../../src/data/environments.js";
 import {
+  MissingStoredTurnStartedError,
   appendDaemonEventsInTransaction,
-  wouldRemoveSharedProviderSessionClaim,
   appendStoredThreadEvent,
   appendStoredThreadEventInTransaction,
   appendStoredThreadEventsInTransaction,
+  classifyStoredProviderThreadClaim,
   copyStoredThreadEventsInTransaction,
+  deleteThreadEventSuffixInTransaction,
   findStoredEventRow,
   findStoredTimelineWindowByteBudgetFloor,
   findTimelineWindowBudgetFloorSequence,
@@ -27,54 +29,48 @@ import {
   getFirstParentedTimelineBoundarySequence,
   getHighWaterMarks,
   getLastStoredProviderThreadId,
-  classifyStoredProviderThreadClaim,
-  getStoredProviderSession,
-  resolveStoredProviderSessions,
-  getLatestCompletedThreadContextClearSequence,
   getLastStoredTurnRequestEvent,
+  getLatestCompletedThreadContextClearSequence,
   getLatestThreadOutputEventRow,
   getLatestThreadSequence,
+  getStoredProviderSession,
   insertEvents,
+  listActiveBackgroundTaskCountsByThreadIds,
   listContextWindowUsageRows,
   listEvents,
+  listLatestBackgroundTaskStateRowsByItemIds,
+  listLatestOpenBackgroundTaskStateRowsForThread,
   listLatestThreadStateEventRowsByThreadIds,
-  deleteThreadEventSuffixInTransaction,
-  listStoredConversationOutlineEventRows,
-  listTimelineWindowHintsDescending,
+  listOpenBackgroundTaskItemRowsForHost,
   listOpenTurnInputAcceptedRowsByThreadIds,
   listStoredClientTurnRequestIdsInRange,
   listStoredClientTurnRequestRowsByKeys,
+  listStoredConversationOutlineEventRows,
+  listStoredDelegatingItemRowsByItemIds,
   listStoredEventRows,
   listStoredTimelineWindowEventRows,
+  listStoredTurnCompletedKeys,
   listStoredTurnInputAcceptedRowsByClientRequestIds,
   listStoredTurnRejectedRowsByClientRequestIds,
-  listStoredTurnCompletedKeys,
-  MissingStoredTurnStartedError,
-  listActiveBackgroundTaskCountsByThreadIds,
-  listLatestBackgroundTaskStateRowsByItemIds,
-  listStoredDelegatingItemRowsByItemIds,
-  listOpenBackgroundTaskItemRowsForHost,
   listThreadTurnInterruptionEventStates,
-  listLatestOpenBackgroundTaskStateRowsForThread,
+  listTimelineWindowHintsDescending,
+  resolveStoredProviderSessions,
+  wouldRemoveSharedProviderSessionClaim,
+  type AppendDaemonEventInput,
+  type InsertEventInput,
+  type ListStoredEventRowsArgs,
 } from "../../src/data/events.js";
-import type { ListStoredEventRowsArgs } from "../../src/data/events.js";
+import { upsertHost } from "../../src/data/hosts.js";
+import { createProject } from "../../src/data/projects.js";
 import {
   advanceThreadPruning,
   type ThreadPruningPolicy,
 } from "../../src/data/thread-pruning.js";
-import { createEnvironment } from "../../src/data/environments.js";
-import { createProject } from "../../src/data/projects.js";
 import {
   createThread,
   searchThreadsWithPendingInteractionState,
 } from "../../src/data/threads.js";
-import type {
-  AppendDaemonEventInput,
-  InsertEventInput,
-} from "../../src/data/events.js";
-import { upsertHost } from "../../src/data/hosts.js";
-import type { DbConnection } from "../../src/connection.js";
-import { createMigratedConnection } from "../helpers/migrated-connection.js";
+import { noopNotifier, type DbNotifier } from "../../src/notifier.js";
 import {
   backgroundTaskDataJson,
   createDbTestFixture as setup,
@@ -82,6 +78,7 @@ import {
   makeEventInput,
   textPrompt as textInput,
 } from "../helpers/event-fixtures.js";
+import { createMigratedConnection } from "../helpers/migrated-connection.js";
 
 function pruneThreadEvents(
   db: DbConnection,
@@ -99,148 +96,134 @@ function pruneThreadEvents(
   throw new Error("Pruning did not finish a cycle");
 }
 
-const emptyItemFields = {
-  itemId: null,
-  itemKind: null,
-  parentToolCallId: null,
-} as const;
+function createCodexThread(db: DbConnection, projectId: string) {
+  return createThread(db, noopNotifier, { projectId, providerId: "codex" });
+}
 
-const threadEventFields = {
-  ...emptyItemFields,
-  scope: threadScope(),
-};
+function appendDaemon(
+  db: DbConnection,
+  inputs: readonly AppendDaemonEventInput[],
+) {
+  return db.transaction((tx) => appendDaemonEventsInTransaction(tx, inputs), {
+    behavior: "immediate",
+  });
+}
 
-const daemonThreadEventFields = {
-  ...threadEventFields,
-  environmentId: null,
-  providerThreadId: null,
-};
+function makeDaemonInput(
+  threadId: string,
+  type: ThreadEventType,
+  overrides: Omit<
+    Partial<Omit<AppendDaemonEventInput, "threadId" | "type">>,
+    "data"
+  > & {
+    turnId?: string;
+    data?: string | Record<string, unknown>;
+  } = {},
+): AppendDaemonEventInput {
+  const { data, turnId, scope, ...rest } = overrides;
 
-function createTurnEventFields(args: { turnId: string }) {
   return {
-    ...emptyItemFields,
-    scope: turnScope(args.turnId),
+    threadId,
+    type,
+    environmentId: rest.environmentId ?? null,
+    providerThreadId: rest.providerThreadId ?? null,
+    scope: scope ?? (turnId !== undefined ? turnScope(turnId) : threadScope()),
+    itemId: rest.itemId ?? null,
+    itemKind: rest.itemKind ?? null,
+    parentToolCallId: rest.parentToolCallId ?? null,
+    data:
+      data === undefined
+        ? "{}"
+        : typeof data === "string"
+          ? data
+          : JSON.stringify(data),
   };
 }
 
-function listSearchNeedleThreadIds(
-  db: ReturnType<typeof setup>["db"],
-  query: string,
-): string[] {
-  return searchThreadsWithPendingInteractionState(db, {
-    query,
-    limitPerGroup: 20,
-  }).active.results.map((result) => result.thread.id);
+function makeBgTaskEvent(
+  threadId: string,
+  sequence: number,
+  type:
+    | "item/started"
+    | "item/backgroundTask/progress"
+    | "item/backgroundTask/completed",
+  args: {
+    itemId: string;
+    taskStatus?: string;
+    itemStatus?: string;
+    taskType?: string;
+    skipTranscript?: boolean;
+    turnId?: string;
+    environmentId?: string;
+  },
+): InsertEventInput {
+  const taskStatus =
+    args.taskStatus ??
+    (type === "item/backgroundTask/completed" ? "completed" : "running");
+
+  return makeEventInput(threadId, sequence, type, {
+    ...(args.turnId !== undefined ? { turnId: args.turnId } : {}),
+    ...(args.environmentId !== undefined
+      ? { environmentId: args.environmentId }
+      : {}),
+    itemId: args.itemId,
+    itemKind: "backgroundTask",
+    data: backgroundTaskDataJson({
+      itemId: args.itemId,
+      taskStatus,
+      ...(args.itemStatus !== undefined ? { itemStatus: args.itemStatus } : {}),
+      ...(args.taskType !== undefined ? { taskType: args.taskType } : {}),
+      ...(args.skipTranscript !== undefined
+        ? { skipTranscript: args.skipTranscript }
+        : {}),
+    }),
+  });
 }
 
-function searchNeedleDaemonEventInputs(
+function runScalingProbe(
+  db: DbConnection,
   threadId: string,
-): AppendDaemonEventInput[] {
-  const turnFields = {
-    ...createTurnEventFields({ turnId: "turn-search" }),
-    environmentId: null,
-    providerThreadId: "provider-search",
+  workload: string,
+  read: () => unknown[],
+  extra?: Record<string, unknown>,
+): { smallMs: number; largeMs: number } {
+  const measure = () => {
+    read();
+
+    return Math.min(
+      ...Array.from({ length: 7 }, () => {
+        const started = performance.now();
+
+        for (let iteration = 0; iteration < 5; iteration += 1) read();
+
+        return (performance.now() - started) / 5;
+      }),
+    );
   };
 
-  return [
-    {
-      threadId,
-      type: "turn/started",
-      ...turnFields,
-      data: JSON.stringify({ providerThreadId: "provider-search" }),
-    },
-    {
-      threadId,
-      type: "client/turn/requested",
-      ...daemonThreadEventFields,
-      data: JSON.stringify({
-        direction: "outbound",
-        requestId: encodeClientTurnRequestIdNumber({ value: 1 }),
-        source: "tell",
-        initiator: "user",
-        senderThreadId: null,
-        input: textInput("userneedle"),
-        target: { kind: "new-turn" },
-        request: { method: "turn/start", params: {} },
-        execution: {
-          model: "gpt-5",
-          serviceTier: "default",
-          reasoningLevel: "medium",
-          permissionMode: "full",
-          source: "client/turn/requested",
-        },
+  const smallMs = measure();
+  insertThreadEvents(
+    db,
+    Array.from({ length: 85_000 }, (_, index) =>
+      makeEventInput(threadId, index + 10, "item/agentMessage/delta", {
+        turnId: "unrelated-turn",
+        itemId: "unrelated-message",
+        data: '{"itemId":"unrelated-message","delta":"synthetic"}',
       }),
-    },
-    {
-      threadId,
-      type: "item/agentMessage/delta",
-      ...turnFields,
-      itemId: "msg-search",
-      data: JSON.stringify({
-        providerThreadId: "provider-search",
-        itemId: "msg-search",
-        delta: "deltaneedle",
-      }),
-    },
-    {
-      threadId,
-      type: "item/completed",
-      ...turnFields,
-      itemId: "msg-search",
-      itemKind: "agentMessage",
-      data: JSON.stringify({
-        providerThreadId: "provider-search",
-        item: {
-          type: "agentMessage",
-          id: "msg-search",
-          text: "assistantneedle",
-        },
-      }),
-    },
-    {
-      threadId,
-      type: "item/completed",
-      ...turnFields,
-      itemId: "cmd-search",
-      itemKind: "commandExecution",
-      data: JSON.stringify({
-        providerThreadId: "provider-search",
-        item: {
-          type: "commandExecution",
-          id: "cmd-search",
-          command: "printf output",
-          cwd: "/tmp/project",
-          status: "completed",
-          approvalStatus: null,
-          aggregatedOutput: "toolneedle",
-        },
-      }),
-    },
-    {
-      threadId,
-      type: "system/manager/user_message",
-      ...daemonThreadEventFields,
-      data: JSON.stringify({ text: "managerneedle" }),
-    },
-  ];
-}
+    ),
+  );
+  const largeMs = measure();
+  process.stdout.write(
+    JSON.stringify({
+      workload,
+      ...extra,
+      unrelatedEvents: 85_000,
+      smallMs,
+      largeMs,
+    }) + "\n",
+  );
 
-function expectIndexedNeedles(
-  db: ReturnType<typeof setup>["db"],
-  threadId: string,
-): void {
-  for (const [query, indexed] of [
-    ["userneedle", true],
-    ["deltaneedle", false],
-    ["assistantneedle", true],
-    ["toolneedle", false],
-    ["managerneedle", true],
-  ] as const) {
-    expect({ query, threadIds: listSearchNeedleThreadIds(db, query) }).toEqual({
-      query,
-      threadIds: indexed ? [threadId] : [],
-    });
-  }
+  return { smallMs, largeMs };
 }
 
 function clientTurnRequestData(requestId: string, text: string): string {
@@ -262,42 +245,129 @@ function clientTurnRequestData(requestId: string, text: string): string {
   });
 }
 
-interface CreateTokenUsageDataArgs {
+function listSearchNeedleThreadIds(db: DbConnection, query: string): string[] {
+  return searchThreadsWithPendingInteractionState(db, {
+    query,
+    limitPerGroup: 20,
+  }).active.results.map((result) => result.thread.id);
+}
+
+function searchNeedleDaemonEventInputs(
+  threadId: string,
+): AppendDaemonEventInput[] {
+  const providerThreadId = "provider-search";
+  const turnId = "turn-search";
+
+  return [
+    makeDaemonInput(threadId, "turn/started", {
+      turnId,
+      providerThreadId,
+      data: { providerThreadId },
+    }),
+    makeDaemonInput(threadId, "client/turn/requested", {
+      data: {
+        direction: "outbound",
+        requestId: encodeClientTurnRequestIdNumber({ value: 1 }),
+        source: "tell",
+        initiator: "user",
+        senderThreadId: null,
+        input: textInput("userneedle"),
+        target: { kind: "new-turn" },
+        request: { method: "turn/start", params: {} },
+        execution: {
+          model: "gpt-5",
+          serviceTier: "default",
+          reasoningLevel: "medium",
+          permissionMode: "full",
+          source: "client/turn/requested",
+        },
+      },
+    }),
+    makeDaemonInput(threadId, "item/agentMessage/delta", {
+      turnId,
+      providerThreadId,
+      itemId: "msg-search",
+      data: { providerThreadId, itemId: "msg-search", delta: "deltaneedle" },
+    }),
+    makeDaemonInput(threadId, "item/completed", {
+      turnId,
+      providerThreadId,
+      itemId: "msg-search",
+      itemKind: "agentMessage",
+      data: {
+        providerThreadId,
+        item: {
+          type: "agentMessage",
+          id: "msg-search",
+          text: "assistantneedle",
+        },
+      },
+    }),
+    makeDaemonInput(threadId, "item/completed", {
+      turnId,
+      providerThreadId,
+      itemId: "cmd-search",
+      itemKind: "commandExecution",
+      data: {
+        providerThreadId,
+        item: {
+          type: "commandExecution",
+          id: "cmd-search",
+          command: "printf output",
+          cwd: "/tmp/project",
+          status: "completed",
+          approvalStatus: null,
+          aggregatedOutput: "toolneedle",
+        },
+      },
+    }),
+    makeDaemonInput(threadId, "system/manager/user_message", {
+      data: { text: "managerneedle" },
+    }),
+  ];
+}
+
+function expectIndexedNeedles(db: DbConnection, threadId: string): void {
+  for (const [query, indexed] of [
+    ["userneedle", true],
+    ["deltaneedle", false],
+    ["assistantneedle", true],
+    ["toolneedle", false],
+    ["managerneedle", true],
+  ] as const) {
+    expect({ query, threadIds: listSearchNeedleThreadIds(db, query) }).toEqual({
+      query,
+      threadIds: indexed ? [threadId] : [],
+    });
+  }
+}
+
+function createTokenUsageData(args: {
   modelContextWindow: number | null;
   totalTokens: number;
-}
+}): string {
+  const usage = {
+    totalTokens: args.totalTokens,
+    inputTokens: args.totalTokens,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    reasoningOutputTokens: 0,
+  };
 
-interface CreateContextWindowUsageDataArgs {
-  estimated?: boolean;
-  modelContextWindow: number | null;
-  usedTokens: number | null;
-}
-
-function createTokenUsageData(args: CreateTokenUsageDataArgs): string {
   return JSON.stringify({
     tokenUsage: {
-      total: {
-        totalTokens: args.totalTokens,
-        inputTokens: args.totalTokens,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        reasoningOutputTokens: 0,
-      },
-      last: {
-        totalTokens: args.totalTokens,
-        inputTokens: args.totalTokens,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        reasoningOutputTokens: 0,
-      },
+      total: usage,
+      last: usage,
       modelContextWindow: args.modelContextWindow,
     },
   });
 }
 
-function createContextWindowUsageData(
-  args: CreateContextWindowUsageDataArgs,
-): string {
+function createContextWindowUsageData(args: {
+  estimated?: boolean;
+  modelContextWindow: number | null;
+  usedTokens: number | null;
+}): string {
   return JSON.stringify({
     contextWindowUsage: {
       usedTokens: args.usedTokens,
@@ -311,18 +381,15 @@ describe("events", () => {
   it("preserves reported cache counts through daemon append and stored event decoding", () => {
     const { db, thread } = setup();
     const scope = turnScope("turn-cache-test");
-    db.transaction((tx) =>
-      appendDaemonEventsInTransaction(tx, [
-        {
-          threadId: thread.id,
-          type: "turn/started",
-          ...daemonThreadEventFields,
-          scope,
-          providerThreadId: "provider-cache-test",
-          data: JSON.stringify({ providerThreadId: "provider-cache-test" }),
-        },
-      ]),
-    );
+    const providerThreadId = "provider-cache-test";
+
+    appendDaemon(db, [
+      makeDaemonInput(thread.id, "turn/started", {
+        scope,
+        providerThreadId,
+        data: { providerThreadId },
+      }),
+    ]);
 
     const legacy = {
       totalTokens: 140,
@@ -339,24 +406,18 @@ describe("events", () => {
     ];
 
     for (const last of variants) {
-      db.transaction((tx) =>
-        appendDaemonEventsInTransaction(tx, [
-          {
-            threadId: thread.id,
-            type: "thread/tokenUsage/updated",
-            ...daemonThreadEventFields,
-            scope,
-            providerThreadId: "provider-cache-test",
-            data: JSON.stringify({
-              tokenUsage: { total: last, last, modelContextWindow: null },
-            }),
-          },
-        ]),
-      );
+      appendDaemon(db, [
+        makeDaemonInput(thread.id, "thread/tokenUsage/updated", {
+          scope,
+          providerThreadId,
+          data: { tokenUsage: { total: last, last, modelContextWindow: null } },
+        }),
+      ]);
     }
 
     const rows = listEvents(db, { threadId: thread.id, afterSequence: 1 });
     expect(rows).toHaveLength(variants.length);
+    expect(getLatestThreadSequence(db, { threadId: thread.id })).toBe(4);
     rows.forEach((row, index) => {
       expect(
         parseStoredThreadEvent({ ...row, scope, data: JSON.parse(row.data) }),
@@ -375,13 +436,7 @@ describe("events", () => {
         turnId: "turn-1",
         itemId: "msg-1",
         itemKind: "agentMessage",
-        data: {
-          item: {
-            id: "msg-1",
-            type: "agentMessage",
-            text: "hello",
-          },
-        },
+        data: { item: { id: "msg-1", type: "agentMessage", text: "hello" } },
       }),
     ]);
 
@@ -400,30 +455,8 @@ describe("events", () => {
     expect(() =>
       db.$client
         .prepare(
-          `INSERT INTO events (
-            id,
-            thread_id,
-            scope_kind,
-            turn_id,
-            sequence,
-            type,
-            item_id,
-            item_kind,
-            data,
-            created_at
-          )
-          VALUES (
-            'evt_bad_scope_shape',
-            ?,
-            'turn',
-            NULL,
-            1,
-            'system/error',
-            NULL,
-            NULL,
-            '{}',
-            1
-          )`,
+          `INSERT INTO events (id, thread_id, scope_kind, turn_id, sequence, type, item_id, item_kind, data, created_at)
+           VALUES ('evt_bad_scope_shape', ?, 'turn', NULL, 1, 'system/error', NULL, NULL, '{}', 1)`,
         )
         .run(thread.id),
     ).toThrow(/events_scope_shape_check|CHECK constraint failed/);
@@ -432,30 +465,24 @@ describe("events", () => {
   it("deduplicates on (threadId, sequence)", () => {
     const { db, thread } = setup();
 
-    const result1 = insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "system/error", {
-        data: { message: "first" },
-      }),
-    ]);
+    expect(
+      insertThreadEvents(db, [
+        makeEventInput(thread.id, 1, "system/error", {
+          data: { message: "first" },
+        }),
+      ]),
+    ).toEqual({ insertedCount: 1, insertedInputIndexes: [0] });
 
-    expect(result1).toEqual({
-      insertedCount: 1,
-      insertedInputIndexes: [0],
-    });
-
-    const result2 = insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "system/error", {
-        data: { message: "duplicate" },
-      }),
-      makeEventInput(thread.id, 2, "system/error", {
-        data: { message: "new" },
-      }),
-    ]);
-
-    expect(result2).toEqual({
-      insertedCount: 1,
-      insertedInputIndexes: [1],
-    });
+    expect(
+      insertThreadEvents(db, [
+        makeEventInput(thread.id, 1, "system/error", {
+          data: { message: "duplicate" },
+        }),
+        makeEventInput(thread.id, 2, "system/error", {
+          data: { message: "new" },
+        }),
+      ]),
+    ).toEqual({ insertedCount: 1, insertedInputIndexes: [1] });
 
     const all = listEvents(db, { threadId: thread.id });
     expect(all).toHaveLength(2);
@@ -471,35 +498,19 @@ describe("events", () => {
       }),
     ]);
 
-    const result = db.transaction(
-      (tx) =>
-        appendDaemonEventsInTransaction(tx, [
-          {
-            threadId: thread.id,
-            type: "system/error",
-            ...daemonThreadEventFields,
-            data: JSON.stringify({ message: "first daemon" }),
-          },
-          {
-            threadId: thread.id,
-            type: "system/error",
-            ...daemonThreadEventFields,
-            data: JSON.stringify({ message: "second daemon" }),
-          },
-        ]),
-      { behavior: "immediate" },
-    );
-
-    expect(result).toEqual({
+    expect(
+      appendDaemon(db, [
+        makeDaemonInput(thread.id, "system/error", {
+          data: { message: "first daemon" },
+        }),
+        makeDaemonInput(thread.id, "system/error", {
+          data: { message: "second daemon" },
+        }),
+      ]),
+    ).toEqual({
       acceptedEvents: [
-        {
-          threadId: thread.id,
-          sequence: 6,
-        },
-        {
-          threadId: thread.id,
-          sequence: 7,
-        },
+        { threadId: thread.id, sequence: 6 },
+        { threadId: thread.id, sequence: 7 },
       ],
       insertedInputIndexes: [0, 1],
       reopenedInputIndexes: [],
@@ -507,12 +518,8 @@ describe("events", () => {
     });
     expect(listEvents(db, { threadId: thread.id })).toMatchObject([
       { sequence: 5 },
-      {
-        sequence: 6,
-      },
-      {
-        sequence: 7,
-      },
+      { sequence: 6 },
+      { sequence: 7 },
     ]);
   });
 
@@ -521,133 +528,55 @@ describe("events", () => {
     const turnId = "turn-denied-approval";
     const itemId = "command-denied-approval";
 
+    const commandItem = (
+      providerThreadId: string,
+      type: "item/started" | "item/completed",
+    ) =>
+      makeDaemonInput(thread.id, type, {
+        turnId,
+        itemId,
+        itemKind: "commandExecution",
+        providerThreadId,
+        data: {
+          providerThreadId,
+          item: {
+            type: "commandExecution",
+            id: itemId,
+            command: "false",
+            cwd: "/tmp/project",
+            ...(type === "item/started"
+              ? { status: "pending" }
+              : { status: "interrupted", approvalStatus: "denied" }),
+          },
+        },
+      });
+
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "turn/started", {
-        turnId: turnId,
+        turnId,
         providerThreadId: "provider-thread-denied-approval",
-        data: {
-          providerThreadId: "provider-thread-denied-approval",
-        },
+        data: { providerThreadId: "provider-thread-denied-approval" },
       }),
       {
-        threadId: thread.id,
+        ...commandItem("provider-thread-denied-approval", "item/started"),
         sequence: 2,
-        type: "item/started",
-        scope: turnScope(turnId),
-        itemId,
-        itemKind: "commandExecution",
-        parentToolCallId: null,
-        providerThreadId: "provider-thread-denied-approval",
-        data: JSON.stringify({
-          providerThreadId: "provider-thread-denied-approval",
-          item: {
-            type: "commandExecution",
-            id: itemId,
-            command: "false",
-            cwd: "/tmp/project",
-            status: "pending",
-          },
-        }),
       },
       {
-        threadId: thread.id,
+        ...commandItem("provider-thread-denied-approval", "item/completed"),
         sequence: 3,
-        type: "item/completed",
-        scope: turnScope(turnId),
-        itemId,
-        itemKind: "commandExecution",
-        parentToolCallId: null,
-        providerThreadId: "provider-thread-denied-approval",
-        data: JSON.stringify({
-          providerThreadId: "provider-thread-denied-approval",
-          item: {
-            type: "commandExecution",
-            id: itemId,
-            command: "false",
-            cwd: "/tmp/project",
-            status: "interrupted",
-            approvalStatus: "denied",
-          },
-        }),
       },
     ]);
 
-    const result = db.transaction(
-      (tx) =>
-        appendDaemonEventsInTransaction(tx, [
-          {
-            threadId: thread.id,
-            environmentId: null,
-            type: "item/completed",
-            scope: turnScope(turnId),
-            itemId,
-            itemKind: "commandExecution",
-            parentToolCallId: null,
-            providerThreadId: "provider-thread-denied-approval",
-            data: JSON.stringify({
-              providerThreadId: "provider-thread-denied-approval",
-              item: {
-                type: "commandExecution",
-                id: itemId,
-                command: "false",
-                cwd: "/tmp/project",
-                status: "interrupted",
-                approvalStatus: "denied",
-              },
-            }),
-          },
-          {
-            threadId: thread.id,
-            environmentId: null,
-            type: "item/started",
-            scope: turnScope(turnId),
-            itemId,
-            itemKind: "commandExecution",
-            parentToolCallId: null,
-            providerThreadId: "provider-thread-after-restart",
-            data: JSON.stringify({
-              providerThreadId: "provider-thread-after-restart",
-              item: {
-                type: "commandExecution",
-                id: itemId,
-                command: "false",
-                cwd: "/tmp/project",
-                status: "pending",
-              },
-            }),
-          },
-          {
-            threadId: thread.id,
-            environmentId: null,
-            type: "item/completed",
-            scope: turnScope(turnId),
-            itemId,
-            itemKind: "commandExecution",
-            parentToolCallId: null,
-            providerThreadId: "provider-thread-after-restart",
-            data: JSON.stringify({
-              providerThreadId: "provider-thread-after-restart",
-              item: {
-                type: "commandExecution",
-                id: itemId,
-                command: "false",
-                cwd: "/tmp/project",
-                status: "interrupted",
-                approvalStatus: "denied",
-              },
-            }),
-          },
-          {
-            threadId: thread.id,
-            type: "system/error",
-            ...daemonThreadEventFields,
-            data: JSON.stringify({ message: "neighbor persisted" }),
-          },
-        ]),
-      { behavior: "immediate" },
-    );
-
-    expect(result).toEqual({
+    expect(
+      appendDaemon(db, [
+        commandItem("provider-thread-denied-approval", "item/completed"),
+        commandItem("provider-thread-after-restart", "item/started"),
+        commandItem("provider-thread-after-restart", "item/completed"),
+        makeDaemonInput(thread.id, "system/error", {
+          data: { message: "neighbor persisted" },
+        }),
+      ]),
+    ).toEqual({
       acceptedEvents: [
         { threadId: thread.id, sequence: 4 },
         { threadId: thread.id, sequence: 5 },
@@ -662,12 +591,7 @@ describe("events", () => {
       { sequence: 2, type: "item/started", itemId },
       { sequence: 3, type: "item/completed", itemId },
       { sequence: 4, type: "item/started", itemId, turnId },
-      {
-        sequence: 5,
-        type: "item/completed",
-        itemId,
-        turnId,
-      },
+      { sequence: 5, type: "item/completed", itemId, turnId },
       { sequence: 6, type: "system/error" },
     ]);
   });
@@ -694,92 +618,38 @@ describe("events", () => {
       taskStatus: "completed" as const,
     };
 
-    insertThreadEvents(db, [
-      {
-        threadId: thread.id,
-        sequence: 1,
-        type: "turn/started",
-        scope: turnScope(turnId),
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        providerThreadId,
-        data: JSON.stringify({ providerThreadId }),
-      },
-      {
-        threadId: thread.id,
-        sequence: 2,
-        type: "item/started",
-        scope: turnScope(turnId),
-        itemId,
-        itemKind: "backgroundTask",
-        parentToolCallId: null,
-        providerThreadId,
-        data: JSON.stringify({ providerThreadId, item: backgroundItem }),
-      },
-      {
-        threadId: thread.id,
-        sequence: 3,
-        type: "item/backgroundTask/completed",
-        scope: threadScope(),
-        itemId,
-        itemKind: "backgroundTask",
-        parentToolCallId: null,
-        providerThreadId,
-        data: JSON.stringify({
-          providerThreadId,
-          item: completedBackgroundItem,
-        }),
-      },
-    ]);
+    const startedEvent = makeDaemonInput(thread.id, "item/started", {
+      turnId,
+      itemId,
+      itemKind: "backgroundTask",
+      providerThreadId,
+      data: { providerThreadId, item: backgroundItem },
+    });
 
-    const result = db.transaction(
-      (tx) =>
-        appendDaemonEventsInTransaction(tx, [
-          {
-            threadId: thread.id,
-            environmentId: null,
-            type: "item/backgroundTask/completed",
-            scope: threadScope(),
-            itemId,
-            itemKind: "backgroundTask",
-            parentToolCallId: null,
-            providerThreadId,
-            data: JSON.stringify({
-              providerThreadId,
-              item: completedBackgroundItem,
-            }),
-          },
-          {
-            threadId: thread.id,
-            environmentId: null,
-            type: "item/started",
-            scope: turnScope(turnId),
-            itemId,
-            itemKind: "backgroundTask",
-            parentToolCallId: null,
-            providerThreadId,
-            data: JSON.stringify({ providerThreadId, item: backgroundItem }),
-          },
-          {
-            threadId: thread.id,
-            environmentId: null,
-            type: "item/backgroundTask/completed",
-            scope: threadScope(),
-            itemId,
-            itemKind: "backgroundTask",
-            parentToolCallId: null,
-            providerThreadId,
-            data: JSON.stringify({
-              providerThreadId,
-              item: completedBackgroundItem,
-            }),
-          },
-        ]),
-      { behavior: "immediate" },
+    const completedEvent = makeDaemonInput(
+      thread.id,
+      "item/backgroundTask/completed",
+      {
+        itemId,
+        itemKind: "backgroundTask",
+        providerThreadId,
+        data: { providerThreadId, item: completedBackgroundItem },
+      },
     );
 
-    expect(result).toEqual({
+    insertThreadEvents(db, [
+      makeEventInput(thread.id, 1, "turn/started", {
+        turnId,
+        providerThreadId,
+        data: { providerThreadId },
+      }),
+      { ...startedEvent, sequence: 2 },
+      { ...completedEvent, sequence: 3 },
+    ]);
+
+    expect(
+      appendDaemon(db, [completedEvent, startedEvent, completedEvent]),
+    ).toEqual({
       acceptedEvents: [
         { threadId: thread.id, sequence: 4 },
         { threadId: thread.id, sequence: 5 },
@@ -793,40 +663,27 @@ describe("events", () => {
   it("skips turn/started when a daemon replays an already-committed batch", () => {
     const { db, thread } = setup();
 
-    const turnStarted = {
-      threadId: thread.id,
-      type: "turn/started" as const,
-      ...createTurnEventFields({ turnId: "turn_replayed" }),
-      environmentId: null,
+    const turnStarted = makeDaemonInput(thread.id, "turn/started", {
+      turnId: "turn_replayed",
       providerThreadId: "provider_thr_replayed",
-      data: JSON.stringify({
+      data: {
         providerThreadId: "provider_thr_replayed",
         turnId: "turn_replayed",
-      }),
-    };
+      },
+    });
 
-    const turnCompleted = {
-      threadId: thread.id,
-      type: "turn/completed" as const,
-      ...createTurnEventFields({ turnId: "turn_replayed" }),
-      environmentId: null,
+    const turnCompleted = makeDaemonInput(thread.id, "turn/completed", {
+      turnId: "turn_replayed",
       providerThreadId: "provider_thr_replayed",
-      data: JSON.stringify({
+      data: {
         providerThreadId: "provider_thr_replayed",
         status: "completed",
         turnId: "turn_replayed",
-      }),
-    };
+      },
+    });
 
-    const first = db.transaction(
-      (tx) => appendDaemonEventsInTransaction(tx, [turnStarted, turnCompleted]),
-      { behavior: "immediate" },
-    );
-
-    const replay = db.transaction(
-      (tx) => appendDaemonEventsInTransaction(tx, [turnStarted, turnCompleted]),
-      { behavior: "immediate" },
-    );
+    const first = appendDaemon(db, [turnStarted, turnCompleted]);
+    const replay = appendDaemon(db, [turnStarted, turnCompleted]);
 
     expect(first.insertedInputIndexes).toEqual([0, 1]);
     expect(replay).toEqual({
@@ -843,207 +700,143 @@ describe("events", () => {
   it("skips a turn/started repeated inside one daemon batch", () => {
     const { db, thread } = setup();
 
-    const turnStarted = {
-      threadId: thread.id,
-      type: "turn/started" as const,
-      ...createTurnEventFields({ turnId: "turn_twice" }),
-      environmentId: null,
+    const turnStarted = makeDaemonInput(thread.id, "turn/started", {
+      turnId: "turn_twice",
       providerThreadId: "provider_thr_twice",
-      data: JSON.stringify({
-        providerThreadId: "provider_thr_twice",
-        turnId: "turn_twice",
-      }),
-    };
+      data: { providerThreadId: "provider_thr_twice", turnId: "turn_twice" },
+    });
 
-    const result = db.transaction(
-      (tx) => appendDaemonEventsInTransaction(tx, [turnStarted, turnStarted]),
-      { behavior: "immediate" },
-    );
-
+    const result = appendDaemon(db, [turnStarted, turnStarted]);
     expect(result.insertedInputIndexes).toEqual([0]);
     expect(
       listEvents(db, { threadId: thread.id }).map((event) => event.type),
     ).toEqual(["turn/started"]);
   });
 
-  it("rejects daemon turn-scoped events before turn/started is stored", () => {
-    const { db, thread } = setup();
-
-    expect(() =>
-      db.transaction(
-        (tx) =>
-          appendDaemonEventsInTransaction(tx, [
-            {
-              threadId: thread.id,
-              type: "turn/completed",
-              ...createTurnEventFields({ turnId: "turn_missing" }),
-              environmentId: null,
-              providerThreadId: "provider_thr_missing",
-              data: JSON.stringify({
-                providerThreadId: "provider_thr_missing",
-                status: "completed",
-                turnId: "turn_missing",
-              }),
-            },
-          ]),
-        { behavior: "immediate" },
-      ),
-    ).toThrow(MissingStoredTurnStartedError);
-    expect(listEvents(db, { threadId: thread.id })).toHaveLength(0);
-  });
-
-  it("rejects daemon turn-scoped events before turn/started in the same batch", () => {
-    const { db, thread } = setup();
-
-    expect(() =>
-      db.transaction(
-        (tx) =>
-          appendDaemonEventsInTransaction(tx, [
-            {
-              threadId: thread.id,
-              type: "turn/completed",
-              ...createTurnEventFields({ turnId: "turn_late_start" }),
-              environmentId: null,
-              providerThreadId: "provider_thr_late",
-              data: JSON.stringify({
-                providerThreadId: "provider_thr_late",
-                status: "completed",
-                turnId: "turn_late_start",
-              }),
-            },
-            {
-              threadId: thread.id,
-              type: "turn/started",
-              ...createTurnEventFields({ turnId: "turn_late_start" }),
-              environmentId: null,
-              providerThreadId: "provider_thr_late",
-              data: JSON.stringify({
-                providerThreadId: "provider_thr_late",
-                turnId: "turn_late_start",
-              }),
-            },
-          ]),
-        { behavior: "immediate" },
-      ),
-    ).toThrow(MissingStoredTurnStartedError);
-    expect(listEvents(db, { threadId: thread.id })).toHaveLength(0);
-  });
-
-  it("drops orphan token-usage snapshots with no stored turn/started instead of failing the batch", () => {
-    const { db, thread } = setup();
-
-    const result = db.transaction(
-      (tx) =>
-        appendDaemonEventsInTransaction(tx, [
-          {
-            threadId: thread.id,
-            type: "thread/tokenUsage/updated",
-            ...createTurnEventFields({ turnId: "turn_carried_over" }),
-            environmentId: null,
-            providerThreadId: "provider_thr_resumed",
-            data: createTokenUsageData({
-              totalTokens: 42,
-              modelContextWindow: 200_000,
-            }),
+  it.each([
+    {
+      name: "before turn/started is stored",
+      inputs: (threadId: string) => [
+        makeDaemonInput(threadId, "turn/completed", {
+          turnId: "turn_missing",
+          providerThreadId: "provider_thr_missing",
+          data: {
+            providerThreadId: "provider_thr_missing",
+            status: "completed",
+            turnId: "turn_missing",
           },
-          {
-            threadId: thread.id,
-            type: "turn/started",
-            ...createTurnEventFields({ turnId: "turn_new" }),
-            environmentId: null,
-            providerThreadId: "provider_thr_resumed",
-            data: JSON.stringify({
-              providerThreadId: "provider_thr_resumed",
-              turnId: "turn_new",
-            }),
+        }),
+      ],
+    },
+    {
+      name: "before turn/started in the same batch",
+      inputs: (threadId: string) => [
+        makeDaemonInput(threadId, "turn/completed", {
+          turnId: "turn_late_start",
+          providerThreadId: "provider_thr_late",
+          data: {
+            providerThreadId: "provider_thr_late",
+            status: "completed",
+            turnId: "turn_late_start",
           },
-        ]),
-      { behavior: "immediate" },
+        }),
+        makeDaemonInput(threadId, "turn/started", {
+          turnId: "turn_late_start",
+          providerThreadId: "provider_thr_late",
+          data: {
+            providerThreadId: "provider_thr_late",
+            turnId: "turn_late_start",
+          },
+        }),
+      ],
+    },
+  ])("rejects daemon turn-scoped events $name", ({ inputs }) => {
+    const { db, thread } = setup();
+    expect(() => appendDaemon(db, inputs(thread.id))).toThrow(
+      MissingStoredTurnStartedError,
     );
-
-    expect(result.skippedTurnUnstartedInputIndexes).toEqual([0]);
-    expect(result.insertedInputIndexes).toEqual([1]);
-    expect(
-      listEvents(db, { threadId: thread.id }).map((event) => event.type),
-    ).toEqual(["turn/started"]);
+    expect(listEvents(db, { threadId: thread.id })).toHaveLength(0);
+    expect(getLatestThreadSequence(db, { threadId: thread.id })).toBe(0);
   });
 
-  it("drops orphan provider/unhandled events instead of failing the batch", () => {
-    const { db, thread } = setup();
-
-    const result = db.transaction(
-      (tx) =>
-        appendDaemonEventsInTransaction(tx, [
-          {
-            threadId: thread.id,
-            type: "provider/unhandled",
-            ...createTurnEventFields({ turnId: "auto-compact-1" }),
-            environmentId: null,
+  it.each([
+    {
+      name: "token-usage snapshots",
+      orphan: (threadId: string) =>
+        makeDaemonInput(threadId, "thread/tokenUsage/updated", {
+          turnId: "turn_carried_over",
+          providerThreadId: "provider_thr_resumed",
+          data: createTokenUsageData({
+            totalTokens: 42,
+            modelContextWindow: 200_000,
+          }),
+        }),
+    },
+    {
+      name: "provider/unhandled events",
+      orphan: (threadId: string) =>
+        makeDaemonInput(threadId, "provider/unhandled", {
+          turnId: "auto-compact-1",
+          providerThreadId: "provider_thr_compacting",
+          data: {
             providerThreadId: "provider_thr_compacting",
-            data: JSON.stringify({
-              providerThreadId: "provider_thr_compacting",
-              providerId: "codex",
-              rawType: "sdk/custom",
-              rawEvent: {
-                jsonrpc: "2.0",
-                method: "sdk/message",
-                params: { turnId: "auto-compact-1" },
-              },
-            }),
+            providerId: "codex",
+            rawType: "sdk/custom",
+            rawEvent: {
+              jsonrpc: "2.0",
+              method: "sdk/message",
+              params: { turnId: "auto-compact-1" },
+            },
           },
-          {
-            threadId: thread.id,
-            type: "turn/started",
-            ...createTurnEventFields({ turnId: "turn_after_compaction" }),
-            environmentId: null,
-            providerThreadId: "provider_thr_compacting",
-            data: JSON.stringify({
-              providerThreadId: "provider_thr_compacting",
-              turnId: "turn_after_compaction",
-            }),
-          },
-        ]),
-      { behavior: "immediate" },
-    );
+        }),
+    },
+  ])(
+    "drops orphan $name with no stored turn/started instead of failing the batch",
+    ({ orphan }) => {
+      const { db, thread } = setup();
 
-    expect(result.skippedTurnUnstartedInputIndexes).toEqual([0]);
-    expect(result.insertedInputIndexes).toEqual([1]);
-    expect(
-      listEvents(db, { threadId: thread.id }).map((event) => event.type),
-    ).toEqual(["turn/started"]);
-  });
+      const result = appendDaemon(db, [
+        orphan(thread.id),
+        makeDaemonInput(thread.id, "turn/started", {
+          turnId: "turn_new",
+          providerThreadId: "provider_thr_compacting",
+          data: {
+            providerThreadId: "provider_thr_compacting",
+            turnId: "turn_new",
+          },
+        }),
+      ]);
+
+      expect(result.skippedTurnUnstartedInputIndexes).toEqual([0]);
+      expect(result.insertedInputIndexes).toEqual([1]);
+      expect(result.acceptedEvents).toEqual([
+        { threadId: thread.id, sequence: 1 },
+      ]);
+      expect(result.reopenedInputIndexes).toEqual([]);
+      expect(
+        listEvents(db, { threadId: thread.id }).map((event) => event.type),
+      ).toEqual(["turn/started"]);
+    },
+  );
 
   it("persists neighboring daemon events when accepted input data is malformed", () => {
     const { db, thread } = setup();
 
-    db.transaction(
-      (tx) =>
-        appendDaemonEventsInTransaction(tx, [
-          {
-            threadId: thread.id,
-            type: "turn/started",
-            ...daemonThreadEventFields,
-            scope: turnScope("turn-1"),
-            providerThreadId: "provider-thread-1",
-            data: JSON.stringify({ providerThreadId: "provider-thread-1" }),
-          },
-          {
-            threadId: thread.id,
-            type: "turn/input/accepted",
-            ...daemonThreadEventFields,
-            scope: turnScope("turn-1"),
-            providerThreadId: "provider-thread-1",
-            data: "{malformed-json",
-          },
-          {
-            threadId: thread.id,
-            type: "system/error",
-            ...daemonThreadEventFields,
-            data: JSON.stringify({ message: "neighbor persisted" }),
-          },
-        ]),
-      { behavior: "immediate" },
-    );
+    appendDaemon(db, [
+      makeDaemonInput(thread.id, "turn/started", {
+        turnId: "turn-1",
+        providerThreadId: "provider-thread-1",
+        data: { providerThreadId: "provider-thread-1" },
+      }),
+      makeDaemonInput(thread.id, "turn/input/accepted", {
+        turnId: "turn-1",
+        providerThreadId: "provider-thread-1",
+        data: "{malformed-json",
+      }),
+      makeDaemonInput(thread.id, "system/error", {
+        data: { message: "neighbor persisted" },
+      }),
+    ]);
 
     expect(
       listEvents(db, { threadId: thread.id }).map((event) => event.type),
@@ -1056,9 +849,7 @@ describe("events", () => {
     const parse = vi.spyOn(JSON, "parse");
 
     try {
-      db.transaction((tx) => appendDaemonEventsInTransaction(tx, inputs), {
-        behavior: "immediate",
-      });
+      appendDaemon(db, inputs);
       const parsedData = new Set(parse.mock.calls.map(([text]) => text));
       expect(
         inputs
@@ -1078,11 +869,7 @@ describe("events", () => {
 
   it("indexes copied messages, including legacy rows without an item kind, when a fork copies events", () => {
     const { db, project, thread } = setup();
-
-    const fork = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const fork = createCodexThread(db, project.id);
 
     insertThreadEvents(
       db,
@@ -1111,18 +898,15 @@ describe("events", () => {
     const createdAt = 1_700_000_000_000;
 
     insertThreadEvents(db, [
-      {
-        threadId: thread.id,
-        sequence: 1,
-        type: "system/error",
-        ...threadEventFields,
+      makeEventInput(thread.id, 1, "system/error", {
         createdAt,
-        data: JSON.stringify({ message: "timestamped" }),
-      },
+        data: { message: "timestamped" },
+      }),
     ]);
 
     const [event] = listEvents(db, { threadId: thread.id });
     expect(event?.createdAt).toBe(createdAt);
+    expect(event?.sequence).toBe(1);
   });
 
   it("lists and finds stored event rows with shared DB helpers", () => {
@@ -1147,13 +931,7 @@ describe("events", () => {
         limit: 1,
         threadId: thread.id,
       }),
-    ).toMatchObject([
-      {
-        sequence: 2,
-        type: "system/error",
-      },
-    ]);
-
+    ).toMatchObject([{ sequence: 2, type: "system/error" }]);
     expect(
       listStoredEventRows(db, {
         beforeSequence: 3,
@@ -1165,24 +943,16 @@ describe("events", () => {
       { sequence: 2, type: "system/error" },
       { sequence: 1, type: "system/error" },
     ]);
-
-    expect(
-      listStoredEventRows(db, {
-        threadId: thread.id,
-        types: [],
-      }),
-    ).toEqual([]);
-
+    expect(listStoredEventRows(db, { threadId: thread.id, types: [] })).toEqual(
+      [],
+    );
     expect(
       findStoredEventRow(db, {
         afterSequence: 1,
         threadId: thread.id,
         type: "system/error",
       }),
-    ).toMatchObject({
-      sequence: 2,
-      type: "system/error",
-    });
+    ).toMatchObject({ sequence: 2, type: "system/error" });
   });
 
   it("returns the same type-filtered rows with and without a limit", () => {
@@ -1197,20 +967,19 @@ describe("events", () => {
     const rotation = [...types, "thread/compacted"] as const;
     insertThreadEvents(
       db,
-      Array.from({ length: 24 }, (_, index) => ({
-        threadId: thread.id,
-        sequence: index + 1,
-        type: rotation[index % rotation.length],
-        ...threadEventFields,
-        data: "{}",
-      })),
+      Array.from({ length: 24 }, (_, index) =>
+        makeEventInput(
+          thread.id,
+          index + 1,
+          rotation[index % rotation.length]!,
+        ),
+      ),
     );
 
     expect(
-      listStoredEventRows(db, {
-        threadId: thread.id,
-        types: [...types],
-      }).map((row) => row.sequence),
+      listStoredEventRows(db, { threadId: thread.id, types: [...types] }).map(
+        (row) => row.sequence,
+      ),
     ).toEqual(
       Array.from({ length: 24 }, (_, index) => index + 1).filter(
         (sequence) => sequence % rotation.length !== 0,
@@ -1281,9 +1050,7 @@ describe("events", () => {
         turnId: "turn-1",
         itemId: "msg_1",
         itemKind: "agentMessage",
-        data: {
-          item: { id: "msg_1", type: "agentMessage", text: "" },
-        },
+        data: { item: { id: "msg_1", type: "agentMessage", text: "" } },
       }),
     ]);
 
@@ -1299,9 +1066,7 @@ describe("events", () => {
     const { db, thread } = setup();
 
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "turn/started", {
-        turnId: "turn-root",
-      }),
+      makeEventInput(thread.id, 1, "turn/started", { turnId: "turn-root" }),
       makeEventInput(thread.id, 2, "thread/contextWindowUsage/updated", {
         turnId: "turn-root",
         data: createContextWindowUsageData({
@@ -1343,13 +1108,14 @@ describe("events", () => {
 
     const appendUsage = (sequence: number, contextWindowUsage: object) => {
       insertThreadEvents(db, [
-        {
-          threadId: thread.id,
+        makeEventInput(
+          thread.id,
           sequence,
-          type: "thread/contextWindowUsage/updated",
-          ...threadEventFields,
-          data: JSON.stringify({ contextWindowUsage }),
-        },
+          "thread/contextWindowUsage/updated",
+          {
+            data: { contextWindowUsage },
+          },
+        ),
       ]);
     };
 
@@ -1403,83 +1169,46 @@ describe("events", () => {
   it("lists bounded request-position hints without interpreting input", () => {
     const { db, thread } = setup();
 
+    const req = (
+      sequence: number,
+      initiator: string,
+      input: unknown,
+      target?: unknown,
+    ) =>
+      makeEventInput(thread.id, sequence, "client/turn/requested", {
+        data: { initiator, input, ...(target !== undefined ? { target } : {}) },
+      });
+
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "client/turn/requested", {
-        data: {
-          initiator: "user",
-          input: textInput("user message"),
-          target: { kind: "new-turn" },
-        },
+      req(1, "user", textInput("user message"), { kind: "new-turn" }),
+      req(2, "system", textInput("system message"), { kind: "new-turn" }),
+      req(3, "user", textInput("accepted steer"), {
+        kind: "auto",
+        expectedTurnId: "turn-1",
       }),
-      makeEventInput(thread.id, 2, "client/turn/requested", {
-        data: {
-          initiator: "system",
-          input: textInput("system message"),
-          target: { kind: "new-turn" },
-        },
+      req(4, "user", textInput("auto new turn"), {
+        kind: "auto",
+        expectedTurnId: null,
       }),
-      makeEventInput(thread.id, 3, "client/turn/requested", {
-        data: {
-          initiator: "user",
-          input: textInput("accepted steer"),
-          target: { kind: "auto", expectedTurnId: "turn-1" },
-        },
+      req(5, "user", textInput("explicit steer"), {
+        kind: "steer",
+        expectedTurnId: "turn-1",
       }),
-      makeEventInput(thread.id, 4, "client/turn/requested", {
-        data: {
-          initiator: "user",
-          input: textInput("auto new turn"),
-          target: { kind: "auto", expectedTurnId: null },
-        },
+      req(6, "user", textInput(""), { kind: "new-turn" }),
+      req(7, "user", [{ type: "localImage", path: "/tmp/image.png" }], {
+        kind: "thread-start",
       }),
-      makeEventInput(thread.id, 5, "client/turn/requested", {
-        data: {
-          initiator: "user",
-          input: textInput("explicit steer"),
-          target: { kind: "steer", expectedTurnId: "turn-1" },
-        },
+      req(8, "user", textInput("legacy target")),
+      req(
+        9,
+        "user",
+        [{ type: "image", url: "https://example.com/image.png" }],
+        { kind: "new-turn" },
+      ),
+      req(10, "user", [{ type: "localFile", path: "/tmp/input.txt" }], {
+        kind: "new-turn",
       }),
-      makeEventInput(thread.id, 6, "client/turn/requested", {
-        data: {
-          initiator: "user",
-          input: textInput(""),
-          target: { kind: "new-turn" },
-        },
-      }),
-      makeEventInput(thread.id, 7, "client/turn/requested", {
-        data: {
-          initiator: "user",
-          input: [{ type: "localImage", path: "/tmp/image.png" }],
-          target: { kind: "thread-start" },
-        },
-      }),
-      makeEventInput(thread.id, 8, "client/turn/requested", {
-        data: {
-          initiator: "user",
-          input: textInput("legacy target"),
-        },
-      }),
-      makeEventInput(thread.id, 9, "client/turn/requested", {
-        data: {
-          initiator: "user",
-          input: [{ type: "image", url: "https://example.com/image.png" }],
-          target: { kind: "new-turn" },
-        },
-      }),
-      makeEventInput(thread.id, 10, "client/turn/requested", {
-        data: {
-          initiator: "user",
-          input: [{ type: "localFile", path: "/tmp/input.txt" }],
-          target: { kind: "new-turn" },
-        },
-      }),
-      makeEventInput(thread.id, 11, "client/turn/requested", {
-        data: {
-          initiator: "agent",
-          input: textInput("agent message"),
-          target: { kind: "new-turn" },
-        },
-      }),
+      req(11, "agent", textInput("agent message"), { kind: "new-turn" }),
     ]);
 
     expect(
@@ -1489,19 +1218,7 @@ describe("events", () => {
         sequenceStart: 0,
         threadId: thread.id,
       }),
-    ).toEqual([
-      { sequence: 11 },
-      { sequence: 10 },
-      { sequence: 9 },
-      { sequence: 8 },
-      { sequence: 7 },
-      { sequence: 6 },
-      { sequence: 5 },
-      { sequence: 4 },
-      { sequence: 3 },
-      { sequence: 2 },
-    ]);
-
+    ).toEqual(Array.from({ length: 10 }, (_, i) => ({ sequence: 11 - i })));
     expect(
       listTimelineWindowHintsDescending(db, {
         beforeSequence: 100,
@@ -1548,7 +1265,7 @@ describe("events", () => {
       const sample = (beforeSequence: number): number => {
         const times: number[] = [];
 
-        for (let sample = 0; sample < 10; sample += 1) {
+        for (let iteration = 0; iteration < 10; iteration += 1) {
           const start = performance.now();
 
           const hints = listTimelineWindowHintsDescending(db, {
@@ -1584,34 +1301,26 @@ describe("events", () => {
       sequence: number,
       requestId: string,
       expectedTurnId: string,
-    ): InsertEventInput => ({
-      threadId: thread.id,
-      sequence,
-      type: "client/turn/requested",
-      ...threadEventFields,
-      data: JSON.stringify({
-        initiator: "user",
-        requestId,
-        input: textInput(`steer ${sequence}`),
-        target: { kind: "steer", expectedTurnId },
-      }),
-    });
+    ) =>
+      makeEventInput(thread.id, sequence, "client/turn/requested", {
+        data: {
+          initiator: "user",
+          requestId,
+          input: textInput(`steer ${sequence}`),
+          target: { kind: "steer", expectedTurnId },
+        },
+      });
 
     const accepted = (
       sequence: number,
       clientRequestId: string,
       turnId: string,
-    ): InsertEventInput => ({
-      threadId: thread.id,
-      sequence,
-      type: "turn/input/accepted",
-      scope: turnScope(turnId),
-      providerThreadId: "provider-1",
-      itemId: null,
-      itemKind: null,
-      parentToolCallId: null,
-      data: JSON.stringify({ clientRequestId }),
-    });
+    ) =>
+      makeEventInput(thread.id, sequence, "turn/input/accepted", {
+        turnId,
+        providerThreadId: "provider-1",
+        data: { clientRequestId },
+      });
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "client/turn/requested", {
@@ -1734,44 +1443,25 @@ describe("events", () => {
       const { db, thread } = setup();
 
       const rows: InsertEventInput[] = [
-        {
-          threadId: thread.id,
-          sequence: 1,
-          type: "turn/started",
-          ...createTurnEventFields({ turnId: "turn-a" }),
-          data: "{}",
-        },
-        {
-          threadId: thread.id,
-          sequence: 2,
-          type: "item/started",
-          scope: turnScope("turn-a"),
+        makeEventInput(thread.id, 1, "turn/started", { turnId: "turn-a" }),
+        makeEventInput(thread.id, 2, "item/started", {
+          turnId: "turn-a",
           itemId: "call-a",
           itemKind: "toolCall",
-          parentToolCallId: null,
-          data: "{}",
-        },
-        {
-          threadId: thread.id,
-          sequence: 3,
-          type: "client/turn/requested",
-          ...threadEventFields,
-          data: JSON.stringify({
+        }),
+        makeEventInput(thread.id, 3, "client/turn/requested", {
+          data: {
             initiator: "user",
             input: textInput("user message"),
             target: { kind: "new-turn" },
-          }),
-        },
-        {
-          threadId: thread.id,
-          sequence: 4,
-          type: "item/started",
-          scope: turnScope("nested-a"),
+          },
+        }),
+        makeEventInput(thread.id, 4, "item/started", {
+          turnId: "nested-a",
           itemId: "child-a",
           itemKind: "agentMessage",
           parentToolCallId: "call-a",
-          data: "{}",
-        },
+        }),
       ];
 
       insertThreadEvents(
@@ -1793,9 +1483,7 @@ describe("events", () => {
   it("updates the parented boundary when nested history appears or is removed", () => {
     const { db, thread } = setup();
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "turn/started", {
-        turnId: "root",
-      }),
+      makeEventInput(thread.id, 1, "turn/started", { turnId: "root" }),
       makeEventInput(thread.id, 2, "item/started", {
         turnId: "root",
         itemId: "parent",
@@ -1865,7 +1553,6 @@ describe("events", () => {
         threadId: thread.id,
       }).map((row) => row.sequence),
     ).toEqual([3]);
-
     expect(
       listStoredTimelineWindowEventRows(db, {
         excludedTypes: [],
@@ -1874,7 +1561,6 @@ describe("events", () => {
         threadId: thread.id,
       }).map((row) => row.sequence),
     ).toEqual([2, 3, 4]);
-
     expect(
       listStoredTimelineWindowEventRows(db, {
         beforeSequence: 4,
@@ -1888,45 +1574,29 @@ describe("events", () => {
   it("skips superseded backgroundTask progress snapshots in timeline reads", () => {
     const { db, thread } = setup();
 
-    const taskData = (itemId: string, status: "pending" | "completed") =>
-      backgroundTaskDataJson({
-        itemId,
-        itemStatus: status,
-        taskStatus: status === "pending" ? "running" : "completed",
-      });
-
-    const progress = (sequence: number, itemId: string) => ({
-      threadId: thread.id,
-      sequence,
-      scope: threadScope(),
-      type: "item/backgroundTask/progress" as const,
-      itemId,
-      itemKind: "backgroundTask" as const,
-      parentToolCallId: null,
-      data: taskData(itemId, "pending"),
-    });
-
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/started", {
-        turnId: "turn-1",
+      makeBgTaskEvent(thread.id, 1, "item/started", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-1", "pending"),
-      }),
-      makeEventInput(thread.id, 2, "item/started", {
         turnId: "turn-1",
-        itemId: "task:wf-2",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-2", "pending"),
       }),
-      progress(3, "task:wf-1"),
-      progress(4, "task:wf-1"),
-      progress(5, "task:wf-2"),
-      progress(6, "task:wf-1"),
-      makeEventInput(thread.id, 7, "item/backgroundTask/completed", {
+      makeBgTaskEvent(thread.id, 2, "item/started", {
         itemId: "task:wf-2",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-2", "completed"),
+        turnId: "turn-1",
+      }),
+      makeBgTaskEvent(thread.id, 3, "item/backgroundTask/progress", {
+        itemId: "task:wf-1",
+      }),
+      makeBgTaskEvent(thread.id, 4, "item/backgroundTask/progress", {
+        itemId: "task:wf-1",
+      }),
+      makeBgTaskEvent(thread.id, 5, "item/backgroundTask/progress", {
+        itemId: "task:wf-2",
+      }),
+      makeBgTaskEvent(thread.id, 6, "item/backgroundTask/progress", {
+        itemId: "task:wf-1",
+      }),
+      makeBgTaskEvent(thread.id, 7, "item/backgroundTask/completed", {
+        itemId: "task:wf-2",
       }),
     ]);
 
@@ -1987,76 +1657,39 @@ describe("events", () => {
   it("omits redundant structural completions and unused payload fields", () => {
     const { db, thread } = setup();
 
+    const toolEvent = (
+      sequence: number,
+      type: "item/started" | "item/completed",
+      id: string,
+      extra: Record<string, unknown>,
+    ) =>
+      makeEventInput(thread.id, sequence, type, {
+        turnId: "turn-1",
+        itemId: id,
+        itemKind: "toolCall",
+        data: { item: { type: "toolCall", id, tool: "fixture", ...extra } },
+      });
+
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/started", {
-        turnId: "turn-1",
-        itemId: "tool-1",
-        itemKind: "toolCall",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "tool-1",
-            tool: "fixture",
-            arguments: { prompt: "large input" },
-            status: "pending",
-          },
-        },
+      toolEvent(1, "item/started", "tool-1", {
+        arguments: { prompt: "large input" },
+        status: "pending",
       }),
-      makeEventInput(thread.id, 2, "item/completed", {
-        turnId: "turn-1",
-        itemId: "tool-1",
-        itemKind: "toolCall",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "tool-1",
-            tool: "fixture",
-            status: "completed",
-            result: "large output",
-          },
-        },
+      toolEvent(2, "item/completed", "tool-1", {
+        status: "completed",
+        result: "large output",
       }),
-      makeEventInput(thread.id, 3, "item/completed", {
-        turnId: "turn-1",
-        itemId: "tool-2",
-        itemKind: "toolCall",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "tool-2",
-            tool: "fixture",
-            status: "completed",
-            result: "completion without a start",
-          },
-        },
+      toolEvent(3, "item/completed", "tool-2", {
+        status: "completed",
+        result: "completion without a start",
       }),
-      makeEventInput(thread.id, 4, "item/started", {
-        turnId: "turn-1",
-        itemId: "tool-3",
-        itemKind: "toolCall",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "tool-3",
-            tool: "fixture",
-            arguments: { prompt: "failing input" },
-            status: "pending",
-          },
-        },
+      toolEvent(4, "item/started", "tool-3", {
+        arguments: { prompt: "failing input" },
+        status: "pending",
       }),
-      makeEventInput(thread.id, 5, "item/completed", {
-        turnId: "turn-1",
-        itemId: "tool-3",
-        itemKind: "toolCall",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "tool-3",
-            tool: "fixture",
-            status: "failed",
-            error: "large failure output",
-          },
-        },
+      toolEvent(5, "item/completed", "tool-3", {
+        status: "failed",
+        error: "large failure output",
       }),
     ]);
 
@@ -2100,7 +1733,6 @@ describe("events", () => {
         },
       },
     ]);
-
     db.$client.close();
   });
 
@@ -2109,58 +1741,22 @@ describe("events", () => {
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "client/turn/requested", {
-        data: {
-          direction: "outbound",
-          requestId: "creq_23456789ab",
-          source: "tell",
-          initiator: "user",
-          input: textInput("first"),
-          target: { kind: "new-turn" },
-          request: { method: "turn/start", params: {} },
-          execution: {
-            model: "gpt-5",
-            reasoningLevel: "medium",
-            permissionMode: "workspace-write",
-            source: "client/turn/requested",
-            serviceTier: "auto",
-          },
-        },
+        data: clientTurnRequestData("creq_23456789ab", "first"),
       }),
       makeEventInput(thread.id, 2, "client/turn/requested", {
-        data: {
-          direction: "outbound",
-          requestId: "creq_23456789ac",
-          source: "tell",
-          initiator: "user",
-          input: textInput("second"),
-          target: { kind: "new-turn" },
-          request: { method: "turn/start", params: {} },
-          execution: {
-            model: "gpt-5",
-            reasoningLevel: "medium",
-            permissionMode: "workspace-write",
-            source: "client/turn/requested",
-            serviceTier: "auto",
-          },
-        },
+        data: clientTurnRequestData("creq_23456789ac", "second"),
       }),
       makeEventInput(thread.id, 3, "turn/input/accepted", {
         turnId: "turn-1",
-        data: {
-          clientRequestId: "creq_23456789ab",
-        },
+        data: { clientRequestId: "creq_23456789ab" },
       }),
       makeEventInput(thread.id, 4, "turn/input/accepted", {
         turnId: "turn-2",
-        data: {
-          clientRequestId: "creq_23456789ad",
-        },
+        data: { clientRequestId: "creq_23456789ad" },
       }),
       makeEventInput(thread.id, 5, "turn/input/accepted", {
         turnId: "turn-3",
-        data: {
-          clientRequestId: "creq_23456789ac",
-        },
+        data: { clientRequestId: "creq_23456789ac" },
       }),
     ]);
 
@@ -2204,32 +1800,22 @@ describe("events", () => {
 
   it("lists only the latest goal-state row per thread, legacy and extension rows alike", () => {
     const { db, project, thread } = setup();
+    const otherThread = createCodexThread(db, project.id);
+    const unrelatedStateThread = createCodexThread(db, project.id);
+    const noStateThread = createCodexThread(db, project.id);
 
-    const otherThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
-
-    const unrelatedStateThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
-
-    const noStateThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
+    const goalPayload = (objective: string, n: number) => ({
+      objective,
+      status: "active",
+      tokenBudget: null,
+      tokensUsed: n,
+      timeUsedSeconds: n,
     });
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "thread/goal/updated", {
         providerThreadId: "provider-thread-1",
-        data: {
-          objective: "Old goal",
-          status: "active",
-          tokenBudget: null,
-          tokensUsed: 1,
-          timeUsedSeconds: 1,
-        },
+        data: goalPayload("Old goal", 1),
       }),
       makeEventInput(thread.id, 2, "thread/goal/cleared", {
         providerThreadId: "provider-thread-1",
@@ -2237,25 +1823,13 @@ describe("events", () => {
       }),
       makeEventInput(otherThread.id, 1, "thread/goal/updated", {
         providerThreadId: "provider-thread-2",
-        data: {
-          objective: "Active goal",
-          status: "active",
-          tokenBudget: null,
-          tokensUsed: 2,
-          timeUsedSeconds: 2,
-        },
+        data: goalPayload("Active goal", 2),
       }),
       makeEventInput(otherThread.id, 2, "thread/extensionState/updated", {
         providerThreadId: "provider-thread-2",
         data: {
           kind: "provider-codex/goal",
-          payload: {
-            objective: "Newer goal",
-            status: "active",
-            tokenBudget: null,
-            tokensUsed: 3,
-            timeUsedSeconds: 3,
-          },
+          payload: goalPayload("Newer goal", 3),
         },
       }),
       makeEventInput(otherThread.id, 3, "thread/extensionState/updated", {
@@ -2306,22 +1880,20 @@ describe("events", () => {
     function setupLatestState() {
       const { db, thread } = setup();
 
-      const goalState = (sequence: number) => ({
-        threadId: thread.id,
-        sequence,
-        type: "thread/extensionState/updated" as const,
-        ...threadEventFields,
-        providerThreadId: "provider-thread-1",
-        data: JSON.stringify({
-          kind: "provider-codex/goal",
-          payload: { objective: `goal-${sequence}` },
-        }),
-      });
+      const goalState = (sequence: number) =>
+        makeEventInput(thread.id, sequence, "thread/extensionState/updated", {
+          providerThreadId: "provider-thread-1",
+          data: {
+            kind: "provider-codex/goal",
+            payload: { objective: `goal-${sequence}` },
+          },
+        });
 
-      const otherState = (sequence: number) => ({
-        ...goalState(sequence),
-        data: JSON.stringify({ kind: "other-plugin/widget", payload: {} }),
-      });
+      const otherState = (sequence: number) =>
+        makeEventInput(thread.id, sequence, "thread/extensionState/updated", {
+          providerThreadId: "provider-thread-1",
+          data: { kind: "other-plugin/widget", payload: {} },
+        });
 
       const latestSequence = () =>
         listLatestThreadStateEventRowsByThreadIds(db, {
@@ -2358,9 +1930,7 @@ describe("events", () => {
       expect(latestSequence()).toEqual([4]);
 
       insertThreadEvents(db, [
-        makeEventInput(thread.id, 5, "thread/goal/cleared", {
-          data: {},
-        }),
+        makeEventInput(thread.id, 5, "thread/goal/cleared", { data: {} }),
         otherState(6),
       ]);
       expect(latestSequence()).toEqual([5]);
@@ -2381,7 +1951,6 @@ describe("events", () => {
         }),
       );
       insertThreadEvents(db, [goalState(2), otherState(3)]);
-
       expect(latestSequence()).toEqual([2]);
     });
 
@@ -2391,9 +1960,7 @@ describe("events", () => {
 
       insertThreadEvents(db, [goalState(1), goalState(2), otherState(3)]);
       expect(latestSequence()).toEqual([2]);
-
       deleteSequences([2]);
-
       expect(latestSequence()).toEqual([1]);
     });
 
@@ -2403,10 +1970,8 @@ describe("events", () => {
 
       insertThreadEvents(db, [goalState(1), otherState(2), otherState(3)]);
       expect(latestSequence()).toEqual([1]);
-
       deleteSequences([2, 3]);
       insertThreadEvents(db, [goalState(2)]);
-
       expect(latestSequence()).toEqual([2]);
     });
 
@@ -2414,7 +1979,6 @@ describe("events", () => {
       const { db, goalState, otherState, latestSequence } = setupLatestState();
 
       insertThreadEvents(db, [goalState(1), otherState(2)]);
-
       expect(() =>
         db.transaction(() => {
           insertThreadEvents(db, [goalState(3), otherState(4)]);
@@ -2423,7 +1987,6 @@ describe("events", () => {
         }),
       ).toThrow("roll back");
       insertThreadEvents(db, [goalState(3), goalState(4)]);
-
       expect(latestSequence()).toEqual([4]);
     });
 
@@ -2433,7 +1996,6 @@ describe("events", () => {
 
       insertThreadEvents(db, [goalState(1), otherState(2), goalState(3)]);
       expect(latestSequence()).toEqual([3]);
-
       expect(
         listLatestThreadStateEventRowsByThreadIds(db, {
           threadIds: [thread.id],
@@ -2446,11 +2008,7 @@ describe("events", () => {
 
   it("batches latest goal lookups above the SQLite variable limit", () => {
     const { db, project, thread } = setup();
-
-    const finalBatchThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const finalBatchThread = createCodexThread(db, project.id);
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "thread/goal/updated", {
@@ -2461,13 +2019,13 @@ describe("events", () => {
       }),
     ]);
 
-    const threadIds = Array.from({ length: 32_767 }, (_, index) => {
-      if (index === 0) return thread.id;
-
-      if (index === 32_766) return finalBatchThread.id;
-
-      return `thr_missing_goal_${index}`;
-    });
+    const threadIds = Array.from({ length: 32_767 }, (_, index) =>
+      index === 0
+        ? thread.id
+        : index === 32_766
+          ? finalBatchThread.id
+          : `thr_missing_goal_${index}`,
+    );
 
     const rows = listLatestThreadStateEventRowsByThreadIds(db, {
       threadIds,
@@ -2481,11 +2039,7 @@ describe("events", () => {
 
   it("lists only open accepted turn inputs after the latest interruption", () => {
     const { db, project, thread } = setup();
-
-    const otherThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const otherThread = createCodexThread(db, project.id);
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "turn/input/accepted", {
@@ -2525,11 +2079,7 @@ describe("events", () => {
 
   it("lists client turn request rows by thread/request keys", () => {
     const { db, project, thread } = setup();
-
-    const otherThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const otherThread = createCodexThread(db, project.id);
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "client/turn/requested", {
@@ -2589,6 +2139,7 @@ describe("events", () => {
   it("returns the latest matching request before the accepted sequence", () => {
     const { db, thread } = setup();
     const requestId = "creq_23456789ab";
+
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "client/turn/requested", {
         data: clientTurnRequestData(requestId, "first"),
@@ -2626,69 +2177,20 @@ describe("events", () => {
 
   it("lists client turn request ids in range with a storage predicate", () => {
     const { db, project, thread } = setup();
-
-    const otherThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const otherThread = createCodexThread(db, project.id);
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "client/turn/requested", {
-        data: {
-          direction: "outbound",
-          requestId: "creq_23456789ab",
-          source: "tell",
-          initiator: "user",
-          input: textInput("first"),
-          target: { kind: "new-turn" },
-          request: { method: "turn/start", params: {} },
-          execution: {
-            model: "gpt-5",
-            reasoningLevel: "medium",
-            permissionMode: "workspace-write",
-            source: "client/turn/requested",
-            serviceTier: "auto",
-          },
-        },
+        data: clientTurnRequestData("creq_23456789ab", "first"),
       }),
       makeEventInput(thread.id, 2, "system/error", {
         data: { code: "debug", message: "ignored" },
       }),
       makeEventInput(thread.id, 3, "client/turn/requested", {
-        data: {
-          direction: "outbound",
-          requestId: "creq_23456789ac",
-          source: "tell",
-          initiator: "user",
-          input: textInput("second"),
-          target: { kind: "new-turn" },
-          request: { method: "turn/start", params: {} },
-          execution: {
-            model: "gpt-5",
-            reasoningLevel: "medium",
-            permissionMode: "workspace-write",
-            source: "client/turn/requested",
-            serviceTier: "auto",
-          },
-        },
+        data: clientTurnRequestData("creq_23456789ac", "second"),
       }),
       makeEventInput(otherThread.id, 1, "client/turn/requested", {
-        data: {
-          direction: "outbound",
-          requestId: "creq_23456789ad",
-          source: "tell",
-          initiator: "user",
-          input: textInput("other thread"),
-          target: { kind: "new-turn" },
-          request: { method: "turn/start", params: {} },
-          execution: {
-            model: "gpt-5",
-            reasoningLevel: "medium",
-            permissionMode: "workspace-write",
-            source: "client/turn/requested",
-            serviceTier: "auto",
-          },
-        },
+        data: clientTurnRequestData("creq_23456789ad", "other thread"),
       }),
     ]);
 
@@ -2741,9 +2243,7 @@ describe("events", () => {
           scope: turnScope("turn_1"),
           providerThreadId: "provider_thr_1",
           type: "turn/started",
-          data: {
-            providerThreadId: "provider_thr_1",
-          },
+          data: { providerThreadId: "provider_thr_1" },
         }),
       { behavior: "immediate" },
     );
@@ -2771,10 +2271,7 @@ describe("events", () => {
       scope: turnScope("turn_1"),
       providerThreadId: "provider_thr_1",
       type: "turn/completed",
-      data: {
-        providerThreadId: "provider_thr_1",
-        status: "completed",
-      },
+      data: { providerThreadId: "provider_thr_1", status: "completed" },
     });
     expect(getActiveStoredTurnId(db, thread.id)).toBeNull();
     appendStoredThreadEvent(db, noopNotifier, {
@@ -2782,9 +2279,7 @@ describe("events", () => {
       scope: turnScope("turn_1"),
       providerThreadId: "provider_thr_1",
       type: "turn/started",
-      data: {
-        providerThreadId: "provider_thr_1",
-      },
+      data: { providerThreadId: "provider_thr_1" },
     });
     expect(getActiveStoredTurnId(db, thread.id)).toBeNull();
   });
@@ -2792,15 +2287,29 @@ describe("events", () => {
   it("preserves the latest provider thread id after an environment directory update", () => {
     const { db, thread } = setup();
 
-    appendStoredThreadEvent(db, noopNotifier, {
-      threadId: thread.id,
-      scope: threadScope(),
-      providerThreadId: "provider_old",
-      type: "thread/identity",
-      data: {
-        providerThreadId: "provider_old",
-      },
-    });
+    const appendIdentity = (providerThreadId: string) =>
+      appendStoredThreadEvent(db, noopNotifier, {
+        threadId: thread.id,
+        scope: threadScope(),
+        providerThreadId,
+        type: "thread/identity",
+        data: { providerThreadId },
+      });
+
+    const appendClear = (operationId: string) =>
+      appendStoredThreadEvent(db, noopNotifier, {
+        threadId: thread.id,
+        scope: threadScope(),
+        type: "system/operation",
+        data: {
+          operation: THREAD_CONTEXT_CLEAR_OPERATION,
+          operationId,
+          status: "completed",
+          message: "Context cleared",
+        },
+      });
+
+    appendIdentity("provider_old");
     expect(getLastStoredProviderThreadId(db, thread.id)).toBe("provider_old");
 
     appendStoredThreadEvent(db, noopNotifier, {
@@ -2826,48 +2335,14 @@ describe("events", () => {
       scope: turnScope("turn_1"),
       providerThreadId: "provider_old",
       type: "turn/completed",
-      data: {
-        providerThreadId: "provider_old",
-        status: "completed",
-      },
+      data: { providerThreadId: "provider_old", status: "completed" },
     });
     expect(getLastStoredProviderThreadId(db, thread.id)).toBe("provider_old");
-
-    appendStoredThreadEvent(db, noopNotifier, {
-      threadId: thread.id,
-      scope: threadScope(),
-      type: "system/operation",
-      data: {
-        operation: THREAD_CONTEXT_CLEAR_OPERATION,
-        operationId: "evt_context_clear",
-        status: "completed",
-        message: "Context cleared",
-      },
-    });
+    appendClear("evt_context_clear");
     expect(getLastStoredProviderThreadId(db, thread.id)).toBeNull();
-
-    appendStoredThreadEvent(db, noopNotifier, {
-      threadId: thread.id,
-      scope: threadScope(),
-      type: "system/operation",
-      data: {
-        operation: THREAD_CONTEXT_CLEAR_OPERATION,
-        operationId: "evt_context_clear_again",
-        status: "completed",
-        message: "Context cleared",
-      },
-    });
+    appendClear("evt_context_clear_again");
     expect(getLastStoredProviderThreadId(db, thread.id)).toBeNull();
-
-    appendStoredThreadEvent(db, noopNotifier, {
-      threadId: thread.id,
-      scope: threadScope(),
-      providerThreadId: "provider_new",
-      type: "thread/identity",
-      data: {
-        providerThreadId: "provider_new",
-      },
-    });
+    appendIdentity("provider_new");
     expect(getLastStoredProviderThreadId(db, thread.id)).toBe("provider_new");
   });
 
@@ -2896,11 +2371,7 @@ describe("events", () => {
     expect(
       listThreadTurnInterruptionEventStates(db, { threadIds: [thread.id] }),
     ).toEqual([
-      {
-        activeTurnId: null,
-        latestProviderThreadId: null,
-        threadId: thread.id,
-      },
+      { activeTurnId: null, latestProviderThreadId: null, threadId: thread.id },
     ]);
   });
 
@@ -2928,9 +2399,7 @@ describe("events", () => {
 
     expect(getLastStoredProviderThreadId(db, thread.id)).toBe("provider_old");
     expect(
-      getLatestCompletedThreadContextClearSequence(db, {
-        threadId: thread.id,
-      }),
+      getLatestCompletedThreadContextClearSequence(db, { threadId: thread.id }),
     ).toBeNull();
 
     const completedSequence = appendStoredThreadEvent(db, noopNotifier, {
@@ -2952,9 +2421,7 @@ describe("events", () => {
       }),
     ).toBeNull();
     expect(
-      getLatestCompletedThreadContextClearSequence(db, {
-        threadId: thread.id,
-      }),
+      getLatestCompletedThreadContextClearSequence(db, { threadId: thread.id }),
     ).toBe(completedSequence);
     expect(listEvents(db, { threadId: thread.id })).toHaveLength(3);
   });
@@ -2967,9 +2434,7 @@ describe("events", () => {
       scope: turnScope("root_turn"),
       providerThreadId: "provider_thr_1",
       type: "turn/started",
-      data: {
-        providerThreadId: "provider_thr_1",
-      },
+      data: { providerThreadId: "provider_thr_1" },
     });
     appendStoredThreadEvent(db, noopNotifier, {
       threadId: thread.id,
@@ -2981,7 +2446,6 @@ describe("events", () => {
         parentToolCallId: "delegation-1",
       },
     });
-
     expect(getActiveStoredTurnId(db, thread.id)).toBe("root_turn");
 
     appendStoredThreadEvent(db, noopNotifier, {
@@ -2989,22 +2453,14 @@ describe("events", () => {
       scope: turnScope("root_turn"),
       providerThreadId: "provider_thr_1",
       type: "turn/completed",
-      data: {
-        providerThreadId: "provider_thr_1",
-        status: "completed",
-      },
+      data: { providerThreadId: "provider_thr_1", status: "completed" },
     });
-
     expect(getActiveStoredTurnId(db, thread.id)).toBeNull();
   });
 
   it("appends stored thread events in one transaction with per-thread sequences", () => {
     const { db, project, thread } = setup();
-
-    const otherThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const otherThread = createCodexThread(db, project.id);
 
     const sequences = db.transaction(
       (tx) =>
@@ -3014,27 +2470,20 @@ describe("events", () => {
             scope: turnScope("turn_1"),
             providerThreadId: "provider_thr_1",
             type: "turn/started",
-            data: {
-              providerThreadId: "provider_thr_1",
-            },
+            data: { providerThreadId: "provider_thr_1" },
           },
           {
             threadId: thread.id,
             scope: turnScope("turn_1"),
             providerThreadId: "provider_thr_1",
             type: "turn/completed",
-            data: {
-              providerThreadId: "provider_thr_1",
-              status: "interrupted",
-            },
+            data: { providerThreadId: "provider_thr_1", status: "interrupted" },
           },
           {
             threadId: otherThread.id,
             scope: threadScope(),
             type: "system/thread/interrupted",
-            data: {
-              reason: "host-daemon-restarted",
-            },
+            data: { reason: "host-daemon-restarted" },
           },
         ]),
       { behavior: "immediate" },
@@ -3053,11 +2502,7 @@ describe("events", () => {
 
   it("lists only requested turn keys that have a stored turn/completed", () => {
     const { db, project, thread } = setup();
-
-    const otherThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const otherThread = createCodexThread(db, project.id);
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "turn/started", {
@@ -3110,28 +2555,20 @@ describe("events", () => {
     insertThreadEvents(
       db,
       turnIds.flatMap((turnId, index) => [
-        {
-          threadId: thread.id,
-          sequence: index * 2 + 1,
-          scope: turnScope(turnId),
-          type: "turn/started" as const,
-          ...emptyItemFields,
-          data: JSON.stringify({ providerThreadId: "provider_chunked" }),
-        },
+        makeEventInput(thread.id, index * 2 + 1, "turn/started", {
+          turnId,
+          data: { providerThreadId: "provider_chunked" },
+        }),
         ...(index % 3 === 0
           ? []
           : [
-              {
-                threadId: thread.id,
-                sequence: index * 2 + 2,
-                scope: turnScope(turnId),
-                type: "turn/completed" as const,
-                ...emptyItemFields,
-                data: JSON.stringify({
+              makeEventInput(thread.id, index * 2 + 2, "turn/completed", {
+                turnId,
+                data: {
                   providerThreadId: "provider_chunked",
                   status: "completed",
-                }),
-              },
+                },
+              }),
             ]),
       ]),
     );
@@ -3154,21 +2591,9 @@ describe("events", () => {
 
   it("lists active turn and latest provider state for thread interruption", () => {
     const { db, project, thread } = setup();
-
-    const completedThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
-
-    const noProviderThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
-
-    const noEventThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const completedThread = createCodexThread(db, project.id);
+    const noProviderThread = createCodexThread(db, project.id);
+    const noEventThread = createCodexThread(db, project.id);
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 1, "thread/identity", {
@@ -3182,18 +2607,12 @@ describe("events", () => {
       makeEventInput(thread.id, 2, "turn/started", {
         turnId: "turn_active",
         providerThreadId: "provider_active",
-        data: {
-          providerThreadId: "provider_active",
-          turnId: "turn_active",
-        },
+        data: { providerThreadId: "provider_active", turnId: "turn_active" },
       }),
       makeEventInput(completedThread.id, 2, "turn/started", {
         turnId: "turn_done",
         providerThreadId: "provider_done",
-        data: {
-          providerThreadId: "provider_done",
-          turnId: "turn_done",
-        },
+        data: { providerThreadId: "provider_done", turnId: "turn_done" },
       }),
       makeEventInput(completedThread.id, 3, "turn/completed", {
         turnId: "turn_done",
@@ -3207,10 +2626,7 @@ describe("events", () => {
       makeEventInput(noProviderThread.id, 1, "turn/started", {
         turnId: "turn_no_provider",
         providerThreadId: null,
-        data: {
-          providerThreadId: null,
-          turnId: "turn_no_provider",
-        },
+        data: { providerThreadId: null, turnId: "turn_no_provider" },
       }),
     ]);
 
@@ -3258,10 +2674,7 @@ describe("events", () => {
       makeEventInput(thread.id, 2, "turn/started", {
         turnId: "root_turn",
         providerThreadId: "provider_thr_1",
-        data: {
-          providerThreadId: "provider_thr_1",
-          turnId: "root_turn",
-        },
+        data: { providerThreadId: "provider_thr_1", turnId: "root_turn" },
       }),
       makeEventInput(thread.id, 3, "turn/started", {
         turnId: "child_turn",
@@ -3276,9 +2689,7 @@ describe("events", () => {
     ]);
 
     expect(
-      listThreadTurnInterruptionEventStates(db, {
-        threadIds: [thread.id],
-      }),
+      listThreadTurnInterruptionEventStates(db, { threadIds: [thread.id] }),
     ).toEqual([
       {
         activeTurnId: "root_turn",
@@ -3290,11 +2701,7 @@ describe("events", () => {
 
   it("returns high-water marks for specific threads", () => {
     const { db, project, thread } = setup();
-
-    const thread2 = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const thread2 = createCodexThread(db, project.id);
 
     insertThreadEvents(db, [
       makeEventInput(thread.id, 10, "system/error"),
@@ -3323,7 +2730,6 @@ describe("events", () => {
       makeEventInput(thread.id, 2, "system/error"),
       makeEventInput(thread.id, 5, "system/error"),
     ]);
-
     expect(getLatestThreadSequence(db, { threadId: thread.id })).toBe(5);
   });
 
@@ -3366,9 +2772,7 @@ describe("events", () => {
       }),
     ]);
 
-    const removed = pruneThreadEvents(db, "resolved-items");
-
-    expect(removed).toBe(2);
+    expect(pruneThreadEvents(db, "resolved-items")).toBe(2);
     expect(
       listEvents(db, { threadId: thread.id }).map((event) => event.sequence),
     ).toEqual([1, 3, 5]);
@@ -3377,46 +2781,23 @@ describe("events", () => {
   it("keeps only the latest backgroundTask progress row while the task runs", () => {
     const { db, thread } = setup();
 
-    const progressData = (taskStatus: string) =>
-      JSON.stringify({
-        item: {
-          id: "task:wf-1",
-          type: "backgroundTask",
-          taskType: "local_workflow",
-          description: "fixture workflow",
-          status: "pending",
-          taskStatus,
-          skipTranscript: false,
-        },
-      });
-
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/started", {
+      makeBgTaskEvent(thread.id, 1, "item/started", {
+        itemId: "task:wf-1",
         turnId: "turn-1",
-        itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: progressData("running"),
       }),
-      makeEventInput(thread.id, 2, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 2, "item/backgroundTask/progress", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: progressData("running"),
       }),
-      makeEventInput(thread.id, 3, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 3, "item/backgroundTask/progress", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: progressData("running"),
       }),
-      makeEventInput(thread.id, 4, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 4, "item/backgroundTask/progress", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: progressData("running"),
       }),
     ]);
 
-    const removed = pruneThreadEvents(db, "resolved-items");
-
-    expect(removed).toBe(2);
+    expect(pruneThreadEvents(db, "resolved-items")).toBe(2);
     expect(
       listEvents(db, { threadId: thread.id }).map((event) => event.sequence),
     ).toEqual([1, 4]);
@@ -3425,46 +2806,23 @@ describe("events", () => {
   it("removes all backgroundTask progress rows once the completed event exists", () => {
     const { db, thread } = setup();
 
-    const itemData = (taskStatus: string) =>
-      JSON.stringify({
-        item: {
-          id: "task:wf-1",
-          type: "backgroundTask",
-          taskType: "local_workflow",
-          description: "fixture workflow",
-          status: taskStatus === "completed" ? "completed" : "pending",
-          taskStatus,
-          skipTranscript: false,
-        },
-      });
-
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/started", {
+      makeBgTaskEvent(thread.id, 1, "item/started", {
+        itemId: "task:wf-1",
         turnId: "turn-1",
-        itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: itemData("running"),
       }),
-      makeEventInput(thread.id, 2, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 2, "item/backgroundTask/progress", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: itemData("running"),
       }),
-      makeEventInput(thread.id, 3, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 3, "item/backgroundTask/progress", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: itemData("running"),
       }),
-      makeEventInput(thread.id, 4, "item/backgroundTask/completed", {
+      makeBgTaskEvent(thread.id, 4, "item/backgroundTask/completed", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: itemData("completed"),
       }),
     ]);
 
-    const removed = pruneThreadEvents(db, "resolved-items");
-
-    expect(removed).toBe(2);
+    expect(pruneThreadEvents(db, "resolved-items")).toBe(2);
     expect(
       listEvents(db, { threadId: thread.id }).map((event) => event.sequence),
     ).toEqual([1, 4]);
@@ -3473,30 +2831,20 @@ describe("events", () => {
   it("prunes settled tasks without touching another in-flight task's rows", () => {
     const { db, thread } = setup();
 
-    const taskData = (itemId: string) =>
-      backgroundTaskDataJson({ itemId, taskStatus: "running" });
-
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 1, "item/backgroundTask/progress", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-1"),
       }),
-      makeEventInput(thread.id, 2, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 2, "item/backgroundTask/progress", {
         itemId: "task:wf-2",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-2"),
       }),
-      makeEventInput(thread.id, 3, "item/backgroundTask/completed", {
+      makeBgTaskEvent(thread.id, 3, "item/backgroundTask/completed", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-1"),
+        taskStatus: "running",
       }),
     ]);
 
-    const removed = pruneThreadEvents(db, "resolved-items");
-
-    expect(removed).toBe(1);
+    expect(pruneThreadEvents(db, "resolved-items")).toBe(1);
     expect(
       listEvents(db, { threadId: thread.id }).map((event) => event.sequence),
     ).toEqual([2, 3]);
@@ -3505,35 +2853,22 @@ describe("events", () => {
   it("returns only the highest-sequence backgroundTask state row per item", () => {
     const { db, thread } = setup();
 
-    const taskData = (itemId: string, taskStatus: string) =>
-      backgroundTaskDataJson({ itemId, taskStatus });
-
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/started", {
+      makeBgTaskEvent(thread.id, 1, "item/started", {
+        itemId: "task:wf-1",
         turnId: "turn-1",
-        itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-1", "running"),
       }),
-      makeEventInput(thread.id, 2, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 2, "item/backgroundTask/progress", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-1", "running"),
       }),
-      makeEventInput(thread.id, 3, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 3, "item/backgroundTask/progress", {
         itemId: "task:wf-2",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-2", "running"),
       }),
-      makeEventInput(thread.id, 4, "item/backgroundTask/completed", {
+      makeBgTaskEvent(thread.id, 4, "item/backgroundTask/completed", {
         itemId: "task:wf-1",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-1", "completed"),
       }),
-      makeEventInput(thread.id, 5, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 5, "item/backgroundTask/progress", {
         itemId: "task:wf-other",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-other", "running"),
       }),
       makeEventInput(thread.id, 6, "item/delegation/completed", {
         providerThreadId: "provider-thread-1",
@@ -3580,7 +2915,6 @@ describe("events", () => {
         type: "item/delegation/completed",
       },
     ]);
-
     expect(
       listLatestBackgroundTaskStateRowsByItemIds(db, {
         threadId: thread.id,
@@ -3624,61 +2958,29 @@ describe("events", () => {
         const expected = kind === "matched" ? [1, 2] : [];
         expect(read().map((row) => row.sequence)).toEqual(expected);
 
-        const measure = () => {
-          read();
-
-          return Math.min(
-            ...Array.from({ length: 7 }, () => {
-              const started = performance.now();
-
-              for (let iteration = 0; iteration < 5; iteration += 1) read();
-
-              return (performance.now() - started) / 5;
-            }),
-          );
-        };
-
-        const smallMs = measure();
-        insertThreadEvents(
+        const { smallMs, largeMs } = runScalingProbe(
           db,
-          Array.from({ length: 85_000 }, (_, index) => ({
-            threadId: thread.id,
-            sequence: index + 10,
-            scope: turnScope("unrelated-turn"),
-            type: "item/agentMessage/delta" as const,
-            itemId: "unrelated-message",
-            itemKind: null,
-            parentToolCallId: null,
-            data: '{"itemId":"unrelated-message","delta":"synthetic"}',
-          })),
+          thread.id,
+          "timeline-task-state-size-scaling",
+          read,
+          { kind },
         );
-        const largeMs = measure();
+
         expect(read().map((row) => row.sequence)).toEqual(expected);
-        process.stdout.write(
-          JSON.stringify({
-            workload: "timeline-task-state-size-scaling",
-            kind,
-            unrelatedEvents: 85_000,
-            smallMs,
-            largeMs,
-          }) + "\n",
-        );
         expect(largeMs).toBeLessThan(Math.max(2, smallMs * 8));
       } finally {
         db.$client.close();
       }
     },
   );
+
   it.each(["matched", "missing"])(
     "keeps parent backfill bounded as unrelated history grows (%s)",
     (kind) => {
       const { db, project, thread } = setup();
 
       try {
-        const otherThread = createThread(db, noopNotifier, {
-          projectId: project.id,
-          providerId: "codex",
-        });
+        const otherThread = createCodexThread(db, project.id);
 
         const requestedIds = [
           "parent-tool",
@@ -3692,18 +2994,15 @@ describe("events", () => {
           itemKind: InsertEventInput["itemKind"],
           type: ThreadEventType,
           threadId = thread.id,
-        ): InsertEventInput => ({
-          threadId,
-          sequence,
-          scope: turnScope("fixture-turn"),
-          type,
-          itemId,
-          itemKind,
-          parentToolCallId: null,
-          data: JSON.stringify({
-            item: { id: itemId, type: itemKind, result: "x".repeat(400) },
-          }),
-        });
+        ) =>
+          makeEventInput(threadId, sequence, type, {
+            turnId: "fixture-turn",
+            itemId,
+            itemKind,
+            data: {
+              item: { id: itemId, type: itemKind, result: "x".repeat(400) },
+            },
+          });
 
         insertThreadEvents(db, [
           fixture(1, "parent-tool", "toolCall", "item/started"),
@@ -3738,185 +3037,81 @@ describe("events", () => {
           );
         }
 
-        const measure = () => {
-          read();
-
-          return Math.min(
-            ...Array.from({ length: 7 }, () => {
-              const started = performance.now();
-
-              for (let iteration = 0; iteration < 5; iteration += 1) read();
-
-              return (performance.now() - started) / 5;
-            }),
-          );
-        };
-
-        const smallMs = measure();
-        insertThreadEvents(
+        const { smallMs, largeMs } = runScalingProbe(
           db,
-          Array.from({ length: 85_000 }, (_, index) => ({
-            threadId: thread.id,
-            sequence: index + 10,
-            scope: turnScope("unrelated-turn"),
-            type: "item/agentMessage/delta" as const,
-            itemId: "unrelated-message",
-            itemKind: null,
-            parentToolCallId: null,
-            data: '{"itemId":"unrelated-message","delta":"synthetic"}',
-          })),
+          thread.id,
+          "timeline-parent-backfill-size-scaling",
+          read,
+          { kind },
         );
-        const largeMs = measure();
+
         expect(read().map((row) => row.sequence)).toEqual(expected);
-        process.stdout.write(
-          JSON.stringify({
-            workload: "timeline-parent-backfill-size-scaling",
-            kind,
-            unrelatedEvents: 85_000,
-            smallMs,
-            largeMs,
-          }) + "\n",
-        );
         expect(largeMs).toBeLessThan(Math.max(1, smallMs * 8));
       } finally {
         db.$client.close();
       }
     },
   );
+
   it("returns latest non-terminal open backgroundTask state rows for a thread", () => {
     const { db, project, thread } = setup();
-
-    const otherThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
-
-    const taskData = backgroundTaskDataJson;
+    const otherThread = createCodexThread(db, project.id);
 
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/started", {
-        turnId: "turn-1",
+      makeBgTaskEvent(thread.id, 1, "item/started", {
         itemId: "task:wf-start-only",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-start-only",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
-      }),
-      makeEventInput(thread.id, 2, "item/started", {
         turnId: "turn-1",
+      }),
+      makeBgTaskEvent(thread.id, 2, "item/started", {
         itemId: "task:wf-progress",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-progress",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
+        turnId: "turn-1",
       }),
-      makeEventInput(thread.id, 3, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 3, "item/backgroundTask/progress", {
         itemId: "task:wf-progress",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-progress",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
       }),
-      makeEventInput(thread.id, 4, "item/started", {
-        turnId: "turn-1",
+      makeBgTaskEvent(thread.id, 4, "item/started", {
         itemId: "task:wf-terminal-progress",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-terminal-progress",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
+        turnId: "turn-1",
       }),
-      makeEventInput(thread.id, 5, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 5, "item/backgroundTask/progress", {
         itemId: "task:wf-terminal-progress",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-terminal-progress",
-          itemStatus: "completed",
-          taskStatus: "completed",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
+        itemStatus: "completed",
+        taskStatus: "completed",
       }),
-      makeEventInput(thread.id, 6, "item/started", {
-        turnId: "turn-1",
+      makeBgTaskEvent(thread.id, 6, "item/started", {
         itemId: "task:wf-completed",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-completed",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
-      }),
-      makeEventInput(thread.id, 7, "item/backgroundTask/completed", {
-        itemId: "task:wf-completed",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-completed",
-          itemStatus: "completed",
-          taskStatus: "completed",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
-      }),
-      makeEventInput(thread.id, 8, "item/started", {
         turnId: "turn-1",
-        itemId: "task:cmd-open",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:cmd-open",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: "local_bash",
-        }),
       }),
-      makeEventInput(thread.id, 9, "item/backgroundTask/progress", {
-        itemId: "task:cmd-open",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:cmd-open",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: "local_bash",
-        }),
+      makeBgTaskEvent(thread.id, 7, "item/backgroundTask/completed", {
+        itemId: "task:wf-completed",
       }),
-      makeEventInput(otherThread.id, 1, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 8, "item/started", {
+        itemId: "task:cmd-open",
+        turnId: "turn-1",
+        taskType: "local_bash",
+      }),
+      makeBgTaskEvent(thread.id, 9, "item/backgroundTask/progress", {
+        itemId: "task:cmd-open",
+        taskType: "local_bash",
+      }),
+      makeBgTaskEvent(otherThread.id, 1, "item/backgroundTask/progress", {
         itemId: "task:other-thread",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:other-thread",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
       }),
     ]);
 
-    const rows = listLatestOpenBackgroundTaskStateRowsForThread(db, {
-      threadId: thread.id,
-    });
+    const read = () =>
+      listLatestOpenBackgroundTaskStateRowsForThread(db, {
+        threadId: thread.id,
+      });
 
     expect(
-      rows.map((row) => ({
+      read().map((row) => ({
         itemId: row.itemId,
         sequence: row.sequence,
         type: row.type,
       })),
     ).toEqual([
-      {
-        itemId: "task:wf-start-only",
-        sequence: 1,
-        type: "item/started",
-      },
+      { itemId: "task:wf-start-only", sequence: 1, type: "item/started" },
       {
         itemId: "task:wf-progress",
         sequence: 3,
@@ -3929,50 +3124,15 @@ describe("events", () => {
       },
     ]);
 
-    const read = () =>
-      listLatestOpenBackgroundTaskStateRowsForThread(db, {
-        threadId: thread.id,
-      });
-
-    const measure = () => {
-      read();
-
-      return Math.min(
-        ...Array.from({ length: 7 }, () => {
-          const started = performance.now();
-
-          for (let iteration = 0; iteration < 5; iteration += 1) read();
-
-          return (performance.now() - started) / 5;
-        }),
-      );
-    };
-
     try {
-      const smallMs = measure();
-      insertThreadEvents(
+      const { smallMs, largeMs } = runScalingProbe(
         db,
-        Array.from({ length: 85_000 }, (_, index) => ({
-          threadId: thread.id,
-          sequence: index + 10,
-          scope: turnScope("unrelated-turn"),
-          type: "item/agentMessage/delta" as const,
-          itemId: "unrelated-message",
-          itemKind: null,
-          parentToolCallId: null,
-          data: '{"itemId":"unrelated-message","delta":"synthetic"}',
-        })),
+        thread.id,
+        "timeline-open-background-size-scaling",
+        read,
       );
-      const largeMs = measure();
+
       expect(read().map((row) => row.sequence)).toEqual([1, 3, 9]);
-      process.stdout.write(
-        JSON.stringify({
-          workload: "timeline-open-background-size-scaling",
-          unrelatedEvents: 85_000,
-          smallMs,
-          largeMs,
-        }) + "\n",
-      );
       expect(largeMs).toBeLessThan(Math.max(1, smallMs * 8));
     } finally {
       db.$client.close();
@@ -3982,116 +3142,49 @@ describe("events", () => {
   it("counts active workflow, agent, subagent, and command snapshots by thread", () => {
     const { db, thread } = setup();
 
-    const taskData = backgroundTaskDataJson;
-
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/started", {
-        turnId: "turn-1",
+      makeBgTaskEvent(thread.id, 1, "item/started", {
         itemId: "task:wf-active",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-active",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
+        turnId: "turn-1",
       }),
-      makeEventInput(thread.id, 2, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 2, "item/backgroundTask/progress", {
         itemId: "task:wf-active",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-active",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
       }),
-      makeEventInput(thread.id, 3, "item/started", {
-        turnId: "turn-1",
+      makeBgTaskEvent(thread.id, 3, "item/started", {
         itemId: "task:wf-terminal-progress",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-terminal-progress",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
+        turnId: "turn-1",
       }),
-      makeEventInput(thread.id, 4, "item/backgroundTask/progress", {
+      makeBgTaskEvent(thread.id, 4, "item/backgroundTask/progress", {
         itemId: "task:wf-terminal-progress",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-terminal-progress",
-          itemStatus: "completed",
-          taskStatus: "completed",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
+        itemStatus: "completed",
+        taskStatus: "completed",
       }),
-      makeEventInput(thread.id, 5, "item/started", {
-        turnId: "turn-1",
+      makeBgTaskEvent(thread.id, 5, "item/started", {
         itemId: "task:wf-completed",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-completed",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
-      }),
-      makeEventInput(thread.id, 6, "item/backgroundTask/completed", {
-        itemId: "task:wf-completed",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-completed",
-          itemStatus: "completed",
-          taskStatus: "completed",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-        }),
-      }),
-      makeEventInput(thread.id, 7, "item/started", {
         turnId: "turn-1",
+      }),
+      makeBgTaskEvent(thread.id, 6, "item/backgroundTask/completed", {
+        itemId: "task:wf-completed",
+      }),
+      makeBgTaskEvent(thread.id, 7, "item/started", {
         itemId: "task:wf-skip-transcript",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:wf-skip-transcript",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_WORKFLOW_TASK_TYPE,
-          skipTranscript: true,
-        }),
-      }),
-      makeEventInput(thread.id, 8, "item/started", {
         turnId: "turn-1",
+        skipTranscript: true,
+      }),
+      makeBgTaskEvent(thread.id, 8, "item/started", {
         itemId: "task:cmd-active",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:cmd-active",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_BASH_TASK_TYPE,
-        }),
-      }),
-      makeEventInput(thread.id, 9, "item/started", {
         turnId: "turn-1",
+        taskType: LOCAL_BASH_TASK_TYPE,
+      }),
+      makeBgTaskEvent(thread.id, 9, "item/started", {
         itemId: "task:agent-active",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:agent-active",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_AGENT_TASK_TYPE,
-        }),
-      }),
-      makeEventInput(thread.id, 10, "item/started", {
         turnId: "turn-1",
+        taskType: LOCAL_AGENT_TASK_TYPE,
+      }),
+      makeBgTaskEvent(thread.id, 10, "item/started", {
         itemId: "task:subagent-active",
-        itemKind: "backgroundTask",
-        data: taskData({
-          itemId: "task:subagent-active",
-          itemStatus: "pending",
-          taskStatus: "running",
-          taskType: LOCAL_SUBAGENT_TASK_TYPE,
-        }),
+        turnId: "turn-1",
+        taskType: LOCAL_SUBAGENT_TASK_TYPE,
       }),
     ]);
 
@@ -4112,27 +3205,18 @@ describe("events", () => {
 
   it("returns the same counts from chunked and unchunked thread IDs", () => {
     const { db, project, thread } = setup();
-
-    const otherThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
-
-    const taskData = (itemId: string, taskType: string) =>
-      backgroundTaskDataJson({ itemId, taskType, taskStatus: "running" });
+    const otherThread = createCodexThread(db, project.id);
 
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/started", {
-        turnId: "turn-1",
+      makeBgTaskEvent(thread.id, 1, "item/started", {
         itemId: "task:workflow",
-        itemKind: "backgroundTask",
-        data: taskData("task:workflow", LOCAL_WORKFLOW_TASK_TYPE),
+        turnId: "turn-1",
+        taskType: LOCAL_WORKFLOW_TASK_TYPE,
       }),
-      makeEventInput(otherThread.id, 1, "item/started", {
-        turnId: "turn-2",
+      makeBgTaskEvent(otherThread.id, 1, "item/started", {
         itemId: "task:command",
-        itemKind: "backgroundTask",
-        data: taskData("task:command", LOCAL_BASH_TASK_TYPE),
+        turnId: "turn-2",
+        taskType: LOCAL_BASH_TASK_TYPE,
       }),
     ]);
 
@@ -4145,11 +3229,11 @@ describe("events", () => {
       (_, index) => `thr_missing_${index}`,
     );
 
-    const chunkedRows = listActiveBackgroundTaskCountsByThreadIds(db, {
-      threadIds: [thread.id, ...missingThreadIds, otherThread.id],
-    });
-
-    expect(chunkedRows).toEqual(unchunkedRows);
+    expect(
+      listActiveBackgroundTaskCountsByThreadIds(db, {
+        threadIds: [thread.id, ...missingThreadIds, otherThread.id],
+      }),
+    ).toEqual(unchunkedRows);
   });
 
   it("refreshes reused background-task counts whenever a thread's events change", () => {
@@ -4159,26 +3243,12 @@ describe("events", () => {
       itemId: string,
       sequence: number,
       type: "item/started" | "item/backgroundTask/completed",
-    ) => ({
-      threadId: thread.id,
-      sequence,
-      scope: turnScope("turn-1"),
-      type,
-      itemId,
-      itemKind: "backgroundTask" as const,
-      parentToolCallId: null,
-      data: JSON.stringify({
-        item: {
-          id: itemId,
-          type: "backgroundTask",
-          taskType: LOCAL_BASH_TASK_TYPE,
-          description: "fixture background task",
-          status: type === "item/started" ? "pending" : "completed",
-          taskStatus: type === "item/started" ? "running" : "completed",
-          skipTranscript: false,
-        },
-      }),
-    });
+    ) =>
+      makeBgTaskEvent(thread.id, sequence, type, {
+        itemId,
+        turnId: "turn-1",
+        taskType: LOCAL_BASH_TASK_TYPE,
+      });
 
     const commands = () =>
       listActiveBackgroundTaskCountsByThreadIds(db, {
@@ -4203,12 +3273,7 @@ describe("events", () => {
 
   it("keeps reused background-task counts equal to fresh counts while a thread streams", () => {
     const { db, project, thread } = setup();
-
-    const idleThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
-
+    const idleThread = createCodexThread(db, project.id);
     let sequence = 0;
 
     const task = (args: {
@@ -4221,47 +3286,23 @@ describe("events", () => {
       status: "pending" | "completed";
       skipTranscript?: boolean;
       sequence?: number;
-    }) => ({
-      threadId: thread.id,
-      sequence: args.sequence ?? ++sequence,
-      scope: threadScope(),
-      type: args.type,
-      itemId: args.itemId,
-      itemKind: "backgroundTask" as const,
-      parentToolCallId: null,
-      data: JSON.stringify({
-        item: {
-          id: args.itemId,
-          type: "backgroundTask",
-          taskType: args.taskType,
-          description: "fixture background task",
-          status: args.status,
-          taskStatus: args.status === "pending" ? "running" : "completed",
-          skipTranscript: args.skipTranscript ?? false,
-        },
-      }),
-    });
+    }) =>
+      makeBgTaskEvent(thread.id, args.sequence ?? ++sequence, args.type, {
+        itemId: args.itemId,
+        itemStatus: args.status,
+        taskStatus: args.status === "pending" ? "running" : "completed",
+        taskType: args.taskType,
+        skipTranscript: args.skipTranscript ?? false,
+      });
 
-    const message = () => ({
-      threadId: thread.id,
-      sequence: ++sequence,
-      scope: threadScope(),
-      type: "item/agentMessage/delta" as const,
-      itemId: `msg-${sequence}`,
-      itemKind: "agentMessage" as const,
-      parentToolCallId: null,
-      data: JSON.stringify({ itemId: `msg-${sequence}`, delta: "hello" }),
-    });
+    const message = () =>
+      makeEventInput(thread.id, ++sequence, "item/agentMessage/delta", {
+        itemId: `msg-${sequence}`,
+        itemKind: "agentMessage",
+        data: { itemId: `msg-${sequence}`, delta: "hello" },
+      });
 
     const threadIds = [thread.id, idleThread.id];
-
-    const reused = () =>
-      listActiveBackgroundTaskCountsByThreadIds(db, { threadIds });
-
-    const fresh = () =>
-      db.transaction((tx) =>
-        listActiveBackgroundTaskCountsByThreadIds(tx, { threadIds }),
-      );
 
     const expectCounts = (
       counts: {
@@ -4271,8 +3312,12 @@ describe("events", () => {
         activeSubagentCount: number;
       } | null,
     ) => {
-      const rows = reused();
-      expect(rows).toEqual(fresh());
+      const rows = listActiveBackgroundTaskCountsByThreadIds(db, { threadIds });
+      expect(rows).toEqual(
+        db.transaction((tx) =>
+          listActiveBackgroundTaskCountsByThreadIds(tx, { threadIds }),
+        ),
+      );
       expect(rows).toEqual(
         counts === null ? [] : [{ threadId: thread.id, ...counts }],
       );
@@ -4397,10 +3442,7 @@ describe("events", () => {
 
   it("lists the latest lifecycle row per open backgroundTask item on a host", () => {
     const db = createMigratedConnection();
-
-    const host = upsertHost(db, noopNotifier, {
-      name: "task-host",
-    });
+    const host = upsertHost(db, noopNotifier, { name: "task-host" });
 
     const { project } = createProject(db, noopNotifier, {
       name: "task-project",
@@ -4419,48 +3461,33 @@ describe("events", () => {
       providerId: "claude-code",
     });
 
-    const taskData = (itemId: string, taskStatus: string) =>
-      backgroundTaskDataJson({ itemId, taskStatus });
-
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/started", {
-        environmentId: environment.id,
+      makeBgTaskEvent(thread.id, 1, "item/started", {
+        itemId: "task:wf-open",
         turnId: "turn-1",
-        itemId: "task:wf-open",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-open", "running"),
-      }),
-      makeEventInput(thread.id, 2, "item/backgroundTask/progress", {
         environmentId: environment.id,
-        itemId: "task:wf-open",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-open", "running"),
       }),
-      makeEventInput(thread.id, 3, "item/backgroundTask/progress", {
-        environmentId: environment.id,
+      makeBgTaskEvent(thread.id, 2, "item/backgroundTask/progress", {
         itemId: "task:wf-open",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-open", "paused"),
-      }),
-      makeEventInput(thread.id, 4, "item/started", {
         environmentId: environment.id,
+      }),
+      makeBgTaskEvent(thread.id, 3, "item/backgroundTask/progress", {
+        itemId: "task:wf-open",
+        taskStatus: "paused",
+        environmentId: environment.id,
+      }),
+      makeBgTaskEvent(thread.id, 4, "item/started", {
+        itemId: "task:wf-done",
         turnId: "turn-1",
-        itemId: "task:wf-done",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-done", "running"),
-      }),
-      makeEventInput(thread.id, 5, "item/backgroundTask/completed", {
         environmentId: environment.id,
+      }),
+      makeBgTaskEvent(thread.id, 5, "item/backgroundTask/completed", {
         itemId: "task:wf-done",
-        itemKind: "backgroundTask",
-        data: taskData("task:wf-done", "completed"),
+        environmentId: environment.id,
       }),
     ]);
 
-    const rows = listOpenBackgroundTaskItemRowsForHost(db, {
-      hostId: host.id,
-    });
-
+    const rows = listOpenBackgroundTaskItemRowsForHost(db, { hostId: host.id });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       itemId: "task:wf-open",
@@ -4471,10 +3498,7 @@ describe("events", () => {
       item: { taskStatus: "paused" },
     });
 
-    const otherHost = upsertHost(db, noopNotifier, {
-      name: "other-host",
-    });
-
+    const otherHost = upsertHost(db, noopNotifier, { name: "other-host" });
     expect(
       listOpenBackgroundTaskItemRowsForHost(db, { hostId: otherHost.id }),
     ).toEqual([]);
@@ -4482,11 +3506,7 @@ describe("events", () => {
 
   it("notifies on events-appended per thread", () => {
     const { db, project, thread } = setup();
-
-    const thread2 = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const thread2 = createCodexThread(db, project.id);
 
     const spy: DbNotifier = {
       notifyThread: vi.fn(),
@@ -4497,27 +3517,11 @@ describe("events", () => {
     };
 
     insertEvents(db, spy, [
-      {
-        threadId: thread.id,
-        sequence: 1,
-        type: "system/error",
-        ...threadEventFields,
-        data: "{}",
-      },
-      {
-        threadId: thread.id,
-        sequence: 2,
-        type: "client/turn/requested",
-        ...threadEventFields,
-        data: JSON.stringify({ input: [] }),
-      },
-      {
-        threadId: thread2.id,
-        sequence: 1,
-        type: "system/error",
-        ...threadEventFields,
-        data: "{}",
-      },
+      makeEventInput(thread.id, 1, "system/error"),
+      makeEventInput(thread.id, 2, "client/turn/requested", {
+        data: { input: [] },
+      }),
+      makeEventInput(thread2.id, 1, "system/error"),
     ]);
 
     expect(spy.notifyThread).toHaveBeenCalledWith(
@@ -4548,13 +3552,9 @@ describe("events", () => {
     insertEvents(
       db,
       { ...noopNotifier, notifyThread },
-      [1, 3].map<Parameters<typeof insertEvents>[2][number]>((sequence) => ({
-        threadId: thread.id,
-        sequence,
-        type: "system/error",
-        ...threadEventFields,
-        data: "{}",
-      })),
+      [1, 3].map((sequence) =>
+        makeEventInput(thread.id, sequence, "system/error"),
+      ),
     );
 
     expect(notifyThread).toHaveBeenCalledWith(thread.id, ["events-appended"], {
@@ -4568,45 +3568,58 @@ describe("timeline read-boundary output truncation", () => {
   const maxInlineOutputChars = 1_000;
 
   function readWindowData(
-    db: ReturnType<typeof setup>["db"],
+    db: DbConnection,
     threadId: string,
     limit: number | null,
   ): Record<string, unknown> {
-    const rows = listStoredTimelineWindowEventRows(db, {
+    const row = listStoredTimelineWindowEventRows(db, {
       maxInlineOutputChars: limit,
       sequenceStart: 0,
       threadId,
-    });
+    }).at(-1);
 
-    const row = rows.at(-1);
-
-    if (!row) {
-      throw new Error("expected a window row");
-    }
+    if (!row) throw new Error("expected a window row");
 
     return JSON.parse(row.data) as Record<string, unknown>;
+  }
+
+  function makeCommandCompleted(
+    threadId: string,
+    itemId: string,
+    aggregatedOutput: string,
+    command: string,
+    note?: string,
+  ) {
+    return makeEventInput(threadId, 1, "item/completed", {
+      itemId,
+      itemKind: "commandExecution",
+      data: {
+        providerThreadId: "provider-root",
+        ...(note !== undefined ? { note } : {}),
+        item: {
+          type: "commandExecution",
+          id: itemId,
+          command,
+          cwd: "/tmp/test",
+          status: "completed",
+          approvalStatus: null,
+          exitCode: 0,
+          aggregatedOutput,
+        },
+      },
+    });
   }
 
   it("measures the exact UTF-8 bytes returned by the capped read", () => {
     const { db, thread } = setup();
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/completed", {
-        itemId: "cmd-bytes",
-        itemKind: "commandExecution",
-        data: {
-          note: "Unicode: 🐝",
-          item: {
-            type: "commandExecution",
-            id: "cmd-bytes",
-            command: "cat big",
-            cwd: "/tmp/test",
-            status: "completed",
-            approvalStatus: null,
-            exitCode: 0,
-            aggregatedOutput: "x".repeat(maxInlineOutputChars + 500),
-          },
-        },
-      }),
+      makeCommandCompleted(
+        thread.id,
+        "cmd-bytes",
+        "x".repeat(maxInlineOutputChars + 500),
+        "cat big",
+        "Unicode: 🐝",
+      ),
     ]);
 
     const args = {
@@ -4616,7 +3629,6 @@ describe("timeline read-boundary output truncation", () => {
     };
 
     const rows = listStoredTimelineWindowEventRows(db, args);
-
     expect(
       findStoredTimelineWindowByteBudgetFloor(db, {
         ...args,
@@ -4635,16 +3647,11 @@ describe("timeline read-boundary output truncation", () => {
     const { db, thread } = setup();
     insertThreadEvents(
       db,
-      [100, 200, 300].map((messageChars, index) => ({
-        threadId: thread.id,
-        sequence: index + 1,
-        type: "system/error" as const,
-        ...threadEventFields,
-        itemId: null,
-        itemKind: null,
-        parentToolCallId: null,
-        data: JSON.stringify({ message: "x".repeat(messageChars) }),
-      })),
+      [100, 200, 300].map((messageChars, index) =>
+        makeEventInput(thread.id, index + 1, "system/error", {
+          data: { message: "x".repeat(messageChars) },
+        }),
+      ),
     );
 
     const args = {
@@ -4681,10 +3688,7 @@ describe("timeline read-boundary output truncation", () => {
         ...args,
         maxDataBytes: allRowBytes,
       }),
-    ).toEqual({
-      eventDataBytes: allRowBytes,
-      kind: "fits",
-    });
+    ).toEqual({ eventDataBytes: allRowBytes, kind: "fits" });
     expect(
       findStoredTimelineWindowByteBudgetFloor(db, {
         ...args,
@@ -4706,13 +3710,11 @@ describe("timeline read-boundary output truncation", () => {
     const validData = JSON.stringify({ message: "valid" });
     insertThreadEvents(
       db,
-      Array.from({ length: 3 }, (_, index) => ({
-        threadId: thread.id,
-        sequence: index + 1,
-        type: "system/error" as const,
-        ...threadEventFields,
-        data: validData,
-      })),
+      Array.from({ length: 3 }, (_, index) =>
+        makeEventInput(thread.id, index + 1, "system/error", {
+          data: validData,
+        }),
+      ),
     );
     db.$client
       .prepare(
@@ -4743,16 +3745,11 @@ describe("timeline read-boundary output truncation", () => {
       const { db, thread } = setup();
       insertThreadEvents(
         db,
-        [100, 200].map((messageChars, index) => ({
-          threadId: thread.id,
-          sequence: index + 1,
-          type: "system/error" as const,
-          ...threadEventFields,
-          itemId: null,
-          itemKind: null,
-          parentToolCallId: null,
-          data: JSON.stringify({ message: "x".repeat(messageChars) }),
-        })),
+        [100, 200].map((messageChars, index) =>
+          makeEventInput(thread.id, index + 1, "system/error", {
+            data: { message: "x".repeat(messageChars) },
+          }),
+        ),
       );
 
       const args = {
@@ -4763,9 +3760,7 @@ describe("timeline read-boundary output truncation", () => {
 
       const newestRow = listStoredTimelineWindowEventRows(db, args).at(-1);
 
-      if (!newestRow) {
-        throw new Error("expected a newest event row");
-      }
+      if (!newestRow) throw new Error("expected a newest event row");
 
       const newestRowBytes = Buffer.byteLength(newestRow.data);
 
@@ -4789,29 +3784,16 @@ describe("timeline read-boundary output truncation", () => {
     const { db, thread } = setup();
     const output = "x".repeat(maxInlineOutputChars + 2_345);
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/completed", {
-        itemId: "cmd-1",
-        itemKind: "commandExecution",
-        data: {
-          providerThreadId: "provider-root",
-          item: {
-            type: "commandExecution",
-            id: "cmd-1",
-            command: "cat big",
-            cwd: "/tmp/test",
-            status: "completed",
-            approvalStatus: null,
-            exitCode: 0,
-            aggregatedOutput: output,
-          },
-        },
-      }),
+      makeCommandCompleted(thread.id, "cmd-1", output, "cat big"),
     ]);
 
-    const stored = readWindowData(db, thread.id, null);
-    const capped = readWindowData(db, thread.id, maxInlineOutputChars);
-    const storedItem = stored.item as Record<string, unknown>;
-    const cappedItem = capped.item as Record<string, unknown>;
+    const storedItem = readWindowData(db, thread.id, null).item as Record<
+      string,
+      unknown
+    >;
+
+    const cappedItem = readWindowData(db, thread.id, maxInlineOutputChars)
+      .item as Record<string, unknown>;
 
     expect(storedItem.aggregatedOutput).toBe(output);
     expect(cappedItem.aggregatedOutput).toBe(
@@ -4850,23 +3832,7 @@ describe("timeline read-boundary output truncation", () => {
   it("returns a payload under the cap exactly as stored", () => {
     const { db, thread } = setup();
     insertThreadEvents(db, [
-      makeEventInput(thread.id, 1, "item/completed", {
-        itemId: "cmd-2",
-        itemKind: "commandExecution",
-        data: {
-          providerThreadId: "provider-root",
-          item: {
-            type: "commandExecution",
-            id: "cmd-2",
-            command: "echo hi",
-            cwd: "/tmp/test",
-            status: "completed",
-            approvalStatus: null,
-            exitCode: 0,
-            aggregatedOutput: "hi",
-          },
-        },
-      }),
+      makeCommandCompleted(thread.id, "cmd-2", "hi", "echo hi"),
     ]);
 
     const rows = listStoredTimelineWindowEventRows(db, {
@@ -4925,19 +3891,26 @@ describe("stored provider thread identity ownership", () => {
 
   function announceIdentity(
     db: DbConnection,
-    args: { createdAt: number; providerThreadId: string; threadId: string },
+    args: {
+      createdAt: number;
+      providerThreadId: string | null;
+      threadId: string;
+    },
   ): void {
     insertThreadEvents(db, [
-      {
-        threadId: args.threadId,
-        sequence: nextSequence(db, args.threadId),
-        createdAt: args.createdAt,
-        scope: threadScope(),
-        providerThreadId: args.providerThreadId,
-        type: "thread/identity",
-        ...emptyItemFields,
-        data: JSON.stringify({ providerThreadId: args.providerThreadId }),
-      },
+      makeEventInput(
+        args.threadId,
+        nextSequence(db, args.threadId),
+        "thread/identity",
+        {
+          createdAt: args.createdAt,
+          providerThreadId: args.providerThreadId,
+          data:
+            args.providerThreadId === null
+              ? {}
+              : { providerThreadId: args.providerThreadId },
+        },
+      ),
     ]);
   }
 
@@ -4952,20 +3925,15 @@ describe("stored provider thread identity ownership", () => {
   ): void {
     for (const type of ["turn/started", "turn/completed"] as const) {
       insertThreadEvents(db, [
-        {
-          threadId: args.threadId,
-          sequence: nextSequence(db, args.threadId),
+        makeEventInput(args.threadId, nextSequence(db, args.threadId), type, {
           createdAt: args.createdAt,
-          scope: turnScope(args.turnId),
+          turnId: args.turnId,
           providerThreadId: args.providerThreadId,
-          type,
-          ...emptyItemFields,
-          data: JSON.stringify(
+          data:
             type === "turn/completed"
               ? { providerThreadId: args.providerThreadId, status: "completed" }
               : { providerThreadId: args.providerThreadId },
-          ),
-        },
+        }),
       ]);
     }
   }
@@ -5004,18 +3972,7 @@ describe("stored provider thread identity ownership", () => {
         providerThreadId: "valid-earlier",
         createdAt: 100,
       });
-      insertThreadEvents(db, [
-        {
-          threadId,
-          sequence: 2,
-          createdAt: 101,
-          scope: threadScope(),
-          providerThreadId,
-          type: "thread/identity",
-          ...emptyItemFields,
-          data: "{}",
-        },
-      ]);
+      announceIdentity(db, { threadId, providerThreadId, createdAt: 101 });
       expect(getStoredProviderSession(db, threadId)).toEqual({
         kind: "invalid",
         providerThreadId,
@@ -5377,7 +4334,6 @@ describe("stored provider thread identity ownership", () => {
       threadId: contaminated,
     });
     expect(getStoredProviderSession(db, contaminated).kind).toBe("foreign");
-
     expect(
       wouldRemoveSharedProviderSessionClaim(db, {
         cutoffSequence: 1,
@@ -5385,7 +4341,6 @@ describe("stored provider thread identity ownership", () => {
         threadId: owner,
       }),
     ).toBe(true);
-
     expect(getStoredProviderSession(db, contaminated)).toEqual({
       kind: "foreign",
       providerThreadId: "session-shared",
@@ -5510,10 +4465,7 @@ describe("stored provider thread identity ownership", () => {
       providerId: "codex",
     });
 
-    const detachedThread = createThread(db, noopNotifier, {
-      projectId: project.id,
-      providerId: "codex",
-    });
+    const detachedThread = createCodexThread(db, project.id);
 
     for (const threadId of [claudeThread, otherHostThread.id]) {
       announceIdentity(db, {

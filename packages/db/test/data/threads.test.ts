@@ -131,6 +131,16 @@ function setupUpdateWork() {
   return { db, idleThread, backgroundTask };
 }
 
+function withFakeTimers(run: () => void): void {
+  vi.useFakeTimers();
+
+  try {
+    run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe("threads", () => {
   it("follows open work through every thread change without a stale count", () => {
     const { db, idleThread, backgroundTask } = setupUpdateWork();
@@ -424,9 +434,7 @@ describe("threads", () => {
   });
 
   it("summarizes favicon attention for active sidebar threads", () => {
-    vi.useFakeTimers();
-
-    try {
+    withFakeTimers(() => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
@@ -470,9 +478,7 @@ describe("threads", () => {
         .where(eq(threads.id, sideChat.id))
         .run();
       expect(hasActiveThreadAttention(db)).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 
   it("creates and retrieves a thread", () => {
@@ -648,9 +654,7 @@ describe("threads", () => {
   });
 
   it("pins and unpins threads with durable pin order keys", () => {
-    vi.useFakeTimers();
-
-    try {
+    withFakeTimers(() => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
@@ -688,15 +692,11 @@ describe("threads", () => {
 
       unpinThread(db, spy, { threadId: thread.id });
       expect(spy.notifyThread).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 
   it("orders pinned threads before unpinned siblings", () => {
-    vi.useFakeTimers();
-
-    try {
+    withFakeTimers(() => {
       const { db, project } = setup();
       vi.setSystemTime(1_000);
 
@@ -722,9 +722,7 @@ describe("threads", () => {
           projectId: project.id,
         }).map((thread) => thread.id),
       ).toEqual([third.id, first.id, fourth.id, second.id]);
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 
   it("reorders active visible pinned roots globally", () => {
@@ -783,42 +781,23 @@ describe("threads", () => {
     pinThread(db, noopNotifier, { threadId: pinnedParent.id });
     pinThread(db, noopNotifier, { threadId: pinnedChild.id });
 
-    expect(
+    const reorderKind = (
+      threadId: string,
+      previousThreadId: string | null,
+      nextThreadId: string | null,
+    ) =>
       reorderPinnedThread({
         db,
         notifier: noopNotifier,
-        threadId: unpinned.id,
-        previousThreadId: null,
-        nextThreadId: pinned.id,
-      }).kind,
-    ).toBe("not_pinned");
-    expect(
-      reorderPinnedThread({
-        db,
-        notifier: noopNotifier,
-        threadId: pinned.id,
-        previousThreadId: unpinned.id,
-        nextThreadId: null,
-      }).kind,
-    ).toBe("stale_neighbor");
-    expect(
-      reorderPinnedThread({
-        db,
-        notifier: noopNotifier,
-        threadId: pinned.id,
-        previousThreadId: pinnedChild.id,
-        nextThreadId: null,
-      }).kind,
-    ).toBe("stale_neighbor");
-    expect(
-      reorderPinnedThread({
-        db,
-        notifier: noopNotifier,
-        threadId: pinnedChild.id,
-        previousThreadId: null,
-        nextThreadId: pinned.id,
-      }).kind,
-    ).toBe("stale_neighbor");
+        threadId,
+        previousThreadId,
+        nextThreadId,
+      }).kind;
+
+    expect(reorderKind(unpinned.id, null, pinned.id)).toBe("not_pinned");
+    expect(reorderKind(pinned.id, unpinned.id, null)).toBe("stale_neighbor");
+    expect(reorderKind(pinned.id, pinnedChild.id, null)).toBe("stale_neighbor");
+    expect(reorderKind(pinnedChild.id, null, pinned.id)).toBe("stale_neighbor");
   });
 
   it("filters archived threads by section id", () => {
@@ -1391,9 +1370,7 @@ describe("threads", () => {
   });
 
   it("preserves read state when renaming a read thread", () => {
-    vi.useFakeTimers();
-
-    try {
+    withFakeTimers(() => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
@@ -1413,15 +1390,11 @@ describe("threads", () => {
       expect(updated?.updatedAt).toBe(2_000);
       expect(updated?.lastReadAt).toBe(1_000);
       expect(updated?.latestAttentionAt).toBe(1_000);
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 
   it("keeps unread threads unread when renaming", () => {
-    vi.useFakeTimers();
-
-    try {
+    withFakeTimers(() => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
@@ -1440,9 +1413,7 @@ describe("threads", () => {
       expect(updated?.updatedAt).toBe(2_000);
       expect(updated?.lastReadAt).toBeNull();
       expect(updated?.latestAttentionAt).toBe(1_000);
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 
   it("deletes a thread", () => {
@@ -1664,9 +1635,7 @@ describe("threads", () => {
 
 describe("thread lifecycle transitions and read state", () => {
   it("a status transition never makes a read thread unread", () => {
-    vi.useFakeTimers();
-
-    try {
+    withFakeTimers(() => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
@@ -1706,15 +1675,11 @@ describe("thread lifecycle transitions and read state", () => {
       expect(activeAgainThread.updatedAt).toBe(3_000);
       expect(activeAgainThread.latestAttentionAt).toBe(1_000);
       expect(activeAgainThread.lastReadAt).toBe(1_000);
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 
   it("preserves read state for non-attention error transitions", () => {
-    vi.useFakeTimers();
-
-    try {
+    withFakeTimers(() => {
       vi.setSystemTime(1_000);
       const { db, project } = setup();
 
@@ -1737,9 +1702,7 @@ describe("thread lifecycle transitions and read state", () => {
       expect(erroredThread.updatedAt).toBe(2_000);
       expect(erroredThread.latestAttentionAt).toBe(1_000);
       expect(erroredThread.lastReadAt).toBe(1_000);
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 });
 

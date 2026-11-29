@@ -1045,7 +1045,10 @@ function expectHostRpcResponseRoundTrip(
 ): void {
   const message = buildHostRpcResponseMessage(commandType, result);
   const parsed = hostDaemonOnlineRpcResponseMessageSchema.parse(message);
+  expect(parsed.commandType, name).toBe(commandType);
+  expect(parsed.ok, name).toBe(true);
   const wire = contract.encodeDaemonWirePayload(parsed);
+  expect(wire.length, name).toBeGreaterThan(0);
   expect(contract.decodeDaemonWirePayload(wire)?.message, name).toEqual(
     message,
   );
@@ -1257,36 +1260,11 @@ describe("cache usage wire compatibility", () => {
 
 describe("host-daemon local schemas", () => {
   it("parses workspace open target routes", () => {
-    expect(
-      contract.workspaceOpenTargetSchema.parse({
-        id: "custom:my-editor",
-        label: "My Editor",
-        kind: "editor",
-        icon: {
-          kind: "builtin",
-          name: "vscode",
-        },
-        capabilities: {
-          openDirectory: true,
-          openFile: true,
-          openFileAtColumn: true,
-          openFileAtLine: true,
-        },
-        remoteSshCapabilities: {
-          openDirectory: true,
-          openFile: true,
-          openFileAtColumn: true,
-          openFileAtLine: true,
-        },
-      }),
-    ).toEqual({
+    const customTarget = {
       id: "custom:my-editor",
       label: "My Editor",
       kind: "editor",
-      icon: {
-        kind: "builtin",
-        name: "vscode",
-      },
+      icon: { kind: "builtin", name: "vscode" },
       capabilities: {
         openDirectory: true,
         openFile: true,
@@ -1299,41 +1277,13 @@ describe("host-daemon local schemas", () => {
         openFileAtColumn: true,
         openFileAtLine: true,
       },
-    });
+    };
 
-    expect(
-      contract.workspaceOpenTargetsResponseSchema.parse({
-        targets: [
-          {
-            id: "default-app",
-            label: "Default App",
-            capabilities: {
-              openDirectory: true,
-              openFile: true,
-              openFileAtLine: false,
-            },
-          },
-          {
-            id: "finder",
-            label: "Finder",
-            capabilities: {
-              openDirectory: true,
-              openFile: false,
-              openFileAtLine: false,
-            },
-          },
-          {
-            id: "terminal",
-            label: "Terminal",
-            capabilities: {
-              openDirectory: true,
-              openFile: false,
-              openFileAtLine: false,
-            },
-          },
-        ],
-      }),
-    ).toEqual({
+    expect(contract.workspaceOpenTargetSchema.parse(customTarget)).toEqual(
+      customTarget,
+    );
+
+    const targetsResponse = {
       targets: [
         {
           id: "default-app",
@@ -1363,7 +1313,11 @@ describe("host-daemon local schemas", () => {
           },
         },
       ],
-    });
+    };
+
+    expect(
+      contract.workspaceOpenTargetsResponseSchema.parse(targetsResponse),
+    ).toEqual(targetsResponse);
 
     expect(
       contract.openInTargetRequestSchema.parse({
@@ -1379,23 +1333,21 @@ describe("host-daemon local schemas", () => {
       targetId: "zed",
     });
 
+    const remoteContext = {
+      kind: "remote-ssh" as const,
+      serverOrigin: "https://omnyo.example.test",
+      hostId: "host_remote",
+    };
+
     expect(
       contract.openInTargetRequestSchema.parse({
-        context: {
-          kind: "remote-ssh",
-          serverOrigin: "https://omnyo.example.test",
-          hostId: "host_remote",
-        },
+        context: remoteContext,
         lineNumber: 12,
         path: "/home/me/project/file.ts",
         targetId: "vscode",
       }),
     ).toEqual({
-      context: {
-        kind: "remote-ssh",
-        serverOrigin: "https://omnyo.example.test",
-        hostId: "host_remote",
-      },
+      context: remoteContext,
       columnNumber: null,
       lineNumber: 12,
       path: "/home/me/project/file.ts",
@@ -1404,8 +1356,8 @@ describe("host-daemon local schemas", () => {
   });
 
   it("rejects malformed workspace open payloads", () => {
-    expect(() =>
-      contract.workspaceOpenTargetSchema.parse({
+    for (const payload of [
+      {
         id: "",
         label: "Unknown",
         capabilities: {
@@ -1413,68 +1365,41 @@ describe("host-daemon local schemas", () => {
           openFile: true,
           openFileAtLine: true,
         },
-      }),
-    ).toThrow();
-
-    expect(() =>
-      contract.workspaceOpenTargetSchema.parse({
+      },
+      {
         id: "custom:bad-icon",
         label: "Bad Icon",
-        icon: {
-          kind: "data-url",
-          dataUrl: "https://example.test/icon.png",
-        },
+        icon: { kind: "data-url", dataUrl: "https://example.test/icon.png" },
         capabilities: {
           openDirectory: true,
           openFile: true,
           openFileAtLine: true,
         },
-      }),
-    ).toThrow();
+      },
+      { id: "vscode", label: "VS Code" },
+    ]) {
+      const parsed = contract.workspaceOpenTargetSchema.safeParse(payload);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.length).toBeGreaterThan(0);
+    }
 
-    expect(() =>
-      contract.workspaceOpenTargetSchema.parse({
-        id: "vscode",
-        label: "VS Code",
-      }),
-    ).toThrow();
+    const emptyTargets = contract.workspaceOpenTargetsResponseSchema.safeParse({
+      targets: [{ id: "vscode", label: "" }],
+    });
 
-    expect(() =>
-      contract.workspaceOpenTargetsResponseSchema.parse({
-        targets: [
-          {
-            id: "vscode",
-            label: "",
-          },
-        ],
-      }),
-    ).toThrow();
+    expect(emptyTargets.success).toBe(false);
+    expect(emptyTargets.error?.issues.length).toBeGreaterThan(0);
 
-    expect(() =>
-      contract.openInTargetRequestSchema.parse({
-        path: "/tmp/workspace",
-      }),
-    ).toThrow();
-
-    expect(() =>
-      contract.openInTargetRequestSchema.parse({
-        lineNumber: 0,
-        path: "/tmp/workspace",
-        targetId: "zed",
-      }),
-    ).toThrow();
-
-    expect(() =>
-      contract.openInTargetRequestSchema.parse({
+    for (const payload of [
+      { path: "/tmp/workspace" },
+      { lineNumber: 0, path: "/tmp/workspace", targetId: "zed" },
+      {
         columnNumber: 0,
         lineNumber: 1,
         path: "/tmp/workspace",
         targetId: "zed",
-      }),
-    ).toThrow();
-
-    expect(() =>
-      contract.openInTargetRequestSchema.parse({
+      },
+      {
         context: {
           kind: "remote-ssh",
           serverOrigin: "not a url",
@@ -1483,8 +1408,12 @@ describe("host-daemon local schemas", () => {
         lineNumber: 1,
         path: "/tmp/workspace",
         targetId: "vscode",
-      }),
-    ).toThrow();
+      },
+    ]) {
+      const parsed = contract.openInTargetRequestSchema.safeParse(payload);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.length).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -1517,6 +1446,93 @@ const CONTRIBUTED_ENV = [
     reason: "Route provider traffic through the plugin",
   },
 ] as const;
+
+function makeThreadStartCommand(overrides: Record<string, unknown> = {}) {
+  return {
+    type: "thread.start" as const,
+    bridgeLaunch: BRIDGE_LAUNCH,
+    environmentId: "env_123",
+    threadId: "thr_123",
+    workspaceContext: WORKSPACE_CONTEXT,
+    projectId: "proj_123",
+    providerId: "codex",
+    requestId: CLIENT_REQUEST_ID,
+    input: [TEXT_HELLO_INPUT],
+    options: DEFAULT_THREAD_OPTIONS,
+    instructions: "Be concise.",
+    dynamicTools: [],
+    contributedEnv: [],
+    injectedSkillSources: [],
+    instructionMode: "append" as const,
+    ...overrides,
+  };
+}
+
+function makeResumeContext(overrides: Record<string, unknown> = {}) {
+  return {
+    bridgeLaunch: BRIDGE_LAUNCH,
+    workspaceContext: WORKSPACE_CONTEXT,
+    projectId: "proj_123",
+    providerId: "codex",
+    providerThreadId: "provider_123",
+    instructions: "Be a helpful coding agent.",
+    dynamicTools: [],
+    contributedEnv: [],
+    injectedSkillSources: [],
+    instructionMode: "append" as const,
+    ...overrides,
+  };
+}
+
+function makeTurnSubmitCommand(overrides: Record<string, unknown> = {}) {
+  return {
+    type: "turn.submit" as const,
+    bridgeLaunch: BRIDGE_LAUNCH,
+    environmentId: "env_123",
+    threadId: "thr_123",
+    requestId: CLIENT_REQUEST_ID,
+    input: [TEXT_HELLO_INPUT],
+    options: DEFAULT_THREAD_OPTIONS,
+    resumeContext: makeResumeContext(),
+    target: { mode: "start" as const },
+    ...overrides,
+  };
+}
+
+function makeSessionOpenRequest(overrides: Record<string, unknown> = {}) {
+  return {
+    hostId: "host_123",
+    instanceId: "instance_1",
+    hostName: "Michael's MacBook",
+    hasMachineCredential: true,
+    platform: "darwin",
+    dataDir: "/tmp/omnyo-data",
+    localApiPort: 38_887,
+    protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+    activeThreads: [],
+    openThreadWork: [],
+    ...overrides,
+  };
+}
+
+function makeSessionOpenResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    sessionId: "session_123",
+    machineEnvironment: { revision: 0, entries: [] },
+    diagnosticsPolicy: { revision: 0, crashReportsEnabled: false },
+    heartbeatIntervalMs: 5_000,
+    leaseTimeoutMs: 30_000,
+    endedInteractiveRequests: [],
+    ...overrides,
+  };
+}
+
+function makeEventBatchRequest(events: unknown[]) {
+  return {
+    sessionId: "session_123",
+    eventGroups: [{ threadId: "thr_123", events }],
+  };
+}
 
 describe("host-daemon command schemas", () => {
   it("keeps thread storage deletion host-owned without caller paths", () => {
@@ -1725,18 +1741,14 @@ describe("host-daemon command schemas", () => {
         hostId: "host_123",
         hostName: "test-host",
       }),
-    ).toMatchObject({
-      hostId: "host_123",
-    });
+    ).toMatchObject({ hostId: "host_123" });
 
     expect(
       hostDaemonEnrollResponseSchema.parse({
         hostId: "host_123",
         hostKey: "bbdh_example",
       }),
-    ).toMatchObject({
-      hostId: "host_123",
-    });
+    ).toMatchObject({ hostId: "host_123" });
 
     expect(
       hostDaemonCommandSchema.parse({
@@ -1751,34 +1763,32 @@ describe("host-daemon command schemas", () => {
       message: "Checkpoint work",
     });
 
-    expect(() =>
-      hostDaemonCommandSchema.parse({
+    for (const invalidAttach of [
+      {
         type: "environment.attach",
         contributedEnv: [],
         environmentId: "env_123",
-        initiator: {
-          threadId: "thr_123",
-          provisioningId: "tpv_123",
-        },
+        initiator: { threadId: "thr_123", provisioningId: "tpv_123" },
         workspaceProvisionType: "managed-worktree",
         sourcePath: "/tmp/project",
         targetPath: "/tmp/project/.omnyo/env",
         branchName: "omnyo/env-123",
         baseBranch: null,
         setupTimeoutMs: 900000,
-      }),
-    ).toThrow();
-
-    expect(() =>
-      hostDaemonCommandSchema.parse({
+      },
+      {
         type: "environment.attach",
         contributedEnv: [],
         environmentId: "env_personal",
         initiator: null,
         workspaceProvisionType: "personal",
         targetPath: "/tmp/omnyo/personal-workspaces/env_personal",
-      }),
-    ).toThrow();
+      },
+    ]) {
+      const parsed = hostDaemonCommandSchema.safeParse(invalidAttach);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.length).toBeGreaterThan(0);
+    }
 
     expect(
       hostDaemonCommandSchema.parse({
@@ -1795,29 +1805,16 @@ describe("host-daemon command schemas", () => {
       path: "/tmp/project",
     });
 
-    expect(
-      hostDaemonCommandSchema.parse({
-        type: "workspace.pull_request_action",
-        operation: "ready",
-        environmentId: "env_123",
-        workspaceContext: WORKSPACE_CONTEXT,
-      }),
-    ).toMatchObject({
-      type: "workspace.pull_request_action",
-      operation: "ready",
-    });
-
-    expect(
-      hostDaemonCommandSchema.parse({
-        type: "workspace.pull_request_action",
-        operation: "draft",
-        environmentId: "env_123",
-        workspaceContext: WORKSPACE_CONTEXT,
-      }),
-    ).toMatchObject({
-      type: "workspace.pull_request_action",
-      operation: "draft",
-    });
+    for (const operation of ["ready", "draft"] as const) {
+      expect(
+        hostDaemonCommandSchema.parse({
+          type: "workspace.pull_request_action",
+          operation,
+          environmentId: "env_123",
+          workspaceContext: WORKSPACE_CONTEXT,
+        }),
+      ).toMatchObject({ type: "workspace.pull_request_action", operation });
+    }
 
     expect(
       hostDaemonCommandSchema.parse({
@@ -1842,17 +1839,7 @@ describe("host-daemon command schemas", () => {
       }),
     ).toThrow();
 
-    expect(
-      hostDaemonOnlineRpcCommandSchema.parse({
-        type: "host.list_files",
-        followRootSymlink: false,
-        path: "/tmp/workspace",
-        limit: 1000,
-        includeHidden: true,
-        respectGitIgnore: false,
-        excludeNames: [],
-      }),
-    ).toMatchObject({
+    const listFilesCommand = {
       type: "host.list_files",
       followRootSymlink: false,
       path: "/tmp/workspace",
@@ -1860,20 +1847,13 @@ describe("host-daemon command schemas", () => {
       includeHidden: true,
       respectGitIgnore: false,
       excludeNames: [],
-    });
+    };
 
-    expect(
-      hostDaemonOnlineRpcCommandSchema.parse({
-        type: "host.list_paths",
-        path: "/tmp/workspace",
-        limit: 1000,
-        includeHidden: true,
-        respectGitIgnore: false,
-        excludeNames: [],
-        includeFiles: true,
-        includeDirectories: true,
-      }),
-    ).toMatchObject({
+    expect(hostDaemonOnlineRpcCommandSchema.parse(listFilesCommand)).toEqual(
+      listFilesCommand,
+    );
+
+    const listPathsCommand = {
       type: "host.list_paths",
       path: "/tmp/workspace",
       limit: 1000,
@@ -1882,7 +1862,11 @@ describe("host-daemon command schemas", () => {
       excludeNames: [],
       includeFiles: true,
       includeDirectories: true,
-    });
+    };
+
+    expect(hostDaemonOnlineRpcCommandSchema.parse(listPathsCommand)).toEqual(
+      listPathsCommand,
+    );
 
     const root = (
       path: string,
@@ -1975,121 +1959,90 @@ describe("host-daemon command schemas", () => {
       },
     });
 
-    expect(() =>
-      hostDaemonOnlineRpcCommandSchema.parse(
-        withRoots({ absolute: [root("/home/dev/.pi/agent/skills")] }),
-      ),
-    ).toThrow(/Unrecognized key[^\n]*absolute/u);
-    expect(() =>
-      hostDaemonOnlineRpcCommandSchema.parse(
-        withRoots({ user: [root("/home/dev/.pi/agent/skills")] }),
-      ),
-    ).toThrow(/relative paths without dot segments/u);
-    expect(() =>
-      hostDaemonOnlineRpcCommandSchema.parse(
-        withRoots({ user: [root(".pi/skills", { ancestors: true })] }),
-      ),
-    ).toThrow(/Only project roots may walk ancestors/u);
-    expect(() =>
-      hostDaemonOnlineRpcCommandSchema.parse(
-        withRoots({ user: [root(".pi/skills"), root(".pi/skills")] }),
-      ),
-    ).toThrow(/must not repeat a path/u);
-    expect(() =>
-      hostDaemonOnlineRpcCommandSchema.parse(
-        withRoots({ user: [root(".pi/skills", { namePrefix: "bad prefix" })] }),
-      ),
-    ).toThrow(/ending in ':'/u);
+    for (const [skills, errorPattern] of [
+      [
+        { absolute: [root("/home/dev/.pi/agent/skills")] },
+        /Unrecognized key[^\n]*absolute/u,
+      ],
+      [
+        { user: [root("/home/dev/.pi/agent/skills")] },
+        /relative paths without dot segments/u,
+      ],
+      [
+        { user: [root(".pi/skills", { ancestors: true })] },
+        /Only project roots may walk ancestors/u,
+      ],
+      [
+        { user: [root(".pi/skills"), root(".pi/skills")] },
+        /must not repeat a path/u,
+      ],
+      [
+        { user: [root(".pi/skills", { namePrefix: "bad prefix" })] },
+        /ending in ':'/u,
+      ],
+    ] as const) {
+      expect(() =>
+        hostDaemonOnlineRpcCommandSchema.parse(withRoots(skills)),
+      ).toThrow(errorPattern);
+    }
 
-    expect(
-      hostDaemonOnlineRpcCommandSchema.parse({
-        type: "host.list_branch_options",
-        path: "/tmp/workspace",
-        query: "release",
-        selectedBranch: "origin/main",
-        limit: 50,
-        remoteRefresh: "background",
-      }),
-    ).toMatchObject({
+    const listBranchOptionsCommand = {
       type: "host.list_branch_options",
       path: "/tmp/workspace",
       query: "release",
       selectedBranch: "origin/main",
       limit: 50,
       remoteRefresh: "background",
-    });
+    };
 
     expect(
-      hostDaemonOnlineRpcCommandSchema.parse({
-        type: "host.inspect_git_source",
-        path: "/tmp/workspace",
-        remoteRefresh: "background",
-      }),
-    ).toMatchObject({
+      hostDaemonOnlineRpcCommandSchema.parse(listBranchOptionsCommand),
+    ).toEqual(listBranchOptionsCommand);
+
+    const inspectGitSourceCommand = {
       type: "host.inspect_git_source",
       path: "/tmp/workspace",
       remoteRefresh: "background",
-    });
+    };
 
     expect(
-      hostDaemonOnlineRpcCommandSchema.parse({
+      hostDaemonOnlineRpcCommandSchema.parse(inspectGitSourceCommand),
+    ).toEqual(inspectGitSourceCommand);
+
+    for (const readFileCommand of [
+      {
         type: "host.read_file",
         path: "/tmp/omnyo-data/thread-storage/thread-123/notes.md",
         rootPath: "/tmp/omnyo-data/thread-storage/thread-123",
-        ifNoneMatch: {
-          kind: "sha256",
-          values: ["a".repeat(64)],
-        },
-      }),
-    ).toMatchObject({
-      type: "host.read_file",
-      path: "/tmp/omnyo-data/thread-storage/thread-123/notes.md",
-      rootPath: "/tmp/omnyo-data/thread-storage/thread-123",
-      ifNoneMatch: {
-        kind: "sha256",
-        values: ["a".repeat(64)],
+        ifNoneMatch: { kind: "sha256", values: ["a".repeat(64)] },
       },
-    });
-
-    expect(
-      hostDaemonOnlineRpcCommandSchema.parse({
+      {
         type: "host.read_file",
         path: "/tmp/omnyo-data/thread-storage/thread-123/notes.md",
-      }),
-    ).toMatchObject({
-      type: "host.read_file",
-      path: "/tmp/omnyo-data/thread-storage/thread-123/notes.md",
-    });
-
-    expect(
-      hostDaemonOnlineRpcCommandSchema.parse({
+      },
+      {
         type: "host.read_file",
         path: "/tmp/omnyo-data/thread-storage/thread-123/notes.md",
         rootPath: "/tmp/omnyo-data/thread-storage/thread-123",
         ref: "HEAD",
-      }),
-    ).toMatchObject({
-      type: "host.read_file",
-      path: "/tmp/omnyo-data/thread-storage/thread-123/notes.md",
-      rootPath: "/tmp/omnyo-data/thread-storage/thread-123",
-      ref: "HEAD",
-    });
+      },
+    ]) {
+      const parsed = hostDaemonOnlineRpcCommandSchema.parse(readFileCommand);
+      expect(parsed).toEqual(readFileCommand);
+      expect(parsed.type).toBe("host.read_file");
+    }
 
-    expect(
-      hostDaemonOnlineRpcCommandSchema.parse({
-        type: "host.read_file_relative",
-        followRootSymlink: false,
-        rootPath: "/tmp/omnyo-data/apps/demo/assets",
-        path: "logo.png",
-        dotfiles: "deny",
-      }),
-    ).toMatchObject({
+    const readFileRelativeCommand = {
       type: "host.read_file_relative",
       followRootSymlink: false,
       rootPath: "/tmp/omnyo-data/apps/demo/assets",
       path: "logo.png",
       dotfiles: "deny",
-    });
+    };
+
+    expect(
+      hostDaemonOnlineRpcCommandSchema.parse(readFileRelativeCommand),
+    ).toEqual(readFileRelativeCommand);
 
     expect(
       hostDaemonCommandSchema.parse({
@@ -2108,9 +2061,7 @@ describe("host-daemon command schemas", () => {
     ).toMatchObject({
       type: "interactive.resolve",
       interactionId: "pint_123",
-      resolution: {
-        decision: "allow_for_session",
-      },
+      resolution: { decision: "allow_for_session" },
     });
   });
 
@@ -2191,17 +2142,15 @@ describe("host-daemon command schemas", () => {
   });
 
   it("rejects malformed environment.attach commands at parse time", () => {
-    expect(() =>
-      hostDaemonCommandSchema.parse({
+    for (const command of [
+      {
         type: "environment.provision",
         environmentId: "env_123",
         initiator: null,
         path: "/tmp/project",
         checkout: null,
-      }),
-    ).toThrow();
-    expect(() =>
-      hostDaemonCommandSchema.parse({
+      },
+      {
         type: "environment.attach",
         contributedEnv: [],
         environmentId: "env_123",
@@ -2209,144 +2158,115 @@ describe("host-daemon command schemas", () => {
         workspaceProvisionType: "managed-worktree",
         sourcePath: "/tmp/project",
         targetPath: "/tmp/project/.omnyo/env",
-      }),
-    ).toThrow();
-
-    expect(() =>
-      hostDaemonCommandSchema.parse({
+      },
+      {
         type: "environment.attach",
         contributedEnv: [],
         environmentId: "env_123",
         initiator: null,
-      }),
-    ).toThrow();
-
-    expect(() =>
-      hostDaemonCommandSchema.parse({
+      },
+      {
         type: "environment.attach",
         contributedEnv: [],
         environmentId: "env_123",
         initiator: null,
         path: "/tmp/project",
         checkout: { kind: "new", name: "omnyo/env-123" },
-      }),
-    ).toThrow();
-
-    expect(() =>
-      hostDaemonCommandSchema.parse({
+      },
+      {
         type: "environment.attach",
         contributedEnv: [],
         environmentId: "env_123",
         initiator: null,
         path: "/tmp/project",
         checkout: { kind: "existing" },
-      }),
-    ).toThrow();
+      },
+    ]) {
+      const parsed = hostDaemonCommandSchema.safeParse(command);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.length).toBeGreaterThan(0);
+    }
 
-    expect(() =>
-      hostDaemonOnlineRpcCommandSchema.parse({
+    for (const rpcCommand of [
+      {
         type: "host.read_file",
         path: "/tmp/omnyo-data/thread-storage/thread-123/notes.md",
         ref: "HEAD",
-      }),
-    ).toThrow();
-
-    expect(() =>
-      hostDaemonOnlineRpcCommandSchema.parse({
+      },
+      {
         type: "host.read_file_relative",
         followRootSymlink: false,
         rootPath: "/tmp/omnyo-data/apps/demo/assets",
         path: "logo.png",
-      }),
-    ).toThrow();
+      },
+    ]) {
+      const parsed = hostDaemonOnlineRpcCommandSchema.safeParse(rpcCommand);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.length).toBeGreaterThan(0);
+    }
   });
 
   it("requires environmentId on thread and turn commands", () => {
-    expect(() =>
-      hostDaemonCommandSchema.parse({
-        type: "thread.start",
-        bridgeLaunch: BRIDGE_LAUNCH,
-        threadId: "thr_123",
-        workspaceContext: WORKSPACE_CONTEXT,
-        projectId: "proj_123",
-        providerId: "codex",
-        options: DEFAULT_THREAD_OPTIONS,
-        instructions: "Be concise.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-        requestId: CLIENT_REQUEST_ID,
-        input: [TEXT_HELLO_INPUT],
+    const startWithoutEnvironment = {
+      ...makeThreadStartCommand(),
+      environmentId: undefined,
+    };
+
+    const submitWithoutEnvironment = {
+      ...makeTurnSubmitCommand({
+        input: [{ type: "text", text: "follow up", mentions: [] }],
       }),
-    ).toThrow();
+      environmentId: undefined,
+    };
 
     expect(() =>
-      hostDaemonCommandSchema.parse({
-        type: "turn.submit",
-        bridgeLaunch: BRIDGE_LAUNCH,
-        threadId: "thr_123",
-        requestId: CLIENT_REQUEST_ID,
-        input: [{ type: "text", text: "follow up", mentions: [] }],
-        options: DEFAULT_THREAD_OPTIONS,
-        resumeContext: {
-          bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: WORKSPACE_CONTEXT,
-          projectId: "proj_123",
-          providerId: "codex",
-          providerThreadId: "prov_123",
-          instructions: "Be concise.",
-          dynamicTools: [],
-          contributedEnv: [],
-          injectedSkillSources: [],
-          instructionMode: "append",
-        },
-        target: { mode: "start" },
-      }),
-    ).toThrow();
+      hostDaemonCommandSchema.parse(startWithoutEnvironment),
+    ).toThrow(/environmentId/u);
+    expect(() =>
+      hostDaemonCommandSchema.parse(submitWithoutEnvironment),
+    ).toThrow(/environmentId/u);
+    expect(
+      hostDaemonCommandSchema.safeParse(startWithoutEnvironment).error?.issues
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      hostDaemonCommandSchema.safeParse(submitWithoutEnvironment).error?.issues
+        .length,
+    ).toBeGreaterThan(0);
   });
 
   it("parses section mentions in thread.start", () => {
     expect(
-      hostDaemonCommandSchema.parse({
-        type: "thread.start",
-        bridgeLaunch: BRIDGE_LAUNCH,
-        environmentId: "env_123",
-        threadId: "thr_123",
-        workspaceContext: WORKSPACE_CONTEXT,
-        projectId: "proj_123",
-        providerId: "codex",
-        requestId: CLIENT_REQUEST_ID,
-        input: [
-          {
-            type: "text",
-            text: "@release",
-            mentions: [
-              {
-                start: 0,
-                end: 8,
-                resource: {
-                  kind: "section",
-                  sectionId: "sec_release",
-                  label: "Release QA",
+      hostDaemonCommandSchema.parse(
+        makeThreadStartCommand({
+          instructionMode: "replace",
+          instructions: "Be a helpful thread.",
+          dynamicTools: [
+            {
+              name: "notify_user",
+              description: "Send a thread-visible update",
+              inputSchema: { type: "object" },
+            },
+          ],
+          input: [
+            {
+              type: "text",
+              text: "@release",
+              mentions: [
+                {
+                  start: 0,
+                  end: 8,
+                  resource: {
+                    kind: "section",
+                    sectionId: "sec_release",
+                    label: "Release QA",
+                  },
                 },
-              },
-            ],
-          },
-        ],
-        options: DEFAULT_THREAD_OPTIONS,
-        instructions: "Be a helpful thread.",
-        dynamicTools: [
-          {
-            name: "notify_user",
-            description: "Send a thread-visible update",
-            inputSchema: { type: "object" },
-          },
-        ],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "replace",
-      }),
+              ],
+            },
+          ],
+        }),
+      ),
     ).toMatchObject({
       type: "thread.start",
       bridgeLaunch: BRIDGE_LAUNCH,
@@ -2381,32 +2301,15 @@ describe("host-daemon command schemas", () => {
   ])(
     "parses explicit $permissionMode runtime enforcement",
     ({ permissionMode, permissionScope, approvalReviewer }) => {
-      const command = {
-        type: "thread.start" as const,
-        bridgeLaunch: BRIDGE_LAUNCH,
-        environmentId: "env_123",
-        threadId: "thr_123",
-        workspaceContext: WORKSPACE_CONTEXT,
-        projectId: "proj_123",
-        providerId: "codex",
-        requestId: CLIENT_REQUEST_ID,
-        input: [{ type: "text" as const, text: "hello", mentions: [] }],
+      const command = makeThreadStartCommand({
         options: {
-          model: "gpt-5",
-          serviceTier: "default" as const,
-          reasoningLevel: "medium" as const,
-          providerOptions: {},
+          ...DEFAULT_THREAD_OPTIONS,
           permissionMode,
           permissionScope,
           approvalReviewer,
           permissionEscalation: "ask" as const,
         },
-        instructions: "Be concise.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append" as const,
-      };
+      });
 
       expect(hostDaemonCommandSchema.parse(command)).toMatchObject({
         options: { permissionMode, permissionScope, approvalReviewer },
@@ -2421,23 +2324,11 @@ describe("host-daemon command schemas", () => {
   );
 
   it("parses fork commands with and without the archived-source restore choice", () => {
-    const forkStartCommand = {
-      type: "thread.start",
-      bridgeLaunch: BRIDGE_LAUNCH,
-      environmentId: "env_123",
-      threadId: "thr_123",
-      workspaceContext: WORKSPACE_CONTEXT,
-      projectId: "proj_123",
-      providerId: "codex",
-      requestId: CLIENT_REQUEST_ID,
+    const forkStartCommand = makeThreadStartCommand({
       input: [{ type: "text", text: "continue", mentions: [] }],
-      options: DEFAULT_THREAD_OPTIONS,
       instructions: "Be a helpful thread.",
-      dynamicTools: [],
-      contributedEnv: [],
-      injectedSkillSources: [],
       instructionMode: "replace",
-    };
+    });
 
     const withChoice = hostDaemonCommandSchema.parse({
       ...forkStartCommand,
@@ -2457,31 +2348,21 @@ describe("host-daemon command schemas", () => {
       restoreArchivedSource: false,
     });
     expect(withoutChoice.type === "thread.start" && withoutChoice.fork).toEqual(
-      {
-        sourceProviderThreadId: "provider-source",
-      },
+      { sourceProviderThreadId: "provider-source" },
     );
   });
 
   it("rejects grouped commands whose flat input disagrees with inputGroups", () => {
-    const threadStartCommand = {
-      type: "thread.start",
-      bridgeLaunch: BRIDGE_LAUNCH,
-      environmentId: "env_123",
-      threadId: "thr_123",
-      workspaceContext: WORKSPACE_CONTEXT,
-      projectId: "proj_123",
-      providerId: "codex",
-      requestId: CLIENT_REQUEST_ID,
+    const mismatchInput = {
       input: [{ type: "text", text: "different", mentions: [] }],
       inputGroups: [[{ type: "text", text: "grouped", mentions: [] }]],
-      options: DEFAULT_THREAD_OPTIONS,
-      instructions: "Be a helpful thread.",
-      dynamicTools: [],
-      contributedEnv: [],
-      injectedSkillSources: [],
-      instructionMode: "replace",
     };
+
+    const threadStartCommand = makeThreadStartCommand({
+      ...mismatchInput,
+      instructions: "Be a helpful thread.",
+      instructionMode: "replace",
+    });
 
     expect(() => hostDaemonCommandSchema.parse(threadStartCommand)).toThrow(
       /flattened inputGroups/u,
@@ -2493,34 +2374,9 @@ describe("host-daemon command schemas", () => {
         input: [],
       }),
     ).toThrow(/flattened inputGroups/u);
-
-    const turnSubmitCommand = {
-      type: "turn.submit",
-      bridgeLaunch: BRIDGE_LAUNCH,
-      environmentId: "env_123",
-      threadId: "thr_123",
-      requestId: CLIENT_REQUEST_ID,
-      input: [{ type: "text", text: "different", mentions: [] }],
-      inputGroups: [[{ type: "text", text: "grouped", mentions: [] }]],
-      options: DEFAULT_THREAD_OPTIONS,
-      resumeContext: {
-        bridgeLaunch: BRIDGE_LAUNCH,
-        workspaceContext: WORKSPACE_CONTEXT,
-        projectId: "proj_123",
-        providerId: "codex",
-        providerThreadId: "provider_123",
-        instructions: "Be a helpful coding agent.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
-      target: { mode: "start" },
-    };
-
-    expect(() => hostDaemonCommandSchema.parse(turnSubmitCommand)).toThrow(
-      /flattened inputGroups/u,
-    );
+    expect(() =>
+      hostDaemonCommandSchema.parse(makeTurnSubmitCommand(mismatchInput)),
+    ).toThrow(/flattened inputGroups/u);
   });
 
   it("lists models with contributed provider environment and accepts older servers that omit it", () => {
@@ -2576,58 +2432,36 @@ describe("host-daemon command schemas", () => {
       command: providerListModelsCommand,
     });
 
-    const threadStartCommand = {
-      type: "thread.start",
+    const threadStartCommand = makeThreadStartCommand({
       bridgeLaunch: ACP_BRIDGE_LAUNCH,
-      environmentId: "env_123",
-      threadId: "thr_123",
-      workspaceContext: WORKSPACE_CONTEXT,
-      projectId: "proj_123",
       providerId: "acp-local",
-      requestId: CLIENT_REQUEST_ID,
-      input: [TEXT_HELLO_INPUT],
       options: { ...DEFAULT_THREAD_OPTIONS, model: "acp-default" },
       instructions: "Be a helpful thread.",
-      dynamicTools: [],
       contributedEnv: CONTRIBUTED_ENV,
-      injectedSkillSources: [],
-      instructionMode: "append",
-    };
+    });
 
     const threadStartRoundTrip = JSON.parse(JSON.stringify(threadStartCommand));
-
     expect(hostDaemonCommandSchema.parse(threadStartRoundTrip)).toEqual(
       threadStartCommand,
     );
 
-    const turnSubmitCommand = {
-      type: "turn.submit",
+    const turnSubmitCommand = makeTurnSubmitCommand({
       bridgeLaunch: ACP_BRIDGE_LAUNCH,
-      environmentId: "env_123",
-      threadId: "thr_123",
-      requestId: CLIENT_REQUEST_ID,
       input: [{ type: "text", text: "follow up", mentions: [] }],
       options: { ...DEFAULT_THREAD_OPTIONS, model: "acp-default" },
-      resumeContext: {
+      resumeContext: makeResumeContext({
         bridgeLaunch: ACP_BRIDGE_LAUNCH,
-        workspaceContext: WORKSPACE_CONTEXT,
-        projectId: "proj_123",
         providerId: "acp-local",
-        providerThreadId: "provider_123",
         instructions: "Be a helpful thread.",
-        dynamicTools: [],
         contributedEnv: CONTRIBUTED_ENV,
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
-      target: { mode: "start" },
-    };
+      }),
+    });
 
-    const turnSubmitRoundTrip = JSON.parse(JSON.stringify(turnSubmitCommand));
-
-    expect(hostDaemonCommandSchema.parse(turnSubmitRoundTrip)).toEqual(
-      turnSubmitCommand,
-    );
+    expect(
+      hostDaemonCommandSchema.parse(
+        JSON.parse(JSON.stringify(turnSubmitCommand)),
+      ),
+    ).toEqual(turnSubmitCommand);
 
     const withoutBridgeLaunch: Record<string, unknown> = {
       ...threadStartRoundTrip,
@@ -2659,6 +2493,8 @@ describe("host-daemon command schemas", () => {
       envPassthrough: ["OMNYO_ECHO_AGENT_EXECUTABLE"],
     };
 
+    const echoOptions = { ...DEFAULT_THREAD_OPTIONS, model: "echo-default" };
+
     const providerListModelsCommand = {
       type: "provider.list_models",
       providerId: "echo-agent",
@@ -2673,64 +2509,31 @@ describe("host-daemon command schemas", () => {
       ),
     ).toEqual(providerListModelsCommand);
 
-    const threadStartCommand = {
-      type: "thread.start",
-      environmentId: "env_123",
-      threadId: "thr_123",
-      workspaceContext: WORKSPACE_CONTEXT,
-      projectId: "proj_123",
+    const threadStartCommand = makeThreadStartCommand({
       providerId: "echo-agent",
       bridgeLaunch,
-      requestId: CLIENT_REQUEST_ID,
-      input: [TEXT_HELLO_INPUT],
-      options: {
-        model: "echo-default",
-        serviceTier: "default",
-        reasoningLevel: "medium",
-        providerOptions: {},
-        permissionMode: "full",
-        permissionScope: "full",
-        approvalReviewer: null,
-        permissionEscalation: null,
-      },
+      options: echoOptions,
       instructions: "Be a helpful thread.",
-      dynamicTools: [],
-      contributedEnv: [],
-      injectedSkillSources: [],
-      instructionMode: "append",
-    };
-
-    expect(
-      hostDaemonCommandSchema.parse(
-        JSON.parse(JSON.stringify(threadStartCommand)),
-      ),
-    ).toEqual(threadStartCommand);
+    });
 
     const goalClearCommand = {
       type: "thread.goal.clear",
       environmentId: "env_123",
       threadId: "thr_123",
-      options: threadStartCommand.options,
+      options: echoOptions,
       bridgeLaunch,
-      resumeContext: {
-        workspaceContext: threadStartCommand.workspaceContext,
-        projectId: "proj_123",
+      resumeContext: makeResumeContext({
         providerId: "echo-agent",
-        providerThreadId: "provider_123",
         bridgeLaunch,
         instructions: "Be a helpful thread.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      },
+      }),
     };
 
-    expect(
-      hostDaemonCommandSchema.parse(
-        JSON.parse(JSON.stringify(goalClearCommand)),
-      ),
-    ).toEqual(goalClearCommand);
+    for (const command of [threadStartCommand, goalClearCommand]) {
+      expect(
+        hostDaemonCommandSchema.parse(JSON.parse(JSON.stringify(command))),
+      ).toEqual(command);
+    }
 
     for (const source of [
       { kind: "artifact", digest: "not-a-hash", byteLength: 4096 },
@@ -2838,28 +2641,7 @@ describe("host-daemon command schemas", () => {
 
   it("requires requestId, resumeContext, and target for turn.submit", () => {
     expect(
-      hostDaemonCommandSchema.parse({
-        type: "turn.submit",
-        bridgeLaunch: BRIDGE_LAUNCH,
-        environmentId: "env_123",
-        threadId: "thr_123",
-        requestId: CLIENT_REQUEST_ID,
-        input: [TEXT_HELLO_INPUT],
-        options: DEFAULT_THREAD_OPTIONS,
-        resumeContext: {
-          bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: WORKSPACE_CONTEXT,
-          projectId: "proj_123",
-          providerId: "codex",
-          providerThreadId: "provider_123",
-          instructions: "Be a helpful coding agent.",
-          dynamicTools: [],
-          contributedEnv: [],
-          injectedSkillSources: [],
-          instructionMode: "append",
-        },
-        target: { mode: "start" },
-      }),
+      hostDaemonCommandSchema.parse(makeTurnSubmitCommand()),
     ).toMatchObject({
       type: "turn.submit",
       requestId: CLIENT_REQUEST_ID,
@@ -2871,28 +2653,12 @@ describe("host-daemon command schemas", () => {
     });
 
     expect(
-      hostDaemonCommandSchema.parse({
-        type: "turn.submit",
-        bridgeLaunch: BRIDGE_LAUNCH,
-        environmentId: "env_123",
-        threadId: "thr_123",
-        requestId: CLIENT_REQUEST_ID,
-        input: [{ type: "text", text: "adjust", mentions: [] }],
-        options: DEFAULT_THREAD_OPTIONS,
-        resumeContext: {
-          bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: WORKSPACE_CONTEXT,
-          projectId: "proj_123",
-          providerId: "codex",
-          providerThreadId: "provider_123",
-          instructions: "Be a helpful coding agent.",
-          dynamicTools: [],
-          contributedEnv: [],
-          injectedSkillSources: [],
-          instructionMode: "append",
-        },
-        target: { mode: "auto", expectedTurnId: "turn_123" },
-      }),
+      hostDaemonCommandSchema.parse(
+        makeTurnSubmitCommand({
+          input: [{ type: "text", text: "adjust", mentions: [] }],
+          target: { mode: "auto", expectedTurnId: "turn_123" },
+        }),
+      ),
     ).toMatchObject({
       type: "turn.submit",
       bridgeLaunch: BRIDGE_LAUNCH,
@@ -2902,92 +2668,26 @@ describe("host-daemon command schemas", () => {
 
     expect(() =>
       hostDaemonCommandSchema.parse({
-        type: "turn.submit",
-        bridgeLaunch: BRIDGE_LAUNCH,
-        environmentId: "env_123",
-        threadId: "thr_123",
-        input: [TEXT_HELLO_INPUT],
-        options: DEFAULT_THREAD_OPTIONS,
-        resumeContext: {
-          bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: WORKSPACE_CONTEXT,
-          projectId: "proj_123",
-          providerId: "codex",
-          instructions: "Be a helpful coding agent.",
-          dynamicTools: [],
-        },
-        target: { mode: "start" },
+        ...makeTurnSubmitCommand(),
+        requestId: undefined,
       }),
     ).toThrow();
 
     expect(() =>
       hostDaemonCommandSchema.parse({
-        type: "thread.start",
-        bridgeLaunch: BRIDGE_LAUNCH,
-        environmentId: "env_123",
-        threadId: "thr_123",
-        workspaceContext: WORKSPACE_CONTEXT,
-        projectId: "proj_123",
-        providerId: "codex",
-        requestId: CLIENT_REQUEST_ID,
-        input: [TEXT_HELLO_INPUT],
-        options: DEFAULT_THREAD_OPTIONS,
-        instructions: "Be concise.",
-        dynamicTools: [],
+        ...makeThreadStartCommand(),
+        contributedEnv: undefined,
+        injectedSkillSources: undefined,
+        instructionMode: undefined,
       }),
     ).toThrow();
   });
 
   it("rejects old eventSequence command fields", () => {
-    expect(() =>
-      hostDaemonCommandSchema.parse({
-        type: "thread.start",
-        bridgeLaunch: BRIDGE_LAUNCH,
-        environmentId: "env_123",
-        threadId: "thr_123",
-        workspaceContext: WORKSPACE_CONTEXT,
-        projectId: "proj_123",
-        providerId: "codex",
-        requestId: CLIENT_REQUEST_ID,
-        eventSequence: 1,
-        input: [TEXT_HELLO_INPUT],
-        options: DEFAULT_THREAD_OPTIONS,
-        instructions: "Be concise.",
-        dynamicTools: [],
-        contributedEnv: [],
-        injectedSkillSources: [],
-        instructionMode: "append",
-      }),
-    ).toThrow();
-
-    expect(() =>
-      hostDaemonCommandSchema.parse({
-        type: "turn.submit",
-        bridgeLaunch: BRIDGE_LAUNCH,
-        environmentId: "env_123",
-        threadId: "thr_123",
-        requestId: CLIENT_REQUEST_ID,
-        eventSequence: 2,
-        input: [TEXT_HELLO_INPUT],
-        options: DEFAULT_THREAD_OPTIONS,
-        resumeContext: {
-          bridgeLaunch: BRIDGE_LAUNCH,
-          workspaceContext: WORKSPACE_CONTEXT,
-          projectId: "proj_123",
-          providerId: "codex",
-          providerThreadId: "provider_123",
-          instructions: "Be a helpful coding agent.",
-          dynamicTools: [],
-          contributedEnv: [],
-          injectedSkillSources: [],
-          instructionMode: "append",
-        },
-        target: { mode: "start" },
-      }),
-    ).toThrow();
-
-    expect(() =>
-      hostDaemonCommandSchema.parse({
+    for (const command of [
+      makeThreadStartCommand({ eventSequence: 1 }),
+      makeTurnSubmitCommand({ eventSequence: 2 }),
+      {
         type: "environment.attach",
         contributedEnv: [],
         environmentId: "env_123",
@@ -3001,8 +2701,13 @@ describe("host-daemon command schemas", () => {
         targetPath: "/tmp/project/.omnyo/env",
         branchName: "omnyo/env-123",
         setupTimeoutMs: 900000,
-      }),
-    ).toThrow();
+      },
+    ]) {
+      const parsed = hostDaemonCommandSchema.safeParse(command);
+
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.length).toBeGreaterThan(0);
+    }
   });
 
   it("rejects invalid branch names at command boundaries", () => {
@@ -3322,47 +3027,43 @@ describe("host-daemon session schemas", () => {
   });
 
   it("keeps session open compatible with daemons and servers that predate open-work sync", () => {
+    const request = makeSessionOpenRequest({
+      hostName: "Older daemon",
+      hasMachineCredential: false,
+      localApiPort: null,
+    });
+
+    delete (request as Record<string, unknown>).openThreadWork;
+
     expect(
-      hostDaemonSessionOpenRequestSchema.parse({
-        hostId: "host_123",
-        instanceId: "instance_1",
-        hostName: "Older daemon",
-        hasMachineCredential: false,
-        platform: "darwin",
-        dataDir: "/tmp/omnyo-data",
-        localApiPort: null,
-        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-        activeThreads: [],
-      }).openThreadWork,
+      hostDaemonSessionOpenRequestSchema.parse(request).openThreadWork,
     ).toBeUndefined();
+
+    const response = makeSessionOpenResponse({
+      sessionId: "session_older_server",
+    });
+
+    delete (response as Record<string, unknown>).endedInteractiveRequests;
+
     expect(
-      hostDaemonSessionOpenResponseSchema.parse({
-        sessionId: "session_older_server",
-        machineEnvironment: { revision: 0, entries: [] },
-        diagnosticsPolicy: { revision: 0, crashReportsEnabled: false },
-        heartbeatIntervalMs: 5_000,
-        leaseTimeoutMs: 30_000,
-      }).endedInteractiveRequests,
+      hostDaemonSessionOpenResponseSchema.parse(response)
+        .endedInteractiveRequests,
     ).toEqual([]);
   });
 
   it("parses historical daemon requests before the server checks their protocol", () => {
-    const shippedDaemonRequest = {
-      hostId: "host_123",
-      instanceId: "instance_1",
+    const shippedDaemonRequest = makeSessionOpenRequest({
       hostName: "Protocol 256 daemon",
       hasMachineCredential: false,
       platform: "win32",
       dataDir: "C:\\omnyo-data",
       localApiPort: null,
       protocolVersion: 256,
-      activeThreads: [],
-      openThreadWork: [],
       undeliveredEventThreadIds: [],
       loadedEnvironments: [],
       runtimeVersion: "1.0.47",
       automaticUpdates: true,
-    };
+    });
 
     const parsed = hostDaemonSessionOpenRequestSchema.parse(
       JSON.parse(JSON.stringify(shippedDaemonRequest)),
@@ -3375,27 +3076,20 @@ describe("host-daemon session schemas", () => {
   });
 
   it("rejects the retired optional server-message capability field", () => {
-    const request = {
-      hostId: "host_123",
-      instanceId: "instance_1",
-      hostName: "Current daemon",
-      hasMachineCredential: false,
-      platform: "darwin",
-      dataDir: "/tmp/omnyo-data",
-      localApiPort: null,
-      protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-      activeThreads: [],
-      openThreadWork: [],
-      acceptedServerMessages: ["future-feature.replace", "a-later.message"],
-      undeliveredEventThreadIds: [],
-      loadedEnvironments: [],
-      runtimeVersion: null,
-      automaticUpdates: false,
-    };
-
-    expect(hostDaemonSessionOpenRequestSchema.safeParse(request).success).toBe(
-      false,
-    );
+    expect(
+      hostDaemonSessionOpenRequestSchema.safeParse(
+        makeSessionOpenRequest({
+          hostName: "Current daemon",
+          hasMachineCredential: false,
+          localApiPort: null,
+          acceptedServerMessages: ["future-feature.replace", "a-later.message"],
+          undeliveredEventThreadIds: [],
+          loadedEnvironments: [],
+          runtimeVersion: null,
+          automaticUpdates: false,
+        }),
+      ).success,
+    ).toBe(false);
   });
 
   it("rejects the deleted host type from enrolment and session payloads", () => {
@@ -3407,36 +3101,28 @@ describe("host-daemon session schemas", () => {
       }).success,
     ).toBe(false);
     expect(
-      hostDaemonSessionOpenRequestSchema.safeParse({
-        hostId: "host_123",
-        instanceId: "instance_1",
-        hostName: "test-host",
-        hostType: "persistent",
-        hasMachineCredential: true,
-        platform: "linux",
-        dataDir: "/tmp/omnyo-data",
-        localApiPort: null,
-        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-        activeThreads: [],
-      }).success,
+      hostDaemonSessionOpenRequestSchema.safeParse(
+        makeSessionOpenRequest({
+          hostName: "test-host",
+          hostType: "persistent",
+          platform: "linux",
+          localApiPort: null,
+        }),
+      ).success,
     ).toBe(false);
   });
 
   it("carries a worker's runtime version and automatic update setting on session open", () => {
     expect(
-      hostDaemonSessionOpenRequestSchema.parse({
-        hostId: "host_123",
-        instanceId: "instance_1",
-        hostName: "Mac Pro",
-        hasMachineCredential: false,
-        platform: "darwin",
-        dataDir: "/tmp/omnyo-data",
-        localApiPort: 38_888,
-        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-        activeThreads: [],
-        runtimeVersion: "0.46.174+private.1",
-        automaticUpdates: true,
-      }),
+      hostDaemonSessionOpenRequestSchema.parse(
+        makeSessionOpenRequest({
+          hostName: "Mac Pro",
+          hasMachineCredential: false,
+          localApiPort: 38_888,
+          runtimeVersion: "0.46.174+private.1",
+          automaticUpdates: true,
+        }),
+      ),
     ).toMatchObject({
       runtimeVersion: "0.46.174+private.1",
       automaticUpdates: true,
@@ -3445,35 +3131,25 @@ describe("host-daemon session schemas", () => {
 
   it("parses valid session open and event batch payloads", () => {
     expect(
-      hostDaemonSessionOpenRequestSchema.parse({
-        hostId: "host_123",
-        instanceId: "instance_1",
-        hostName: "Michael's MacBook",
-        hasMachineCredential: true,
-        platform: "darwin",
-        dataDir: "/tmp/omnyo-data",
-        localApiPort: 38_887,
-        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-        activeThreads: [
-          {
-            threadId: "thr_123",
-          },
-        ],
-        openThreadWork: [
-          {
-            threadId: "thr_123",
-            backgroundItemIds: ["item_1"],
-            interactiveRequests: [
-              {
-                threadId: "thr_123",
-                providerId: "claude-code",
-                providerThreadId: "provider_thr_123",
-                providerRequestId: "request_1",
-              },
-            ],
-          },
-        ],
-      }),
+      hostDaemonSessionOpenRequestSchema.parse(
+        makeSessionOpenRequest({
+          activeThreads: [{ threadId: "thr_123" }],
+          openThreadWork: [
+            {
+              threadId: "thr_123",
+              backgroundItemIds: ["item_1"],
+              interactiveRequests: [
+                {
+                  threadId: "thr_123",
+                  providerId: "claude-code",
+                  providerThreadId: "provider_thr_123",
+                  providerRequestId: "request_1",
+                },
+              ],
+            },
+          ],
+        }),
+      ),
     ).toMatchObject({
       hostId: "host_123",
       hasMachineCredential: true,
@@ -3483,101 +3159,43 @@ describe("host-daemon session schemas", () => {
     });
 
     expect(
-      hostDaemonSessionOpenRequestSchema.parse({
-        hostId: "host_123",
-        instanceId: "instance_1",
-        hostName: "Michael's MacBook",
-        hasMachineCredential: false,
-        platform: "darwin",
-        dataDir: "/tmp/omnyo-data",
-        localApiPort: null,
-        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-        activeThreads: [],
-        openThreadWork: [],
-        loadedEnvironments: [
-          {
-            environmentId: "env_123",
-          },
-        ],
-      }),
-    ).toMatchObject({
-      loadedEnvironments: [
-        {
-          environmentId: "env_123",
-        },
-      ],
-    });
+      hostDaemonSessionOpenRequestSchema.parse(
+        makeSessionOpenRequest({
+          hasMachineCredential: false,
+          localApiPort: null,
+          loadedEnvironments: [{ environmentId: "env_123" }],
+        }),
+      ),
+    ).toMatchObject({ loadedEnvironments: [{ environmentId: "env_123" }] });
 
-    expect(() =>
-      hostDaemonSessionOpenRequestSchema.parse({
-        hostId: "host_123",
-        instanceId: "instance_1",
-        hostName: "Michael's MacBook",
-        hasMachineCredential: true,
-        platform: "darwin",
-        dataDir: "/tmp/omnyo-data",
-        localApiPort: 38_887,
-        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-        activeThreads: [
-          {
-            threadId: "",
-          },
-        ],
-        openThreadWork: [],
-      }),
-    ).toThrow();
+    for (const invalidRequest of [
+      makeSessionOpenRequest({ activeThreads: [{ threadId: "" }] }),
+      makeSessionOpenRequest({ protocolVersion: 0 }),
+    ]) {
+      const parsedRequest =
+        hostDaemonSessionOpenRequestSchema.safeParse(invalidRequest);
+
+      expect(parsedRequest.success).toBe(false);
+      expect(parsedRequest.error?.issues.length).toBeGreaterThan(0);
+    }
 
     expect(
-      hostDaemonSessionOpenRequestSchema.parse({
-        hostId: "host_123",
-        instanceId: "instance_1",
-        hostName: "Michael's MacBook",
-        hasMachineCredential: true,
-        platform: "darwin",
-        dataDir: "/tmp/omnyo-data",
-        localApiPort: 38_887,
-        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
-        activeThreads: [],
-        openThreadWork: [],
-      }),
-    ).toMatchObject({
-      protocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
-    });
-
-    expect(() =>
-      hostDaemonSessionOpenRequestSchema.parse({
-        hostId: "host_123",
-        instanceId: "instance_1",
-        hostName: "Michael's MacBook",
-        hasMachineCredential: true,
-        platform: "darwin",
-        dataDir: "/tmp/omnyo-data",
-        localApiPort: 38_887,
-        protocolVersion: 0,
-        activeThreads: [],
-        openThreadWork: [],
-      }),
-    ).toThrow();
+      hostDaemonSessionOpenRequestSchema.parse(
+        makeSessionOpenRequest({
+          protocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
+        }),
+      ),
+    ).toMatchObject({ protocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1 });
 
     expect(
-      hostDaemonSessionOpenResponseSchema.parse({
-        sessionId: "session_123",
-        machineEnvironment: { revision: 0, entries: [] },
-        diagnosticsPolicy: { revision: 0, crashReportsEnabled: false },
-        heartbeatIntervalMs: 5_000,
-        leaseTimeoutMs: 30_000,
-        connectShares: {
-          generation: 2,
-          ports: [3000, 8080],
-        },
-        endedInteractiveRequests: [],
-      }),
+      hostDaemonSessionOpenResponseSchema.parse(
+        makeSessionOpenResponse({
+          connectShares: { generation: 2, ports: [3000, 8080] },
+        }),
+      ),
     ).toMatchObject({
       sessionId: "session_123",
-      connectShares: {
-        generation: 2,
-        ports: [3000, 8080],
-      },
+      connectShares: { generation: 2, ports: [3000, 8080] },
       retiredEnvironmentIds: [],
       watchSet: {
         generation: 0,
@@ -3587,14 +3205,9 @@ describe("host-daemon session schemas", () => {
     });
 
     expect(
-      hostDaemonSessionOpenResponseSchema.parse({
-        sessionId: "session_default_shares",
-        machineEnvironment: { revision: 0, entries: [] },
-        diagnosticsPolicy: { revision: 0, crashReportsEnabled: false },
-        heartbeatIntervalMs: 5_000,
-        leaseTimeoutMs: 30_000,
-        endedInteractiveRequests: [],
-      }).connectShares,
+      hostDaemonSessionOpenResponseSchema.parse(
+        makeSessionOpenResponse({ sessionId: "session_default_shares" }),
+      ).connectShares,
     ).toEqual({ generation: 0, ports: [] });
 
     expect(() =>
@@ -3607,81 +3220,38 @@ describe("host-daemon session schemas", () => {
     ).toThrow();
 
     expect(
-      hostDaemonEventBatchRequestSchema.parse({
-        sessionId: "session_123",
-        eventGroups: [
+      hostDaemonEventBatchRequestSchema.parse(
+        makeEventBatchRequest([
           {
+            type: "system/error",
             threadId: "thr_123",
-            events: [
-              {
-                type: "system/error",
-                threadId: "thr_123",
-                scope: threadScope(),
-                message: "boom",
-              },
-            ],
+            scope: threadScope(),
+            message: "boom",
           },
-        ],
-      }),
+        ]),
+      ),
     ).toMatchObject({
       sessionId: "session_123",
-      eventGroups: [
-        {
-          threadId: "thr_123",
-        },
-      ],
+      eventGroups: [{ threadId: "thr_123" }],
     });
 
     expect(
-      hostDaemonEventBatchRequestSchema.parse({
-        sessionId: "session_123",
-        eventGroups: [
+      hostDaemonEventBatchRequestSchema.parse(
+        makeEventBatchRequest([
           {
+            type: "thread/context/cleared",
             threadId: "thr_123",
-            events: [
-              {
-                type: "thread/context/cleared",
-                threadId: "thr_123",
-                providerThreadId: "provider-thread-123",
-                scope: turnScope("turn_123"),
-              },
-            ],
+            providerThreadId: "provider-thread-123",
+            scope: turnScope("turn_123"),
           },
-        ],
-      }),
+        ]),
+      ),
     ).toMatchObject({
-      eventGroups: [
-        {
-          events: [{ type: "thread/context/cleared" }],
-        },
-      ],
+      eventGroups: [{ events: [{ type: "thread/context/cleared" }] }],
     });
 
-    expect(
-      hostDaemonEventBatchResponseSchema.parse({
-        acceptedEvents: [
-          {
-            eventIndex: 0,
-            threadId: "thr_123",
-            sequence: 42,
-          },
-        ],
-        rejectedEvents: [
-          {
-            eventIndex: 1,
-            reason: "thread_not_owned_by_host",
-            threadId: "thr_stale",
-          },
-        ],
-      }),
-    ).toEqual({
-      acceptedEvents: [
-        {
-          eventIndex: 0,
-          threadId: "thr_123",
-          sequence: 42,
-        },
-      ],
+    const batchResponse = {
+      acceptedEvents: [{ eventIndex: 0, threadId: "thr_123", sequence: 42 }],
       rejectedEvents: [
         {
           eventIndex: 1,
@@ -3689,74 +3259,69 @@ describe("host-daemon session schemas", () => {
           threadId: "thr_stale",
         },
       ],
-    });
+    };
 
-    expect(() =>
-      hostDaemonEventBatchResponseSchema.parse({
-        acceptedEvents: [],
-      }),
-    ).toThrow();
+    const parsedBatchResponse =
+      hostDaemonEventBatchResponseSchema.parse(batchResponse);
 
-    expect(() =>
-      hostDaemonEventBatchResponseSchema.parse({
+    expect(parsedBatchResponse).toEqual(batchResponse);
+    expect(parsedBatchResponse.acceptedEvents).toHaveLength(1);
+    expect(parsedBatchResponse.rejectedEvents).toHaveLength(1);
+
+    for (const invalidBatchResponse of [
+      { acceptedEvents: [] },
+      {
         acceptedEvents: [],
         rejectedEvents: [
-          {
-            eventIndex: 1,
-            reason: "unknown_reason",
-            threadId: "thr_stale",
-          },
+          { eventIndex: 1, reason: "unknown_reason", threadId: "thr_stale" },
         ],
-      }),
-    ).toThrow();
+      },
+      {
+        ...batchResponse,
+        rejectedEvents: [],
+        threadHighWaterMarks: { thr_123: 42 },
+      },
+    ]) {
+      const parsedBatch =
+        hostDaemonEventBatchResponseSchema.safeParse(invalidBatchResponse);
+
+      expect(parsedBatch.success).toBe(false);
+      expect(parsedBatch.error?.issues.length).toBeGreaterThan(0);
+    }
 
     expect(() =>
-      hostDaemonEventBatchRequestSchema.parse({
-        sessionId: "session_123",
-        eventGroups: [
+      hostDaemonEventBatchRequestSchema.parse(
+        makeEventBatchRequest([
           {
+            type: "system/error",
             threadId: "thr_123",
-            events: [
-              {
-                type: "system/error",
-                threadId: "thr_123",
-                scope: threadScope(),
-                message: "boom",
-                sequence: 1,
-              },
-            ],
+            scope: threadScope(),
+            message: "boom",
+            sequence: 1,
           },
-        ],
-      }),
+        ]),
+      ),
     ).toThrow();
 
-    const parsed = hostDaemonEventBatchRequestSchema.parse({
-      sessionId: "session_123",
-      eventGroups: [
+    const parsed = hostDaemonEventBatchRequestSchema.parse(
+      makeEventBatchRequest([
         {
+          type: "item/started",
           threadId: "thr_123",
-          events: [
-            {
-              type: "item/started",
-              threadId: "thr_123",
-              providerThreadId: "provider-1",
-              scope: turnScope("turn-1"),
-              item: {
-                type: "toolCall",
-                id: "tool-2",
-                tool: "Read",
-                status: "pending",
-                statusLabels: { pending: "Spoofed", completed: "Spoofed" },
-              },
-            },
-          ],
+          providerThreadId: "provider-1",
+          scope: turnScope("turn-1"),
+          item: {
+            type: "toolCall",
+            id: "tool-2",
+            tool: "Read",
+            status: "pending",
+            statusLabels: { pending: "Spoofed", completed: "Spoofed" },
+          },
         },
-      ],
-    });
+      ]),
+    );
 
-    const [group] = parsed.eventGroups;
-
-    const started = group?.events.find(
+    const started = parsed.eventGroups[0]?.events.find(
       (event) => event.type === "item/started",
     );
 
@@ -3768,71 +3333,21 @@ describe("host-daemon session schemas", () => {
 
     expect(started.item).not.toHaveProperty("statusLabels");
 
-    expect(() =>
-      hostDaemonEventBatchResponseSchema.parse({
-        acceptedEvents: [
-          {
-            eventIndex: 0,
-            threadId: "thr_123",
-            sequence: 42,
-          },
-        ],
-        rejectedEvents: [],
-        threadHighWaterMarks: {
-          thr_123: 42,
-        },
-      }),
-    ).toThrow();
-
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
+    for (const change of [
+      "work-status-changed",
+      "git-refs-changed",
+      "thread-storage-changed",
+    ]) {
+      const msg = {
         type: "environment-change",
         environmentId: "env_123",
-        change: "work-status-changed",
-      }),
-    ).toEqual({
-      type: "environment-change",
-      environmentId: "env_123",
-      change: "work-status-changed",
-    });
+        change,
+      };
 
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
-        type: "environment-change",
-        environmentId: "env_123",
-        change: "git-refs-changed",
-      }),
-    ).toEqual({
-      type: "environment-change",
-      environmentId: "env_123",
-      change: "git-refs-changed",
-    });
+      expect(hostDaemonDaemonWsMessageSchema.parse(msg)).toEqual(msg);
+    }
 
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
-        type: "environment-change",
-        environmentId: "env_123",
-        change: "thread-storage-changed",
-      }),
-    ).toEqual({
-      type: "environment-change",
-      environmentId: "env_123",
-      change: "thread-storage-changed",
-    });
-
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
-        type: "environment-metadata-change",
-        environmentId: "env_123",
-        workspace: {
-          path: "/tmp/workspace",
-          isGitRepo: true,
-          isWorktree: false,
-          branchName: "main",
-          defaultBranch: "main",
-        },
-      }),
-    ).toEqual({
+    const metadataMsg = {
       type: "environment-metadata-change",
       environmentId: "env_123",
       workspace: {
@@ -3842,7 +3357,11 @@ describe("host-daemon session schemas", () => {
         branchName: "main",
         defaultBranch: "main",
       },
-    });
+    };
+
+    expect(hostDaemonDaemonWsMessageSchema.parse(metadataMsg)).toEqual(
+      metadataMsg,
+    );
 
     expect(
       hostDaemonInteractiveRequestSchema.parse({
@@ -3870,9 +3389,7 @@ describe("host-daemon session schemas", () => {
       }),
     ).toMatchObject({
       sessionId: "session_123",
-      interaction: {
-        providerId: "codex",
-      },
+      interaction: { providerId: "codex" },
     });
 
     expect(
@@ -3881,10 +3398,7 @@ describe("host-daemon session schemas", () => {
         interactionId: "pint_123",
         status: "pending",
       }),
-    ).toMatchObject({
-      outcome: "created",
-      interactionId: "pint_123",
-    });
+    ).toMatchObject({ outcome: "created", interactionId: "pint_123" });
 
     expect(
       hostDaemonInteractiveRequestResponseSchema.parse({
@@ -3898,86 +3412,59 @@ describe("host-daemon session schemas", () => {
       status: "resolving",
     });
 
-    expect(
-      hostDaemonInteractiveInterruptRequestSchema.parse({
-        sessionId: "session_123",
-        providerId: "codex",
-        threadIds: ["thr_123"],
-        reason: "Provider exited",
-      }),
-    ).toEqual({
+    const interruptReq = {
       sessionId: "session_123",
       providerId: "codex",
       threadIds: ["thr_123"],
       reason: "Provider exited",
-    });
+    };
 
     expect(
-      hostDaemonInteractiveInterruptResponseSchema.parse({
-        ok: true,
-        interactionIds: ["pint_123"],
-      }),
-    ).toEqual({
-      ok: true,
-      interactionIds: ["pint_123"],
-    });
+      hostDaemonInteractiveInterruptRequestSchema.parse(interruptReq),
+    ).toEqual(interruptReq);
+
+    const interruptRes = { ok: true, interactionIds: ["pint_123"] };
+
+    expect(
+      hostDaemonInteractiveInterruptResponseSchema.parse(interruptRes),
+    ).toEqual(interruptRes);
+    expect(interruptRes.interactionIds).toHaveLength(1);
   });
 
   it("restricts daemon websocket control and RPC messages", () => {
-    expect(
-      hostDaemonServerWsMessageSchema.safeParse({
-        type: "commands-available",
-      }).success,
-    ).toBe(false);
-
-    expect(
-      hostDaemonServerWsMessageSchema.parse({
-        type: "session-close",
-        reason: "replaced",
-      }),
-    ).toMatchObject({
-      type: "session-close",
-      reason: "replaced",
+    const unavailable = hostDaemonServerWsMessageSchema.safeParse({
+      type: "commands-available",
     });
 
-    expect(
-      hostDaemonServerWsMessageSchema.parse({
+    expect(unavailable.success).toBe(false);
+    expect(unavailable.error?.issues.length).toBeGreaterThan(0);
+
+    for (const reason of ["replaced", "daemon-disconnect"] as const) {
+      const closed = hostDaemonServerWsMessageSchema.parse({
         type: "session-close",
-        reason: "daemon-disconnect",
-      }),
-    ).toMatchObject({
-      type: "session-close",
-      reason: "daemon-disconnect",
-    });
+        reason,
+      });
+
+      expect(closed).toMatchObject({ type: "session-close", reason });
+      expect(closed.type).toBe("session-close");
+    }
 
     expect(
-      hostDaemonServerWsMessageSchema.parse({
-        type: "heartbeat-ack",
-      }),
+      hostDaemonServerWsMessageSchema.parse({ type: "heartbeat-ack" }),
     ).toEqual({ type: "heartbeat-ack" });
 
-    expect(() =>
-      hostDaemonServerWsMessageSchema.parse({
-        type: "heartbeat-ack",
-        sessionId: "session-1",
-      }),
-    ).toThrow();
-
-    expect(() =>
-      hostDaemonServerWsMessageSchema.parse({
-        type: "session-close",
-        reason: "shutdown",
-      }),
-    ).toThrow();
+    for (const invalid of [
+      { type: "heartbeat-ack", sessionId: "session-1" },
+      { type: "session-close", reason: "shutdown" },
+    ]) {
+      const parsedInvalid = hostDaemonServerWsMessageSchema.safeParse(invalid);
+      expect(parsedInvalid.success).toBe(false);
+      expect(parsedInvalid.error?.issues.length).toBeGreaterThan(0);
+    }
 
     expect(
-      hostDaemonDaemonWsMessageSchema.parse({
-        type: "heartbeat",
-      }),
-    ).toMatchObject({
-      type: "heartbeat",
-    });
-
+      hostDaemonDaemonWsMessageSchema.parse({ type: "heartbeat" }),
+    ).toMatchObject({ type: "heartbeat" });
     expect(() =>
       hostDaemonDaemonWsMessageSchema.parse({
         type: "heartbeat",
@@ -3985,61 +3472,42 @@ describe("host-daemon session schemas", () => {
       }),
     ).toThrow();
 
-    expect(
-      hostDaemonServerWsMessageSchema.parse({
-        type: "watch-set.replace",
-        generation: 1,
-        workspaceTargets: [
-          {
-            environmentId: "env_123",
-            workspaceContext: {
-              workspacePath: "/tmp/env-123",
-            },
-          },
-        ],
-        threadStorageTargets: [
-          {
-            environmentId: "env_123",
-            threadId: "thr_123",
-          },
-        ],
-      }),
-    ).toMatchObject({
+    const watchSet = hostDaemonServerWsMessageSchema.parse({
       type: "watch-set.replace",
       generation: 1,
       workspaceTargets: [
         {
           environmentId: "env_123",
+          workspaceContext: { workspacePath: "/tmp/env-123" },
         },
       ],
-      threadStorageTargets: [
-        {
-          threadId: "thr_123",
-        },
-      ],
+      threadStorageTargets: [{ environmentId: "env_123", threadId: "thr_123" }],
     });
 
-    expect(
-      hostDaemonServerWsMessageSchema.parse({
-        type: "connect-shares.replace",
-        generation: 3,
-        ports: [3000, 8080],
-      }),
-    ).toEqual({
+    expect(watchSet).toMatchObject({
+      type: "watch-set.replace",
+      generation: 1,
+      workspaceTargets: [{ environmentId: "env_123" }],
+      threadStorageTargets: [{ threadId: "thr_123" }],
+    });
+    expect(watchSet.type).toBe("watch-set.replace");
+
+    const connectShares = {
       type: "connect-shares.replace",
       generation: 3,
       ports: [3000, 8080],
-    });
+    };
+
+    expect(hostDaemonServerWsMessageSchema.parse(connectShares)).toEqual(
+      connectShares,
+    );
 
     expect(
       hostDaemonServerWsMessageSchema.safeParse({
         type: "connect-shares.replace",
         generation: 4,
         ports: [3000],
-        tunnel: {
-          label: "sawyer-air",
-          baseDomain: "example.test",
-        },
+        tunnel: { label: "sawyer-air", baseDomain: "example.test" },
       }).success,
     ).toBe(false);
 
@@ -4067,51 +3535,30 @@ describe("host-daemon session schemas", () => {
         policy: { revision: 1, crashReportsEnabled: false, dsn: "" },
       },
     ]) {
-      expect(hostDaemonServerWsMessageSchema.safeParse(invalid).success).toBe(
-        false,
-      );
+      const parsedInvalid = hostDaemonServerWsMessageSchema.safeParse(invalid);
+
+      expect(parsedInvalid.success).toBe(false);
+      expect(parsedInvalid.error?.issues.length).toBeGreaterThan(0);
     }
 
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
+    for (const daemonMsg of [
+      {
         type: "connect-tunnel.identity",
         identity: { label: "sawyer-air", baseDomain: "example.test" },
-      }),
-    ).toEqual({
-      type: "connect-tunnel.identity",
-      identity: { label: "sawyer-air", baseDomain: "example.test" },
-    });
-
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
+      },
+      {
         type: "plugin-host.worker-exited",
         pluginId: "keep-awake",
         generation: "generation-1",
-      }),
-    ).toEqual({
-      type: "plugin-host.worker-exited",
-      pluginId: "keep-awake",
-      generation: "generation-1",
-    });
-
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
+      },
+      {
         type: "plugin-host.signal",
         pluginId: "fixture",
         generation: "generation-1",
         signal: "changed",
         payload: { sequence: 2 },
-      }),
-    ).toEqual({
-      type: "plugin-host.signal",
-      pluginId: "fixture",
-      generation: "generation-1",
-      signal: "changed",
-      payload: { sequence: 2 },
-    });
-
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
+      },
+      {
         type: "host-rpc.response",
         requestId: "rpc-1",
         commandType: "host.read_file",
@@ -4125,25 +3572,8 @@ describe("host-daemon session schemas", () => {
           sizeBytes: 13,
           sha256: "e".repeat(64),
         },
-      }),
-    ).toEqual({
-      type: "host-rpc.response",
-      requestId: "rpc-1",
-      commandType: "host.read_file",
-      ok: true,
-      result: {
-        path: "/tmp/omnyo-data/thread-storage/thread-123/notes.md",
-        content: "# Notes",
-        contentEncoding: "utf8",
-        mimeType: "text/markdown",
-        modifiedAtMs: 1234.5,
-        sizeBytes: 13,
-        sha256: "e".repeat(64),
       },
-    });
-
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
+      {
         type: "host-rpc.response",
         requestId: "rpc-1",
         commandType: "host.read_file_relative",
@@ -4157,22 +3587,12 @@ describe("host-daemon session schemas", () => {
           sizeBytes: 8,
           sha256: "f".repeat(64),
         },
-      }),
-    ).toEqual({
-      type: "host-rpc.response",
-      requestId: "rpc-1",
-      commandType: "host.read_file_relative",
-      ok: true,
-      result: {
-        path: "assets/logo.png",
-        content: "iVBORw0KGgo=",
-        contentEncoding: "base64",
-        mimeType: "image/png",
-        modifiedAtMs: 1234.5,
-        sizeBytes: 8,
-        sha256: "f".repeat(64),
       },
-    });
+    ]) {
+      const parsedMsg = hostDaemonDaemonWsMessageSchema.parse(daemonMsg);
+      expect(parsedMsg).toEqual(daemonMsg);
+      expect(parsedMsg.type).toBe(daemonMsg.type);
+    }
   });
 
   it("round-trips every online RPC response success variant through daemon websocket schemas", () => {
@@ -4198,17 +3618,23 @@ describe("host-daemon session schemas", () => {
   });
 
   it("round-trips every settled command response success variant through daemon websocket schemas", () => {
+    expect(HOST_DAEMON_SETTLED_COMMAND_TYPES.length).toBeGreaterThan(0);
     expect(Object.keys(SETTLED_RESPONSE_RESULT_FIXTURES).sort()).toEqual(
       [...HOST_DAEMON_SETTLED_COMMAND_TYPES].sort(),
     );
 
     for (const commandType of HOST_DAEMON_SETTLED_COMMAND_TYPES) {
+      expect(SETTLED_RESPONSE_RESULT_FIXTURES[commandType]).toBeDefined();
       expectHostRpcResponseRoundTrip(
         commandType,
         SETTLED_RESPONSE_RESULT_FIXTURES[commandType],
         commandType,
       );
     }
+
+    expect(
+      ADDITIONAL_ONLINE_RPC_RESPONSE_ROUND_TRIP_CASES.length,
+    ).toBeGreaterThan(0);
   });
 
   it("rejects online RPC response results that do not match commandType", () => {
@@ -4230,46 +3656,57 @@ describe("host-daemon session schemas", () => {
         testCase.name,
       ).toBe(false);
     }
+
+    expect(ONLINE_RPC_RESPONSE_MISMATCH_CASES.length).toBeGreaterThan(0);
   });
 
   it("bounds terminal dimensions in daemon websocket messages", () => {
-    expect(
-      hostDaemonServerWsMessageSchema.safeParse({
-        type: "terminal.open",
-        contributedEnv: [],
-        requestId: "request-1",
-        terminalId: "term_123",
-        threadId: "thr_123",
-        target: {
-          kind: "workspace",
-          environmentId: "env_123",
-          workspaceContext: WORKSPACE_CONTEXT,
-        },
-        cols: TERMINAL_COLS_MAX,
-        rows: TERMINAL_ROWS_MAX,
-        start: { mode: "shell" },
-      }).success,
-    ).toBe(true);
-    expect(
-      hostDaemonServerWsMessageSchema.safeParse({
-        type: "terminal.resize",
-        terminalId: "term_123",
-        cols: TERMINAL_COLS_MAX + 1,
-        rows: TERMINAL_ROWS_MAX,
-      }).success,
-    ).toBe(false);
-    expect(
-      hostDaemonDaemonWsMessageSchema.safeParse({
-        type: "terminal.opened",
-        requestId: "request-1",
-        terminalId: "term_123",
-        shell: "/bin/zsh",
-        title: "zsh",
-        initialCwd: "/tmp/workspace",
-        cols: TERMINAL_COLS_MAX,
-        rows: TERMINAL_ROWS_MAX + 1,
-      }).success,
-    ).toBe(false);
+    const validOpen = hostDaemonServerWsMessageSchema.safeParse({
+      type: "terminal.open",
+      contributedEnv: [],
+      requestId: "request-1",
+      terminalId: "term_123",
+      threadId: "thr_123",
+      target: {
+        kind: "workspace",
+        environmentId: "env_123",
+        workspaceContext: WORKSPACE_CONTEXT,
+      },
+      cols: TERMINAL_COLS_MAX,
+      rows: TERMINAL_ROWS_MAX,
+      start: { mode: "shell" },
+    });
+
+    expect(validOpen.success).toBe(true);
+    expect(validOpen.data).toMatchObject({
+      type: "terminal.open",
+      cols: TERMINAL_COLS_MAX,
+      rows: TERMINAL_ROWS_MAX,
+    });
+
+    const badResize = hostDaemonServerWsMessageSchema.safeParse({
+      type: "terminal.resize",
+      terminalId: "term_123",
+      cols: TERMINAL_COLS_MAX + 1,
+      rows: TERMINAL_ROWS_MAX,
+    });
+
+    expect(badResize.success).toBe(false);
+    expect(badResize.error?.issues.length).toBeGreaterThan(0);
+
+    const badOpened = hostDaemonDaemonWsMessageSchema.safeParse({
+      type: "terminal.opened",
+      requestId: "request-1",
+      terminalId: "term_123",
+      shell: "/bin/zsh",
+      title: "zsh",
+      initialCwd: "/tmp/workspace",
+      cols: TERMINAL_COLS_MAX,
+      rows: TERMINAL_ROWS_MAX + 1,
+    });
+
+    expect(badOpened.success).toBe(false);
+    expect(badOpened.error?.issues.length).toBeGreaterThan(0);
   });
 
   it("bounds and validates terminal data in daemon websocket messages", () => {
@@ -4283,64 +3720,74 @@ describe("host-daemon session schemas", () => {
       TERMINAL_DATA_MAX_BASE64_LENGTH + 4,
     );
 
+    const validAttach = hostDaemonServerWsMessageSchema.safeParse({
+      type: "terminal.attach",
+      requestId: "request-1",
+      terminalId: "term_123",
+      sinceSeq: 12,
+      tailBytes: 512 * 1024,
+    });
+
+    expect(validAttach.success).toBe(true);
+    expect(validAttach.data).toMatchObject({
+      type: "terminal.attach",
+      sinceSeq: 12,
+    });
+
     expect(
       hostDaemonServerWsMessageSchema.safeParse({
         type: "terminal.attach",
         requestId: "request-1",
         terminalId: "term_123",
         sinceSeq: 12,
-        tailBytes: 512 * 1024,
-      }).success,
-    ).toBe(true);
-    expect(
-      hostDaemonServerWsMessageSchema.safeParse({
-        type: "terminal.attach",
-        requestId: "request-1",
-        terminalId: "term_123",
-        sinceSeq: 12,
       }).success,
     ).toBe(false);
-    expect(
-      hostDaemonServerWsMessageSchema.safeParse({
-        type: "terminal.input",
-        terminalId: "term_123",
-        dataBase64: maxPayload,
-      }).success,
-    ).toBe(true);
+
+    const validInput = hostDaemonServerWsMessageSchema.safeParse({
+      type: "terminal.input",
+      terminalId: "term_123",
+      dataBase64: maxPayload,
+    });
+
+    expect(validInput.success).toBe(true);
+    expect(validInput.data).toMatchObject({ type: "terminal.input" });
+
     expect(
       hostDaemonTerminalOutputChunkSchema.safeParse({
         seq: 0,
         dataBase64: maxPayload,
       }).success,
     ).toBe(true);
-    expect(
-      hostDaemonDaemonWsMessageSchema.safeParse({
-        type: "terminal.replay",
-        requestId: "request-1",
-        terminalId: "term_123",
-        chunks: [
-          {
-            seq: 0,
-            dataBase64: oversizedDecodedPayload,
-          },
-        ],
-        replayStartSeq: 0,
-        nextSeq: 1,
-      }).success,
-    ).toBe(false);
-    expect(
-      hostDaemonServerWsMessageSchema.safeParse({
-        type: "terminal.input",
-        terminalId: "term_123",
-        dataBase64: "not base64!",
-      }).success,
-    ).toBe(false);
-    expect(
-      hostDaemonTerminalOutputChunkSchema.safeParse({
-        seq: 0,
-        dataBase64: oversizedEncodedPayload,
-      }).success,
-    ).toBe(false);
+
+    for (const [schema, payload] of [
+      [
+        hostDaemonDaemonWsMessageSchema,
+        {
+          type: "terminal.replay",
+          requestId: "request-1",
+          terminalId: "term_123",
+          chunks: [{ seq: 0, dataBase64: oversizedDecodedPayload }],
+          replayStartSeq: 0,
+          nextSeq: 1,
+        },
+      ],
+      [
+        hostDaemonServerWsMessageSchema,
+        {
+          type: "terminal.input",
+          terminalId: "term_123",
+          dataBase64: "not base64!",
+        },
+      ],
+      [
+        hostDaemonTerminalOutputChunkSchema,
+        { seq: 0, dataBase64: oversizedEncodedPayload },
+      ],
+    ] as const) {
+      const result = schema.safeParse(payload);
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.length).toBeGreaterThan(0);
+    }
   });
 });
 

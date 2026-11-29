@@ -1,13 +1,103 @@
+import { readFileSync } from "node:fs";
 import type { DbConnection } from "../../src/index.js";
 
-export function dropPluginEnabledFollowsDefaultColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(plugins)")
-    .all();
-
-  if (columns.some((column) => column.name === "enabled_follows_default")) {
-    db.$client.exec("ALTER TABLE plugins DROP COLUMN enabled_follows_default");
+export function withDb<T>(db: DbConnection, fn: (db: DbConnection) => T): T {
+  try {
+    return fn(db);
+  } finally {
+    db.$client.close();
   }
+}
+
+export function listTableColumnNames(
+  db: DbConnection,
+  table: string,
+  pragma: "table_info" | "table_xinfo" = "table_info",
+): string[] {
+  return db.$client
+    .prepare<[], { name: string }>(`PRAGMA ${pragma}(${table})`)
+    .all()
+    .map((column) => column.name);
+}
+
+export function hasTableColumn(
+  db: DbConnection,
+  table: string,
+  column: string,
+  pragma: "table_info" | "table_xinfo" = "table_info",
+): boolean {
+  return listTableColumnNames(db, table, pragma).includes(column);
+}
+
+export function addColumnIfMissing(
+  db: DbConnection,
+  table: string,
+  column: string,
+  columnDefinitionSql: string,
+): void {
+  if (!hasTableColumn(db, table, column)) {
+    db.$client.exec(`ALTER TABLE ${table} ADD ${columnDefinitionSql}`);
+  }
+}
+
+export function dropColumnIfPresent(
+  db: DbConnection,
+  table: string,
+  column: string,
+  options?: { pragma?: "table_info" | "table_xinfo"; preDropSql?: string },
+): void {
+  if (hasTableColumn(db, table, column, options?.pragma)) {
+    if (options?.preDropSql) {
+      db.$client.exec(options.preDropSql);
+    }
+
+    db.$client.prepare(`ALTER TABLE ${table} DROP COLUMN ${column}`).run();
+  }
+}
+
+export function dropColumnsIfPresent(
+  db: DbConnection,
+  table: string,
+  columns: readonly string[],
+): void {
+  const existing = new Set(listTableColumnNames(db, table));
+
+  for (const column of columns) {
+    if (existing.has(column)) {
+      db.$client.prepare(`ALTER TABLE ${table} DROP COLUMN ${column}`).run();
+    }
+  }
+}
+
+export function dropTables(db: DbConnection, tables: readonly string[]): void {
+  for (const table of tables) {
+    db.$client.exec(`DROP TABLE IF EXISTS ${table}`);
+  }
+}
+
+export function dropIndexes(
+  db: DbConnection,
+  indexes: readonly string[],
+): void {
+  for (const index of indexes) {
+    db.$client.exec(`DROP INDEX IF EXISTS \`${index}\``);
+  }
+}
+
+export function runMigrationSqlFile(
+  db: DbConnection,
+  migrationPath: string,
+): void {
+  for (const statement of readFileSync(migrationPath, "utf-8")
+    .split("--> statement-breakpoint")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)) {
+    db.$client.exec(statement);
+  }
+}
+
+export function dropPluginEnabledFollowsDefaultColumn(db: DbConnection): void {
+  dropColumnIfPresent(db, "plugins", "enabled_follows_default");
 }
 
 export function rewindThreadPruningWork(db: DbConnection): void {
@@ -18,149 +108,80 @@ export function rewindThreadPruningWork(db: DbConnection): void {
     DROP TRIGGER IF EXISTS timeline_history_event_update;
     DROP TRIGGER IF EXISTS timeline_history_event_delete;
     DROP INDEX IF EXISTS events_thread_accepted_client_request_idx;
-    DROP TABLE IF EXISTS thread_timeline_records;
-    DROP TABLE IF EXISTS thread_history_epochs;
-    DROP TABLE IF EXISTS server_access_retirements;
-    DROP TABLE IF EXISTS thread_pruning_work;
     DELETE FROM __drizzle_migrations WHERE created_at >= 1791399370294;
   `);
-
+  dropTables(db, [
+    "thread_timeline_records",
+    "thread_history_epochs",
+    "server_access_retirements",
+    "thread_pruning_work",
+  ]);
   dropReplayCreatedTables(db);
   dropThreadLastMessageAtColumn(db);
   dropHostAvailabilityColumn(db);
-
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(thread_pruning_cursors)")
-    .all();
-
-  if (columns.some((column) => column.name === "work_revision"))
-    db.$client.exec(
-      "ALTER TABLE thread_pruning_cursors DROP COLUMN work_revision",
-    );
+  dropColumnIfPresent(db, "thread_pruning_cursors", "work_revision");
 }
 
 export function dropIdleLifecycleIndexes(db: DbConnection): void {
-  for (const name of [
+  dropIndexes(db, [
     "hosts_pending_provider_idx",
     "threads_deleted_cleanup_idx",
-  ]) {
-    db.$client.exec(`DROP INDEX IF EXISTS ${name}`);
-  }
+  ]);
 }
 
 export function dropQueuedMessageEditHeldUntilColumn(db: DbConnection): void {
   dropQueuedMessageCoalesceColumns(db);
-
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(queued_thread_messages)")
-    .all();
-
-  if (columns.some((column) => column.name === "edit_held_until")) {
-    db.$client.exec(
-      "ALTER TABLE queued_thread_messages DROP COLUMN edit_held_until",
-    );
-  }
+  dropColumnIfPresent(db, "queued_thread_messages", "edit_held_until");
 }
 
 export function dropQueuedMessageCoalesceColumns(db: DbConnection): void {
-  db.$client.exec("DROP INDEX IF EXISTS queued_thread_messages_coalesce_idx");
-
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(queued_thread_messages)")
-    .all();
-
-  for (const name of ["coalesce_state", "coalesce_key"]) {
-    if (columns.some((column) => column.name === name))
-      db.$client.exec(`ALTER TABLE queued_thread_messages DROP COLUMN ${name}`);
-  }
+  dropIndexes(db, ["queued_thread_messages_coalesce_idx"]);
+  dropColumnsIfPresent(db, "queued_thread_messages", [
+    "coalesce_state",
+    "coalesce_key",
+  ]);
 }
 
 export function dropMarketplaceSourceGitSubdirectoryColumn(
   db: DbConnection,
 ): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(plugin_marketplaces)")
-    .all();
-
-  if (columns.some((column) => column.name === "source_git_subdirectory")) {
-    db.$client.exec(
-      "ALTER TABLE plugin_marketplaces DROP COLUMN source_git_subdirectory",
-    );
-  }
+  dropColumnIfPresent(db, "plugin_marketplaces", "source_git_subdirectory");
 }
 
 export function dropThreadLastMessageAtColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(threads)")
-    .all();
-
-  if (columns.some((column) => column.name === "last_message_at")) {
-    db.$client.exec("ALTER TABLE threads DROP COLUMN last_message_at");
-  }
+  dropColumnIfPresent(db, "threads", "last_message_at");
 }
 
 export function dropHostAvailabilityColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(hosts)")
-    .all();
-
-  if (columns.some((column) => column.name === "availability")) {
-    db.$client.exec("ALTER TABLE hosts DROP COLUMN availability");
-  }
+  dropColumnIfPresent(db, "hosts", "availability");
 }
 
 export function dropProjectCustomIconColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(projects)")
-    .all();
-
-  if (columns.some((column) => column.name === "custom_icon")) {
-    db.$client.exec("ALTER TABLE projects DROP COLUMN custom_icon");
-  }
+  dropColumnIfPresent(db, "projects", "custom_icon");
 }
 
 export function dropPluginArtifactBundledRootDirColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(plugin_artifacts)")
-    .all();
-
-  if (columns.some((column) => column.name === "bundled_root_dir")) {
-    db.$client.exec(
-      "ALTER TABLE plugin_artifacts DROP COLUMN bundled_root_dir",
-    );
-  }
+  dropColumnIfPresent(db, "plugin_artifacts", "bundled_root_dir");
 }
 
 export function dropQueuedMessageDeliveryModeColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(queued_thread_messages)")
-    .all();
-
-  if (columns.some((column) => column.name === "delivery_mode")) {
-    db.$client.exec(
-      "ALTER TABLE queued_thread_messages DROP COLUMN delivery_mode",
-    );
-  }
+  dropColumnIfPresent(db, "queued_thread_messages", "delivery_mode");
 }
 
 export function rewindInboxStateMigration(db: DbConnection): void {
-  db.$client.exec(`
-    DROP TABLE IF EXISTS thread_wait_conditions;
-    DROP TABLE IF EXISTS thread_wait_results;
-    DROP TABLE IF EXISTS thread_waits;
-    DROP TABLE IF EXISTS thread_turn_marks;
-    DROP TABLE IF EXISTS thread_receipts;
-    DROP TABLE IF EXISTS thread_producers;
-    DROP TABLE IF EXISTS thread_owner_inputs;
-    DROP TABLE IF EXISTS thread_moves;
-    DROP TABLE IF EXISTS thread_failures;
-  `);
+  dropTables(db, [
+    "thread_wait_conditions",
+    "thread_wait_results",
+    "thread_waits",
+    "thread_turn_marks",
+    "thread_receipts",
+    "thread_producers",
+    "thread_owner_inputs",
+    "thread_moves",
+    "thread_failures",
+  ]);
 
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(plugin_state_snapshots)")
-    .all();
-
-  if (columns.some((column) => column.name === "rollback_core_version")) {
+  if (hasTableColumn(db, "plugin_state_snapshots", "rollback_core_version")) {
     db.$client.exec(
       "ALTER TABLE plugin_state_snapshots RENAME COLUMN rollback_core_version TO rollback_bb_version",
     );
@@ -168,83 +189,43 @@ export function rewindInboxStateMigration(db: DbConnection): void {
 }
 
 export function dropThreadLaunchedByColumn(db: DbConnection): void {
-  db.$client.exec("DROP INDEX IF EXISTS threads_launched_by_idx");
-
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(threads)")
-    .all();
-
-  if (columns.some((column) => column.name === "launched_by_thread_id"))
-    db.$client.exec("ALTER TABLE threads DROP COLUMN launched_by_thread_id");
+  dropIndexes(db, ["threads_launched_by_idx"]);
+  dropColumnIfPresent(db, "threads", "launched_by_thread_id");
 }
 
 export function dropQueuedMessageOverridesFailureColumn(
   db: DbConnection,
 ): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(queued_thread_messages)")
-    .all();
-
-  if (columns.some((column) => column.name === "overrides_failure_id")) {
-    db.$client.exec(
-      "ALTER TABLE queued_thread_messages DROP COLUMN overrides_failure_id",
-    );
-  }
+  dropColumnIfPresent(db, "queued_thread_messages", "overrides_failure_id");
 }
 
 export function dropThreadStatusChangedAtColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(threads)")
-    .all();
-
-  if (columns.some((column) => column.name === "status_changed_at")) {
-    db.$client.exec("ALTER TABLE threads DROP COLUMN status_changed_at");
-  }
+  dropColumnIfPresent(db, "threads", "status_changed_at");
 }
 
 export function dropThreadShelfSortKeyColumn(db: DbConnection): void {
-  const columns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(threads)")
-    .all();
-
-  if (columns.some((column) => column.name === "shelf_sort_key")) {
-    db.$client.exec("ALTER TABLE threads DROP COLUMN shelf_sort_key");
-  }
+  dropColumnIfPresent(db, "threads", "shelf_sort_key");
 }
 
 export function dropNativeThreadImportsTable(db: DbConnection): void {
-  db.$client.exec("DROP TABLE IF EXISTS native_thread_imports");
+  dropTables(db, ["native_thread_imports"]);
 }
 
 export function dropPostShelfMigrationArtifacts(db: DbConnection): void {
-  db.$client.exec("DROP INDEX IF EXISTS threads_group_idx");
-
-  const replayColumns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(threads)")
-    .all();
-
-  for (const name of [
+  dropIndexes(db, ["threads_group_idx"]);
+  dropColumnsIfPresent(db, "threads", [
     "group_id",
     "plugin_home",
     "quiet",
     "claude_profile_binding",
-  ])
-    if (replayColumns.some((column) => column.name === name))
-      db.$client.exec(`ALTER TABLE threads DROP COLUMN ${name}`);
-
-  db.$client.exec(`
-    DROP TABLE IF EXISTS thread_groups;
-    DROP TABLE IF EXISTS coordinator_store;
-    DROP TABLE IF EXISTS submission_receipts;
-    DROP TABLE IF EXISTS dispatched_queued_thread_messages;
-  `);
-
-  const questionColumns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(thread_questions)")
-    .all();
-
-  if (questionColumns.some((column) => column.name === "answered_by"))
-    db.$client.exec("ALTER TABLE thread_questions DROP COLUMN answered_by");
+  ]);
+  dropTables(db, [
+    "thread_groups",
+    "coordinator_store",
+    "submission_receipts",
+    "dispatched_queued_thread_messages",
+  ]);
+  dropColumnIfPresent(db, "thread_questions", "answered_by");
 }
 
 export function dropReplayCreatedTables(db: DbConnection): void {
@@ -259,19 +240,13 @@ export function dropReplayCreatedTables(db: DbConnection): void {
   dropQueuedMessageDeliveryModeColumn(db);
   dropProjectCustomIconColumn(db);
   dropPluginArtifactBundledRootDirColumn(db);
-  db.$client.exec(`
-    DROP TABLE IF EXISTS managed_previews;
-    DROP TABLE IF EXISTS thread_questions;
-    DROP TABLE IF EXISTS thread_callbacks;
-    DROP TABLE IF EXISTS thread_attention_imports;
-    DROP TABLE IF EXISTS daemon_event_receipts;
-    DROP INDEX IF EXISTS threads_shelf_sort_idx;
-  `);
-
-  const threadColumns = db.$client
-    .prepare<[], { name: string }>("PRAGMA table_info(threads)")
-    .all();
-
-  if (threadColumns.some((column) => column.name === "shelved_at"))
-    db.$client.exec("ALTER TABLE threads DROP COLUMN shelved_at");
+  dropTables(db, [
+    "managed_previews",
+    "thread_questions",
+    "thread_callbacks",
+    "thread_attention_imports",
+    "daemon_event_receipts",
+  ]);
+  dropIndexes(db, ["threads_shelf_sort_idx"]);
+  dropColumnIfPresent(db, "threads", "shelved_at");
 }

@@ -3218,6 +3218,30 @@ function logManagedProcessStartupFailureContext(args: {
   log(" ", dim(`logs: ${args.context.logDir}/`));
 }
 
+async function abortFailedManagedProcessStart(args: {
+  processName: ManagedProcessName;
+  processes: ManagedFullStackProcesses;
+  run: ReturnType<typeof spawnNamedManagedProcess>;
+}): Promise<void> {
+  await terminateProcessIfRunning({
+    childProcess: args.run.childProcess,
+    processName: args.processName,
+    signal: "SIGTERM",
+  });
+
+  if (args.processName === "server") {
+    if (args.processes.serverRun === args.run) {
+      args.processes.serverRun = null;
+    }
+
+    return;
+  }
+
+  if (args.processes.daemonRun === args.run) {
+    args.processes.daemonRun = null;
+  }
+}
+
 export async function startFullStackServerProcess(args: {
   beforeStart?: () => Promise<void> | void;
   context: OmnyoAppStartContext;
@@ -3250,15 +3274,11 @@ export async function startFullStackServerProcess(args: {
 
     return serverRun;
   } catch (error) {
-    await terminateProcessIfRunning({
-      childProcess: serverRun.childProcess,
+    await abortFailedManagedProcessStart({
       processName: "server",
-      signal: "SIGTERM",
+      processes: args.processes,
+      run: serverRun,
     });
-
-    if (args.processes.serverRun === serverRun) {
-      args.processes.serverRun = null;
-    }
 
     throw new Error(
       `Server failed to become healthy: ${error instanceof Error ? error.message : String(error)}`,
@@ -3308,15 +3328,11 @@ async function startDaemonProcess(args: {
 
     return daemonRun;
   } catch {
-    await terminateProcessIfRunning({
-      childProcess: daemonRun.childProcess,
+    await abortFailedManagedProcessStart({
       processName: "daemon",
-      signal: "SIGTERM",
+      processes: args.processes,
+      run: daemonRun,
     });
-
-    if (args.processes.daemonRun === daemonRun) {
-      args.processes.daemonRun = null;
-    }
 
     throw new Error("Host daemon failed to become healthy");
   }

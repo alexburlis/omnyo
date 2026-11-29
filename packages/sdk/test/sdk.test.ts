@@ -76,6 +76,14 @@ function bodyText(init: RequestInit | undefined): string | undefined {
   return typeof init?.body === "string" ? init.body : undefined;
 }
 
+function req(method: string, path: string, body?: unknown): CapturedRequest {
+  return {
+    bodyText: body === undefined ? undefined : JSON.stringify(body),
+    method,
+    url: `http://omnyo.test${path}`,
+  };
+}
+
 function jsonResponse(args: QueuedJsonResponse): Response {
   const status = args.status ?? 200;
 
@@ -209,19 +217,11 @@ describe("@omnyo/sdk", () => {
       }),
     ).resolves.toEqual(acknowledged);
     expect(queue.requests).toEqual([
-      {
-        method: "GET",
-        url: "http://omnyo.test/api/v1/threads/thr_child/failures",
-        bodyText: undefined,
-      },
-      {
-        method: "POST",
-        url: "http://omnyo.test/api/v1/threads/thr_child/failures/failure_1/acknowledge",
-        bodyText: JSON.stringify({
-          turnId: "turn_old",
-          reason: "Completed elsewhere",
-        }),
-      },
+      req("GET", "/api/v1/threads/thr_child/failures"),
+      req("POST", "/api/v1/threads/thr_child/failures/failure_1/acknowledge", {
+        turnId: "turn_old",
+        reason: "Completed elsewhere",
+      }),
     ]);
   });
 
@@ -267,11 +267,7 @@ describe("@omnyo/sdk", () => {
       sdk.experimental_promptHistory.list({ cursor: "abc", limit: "25" }),
     ).resolves.toEqual(response);
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/prompt-history?cursor=abc&limit=25",
-      },
+      req("GET", "/api/v1/prompt-history?cursor=abc&limit=25"),
     ]);
   });
 
@@ -316,19 +312,11 @@ describe("@omnyo/sdk", () => {
       }),
     ).toEqual(host);
     expect(queue.requests).toEqual([
-      {
-        bodyText: JSON.stringify({
-          machineProviderId: "digitalocean",
-          inputs: {},
-        }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/hosts",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/hosts/host_do",
-      },
+      req("POST", "/api/v1/hosts", {
+        machineProviderId: "digitalocean",
+        inputs: {},
+      }),
+      req("GET", "/api/v1/hosts/host_do"),
     ]);
   });
 
@@ -340,11 +328,7 @@ describe("@omnyo/sdk", () => {
     await sdk.hosts.createJoinCode();
 
     expect(queue.requests).toEqual([
-      {
-        bodyText: JSON.stringify({}),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/hosts/join-codes",
-      },
+      req("POST", "/api/v1/hosts/join-codes", {}),
     ]);
   });
 
@@ -494,11 +478,9 @@ describe("@omnyo/sdk", () => {
       }),
     ).resolves.toEqual({ delivered: 3 });
     expect(queue.requests).toEqual([
-      {
-        bodyText: JSON.stringify({ action: "spotlight" }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/threads/thr_test/pane-action",
-      },
+      req("POST", "/api/v1/threads/thr_test/pane-action", {
+        action: "spotlight",
+      }),
     ]);
   });
 
@@ -515,11 +497,10 @@ describe("@omnyo/sdk", () => {
       }),
     ).resolves.toEqual([]);
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/threads/thr_test/events?beforeSeq=10&limit=2&order=desc&types=system%2Ferror%2Cturn%2Fcompleted",
-      },
+      req(
+        "GET",
+        "/api/v1/threads/thr_test/events?beforeSeq=10&limit=2&order=desc&types=system%2Ferror%2Cturn%2Fcompleted",
+      ),
     ]);
   });
 
@@ -617,11 +598,10 @@ describe("@omnyo/sdk", () => {
       sdk.theme.set({ themeId: "nord", faviconColor: "teal" }),
     ).resolves.toEqual(appearance);
     expect(queue.requests).toEqual([
-      {
-        bodyText: JSON.stringify({ themeId: "nord", faviconColor: "teal" }),
-        method: "PUT",
-        url: "http://omnyo.test/api/v1/settings/appearance",
-      },
+      req("PUT", "/api/v1/settings/appearance", {
+        themeId: "nord",
+        faviconColor: "teal",
+      }),
     ]);
   });
 
@@ -657,16 +637,11 @@ describe("@omnyo/sdk", () => {
 
     await expect(sdk.theme.set("nord")).resolves.toEqual(updated);
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/system/config",
-      },
-      {
-        bodyText: JSON.stringify({ themeId: "nord", faviconColor: "purple" }),
-        method: "PUT",
-        url: "http://omnyo.test/api/v1/settings/appearance",
-      },
+      req("GET", "/api/v1/system/config"),
+      req("PUT", "/api/v1/settings/appearance", {
+        themeId: "nord",
+        faviconColor: "purple",
+      }),
     ]);
   });
 
@@ -1079,16 +1054,14 @@ describe("@omnyo/sdk", () => {
     ).resolves.toMatchObject({ models: [], providers: [] });
 
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/system/providers?capability=usage&hostId=host_remote",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/system/execution-options?environmentId=env_remote&providerId=acp-remote&selectedModel=acme%2Fbeta",
-      },
+      req(
+        "GET",
+        "/api/v1/system/providers?capability=usage&hostId=host_remote",
+      ),
+      req(
+        "GET",
+        "/api/v1/system/execution-options?environmentId=env_remote&providerId=acp-remote&selectedModel=acme%2Fbeta",
+      ),
     ]);
   });
 
@@ -1108,11 +1081,10 @@ describe("@omnyo/sdk", () => {
       }),
     ).resolves.toEqual(usage);
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/system/usage-limits?hostId=host_remote&providerId=codex",
-      },
+      req(
+        "GET",
+        "/api/v1/system/usage-limits?hostId=host_remote&providerId=codex",
+      ),
     ]);
   });
 
@@ -1147,11 +1119,10 @@ describe("@omnyo/sdk", () => {
       }),
     ).resolves.toEqual(providers);
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/system/environment-providers?projectId=proj_test&hostId=host_test",
-      },
+      req(
+        "GET",
+        "/api/v1/system/environment-providers?projectId=proj_test&hostId=host_test",
+      ),
     ]);
   });
 
@@ -1163,11 +1134,7 @@ describe("@omnyo/sdk", () => {
       sdk.system.providerStates({ environmentId: "env_remote" }),
     ).resolves.toEqual(states);
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/system/providers/state?environmentId=env_remote",
-      },
+      req("GET", "/api/v1/system/providers/state?environmentId=env_remote"),
     ]);
   });
 
@@ -1179,11 +1146,7 @@ describe("@omnyo/sdk", () => {
     ).resolves.toEqual([]);
 
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/threads?projectId=proj_123&archived=true",
-      },
+      req("GET", "/api/v1/threads?projectId=proj_123&archived=true"),
     ]);
   });
 
@@ -1216,13 +1179,9 @@ describe("@omnyo/sdk", () => {
       }),
     ).resolves.toEqual(resolved);
     expect(queue.requests).toEqual([
-      {
-        bodyText: JSON.stringify({
-          threadIds: ["thr_23456789ab", "thr_23456789ab"],
-        }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/threads/resolve-mentions",
-      },
+      req("POST", "/api/v1/threads/resolve-mentions", {
+        threadIds: ["thr_23456789ab", "thr_23456789ab"],
+      }),
     ]);
   });
 
@@ -1298,78 +1257,41 @@ describe("@omnyo/sdk", () => {
     });
 
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/terminals?threadId=thr_remote",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/terminals?environmentId=env_remote",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/terminals?hostId=host_remote&cwd=%2Fsrv%2Fapp",
-      },
-      {
-        bodyText: JSON.stringify({
-          cols: 80,
-          rows: 24,
-          target: { kind: "thread", threadId: "thr_remote" },
-        }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/terminals",
-      },
-      {
-        bodyText: JSON.stringify({
-          cols: 80,
-          rows: 24,
-          target: { kind: "environment", environmentId: "env_remote" },
-        }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/terminals",
-      },
-      {
-        bodyText: JSON.stringify({
-          cols: 80,
-          rows: 24,
-          target: { kind: "host_path", hostId: "host_remote", cwd: null },
-        }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/terminals",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/terminals/term_remote",
-      },
-      {
-        bodyText: JSON.stringify({ title: "Dev server" }),
-        method: "PATCH",
-        url: "http://omnyo.test/api/v1/terminals/term_remote",
-      },
-      {
-        bodyText: JSON.stringify({ dataBase64: "aGk=" }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/terminals/term_remote/input",
-      },
-      {
-        bodyText: JSON.stringify({ cols: 120, rows: 40 }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/terminals/term_remote/resize",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/terminals/term_remote/output?sinceSeq=2&tailBytes=1024&limitChunks=10",
-      },
-      {
-        bodyText: JSON.stringify({ mode: "force", reason: "user" }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/terminals/term_remote/close",
-      },
+      req("GET", "/api/v1/terminals?threadId=thr_remote"),
+      req("GET", "/api/v1/terminals?environmentId=env_remote"),
+      req("GET", "/api/v1/terminals?hostId=host_remote&cwd=%2Fsrv%2Fapp"),
+      req("POST", "/api/v1/terminals", {
+        cols: 80,
+        rows: 24,
+        target: { kind: "thread", threadId: "thr_remote" },
+      }),
+      req("POST", "/api/v1/terminals", {
+        cols: 80,
+        rows: 24,
+        target: { kind: "environment", environmentId: "env_remote" },
+      }),
+      req("POST", "/api/v1/terminals", {
+        cols: 80,
+        rows: 24,
+        target: { kind: "host_path", hostId: "host_remote", cwd: null },
+      }),
+      req("GET", "/api/v1/terminals/term_remote"),
+      req("PATCH", "/api/v1/terminals/term_remote", { title: "Dev server" }),
+      req("POST", "/api/v1/terminals/term_remote/input", {
+        dataBase64: "aGk=",
+      }),
+      req("POST", "/api/v1/terminals/term_remote/resize", {
+        cols: 120,
+        rows: 40,
+      }),
+      req(
+        "GET",
+        "/api/v1/terminals/term_remote/output?sinceSeq=2&tailBytes=1024&limitChunks=10",
+      ),
+      req("POST", "/api/v1/terminals/term_remote/close", {
+        mode: "force",
+        reason: "user",
+      }),
     ]);
   });
 
@@ -1381,11 +1303,7 @@ describe("@omnyo/sdk", () => {
       sdk.terminals.restart({ terminalId: "term_old" }),
     ).resolves.toMatchObject({ id: "term_new" });
     expect(queue.requests).toEqual([
-      {
-        bodyText: JSON.stringify({}),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/terminals/term_old/restart",
-      },
+      req("POST", "/api/v1/terminals/term_old/restart", {}),
     ]);
   });
 
@@ -1427,11 +1345,7 @@ describe("@omnyo/sdk", () => {
     ).resolves.toEqual(response);
 
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/environments/env_pr/pull-request",
-      },
+      req("GET", "/api/v1/environments/env_pr/pull-request"),
     ]);
   });
 
@@ -1453,14 +1367,10 @@ describe("@omnyo/sdk", () => {
     ).resolves.toEqual(environment);
 
     expect(queue.requests).toEqual([
-      {
-        bodyText: JSON.stringify({
-          mergeBaseBranch: "release",
-          name: "Review workspace",
-        }),
-        method: "PATCH",
-        url: "http://omnyo.test/api/v1/environments/env_update",
-      },
+      req("PATCH", "/api/v1/environments/env_update", {
+        mergeBaseBranch: "release",
+        name: "Review workspace",
+      }),
     ]);
   });
 
@@ -2116,55 +2026,17 @@ describe("@omnyo/sdk", () => {
       ],
     });
     expect(queue.requests).toEqual([
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/plugins",
-      },
-      {
-        bodyText: JSON.stringify({
-          source: "npm:@example/notes@^1",
-        }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/plugins/install",
-      },
-      {
-        bodyText: JSON.stringify({
-          entryId: "notes",
-        }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/plugin-catalog/install",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/plugins/notes/source",
-      },
-      {
-        bodyText: JSON.stringify({ id: "notes" }),
-        method: "POST",
-        url: "http://omnyo.test/api/v1/plugins/updates/check",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/plugins/updates",
-      },
-      {
-        bodyText: "{}",
-        method: "POST",
-        url: "http://omnyo.test/api/v1/plugins/notes/update",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/plugin-catalog",
-      },
-      {
-        bodyText: undefined,
-        method: "GET",
-        url: "http://omnyo.test/api/v1/plugin-catalog/search?q=notes",
-      },
+      req("GET", "/api/v1/plugins"),
+      req("POST", "/api/v1/plugins/install", {
+        source: "npm:@example/notes@^1",
+      }),
+      req("POST", "/api/v1/plugin-catalog/install", { entryId: "notes" }),
+      req("GET", "/api/v1/plugins/notes/source"),
+      req("POST", "/api/v1/plugins/updates/check", { id: "notes" }),
+      req("GET", "/api/v1/plugins/updates"),
+      req("POST", "/api/v1/plugins/notes/update", {}),
+      req("GET", "/api/v1/plugin-catalog"),
+      req("GET", "/api/v1/plugin-catalog/search?q=notes"),
     ]);
   });
 
@@ -2332,28 +2204,15 @@ describe("@omnyo/sdk", () => {
     });
 
     expect(queue.requests).toEqual([
-      {
-        method: "GET",
-        url: "http://omnyo.test/api/v1/projects/proj_123/skills?environmentId=",
-        bodyText: undefined,
-      },
-      {
-        method: "GET",
-        url: "http://omnyo.test/api/v1/skills-registry?page=0&perPage=24",
-        bodyText: undefined,
-      },
-      {
-        method: "GET",
-        url: "http://omnyo.test/api/v1/skills-registry/repository-stars?source=owner%2Frepo",
-        bodyText: undefined,
-      },
-      {
-        method: "POST",
-        url: "http://omnyo.test/api/v1/skills-registry/install",
-        bodyText: JSON.stringify({
-          registrySkillId: registrySkill.id,
-        }),
-      },
+      req("GET", "/api/v1/projects/proj_123/skills?environmentId="),
+      req("GET", "/api/v1/skills-registry?page=0&perPage=24"),
+      req(
+        "GET",
+        "/api/v1/skills-registry/repository-stars?source=owner%2Frepo",
+      ),
+      req("POST", "/api/v1/skills-registry/install", {
+        registrySkillId: registrySkill.id,
+      }),
     ]);
   });
 
@@ -2453,31 +2312,24 @@ describe("@omnyo/sdk", () => {
     });
 
     expect(queue.requests).toEqual([
-      {
-        method: "GET",
-        url: `http://omnyo.test/api/v1/projects/proj_123/skills/content?skillId=${skillId}&path=SKILL.md&environmentId=`,
-        bodyText: undefined,
-      },
-      {
-        method: "GET",
-        url: `http://omnyo.test/api/v1/projects/proj_123/skills/files?skillId=${skillId}&environmentId=`,
-        bodyText: undefined,
-      },
-      {
-        method: "PATCH",
-        url: "http://omnyo.test/api/v1/projects/proj_123/skills/content",
-        bodyText: JSON.stringify({
-          skillId,
-          environmentId: null,
-          content: "# Updated",
-          revision,
-        }),
-      },
-      {
-        method: "DELETE",
-        url: "http://omnyo.test/api/v1/projects/proj_123/skills",
-        bodyText: JSON.stringify({ skillId, environmentId: null }),
-      },
+      req(
+        "GET",
+        `/api/v1/projects/proj_123/skills/content?skillId=${skillId}&path=SKILL.md&environmentId=`,
+      ),
+      req(
+        "GET",
+        `/api/v1/projects/proj_123/skills/files?skillId=${skillId}&environmentId=`,
+      ),
+      req("PATCH", "/api/v1/projects/proj_123/skills/content", {
+        skillId,
+        environmentId: null,
+        content: "# Updated",
+        revision,
+      }),
+      req("DELETE", "/api/v1/projects/proj_123/skills", {
+        skillId,
+        environmentId: null,
+      }),
     ]);
   });
 });
