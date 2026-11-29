@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -7,6 +6,7 @@ import {
   normalizeServerUrl,
   type HostAuthState,
 } from "@omnyo/host-daemon-contract";
+import { writeAtomicJson } from "./lib/atomic-json.js";
 
 function getAuthStatePath(dataDir: string): string {
   return path.join(dataDir, HOST_AUTH_FILE_NAME);
@@ -37,35 +37,19 @@ export async function writeHostAuthState(
   dataDir: string,
   authState: HostAuthState,
 ): Promise<void> {
-  await fs.mkdir(dataDir, { recursive: true });
-  const authStatePath = getAuthStatePath(dataDir);
-
-  const payload = JSON.stringify(
+  await writeAtomicJson(
+    getAuthStatePath(dataDir),
     {
       hostId: authState.hostId,
       hostKey: authState.hostKey,
     },
-    null,
-    2,
-  );
-
-  const tempPath = `${authStatePath}.${randomUUID()}.tmp`;
-
-  try {
-    await fs.writeFile(tempPath, `${payload}\n`, {
-      encoding: "utf8",
+    {
+      ensureDir: true,
       mode: 0o600,
-    });
-
-    if (process.platform !== "win32") {
-      await fs.chmod(tempPath, 0o600);
-    }
-
-    await fs.rename(tempPath, authStatePath);
-  } catch (error) {
-    await fs.rm(tempPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
+      pretty: true,
+      trailingNewline: true,
+    },
+  );
 }
 
 interface ResolveServerUrlArgs {

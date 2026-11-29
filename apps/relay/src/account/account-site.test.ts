@@ -1,20 +1,18 @@
-import { randomBytes } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SERVER_CREDENTIAL_HEADER, machine, user } from "@omnyo/connect-db";
 import { AuthFlowError, type RelayAuthService } from "../auth/auth-service.js";
 import {
-  createGitHubOAuthStub,
   type GitHubOAuthStub,
   isExpiredSetCookie,
   parseSetCookie,
 } from "../../test/github-oauth-stub.js";
-import { createRelayAuth } from "../auth/index.js";
-import { parseRelayConfig, type RelayConfig } from "../config.js";
-import { CLIENT_IP_HEADER, type RelayLogger } from "../contracts.js";
-import { type RelayDatabase, openRelayDatabase } from "../db.js";
-import { sourceMigrationDirectories } from "../migrations.js";
-import { createRelayRateLimiters } from "../rate-limit.js";
-import { createTunnelRegistry } from "../tunnel/registry.js";
+import {
+  type AccountSiteHarness,
+  createAccountSiteHarness,
+} from "../../test/helpers/account-harness.js";
+import { CLIENT_IP_HEADER } from "../contracts.js";
+import type { RelayConfig } from "../config.js";
+import type { RelayDatabase } from "../db.js";
 import { accountDepsFrom } from "./deps.js";
 import { MAX_DEVICE_PAIRINGS_PER_DAY, claimHandle } from "./api.js";
 import { ACCOUNT_RATE_LIMITS, createAccountApp } from "./routes.js";
@@ -40,7 +38,7 @@ const DOT_SEGMENT_ESCAPES = [
   "/dashboard/..//evil.test/phish?x=1",
 ] as const;
 
-const silent: RelayLogger = { info() {}, warn() {}, error() {} };
+let harness: AccountSiteHarness;
 
 let database: RelayDatabase;
 
@@ -50,74 +48,25 @@ let account: ReturnType<typeof createAccountApp>;
 
 let github: GitHubOAuthStub;
 
-let clock: number;
-
-function buildApp(
-  wrap: (service: RelayAuthService) => RelayAuthService = (service) => service,
-): ReturnType<typeof createAccountApp> {
-  const now = () => clock;
-
-  return createAccountApp({
-    config,
-    database,
-    tunnels: createTunnelRegistry({
-      database,
-      log: silent,
-      maxBufferedBytes: config.maxBufferedBytes,
-      now,
-    }),
-    revocations: { record() {} },
-    rateLimits: createRelayRateLimiters(now),
-    auth: wrap(createRelayAuth(config, database).service),
-    log: silent,
-    now,
-  });
-}
+const buildApp = (
+  wrap?: (service: RelayAuthService) => RelayAuthService,
+): ReturnType<typeof createAccountApp> => harness.buildApp(wrap);
 
 beforeEach(() => {
-  clock = Date.now();
-  config = parseRelayConfig({
-    BASE_DOMAIN,
-    APP_URL,
-    BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
-    GITHUB_CLIENT_ID: "test-client",
-    GITHUB_CLIENT_SECRET: randomBytes(16).toString("hex"),
-    DATABASE_PATH: ":memory:",
-    PORT: "0",
-    HEALTH_PORT: "0",
-    RELAY_CLIENT_IP_SOURCE: "xff-rightmost",
+  harness = createAccountSiteHarness({
+    appUrl: APP_URL,
+    baseDomain: BASE_DOMAIN,
+    defaultIp: VICTIM_IP,
+    profile: VICTIM_PROFILE,
   });
-  database = openRelayDatabase(":memory:", sourceMigrationDirectories());
-  github = createGitHubOAuthStub(VICTIM_PROFILE);
-  vi.stubGlobal("fetch", github.fetch);
-  account = buildApp();
+  ({ database, config, app: account, github } = harness);
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  database.close();
+  harness.close();
 });
 
-async function hit(
-  path: string,
-  init: {
-    method?: string;
-    headers?: Record<string, string>;
-    body?: string;
-    ip?: string;
-  } = {},
-): Promise<Response> {
-  return account.fetch(
-    new Request(`${APP_URL}${path}`, {
-      method: init.method ?? "GET",
-      headers: new Headers({
-        [CLIENT_IP_HEADER]: init.ip ?? VICTIM_IP,
-        ...init.headers,
-      }),
-      body: init.body,
-    }),
-  );
-}
+const hit: AccountSiteHarness["hit"] = (path, init) => harness.hit(path, init);
 
 function jar(responses: Response[]): string {
   const cookies = new Map<string, string>();
@@ -291,7 +240,7 @@ function visibleText(html: string): string {
 }
 
 async function seedOtherAccount(handle: string): Promise<void> {
-  const at = new Date(clock);
+  const at = new Date(harness.now());
 
   database.db
     .insert(user)
@@ -395,7 +344,7 @@ describe("security.txt", () => {
   it("names this relay's own domain and keeps one expiry for the life of the process", async () => {
     const first = await (await hit("/.well-known/security.txt")).text();
 
-    clock += 24 * 60 * 60 * 1000;
+    harness.advanceClock(24 * 60 * 60 * 1000);
     const later = await (await hit("/.well-known/security.txt")).text();
 
     expect(first).toContain(`Contact: mailto:abuse@${BASE_DOMAIN}`);
@@ -405,7 +354,7 @@ describe("security.txt", () => {
   });
 
   it("names the configured contact instead of this relay's domain", async () => {
-    config = { ...config, securityContact: "abuse@omnyo.link" };
+    harness.config = { ...config, securityContact: "abuse@omnyo.link" };
     account = buildApp();
 
     const text = await (await hit("/.well-known/security.txt")).text();
@@ -535,7 +484,7 @@ describe("rate limits on account decisions and codes", () => {
     );
     expect(statuses.at(-1)).toBe(429);
 
-    clock += 60_000;
+    harness.advanceClock(60_000);
     const later = await postForm(cookie, "/link/deny", { code: "ZZZZ-ZZZZ" });
 
     expect(later.status).toBe(200);

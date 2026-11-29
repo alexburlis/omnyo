@@ -5,7 +5,7 @@ import {
   type E2eEnv,
 } from "@/lib/e2e";
 import { getPreferencesStorage, getProfileStore } from "@/lib/native";
-import { getPushStore } from "@/notifications/push-storage";
+import { getPushStore } from "@/notifications/push-controller";
 import { getAppProfileClientRegistry } from "./client-registry";
 
 const env: E2eEnv = {

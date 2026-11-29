@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import { z } from "zod";
 import {
   registrySkillCommitRequestSchema,
   registrySkillEntriesRequestSchema,
@@ -7,6 +8,7 @@ import {
   type RegistrySkill,
 } from "@omnyo/server-contract";
 import { ApiError } from "../errors.js";
+import { requireJsonRequest } from "./route-helpers.js";
 import {
   githubRepoForSource,
   hasLoadableSkillContent,
@@ -79,22 +81,15 @@ export function registerSkillsRegistryRoutes(app: Hono, deps: AppDeps): void {
   });
 
   app.post("/skills-registry/search", async (context) => {
-    const body: unknown = await context.req.json().catch(() => null);
-
-    if (
-      !body ||
-      typeof body !== "object" ||
-      !("query" in body) ||
-      typeof body.query !== "string" ||
-      body.query.trim().length === 0 ||
-      body.query.trim().length > 100
-    ) {
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "Search must be 1 to 100 characters",
-      );
-    }
+    const body = await requireJsonRequest(
+      context,
+      z.object({
+        query: z
+          .string()
+          .refine((q) => q.trim().length > 0 && q.trim().length <= 100),
+      }),
+      "Search must be 1 to 100 characters",
+    );
 
     const page = parsePageParameter(context.req.query("page"));
     const perPage = parsePerPageParameter(context.req.query("perPage"));
@@ -122,15 +117,13 @@ export function registerSkillsRegistryRoutes(app: Hono, deps: AppDeps): void {
   });
 
   app.post("/skills-registry/entries", async (context) => {
-    const body = registrySkillEntriesRequestSchema.safeParse(
-      await context.req.json().catch(() => null),
+    const data = await requireJsonRequest(
+      context,
+      registrySkillEntriesRequestSchema,
+      "Expected registry skill ids",
     );
 
-    if (!body.success) {
-      throw new ApiError(400, "invalid_request", "Expected registry skill ids");
-    }
-
-    const ids = [...new Set(body.data.ids)];
+    const ids = [...new Set(data.ids)];
 
     const entries = (
       await Promise.all(
@@ -213,31 +206,23 @@ export function registerSkillsRegistryRoutes(app: Hono, deps: AppDeps): void {
   });
 
   app.post("/skills-registry/stage", async (context) => {
-    const body = registrySkillInstallRequestSchema.safeParse(
-      await context.req.json().catch(() => null),
+    const data = await requireJsonRequest(
+      context,
+      registrySkillInstallRequestSchema,
+      "Expected registrySkillId",
     );
 
-    if (!body.success)
-      throw new ApiError(400, "invalid_request", "Expected registrySkillId");
-
     return context.json(
-      await installer.stage(await installSource(body.data.registrySkillId)),
+      await installer.stage(await installSource(data.registrySkillId)),
     );
   });
 
   app.post("/skills-registry/stage/file", async (context) => {
-    const body = registrySkillStageFileRequestSchema.safeParse(
-      await context.req.json().catch(() => null),
+    const { registrySkillId, treeDigest, path } = await requireJsonRequest(
+      context,
+      registrySkillStageFileRequestSchema,
+      "Expected a skill ID, digest and file path",
     );
-
-    if (!body.success)
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "Expected a skill ID, digest and file path",
-      );
-
-    const { registrySkillId, treeDigest, path } = body.data;
 
     return context.json(
       await installer.readFile(registrySkillId, treeDigest, path),
@@ -245,35 +230,24 @@ export function registerSkillsRegistryRoutes(app: Hono, deps: AppDeps): void {
   });
 
   app.post("/skills-registry/stage/discard", async (context) => {
-    const body = registrySkillCommitRequestSchema.safeParse(
-      await context.req.json().catch(() => null),
+    const data = await requireJsonRequest(
+      context,
+      registrySkillCommitRequestSchema,
+      "Expected a skill ID and digest",
     );
 
-    if (!body.success)
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "Expected a skill ID and digest",
-      );
-
-    await installer.discard(body.data.registrySkillId, body.data.treeDigest);
+    await installer.discard(data.registrySkillId, data.treeDigest);
 
     return context.body(null, 204);
   });
 
   app.post("/skills-registry/installed", async (context) => {
-    const body = registrySkillCommitRequestSchema.safeParse(
-      await context.req.json().catch(() => null),
+    const { registrySkillId, treeDigest } = await requireJsonRequest(
+      context,
+      registrySkillCommitRequestSchema,
+      "Expected a skill ID and digest",
     );
 
-    if (!body.success)
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "Expected a skill ID and digest",
-      );
-
-    const { registrySkillId, treeDigest } = body.data;
     const { skillId } = parseRegistrySkillId(registrySkillId);
 
     return context.json({
@@ -286,35 +260,29 @@ export function registerSkillsRegistryRoutes(app: Hono, deps: AppDeps): void {
   });
 
   app.post("/skills-registry/commit", async (context) => {
-    const body = registrySkillCommitRequestSchema.safeParse(
-      await context.req.json().catch(() => null),
+    const data = await requireJsonRequest(
+      context,
+      registrySkillCommitRequestSchema,
+      "Expected a skill ID and digest",
     );
 
-    if (!body.success)
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "Expected a skill ID and digest",
-      );
-
     const result = await installer.commit(
-      await installSource(body.data.registrySkillId),
-      body.data.treeDigest,
+      await installSource(data.registrySkillId),
+      data.treeDigest,
     );
 
     return context.json({ ok: true, ...result });
   });
 
   app.post("/skills-registry/install", async (context) => {
-    const body = registrySkillInstallRequestSchema.safeParse(
-      await context.req.json().catch(() => null),
+    const data = await requireJsonRequest(
+      context,
+      registrySkillInstallRequestSchema,
+      "Expected registrySkillId",
     );
 
-    if (!body.success)
-      throw new ApiError(400, "invalid_request", "Expected registrySkillId");
-
     const result = await installer.install(
-      await installSource(body.data.registrySkillId),
+      await installSource(data.registrySkillId),
     );
 
     return context.json({ ok: true, ...result });

@@ -3,16 +3,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
-  setupCommandOutputTestEnvironment,
-  collectLogLines,
-  collectLogPayloads,
   readlineMocks,
   resolveLocalHostIdMock,
+  runCliCase,
   runCommand,
+  setupCommandOutputTestEnvironment,
   stubServerApi,
+  type CommandRegistrar,
 } from "../helpers/command-output-harness.js";
-import type { CommandRegistrar } from "../helpers/command-output-harness.js";
+import { makeHost } from "../helpers/command-output-fixtures.js";
 import { registerProjectCommands } from "../../commands/project.js";
+
+const remoteHost = makeHost({
+  id: "host-remote",
+  name: "builder",
+  lastSeenAt: 1,
+  updatedAt: 1,
+});
 
 describe("omnyo project command output", () => {
   setupCommandOutputTestEnvironment();
@@ -22,11 +29,9 @@ describe("omnyo project command output", () => {
 
   it("prints prepared command state without requesting a complete discovery", async () => {
     const snapshot = { state: "preparing", commands: [] };
-    const get = vi.fn(async () => snapshot);
-    stubServerApi({ "v1.projects.:id.command-catalog.$get": get });
 
-    await runCommand(
-      [
+    const { json, spies, errors } = await runCliCase({
+      args: [
         "project",
         "commands",
         "project-1",
@@ -38,79 +43,75 @@ describe("omnyo project command output", () => {
         "--json",
       ],
       register,
-    );
+      api: { "v1.projects.:id.command-catalog.$get": snapshot },
+    });
 
-    expect(get).toHaveBeenCalledWith({
+    expect(spies["v1.projects.:id.command-catalog.$get"]).toHaveBeenCalledWith({
       param: { id: "project-1" },
       query: { provider: "pi", environmentId: "environment-1" },
     });
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual(snapshot);
+    expect(json()).toEqual(snapshot);
+    expect(errors()).toEqual([]);
   });
 
   it("lists recently used repos on the local machine and notes a partial scan", async () => {
-    resolveLocalHostIdMock.mockResolvedValue("host-local");
-
-    const get = vi.fn(async () => ({
-      repos: [
-        {
-          path: "/home/user/code/app",
-          name: "app",
-          lastActivityAt: "2026-10-06T10:00:00.000Z",
-          originUrl: "git@github.com:example/app.git",
-          projectId: "proj_app",
+    const { lines, spies } = await runCliCase({
+      args: ["project", "discover"],
+      register,
+      hostId: "host-local",
+      api: {
+        "v1.hosts.:id.discovered-repos.$get": {
+          repos: [
+            {
+              path: "/home/user/code/app",
+              name: "app",
+              lastActivityAt: "2026-10-06T10:00:00.000Z",
+              originUrl: "git@github.com:example/app.git",
+              projectId: "proj_app",
+            },
+            {
+              path: "/home/user/code/fresh",
+              name: "fresh",
+              lastActivityAt: "2026-10-01T10:00:00.000Z",
+              originUrl: null,
+              projectId: null,
+            },
+          ],
+          truncated: true,
         },
-        {
-          path: "/home/user/code/fresh",
-          name: "fresh",
-          lastActivityAt: "2026-10-01T10:00:00.000Z",
-          originUrl: null,
-          projectId: null,
-        },
-      ],
-      truncated: true,
-    }));
+      },
+    });
 
-    stubServerApi({ "v1.hosts.:id.discovered-repos.$get": get });
-
-    await runCommand(["project", "discover"], register);
-
-    expect(get).toHaveBeenCalledWith({ param: { id: "host-local" } });
-    const lines = collectLogLines(vi.mocked(console.log));
-    expect(lines.join("\n")).toMatch(
+    expect(spies["v1.hosts.:id.discovered-repos.$get"]).toHaveBeenCalledWith({
+      param: { id: "host-local" },
+    });
+    expect(lines().join("\n")).toMatch(
       /app\s+\/home\/user\/code\/app\s+2026-10-06\s+proj_app/u,
     );
-    expect(lines.join("\n")).toMatch(
+    expect(lines().join("\n")).toMatch(
       /fresh\s+\/home\/user\/code\/fresh\s+2026-10-01\s+-/u,
     );
-    expect(lines.at(-1)).toBe(
+    expect(lines().at(-1)).toBe(
       "The scan ran out of time, so the list may be partial.",
     );
   });
 
   it("says so when no recently used repos are found", async () => {
-    resolveLocalHostIdMock.mockResolvedValue("host-local");
-    stubServerApi({
-      "v1.hosts.:id.discovered-repos.$get": vi.fn(async () => ({
-        repos: [],
-        truncated: false,
-      })),
+    const { lines } = await runCliCase({
+      args: ["project", "discover"],
+      register,
+      hostId: "host-local",
+      api: {
+        "v1.hosts.:id.discovered-repos.$get": { repos: [], truncated: false },
+      },
     });
 
-    await runCommand(["project", "discover"], register);
-
-    expect(collectLogLines(vi.mocked(console.log))).toEqual([
-      "No recently used git repositories found",
-    ]);
+    expect(lines()).toEqual(["No recently used git repositories found"]);
   });
 
   it("retains explicit source-project attachments for another project's thread", async () => {
-    const retain = vi.fn(async () => ({ ok: true }));
-    stubServerApi({ "v1.projects.:id.attachments.retain.$post": retain });
-
-    await runCommand(
-      [
+    const { json, spies, errors } = await runCliCase({
+      args: [
         "project",
         "attachment",
         "retain",
@@ -121,20 +122,22 @@ describe("omnyo project command output", () => {
         "--json",
       ],
       register,
-    );
+      api: { "v1.projects.:id.attachments.retain.$post": { ok: true } },
+    });
 
-    expect(retain).toHaveBeenCalledWith({
+    expect(
+      spies["v1.projects.:id.attachments.retain.$post"],
+    ).toHaveBeenCalledWith({
       param: { id: "image-project" },
       json: { threadId: "owner-thread", paths: ["result.png", "before.png"] },
     });
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual({
+    expect(json()).toEqual({
       ok: true,
       projectId: "image-project",
       threadId: "owner-thread",
       paths: ["result.png", "before.png"],
     });
+    expect(errors()).toEqual([]);
   });
 
   it("uploads binary bytes read on a remote CLI machine with explicit metadata", async () => {
@@ -156,15 +159,12 @@ describe("omnyo project command output", () => {
             mimeType: "application/x-omnyo-test",
             sizeBytes: bytes.byteLength,
           }),
-          {
-            status: 201,
-            headers: { "content-type": "application/json" },
-          },
+          { status: 201, headers: { "content-type": "application/json" } },
         );
       });
 
-      await runCommand(
-        [
+      const { json } = await runCliCase({
+        args: [
           "project",
           "attachment",
           "upload",
@@ -178,7 +178,7 @@ describe("omnyo project command output", () => {
           "--json",
         ],
         register,
-      );
+      });
 
       expect(request?.url).toBe(
         "http://server/api/v1/projects/proj-remote/attachments",
@@ -194,9 +194,7 @@ describe("omnyo project command output", () => {
       expect(file.name).toBe("renamed.bin");
       expect(file.type).toBe("application/x-omnyo-test");
       expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
-      expect(
-        JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-      ).toEqual({
+      expect(json()).toEqual({
         type: "localFile",
         path: "payload-uploaded.bin",
         name: "renamed.bin",
@@ -215,17 +213,8 @@ describe("omnyo project command output", () => {
       const outputPath = join(clientDir, "downloaded.bin");
       const bytes = new Uint8Array([3, 2, 1, 0, 255]);
 
-      const get = vi.fn(
-        async () =>
-          new Response(bytes, {
-            headers: { "content-type": "application/octet-stream" },
-          }),
-      );
-
-      stubServerApi({ "v1.projects.:id.attachments.content.$get": get });
-
-      await runCommand(
-        [
+      const { json, spies } = await runCliCase({
+        args: [
           "project",
           "attachment",
           "download",
@@ -236,16 +225,22 @@ describe("omnyo project command output", () => {
           "--json",
         ],
         register,
-      );
+        api: {
+          "v1.projects.:id.attachments.content.$get": () =>
+            new Response(bytes, {
+              headers: { "content-type": "application/octet-stream" },
+            }),
+        },
+      });
 
-      expect(get).toHaveBeenCalledWith({
+      expect(
+        spies["v1.projects.:id.attachments.content.$get"],
+      ).toHaveBeenCalledWith({
         param: { id: "proj-remote" },
         query: { path: "stored.bin" },
       });
       expect(new Uint8Array(await readFile(outputPath))).toEqual(bytes);
-      expect(
-        JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-      ).toEqual({
+      expect(json()).toEqual({
         attachmentPath: "stored.bin",
         clientFile: outputPath,
         mimeType: "application/octet-stream",
@@ -268,10 +263,7 @@ describe("omnyo project command output", () => {
             code: "invalid_request",
             message: "huge.png is 36MB, over the 35MB attachment limit",
           }),
-          {
-            status: 400,
-            headers: { "content-type": "application/json" },
-          },
+          { status: 400, headers: { "content-type": "application/json" } },
         ),
       );
 
@@ -298,81 +290,77 @@ describe("omnyo project command output", () => {
 
   it("omnyo project list --json prints raw projects", async () => {
     const projects = [
-      {
-        id: "proj-1",
-        name: "Alpha",
-        createdAt: 1,
-        updatedAt: 2,
-      },
+      { id: "proj-1", name: "Alpha", createdAt: 1, updatedAt: 2 },
     ];
 
-    const get = vi.fn(async () => projects);
-    stubServerApi({ "v1.projects.$get": get });
+    const { json, spies, errors } = await runCliCase({
+      args: ["project", "list", "--json"],
+      register,
+      api: { "v1.projects.$get": projects },
+    });
 
-    await runCommand(["project", "list", "--json"], register);
-
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual(projects);
-    expect(get).toHaveBeenCalledWith({ query: {} });
+    expect(json()).toEqual(projects);
+    expect(spies["v1.projects.$get"]).toHaveBeenCalledWith({ query: {} });
+    expect(errors()).toEqual([]);
   });
 
   it("omnyo project list can include the personal project", async () => {
     const projects = [{ id: "proj_personal", name: "Personal" }];
-    const get = vi.fn(async () => projects);
-    stubServerApi({ "v1.projects.$get": get });
 
-    await runCommand(
-      ["project", "list", "--include-personal", "--json"],
+    const { json, spies, errors } = await runCliCase({
+      args: ["project", "list", "--include-personal", "--json"],
       register,
-    );
+      api: { "v1.projects.$get": projects },
+    });
 
-    expect(get).toHaveBeenCalledWith({
+    expect(spies["v1.projects.$get"]).toHaveBeenCalledWith({
       query: { includePersonal: "true" },
     });
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual(projects);
+    expect(json()).toEqual(projects);
+    expect(errors()).toEqual([]);
   });
 
   it("omnyo project branches waits for remote refs implicitly", async () => {
     const branches = { branches: ["main"], remoteBranches: ["origin/main"] };
-    const get = vi.fn(async () => branches);
-    stubServerApi({ "v1.projects.:id.branches.$get": get });
 
-    await runCommand(
-      ["project", "branches", "proj-1", "--host", "host-1", "--json"],
+    const { json, spies, errors } = await runCliCase({
+      args: ["project", "branches", "proj-1", "--host", "host-1", "--json"],
       register,
-    );
+      api: { "v1.projects.:id.branches.$get": branches },
+    });
 
-    expect(get).toHaveBeenCalledWith({
+    expect(spies["v1.projects.:id.branches.$get"]).toHaveBeenCalledWith({
       param: { id: "proj-1" },
       query: { hostId: "host-1" },
     });
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual(branches);
+    expect(json()).toEqual(branches);
+    expect(errors()).toEqual([]);
   });
 
   it("omnyo project list renders the shared borderless table", async () => {
-    const projects = [
-      {
-        id: "proj-1",
-        name: "Alpha",
-        sources: [
-          { hostId: "host-test-001", type: "local_path", path: "/tmp/alpha" },
+    const { payloads } = await runCliCase({
+      args: ["project", "list"],
+      register,
+      api: {
+        "v1.projects.$get": [
+          {
+            id: "proj-1",
+            name: "Alpha",
+            sources: [
+              {
+                hostId: "host-test-001",
+                type: "local_path",
+                path: "/tmp/alpha",
+              },
+            ],
+            createdAt: 1,
+            updatedAt: 2,
+          },
         ],
-        createdAt: 1,
-        updatedAt: 2,
       },
-    ];
+    });
 
-    const get = vi.fn(async () => projects);
-    stubServerApi({ "v1.projects.$get": get });
-
-    await runCommand(["project", "list"], register);
-
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(payloads()).toEqual([
       "",
       "ID      Name   Path\n------  -----  ----------\nproj-1  Alpha  /tmp/alpha",
       "",
@@ -380,40 +368,27 @@ describe("omnyo project command output", () => {
   });
 
   it("omnyo project files resolves a machine name and prints JSON", async () => {
-    const getFiles = vi.fn(async () => ({
-      files: [{ name: "remote.txt", path: "remote.txt" }],
-      truncated: false,
-    }));
-
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [
-        {
-          id: "host-remote",
-          name: "builder",
-          status: "connected",
-          lastSeenAt: 1,
-          createdAt: 1,
-          updatedAt: 1,
+    const { json, spies, errors } = await runCliCase({
+      args: ["project", "files", "proj-1", "--machine", "builder", "--json"],
+      register,
+      api: {
+        "v1.hosts.$get": [remoteHost],
+        "v1.projects.:id.files.$get": {
+          files: [{ name: "remote.txt", path: "remote.txt" }],
+          truncated: false,
         },
-      ]),
-      "v1.projects.:id.files.$get": getFiles,
+      },
     });
 
-    await runCommand(
-      ["project", "files", "proj-1", "--machine", "builder", "--json"],
-      register,
-    );
-
-    expect(getFiles).toHaveBeenCalledWith({
+    expect(spies["v1.projects.:id.files.$get"]).toHaveBeenCalledWith({
       param: { id: "proj-1" },
       query: { hostId: "host-remote" },
     });
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual({
+    expect(json()).toEqual({
       files: [{ name: "remote.txt", path: "remote.txt" }],
       truncated: false,
     });
+    expect(errors()).toEqual([]);
   });
 
   it("omnyo project content routes by environment and prints the portable DTO as JSON", async () => {
@@ -423,8 +398,8 @@ describe("omnyo project command output", () => {
       }),
     );
 
-    await runCommand(
-      [
+    const { json } = await runCliCase({
+      args: [
         "project",
         "content",
         "proj-1",
@@ -434,14 +409,12 @@ describe("omnyo project command output", () => {
         "--json",
       ],
       register,
-    );
+    });
 
     expect(String(vi.mocked(fetch).mock.calls[0]?.[0])).toMatch(
       /\/api\/v1\/environments\/env-remote\/files\/README\.md$/u,
     );
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual({
+    expect(json()).toEqual({
       content: "environment text",
       contentEncoding: "utf8",
       mimeType: "text/plain",
@@ -464,7 +437,6 @@ describe("omnyo project command output", () => {
         register,
       ),
     ).rejects.toThrow("process.exit:1");
-
     expect(console.error).toHaveBeenCalledWith(
       "Error: Cannot combine --machine or --host with --environment; the environment already selects its machine.",
     );
@@ -478,11 +450,8 @@ describe("omnyo project command output", () => {
       updatedAt: 2,
     };
 
-    const post = vi.fn(async () => created);
-    stubServerApi({ "v1.projects.$post": post });
-
-    await runCommand(
-      [
+    const { json, spies, errors } = await runCliCase({
+      args: [
         "project",
         "create",
         "--name",
@@ -492,10 +461,11 @@ describe("omnyo project command output", () => {
         "--json",
       ],
       register,
-    );
+      api: { "v1.projects.$post": created },
+    });
 
     expect(resolveLocalHostIdMock).toHaveBeenCalledTimes(1);
-    expect(post).toHaveBeenCalledWith({
+    expect(spies["v1.projects.$post"]).toHaveBeenCalledWith({
       json: {
         name: "Alpha",
         source: {
@@ -505,9 +475,8 @@ describe("omnyo project command output", () => {
         },
       },
     });
-    expect(
-      JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0])),
-    ).toEqual(created);
+    expect(json()).toEqual(created);
+    expect(errors()).toEqual([]);
   });
 
   it.each([
@@ -516,29 +485,8 @@ describe("omnyo project command output", () => {
   ])(
     "omnyo project create binds a local path through an explicit %s",
     async (_selectorKind, selectorFlag, selector) => {
-      const post = vi.fn(async () => ({
-        id: "proj-created",
-        name: "Remote Alpha",
-        createdAt: 1,
-        updatedAt: 2,
-      }));
-
-      stubServerApi({
-        "v1.hosts.$get": vi.fn(async () => [
-          {
-            id: "host-remote",
-            name: "builder",
-            status: "connected",
-            lastSeenAt: 1,
-            createdAt: 1,
-            updatedAt: 1,
-          },
-        ]),
-        "v1.projects.$post": post,
-      });
-
-      await runCommand(
-        [
+      const { spies } = await runCliCase({
+        args: [
           "project",
           "create",
           "--name",
@@ -550,10 +498,19 @@ describe("omnyo project command output", () => {
           "--json",
         ],
         register,
-      );
+        api: {
+          "v1.hosts.$get": [remoteHost],
+          "v1.projects.$post": {
+            id: "proj-created",
+            name: "Remote Alpha",
+            createdAt: 1,
+            updatedAt: 2,
+          },
+        },
+      });
 
       expect(resolveLocalHostIdMock).not.toHaveBeenCalled();
-      expect(post).toHaveBeenCalledWith({
+      expect(spies["v1.projects.$post"]).toHaveBeenCalledWith({
         json: {
           name: "Remote Alpha",
           source: {
@@ -584,7 +541,6 @@ describe("omnyo project command output", () => {
         register,
       ),
     ).rejects.toThrow("process.exit:1");
-
     expect(console.error).toHaveBeenCalledWith(
       "Error: Cannot combine --machine with --host.",
     );
@@ -592,18 +548,11 @@ describe("omnyo project command output", () => {
   });
 
   it("project creation and source add reject a disconnected machine", async () => {
-    const hosts = [
-      {
-        id: "host-remote",
-        name: "builder",
-        status: "disconnected",
-        lastSeenAt: 1,
-        createdAt: 1,
-        updatedAt: 1,
-      },
-    ];
-
-    stubServerApi({ "v1.hosts.$get": vi.fn(async () => hosts) });
+    stubServerApi({
+      "v1.hosts.$get": vi.fn(async () => [
+        { ...remoteHost, status: "disconnected" },
+      ]),
+    });
 
     await expect(
       runCommand(
@@ -646,33 +595,8 @@ describe("omnyo project command output", () => {
   });
 
   it("omnyo project source add targets an unambiguous machine name", async () => {
-    const post = vi.fn(async () => ({
-      id: "source-remote",
-      projectId: "proj-1",
-      hostId: "host-remote",
-      type: "local_path",
-      path: "/srv/alpha",
-      isDefault: false,
-      createdAt: 1,
-      updatedAt: 1,
-    }));
-
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [
-        {
-          id: "host-remote",
-          name: "builder",
-          status: "connected",
-          lastSeenAt: 1,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      ]),
-      "v1.projects.:id.sources.$post": post,
-    });
-
-    await runCommand(
-      [
+    const { spies } = await runCliCase({
+      args: [
         "project",
         "source",
         "add",
@@ -683,47 +607,31 @@ describe("omnyo project command output", () => {
         "/srv/alpha",
       ],
       register,
-    );
+      api: {
+        "v1.hosts.$get": [remoteHost],
+        "v1.projects.:id.sources.$post": {
+          id: "source-remote",
+          projectId: "proj-1",
+          hostId: "host-remote",
+          type: "local_path",
+          path: "/srv/alpha",
+          isDefault: false,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    });
 
     expect(resolveLocalHostIdMock).not.toHaveBeenCalled();
-    expect(post).toHaveBeenCalledWith({
+    expect(spies["v1.projects.:id.sources.$post"]).toHaveBeenCalledWith({
       param: { id: "proj-1" },
-      json: {
-        hostId: "host-remote",
-        path: "/srv/alpha",
-        type: "local_path",
-      },
+      json: { hostId: "host-remote", path: "/srv/alpha", type: "local_path" },
     });
   });
 
   it("omnyo project source add supports clone options through the --host alias", async () => {
-    const post = vi.fn(async () => ({
-      id: "source-clone",
-      projectId: "proj-1",
-      hostId: "host-remote",
-      type: "local_path",
-      path: "/srv/clones/alpha",
-      isDefault: false,
-      createdAt: 1,
-      updatedAt: 1,
-    }));
-
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [
-        {
-          id: "host-remote",
-          name: "builder",
-          status: "connected",
-          lastSeenAt: 1,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      ]),
-      "v1.projects.:id.sources.$post": post,
-    });
-
-    await runCommand(
-      [
+    const { spies } = await runCliCase({
+      args: [
         "project",
         "source",
         "add",
@@ -737,9 +645,22 @@ describe("omnyo project command output", () => {
         "/srv/clones/alpha",
       ],
       register,
-    );
+      api: {
+        "v1.hosts.$get": [remoteHost],
+        "v1.projects.:id.sources.$post": {
+          id: "source-clone",
+          projectId: "proj-1",
+          hostId: "host-remote",
+          type: "local_path",
+          path: "/srv/clones/alpha",
+          isDefault: false,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    });
 
-    expect(post).toHaveBeenCalledWith({
+    expect(spies["v1.projects.:id.sources.$post"]).toHaveBeenCalledWith({
       param: { id: "proj-1" },
       json: {
         hostId: "host-remote",
@@ -764,7 +685,6 @@ describe("omnyo project command output", () => {
         register,
       ),
     ).rejects.toThrow("process.exit:1");
-
     expect(console.error).toHaveBeenCalledWith(
       "Error: --remote-url and --target-path require --clone.",
     );
@@ -772,43 +692,19 @@ describe("omnyo project command output", () => {
   });
 
   it("omnyo project source update patches the existing source type", async () => {
-    const get = vi.fn(async () => ({
-      createdAt: 1,
-      id: "proj-1",
-      name: "Alpha",
-      sources: [
-        {
-          createdAt: 1,
-          hostId: "host-test-001",
-          id: "source-1",
-          isDefault: true,
-          path: "/tmp/alpha",
-          projectId: "proj-1",
-          type: "local_path",
-          updatedAt: 2,
-        },
-      ],
-      updatedAt: 2,
-    }));
-
-    const patch = vi.fn(async () => ({
+    const source = {
       createdAt: 1,
       hostId: "host-test-001",
       id: "source-1",
       isDefault: true,
-      path: "/tmp/renamed",
+      path: "/tmp/alpha",
       projectId: "proj-1",
       type: "local_path",
-      updatedAt: 3,
-    }));
+      updatedAt: 2,
+    };
 
-    stubServerApi({
-      "v1.projects.:id.$get": get,
-      "v1.projects.:id.sources.:sourceId.$patch": patch,
-    });
-
-    await runCommand(
-      [
+    const { lines, spies } = await runCliCase({
+      args: [
         "project",
         "source",
         "update",
@@ -818,42 +714,53 @@ describe("omnyo project command output", () => {
         "/tmp/renamed",
       ],
       register,
-    );
+      api: {
+        "v1.projects.:id.$get": {
+          createdAt: 1,
+          id: "proj-1",
+          name: "Alpha",
+          sources: [source],
+          updatedAt: 2,
+        },
+        "v1.projects.:id.sources.:sourceId.$patch": {
+          ...source,
+          path: "/tmp/renamed",
+          updatedAt: 3,
+        },
+      },
+    });
 
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "Project source updated: source-1",
-    );
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "source-1  local_path  /tmp/renamed [default]",
-    );
-    expect(patch).toHaveBeenCalledTimes(1);
-    expect(patch).toHaveBeenNthCalledWith(
+    expect(lines()).toContain("Project source updated: source-1");
+    expect(lines()).toContain("source-1  local_path  /tmp/renamed [default]");
+    expect(
+      spies["v1.projects.:id.sources.:sourceId.$patch"],
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      spies["v1.projects.:id.sources.:sourceId.$patch"],
+    ).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
-        json: {
-          path: "/tmp/renamed",
-          type: "local_path",
-        },
+        json: { path: "/tmp/renamed", type: "local_path" },
         param: { id: "proj-1", sourceId: "source-1" },
       }),
     );
   });
 
   it("omnyo project source delete deletes without prompting when --yes is passed", async () => {
-    const del = vi.fn(async () => ({ ok: true }));
-    stubServerApi({ "v1.projects.:id.sources.:sourceId.$delete": del });
-
-    await runCommand(
-      ["project", "source", "delete", "proj-1", "source-1", "--yes"],
+    const { lines, spies } = await runCliCase({
+      args: ["project", "source", "delete", "proj-1", "source-1", "--yes"],
       register,
-    );
+      api: { "v1.projects.:id.sources.:sourceId.$delete": { ok: true } },
+    });
 
-    expect(collectLogLines(vi.mocked(console.log))).toContain(
-      "Project source source-1 deleted",
-    );
+    expect(lines()).toContain("Project source source-1 deleted");
     expect(readlineMocks.question).not.toHaveBeenCalled();
-    expect(del).toHaveBeenCalledTimes(1);
-    expect(del).toHaveBeenNthCalledWith(
+    expect(
+      spies["v1.projects.:id.sources.:sourceId.$delete"],
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      spies["v1.projects.:id.sources.:sourceId.$delete"],
+    ).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
         param: { id: "proj-1", sourceId: "source-1" },

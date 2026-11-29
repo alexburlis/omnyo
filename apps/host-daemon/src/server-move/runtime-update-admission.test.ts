@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createFixture,
   registerServerMoveFixtureCleanup,
-} from "./test-fixture.js";
+} from "../../test/server-move/test-fixture.js";
 
 registerServerMoveFixtureCleanup();
 

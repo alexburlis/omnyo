@@ -9,7 +9,7 @@ import {
   weeklyCatalogShareId,
   readPublishedWeeklyFeed,
 } from "./catalog-workflow.js";
-import { sameOriginViolation } from "./same-origin.js";
+import { accountSameOriginViolation as sameOriginViolation } from "../gate/same-origin.js";
 import {
   listWorkflowShares,
   readWorkflowShare,

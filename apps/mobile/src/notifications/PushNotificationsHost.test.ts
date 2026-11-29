@@ -96,13 +96,7 @@ vi.mock("./push-controller", () => ({
     setEnabled: vi.fn(),
     sync: vi.fn(),
   }),
-}));
-
-vi.mock("./push-storage", () => ({
   getPushStore: () => ({ hasPrompted: vi.fn(() => true) }),
-}));
-
-vi.mock("./use-push-store", () => ({
   usePushStoreSnapshot: () => ({
     enabledProfileIds: [],
     prompted: true,

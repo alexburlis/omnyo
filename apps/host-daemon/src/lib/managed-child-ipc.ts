@@ -1,0 +1,111 @@
+import { fork, type ChildProcess, type Serializable } from "node:child_process";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  killPortableProcess,
+  killProcessGroup,
+  sanitizeInheritedChildProcessEnv,
+  supportsProcessGroups,
+} from "@omnyo/process-utils";
+
+export function resolveSiblingEntryPath(
+  baseUrl: string,
+  candidates: readonly string[],
+  missingMessage?: string,
+): string {
+  for (const candidate of candidates) {
+    const resolved = fileURLToPath(new URL(candidate, baseUrl));
+
+    if (existsSync(resolved)) {
+      return resolved;
+    }
+  }
+
+  throw new Error(
+    missingMessage ??
+      `Worker entry not found beside ${fileURLToPath(baseUrl)} (looked for ${candidates.join(", ")})`,
+  );
+}
+
+export function abandonManagedChild(
+  child: ChildProcess,
+  onDisconnectError?: (error: unknown) => void,
+): void {
+  if (supportsProcessGroups()) {
+    killProcessGroup({ child, signal: "SIGKILL" });
+  } else {
+    killPortableProcess(child, "SIGKILL");
+  }
+
+  if (child.connected) {
+    try {
+      child.disconnect();
+    } catch (error) {
+      onDisconnectError?.(error);
+    }
+  }
+
+  child.stderr?.destroy();
+  child.unref();
+}
+
+export function forkManagedIpcChild(args: {
+  baseUrl: string;
+  candidates: readonly string[];
+  missingMessage: string;
+  serialization?: "advanced";
+  stderr?: "pipe" | "ignore";
+}): { child: ChildProcess; entry: string } {
+  const entry = resolveSiblingEntryPath(
+    args.baseUrl,
+    args.candidates,
+    args.missingMessage,
+  );
+
+  const child = fork(entry, [], {
+    detached: supportsProcessGroups(),
+    env: sanitizeInheritedChildProcessEnv({ env: process.env }),
+    execArgv: entry.endsWith(".ts")
+      ? ["--conditions=source", "--import", import.meta.resolve("tsx")]
+      : [],
+    ...(args.serialization !== undefined
+      ? { serialization: args.serialization }
+      : {}),
+    stdio: ["ignore", "ignore", args.stderr ?? "ignore", "ipc"],
+  });
+
+  return { child, entry };
+}
+
+export async function shutdownManagedIpcChild(
+  child: ChildProcess,
+  timeoutMs: number,
+  shutdownMessage: Serializable,
+): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      abandonManagedChild(child);
+      resolve();
+    }, timeoutMs);
+
+    child.once("exit", () => {
+      clearTimeout(timer);
+
+      if (supportsProcessGroups()) {
+        killProcessGroup({ child, signal: "SIGKILL" });
+      }
+
+      resolve();
+    });
+
+    try {
+      if (child.connected) {
+        child.send(shutdownMessage);
+      } else {
+        abandonManagedChild(child);
+      }
+    } catch {
+      abandonManagedChild(child);
+    }
+  });
+}

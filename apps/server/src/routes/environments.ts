@@ -51,15 +51,13 @@ import {
 import { generateCommitMessage } from "../services/ai/commit-message.js";
 import { archiveEnvironmentThreads } from "../services/threads/thread-archive.js";
 import {
-  normalizeBranchQuery,
-  parseBranchListLimit,
-} from "./branch-list-query.js";
-import { parseFileListLimit } from "./file-list-query.js";
-import { parsePathKindInclusion } from "./path-list-inclusion.js";
-import {
   DEFAULT_PATH_LIST_EXCLUDE_NAMES,
   WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
-} from "./path-list-policy.js";
+  normalizeBranchQuery,
+  parseBranchListLimit,
+  parseFileListLimit,
+  parsePathKindInclusion,
+} from "./route-helpers.js";
 import {
   requireWorkspaceCommandTarget,
   type WorkspaceCommandTarget,

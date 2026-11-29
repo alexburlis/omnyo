@@ -75,24 +75,75 @@ interface CallHostRetryableOnlineRpcArgs<
   timeoutMs: number;
 }
 
-export function callHostOnlineRpc<TCommand extends HostDaemonRpcCommand>(
+function executeHostOnlineRpc(
   deps: WorkSessionDeps,
-  args: CallHostOnlineRpcArgs<TCommand>,
-): Promise<HostDaemonRpcResultForCommand<TCommand>>;
-export async function callHostOnlineRpc(
+  args: CallHostRetryableOnlineRpcArgs<HostDaemonRetryableOnlineRpcCommand>,
+  options: {
+    forWork: boolean;
+    retryOnTransportFailure: true;
+    waitForTransportFailure: boolean;
+  },
+): Promise<HostDaemonOnlineRpcResultForCommand>;
+function executeHostOnlineRpc(
   deps: WorkSessionDeps,
   args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
+  options: {
+    forWork: boolean;
+    retryOnTransportFailure: boolean;
+    waitForTransportFailure: boolean;
+  },
+): Promise<HostDaemonRpcResultForCommand>;
+async function executeHostOnlineRpc(
+  deps: WorkSessionDeps,
+  args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
+  options: {
+    forWork: boolean;
+    retryOnTransportFailure: boolean;
+    waitForTransportFailure: boolean;
+  },
 ): Promise<HostDaemonRpcResultForCommand> {
+  if (!options.forWork && options.retryOnTransportFailure) {
+    args.signal?.throwIfAborted();
+  }
+
+  if (options.forWork && args.expectedSessionId !== undefined) {
+    return executeHostOnlineRpc(deps, args, {
+      forWork: false,
+      retryOnTransportFailure: options.retryOnTransportFailure,
+      waitForTransportFailure: false,
+    });
+  }
+
   if (!args.command.type.startsWith("server_access."))
     assertDirectAccessAdmission(deps, args.hostId);
 
   assertHostRpcAllowedWhileServerMoveFrozen(deps, args.command.type);
 
-  if (args.expectedSessionId === undefined)
+  if (options.forWork) {
     await waitForReconnectingDaemon(deps, args.hostId);
-  assertHostActiveForRead(deps, args);
+    await prepareHostForWork(deps, args, options.retryOnTransportFailure);
+  } else {
+    if (args.expectedSessionId === undefined)
+      await waitForReconnectingDaemon(deps, args.hostId);
+    assertHostActiveForRead(deps, args);
+  }
 
   return callHostOnlineRpcWithRetry(deps, args, {
+    retryOnTransportFailure: options.retryOnTransportFailure,
+    waitForTransportFailure: options.waitForTransportFailure,
+  });
+}
+
+export function callHostOnlineRpc<TCommand extends HostDaemonRpcCommand>(
+  deps: WorkSessionDeps,
+  args: CallHostOnlineRpcArgs<TCommand>,
+): Promise<HostDaemonRpcResultForCommand<TCommand>>;
+export function callHostOnlineRpc(
+  deps: WorkSessionDeps,
+  args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
+): Promise<HostDaemonRpcResultForCommand> {
+  return executeHostOnlineRpc(deps, args, {
+    forWork: false,
     retryOnTransportFailure: false,
     waitForTransportFailure: false,
   });
@@ -102,21 +153,12 @@ export function callHostOnlineRpcForWork<TCommand extends HostDaemonRpcCommand>(
   deps: WorkSessionDeps,
   args: CallHostOnlineRpcArgs<TCommand>,
 ): Promise<HostDaemonRpcResultForCommand<TCommand>>;
-export async function callHostOnlineRpcForWork(
+export function callHostOnlineRpcForWork(
   deps: WorkSessionDeps,
   args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
 ): Promise<HostDaemonRpcResultForCommand> {
-  if (args.expectedSessionId !== undefined)
-    return callHostOnlineRpc(deps, args);
-
-  if (!args.command.type.startsWith("server_access."))
-    assertDirectAccessAdmission(deps, args.hostId);
-
-  assertHostRpcAllowedWhileServerMoveFrozen(deps, args.command.type);
-  await waitForReconnectingDaemon(deps, args.hostId);
-  await prepareHostForWork(deps, args, false);
-
-  return callHostOnlineRpcWithRetry(deps, args, {
+  return executeHostOnlineRpc(deps, args, {
+    forWork: true,
     retryOnTransportFailure: false,
     waitForTransportFailure: false,
   });
@@ -128,20 +170,12 @@ export function callHostRetryableOnlineRpc<
   deps: WorkSessionDeps,
   args: CallHostRetryableOnlineRpcArgs<TCommand>,
 ): Promise<HostDaemonOnlineRpcResultForCommand<TCommand>>;
-export async function callHostRetryableOnlineRpc(
+export function callHostRetryableOnlineRpc(
   deps: WorkSessionDeps,
   args: CallHostRetryableOnlineRpcArgs<HostDaemonRetryableOnlineRpcCommand>,
 ): Promise<HostDaemonOnlineRpcResultForCommand> {
-  args.signal?.throwIfAborted();
-
-  if (!args.command.type.startsWith("server_access."))
-    assertDirectAccessAdmission(deps, args.hostId);
-
-  assertHostRpcAllowedWhileServerMoveFrozen(deps, args.command.type);
-  await waitForReconnectingDaemon(deps, args.hostId);
-  assertHostActiveForRead(deps, args);
-
-  return callHostOnlineRpcWithRetry(deps, args, {
+  return executeHostOnlineRpc(deps, args, {
+    forWork: false,
     retryOnTransportFailure: true,
     waitForTransportFailure: false,
   });
@@ -153,18 +187,12 @@ export function callHostRetryableOnlineRpcForWork<
   deps: WorkSessionDeps,
   args: CallHostRetryableOnlineRpcArgs<TCommand>,
 ): Promise<HostDaemonOnlineRpcResultForCommand<TCommand>>;
-export async function callHostRetryableOnlineRpcForWork(
+export function callHostRetryableOnlineRpcForWork(
   deps: WorkSessionDeps,
   args: CallHostRetryableOnlineRpcArgs<HostDaemonRetryableOnlineRpcCommand>,
 ): Promise<HostDaemonOnlineRpcResultForCommand> {
-  if (!args.command.type.startsWith("server_access."))
-    assertDirectAccessAdmission(deps, args.hostId);
-
-  assertHostRpcAllowedWhileServerMoveFrozen(deps, args.command.type);
-  await waitForReconnectingDaemon(deps, args.hostId);
-  await prepareHostForWork(deps, args, true);
-
-  return callHostOnlineRpcWithRetry(deps, args, {
+  return executeHostOnlineRpc(deps, args, {
+    forWork: true,
     retryOnTransportFailure: true,
     waitForTransportFailure: true,
   });
@@ -268,22 +296,6 @@ async function prepareHostForWork(
   }
 }
 
-async function callHostOnlineRpcWithRetry(
-  deps: WorkSessionDeps,
-  args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
-  options: {
-    retryOnTransportFailure: false;
-    waitForTransportFailure: false;
-  },
-): Promise<HostDaemonRpcResultForCommand>;
-async function callHostOnlineRpcWithRetry(
-  deps: WorkSessionDeps,
-  args: CallHostRetryableOnlineRpcArgs<HostDaemonRetryableOnlineRpcCommand>,
-  options: {
-    retryOnTransportFailure: true;
-    waitForTransportFailure: boolean;
-  },
-): Promise<HostDaemonOnlineRpcResultForCommand>;
 async function callHostOnlineRpcWithRetry(
   deps: WorkSessionDeps,
   args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,

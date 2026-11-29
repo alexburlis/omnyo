@@ -3,6 +3,7 @@ import {
   type ThreadTimelineProjectionCheckpoint,
 } from "@omnyo/thread-view";
 import type { ThreadEventType } from "@omnyo/domain";
+import { ThreadHistoryCacheRegistry } from "./thread-history-cache-registry.js";
 import {
   findTimelineWindowBudgetFloorSequence,
   findStoredTimelineWindowByteBudgetFloor,
@@ -112,7 +113,9 @@ const IGNORABLE_EVENT_TYPES: ReadonlySet<ThreadEventType> = new Set(
   THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
 );
 
-const selectionMemos = new WeakMap<DbConnection, TimelineSelectionMemo>();
+const selectionMemos = new ThreadHistoryCacheRegistry<TimelineSelectionMemo>(
+  () => ({ dataChars: 0, entries: new Map() }),
+);
 
 export function clearTimelineSelectionMemo(db: DbConnection): void {
   selectionMemos.delete(db);
@@ -146,14 +149,7 @@ export function selectTimelineWindowStart(
 }
 
 function getSelectionMemo(db: DbConnection): TimelineSelectionMemo {
-  let memo = selectionMemos.get(db);
-
-  if (memo === undefined) {
-    memo = { dataChars: 0, entries: new Map() };
-    selectionMemos.set(db, memo);
-  }
-
-  return memo;
+  return selectionMemos.getOrCreate(db);
 }
 
 function dataCharsOfRows(rows: readonly StoredEventRow[]): number {

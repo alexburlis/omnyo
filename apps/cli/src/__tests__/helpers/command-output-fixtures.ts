@@ -4,11 +4,15 @@ import {
   isPluginExtensionInteractionResolution,
   isUserQuestionPendingInteractionResolution,
   type Environment,
+  type Host,
   type PendingInteractionApprovalDecision,
+  type Project,
   type ProviderPendingInteraction,
   type Thread,
 } from "@omnyo/domain";
 import type {
+  HostProviderCliStatusResponse,
+  SystemAppUpdateStatus,
   ThreadTimelineResponse,
   TimelineRow,
   TimelineRowBase,
@@ -338,5 +342,116 @@ export function makePermissionGrantApprovalPayload(
     },
     reason: "Grant workspace access",
     availableDecisions: ["allow_once", "allow_for_session", "deny"],
+  };
+}
+
+export function makeHost(
+  overrides: Partial<Host> & { id: string; name: string },
+): Host {
+  return {
+    type: "persistent",
+    status: "connected",
+    machineProviderId: null,
+    lifecycle: {
+      phase: "active",
+      suspendedAt: null,
+      message: null,
+      pendingLog: "",
+      teardown: null,
+    },
+    maxPermissionMode: "full",
+    availability: "available",
+    lastSeenAt: 1_700_000_000_000,
+    lastRejectedProtocolVersion: null,
+    runtimeVersion: null,
+    createdAt: 1,
+    updatedAt: 2,
+    ...overrides,
+  };
+}
+
+export function makeProject(
+  overrides: Partial<Project> & { id: string; name: string },
+): Project {
+  return {
+    kind: "standard",
+    gitRemoteUrl: null,
+    createdAt: 1,
+    updatedAt: 2,
+    ...overrides,
+  };
+}
+
+export function makeAppUpdateStatus(
+  overrides: Partial<SystemAppUpdateStatus> = {},
+): SystemAppUpdateStatus {
+  return {
+    activity: { phase: "idle" },
+    available: {
+      channel: "latest",
+      commit: null,
+      commitCount: null,
+      subjects: [],
+      version: "0.0.33",
+    },
+    blocked: null,
+    current: { commit: null, version: "0.0.32" },
+    installsWhenIdle: false,
+    lastResult: null,
+    newTurnsPausedForUpdate: false,
+    runningThreadCount: 0,
+    support: { kind: "supported", mode: "npm" },
+    ...overrides,
+  };
+}
+
+export function makeProviderCliStatus(args: {
+  codexNeedsUpdate: boolean;
+}): HostProviderCliStatusResponse {
+  const base = {
+    executablePath: "/usr/local/bin/cli",
+    installed: true,
+    installSource: "npmGlobal" as const,
+    minimumSupportedVersion: null,
+    npmPackageName: null,
+    npmGlobalPackageVersion: null,
+    versionUnsupported: false,
+  };
+
+  return {
+    codex: {
+      ...base,
+      displayName: "Codex",
+      executableName: "codex",
+      currentVersion: "0.140.0",
+      latestVersion: args.codexNeedsUpdate ? "0.141.0" : "0.140.0",
+      needsUpdate: args.codexNeedsUpdate,
+      installAction: args.codexNeedsUpdate
+        ? {
+            kind: "update" as const,
+            label: "Update" as const,
+            command: "codex update",
+          }
+        : null,
+    },
+    "claude-code": {
+      ...base,
+      displayName: "Claude Code",
+      executableName: "claude",
+      currentVersion: "2.0.14",
+      latestVersion: "2.0.14",
+      needsUpdate: false,
+      installAction: null,
+    },
+    "acp-cursor": {
+      ...base,
+      displayName: "Cursor",
+      executableName: "agent",
+      currentVersion: null,
+      latestVersion: null,
+      installed: false,
+      needsUpdate: false,
+      installAction: null,
+    },
   };
 }

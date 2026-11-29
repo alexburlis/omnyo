@@ -1,6 +1,7 @@
 import type { DbConnection, StoredEventRow } from "@omnyo/db";
 import type { ThreadEvent } from "@omnyo/domain";
 import { parseStoredEvent } from "./thread-data.js";
+import { ThreadHistoryCacheRegistry } from "./thread-history-cache-registry.js";
 
 interface StoredEventDecodeEntry {
   data: string;
@@ -24,7 +25,15 @@ export const STORED_EVENT_DECODE_CACHE_MAX_ENTRIES = 100_000;
 
 export const STORED_EVENT_DECODE_CACHE_MAX_DATA_CHARS = 8_000_000;
 
-const decodeCaches = new WeakMap<DbConnection, StoredEventDecodeCache>();
+const decodeCaches = new ThreadHistoryCacheRegistry<StoredEventDecodeCache>(
+  () => ({
+    byRow: new WeakMap(),
+    current: new Map(),
+    currentDataChars: 0,
+    previous: new Map(),
+    previousDataChars: 0,
+  }),
+);
 
 let freezeDecodedEvents = false;
 
@@ -81,20 +90,7 @@ function entryMatchesRow(
 }
 
 function getDecodeCache(db: DbConnection): StoredEventDecodeCache {
-  let cache = decodeCaches.get(db);
-
-  if (cache === undefined) {
-    cache = {
-      byRow: new WeakMap(),
-      current: new Map(),
-      currentDataChars: 0,
-      previous: new Map(),
-      previousDataChars: 0,
-    };
-    decodeCaches.set(db, cache);
-  }
-
-  return cache;
+  return decodeCaches.getOrCreate(db);
 }
 
 function rememberEntry(

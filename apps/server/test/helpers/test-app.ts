@@ -1,3 +1,6 @@
+import { createOmnyoSdk } from "@omnyo/sdk/core";
+import { createHttpTransport } from "@omnyo/sdk/node";
+import type { z } from "zod";
 import { ServerCommandMetadata } from "../../src/services/skills/command-metadata.js";
 import { ProjectCommandCatalogs } from "../../src/services/threads/project-command-catalogs.js";
 import { closeThreadTimelinePageBuilders } from "../../src/services/threads/timeline-page-builder.js";
@@ -514,4 +517,60 @@ export async function startTestServer(
       await harness.cleanup();
     },
   };
+}
+
+type SdkFetch = NonNullable<Parameters<typeof createHttpTransport>[0]["fetch"]>;
+
+export function createTestSdk(
+  harness: Pick<TestAppHarness, "app">,
+  fetchImpl?: SdkFetch,
+) {
+  return createOmnyoSdk({
+    transport: createHttpTransport({
+      baseUrl: "http://localhost",
+      runtime: "node",
+      fetch:
+        fetchImpl ??
+        (async (input, init) => harness.app.fetch(new Request(input, init))),
+    }),
+  });
+}
+
+export async function requestRaw(
+  app: Pick<TestAppHarness["app"], "request">,
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
+): Promise<Response> {
+  return app.request(path, {
+    method: options.method ?? (options.body === undefined ? "GET" : "POST"),
+    headers: {
+      ...(options.body === undefined
+        ? {}
+        : { "content-type": "application/json" }),
+      ...options.headers,
+    },
+    ...(options.body === undefined
+      ? {}
+      : { body: JSON.stringify(options.body) }),
+  });
+}
+
+export async function requestJson<T>(
+  app: Pick<TestAppHarness["app"], "request">,
+  path: string,
+  schema: z.ZodType<T>,
+  options: {
+    method?: string;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
+): Promise<{ response: Response; status: number; data: T }> {
+  const response = await requestRaw(app, path, options);
+  const data = schema.parse(await response.json());
+
+  return { response, status: response.status, data };
 }

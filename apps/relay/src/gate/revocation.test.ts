@@ -18,7 +18,7 @@ import {
   openWs,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import {
   DESKTOP_KEY_LABEL,
   derivePurposeKey,

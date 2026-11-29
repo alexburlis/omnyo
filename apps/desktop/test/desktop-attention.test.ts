@@ -1,25 +1,17 @@
 import { EventEmitter } from "node:events";
+import { ipcMain } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerDesktopAttentionIpc } from "../src/desktop-attention.js";
 import { OMNYO_DESKTOP_SET_ATTENTION_CHANNEL } from "../src/desktop-attention-ipc.js";
+import { asFakeIpcMain } from "./helpers/fake-electron.js";
 
-const mock = vi.hoisted(() => {
-  type Handler = (
-    event: { sender: unknown; senderFrame: unknown },
-    payload: unknown,
-  ) => void;
+vi.mock("electron", async () => {
+  const { createFakeIpcMain } = await import("./helpers/fake-electron.js");
 
-  const handlers = new Map<string, Handler>();
-
-  return {
-    handlers,
-    on: vi.fn((channel: string, handler: Handler) => {
-      handlers.set(channel, handler);
-    }),
-  };
+  return { ipcMain: createFakeIpcMain() };
 });
 
-vi.mock("electron", () => ({ ipcMain: { on: mock.on } }));
+const fakeIpc = asFakeIpcMain(ipcMain);
 
 class FakeWebContents extends EventEmitter {
   readonly mainFrame: { url: string };
@@ -52,12 +44,13 @@ beforeEach(() => {
 function send(
   sender: FakeWebContents,
   payload: unknown,
-  senderFrame: unknown = sender.mainFrame,
+  senderFrame: { url: string } | null = sender.mainFrame,
 ): void {
-  const handler = mock.handlers.get(OMNYO_DESKTOP_SET_ATTENTION_CHANNEL);
-
-  if (handler === undefined) throw new Error("attention handler missing");
-  handler({ sender, senderFrame }, payload);
+  fakeIpc.emit(
+    OMNYO_DESKTOP_SET_ATTENTION_CHANNEL,
+    { sender, senderFrame },
+    payload,
+  );
 }
 
 describe("desktop attention votes", () => {

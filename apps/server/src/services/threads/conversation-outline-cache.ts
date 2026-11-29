@@ -9,6 +9,7 @@ import {
   type ThreadEventWithMeta,
 } from "@omnyo/thread-view";
 import { z } from "zod";
+import { ThreadHistoryCacheRegistry } from "./thread-history-cache-registry.js";
 
 const MAX_ENTRIES = 16;
 
@@ -95,17 +96,13 @@ interface OutlineCache {
   chars: number;
 }
 
-const caches = new WeakMap<DbConnection, OutlineCache>();
+const caches = new ThreadHistoryCacheRegistry<OutlineCache>(() => ({
+  entries: new Map(),
+  chars: 0,
+}));
 
 function cacheFor(db: DbConnection): OutlineCache {
-  let cache = caches.get(db);
-
-  if (cache === undefined) {
-    cache = { entries: new Map(), chars: 0 };
-    caches.set(db, cache);
-  }
-
-  return cache;
+  return caches.getOrCreate(db);
 }
 
 function remember(

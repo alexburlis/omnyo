@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,11 +14,14 @@ import {
   verifyRuntimeIdentity,
 } from "@omnyo/server-archive/runtime-identity";
 import {
+  collectRuntimeInventoryHashes,
   desktopPackageFromAsar,
   entryBytes,
+  hashArchiveEntry,
   hashFile,
-  inventoryPath,
-} from "./private-update-artifact.js";
+  validateArchiveEntries,
+  verifyExpectedFileDigest,
+} from "./private-update-archive-common.js";
 import {
   isNewerNativeVersion,
   nativeNumericVersion,
@@ -221,12 +223,12 @@ export async function inspectDownloadedPrivateWindowsUpdate(args: {
   const scratch = await mkdtemp(join(tmpdir(), "omnyo-windows-update-"));
 
   try {
-    const expected = args.release.files[0];
+    const expected = await verifyExpectedFileDigest(
+      args.file,
+      args.release.files[0],
+    );
 
     if (
-      !expected ||
-      (await stat(args.file)).size !== expected.size ||
-      (await hashFile(args.file, "sha512")) !== expected.sha512 ||
       args.release.omnyoPrivate.platform !== "windows" ||
       args.release.omnyoPrivate.teamId !== ""
     )
@@ -239,18 +241,7 @@ export async function inspectDownloadedPrivateWindowsUpdate(args: {
     }
 
     const archive = await embeddedArchive(args.file);
-    const entries = new Map(archive.files.map((entry) => [entry.path, entry]));
-
-    if (
-      entries.size !== archive.files.length ||
-      archive.files.some(
-        (entry) =>
-          entry.path.startsWith("/") ||
-          entry.path.includes("\\") ||
-          entry.path.split("/").some((part) => part === ".." || part === "."),
-      )
-    )
-      throw new Error();
+    const entries = validateArchiveEntries(archive);
     const metadataEntry = entries.get("resources/private-update-identity.json");
     const runtimePrefix = ["resources", ...RUNTIME_PACKAGE_PATH, ""].join("/");
 
@@ -316,61 +307,16 @@ export async function inspectDownloadedPrivateWindowsUpdate(args: {
 
     if (
       !executable ||
-      executable.uncompressedSize > MAX_EXECUTABLE_BYTES ||
-      Math.floor(executable.externalFileAttributes / 65536 / 4096) === 10
-    )
+      (await hashArchiveEntry(executable, MAX_EXECUTABLE_BYTES)) !==
+        metadata.executableSha256
+    ) {
       throw new Error();
-    const executableHash = createHash("sha256");
-    let executableBytes = 0;
-
-    for await (const chunk of executable.stream()) {
-      executableBytes += chunk.length;
-
-      if (
-        executableBytes > executable.uncompressedSize ||
-        executableBytes > MAX_EXECUTABLE_BYTES
-      )
-        throw new Error();
-      executableHash.update(chunk);
     }
 
-    if (
-      executableBytes !== executable.uncompressedSize ||
-      executableHash.digest("hex") !== metadata.executableSha256
-    )
-      throw new Error();
-    const files: { path: string; sha256: string }[] = [];
-    let total = 0;
-
-    for (const entry of archive.files) {
-      if (!entry.path.startsWith(runtimePrefix) || entry.type === "Directory")
-        continue;
-      const path = entry.path.slice(runtimePrefix.length);
-
-      if (!inventoryPath(path)) continue;
-      total += entry.uncompressedSize;
-
-      if (
-        total > 8 * 1024 ** 3 ||
-        entry.uncompressedSize > 1024 ** 3 ||
-        Math.floor(entry.externalFileAttributes / 65536 / 4096) === 10
-      )
-        throw new Error();
-      const hash = createHash("sha256");
-      let size = 0;
-
-      for await (const chunk of entry.stream()) {
-        size += chunk.length;
-
-        if (size > entry.uncompressedSize) throw new Error();
-        hash.update(chunk);
-      }
-
-      if (size !== entry.uncompressedSize) throw new Error();
-      files.push({ path, sha256: hash.digest("hex") });
-    }
-
-    files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const files = await collectRuntimeInventoryHashes(
+      archive.files,
+      runtimePrefix,
+    );
 
     if (
       JSON.stringify(files) !== JSON.stringify(identity.files) ||

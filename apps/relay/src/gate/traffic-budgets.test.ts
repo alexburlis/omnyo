@@ -14,7 +14,7 @@ import {
   cookiePair,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import {
   GATE_AUTH_HEADER,
   MACHINE_CREDENTIAL_HEADER,

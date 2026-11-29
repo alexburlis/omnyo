@@ -4,7 +4,7 @@ import {
   type PublicApiSchema,
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
-import { getGateAuthKind } from "../request-context.js";
+import { assertNotMachineGate } from "../request-context.js";
 import { ApiError } from "../errors.js";
 import type { WebUpdateService } from "../services/system/web-update.js";
 
@@ -16,13 +16,10 @@ export function registerWebUpdateRoutes(app: Hono, service: WebUpdateService) {
 
   const routes = publicApiRoutes.system;
 
-  const authorize = (context: Parameters<typeof getGateAuthKind>[0]) => {
-    if (getGateAuthKind(context) === "machine")
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Machine credentials cannot publish the web interface",
-      );
+  const authorize = (context: Parameters<typeof assertNotMachineGate>[0]) => {
+    assertNotMachineGate(context, "publish the web interface", {
+      code: "forbidden",
+    });
   };
 
   get(routes.webAssets, async (context) => {

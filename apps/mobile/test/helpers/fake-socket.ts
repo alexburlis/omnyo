@@ -2,7 +2,7 @@ import type {
   RealtimeSocketErrorEvent,
   RealtimeSocketFactory,
   RealtimeSocketLike,
-} from "./socket";
+} from "@/lib/realtime/socket";
 
 export class FakeSocket implements RealtimeSocketLike {
   static readonly CONNECTING = 0;

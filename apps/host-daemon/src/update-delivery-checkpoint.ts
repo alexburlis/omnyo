@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { open, readFile, rename, rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { threadEventSchema } from "@omnyo/domain";
 import { hostDaemonInteractiveInterruptInputSchema } from "@omnyo/host-daemon-contract";
+import { writeAtomicJson } from "./lib/atomic-json.js";
 
 export const UPDATE_DELIVERY_CHECKPOINT_FILE = "worker-update-checkpoint.json";
 
@@ -130,23 +130,13 @@ export class UpdateDeliveryCheckpoint {
       return;
     }
 
-    const temporary = `${this.path}.${randomUUID()}.tmp`;
-    const file = await open(temporary, "wx", 0o600);
-
-    try {
-      try {
-        await file.writeFile(`${JSON.stringify(checkpoint)}\n`);
-        await file.sync();
-      } finally {
-        await file.close();
-      }
-
-      await rename(temporary, this.path);
-      this.checkpoint = checkpoint;
-      this.active = true;
-    } finally {
-      await rm(temporary, { force: true });
-    }
+    await writeAtomicJson(this.path, checkpoint, {
+      mode: 0o600,
+      sync: true,
+      trailingNewline: true,
+    });
+    this.checkpoint = checkpoint;
+    this.active = true;
   }
 
   capture(args: {

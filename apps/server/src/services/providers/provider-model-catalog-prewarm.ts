@@ -1,5 +1,6 @@
 import { getHost } from "@omnyo/db";
 import type { LoggedWorkSessionDeps } from "../../types.js";
+import { createConcurrencySemaphore } from "../lib/concurrency.js";
 import { runtimeErrorLogFields } from "../lib/error-log-fields.js";
 import { listSystemProviderInfosForHost } from "../system/execution-options.js";
 import { isServerMoveFrozen } from "../server-move/freeze-state.js";
@@ -13,8 +14,7 @@ export function installProviderModelCatalogPrewarm(
 ): { stop(): void } {
   const pendingHosts = new Set<string>();
   const runningHosts = new Set<string>();
-  const globalWaiters: (() => void)[] = [];
-  let globalRunning = 0;
+  const globalSlots = createConcurrencySemaphore(GLOBAL_CONCURRENCY);
   let stopped = false;
 
   function request(hostId: string): void {
@@ -45,26 +45,6 @@ export function installProviderModelCatalogPrewarm(
       }
     } finally {
       runningHosts.delete(hostId);
-    }
-  }
-
-  async function acquireGlobalSlot(): Promise<void> {
-    if (globalRunning < GLOBAL_CONCURRENCY) {
-      globalRunning += 1;
-
-      return;
-    }
-
-    await new Promise<void>((resolve) => globalWaiters.push(resolve));
-  }
-
-  function releaseGlobalSlot(): void {
-    const next = globalWaiters.shift();
-
-    if (next === undefined) {
-      globalRunning -= 1;
-    } else {
-      next();
     }
   }
 
@@ -105,33 +85,31 @@ export function installProviderModelCatalogPrewarm(
           provider !== undefined;
           provider = queue.shift()
         ) {
-          await acquireGlobalSlot();
+          await globalSlots.run(async () => {
+            try {
+              if (
+                stopped ||
+                isServerMoveFrozen(deps.db) ||
+                deps.hub.getDaemonSessionIdForHost(hostId) !== sessionId
+              ) {
+                return;
+              }
 
-          try {
-            if (
-              stopped ||
-              isServerMoveFrozen(deps.db) ||
-              deps.hub.getDaemonSessionIdForHost(hostId) !== sessionId
-            ) {
-              return;
+              await deps.lifecycleDedupers.providerModelCatalogs.refreshForPrewarm(
+                deps,
+                { hostId, provider },
+              );
+            } catch (error) {
+              deps.logger.error(
+                {
+                  hostId,
+                  providerId: provider.id,
+                  ...runtimeErrorLogFields(deps.config, error),
+                },
+                "Provider model catalog prewarm task failed",
+              );
             }
-
-            await deps.lifecycleDedupers.providerModelCatalogs.refreshForPrewarm(
-              deps,
-              { hostId, provider },
-            );
-          } catch (error) {
-            deps.logger.error(
-              {
-                hostId,
-                providerId: provider.id,
-                ...runtimeErrorLogFields(deps.config, error),
-              },
-              "Provider model catalog prewarm task failed",
-            );
-          } finally {
-            releaseGlobalSlot();
-          }
+          });
         }
       }),
     );

@@ -1,19 +1,23 @@
 import { spawn } from "node:child_process";
 import { createProcessStop, execPortableFile } from "@omnyo/process-utils";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { open, readFile, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
-import {
-  hostArtifactSignatureMessage,
-  hostArtifactSigningKeyId,
-} from "@omnyo/host-daemon-contract/host-artifact-signature";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
-import type { HostDaemonLogger } from "./logger.js";
+import {
+  createFakeDaemonLogger as logger,
+  createTempDirRegistry,
+} from "../test/helpers/daemon-harness.js";
+import {
+  createSigningKey,
+  SAMPLE_TARBALL_DIGEST as tarballDigest,
+  signedVersionBody as signedBodyWithKey,
+  signedVersionResponse as signedResponseWithKey,
+} from "../test/helpers/update-fixture.js";
 import {
   PENDING_RUNTIME_INSTALL_FILE_NAME,
   PENDING_RUNTIME_INSTALL_TARBALL_NAME,
@@ -28,42 +32,7 @@ import {
   type ProtocolSelfUpdateTarget,
 } from "./protocol-self-update.js";
 
-const roots: string[] = [];
-
-const tarballDigest = createHash("sha256").update("tarball").digest("hex");
-
-function createSigningKey() {
-  const pair = generateKeyPairSync("ed25519");
-
-  const raw = pair.publicKey
-    .export({ format: "der", type: "spki" })
-    .subarray(-32);
-
-  const field = (bytes: Buffer) => {
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(bytes.length);
-
-    return Buffer.concat([length, bytes]);
-  };
-
-  const line = `ssh-ed25519 ${Buffer.concat([field(Buffer.from("ssh-ed25519")), field(raw)]).toString("base64")}`;
-
-  return {
-    line,
-    keyId: hostArtifactSigningKeyId(line),
-    sign(subject: {
-      version: string;
-      protocolVersion: number;
-      digest: string;
-    }): string {
-      return sign(
-        null,
-        Buffer.from(hostArtifactSignatureMessage(subject)),
-        pair.privateKey,
-      ).toString("base64");
-    },
-  };
-}
+const tempDirRegistry = createTempDirRegistry("omnyo-self-update-test-");
 
 const releaseKey = createSigningKey();
 
@@ -73,31 +42,14 @@ function signedVersionBody(
   body: { version: string; protocolVersion: number; artifactDigest: string },
   key = releaseKey,
 ) {
-  return {
-    ...body,
-    artifactSignature: key.sign({
-      version: body.version,
-      protocolVersion: body.protocolVersion,
-      digest: body.artifactDigest,
-    }),
-    artifactSignatureKeyId: key.keyId,
-  };
+  return signedBodyWithKey(body, key);
 }
 
 function versionResponse(
   body: { version: string; protocolVersion: number; artifactDigest: string },
   key = releaseKey,
 ): Response {
-  return Response.json(signedVersionBody(body, key));
-}
-
-function logger() {
-  return {
-    debug: vi.fn(),
-    error: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-  } satisfies HostDaemonLogger;
+  return signedResponseWithKey(body, key);
 }
 
 async function createFixture(
@@ -121,8 +73,7 @@ async function createFixture(
     signingPublicKeys?: readonly string[] | "pinned";
   } = {},
 ) {
-  const dataDir = await mkdtemp(join(tmpdir(), "omnyo-self-update-test-"));
-  roots.push(dataDir);
+  const dataDir = await tempDirRegistry.make();
 
   const installTarball = vi.fn(async () => {
     if (args.installFailure)
@@ -192,9 +143,7 @@ async function createFixture(
 
 afterEach(async () => {
   vi.unstubAllEnvs();
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { recursive: true })),
-  );
+  await tempDirRegistry.cleanup();
 });
 
 describe("protocol self-update", () => {

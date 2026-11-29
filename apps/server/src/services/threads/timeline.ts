@@ -1262,21 +1262,57 @@ function listLatestTimelineHeadStateRows(
   ]);
 }
 
+interface TimelineWindowQuery {
+  db: DbConnection;
+  thread: Thread;
+  page: ThreadTimelinePageRequest;
+  eventBudget: number;
+  maxInlineOutputChars: InlineOutputCharLimit;
+  epochSequenceStart: number;
+  excludeDiagnosticEvents: boolean;
+  maxSeq: number;
+  contentCursor?: TimelineContentCursor;
+  knownBudgetFloor: TimelineBudgetFloor | null;
+  profile: ThreadTimelineBuildProfileAccumulator;
+  allowBoundedWindow?: boolean;
+  rootCache?: TimelineRootCacheContext | null;
+}
+
+function extractAcceptedTurnId(
+  row: StoredEventRow,
+  decode: StoredEventDecoder,
+  groupingContext: { acceptedTurnIds: ReadonlyMap<string, string> },
+): string | undefined {
+  if (row.type !== "client/turn/requested") {
+    return undefined;
+  }
+
+  const requestId = tryReadClientTurnRequestedRequestId(row, decode);
+
+  return requestId === null
+    ? undefined
+    : groupingContext.acceptedTurnIds.get(requestId);
+}
+
 function selectStandardTimelineEventRows(
-  db: DbConnection,
-  thread: Thread,
-  page: ThreadTimelinePageRequest,
-  eventBudget: number,
-  maxInlineOutputChars: InlineOutputCharLimit,
-  epochSequenceStart: number,
-  excludeDiagnosticEvents: boolean,
-  maxSeq: number,
-  contentCursor: TimelineContentCursor | undefined,
-  knownBudgetFloor: TimelineBudgetFloor | null,
-  profile: ThreadTimelineBuildProfileAccumulator,
-  allowBoundedWindow = true,
-  rootCache: TimelineRootCacheContext | null = null,
+  query: TimelineWindowQuery,
 ): StandardTimelineEventRowSelection {
+  const {
+    db,
+    thread,
+    page,
+    eventBudget,
+    maxInlineOutputChars,
+    epochSequenceStart,
+    excludeDiagnosticEvents,
+    maxSeq,
+    contentCursor,
+    knownBudgetFloor,
+    profile,
+    allowBoundedWindow = true,
+    rootCache = null,
+  } = query;
+
   const decode: StoredEventDecoder = (row) =>
     decodeStoredEventRowCached(db, row);
 
@@ -1437,21 +1473,11 @@ function selectStandardTimelineEventRows(
       item: storedEventRowItemRef(rows[0]!),
     })
   ) {
-    return selectStandardTimelineEventRows(
-      db,
-      thread,
-      page,
-      eventBudget,
-      maxInlineOutputChars,
-      epochSequenceStart,
-      excludeDiagnosticEvents,
-      maxSeq,
-      contentCursor,
-      { sequence: budgetFloor },
-      profile,
-      false,
-      rootCache,
-    );
+    return selectStandardTimelineEventRows({
+      ...query,
+      knownBudgetFloor: { sequence: budgetFloor },
+      allowBoundedWindow: false,
+    });
   }
 
   const initialTurnIds = boundRowsToSequenceWindow
@@ -1459,13 +1485,7 @@ function selectStandardTimelineEventRows(
     : [
         ...listTimelineRootWindowTurnIds(db, windowArgs),
         ...rows.flatMap((row) => {
-          if (row.type !== "client/turn/requested") return [];
-          const requestId = tryReadClientTurnRequestedRequestId(row, decode);
-
-          const turnId =
-            requestId === null
-              ? undefined
-              : groupingContext.acceptedTurnIds.get(requestId);
+          const turnId = extractAcceptedTurnId(row, decode, groupingContext);
 
           return turnId === undefined ? [] : [turnId];
         }),
@@ -1488,17 +1508,11 @@ function selectStandardTimelineEventRows(
           ),
           ...(boundRowsToSequenceWindow
             ? selectedRows.flatMap((row) => {
-                if (row.type !== "client/turn/requested") return [];
-
-                const requestId = tryReadClientTurnRequestedRequestId(
+                const turnId = extractAcceptedTurnId(
                   row,
                   decode,
+                  groupingContext,
                 );
-
-                const turnId =
-                  requestId === null
-                    ? undefined
-                    : groupingContext.acceptedTurnIds.get(requestId);
 
                 return turnId === undefined ? [] : [turnId];
               })
@@ -1630,21 +1644,11 @@ function selectStandardTimelineEventRows(
   });
 
   if (boundRowsToSequenceWindow && completedRootTurnIds.size > 0) {
-    return selectStandardTimelineEventRows(
-      db,
-      thread,
-      page,
-      eventBudget,
-      maxInlineOutputChars,
-      epochSequenceStart,
-      excludeDiagnosticEvents,
-      maxSeq,
-      contentCursor,
-      { sequence: budgetFloor },
-      profile,
-      false,
-      rootCache,
-    );
+    return selectStandardTimelineEventRows({
+      ...query,
+      knownBudgetFloor: { sequence: budgetFloor },
+      allowBoundedWindow: false,
+    });
   }
 
   const contextStart = rows.reduce(
@@ -1932,21 +1936,21 @@ function buildThreadTimelineInternal(
     : (contextBoundarySeq ?? 0);
 
   const selectRows = (knownBudgetFloor: TimelineBudgetFloor | null) =>
-    selectStandardTimelineEventRows(
+    selectStandardTimelineEventRows({
       db,
       thread,
-      options.page,
-      options.eventBudget,
-      options.maxInlineOutputChars,
-      historySequenceStart,
-      !includeDiagnosticOperations,
-      snapshot.maxSeq,
+      page: options.page,
+      eventBudget: options.eventBudget,
+      maxInlineOutputChars: options.maxInlineOutputChars,
+      epochSequenceStart: historySequenceStart,
+      excludeDiagnosticEvents: !includeDiagnosticOperations,
+      maxSeq: snapshot.maxSeq,
       contentCursor,
       knownBudgetFloor,
       profile,
-      true,
+      allowBoundedWindow: true,
       rootCache,
-    );
+    });
 
   const maxInlineOutputChars = options.maxInlineOutputChars;
 

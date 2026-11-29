@@ -7,7 +7,11 @@ import {
   machineEnvironmentView,
   replaceMachineEnvironment,
 } from "../services/machines/environment-settings.js";
-import { getGateAuthKind } from "../request-context.js";
+import {
+  assertNotMachineGate,
+  assertNotMachineOrAnonymousGate,
+  getGateAuthKind,
+} from "../request-context.js";
 import {
   APP_SURFACE_HEADER_NAME,
   parseRequestAppSurface,
@@ -55,7 +59,8 @@ import type { Hono } from "hono";
 import {
   hashedAssetCacheControl,
   pluginImageResponse,
-} from "./plugin-image-response.js";
+  readMultipartFormData,
+} from "./route-helpers.js";
 import { effectivePort } from "../browser-request-guard.js";
 import {
   getEnvironmentProvider,
@@ -69,7 +74,6 @@ import {
 import type { ServerAppDeps, ServerRuntimeConfig } from "../types.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import { ApiError } from "../errors.js";
-import { readMultipartFormData } from "./multipart-form-data.js";
 import {
   buildAiServicesView,
   testAiService,
@@ -294,26 +298,18 @@ export function registerSystemRoutes(
   }
 
   post(routes.claudeProfiles, async (context, payload) => {
-    if (
-      getGateAuthKind(context) === "machine" ||
-      getGateAuthKind(context) === "anonymous"
-    )
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Native Claude profiles are available only to the owner.",
-      );
+    assertNotMachineOrAnonymousGate(
+      context,
+      "Native Claude profiles are available only to the owner.",
+    );
 
     return context.json(await manageClaudeProfiles(deps, payload));
   });
 
   post(routes.setMachineEnvironmentVariable, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Machine credentials cannot change global environment settings",
-      );
+    assertNotMachineGate(context, "change global environment settings", {
+      code: "forbidden",
+    });
     await setMachineEnvironmentVariable(deps.db, deps.vault, payload, null);
     deps.lifecycleDedupers.providerModelCatalogs.markAllStale();
     deps.hub.notifySystem(["config-changed"]);
@@ -322,12 +318,9 @@ export function registerSystemRoutes(
   });
 
   del(routes.deleteMachineEnvironmentVariable, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Machine credentials cannot change global environment settings",
-      );
+    assertNotMachineGate(context, "change global environment settings", {
+      code: "forbidden",
+    });
     await deleteMachineEnvironmentVariable(deps.db, payload.name, null);
     deps.lifecycleDedupers.providerModelCatalogs.markAllStale();
     deps.hub.notifySystem(["config-changed"]);
@@ -339,12 +332,9 @@ export function registerSystemRoutes(
     context.json(await machineEnvironmentView(deps.db)),
   );
   put(routes.replaceMachineEnvironment, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Machine credentials cannot change global environment settings",
-      );
+    assertNotMachineGate(context, "change global environment settings", {
+      code: "forbidden",
+    });
     await replaceMachineEnvironment(deps.db, deps.vault, payload);
     deps.lifecycleDedupers.providerModelCatalogs.markAllStale();
     deps.hub.notifySystem(["config-changed"]);
@@ -353,28 +343,15 @@ export function registerSystemRoutes(
   });
 
   app.use(routes.generalSettings.path, async (context, next) => {
-    if (
-      context.req.method === "PUT" &&
-      getGateAuthKind(context) === "machine"
-    ) {
-      throw new ApiError(
-        403,
-        "machine_host_management_forbidden",
-        "Machine credentials cannot change general settings",
-      );
+    if (context.req.method === "PUT") {
+      assertNotMachineGate(context, "change general settings");
     }
 
     await next();
   });
 
   put(routes.generalSettings, (context, payload) => {
-    if (getGateAuthKind(context) === "machine") {
-      throw new ApiError(
-        403,
-        "machine_host_management_forbidden",
-        "Machine credentials cannot change general settings",
-      );
-    }
+    assertNotMachineGate(context, "change general settings");
 
     const { showUnhandledProviderEvents, ...settings } = payload;
     const current = getAppSettings(deps.db);
@@ -483,12 +460,10 @@ export function registerSystemRoutes(
   );
   get(routes.usagePreview, (context) => context.json(deps.telemetry.preview()));
   post(routes.usageConsent, (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Machines cannot grant usage consent",
-      );
+    assertNotMachineGate(context, "grant usage consent", {
+      code: "forbidden",
+      message: "Machines cannot grant usage consent",
+    });
 
     const result = deps.telemetry.choose(
       payload,
@@ -500,12 +475,10 @@ export function registerSystemRoutes(
     return context.json(result);
   });
   post(routes.usageErase, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Machines cannot change usage consent",
-      );
+    assertNotMachineGate(context, "change usage consent", {
+      code: "forbidden",
+      message: "Machines cannot change usage consent",
+    });
 
     return context.json(await deps.telemetry.erase(payload.proof));
   });
@@ -1009,13 +982,9 @@ export function registerSystemRoutes(
 }
 
 function assertAppUpdateAllowed(
-  context: Parameters<typeof getGateAuthKind>[0],
+  context: Parameters<typeof assertNotMachineGate>[0],
 ): void {
-  if (getGateAuthKind(context) === "machine") {
-    throw new ApiError(
-      403,
-      "forbidden",
-      "Machine credentials cannot update the Omnyo server",
-    );
-  }
+  assertNotMachineGate(context, "update the Omnyo server", {
+    code: "forbidden",
+  });
 }

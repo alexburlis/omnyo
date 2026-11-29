@@ -1,25 +1,20 @@
 import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   SERVER_CREDENTIAL_HEADER,
   machine,
   server,
   user,
 } from "@omnyo/connect-db";
+import type { GitHubOAuthStub } from "../../test/github-oauth-stub.js";
 import {
-  createGitHubOAuthStub,
-  type GitHubOAuthStub,
-  isExpiredSetCookie,
-  parseSetCookie,
-} from "../../test/github-oauth-stub.js";
-import { createRelayAuth } from "../auth/index.js";
-import { parseRelayConfig, type RelayConfig } from "../config.js";
-import { CLIENT_IP_HEADER, type RelayLogger } from "../contracts.js";
-import { type RelayDatabase, openRelayDatabase } from "../db.js";
-import { sourceMigrationDirectories } from "../migrations.js";
-import { createRelayRateLimiters } from "../rate-limit.js";
-import { createTunnelRegistry } from "../tunnel/registry.js";
+  type AccountSiteHarness,
+  cookieJarFrom as jar,
+  createAccountSiteHarness,
+} from "../../test/helpers/account-harness.js";
+import { CLIENT_IP_HEADER } from "../contracts.js";
+import type { RelayDatabase } from "../db.js";
 import { deleteUserRows } from "../user-blocks.js";
 import { ACCOUNT_RATE_LIMITS, createAccountApp } from "./routes.js";
 
@@ -29,98 +24,34 @@ const BASE_DOMAIN = "relay.test";
 
 const VICTIM_IP = "198.51.100.30";
 
-const silent: RelayLogger = { info() {}, warn() {}, error() {} };
+let harness: AccountSiteHarness;
 
 let database: RelayDatabase;
-
-let config: RelayConfig;
 
 let account: ReturnType<typeof createAccountApp>;
 
 let github: GitHubOAuthStub;
 
-let clock: number;
-
 beforeEach(() => {
-  clock = Date.now();
-  config = parseRelayConfig({
-    BASE_DOMAIN,
-    APP_URL,
-    BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
-    GITHUB_CLIENT_ID: "test-client",
-    GITHUB_CLIENT_SECRET: randomBytes(16).toString("hex"),
-    DATABASE_PATH: ":memory:",
-    PORT: "0",
-    HEALTH_PORT: "0",
-    RELAY_CLIENT_IP_SOURCE: "xff-rightmost",
+  harness = createAccountSiteHarness({
+    appUrl: APP_URL,
+    baseDomain: BASE_DOMAIN,
+    defaultIp: VICTIM_IP,
+    profile: {
+      id: 777002,
+      login: "victim-user",
+      name: "Victim",
+      email: "victim@example.com",
+    },
   });
-  database = openRelayDatabase(":memory:", sourceMigrationDirectories());
-  github = createGitHubOAuthStub({
-    id: 777002,
-    login: "victim-user",
-    name: "Victim",
-    email: "victim@example.com",
-  });
-  vi.stubGlobal("fetch", github.fetch);
-  const now = () => clock;
-
-  account = createAccountApp({
-    config,
-    database,
-    tunnels: createTunnelRegistry({
-      database,
-      log: silent,
-      maxBufferedBytes: config.maxBufferedBytes,
-      now,
-    }),
-    revocations: { record() {} },
-    rateLimits: createRelayRateLimiters(now),
-    auth: createRelayAuth(config, database).service,
-    log: silent,
-    now,
-  });
+  ({ database, app: account, github } = harness);
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  database.close();
+  harness.close();
 });
 
-async function hit(
-  path: string,
-  init: {
-    method?: string;
-    headers?: Record<string, string>;
-    body?: string;
-    ip?: string;
-  } = {},
-): Promise<Response> {
-  return account.fetch(
-    new Request(`${APP_URL}${path}`, {
-      method: init.method ?? "GET",
-      headers: new Headers({
-        [CLIENT_IP_HEADER]: init.ip ?? VICTIM_IP,
-        ...init.headers,
-      }),
-      body: init.body,
-    }),
-  );
-}
-
-function jar(responses: Response[]): string {
-  const cookies = new Map<string, string>();
-
-  for (const response of responses) {
-    for (const raw of response.headers.getSetCookie()) {
-      const parsed = parseSetCookie(raw);
-
-      if (isExpiredSetCookie(parsed)) cookies.delete(parsed.name);
-      else cookies.set(parsed.name, parsed.value);
-    }
-  }
-
-  return [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
-}
+const hit: AccountSiteHarness["hit"] = (path, init) => harness.hit(path, init);
 
 async function signIn(): Promise<string> {
   const start = await hit("/sign-in", {
@@ -353,7 +284,7 @@ describe("viewing a link request", () => {
     );
     expect(statuses.at(-1)).toBe(429);
 
-    clock += 60_000;
+    harness.advanceClock(60_000);
 
     expect(
       (await hit(`/link?code=${link.userCode}`, { headers: { cookie } }))
@@ -527,7 +458,7 @@ describe("choosing an existing server from a link request", () => {
   it("refuses the default server of a handle reclaimed after the account was deleted", async () => {
     const first = await signedInWithHandle();
     await connect(first, await serverIdFor(first, "victim-user"));
-    deleteUserRows(database.db, { userId: victimId(), at: clock });
+    deleteUserRows(database.db, { userId: victimId(), at: harness.now() });
 
     const cookie = await signIn();
 

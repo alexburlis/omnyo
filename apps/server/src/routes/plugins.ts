@@ -15,15 +15,13 @@ import type {
 } from "@omnyo/plugin-sdk";
 import type { ServerRuntimeConfig } from "../types.js";
 import { ApiError } from "../errors.js";
-import { getGateAuthKind } from "../request-context.js";
+import { assertNotMachineGate, getGateAuthKind } from "../request-context.js";
 import {
   browserRequestProblem,
   type BrowserRequestProblem,
 } from "../browser-request-guard.js";
-import type {
-  PluginService,
-  PluginWireLookup,
-} from "../services/plugins/plugin-service.js";
+import { formatWireLookupFailure } from "../services/plugins/plugin-service-internal.js";
+import type { PluginService } from "../services/plugins/plugin-service.js";
 import type { LoadedPlugin } from "../services/plugins/plugin-service-internal.js";
 import type {
   PluginMentionTrigger,
@@ -43,8 +41,9 @@ import {
 import { rankAcceptedAssetEncodings } from "../asset-content-encoding.js";
 import {
   hashedAssetCacheControl,
+  parseJsonRequest,
   pluginImageResponse,
-} from "./plugin-image-response.js";
+} from "./route-helpers.js";
 import {
   MAX_BUNDLED_PLUGIN_REQUEST_BYTES,
   pluginApplyUpdateRequestSchema,
@@ -279,16 +278,6 @@ const MACHINE_FORBIDDEN_PLUGIN_RPCS: ReadonlyMap<
   ["monaco-editor", new Set(["write"])],
 ]);
 
-function assertNotMachineGate(context: Context, action: string): void {
-  if (getGateAuthKind(context) === "machine") {
-    throw new ApiError(
-      403,
-      "machine_host_management_forbidden",
-      `Machine credentials cannot ${action}`,
-    );
-  }
-}
-
 function localAuthProblem(
   context: Context,
   deps: PluginRoutesDeps,
@@ -345,15 +334,6 @@ function pluginHttpSubPath(context: Context, id: string): string {
   return requestPath.startsWith(prefix)
     ? requestPath.slice(prefix.length) || "/"
     : "/";
-}
-
-function notRunningError(
-  id: string,
-  lookup: Extract<PluginWireLookup<unknown>, { outcome: "not-running" }>,
-): string {
-  const detail = lookup.detail ? ` — ${lookup.detail}` : "";
-
-  return `plugin "${id}" is not running (status: ${lookup.status}${detail})`;
 }
 
 function pluginWebSocket(socket: WSContext): ExperimentalPluginWebSocket {
@@ -509,24 +489,21 @@ export function registerPluginRoutes(
     const subPath = pluginHttpSubPath(context, id);
     const lookup = plugins.getWebSocketRoute(id, subPath);
 
-    if (lookup.outcome === "unknown-plugin") {
-      throw new ApiError(404, "unknown_plugin", `unknown plugin "${id}"`);
-    }
-
-    if (lookup.outcome === "not-running") {
-      throw new ApiError(
-        503,
-        "plugin_not_running",
-        notRunningError(id, lookup),
-      );
-    }
-
-    if (lookup.outcome === "not-found") {
-      throw new ApiError(
-        404,
-        "unknown_plugin_websocket",
+    if (lookup.outcome !== "found") {
+      const failure = formatWireLookupFailure(
+        lookup,
+        id,
         `plugin "${id}" has no websocket route for "${subPath}"`,
       );
+
+      const code =
+        lookup.outcome === "unknown-plugin"
+          ? "unknown_plugin"
+          : lookup.outcome === "not-running"
+            ? "plugin_not_running"
+            : "unknown_plugin_websocket";
+
+      throw new ApiError(failure.status, code, failure.error);
     }
 
     const auth = lookup.value.auth;
@@ -830,8 +807,10 @@ export function registerPluginRoutes(
   });
 
   app.post("/plugins/updates/check", async (context) => {
-    const json: unknown = await context.req.json().catch(() => null);
-    const body = pluginUpdateCheckRequestSchema.safeParse(json);
+    const body = await parseJsonRequest(
+      context,
+      pluginUpdateCheckRequestSchema,
+    );
 
     if (!body.success) {
       return context.json({ error: 'expected { "id"?: string }' }, 400);
@@ -862,8 +841,7 @@ export function registerPluginRoutes(
 
   app.post("/plugins/cache/prune", async (context) => {
     assertNotMachineGate(context, "prune the plugin cache");
-    const json: unknown = await context.req.json().catch(() => null);
-    const body = pluginCachePruneRequestSchema.safeParse(json);
+    const body = await parseJsonRequest(context, pluginCachePruneRequestSchema);
 
     if (!body.success) {
       return context.json(
@@ -883,8 +861,10 @@ export function registerPluginRoutes(
       return context.json({ error: problem.error }, problem.status);
     }
 
-    const json: unknown = await context.req.json().catch(() => null);
-    const body = pluginPathRelocationRequestSchema.safeParse(json);
+    const body = await parseJsonRequest(
+      context,
+      pluginPathRelocationRequestSchema,
+    );
 
     if (!body.success) {
       return context.json(
@@ -989,8 +969,7 @@ export function registerPluginRoutes(
       return context.json({ ok: false, error: problem.error }, problem.status);
     }
 
-    const json: unknown = await context.req.json().catch(() => null);
-    const parsed = pluginInstallRequestSchema.safeParse(json);
+    const parsed = await parseJsonRequest(context, pluginInstallRequestSchema);
 
     if (!parsed.success) {
       return context.json(
@@ -1043,8 +1022,7 @@ export function registerPluginRoutes(
 
   app.put("/plugins/safe-mode", async (context) => {
     assertNotMachineGate(context, "change plugin safe mode");
-    const json: unknown = await context.req.json().catch(() => null);
-    const body = pluginSafeModeRequestSchema.safeParse(json);
+    const body = await parseJsonRequest(context, pluginSafeModeRequestSchema);
 
     if (!body.success) {
       return context.json(
@@ -1094,8 +1072,11 @@ export function registerPluginRoutes(
 
   app.put("/plugins/:id/settings", async (context) => {
     assertNotMachineGate(context, "update plugin settings");
-    const json: unknown = await context.req.json().catch(() => null);
-    const body = pluginSettingsUpdateRequestSchema.safeParse(json);
+
+    const body = await parseJsonRequest(
+      context,
+      pluginSettingsUpdateRequestSchema,
+    );
 
     if (!body.success) {
       return context.json(
@@ -1188,25 +1169,14 @@ export function registerPluginRoutes(
     const subPath = pluginHttpSubPath(context, id);
     const lookup = plugins.getHttpRoute(id, context.req.method, subPath);
 
-    if (lookup.outcome === "unknown-plugin") {
-      return context.json({ ok: false, error: `unknown plugin "${id}"` }, 404);
-    }
-
-    if (lookup.outcome === "not-running") {
-      return context.json(
-        { ok: false, error: notRunningError(id, lookup) },
-        503,
+    if (lookup.outcome !== "found") {
+      const failure = formatWireLookupFailure(
+        lookup,
+        id,
+        `plugin "${id}" has no ${context.req.method} route for "${subPath}"`,
       );
-    }
 
-    if (lookup.outcome === "not-found") {
-      return context.json(
-        {
-          ok: false,
-          error: `plugin "${id}" has no ${context.req.method} route for "${subPath}"`,
-        },
-        404,
-      );
+      return context.json({ ok: false, error: failure.error }, failure.status);
     }
 
     const auth = lookup.value.auth;
@@ -1295,27 +1265,22 @@ export function registerPluginRoutes(
 
     const lookup = plugins.getRpcHandler(id, method);
 
-    if (lookup.outcome === "unknown-plugin") {
-      return context.json({ ok: false, error: `unknown plugin "${id}"` }, 404);
-    }
-
-    if (lookup.outcome === "not-running") {
-      return context.json(
-        { ok: false, error: notRunningError(id, lookup) },
-        503,
+    if (lookup.outcome !== "found") {
+      const failure = formatWireLookupFailure(
+        lookup,
+        id,
+        `plugin "${id}" has no rpc method "${method}"`,
       );
-    }
 
-    if (lookup.outcome === "not-found") {
       return context.json(
         {
           ok: false,
-          error: {
-            code: "unknown_method",
-            message: `plugin "${id}" has no rpc method "${method}"`,
-          },
+          error:
+            lookup.outcome === "not-found"
+              ? { code: "unknown_method", message: failure.error }
+              : failure.error,
         },
-        404,
+        failure.status,
       );
     }
 

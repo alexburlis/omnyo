@@ -36,12 +36,16 @@ vi.mock("@omnyo/sdk/node", async () => {
         ...realTransport,
         api: serverClientState.createClient(baseUrl)?.api ?? {},
         readJson: (responsePromise: MockTransportPromise) =>
-          realTransport.readJson(responsePromise.then(toResponse)),
+          realTransport.readJson(
+            Promise.resolve(responsePromise).then(toResponse),
+          ),
         readVoid: (responsePromise: MockTransportPromise) =>
-          realTransport.readVoid(responsePromise.then(toResponse)),
+          realTransport.readVoid(
+            Promise.resolve(responsePromise).then(toResponse),
+          ),
         resolve: ((responsePromise: MockTransportPromise) =>
           realTransport.resolve(
-            responsePromise.then(toResponse),
+            Promise.resolve(responsePromise).then(toResponse),
           )) as typeof realTransport.resolve,
       },
     });
@@ -190,6 +194,70 @@ export async function runCommand(
   const program = new Command();
   register(program);
   await program.parseAsync(["node", "omnyo", ...args]);
+}
+
+export function loggedJson(): unknown {
+  return JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0]));
+}
+
+export interface CliCaseResult {
+  json: () => unknown;
+  lines: () => string[];
+  payloads: () => string[];
+  errors: () => string[];
+  spies: Record<string, ReturnType<typeof vi.fn<ApiStubHandler>>>;
+}
+
+export async function runCliCase(options: {
+  args: string[];
+  register: CommandRegistrar;
+  api?: Record<string, ApiStubHandler | unknown>;
+  env?: Record<string, string | undefined>;
+  hostId?: string;
+}): Promise<CliCaseResult> {
+  if (options.hostId !== undefined) {
+    resolveLocalHostIdMock.mockResolvedValue(options.hostId);
+  }
+
+  if (options.env !== undefined) {
+    for (const [key, value] of Object.entries(options.env)) {
+      vi.stubEnv(key, value);
+    }
+  }
+
+  const spies: Record<string, ReturnType<typeof vi.fn<ApiStubHandler>>> = {};
+
+  if (options.api !== undefined) {
+    const handlers: Record<string, ApiStubHandler> = {};
+
+    for (const [route, value] of Object.entries(options.api)) {
+      const handler: ApiStubHandler =
+        typeof value === "function"
+          ? async (...callArgs) =>
+              (
+                value as (
+                  ...a: typeof callArgs
+                ) => MockTransportResolved | MockTransportPromise
+              )(...callArgs)
+          : async () => value as MockTransportResolved;
+
+      const spy = vi.fn(handler);
+      spies[route] = spy;
+      handlers[route] = spy;
+    }
+
+    stubServerApi(handlers);
+  }
+
+  await runCommand(options.args, options.register);
+
+  return {
+    json: loggedJson,
+    lines: () => collectLogLines(vi.mocked(console.log)),
+    payloads: () => collectLogPayloads(vi.mocked(console.log)),
+    errors: () => collectLogLines(vi.mocked(console.error)),
+    spies,
+  };
 }
 
 export async function getHelpOutput(

@@ -1,5 +1,3 @@
-import { createOmnyoSdk } from "@omnyo/sdk/core";
-import { createHttpTransport } from "@omnyo/sdk/node";
 import {
   getEnvironment,
   getHost,
@@ -37,7 +35,11 @@ import {
   seedTurnStarted,
 } from "../helpers/seed.js";
 import { installMachineProvider } from "../helpers/machine-provider.js";
-import { withTestHarness } from "../helpers/test-app.js";
+import {
+  createTestSdk,
+  requestRaw,
+  withTestHarness,
+} from "../helpers/test-app.js";
 
 const API = "/api/v1";
 
@@ -55,16 +57,10 @@ async function createJoinCode(
   return createHostJoinCodeResponseSchema.parse(await readJson(response));
 }
 
-function requestJoinCode(app: {
-  request: (path: string, init?: RequestInit) => Promise<Response> | Response;
-}): Promise<Response> {
-  return Promise.resolve(
-    app.request(`${API}/hosts/join-codes`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
-    }),
-  );
+function requestJoinCode(
+  app: Parameters<typeof requestRaw>[0],
+): Promise<Response> {
+  return requestRaw(app, `${API}/hosts/join-codes`, { body: {} });
 }
 
 describe("public host management", () => {
@@ -80,11 +76,7 @@ describe("public host management", () => {
       harness.hub.unregisterDaemon(session.id);
       harness.db
         .update(hostDaemonSessions)
-        .set({
-          status: "closed",
-          updatedAt: 1,
-          createdAt: 1,
-        })
+        .set({ status: "closed", updatedAt: 1, createdAt: 1 })
         .where(eq(hostDaemonSessions.id, session.id))
         .run();
 
@@ -95,21 +87,11 @@ describe("public host management", () => {
       harness.hub.unregisterDaemon(latest.id);
       harness.db
         .update(hostDaemonSessions)
-        .set({
-          status: "closed",
-          dataDir: "/tmp/new-machine-data",
-        })
+        .set({ status: "closed", dataDir: "/tmp/new-machine-data" })
         .where(eq(hostDaemonSessions.id, latest.id))
         .run();
 
-      const sdk = createOmnyoSdk({
-        transport: createHttpTransport({
-          baseUrl: "http://localhost",
-          runtime: "node",
-          fetch: async (input, init) =>
-            harness.app.fetch(new Request(input, init)),
-        }),
-      });
+      const sdk = createTestSdk(harness);
 
       await expect(sdk.hosts.get({ hostId: host.id })).resolves.toMatchObject({
         threadStorageRootPath: "/tmp/new-machine-data/thread-storage",

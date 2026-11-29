@@ -99,6 +99,26 @@ export interface CommandRouterOptions {
 
 const HOST_COMMAND_LIFECYCLE_LOG_THRESHOLD_MS = 1_000;
 
+const THREAD_LANE_COMMAND_TYPES: ReadonlySet<HostDaemonCommand["type"]> =
+  new Set([
+    "thread.start",
+    "turn.submit",
+    "thread.archive",
+    "interactive.resolve",
+    "thread.stop",
+    "thread.storage.delete",
+    "thread.plan.cancel",
+    "thread.speed.set",
+    "thread.goal.clear",
+  ]);
+
+function settledVoid(promise: Promise<unknown>): Promise<void> {
+  return promise.then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
 function elapsedMs(startedAtMs: number): number {
   return performance.now() - startedAtMs;
 }
@@ -281,30 +301,26 @@ export class CommandRouter {
   ): Promise<HostDaemonOnlineRpcResultForCommand> {
     this.options.serverMove?.assertDirectAccessAdmission(command.type);
 
-    if (command.type === "plugin.host.call") {
-      if (!this.options.pluginHostManager) {
+    if (
+      command.type === "plugin.host.call" ||
+      command.type === "plugin.host.cancel" ||
+      command.type === "plugin.host.dispose"
+    ) {
+      const manager = this.options.pluginHostManager;
+
+      if (!manager) {
         return Promise.reject(new Error("host plugin runtime is unavailable"));
       }
 
-      return this.options.pluginHostManager.call(command);
-    }
-
-    if (command.type === "plugin.host.cancel") {
-      if (!this.options.pluginHostManager) {
-        return Promise.reject(new Error("host plugin runtime is unavailable"));
+      if (command.type === "plugin.host.call") {
+        return manager.call(command);
       }
 
-      const result = this.options.pluginHostManager.cancel(command);
-
-      return Promise.resolve(result);
-    }
-
-    if (command.type === "plugin.host.dispose") {
-      if (!this.options.pluginHostManager) {
-        return Promise.reject(new Error("host plugin runtime is unavailable"));
+      if (command.type === "plugin.host.cancel") {
+        return Promise.resolve(manager.cancel(command));
       }
 
-      return this.options.pluginHostManager.dispose(command);
+      return manager.dispose(command);
     }
 
     const environmentLaneMode = hostDaemonEnvironmentLaneForCommand(command);
@@ -523,11 +539,7 @@ export class CommandRouter {
     }
 
     const { threadId } = command;
-
-    const barrier = task.then(
-      () => undefined,
-      () => undefined,
-    );
+    const barrier = settledVoid(task);
 
     this.threadUnarchiveBarriers.set(threadId, barrier);
     void barrier.then(() => {
@@ -546,21 +558,9 @@ export class CommandRouter {
     const state = this.getOrCreateReadWriteLane(key, lanes);
 
     if (mode === "read") {
-      const previousWrite = state.writeTail;
-      const next = previousWrite.catch(() => undefined).then(work);
-
-      const done = next.then(
-        () => undefined,
-        () => undefined,
-      );
-
-      const previousTail = state.tail;
-
-      const tail = Promise.all([
-        previousTail.catch(() => undefined),
-        done,
-      ]).then(() => undefined);
-
+      const next = state.writeTail.catch(() => undefined).then(work);
+      const done = settledVoid(next);
+      const tail = settledVoid(Promise.all([state.tail, done]));
       state.tail = tail;
       this.deleteReadWriteLaneWhenIdle({ key, lanes, state, tail });
 
@@ -568,12 +568,7 @@ export class CommandRouter {
     }
 
     const next = state.tail.catch(() => undefined).then(work);
-
-    const done = next.then(
-      () => undefined,
-      () => undefined,
-    );
-
+    const done = settledVoid(next);
     state.tail = done;
     state.writeTail = done;
     this.deleteReadWriteLaneWhenIdle({ key, lanes, state, tail: done });
@@ -595,19 +590,14 @@ export class CommandRouter {
   }
 
   private resolveThreadLaneKey(command: HostDaemonCommand): string | null {
-    switch (command.type) {
-      case "thread.start":
-      case "turn.submit":
-      case "thread.archive":
-      case "interactive.resolve":
-      case "thread.stop":
-      case "thread.storage.delete":
-      case "thread.plan.cancel":
-      case "thread.speed.set":
-      case "thread.goal.clear":
-        return `${command.environmentId}\0thread:${command.threadId}`;
-      default:
-        return null;
+    if (
+      !THREAD_LANE_COMMAND_TYPES.has(command.type) ||
+      !("environmentId" in command) ||
+      !("threadId" in command)
+    ) {
+      return null;
     }
+
+    return `${command.environmentId}\0thread:${command.threadId}`;
   }
 }

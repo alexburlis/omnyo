@@ -5,6 +5,7 @@ import {
 } from "@omnyo/domain";
 import type { NormalizedPluginAiService } from "@omnyo/plugin-sdk/internal/host-policy";
 import { aiServiceAlreadyRegisteredMessage } from "@omnyo/plugin-sdk/internal/host-policy";
+import { createInFlightRpcGuard } from "../lib/concurrency.js";
 
 const STATUS_TTL_MS = 10_000;
 
@@ -108,15 +109,15 @@ export function createAiServiceRegistry(
   const now = args.now ?? Date.now;
   const services = new Map<string, AiServiceRegistration>();
   const statuses = new Map<AiServiceRegistration, CachedStatus>();
-  const inFlight = new Map<AiServiceRegistration, Promise<AiServiceStatus>>();
+
+  const inFlight = createInFlightRpcGuard<
+    AiServiceRegistration,
+    AiServiceStatus
+  >();
 
   function refresh(service: AiServiceRegistration): Promise<AiServiceStatus> {
-    const pending = inFlight.get(service);
-
-    if (pending !== undefined) return pending;
-
-    const request = readStatus(service)
-      .then((status) => {
+    return inFlight.run(service, () =>
+      readStatus(service).then((status) => {
         const previous = statuses.get(service)?.status;
 
         if (services.get(mapKey(aiServiceKey(service))) === service) {
@@ -128,12 +129,8 @@ export function createAiServiceRegistry(
         }
 
         return status;
-      })
-      .finally(() => inFlight.delete(service));
-
-    inFlight.set(service, request);
-
-    return request;
+      }),
+    );
   }
 
   return {

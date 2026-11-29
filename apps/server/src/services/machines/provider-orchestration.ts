@@ -948,6 +948,17 @@ function requireActiveSuspendableMachine(deps: Deps, hostId: string): void {
   assertMachineProvisioningComplete(deps, hostId);
 }
 
+function startBackgroundMachineTask(
+  deps: Pick<Deps, "logger">,
+  hostId: string,
+  failureMessage: string,
+  run: () => Promise<void>,
+): void {
+  void run().catch((error: unknown) => {
+    deps.logger.warn({ hostId, error: errorMessage(error) }, failureMessage);
+  });
+}
+
 export async function requestMachineSuspension(
   deps: Deps,
   hostId: string,
@@ -962,12 +973,12 @@ export async function requestMachineSuspension(
 
 export function startMachineSuspension(deps: Deps, hostId: string): void {
   requireActiveSuspendableMachine(deps, hostId);
-  void requestMachineSuspension(deps, hostId).catch((error: unknown) => {
-    deps.logger.warn(
-      { hostId, error: errorMessage(error) },
-      "Requested machine suspension will retry in the lifecycle sweep",
-    );
-  });
+  startBackgroundMachineTask(
+    deps,
+    hostId,
+    "Requested machine suspension will retry in the lifecycle sweep",
+    () => requestMachineSuspension(deps, hostId),
+  );
 }
 
 export async function reconcileMachine(
@@ -993,12 +1004,12 @@ export function startMachineReconciliation(deps: Deps, hostId: string): void {
 
   if (row.phase !== "suspended") return;
   assertMachineProvisioningComplete(deps, hostId);
-  void reconcileMachine(deps, hostId).catch((error: unknown) => {
-    deps.logger.warn(
-      { hostId, error: errorMessage(error) },
-      "Requested machine reconciliation failed",
-    );
-  });
+  startBackgroundMachineTask(
+    deps,
+    hostId,
+    "Requested machine reconciliation failed",
+    () => reconcileMachine(deps, hostId),
+  );
 }
 
 export async function waitForMachineMaintenance(
@@ -1028,12 +1039,12 @@ export function startMachineResume(deps: Deps, hostId: string): void {
     );
   }
 
-  void resumeMachine(deps, hostId).catch((error: unknown) => {
-    deps.logger.warn(
-      { hostId, error: errorMessage(error) },
-      "Requested machine resume will retry in the lifecycle sweep",
-    );
-  });
+  startBackgroundMachineTask(
+    deps,
+    hostId,
+    "Requested machine resume will retry in the lifecycle sweep",
+    () => resumeMachine(deps, hostId),
+  );
 }
 
 export async function resumeMachine(

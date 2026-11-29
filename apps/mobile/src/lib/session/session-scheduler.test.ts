@@ -1,5 +1,9 @@
 import { ConnectListError, type DesktopSession } from "@omnyo/connect-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CONNECT_PROFILE,
+  createSessionCookie,
+} from "../../../test/helpers/mobile-kit";
 import type { ConnectServerProfile } from "../profiles/profile";
 import type { CookieStoreLike, SessionCookieSpec } from "./cookie-store";
 import type { SessionCacheLike, StoredSession } from "./session-cache";
@@ -12,24 +16,13 @@ const MINUTE = 60 * 1000;
 const DAY = 24 * HOUR;
 
 const profile: ConnectServerProfile = {
+  ...CONNECT_PROFILE,
   id: "p1",
-  mode: "connect",
-  serverUrl: "https://bee.example.test",
-  label: "bee",
-  handle: "bee",
   credential: "bbcm_secret",
-  createdAt: 0,
 };
 
 function session(expiresAt: number, value = "sess"): DesktopSession {
-  return {
-    cookie: {
-      name: "omnyo_desktop_session",
-      value,
-      domain: ".example.test",
-      expiresAt,
-    },
-  };
+  return createSessionCookie(value, expiresAt);
 }
 
 function setup(stored: Map<string, StoredSession> = new Map()) {

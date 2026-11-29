@@ -18,7 +18,7 @@ import { CommandRouter } from "./command-router.js";
 import {
   createFixture,
   registerServerMoveFixtureCleanup,
-} from "./server-move/test-fixture.js";
+} from "../test/server-move/test-fixture.js";
 
 registerServerMoveFixtureCleanup();
 

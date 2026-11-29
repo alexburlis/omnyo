@@ -1,12 +1,8 @@
-import { fork, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import type { ChildProcess } from "node:child_process";
 import {
-  sanitizeInheritedChildProcessEnv,
-  supportsProcessGroups,
-  killProcessGroup,
-  killPortableProcess,
-} from "@omnyo/process-utils";
+  abandonManagedChild,
+  forkManagedIpcChild,
+} from "./lib/managed-child-ipc.js";
 import type {
   HostWatcher,
   WatchWorkspaceArgs,
@@ -72,19 +68,11 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 const SHUTDOWN_TIMEOUT_MS = 2_000;
 
-function childEntry(): string {
-  for (const candidate of [
-    "./omnyo-workspace-observer-child.mjs",
-    "./workspace-observer-child.js",
-    "./workspace-observer-child.ts",
-  ]) {
-    const entry = fileURLToPath(new URL(candidate, import.meta.url));
-
-    if (existsSync(entry)) return entry;
-  }
-
-  throw new Error("Workspace observer child entry is missing");
-}
+const OBSERVER_ENTRY_CANDIDATES = [
+  "./omnyo-workspace-observer-child.mjs",
+  "./workspace-observer-child.js",
+  "./workspace-observer-child.ts",
+];
 
 export function createIsolatedWatchManager(
   options: Options,
@@ -150,22 +138,12 @@ export function createIsolatedWatchManager(
 
     state.pending.clear();
 
-    if (supportsProcessGroups())
-      killProcessGroup({ child: state.child, signal: "SIGKILL" });
-    else killPortableProcess(state.child, "SIGKILL");
-
-    if (state.child.connected) {
-      try {
-        state.child.disconnect();
-      } catch (cause) {
-        options.logger.warn(
-          { err: cause },
-          "Workspace observer IPC did not disconnect",
-        );
-      }
-    }
-
-    state.child.unref();
+    abandonManagedChild(state.child, (cause) => {
+      options.logger.warn(
+        { err: cause },
+        "Workspace observer IPC did not disconnect",
+      );
+    });
 
     if (disposed) return;
     options.logger.warn(
@@ -479,15 +457,11 @@ export function createIsolatedWatchManager(
       return Promise.reject(new Error("Workspace observer is closed"));
 
     if (starting) return starting;
-    const entry = childEntry();
 
-    const child = fork(entry, [], {
-      detached: supportsProcessGroups(),
-      env: sanitizeInheritedChildProcessEnv({ env: process.env }),
-      execArgv: entry.endsWith(".ts")
-        ? ["--import", import.meta.resolve("tsx"), "--conditions=source"]
-        : [],
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    const { child, entry } = forkManagedIpcChild({
+      baseUrl: import.meta.url,
+      candidates: OBSERVER_ENTRY_CANDIDATES,
+      missingMessage: "Workspace observer child entry is missing",
     });
 
     let resolveReady: () => void = () => undefined;

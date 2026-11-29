@@ -8,7 +8,7 @@ import {
   exists,
   listen,
   registerServerMoveFixtureCleanup,
-} from "./test-fixture.js";
+} from "../../test/server-move/test-fixture.js";
 
 registerServerMoveFixtureCleanup();
 

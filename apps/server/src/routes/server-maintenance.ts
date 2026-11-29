@@ -5,37 +5,25 @@ import {
   type PublicApiSchema,
 } from "@omnyo/server-contract";
 import { ApiError } from "../errors.js";
-import { getGateAuthKind } from "../request-context.js";
+import { assertNotMachineGate } from "../request-context.js";
 import type { ServerMaintenance } from "../services/maintenance/server-maintenance.js";
 
 export function registerServerMaintenanceRoutes(
   app: Hono,
   maintenance: ServerMaintenance,
 ): void {
-  app.use("/server/maintenance", async (context, next) => {
-    if (
-      getGateAuthKind(context) === "machine" ||
-      context.req.header("authorization") !== undefined
-    )
-      throw new ApiError(
-        403,
-        "machine_host_management_forbidden",
-        "Machine credentials cannot control server maintenance",
-      );
+  const guard = async (
+    context: Parameters<typeof assertNotMachineGate>[0],
+    next: () => Promise<void>,
+  ) => {
+    assertNotMachineGate(context, "control server maintenance", {
+      forbidAuthorization: true,
+    });
     await next();
-  });
-  app.use("/server/maintenance/*", async (context, next) => {
-    if (
-      getGateAuthKind(context) === "machine" ||
-      context.req.header("authorization") !== undefined
-    )
-      throw new ApiError(
-        403,
-        "machine_host_management_forbidden",
-        "Machine credentials cannot control server maintenance",
-      );
-    await next();
-  });
+  };
+
+  app.use("/server/maintenance", guard);
+  app.use("/server/maintenance/*", guard);
 
   const { get, post } = typedRoutes<PublicApiSchema>(app, {
     onValidationError: (message) =>

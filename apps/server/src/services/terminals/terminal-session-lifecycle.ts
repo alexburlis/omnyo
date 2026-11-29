@@ -276,12 +276,6 @@ interface PublishLifecycleTerminalExitsForSessionsArgs {
   message: string;
 }
 
-interface CloseThreadTerminalsForLifecycleArgs {
-  closeReason: TerminalSessionCloseReason;
-  message: string;
-  threadId: string;
-}
-
 interface TerminalSessionLifecycleOptions {
   attachTimeoutMs?: number;
   closeTimeoutMs?: number;
@@ -1512,16 +1506,26 @@ export class TerminalSessionLifecycle {
   }
 
   closeDeletedThreadTerminals(args: CloseDeletedThreadTerminalsArgs): void {
-    this.closeThreadTerminalsForLifecycle({
-      threadId: args.threadId,
+    this.closeTerminalsForLifecycle({
+      listScope: { kind: "thread", threadId: args.threadId },
+      updateScope: {
+        kind: "thread",
+        statuses: NON_TERMINAL_SESSION_STATUSES,
+        threadId: args.threadId,
+      },
       closeReason: "thread-deleted",
       message: "Terminal session closed because the thread was deleted",
     });
   }
 
   closeArchivedThreadTerminals(args: CloseArchivedThreadTerminalsArgs): void {
-    this.closeThreadTerminalsForLifecycle({
-      threadId: args.threadId,
+    this.closeTerminalsForLifecycle({
+      listScope: { kind: "thread", threadId: args.threadId },
+      updateScope: {
+        kind: "thread",
+        statuses: NON_TERMINAL_SESSION_STATUSES,
+        threadId: args.threadId,
+      },
       closeReason: "thread-archived",
       message: "Terminal session closed because the thread was archived",
     });
@@ -1530,28 +1534,14 @@ export class TerminalSessionLifecycle {
   closeDestroyedEnvironmentTerminals(
     args: CloseDestroyedEnvironmentTerminalsArgs,
   ): void {
-    const currentSessions = listTerminalSessions(this.options.db, {
-      scope: { environmentId: args.environmentId, kind: "environment" },
-      visible: false,
-    });
-
-    this.requestTerminalCloses({
-      closeReason: "environment-destroyed",
-      sessions: currentSessions,
-    });
-
-    const exitedSessions = updateTerminalSessions(this.options.db, {
-      scope: {
+    this.closeTerminalsForLifecycle({
+      listScope: { environmentId: args.environmentId, kind: "environment" },
+      updateScope: {
         environmentId: args.environmentId,
         kind: "environment",
         statuses: NON_TERMINAL_SESSION_STATUSES,
       },
-      update: { closeReason: "environment-destroyed", kind: "exit" },
-    });
-
-    this.publishLifecycleTerminalExitsForSessions({
-      currentSessions,
-      exitedSessions,
+      closeReason: "environment-destroyed",
       message: "Terminal session closed because the environment was destroyed",
     });
   }
@@ -1881,12 +1871,7 @@ export class TerminalSessionLifecycle {
             type: "exited",
             session,
           });
-          this.rejectPendingAttachesForTerminal({
-            terminalId: exited.id,
-            code: "terminal_exited",
-            message: "Terminal session exited",
-          });
-          this.rejectPendingOutputReadsForTerminal({
+          this.rejectPendingReadersForTerminal({
             terminalId: exited.id,
             code: "terminal_exited",
             message: "Terminal session exited",
@@ -1991,11 +1976,14 @@ export class TerminalSessionLifecycle {
     this.disconnectDaemonSessionTerminals({ daemonSessionId: args.sessionId });
   }
 
-  private closeThreadTerminalsForLifecycle(
-    args: CloseThreadTerminalsForLifecycleArgs,
-  ): void {
+  private closeTerminalsForLifecycle(args: {
+    listScope: Parameters<typeof listTerminalSessions>[1]["scope"];
+    updateScope: Parameters<typeof updateTerminalSessions>[1]["scope"];
+    closeReason: TerminalSessionCloseReason;
+    message: string;
+  }): void {
     const currentSessions = listTerminalSessions(this.options.db, {
-      scope: { kind: "thread", threadId: args.threadId },
+      scope: args.listScope,
       visible: false,
     });
 
@@ -2005,11 +1993,7 @@ export class TerminalSessionLifecycle {
     });
 
     const exitedSessions = updateTerminalSessions(this.options.db, {
-      scope: {
-        kind: "thread",
-        statuses: NON_TERMINAL_SESSION_STATUSES,
-        threadId: args.threadId,
-      },
+      scope: args.updateScope,
       update: { closeReason: args.closeReason, kind: "exit" },
     });
 
@@ -2092,12 +2076,7 @@ export class TerminalSessionLifecycle {
       type: "exited",
       session: toTerminalSession(args.session),
     });
-    this.rejectPendingAttachesForTerminal({
-      terminalId: args.session.id,
-      code: args.code,
-      message: args.message,
-    });
-    this.rejectPendingOutputReadsForTerminal({
+    this.rejectPendingReadersForTerminal({
       terminalId: args.session.id,
       code: args.code,
       message: args.message,
@@ -2513,22 +2492,17 @@ export class TerminalSessionLifecycle {
     );
   }
 
-  private rejectPendingAttachesForTerminal(
+  private rejectPendingReadersForTerminal(
     args: RejectPendingAttachesForTerminalArgs,
   ): void {
-    this.pendingAttaches.failAllMatching(
-      (pending) => pending.terminalId === args.terminalId,
-      new ApiError(409, args.code, args.message),
-    );
-  }
+    const error = new ApiError(409, args.code, args.message);
 
-  private rejectPendingOutputReadsForTerminal(
-    args: RejectPendingAttachesForTerminalArgs,
-  ): void {
-    this.pendingOutputReads.failAllMatching(
-      (pending) => pending.terminalId === args.terminalId,
-      new ApiError(409, args.code, args.message),
-    );
+    for (const pending of [this.pendingAttaches, this.pendingOutputReads]) {
+      pending.failAllMatching(
+        (entry) => entry.terminalId === args.terminalId,
+        error,
+      );
+    }
   }
 
   private failTerminalAttach(

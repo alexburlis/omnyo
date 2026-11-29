@@ -19,6 +19,7 @@ import {
   type RelayRateLimiters,
 } from "../contracts.js";
 import type { RelayDatabase } from "../db.js";
+import { jsonError, readJsonObject } from "../net/http-helpers.js";
 import { createTokenBucketRateLimiter } from "../rate-limit.js";
 import {
   AuthFlowError,
@@ -37,7 +38,6 @@ import {
   type LinkApprovalTarget,
   linkRequestOrigin,
   pollServerLink,
-  readJsonObject,
   startServerLink,
 } from "./account.js";
 import {
@@ -75,9 +75,9 @@ import {
 } from "./html.js";
 import {
   apexSecurityHeaders,
-  sameOriginViolation,
+  accountSameOriginViolation as sameOriginViolation,
   withApexSecurityHeaders,
-} from "./same-origin.js";
+} from "../gate/same-origin.js";
 import { listAccountServers } from "./servers.js";
 
 export const CONNECT_CODE_HEADER = "x-omnyo-connect-code";
@@ -161,10 +161,6 @@ function withQuery(path: string, key: string, value: string): string {
   url.searchParams.set(key, value);
 
   return `${url.pathname}${url.search}`;
-}
-
-function jsonError(error: string, status: number): Response {
-  return Response.json({ error }, { status });
 }
 
 async function readForm(request: Request): Promise<Map<string, string> | null> {
@@ -520,36 +516,34 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     );
   });
 
-  app.post(`${DASHBOARD_PATH}/claim-handle`, (c) =>
-    signedInForm(c, async (session, fields) => {
-      const result = await claimHandle(
-        deps,
-        session.user.id,
-        fields.get("handle") ?? "",
-      );
+  function handleDashboardFormAction(
+    path: string,
+    notice: string,
+    action: (
+      c: Context,
+      session: ResolvedApexSession,
+      fields: Map<string, string>,
+    ) => Promise<{ error: string } | { ok: true } | unknown>,
+  ): void {
+    app.post(`${DASHBOARD_PATH}${path}`, (c) =>
+      signedInForm(c, async (session, fields) => {
+        const result = await action(c, session, fields);
 
-      return seeOther(
-        "error" in result
-          ? withQuery(DASHBOARD_PATH, "error", result.error)
-          : withQuery(DASHBOARD_PATH, "notice", "server-claimed"),
-      );
-    }),
+        return seeOther(
+          typeof result === "object" && result !== null && "error" in result
+            ? withQuery(DASHBOARD_PATH, "error", String(result.error))
+            : withQuery(DASHBOARD_PATH, "notice", notice),
+        );
+      }),
+    );
+  }
+
+  handleDashboardFormAction("/claim-handle", "server-claimed", (_c, s, f) =>
+    claimHandle(deps, s.user.id, f.get("handle") ?? ""),
   );
 
-  app.post(`${DASHBOARD_PATH}/servers`, (c) =>
-    signedInForm(c, async (session, fields) => {
-      const result = await createServer(
-        deps,
-        session.user.id,
-        fields.get("label") ?? "",
-      );
-
-      return seeOther(
-        "error" in result
-          ? withQuery(DASHBOARD_PATH, "error", result.error)
-          : withQuery(DASHBOARD_PATH, "notice", "server-added"),
-      );
-    }),
+  handleDashboardFormAction("/servers", "server-added", (_c, s, f) =>
+    createServer(deps, s.user.id, f.get("label") ?? ""),
   );
 
   app.post(`${DASHBOARD_PATH}/servers/:serverId/code`, (c) =>
@@ -575,52 +569,22 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     }),
   );
 
-  app.post(`${DASHBOARD_PATH}/servers/:serverId/disconnect`, (c) =>
-    signedInForm(c, async (session) => {
-      const result = await disconnectServer(
-        deps,
-        session.user.id,
-        c.req.param("serverId"),
-      );
-
-      return seeOther(
-        "error" in result
-          ? withQuery(DASHBOARD_PATH, "error", result.error)
-          : withQuery(DASHBOARD_PATH, "notice", "server-disconnected"),
-      );
-    }),
+  handleDashboardFormAction(
+    "/servers/:serverId/disconnect",
+    "server-disconnected",
+    (c, s) => disconnectServer(deps, s.user.id, c.req.param("serverId") ?? ""),
   );
 
-  app.post(`${DASHBOARD_PATH}/servers/:serverId/remove`, (c) =>
-    signedInForm(c, async (session) => {
-      const result = await removeServer(
-        deps,
-        session.user.id,
-        c.req.param("serverId"),
-      );
-
-      return seeOther(
-        "error" in result
-          ? withQuery(DASHBOARD_PATH, "error", result.error)
-          : withQuery(DASHBOARD_PATH, "notice", "server-removed"),
-      );
-    }),
+  handleDashboardFormAction(
+    "/servers/:serverId/remove",
+    "server-removed",
+    (c, s) => removeServer(deps, s.user.id, c.req.param("serverId") ?? ""),
   );
 
-  app.post(`${DASHBOARD_PATH}/machines/:machineId/revoke`, (c) =>
-    signedInForm(c, async (session) => {
-      const result = await revokeMachine(
-        deps,
-        session.user.id,
-        c.req.param("machineId"),
-      );
-
-      return seeOther(
-        "error" in result
-          ? withQuery(DASHBOARD_PATH, "error", result.error)
-          : withQuery(DASHBOARD_PATH, "notice", "machine-revoked"),
-      );
-    }),
+  handleDashboardFormAction(
+    "/machines/:machineId/revoke",
+    "machine-revoked",
+    (c, s) => revokeMachine(deps, s.user.id, c.req.param("machineId") ?? ""),
   );
 
   async function renderLink(

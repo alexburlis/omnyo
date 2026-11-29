@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { listAccountServers } from "../account/servers.js";
 import type { RelayDb } from "../db.js";
+import { jsonResponse, readBoundedJson } from "../net/http-helpers.js";
 import { RelayLabelLimitError } from "../reserved-labels.js";
 import { isUserBlocked } from "../user-blocks.js";
 import {
@@ -20,27 +21,14 @@ import {
 import { type RevocationDeps, revokeServerByCredential } from "./revocation.js";
 import type { PurposeKey } from "./signed-token.js";
 
+export { jsonResponse };
+
 export const TENANT_ACCOUNT_ROUTES: ReadonlySet<string> = new Set([
   "/api/connect/servers",
   "/api/connect/disconnect",
   "/api/connect/desktop-session",
   "/api/connect/machine-label",
 ]);
-
-export function jsonResponse(
-  body: unknown,
-  status: number,
-  extraHeaders: Record<string, string> = {},
-): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      ...extraHeaders,
-    },
-  });
-}
 
 function methodNotAllowed(allow: "GET" | "POST"): Response {
   return jsonResponse({ error: "method_not_allowed" }, 405, { allow });
@@ -86,70 +74,6 @@ export function resolveBearerAccount(
 const machineLabelBodySchema = z.object({ desiredName: z.string() });
 
 export const TENANT_ACCOUNT_MAX_BODY_BYTES = 64 * 1024;
-
-async function readBoundedJson(
-  request: Request,
-  maxBytes: number,
-): Promise<
-  | { ok: true; value: unknown }
-  | { ok: false; reason: "too-large" | "invalid-json" }
-> {
-  const declared = request.headers.get("content-length");
-
-  if (declared !== null) {
-    const length = Number(declared);
-
-    if (Number.isFinite(length) && length > maxBytes) {
-      await request.body?.cancel().catch(() => undefined);
-
-      return { ok: false, reason: "too-large" };
-    }
-  }
-
-  if (request.body === null) {
-    return { ok: false, reason: "invalid-json" };
-  }
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytesRead = 0;
-
-  try {
-    for (;;) {
-      const next = await reader.read();
-
-      if (next.done) break;
-      bytesRead += next.value.byteLength;
-
-      if (bytesRead > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-
-        return { ok: false, reason: "too-large" };
-      }
-
-      chunks.push(next.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(bytesRead);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  try {
-    return {
-      ok: true,
-      value: JSON.parse(new TextDecoder().decode(bytes)) as unknown,
-    };
-  } catch {
-    return { ok: false, reason: "invalid-json" };
-  }
-}
 
 export interface TenantAccountRouteDeps extends RevocationDeps {
   label: string;

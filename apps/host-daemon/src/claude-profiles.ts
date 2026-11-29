@@ -14,6 +14,7 @@ import type {
 } from "@omnyo/host-daemon-contract";
 import { claudeProfileSchema } from "@omnyo/host-daemon-contract";
 import { z } from "zod";
+import { writeAtomicJson } from "./lib/atomic-json.js";
 import {
   ExpectedCommandDispatchError,
   type CommandDispatchOptions,
@@ -347,12 +348,9 @@ async function loadProfile(root: string, id: string): Promise<StoredProfile> {
 }
 
 async function saveProfile(dir: string, profile: StoredProfile): Promise<void> {
-  const temporary = path.join(dir, `profile-${randomUUID()}.tmp`);
-  await fs.writeFile(temporary, JSON.stringify(profile), {
+  await writeAtomicJson(path.join(dir, "profile.json"), profile, {
     mode: 0o600,
-    flag: "wx",
   });
-  await fs.rename(temporary, path.join(dir, "profile.json"));
 }
 
 async function listStoredProfiles(root: string): Promise<StoredProfile[]> {

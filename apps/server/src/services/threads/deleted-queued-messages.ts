@@ -17,6 +17,7 @@ import {
 import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
 import { ensureThreadQueueIsWritable } from "./thread-send.js";
+import { ThreadHistoryCacheRegistry } from "./thread-history-cache-registry.js";
 
 export const DELETED_QUEUED_MESSAGE_RESTORE_WINDOW_MS = 60 * 60 * 1000;
 
@@ -27,19 +28,12 @@ interface RememberedDeletion {
   deletion: DeletedQueuedThreadMessage;
 }
 
-const deletedQueuedMessages = new WeakMap<
-  DbConnection,
+const deletedQueuedMessages = new ThreadHistoryCacheRegistry<
   Map<string, RememberedDeletion>
->();
+>(() => new Map());
 
 function deletionStore(db: DbConnection): Map<string, RememberedDeletion> {
-  const existing = deletedQueuedMessages.get(db);
-
-  if (existing) return existing;
-  const store = new Map<string, RememberedDeletion>();
-  deletedQueuedMessages.set(db, store);
-
-  return store;
+  return deletedQueuedMessages.getOrCreate(db);
 }
 
 function pruneDeletionStore(

@@ -2,6 +2,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AgentRuntime } from "@omnyo/agent-runtime";
+import {
+  createFakeDaemonLogger as createFakeLogger,
+  createTempDirRegistry,
+} from "../../test/helpers/daemon-harness.js";
 import type {
   HostDaemonDaemonWsMessage,
   TerminalForegroundResult,
@@ -13,7 +17,6 @@ import {
   makeWorkspaceStatus,
 } from "@omnyo/test-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { HostDaemonLogger } from "../logger.js";
 import { RuntimeManager } from "../runtime-manager.js";
 import {
   ensureNodePtySpawnHelpersExecutableInPackage,
@@ -27,7 +30,7 @@ import {
   type TerminalPtyProcess,
 } from "./terminal-manager.js";
 
-const tempDirs: string[] = [];
+const tempDirRegistry = createTempDirRegistry("omnyo-terminal-manager-");
 
 const DEFAULT_TERMINAL_START = { mode: "shell" } as const;
 
@@ -82,11 +85,8 @@ type TerminalOutputChunk = Extract<
 
 type SteerTurnResult = Awaited<ReturnType<AgentRuntime["steerTurn"]>>;
 
-async function makeTempDir(prefix: string): Promise<string> {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
-  tempDirs.push(tempDir);
-
-  return tempDir;
+function makeTempDir(prefix?: string): Promise<string> {
+  return tempDirRegistry.make(prefix);
 }
 
 async function writeEmptyFile(filePath: string): Promise<void> {
@@ -94,21 +94,8 @@ async function writeEmptyFile(filePath: string): Promise<void> {
   await fs.writeFile(filePath, "");
 }
 
-function createFakeLogger(): HostDaemonLogger {
-  return {
-    debug: vi.fn(),
-    error: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-  };
-}
-
-async function cleanupTempDirs(): Promise<void> {
-  await Promise.all(
-    tempDirs
-      .splice(0)
-      .map((tempDir) => fs.rm(tempDir, { force: true, recursive: true })),
-  );
+function cleanupTempDirs(): Promise<void> {
+  return tempDirRegistry.cleanup();
 }
 
 class FakeTerminalPty implements TerminalPtyProcess {

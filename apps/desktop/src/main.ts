@@ -90,8 +90,8 @@ import {
 import { createNodeOmnyoSdk } from "@omnyo/sdk";
 import { z } from "zod";
 import {
-  assertTrustedApplicationIpcSender,
   assertTrustedDedicatedWindowIpcSender,
+  createTrustedIpcRegistrar,
   isTrustedApplicationIpcSender,
   parseHttpOrigin,
   type TrustedApplicationIpcSenderOptions,
@@ -162,30 +162,17 @@ import {
 import { loadRemoteServerPage } from "./remote-server-load.js";
 import {
   applyServerMove,
-  createServerMovedWatcher,
+  createDesktopServerMoveCoordinator,
   createServerMoveNoticeStore,
   ensureServerMovedRuntime,
-  hasLiveOmnyoAppLauncher,
   openServerMoveTarget,
-  probeLocalServerMove,
   readServerMovedConnectCredential,
-  readServerMovedLock,
-  SERVER_MOVE_COMMIT_INTERVAL_MS,
-  SERVER_MOVE_COMMIT_TIMEOUT_MS,
-  SERVER_MOVE_DESTINATION_INTERVAL_MS,
-  SERVER_MOVE_DESTINATION_TIMEOUT_MS,
   SERVER_MOVE_NOTICE_FILE_NAME,
-  SERVER_MOVED_POLL_INTERVAL_MS,
-  SERVER_MOVED_WATCH_DEBOUNCE_MS,
-  waitForCommittedServerMove,
-  waitForServerMoveDestination,
   type DesktopServerMove,
   type ServerMovedNotice,
-  type ServerMovedWatcher,
   type ServerMoveNoticeStore,
 } from "./server-moved.js";
 import {
-  BUILTIN_SERVER_NAME,
   createServerTargetStore,
   SERVER_TARGET_FILE_NAME,
   type ConnectServerRef,
@@ -645,7 +632,37 @@ let movedMachineConnection: Promise<void> | null = null;
 
 let localServerMove: DesktopServerMove | null = null;
 
-let serverMovedWatcher: ServerMovedWatcher | null = null;
+const serverMoveCoordinator = createDesktopServerMoveCoordinator({
+  applyTarget: () => applyServerTarget(),
+  fetchImpl: (input, init) => net.fetch(input, init),
+  getDataDir: () => builtinDataDir,
+  getGeneration: () => serverTargetGeneration,
+  getLocalMove: () => localServerMove,
+  getLocalServerUrl: () => builtinServerUrl,
+  getTargetKind: () => serverTargetStore?.getTarget().kind,
+  hasSpawnedRuntime: () => currentRuntime?.ownership === "spawned",
+  isQuitting: () => quitting,
+  logInfo: (message) => desktopLogger.info(message),
+  logWarning: (message) => desktopLogger.warn(message),
+  onActivateMove: (move) => activateLocalServerMove(move),
+  onClearLocalMove: () => {
+    localServerMove = null;
+  },
+  onSyncNow: () => {
+    connectServerSync?.syncNow().catch(() => {});
+  },
+  probeTimeoutMs: ATTACH_PROBE_TIMEOUT_MS,
+});
+
+const trustedApplicationIpc = createTrustedIpcRegistrar(
+  ipcMain,
+  applicationIpcSenderOptions,
+);
+
+const bootstrapTrustedApplicationIpc = createTrustedIpcRegistrar(
+  ipcMain,
+  bootstrapApplicationIpcSenderOptions,
+);
 
 let serverUrlDialogPreloadPath: string | null = null;
 
@@ -1735,7 +1752,7 @@ async function activateLocalServerMove(move: DesktopServerMove): Promise<void> {
   const bridgePath = desktopBridgePath;
   const userDataPath = desktopUserDataPath;
   localServerMove = move;
-  stopServerMovedWatcher();
+  serverMoveCoordinator.stopWatcher();
   desktopLogger.info(
     `[desktop] this computer's Omnyo server moved to ${move.toHostName}; the app now opens that server and runs this computer as a regular machine`,
   );
@@ -1842,153 +1859,6 @@ function connectMovedMachine(args: {
     .finally(() => {
       movedMachineConnection = null;
     });
-}
-
-async function confirmLocalServerMove(
-  move: DesktopServerMove,
-  timeoutMs: number,
-  isCancelled: () => boolean,
-): Promise<boolean> {
-  const dataDir = builtinDataDir;
-
-  if (dataDir === null) {
-    return false;
-  }
-
-  const result = await waitForCommittedServerMove({
-    dataDir,
-    async hasLiveLocalLauncher() {
-      return (
-        currentRuntime?.ownership === "spawned" ||
-        (await hasLiveOmnyoAppLauncher({ dataDir }))
-      );
-    },
-    intervalMs: SERVER_MOVE_COMMIT_INTERVAL_MS,
-    isCancelled: () => quitting || isCancelled(),
-    logWarning: (message) => {
-      desktopLogger.warn(message);
-    },
-    move,
-    probeLocalServer: () =>
-      probeLocalServerMove({
-        serverUrl: builtinServerUrl,
-        timeoutMs: ATTACH_PROBE_TIMEOUT_MS,
-      }),
-    timeoutMs,
-  });
-
-  if (result === "withdrawn") {
-    desktopLogger.info(
-      `[desktop] server move ${move.moveId} was withdrawn before it finished; staying on ${BUILTIN_SERVER_NAME}`,
-    );
-  } else if (result === "timed-out" && timeoutMs > 0) {
-    desktopLogger.warn(
-      `[desktop] server move ${move.moveId} is locked, but ${builtinServerUrl} did not report server_moved within ${timeoutMs}ms; staying on ${BUILTIN_SERVER_NAME}`,
-    );
-  }
-
-  return result === "committed";
-}
-
-async function readCommittedLocalServerMove(): Promise<DesktopServerMove | null> {
-  if (builtinDataDir === null) {
-    return null;
-  }
-
-  const move = await readServerMovedLock({
-    dataDir: builtinDataDir,
-    logWarning: (message) => {
-      desktopLogger.warn(message);
-    },
-  });
-
-  if (move === null || !(await confirmLocalServerMove(move, 0, () => false))) {
-    return null;
-  }
-
-  return move;
-}
-
-async function activateLocalServerMoveIfLocked(): Promise<void> {
-  const move = await readCommittedLocalServerMove();
-
-  if (move === null) {
-    localServerMove = null;
-
-    return;
-  }
-
-  await activateLocalServerMove(move);
-}
-
-function startServerMovedWatcher(): void {
-  if (
-    serverMovedWatcher !== null ||
-    localServerMove !== null ||
-    builtinDataDir === null
-  ) {
-    return;
-  }
-
-  serverMovedWatcher = createServerMovedWatcher({
-    confirmMove: (move, isCancelled) =>
-      confirmLocalServerMove(move, SERVER_MOVE_COMMIT_TIMEOUT_MS, isCancelled),
-    dataDir: builtinDataDir,
-    debounceMs: SERVER_MOVED_WATCH_DEBOUNCE_MS,
-    logWarning: (message) => {
-      desktopLogger.warn(message);
-    },
-    onMove(move) {
-      void handleWatchedServerMove(move);
-    },
-    pollIntervalMs: SERVER_MOVED_POLL_INTERVAL_MS,
-  });
-  serverMovedWatcher.start();
-}
-
-function stopServerMovedWatcher(): void {
-  serverMovedWatcher?.stop();
-  serverMovedWatcher = null;
-}
-
-async function handleWatchedServerMove(move: DesktopServerMove): Promise<void> {
-  if (
-    localServerMove !== null ||
-    serverTargetStore?.getTarget().kind !== "builtin"
-  ) {
-    stopServerMovedWatcher();
-
-    return;
-  }
-
-  try {
-    await activateLocalServerMove(move);
-  } catch (error) {
-    desktopLogger.warn(
-      `[desktop] could not switch to the moved Omnyo server: ${error instanceof Error ? error.message : String(error)}`,
-    );
-
-    return;
-  }
-
-  const generation = serverTargetGeneration;
-
-  if (move.target.kind === "custom") {
-    await waitForServerMoveDestination({
-      fetchImpl: (input, init) => net.fetch(input, init),
-      intervalMs: SERVER_MOVE_DESTINATION_INTERVAL_MS,
-      isCancelled: () => quitting || serverTargetGeneration !== generation,
-      serverUrl: move.target.url,
-      timeoutMs: SERVER_MOVE_DESTINATION_TIMEOUT_MS,
-    });
-  }
-
-  if (quitting || serverTargetGeneration !== generation) {
-    return;
-  }
-
-  await applyServerTarget();
-  connectServerSync?.syncNow().catch(() => {});
 }
 
 function ensureDesktopMachineEnrolled(): void {
@@ -2177,7 +2047,7 @@ async function selectBuiltinServer(): Promise<void> {
     return;
   }
 
-  const move = await readCommittedLocalServerMove();
+  const move = await serverMoveCoordinator.readCommittedMove();
 
   if (move !== null) {
     localServerMove = move;
@@ -2227,7 +2097,7 @@ async function applyServerTarget(): Promise<void> {
   const isCurrent = (): boolean => serverTargetGeneration === generation;
 
   if (serverTargetStore.getTarget().kind === "builtin") {
-    await activateLocalServerMoveIfLocked();
+    await serverMoveCoordinator.activateIfLocked();
 
     if (!isCurrent()) {
       return;
@@ -2237,7 +2107,7 @@ async function applyServerTarget(): Promise<void> {
   const target = serverTargetStore.getTarget();
 
   if (target.kind === "builtin") {
-    startServerMovedWatcher();
+    serverMoveCoordinator.startWatcher();
     const attached = await ensureBuiltinRuntimeAttached();
 
     if (!isCurrent()) {
@@ -2270,7 +2140,7 @@ async function applyServerTarget(): Promise<void> {
       }),
     );
   } else if (target.kind === "connect") {
-    stopServerMovedWatcher();
+    serverMoveCoordinator.stopWatcher();
 
     const result = await authenticateConnectTarget(
       target.server.url,
@@ -2328,7 +2198,7 @@ async function applyServerTarget(): Promise<void> {
       connectSessionRenewal?.stop();
     }
   } else {
-    stopServerMovedWatcher();
+    serverMoveCoordinator.stopWatcher();
     await loadRemoteServerTarget(target.url, isCurrent);
 
     if (!isCurrent()) {
@@ -2794,7 +2664,7 @@ function handleBeforeQuit(event: Event): void {
 }
 
 async function finishQuit(): Promise<void> {
-  stopServerMovedWatcher();
+  serverMoveCoordinator.stopWatcher();
   desktopBrowserBrokerClient?.stop();
   desktopBrowserBroker?.dispose();
   stopSystemConfigSync();
@@ -2838,80 +2708,74 @@ function registerDesktopUpdateIpc(): void {
       };
     },
   });
-  ipcMain.on(OMNYO_DESKTOP_ZOOM_COMMAND_CHANNEL, (event, payload: unknown) => {
-    if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
-      return;
-    }
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_ZOOM_COMMAND_CHANNEL,
+    (event, payload: unknown) => {
+      const parsed = omnyoDesktopZoomCommandSchema.safeParse(payload);
 
-    const parsed = omnyoDesktopZoomCommandSchema.safeParse(payload);
-
-    if (parsed.success) {
-      zoomWebContents(
-        resolveApplicationWindow(event.sender)?.webContents,
-        parsed.data,
-      );
-    }
-  });
-  ipcMain.handle(OMNYO_DESKTOP_GET_INFO_CHANNEL, (event) => {
-    assertTrustedApplicationIpcSender(
-      event,
-      bootstrapApplicationIpcSenderOptions,
-    );
-
+      if (parsed.success) {
+        zoomWebContents(
+          resolveApplicationWindow(event.sender)?.webContents,
+          parsed.data,
+        );
+      }
+    },
+  );
+  bootstrapTrustedApplicationIpc.handle(OMNYO_DESKTOP_GET_INFO_CHANNEL, () => {
     return getCurrentDesktopInfo();
   });
-  ipcMain.handle(OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL, (event) => {
-    assertTrustedApplicationIpcSender(
-      event,
-      bootstrapApplicationIpcSenderOptions,
-    );
-
-    return getSenderDesktopWindowState(event);
-  });
-  ipcMain.handle(
+  bootstrapTrustedApplicationIpc.handle(
+    OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL,
+    (event) => {
+      return getSenderDesktopWindowState(event);
+    },
+  );
+  trustedApplicationIpc.handle(
     OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL,
-    async (event) => {
-      assertTrustedApplicationIpcSender(event, applicationIpcSenderOptions);
+    async () => {
       await openServerDaemonLogs();
     },
   );
-  ipcMain.handle(OMNYO_DESKTOP_OPEN_DATA_DIRECTORY_CHANNEL, async (event) => {
-    assertTrustedApplicationIpcSender(event, applicationIpcSenderOptions);
-    await openDataDirectory();
-  });
-  ipcMain.handle(OMNYO_DESKTOP_CHECK_FOR_UPDATES_CHANNEL, async (event) => {
-    assertTrustedApplicationIpcSender(event, applicationIpcSenderOptions);
-    await (desktopAutoUpdateService?.checkForUpdates() ??
-      Promise.resolve(null));
+  trustedApplicationIpc.handle(
+    OMNYO_DESKTOP_OPEN_DATA_DIRECTORY_CHANNEL,
+    async () => {
+      await openDataDirectory();
+    },
+  );
+  trustedApplicationIpc.handle(
+    OMNYO_DESKTOP_CHECK_FOR_UPDATES_CHANNEL,
+    async () => {
+      await (desktopAutoUpdateService?.checkForUpdates() ??
+        Promise.resolve(null));
 
-    return getCurrentDesktopInfo();
-  });
-  ipcMain.handle(OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL, async (event) => {
-    assertTrustedApplicationIpcSender(event, {
+      return getCurrentDesktopInfo();
+    },
+  );
+  trustedApplicationIpc.handle(
+    OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL,
+    async () => {
+      if (privateUpdateInstaller === null)
+        throw new Error("Private update installation is unavailable");
+
+      try {
+        await privateUpdateInstaller.install();
+      } catch {
+        desktopLogger.error(
+          "Private update installation was deferred or failed; the handoff receipt is retained.",
+        );
+        throw new Error("Private update installation was deferred or failed");
+      }
+    },
+    {
       ...applicationIpcSenderOptions,
       frameErrorMessage: "Private update installation is unavailable",
       originErrorMessage: "Private update installation is unavailable",
-    });
-
-    if (privateUpdateInstaller === null)
-      throw new Error("Private update installation is unavailable");
-
-    try {
-      await privateUpdateInstaller.install();
-    } catch {
-      desktopLogger.error(
-        "Private update installation was deferred or failed; the handoff receipt is retained.",
-      );
-      throw new Error("Private update installation was deferred or failed");
-    }
-  });
-  ipcMain.on(
+    },
+  );
+  trustedApplicationIpc.on(
     OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
     (event, enabled: unknown, directionalCommands: unknown) => {
-      if (
-        !isTrustedApplicationIpcSender(event, applicationIpcSenderOptions) ||
-        typeof enabled !== "boolean"
-      ) {
+      if (typeof enabled !== "boolean") {
         return;
       }
 
@@ -2936,19 +2800,18 @@ function registerDesktopUpdateIpc(): void {
       }
     },
   );
-  ipcMain.on(OMNYO_DESKTOP_SET_THEME_CHANNEL, (event, payload: unknown) => {
-    if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
-      return;
-    }
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_SET_THEME_CHANNEL,
+    (_event, payload: unknown) => {
+      const parsed = omnyoDesktopThemeSchema.safeParse(payload);
 
-    const parsed = omnyoDesktopThemeSchema.safeParse(payload);
+      if (!parsed.success) {
+        return;
+      }
 
-    if (!parsed.success) {
-      return;
-    }
-
-    nativeTheme.themeSource = parsed.data;
-  });
+      nativeTheme.themeSource = parsed.data;
+    },
+  );
   ipcMain.on(STARTUP_ACTION_CHANNEL, (event, ...payload: unknown[]) => {
     const action = startupActionIdSchema.safeParse(payload[0]);
     const page = startupErrorPage;
@@ -2969,47 +2832,36 @@ function registerDesktopUpdateIpc(): void {
     void runStartupAction(action.data, resolveApplicationWindow(event.sender));
   });
 
-  ipcMain.on(OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL, (event, payload) => {
-    if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
-      return;
-    }
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL,
+    (_event, payload) => {
+      const parsed = openThreadResponseSchema.safeParse(payload);
 
-    const parsed = openThreadResponseSchema.safeParse(payload);
+      if (parsed.success) {
+        pendingOpenThreadRequests.get(parsed.data.requestId)?.(
+          parsed.data.handled,
+        );
+      }
+    },
+  );
+  bootstrapTrustedApplicationIpc.on(
+    OMNYO_DESKTOP_CLOSE_WINDOW_RESPONSE_CHANNEL,
+    (event, payload) => {
+      const pending = pendingCloseWindowRequests.get(event.sender.id);
 
-    if (parsed.success) {
-      pendingOpenThreadRequests.get(parsed.data.requestId)?.(
-        parsed.data.handled,
-      );
-    }
-  });
-  ipcMain.on(OMNYO_DESKTOP_CLOSE_WINDOW_RESPONSE_CHANNEL, (event, payload) => {
-    if (
-      !isTrustedApplicationIpcSender(
-        event,
-        bootstrapApplicationIpcSenderOptions,
-      )
-    ) {
-      return;
-    }
-
-    const pending = pendingCloseWindowRequests.get(event.sender.id);
-
-    if (pending !== undefined) {
-      clearTimeout(pending);
-      pendingCloseWindowRequests.delete(event.sender.id);
-    }
-
-    if (payload === false) {
-      resolveApplicationWindow(event.sender)?.close();
-    }
-  });
-  ipcMain.on(
-    OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
-    (event, payload: unknown) => {
-      if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
-        return;
+      if (pending !== undefined) {
+        clearTimeout(pending);
+        pendingCloseWindowRequests.delete(event.sender.id);
       }
 
+      if (payload === false) {
+        resolveApplicationWindow(event.sender)?.close();
+      }
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
+    (_event, payload: unknown) => {
       const url = resolveDesktopExternalUrl(payload);
 
       if (url !== null) {
@@ -3972,13 +3824,9 @@ async function runDesktopApp(): Promise<void> {
   desktopFindViewManager = createDesktopFindViewManager({
     preloadPath: findBarPreloadPath,
   });
-  ipcMain.on(
+  trustedApplicationIpc.on(
     OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
     (event, payload: unknown) => {
-      if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
-        return;
-      }
-
       const parsed = omnyoDesktopWindowFindRequestSchema.safeParse(payload);
       const browserWindow = resolveApplicationWindow(event.sender);
 
@@ -3989,11 +3837,7 @@ async function runDesktopApp(): Promise<void> {
       desktopFindViewManager?.open(browserWindow, parsed.data);
     },
   );
-  ipcMain.on(OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL, (event) => {
-    if (!isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)) {
-      return;
-    }
-
+  trustedApplicationIpc.on(OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL, (event) => {
     const browserWindow = resolveApplicationWindow(event.sender);
 
     if (browserWindow !== null) {
@@ -4115,14 +3959,10 @@ async function runDesktopApp(): Promise<void> {
       );
     },
   );
-  ipcMain.on(
+  trustedApplicationIpc.on(
     OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
-    (event) => {
-      if (
-        !isTrustedApplicationIpcSender(event, applicationIpcSenderOptions) ||
-        process.platform !== "darwin"
-      )
-        return;
+    () => {
+      if (process.platform !== "darwin") return;
       void shell.openExternal(
         "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
       );
@@ -4147,15 +3987,12 @@ async function runDesktopApp(): Promise<void> {
         : null;
     },
   );
-  ipcMain.on(
+  trustedApplicationIpc.on(
     OMNYO_DESKTOP_BROWSER_RELEASE_CONTROL_CHANNEL,
     (event, payload: unknown) => {
       const parsed = omnyoDesktopBrowserTabRefSchema.safeParse(payload);
 
-      if (
-        parsed.success &&
-        isTrustedApplicationIpcSender(event, applicationIpcSenderOptions)
-      )
+      if (parsed.success)
         desktopBrowserBroker?.takeOver(event.sender.id, parsed.data.tabId);
     },
   );
@@ -4243,13 +4080,13 @@ async function runDesktopApp(): Promise<void> {
     registerApplicationWindow(browserWindow);
   }
 
-  await activateLocalServerMoveIfLocked();
+  await serverMoveCoordinator.activateIfLocked();
 
   if (
     serverTargetStore.getTarget().kind === "builtin" &&
     localServerMove === null
   ) {
-    startServerMovedWatcher();
+    serverMoveCoordinator.startWatcher();
     await initializeRuntime({ bridgePath, serverUrl, userDataPath });
   } else {
     await applyServerTarget();

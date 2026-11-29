@@ -10,7 +10,7 @@ import {
   cookiePair,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import { GATE_KEY_LABEL, derivePurposeKey } from "./signed-token.js";
 
 const OWNER_HOST = "sawyer.relay.test";

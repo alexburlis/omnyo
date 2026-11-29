@@ -29,7 +29,7 @@ import {
   captureLogger,
   send,
   sqliteAuthService,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import { createGateNodeHandlers } from "./node.js";
 import { createRevocationJournal } from "./revocation.js";
 import { randomToken } from "./signed-token.js";

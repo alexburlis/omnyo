@@ -182,17 +182,25 @@ async function insertConnectCode(
   return code;
 }
 
+function withinActiveRowLimit(
+  rows: readonly unknown[],
+  limit: number,
+): boolean {
+  return rows.length < limit;
+}
+
 async function hasMachineCapacity(
   db: ConnectDb,
   userId: string,
 ): Promise<boolean> {
-  const active = await db
-    .select({ id: machine.id })
-    .from(machine)
-    .where(and(eq(machine.userId, userId), isNull(machine.revokedAt)))
-    .all();
-
-  return active.length < MAX_MACHINES_PER_USER;
+  return withinActiveRowLimit(
+    await db
+      .select({ id: machine.id })
+      .from(machine)
+      .where(and(eq(machine.userId, userId), isNull(machine.revokedAt)))
+      .all(),
+    MAX_MACHINES_PER_USER,
+  );
 }
 
 export const MAX_PENDING_MACHINE_CODES = MAX_MACHINES_PER_USER;
@@ -207,19 +215,20 @@ async function hasPairingAllowance(
   db: ConnectDb,
   userId: string,
 ): Promise<boolean> {
-  const pairedToday = await db
-    .select({ id: machine.id })
-    .from(machine)
-    .where(
-      and(
-        eq(machine.userId, userId),
-        gt(machine.createdAt, new Date(Date.now() - DAY_MS)),
-      ),
-    )
-    .limit(MAX_DEVICE_PAIRINGS_PER_DAY)
-    .all();
-
-  return pairedToday.length < MAX_DEVICE_PAIRINGS_PER_DAY;
+  return withinActiveRowLimit(
+    await db
+      .select({ id: machine.id })
+      .from(machine)
+      .where(
+        and(
+          eq(machine.userId, userId),
+          gt(machine.createdAt, new Date(Date.now() - DAY_MS)),
+        ),
+      )
+      .limit(MAX_DEVICE_PAIRINGS_PER_DAY)
+      .all(),
+    MAX_DEVICE_PAIRINGS_PER_DAY,
+  );
 }
 
 async function serverHasPairingAllowance(
@@ -239,20 +248,21 @@ async function hasMachineCodeCapacity(
   db: ConnectDb,
   userId: string,
 ): Promise<boolean> {
-  const pending = await db
-    .select({ code: connectCode.code })
-    .from(connectCode)
-    .where(
-      and(
-        eq(connectCode.userId, userId),
-        eq(connectCode.purpose, "machine-pair"),
-        isNull(connectCode.consumedAt),
-        gt(connectCode.expiresAt, new Date()),
-      ),
-    )
-    .all();
-
-  return pending.length < MAX_PENDING_MACHINE_CODES;
+  return withinActiveRowLimit(
+    await db
+      .select({ code: connectCode.code })
+      .from(connectCode)
+      .where(
+        and(
+          eq(connectCode.userId, userId),
+          eq(connectCode.purpose, "machine-pair"),
+          isNull(connectCode.consumedAt),
+          gt(connectCode.expiresAt, new Date()),
+        ),
+      )
+      .all(),
+    MAX_PENDING_MACHINE_CODES,
+  );
 }
 
 async function machineWithinLimit(

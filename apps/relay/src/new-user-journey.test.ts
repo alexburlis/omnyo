@@ -15,7 +15,7 @@ import {
   type Harness,
   send,
   startHarness,
-} from "./gate/gate-test-harness.js";
+} from "../test/gate-test-harness.js";
 
 const MACHINE_HEADER = "x-omnyo-connect-machine";
 

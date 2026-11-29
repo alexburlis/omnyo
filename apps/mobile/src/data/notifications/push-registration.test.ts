@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createFakePushApi,
+  createFakePushModule,
+  type FakePushModuleOptions,
+} from "../../../test/helpers/mobile-kit";
+import {
   decidePushSync,
   describePushStatus,
   enablePushForProfile,
@@ -8,85 +13,9 @@ import {
   shouldReregister,
   syncPushRegistration,
   unregisterPushRegistration,
-  type PushNotificationsModule,
-  type PushPermissionState,
 } from "./push-registration";
 import { createMemoryPushStorage, createPushStore } from "./push-store";
-import {
-  PUSH_NOTIFICATIONS_PLUGIN_DISABLED_STATUS,
-  type PushSubscriptionsApi,
-} from "./push-subscriptions-api";
-
-interface FakeModuleOptions {
-  projectId?: string | null;
-  permission?: PushPermissionState;
-  token?: string | (() => Promise<string>);
-}
-
-function fakeModule(options: FakeModuleOptions = {}) {
-  let permission: PushPermissionState = options.permission ?? "granted";
-  const listeners = new Set<(deviceToken: string) => void>();
-
-  const requestPermissionMock = vi.fn(
-    async (): Promise<PushPermissionState> => {
-      permission = "granted";
-
-      return permission;
-    },
-  );
-
-  const module: PushNotificationsModule & {
-    requestPermissionMock: typeof requestPermissionMock;
-    rollToken(deviceToken: string): void;
-  } = {
-    projectId:
-      options.projectId === undefined ? "eas-project" : options.projectId,
-    platform: "ios",
-    getPermission: async () => permission,
-    requestPermissionMock,
-    requestPermission: () => requestPermissionMock(),
-    unregisterDevicePushToken: async () => undefined,
-    getExpoPushToken: vi.fn(async () => {
-      const token = options.token ?? "ExponentPushToken[abc]";
-
-      return typeof token === "function" ? token() : token;
-    }),
-    addTokenListener: (listener) => {
-      listeners.add(listener);
-
-      return () => listeners.delete(listener);
-    },
-    setBadgeCount: async () => undefined,
-    rollToken: (deviceToken) => {
-      for (const listener of listeners) listener(deviceToken);
-    },
-  };
-
-  return module;
-}
-
-function fakeApi() {
-  const api = {
-    register: vi.fn<PushSubscriptionsApi["register"]>(async () => ({
-      subscriptionId: "sub_1",
-    })),
-    unregister: vi.fn<PushSubscriptionsApi["unregister"]>(
-      async () => undefined,
-    ),
-    list: vi.fn<PushSubscriptionsApi["list"]>(async () => [
-      {
-        id: "sub_1",
-        platform: "ios",
-        deviceLabel: "Sawyer's iPhone",
-        createdAt: 1_000,
-        lastSeenAt: 1_000,
-        tokenSuffix: "suffix",
-      },
-    ]),
-  };
-
-  return api;
-}
+import { PUSH_NOTIFICATIONS_PLUGIN_DISABLED_STATUS } from "./push-subscriptions-api";
 
 const profile = {
   id: "p1",
@@ -94,10 +23,10 @@ const profile = {
   mode: "direct",
 } as const;
 
-function setup(moduleOptions?: FakeModuleOptions) {
+function setup(moduleOptions?: FakePushModuleOptions) {
   const store = createPushStore(createMemoryPushStorage());
-  const notifications = fakeModule(moduleOptions);
-  const api = fakeApi();
+  const notifications = createFakePushModule(moduleOptions);
+  const api = createFakePushApi("ios");
   let clock = 1_000;
 
   const deps = {

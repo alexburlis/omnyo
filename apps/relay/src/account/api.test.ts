@@ -7,8 +7,11 @@ import {
   machine,
   server,
   sha256Hex,
-  user,
 } from "@omnyo/connect-db";
+import {
+  type AccountDepsHarness,
+  createAccountDepsHarness,
+} from "../../test/helpers/account-harness.js";
 import { liveMachineByHash } from "../gate/resolve.js";
 import {
   type AccountRevocation,
@@ -31,34 +34,21 @@ import {
   revokeMachine,
   MAX_DEVICE_PAIRINGS_PER_SERVER_PER_DAY,
 } from "./api.js";
-import { openRelayDatabase, type RelayDatabase, type RelayDb } from "../db.js";
-import { sourceMigrationDirectories } from "../migrations.js";
+import type { RelayDb } from "../db.js";
 
-let database: RelayDatabase;
+let harness: AccountDepsHarness;
 
 let db: RelayDb;
 
-let closeTunnel: ReturnType<typeof vi.fn<(subdomain: string) => Promise<void>>>;
+let closeTunnel: AccountDepsHarness["closeTunnel"];
 
 let deps: Deps;
 
 let revocations: AccountRevocation[];
 
 beforeEach(() => {
-  database = openRelayDatabase(":memory:", sourceMigrationDirectories());
-  db = database.db;
-  revocations = [];
-  closeTunnel = vi.fn<(subdomain: string) => Promise<void>>(async () => {});
-  deps = {
-    db,
-    appUrl: "https://relay.example",
-    serverUrlTemplate: "https://{label}.relay.example",
-    closeTunnel,
-    recordRevocation: (revocation) => {
-      revocations.push(revocation);
-    },
-    tunnelConnected: null,
-  };
+  harness = createAccountDepsHarness();
+  ({ db, closeTunnel, deps, revocations } = harness);
 });
 
 describe("resolveServerUrlTemplate", () => {
@@ -85,23 +75,11 @@ describe("resolveServerUrlTemplate", () => {
 });
 
 afterEach(() => {
-  database.close();
+  harness.close();
 });
 
-function seedUser(id: string, githubLogin?: string): void {
-  const now = new Date();
-  db.insert(user)
-    .values({
-      id,
-      name: "Test",
-      email: `${id}@example.com`,
-      emailVerified: true,
-      githubLogin: githubLogin ?? null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
-}
+const seedUser = (id: string, githubLogin?: string): void =>
+  harness.seedUser(id, { githubLogin, name: "Test" });
 
 describe("claimHandle", () => {
   it("creates the profile and the primary server (subdomain = handle)", async () => {

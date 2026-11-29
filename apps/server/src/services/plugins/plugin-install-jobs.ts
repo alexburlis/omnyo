@@ -4,7 +4,10 @@ import type {
   PluginInstallJobTarget,
 } from "@omnyo/server-contract";
 import { runCancellableInstall } from "./install-cancellation.js";
-import { createSingleRunnerJobQueue } from "./single-runner-job-queue.js";
+import {
+  createSingleRunnerJobQueue,
+  jobErrorMessage,
+} from "./single-runner-job-queue.js";
 
 type ActiveState = "queued" | "running" | "cancelling";
 
@@ -48,7 +51,6 @@ export function createPluginInstallJobs(deps: {
   const queue = createSingleRunnerJobQueue<PluginInstallJob, InstallJobExtra>({
     notifyChanged: deps.notifyChanged,
     now: deps.now,
-    isQueued: (job) => job.state === "queued",
     isActive,
     execute(entry, update) {
       const base = {
@@ -71,7 +73,7 @@ export function createPluginInstallJobs(deps: {
               : {
                   ...base,
                   state: "failed",
-                  error: error instanceof Error ? error.message : String(error),
+                  error: jobErrorMessage(error),
                 },
           ),
       );
@@ -86,9 +88,9 @@ export function createPluginInstallJobs(deps: {
         extra: { run, controller: new AbortController() },
       });
     },
-    settled: (id) => queue.settled(id),
-    get: (id) => queue.get(id),
-    list: () => queue.list(),
+    settled: queue.settled,
+    get: queue.get,
+    list: queue.list,
     cancel(id) {
       const entry = queue.getEntry(id);
 

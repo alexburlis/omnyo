@@ -38,7 +38,8 @@ import type { PluginService } from "../services/plugins/plugin-service.js";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
 import {
-  getGateAuthKind,
+  assertNotMachineGate,
+  isMachineCredentialRequest,
   type GateAuthHeaderReader,
 } from "../request-context.js";
 import {
@@ -101,13 +102,7 @@ function requireMutableHost(deps: AppDeps, hostId: string) {
 }
 
 function assertHostManagementAllowed(context: GateAuthHeaderReader): void {
-  if (getGateAuthKind(context) === "machine") {
-    throw new ApiError(
-      403,
-      "machine_host_management_forbidden",
-      "Machine credentials cannot manage hosts",
-    );
-  }
+  assertNotMachineGate(context, "manage hosts");
 }
 
 function assertNotServerMachine(deps: AppDeps, hostId: string): void {
@@ -167,14 +162,9 @@ export function registerHostRoutes(
 
   const routes = publicApiRoutes.hosts;
   post(routes.convertToDirect, async (context) => {
-    assertHostManagementAllowed(context);
-
-    if (context.req.header("authorization") !== undefined)
-      throw new ApiError(
-        403,
-        "machine_host_management_forbidden",
-        "Machine credentials cannot manage hosts",
-      );
+    assertNotMachineGate(context, "manage hosts", {
+      forbidAuthorization: true,
+    });
 
     return context.json(await convertToDirect(deps, context.req.param("id")));
   });
@@ -219,16 +209,16 @@ export function registerHostRoutes(
     return context.json({
       ...host,
       connectMachineId: requireMutableHost(deps, hostId).connectMachineId,
-      directAccess:
-        getGateAuthKind(context) === "machine" ||
-        context.req.header("authorization") !== undefined
-          ? {
-              status: "unavailable" as const,
-              code: "machine_host_management_forbidden",
-              message:
-                "Machine credentials cannot inspect direct access ownership",
-            }
-          : await directAccessStatus(deps, hostId),
+      directAccess: isMachineCredentialRequest(context, {
+        forbidAuthorization: true,
+      })
+        ? {
+            status: "unavailable" as const,
+            code: "machine_host_management_forbidden",
+            message:
+              "Machine credentials cannot inspect direct access ownership",
+          }
+        : await directAccessStatus(deps, hostId),
       threadStorageRootPath:
         session === null
           ? null

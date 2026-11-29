@@ -1,4 +1,5 @@
 import type { TimelineRow } from "@omnyo/server-contract";
+import { ThreadHistoryCacheRegistry } from "./thread-history-cache-registry.js";
 import {
   isExternalUserBoundaryForTurn,
   type ExternalUserBoundaryMessage,
@@ -42,10 +43,9 @@ const GROUPING_CONTEXT_ENTRIES_PER_KEY = 4;
 
 const GROUPING_CONTEXT_REUSE_SEQUENCE_SPAN = 1024;
 
-const orderingContexts = new WeakMap<
-  DbConnection,
+const orderingContexts = new ThreadHistoryCacheRegistry<
   Map<string, TimelineGroupingContextEntry[]>
->();
+>(() => new Map());
 
 export function clearTimelineOrderingContextCache(db: DbConnection): void {
   orderingContexts.delete(db);
@@ -111,12 +111,7 @@ export function getTimelineGroupingContext(
   db: DbConnection,
   args: TimelineGroupingContextArgs,
 ): TimelineGroupingContext {
-  let cache = orderingContexts.get(db);
-
-  if (cache === undefined) {
-    cache = new Map();
-    orderingContexts.set(db, cache);
-  }
+  const cache = orderingContexts.getOrCreate(db);
 
   const key = JSON.stringify([args.threadId, args.sequenceStart]);
   const generation = getThreadHistoryEpoch(db, args.threadId);

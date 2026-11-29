@@ -5,6 +5,7 @@ import {
   reasoningLevelValues,
   type ReasoningLevel,
 } from "@omnyo/domain";
+import type { OmnyoSdk } from "@omnyo/sdk/node";
 import { noteJsonPayloadWritten } from "../cli-error-output.js";
 import type { ResolvedId } from "../context-env.js";
 
@@ -26,6 +27,74 @@ export function outputJson(opts: JsonOutputOptions, data: unknown): boolean {
   noteJsonPayloadWritten();
 
   return true;
+}
+
+export function renderResult<T>(
+  opts: JsonOutputOptions,
+  data: T,
+  renderText: (data: T) => void = (value) => {
+    console.log(JSON.stringify(value, null, 2));
+  },
+): void {
+  if (!outputJson(opts, data)) renderText(data);
+}
+
+export function sdkAction<TArgs extends readonly unknown[]>(
+  getUrl: () => string,
+  fn: (sdk: OmnyoSdk, ...args: TArgs) => Promise<void>,
+): (...args: TArgs) => Promise<void> {
+  return async (...args) => {
+    const [{ action }, { createCliOmnyoSdk }] = await Promise.all([
+      import("../action.js"),
+      import("../client.js"),
+    ]);
+
+    return action((...innerArgs: TArgs) =>
+      fn(createCliOmnyoSdk(getUrl()), ...innerArgs),
+    )(...args);
+  };
+}
+
+export function validateDigitsOnly(
+  value: string | undefined,
+  optionName: string,
+): void {
+  if (value !== undefined && !/^\d+$/u.test(value)) {
+    throw new Error(`${optionName} must contain only digits.`);
+  }
+}
+
+export function parseNonNegativeIntegerOption(
+  value: string | undefined,
+  optionName: string,
+): number | undefined;
+export function parseNonNegativeIntegerOption(
+  value: string | undefined,
+  optionName: string,
+  fallback: number,
+): number;
+export function parseNonNegativeIntegerOption(
+  value: string | undefined,
+  optionName: string,
+  fallback?: number,
+): number | undefined {
+  if (value === undefined) return fallback;
+
+  if (!/^\d+$/u.test(value)) {
+    throw new Error(`${optionName} must be a non-negative integer.`);
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isSafeInteger(parsed)) {
+    throw new Error(`${optionName} must be a non-negative integer.`);
+  }
+
+  return parsed;
+}
+
+export function booleanQueryValue(value: boolean): "true" | "false" {
+  return value ? "true" : "false";
 }
 
 export function collectOption(value: string, previous: string[]): string[] {

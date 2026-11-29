@@ -57,7 +57,7 @@ import {
   requireConnectedHostSession,
   requirePublicThread,
 } from "../../services/lib/entity-lookup.js";
-import { parseSafeRelativeRoutePath } from "../relative-route-path.js";
+import { parseSafeRelativeRoutePath } from "../route-helpers.js";
 import { resolvePromptAttachmentReferences } from "../../services/projects/attachments.js";
 import {
   compactThreadContext,

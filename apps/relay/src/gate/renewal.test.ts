@@ -10,7 +10,7 @@ import {
   cookieValue,
   send,
   startHarness,
-} from "./gate-test-harness.js";
+} from "../../test/gate-test-harness.js";
 import { AUTHORIZE_PATH } from "./handshake.js";
 import { GATE_REAUTH_HEADER } from "./protocol-headers.js";
 import { GATE_KEY_LABEL, derivePurposeKey } from "./signed-token.js";

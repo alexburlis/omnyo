@@ -9,7 +9,6 @@ import { createDeferredPromise } from "@omnyo/test-helpers";
 import { resolveGitCheckoutAvailability } from "../../src/services/environments/provider-availability.js";
 import { invalidateEnvironmentProviderMachineAvailability } from "../../src/services/environments/provider-machine-availability.js";
 import {
-  providerOperations,
   type TestEnvironmentProviderContext,
   type TestProviderDecision,
 } from "../helpers/provider-decisions.js";
@@ -30,33 +29,19 @@ import {
   updateHost,
 } from "@omnyo/db";
 import { PERSONAL_PROJECT_ID, type JsonValue } from "@omnyo/domain";
-import type {
-  PluginDispatchEnvironmentIntent,
-  PluginEnvironmentProviderDeclaration,
-  PluginEnvironmentValidateDecision,
-  PluginHookName,
-} from "@omnyo/plugin-sdk";
+import type { PluginEnvironmentValidateDecision } from "@omnyo/plugin-sdk";
 import type { PluginEnvironmentProviderValidateContext } from "@omnyo/plugin-sdk/environment-provider";
 import type { PluginMachineProviderCreateContext } from "@omnyo/plugin-sdk/machine-provider";
-import {
-  validatePluginEnvironmentProviderDeclaration,
-  validatePluginMachineProviderDeclaration,
-} from "@omnyo/plugin-sdk/internal/host-policy";
+import { validatePluginMachineProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ApiError } from "../../src/errors.js";
 import {
   listEnvironmentProviders,
   setPluginEnvironmentProviderBridge,
-  type PluginEnvironmentCompositionRecord,
-  type PluginEnvironmentProviderRecord,
 } from "../../src/services/plugins/plugin-environment-provider-registry.js";
 import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
-import {
-  invokePluginInline,
-  setPluginHookProvider,
-  type PluginHookRegistration,
-} from "../../src/services/plugins/plugin-hook-registry.js";
+import { setPluginHookProvider } from "../../src/services/plugins/plugin-hook-registry.js";
 import { attemptDispatch } from "../../src/services/threads/dispatch-attempt.js";
 import { advanceThreadProvisioning } from "../../src/services/threads/thread-provisioning.js";
 import { setPluginThreadEventEmitter } from "../../src/services/plugins/plugin-thread-events.js";
@@ -87,7 +72,15 @@ import {
   seedThread,
   seedThreadRuntimeState,
 } from "../helpers/seed.js";
-import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+import {
+  installCompositionMachine,
+  installEnvironmentIntentProbe,
+  installEnvironmentTarget as installTarget,
+  installEnvironmentTargets as installTargets,
+  seedEnvironmentTargetFixture as seedTargetFixture,
+} from "../helpers/provider-fixture.js";
+import type { TestAppHarness } from "../helpers/test-app.js";
+import { withTestHarness } from "../helpers/test-app.js";
 
 const WORKSPACE_PATH = "/tmp/environment-providers-project";
 
@@ -95,98 +88,10 @@ const PLUGIN_ID = "sandbox";
 
 const PROVIDER_ID = "container";
 
-interface FakeTarget {
-  id?: string;
-  remove?: PluginEnvironmentProviderDeclaration["remove"];
-  provision: (
-    context: TestEnvironmentProviderContext,
-  ) => TestProviderDecision | Promise<TestProviderDecision>;
-  requiresProjectCheckout?: boolean;
-  requiresGitCheckout?: boolean;
-  requiresGitRemote?: boolean;
-  requiresProjectless?: boolean;
-  inputs?: z.ZodType;
-  validate?: (
-    context: PluginEnvironmentProviderValidateContext,
-  ) =>
-    | PluginEnvironmentValidateDecision
-    | Promise<PluginEnvironmentValidateDecision>;
-  availability?: PluginEnvironmentProviderDeclaration["availability"];
-}
-
 const CONTAINER_INPUTS = z.object({
   image: z.string().min(1),
   cpus: z.number().int().positive().default(2),
 });
-
-function installTargets(
-  fakes: FakeTarget[],
-  compositions: PluginEnvironmentCompositionRecord[] = [],
-): void {
-  const records: PluginEnvironmentProviderRecord[] = fakes.map((fake) => ({
-    pluginId: PLUGIN_ID,
-    provider: validatePluginEnvironmentProviderDeclaration({
-      id: fake.id ?? PROVIDER_ID,
-      displayName: "Fake container",
-      description: "Prepare a workspace for this thread.",
-      icon: "Folder",
-      requires: {
-        projectCheckout: fake.requiresProjectCheckout ?? false,
-        gitCheckout: fake.requiresGitCheckout ?? false,
-        gitRemote: fake.requiresGitRemote ?? false,
-        projectless: fake.requiresProjectless ?? false,
-      },
-      ...(fake.inputs === undefined ? {} : { inputs: fake.inputs }),
-      ...(fake.validate === undefined ? {} : { validate: fake.validate }),
-      ...(fake.availability === undefined
-        ? {}
-        : { availability: fake.availability }),
-      ...providerOperations(fake.provision),
-      ...(fake.remove === undefined ? {} : { remove: fake.remove }),
-    }),
-  }));
-
-  setPluginEnvironmentProviderBridge({
-    listEnvironmentCompositions: () => compositions,
-    listEnvironmentProviders: () => records,
-    getEnvironmentProvider: (id) =>
-      records.find((record) => record.provider.id === id),
-    invokeProvider: (_pluginId, _label, run) => invokePluginInline(run),
-    decisionTimeoutMs: 10_000,
-  });
-}
-
-function installTarget(fake: FakeTarget | null): void {
-  installTargets(fake === null ? [] : [fake]);
-}
-
-function installEnvironmentIntentProbe(): PluginDispatchEnvironmentIntent[] {
-  const environmentIntents: PluginDispatchEnvironmentIntent[] = [];
-
-  const registry: {
-    [K in PluginHookName]: PluginHookRegistration<K>[];
-  } = { "message.dispatch": [] };
-
-  registry["message.dispatch"].push({
-    pluginId: "observer",
-    handler: (context) => {
-      if (context.environmentIntent !== null)
-        environmentIntents.push(context.environmentIntent);
-
-      return { action: "proceed" } as const;
-    },
-  });
-  setPluginHookProvider({
-    listHooks: (hook) => registry[hook],
-    invokeHook: async (_pluginId, _label, run) => ({
-      ok: true,
-      value: await run(),
-    }),
-    decisionTimeoutMs: 10_000,
-  });
-
-  return environmentIntents;
-}
 
 afterEach(() => {
   clearAllThreadProvisionSchedules();
@@ -195,91 +100,7 @@ afterEach(() => {
   setPluginHookProvider(undefined);
 });
 
-function seedTargetFixture(
-  harness: TestAppHarness,
-  hostId: string,
-  args: { environmentProviderId?: string } = {},
-) {
-  const { host, session } = seedHostSession(harness.deps, { id: hostId });
-
-  const { project } = seedProjectWithSource(harness.deps, {
-    hostId: host.id,
-    path: WORKSPACE_PATH,
-  });
-
-  const environment = seedEnvironment(harness.deps, {
-    hostId: host.id,
-    projectId: project.id,
-    path: WORKSPACE_PATH,
-    ...(args.environmentProviderId === undefined
-      ? {}
-      : {
-          environmentProviderId: args.environmentProviderId,
-          environmentProviderPluginId: PLUGIN_ID,
-        }),
-  });
-
-  return { environment, host, project, session };
-}
-
 describe("machine and environment provider composition", () => {
-  function installCompositionMachine(
-    create: (
-      context: PluginMachineProviderCreateContext,
-    ) => Promise<
-      | { status: "created"; name: string; resource: Record<string, never> }
-      | { status: "failed"; message: string }
-    >,
-    inputs?: z.ZodType,
-  ): void {
-    const machine = {
-      pluginId: "cloud",
-      provider: validatePluginMachineProviderDeclaration({
-        description: "Provision a test machine.",
-        icon: "Terminal",
-        id: "test-machine",
-        displayName: "Test machine",
-        ...(inputs === undefined ? {} : { inputs }),
-        create,
-        reconcileCleanup: async () => ({ status: "removed" as const }),
-        remove: async () => ({ status: "removed" as const }),
-      }),
-    };
-
-    setPluginMachineProviderBridge({
-      listMachineProviders: () => [machine],
-      getMachineProvider: (id) =>
-        id === machine.provider.id ? machine : undefined,
-      invokeProvider: async (_pluginId, _label, run) => ({
-        ok: true,
-        value: await run(),
-      }),
-      decisionTimeoutMs: 10_000,
-    });
-    installTargets(
-      [
-        {
-          id: "project-checkout",
-          requiresProjectCheckout: true,
-          provision: () => ({ action: "wait", reason: "Waiting" }),
-        },
-      ],
-      [
-        {
-          pluginId: "cloud",
-          composition: {
-            id: "test-sandbox",
-            displayName: "Test sandbox",
-            description: "Prepare a workspace for this thread.",
-            icon: "Cloud",
-            machineProviderId: "test-machine",
-            environmentProviderId: "project-checkout",
-          },
-        },
-      ],
-    );
-  }
-
   it("shows a machine bootstrap failure in the provisioning transcript", async () => {
     await withTestHarness(async (harness) => {
       const { host } = seedHostSession(harness.deps, {

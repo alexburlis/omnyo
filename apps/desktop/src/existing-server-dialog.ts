@@ -3,7 +3,7 @@ import { escapeHtmlText } from "@omnyo/text-utils";
 import {
   createDesktopDialogWindow,
   DESKTOP_DIALOG_BASE_CSS,
-  showDesktopDialogHtml,
+  runDesktopModalDialog,
 } from "./desktop-dialog-window.js";
 import {
   OMNYO_DESKTOP_EXISTING_SERVER_DIALOG_CHOOSE_CHANNEL,
@@ -198,59 +198,42 @@ export function openExistingServerDialog(
     width: 460,
   });
 
-  return new Promise<ExistingServerDialogChoice>((resolvePromise) => {
-    let settled = false;
+  return runDesktopModalDialog<ExistingServerDialogChoice>({
+    dialogWindow,
+    closedResult: "quit",
+    html: renderExistingServerDialogHtml({
+      details: args.details,
+      now: new Date(),
+      serverUrl: args.serverUrl,
+    }),
+    setup(finish) {
+      function handleChoose(
+        event: { sender: { id: number } },
+        payload: unknown,
+      ): void {
+        if (event.sender.id !== dialogWindow.webContents.id) {
+          return;
+        }
 
-    function finish(choice: ExistingServerDialogChoice): void {
-      if (settled) {
-        return;
+        const parsed =
+          existingServerDialogChooseRequestSchema.safeParse(payload);
+
+        if (parsed.success) {
+          finish(parsed.data.choice);
+        }
       }
 
-      settled = true;
-      ipcMain.removeListener(
+      ipcMain.on(
         OMNYO_DESKTOP_EXISTING_SERVER_DIALOG_CHOOSE_CHANNEL,
         handleChoose,
       );
 
-      if (!dialogWindow.isDestroyed()) {
-        dialogWindow.close();
-      }
-
-      resolvePromise(choice);
-    }
-
-    function handleChoose(
-      event: { sender: { id: number } },
-      payload: unknown,
-    ): void {
-      if (event.sender.id !== dialogWindow.webContents.id) {
-        return;
-      }
-
-      const parsed = existingServerDialogChooseRequestSchema.safeParse(payload);
-
-      if (!parsed.success) {
-        return;
-      }
-
-      finish(parsed.data.choice);
-    }
-
-    ipcMain.on(
-      OMNYO_DESKTOP_EXISTING_SERVER_DIALOG_CHOOSE_CHANNEL,
-      handleChoose,
-    );
-    dialogWindow.on("closed", () => {
-      finish("quit");
-    });
-
-    showDesktopDialogHtml(
-      dialogWindow,
-      renderExistingServerDialogHtml({
-        details: args.details,
-        now: new Date(),
-        serverUrl: args.serverUrl,
-      }),
-    );
+      return () => {
+        ipcMain.removeListener(
+          OMNYO_DESKTOP_EXISTING_SERVER_DIALOG_CHOOSE_CHANNEL,
+          handleChoose,
+        );
+      };
+    },
   });
 }

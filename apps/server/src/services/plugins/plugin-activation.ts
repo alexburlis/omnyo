@@ -11,7 +11,6 @@ import {
   upsertInstalledPlugin,
   type InstalledPluginRow,
   type PluginExactResolution,
-  type PluginProvenance,
   type PluginSourceIntent,
   type PluginStateSnapshotRow,
 } from "@omnyo/db";
@@ -26,7 +25,7 @@ import {
   pluginArtifactStorageRoot,
 } from "./plugin-artifact-gc.js";
 import type { PluginRuntimeStatus } from "@omnyo/server-contract";
-import type { PluginServiceDeps } from "./plugin-service-internal.js";
+import type { PluginSubsystemContext } from "./plugin-service-internal.js";
 import type { PluginManifest } from "./manifest.js";
 import { isServerRestartDraining } from "../system/server-update-drain.js";
 
@@ -37,44 +36,7 @@ export class PluginActivationRolledBackError extends Error {
   }
 }
 
-interface PluginActivationContext {
-  deps: PluginServiceDeps;
-  now: () => number;
-  artifactRetentionMs: number;
-  stabilizationWindowMs: number;
-  scheduleStabilizationWindow: (
-    durationMs: number,
-    onElapsed: () => void,
-  ) => () => void;
-  stabilizingPluginIds: Set<string>;
-  statuses: Map<string, { status: PluginRuntimeStatus; detail: string | null }>;
-  statusListeners: Map<
-    string,
-    Set<(status: PluginRuntimeStatus, detail: string | null) => void>
-  >;
-  withArtifactLock: <T>(key: string, fn: () => Promise<T>) => Promise<T>;
-  withLifecycleLock: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
-  disposeOne: (id: string) => Promise<void>;
-  disposeForReplacement: (id: string) => Promise<void>;
-  loadOne: (row: InstalledPluginRow) => Promise<string | null>;
-  restoreRegistration: (row: InstalledPluginRow) => void;
-  provenanceForRow: (row: InstalledPluginRow) => PluginProvenance;
-  registrationMatchesForActivation: (
-    current: InstalledPluginRow,
-    expected: InstalledPluginRow,
-  ) => boolean;
-  emptyPluginUpdateState: () => {
-    readonly lastCheckAt: null;
-    readonly availableCompatibleVersion: null;
-    readonly newestIncompatibleVersion: null;
-    readonly statusDetail: null;
-  };
-  sourceFingerprint: (row: InstalledPluginRow) => string;
-  syncCliSkill: () => Promise<void>;
-  notifyPluginsChanged: () => void;
-}
-
-export function createPluginActivation(context: PluginActivationContext) {
+export function createPluginActivation(context: PluginSubsystemContext) {
   const {
     deps,
     now,
@@ -89,14 +51,26 @@ export function createPluginActivation(context: PluginActivationContext) {
     disposeOne,
     disposeForReplacement,
     loadOne,
-    restoreRegistration,
-    provenanceForRow,
-    registrationMatchesForActivation,
-    emptyPluginUpdateState,
-    sourceFingerprint,
     syncCliSkill,
     notifyPluginsChanged,
   } = context;
+
+  const restoreRegistration = (row: InstalledPluginRow) =>
+    context.registration.restoreRegistration(row);
+
+  const provenanceForRow = (row: InstalledPluginRow) =>
+    context.registration.provenanceForRow(row);
+
+  const registrationMatchesForActivation = (
+    current: InstalledPluginRow,
+    expected: InstalledPluginRow,
+  ) => context.registration.registrationMatchesForActivation(current, expected);
+
+  const emptyPluginUpdateState = () =>
+    context.registration.emptyPluginUpdateState();
+
+  const sourceFingerprint = (row: InstalledPluginRow) =>
+    context.registration.sourceFingerprint(row);
 
   const logger = deps.logger;
 

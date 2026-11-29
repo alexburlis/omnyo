@@ -18,8 +18,8 @@ import {
   user,
 } from "@omnyo/connect-db";
 import { WebSocket } from "ws";
-import { createRelayAuth } from "../auth/index.js";
-import { type RelayConfig, parseRelayConfig } from "../config.js";
+import { createRelayAuth } from "../src/auth/index.js";
+import { type RelayConfig, parseRelayConfig } from "../src/config.js";
 import type {
   AuthService,
   LogFieldValue,
@@ -31,21 +31,21 @@ import type {
   TunnelRegistry,
   TunnelWsOpenResult,
   TunnelWsRequest,
-} from "../contracts.js";
-import { type RelayDatabase, openRelayDatabase } from "../db.js";
-import { createEgressCounter } from "../egress.js";
-import { sourceMigrationDirectories } from "../migrations.js";
-import { createClientIpSource } from "../net/client-ip.js";
-import { createRelayRateLimiters } from "../rate-limit.js";
-import { readCookie } from "./cookies.js";
-import { type Gate, createGate } from "./gate.js";
-import { createGateNodeHandlers } from "./node.js";
-import { TUNNEL_OFFLINE_HEADER } from "./protocol-headers.js";
+} from "../src/contracts.js";
+import { type RelayDatabase, openRelayDatabase } from "../src/db.js";
+import { createEgressCounter } from "../src/egress.js";
+import { sourceMigrationDirectories } from "../src/migrations.js";
+import { createClientIpSource } from "../src/net/client-ip.js";
+import { createRelayRateLimiters } from "../src/rate-limit.js";
+import { readCookie } from "../src/gate/cookies.js";
+import { type Gate, createGate } from "../src/gate/gate.js";
+import { createGateNodeHandlers } from "../src/gate/node.js";
+import { TUNNEL_OFFLINE_HEADER } from "../src/gate/protocol-headers.js";
 import {
   type RevocationJournal,
   createRevocationJournal,
-} from "./revocation.js";
-import { randomToken } from "./signed-token.js";
+} from "../src/gate/revocation.js";
+import { randomToken } from "../src/gate/signed-token.js";
 
 export const BASE_DOMAIN = "relay.test";
 

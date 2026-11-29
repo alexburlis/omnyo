@@ -1,15 +1,19 @@
 import type { DesktopSession } from "@omnyo/connect-client";
 import { QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  ConnectServerProfile,
-  DirectServerProfile,
-} from "../profiles/profile";
-import type { AppStateLike, AppStateStatusLike } from "../realtime/app-state";
 import {
   createFakeSocketFactory,
   type FakeSocket,
-} from "../realtime/fake-socket";
+} from "../../../test/helpers/fake-socket";
+import {
+  CONNECT_PROFILE as connect,
+  createFakeAppState,
+  createSessionCookie as sessionCookie,
+  DIRECT_PROFILE as direct,
+  flushMicrotasks as flush,
+  okJsonResponse,
+  signInHtmlResponse as signInPage,
+} from "../../../test/helpers/mobile-kit";
 import type { RealtimeSocketFactory } from "../realtime/socket";
 import { createProfileClientRegistry } from "../sdk/client-registry";
 import type { StoredSession } from "../session/session-cache";
@@ -23,46 +27,6 @@ import {
   CONNECT_FAILURE_VERIFY_INTERVAL_MS,
   createActiveProfileConnector,
 } from "./active-profile-connector";
-
-const direct: DirectServerProfile = {
-  id: "d1",
-  mode: "direct",
-  serverUrl: "http://127.0.0.1:41999",
-  label: "Simulator",
-  createdAt: 0,
-};
-
-const connect: ConnectServerProfile = {
-  id: "c1",
-  mode: "connect",
-  serverUrl: "https://bee.example.test",
-  label: "bee",
-  handle: "bee",
-  credential: "bbcm_one",
-  createdAt: 0,
-};
-
-function fakeAppState(): AppStateLike & {
-  emit(state: AppStateStatusLike): void;
-} {
-  const handlers = new Set<(state: AppStateStatusLike) => void>();
-
-  return {
-    currentState: "active",
-    addEventListener(_type, handler) {
-      handlers.add(handler);
-
-      return {
-        remove: () => {
-          handlers.delete(handler);
-        },
-      };
-    },
-    emit(state) {
-      for (const handler of handlers) handler(state);
-    },
-  };
-}
 
 interface SetupOptions {
   fallbackResponse?: () => Response;
@@ -97,7 +61,7 @@ function setup(options: SetupOptions = {}) {
     },
   });
 
-  const appState = fakeAppState();
+  const appState = createFakeAppState();
   const fetchSession = vi.fn<() => Promise<DesktopSession>>();
   const schedulers: ReturnType<typeof createSessionScheduler>[] = [];
 
@@ -122,12 +86,6 @@ function setup(options: SetupOptions = {}) {
     },
   });
 
-  const changes: string[] = [];
-  connector.subscribe(() => {
-    const snap = connector.getSnapshot();
-    changes.push(snap ? `${snap.profile.id}:${snap.session.status}` : "none");
-  });
-
   return {
     sockets,
     registry,
@@ -138,28 +96,6 @@ function setup(options: SetupOptions = {}) {
     schedulers,
     connector,
   };
-}
-
-function signInPage(): Response {
-  return new Response("<html>sign in</html>", {
-    status: 401,
-    headers: { "content-type": "text/html" },
-  });
-}
-
-function sessionCookie(value: string): DesktopSession {
-  return {
-    cookie: {
-      name: "omnyo_desktop_session",
-      value,
-      domain: ".example.test",
-      expiresAt: Date.now() + 3_600_000,
-    },
-  };
-}
-
-async function flush(): Promise<void> {
-  for (let i = 0; i < 10; i += 1) await Promise.resolve();
 }
 
 async function settle(): Promise<void> {
@@ -233,14 +169,7 @@ describe("createActiveProfileConnector", () => {
     expect(connector.getSnapshot()?.session.status).toBe("authenticating");
     expect(sockets.sockets).toHaveLength(0);
 
-    resolveSession({
-      cookie: {
-        name: "omnyo_desktop_session",
-        value: "s",
-        domain: ".example.test",
-        expiresAt: Date.now() + 3_600_000,
-      },
-    });
+    resolveSession(sessionCookie("s"));
     await flush();
     expect(connector.getSnapshot()?.session.status).toBe("authenticated");
     expect(sockets.sockets).toHaveLength(1);
@@ -249,14 +178,7 @@ describe("createActiveProfileConnector", () => {
 
   it("closes the socket and stops when the credential is rejected, and rebuilds on a new credential", async () => {
     const { sockets, fetchSession, schedulers, connector } = setup();
-    fetchSession.mockResolvedValueOnce({
-      cookie: {
-        name: "omnyo_desktop_session",
-        value: "s",
-        domain: ".example.test",
-        expiresAt: Date.now() + 3_600_000,
-      },
-    });
+    fetchSession.mockResolvedValueOnce(sessionCookie("s"));
     connector.activate(connect);
     await flush();
     sockets.latest().open();
@@ -270,14 +192,7 @@ describe("createActiveProfileConnector", () => {
     expect(sockets.latest().closes).toHaveLength(1);
     expect(sockets.sockets).toHaveLength(1);
 
-    fetchSession.mockResolvedValueOnce({
-      cookie: {
-        name: "omnyo_desktop_session",
-        value: "s2",
-        domain: ".example.test",
-        expiresAt: Date.now() + 3_600_000,
-      },
-    });
+    fetchSession.mockResolvedValueOnce(sessionCookie("s2"));
     connector.activate({ ...connect, credential: "bbcm_two" });
     await flush();
     expect(schedulers).toHaveLength(2);
@@ -331,12 +246,7 @@ describe("createActiveProfileConnector", () => {
 
     vi.advanceTimersByTime(AUTH_FAILURE_VERIFY_DEBOUNCE_MS);
     fetchSession.mockResolvedValueOnce(sessionCookie("s2"));
-    fetchResponses.push(
-      new Response("<html>sign in</html>", {
-        status: 401,
-        headers: { "content-type": "text/html" },
-      }),
-    );
+    fetchResponses.push(signInPage());
     const client = registry.getClientForProfile(connect);
     await expect(client.sdk.system.config()).rejects.toMatchObject({
       status: 401,
@@ -382,12 +292,7 @@ describe("createActiveProfileConnector", () => {
     await flush();
     const client = registry.getClientForProfile(connect);
 
-    fetchResponses.push(
-      new Response("<html>sign in</html>", {
-        status: 401,
-        headers: { "content-type": "text/html" },
-      }),
-    );
+    fetchResponses.push(signInPage());
 
     const observer = new QueryObserver(client.queryClient, {
       queryKey: ["system-config"],
@@ -404,12 +309,7 @@ describe("createActiveProfileConnector", () => {
     expect(observer.getCurrentResult().status).toBe("error");
     expect(fetchSession).toHaveBeenCalledTimes(1);
 
-    fetchResponses.push(
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
+    fetchResponses.push(okJsonResponse());
     resolveSession(sessionCookie("s1"));
     await flush();
     expect(connector.getSnapshot()?.session.status).toBe("authenticated");
@@ -428,12 +328,7 @@ describe("createActiveProfileConnector", () => {
     const client = registry.getClientForProfile(connect);
     expect(fetchSession).toHaveBeenCalledTimes(1);
 
-    fetchResponses.push(
-      new Response("<html>sign in</html>", {
-        status: 401,
-        headers: { "content-type": "text/html" },
-      }),
-    );
+    fetchResponses.push(signInPage());
 
     const observer = new QueryObserver(client.queryClient, {
       queryKey: ["system-config"],
@@ -445,12 +340,7 @@ describe("createActiveProfileConnector", () => {
     expect(observer.getCurrentResult().status).toBe("error");
     expect(fetchSession).toHaveBeenCalledTimes(1);
 
-    fetchResponses.push(
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
+    fetchResponses.push(okJsonResponse());
     await vi.advanceTimersByTimeAsync(AUTH_FAILURE_REFETCH_DELAY_MS);
     expect(observer.getCurrentResult().status).toBe("success");
     expect(fetchSession).toHaveBeenCalledTimes(1);
@@ -589,14 +479,7 @@ describe("createActiveProfileConnector", () => {
     connector.activate(direct);
     expect(sockets.sockets).toHaveLength(1);
 
-    resolveSession({
-      cookie: {
-        name: "omnyo_desktop_session",
-        value: "s",
-        domain: ".example.test",
-        expiresAt: Date.now() + 3_600_000,
-      },
-    });
+    resolveSession(sessionCookie("s"));
     await flush();
     expect(sockets.sockets).toHaveLength(1);
     expect(connector.getSnapshot()?.profile.id).toBe(direct.id);

@@ -11,7 +11,7 @@ import {
   RELAY_LABEL_MIN_LENGTH,
   isClaimableRelayLabel,
 } from "../reserved-labels.js";
-import { type Harness, startHarness } from "./gate-test-harness.js";
+import { type Harness, startHarness } from "../../test/gate-test-harness.js";
 import { classifyHost } from "./host.js";
 import {
   assignMachineLabel,

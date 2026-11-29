@@ -1,23 +1,4 @@
-import { workflowImportReferenceSchema } from "@omnyo/desktop-contract";
-import {
-  TAKE_WORKFLOW_IMPORT_CHANNEL,
-  WORKFLOW_IMPORT_READY_CHANNEL,
-} from "./workflow-import-ipc.js";
-import {
-  omnyoDesktopServerChoicesSchema,
-  type OmnyoDesktopServerChoice,
-} from "@omnyo/desktop-contract";
-import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
-import { DESKTOP_NOTIFICATION_DELIVER_CHANNEL } from "./desktop-notifications-ipc.js";
-import { OMNYO_DESKTOP_SET_ATTENTION_CHANNEL } from "./desktop-attention-ipc.js";
-import { appCommandIdSchema, type AppCommandId } from "@omnyo/domain";
-import {
-  desktopBrowserCookieSyncStatusSchema,
-  desktopBrowserImportOutcomeSchema,
-  desktopBrowserImportSelectionSchema,
-  desktopBrowserImportSourceSchema,
-} from "@omnyo/host-daemon-contract";
-import { z } from "zod";
+import { appCommandIdSchema } from "@omnyo/domain";
 import {
   omnyoDesktopBrowserEvaluateResultSchema,
   omnyoDesktopBrowserFindResultSchema,
@@ -30,36 +11,40 @@ import {
   omnyoDesktopBrowserTargetSchema,
   omnyoDesktopBrowserControlStateSchema,
   omnyoDesktopBrowserRevealRequestSchema,
-  type OmnyoDesktopBrowserControlState,
-  type OmnyoDesktopClipboardContent,
-  type OmnyoDesktopBrowserRevealRequest,
   omnyoDesktopInfoSchema,
   omnyoDesktopNativeFileClassificationsSchema,
+  omnyoDesktopServerChoicesSchema,
   omnyoDesktopWindowStateSchema,
+  workflowImportReferenceSchema,
   type OmnyoDesktopApi,
-  type OmnyoDesktopAppCommandHandler,
-  type OmnyoDesktopOpenThreadHandler,
   type OmnyoDesktopBrowserApi,
-  type OmnyoDesktopBrowserFindResultHandler,
-  type OmnyoDesktopWindowFindRequest,
-  type OmnyoDesktopBrowserPageMessageHandler,
-  type OmnyoDesktopBrowserOpenTabHandler,
-  type OmnyoDesktopBrowserScopedOpenTabHandler,
-  type OmnyoDesktopBrowserFocusHandler,
-  type OmnyoDesktopBrowserSnapshotHandler,
-  type OmnyoDesktopBrowserStateHandler,
-  type OmnyoDesktopBrowserUnsubscribe,
   type OmnyoDesktopBrowserViewBounds,
+  type OmnyoDesktopClipboardContent,
   type OmnyoDesktopCloseWindowRequestHandler,
   type OmnyoDesktopInfo,
   type OmnyoDesktopInfoChangeHandler,
   type OmnyoDesktopInfoUnsubscribe,
   type OmnyoDesktopOpenNewTabHandler,
-  type OmnyoDesktopTheme,
+  type OmnyoDesktopOpenThreadHandler,
+  type OmnyoDesktopWindowFindRequest,
   type OmnyoDesktopWindowState,
   type OmnyoDesktopWindowStateChangeHandler,
   type OmnyoDesktopZoomChangeHandler,
 } from "@omnyo/desktop-contract";
+import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import { DESKTOP_NOTIFICATION_DELIVER_CHANNEL } from "./desktop-notifications-ipc.js";
+import { OMNYO_DESKTOP_SET_ATTENTION_CHANNEL } from "./desktop-attention-ipc.js";
+import {
+  TAKE_WORKFLOW_IMPORT_CHANNEL,
+  WORKFLOW_IMPORT_READY_CHANNEL,
+} from "./workflow-import-ipc.js";
+import {
+  desktopBrowserCookieSyncStatusSchema,
+  desktopBrowserImportOutcomeSchema,
+  desktopBrowserImportSelectionSchema,
+  desktopBrowserImportSourceSchema,
+} from "@omnyo/host-daemon-contract";
+import { z } from "zod";
 import {
   OMNYO_DESKTOP_CHECK_FOR_UPDATES_CHANNEL,
   OMNYO_DESKTOP_GET_INFO_CHANNEL,
@@ -150,13 +135,7 @@ function createInitialDesktopWindowState(): OmnyoDesktopWindowState {
   };
 }
 
-const serverChoiceListeners = new Set<
-  (choices: OmnyoDesktopServerChoice[]) => void
->();
-
 const listeners = new Set<OmnyoDesktopInfoChangeHandler>();
-
-const appCommandListeners = new Set<OmnyoDesktopAppCommandHandler>();
 
 const openThreadListeners = new Set<OmnyoDesktopOpenThreadHandler>();
 
@@ -166,6 +145,13 @@ const openThreadRequestSchema = z.object({
 });
 
 const windowStateListeners = new Set<OmnyoDesktopWindowStateChangeHandler>();
+
+const closeWindowRequestListeners =
+  new Set<OmnyoDesktopCloseWindowRequestHandler>();
+
+const openNewTabListeners = new Set<OmnyoDesktopOpenNewTabHandler>();
+
+const zoomListeners = new Set<OmnyoDesktopZoomChangeHandler>();
 
 let currentInfo = createInitialDesktopInfo();
 
@@ -248,38 +234,6 @@ async function invokeInstallUpdate(): Promise<void> {
   }
 }
 
-const browserStateListeners = new Set<OmnyoDesktopBrowserStateHandler>();
-
-const browserControlListeners = new Set<
-  (state: OmnyoDesktopBrowserControlState) => void
->();
-
-const browserRevealListeners = new Set<
-  (request: OmnyoDesktopBrowserRevealRequest) => void
->();
-
-const browserOpenTabListeners = new Set<OmnyoDesktopBrowserOpenTabHandler>();
-
-const browserScopedOpenTabListeners =
-  new Set<OmnyoDesktopBrowserScopedOpenTabHandler>();
-
-const browserFocusListeners = new Set<OmnyoDesktopBrowserFocusHandler>();
-
-const browserPageMessageListeners =
-  new Set<OmnyoDesktopBrowserPageMessageHandler>();
-
-const browserSnapshotListeners = new Set<OmnyoDesktopBrowserSnapshotHandler>();
-
-const browserFindResultListeners =
-  new Set<OmnyoDesktopBrowserFindResultHandler>();
-
-const closeWindowRequestListeners =
-  new Set<OmnyoDesktopCloseWindowRequestHandler>();
-
-const openNewTabListeners = new Set<OmnyoDesktopOpenNewTabHandler>();
-
-const zoomListeners = new Set<OmnyoDesktopZoomChangeHandler>();
-
 let lastZoomFactor = webFrame.getZoomFactor();
 
 function notifyZoomChangeIfChanged(): void {
@@ -296,30 +250,81 @@ function notifyZoomChangeIfChanged(): void {
   }
 }
 
-function addListener<T>(listeners: Set<T>, listener: T): () => void {
-  listeners.add(listener);
+function addListener<T>(target: Set<T>, listener: T): () => void {
+  target.add(listener);
 
   return () => {
-    listeners.delete(listener);
+    target.delete(listener);
   };
 }
 
-function forwardParsed<T>(
+async function invokeParsed<T>(
   channel: string,
   schema: z.ZodType<T>,
-  listeners: Set<(value: T) => void>,
+  ...args: unknown[]
+): Promise<T> {
+  return schema.parse(await ipcRenderer.invoke(channel, ...args));
+}
+
+function sendChannel<TArgs extends unknown[]>(
+  channel: string,
+): (...args: TArgs) => void {
+  return (...args) => {
+    ipcRenderer.send(channel, ...args);
+  };
+}
+
+function sendTabChannel(channel: string): (tabId: string) => void {
+  return (tabId) => {
+    ipcRenderer.send(channel, { tabId });
+  };
+}
+
+function onParsed<T>(
+  channel: string,
+  schema: z.ZodType<T>,
+  handle: (value: T) => void,
 ): void {
   ipcRenderer.on(channel, (_event, payload: unknown) => {
     const parsed = schema.safeParse(payload);
 
-    if (!parsed.success) {
-      return;
-    }
-
-    for (const listener of listeners) {
-      listener(parsed.data);
+    if (parsed.success) {
+      handle(parsed.data);
     }
   });
+}
+
+function subscribeChannel<T>(
+  channel: string,
+  schema: z.ZodType<T>,
+): (listener: (value: T) => void) => () => void {
+  const subscribers = new Set<(value: T) => void>();
+
+  onParsed(channel, schema, (value) => {
+    for (const listener of subscribers) {
+      listener(value);
+    }
+  });
+
+  return (listener) => addListener(subscribers, listener);
+}
+
+function subscribeSelectedChannel<T, U>(
+  channel: string,
+  schema: z.ZodType<T>,
+  select: (value: T) => U,
+): (listener: (value: U) => void) => () => void {
+  const subscribers = new Set<(value: U) => void>();
+
+  onParsed(channel, schema, (value) => {
+    const selected = select(value);
+
+    for (const listener of subscribers) {
+      listener(selected);
+    }
+  });
+
+  return (listener) => addListener(subscribers, listener);
 }
 
 function browserViewBoundsAtWindowScale(
@@ -345,159 +350,132 @@ function browserViewBoundsAtWindowScale(
   };
 }
 
+const desktopBrowserImportSourcesSchema = z.object({
+  sources: z.array(desktopBrowserImportSourceSchema),
+  recommended: desktopBrowserImportSelectionSchema.optional(),
+});
+
 const omnyoBrowserApi: OmnyoDesktopBrowserApi = {
-  async getTarget() {
-    return omnyoDesktopBrowserTargetSchema
-      .nullable()
-      .parse(await ipcRenderer.invoke(OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL));
-  },
-  async getControl(tabId) {
-    return omnyoDesktopBrowserControlStateSchema.nullable().parse(
-      await ipcRenderer.invoke(OMNYO_DESKTOP_BROWSER_GET_CONTROL_CHANNEL, {
-        tabId,
-      }),
-    );
-  },
-  releaseControl(tabId) {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_RELEASE_CONTROL_CHANNEL, { tabId });
-  },
-  onControl(listener) {
-    return addListener(browserControlListeners, listener);
-  },
-  onReveal(listener) {
-    return addListener(browserRevealListeners, listener);
-  },
-  async evaluate(request) {
-    return omnyoDesktopBrowserEvaluateResultSchema.parse(
-      await ipcRenderer.invoke(OMNYO_DESKTOP_BROWSER_EVALUATE_CHANNEL, request),
-    );
-  },
-  onPageMessage(listener) {
-    return addListener(browserPageMessageListeners, listener);
-  },
+  getTarget: () =>
+    invokeParsed(
+      OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL,
+      omnyoDesktopBrowserTargetSchema.nullable(),
+    ),
+  getControl: (tabId) =>
+    invokeParsed(
+      OMNYO_DESKTOP_BROWSER_GET_CONTROL_CHANNEL,
+      omnyoDesktopBrowserControlStateSchema.nullable(),
+      { tabId },
+    ),
+  releaseControl: sendTabChannel(OMNYO_DESKTOP_BROWSER_RELEASE_CONTROL_CHANNEL),
+  onControl: subscribeChannel(
+    OMNYO_DESKTOP_BROWSER_CONTROL_CHANNEL,
+    omnyoDesktopBrowserControlStateSchema,
+  ),
+  onReveal: subscribeChannel(
+    OMNYO_DESKTOP_BROWSER_REVEAL_CHANNEL,
+    omnyoDesktopBrowserRevealRequestSchema,
+  ),
+  evaluate: (request) =>
+    invokeParsed(
+      OMNYO_DESKTOP_BROWSER_EVALUATE_CHANNEL,
+      omnyoDesktopBrowserEvaluateResultSchema,
+      request,
+    ),
+  onPageMessage: subscribeChannel(
+    OMNYO_DESKTOP_BROWSER_PAGE_MESSAGE_CHANNEL,
+    omnyoDesktopBrowserPageMessageSchema,
+  ),
   attach(request): void {
     ipcRenderer.send(OMNYO_DESKTOP_BROWSER_ATTACH_CHANNEL, {
       ...request,
       bounds: browserViewBoundsAtWindowScale(request.bounds),
     });
   },
-  detach(tabId): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_DETACH_CHANNEL, { tabId });
-  },
-  navigate(request): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_NAVIGATE_CHANNEL, request);
-  },
-  goBack(tabId): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_GO_BACK_CHANNEL, { tabId });
-  },
-  goForward(tabId): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_GO_FORWARD_CHANNEL, { tabId });
-  },
-  reload(tabId): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_RELOAD_CHANNEL, { tabId });
-  },
-  stop(tabId): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_STOP_CHANNEL, { tabId });
-  },
-  focus(tabId): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_FOCUS_CHANNEL, { tabId });
-  },
-  setHostFocus(tabId): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_HOST_FOCUS_CHANNEL, { tabId });
-  },
+  detach: sendTabChannel(OMNYO_DESKTOP_BROWSER_DETACH_CHANNEL),
+  navigate: sendChannel(OMNYO_DESKTOP_BROWSER_NAVIGATE_CHANNEL),
+  goBack: sendTabChannel(OMNYO_DESKTOP_BROWSER_GO_BACK_CHANNEL),
+  goForward: sendTabChannel(OMNYO_DESKTOP_BROWSER_GO_FORWARD_CHANNEL),
+  reload: sendTabChannel(OMNYO_DESKTOP_BROWSER_RELOAD_CHANNEL),
+  stop: sendTabChannel(OMNYO_DESKTOP_BROWSER_STOP_CHANNEL),
+  focus: sendTabChannel(OMNYO_DESKTOP_BROWSER_FOCUS_CHANNEL),
+  setHostFocus: sendTabChannel(OMNYO_DESKTOP_BROWSER_HOST_FOCUS_CHANNEL),
   setBounds(request): void {
     ipcRenderer.send(OMNYO_DESKTOP_BROWSER_SET_BOUNDS_CHANNEL, {
       ...request,
       bounds: browserViewBoundsAtWindowScale(request.bounds),
     });
   },
-  setVisible(request): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_SET_VISIBLE_CHANNEL, request);
-  },
-  setVisibleWithoutFocus(request): void {
-    ipcRenderer.send(
-      OMNYO_DESKTOP_BROWSER_SET_VISIBLE_WITHOUT_FOCUS_CHANNEL,
-      request,
-    );
-  },
-  onState(listener): OmnyoDesktopBrowserUnsubscribe {
-    return addListener(browserStateListeners, listener);
-  },
-  onOpenTab(listener): OmnyoDesktopBrowserUnsubscribe {
-    return addListener(browserOpenTabListeners, listener);
-  },
-  onScopedOpenTab(listener): OmnyoDesktopBrowserUnsubscribe {
-    return addListener(browserScopedOpenTabListeners, listener);
-  },
-  onFocus(listener): OmnyoDesktopBrowserUnsubscribe {
-    return addListener(browserFocusListeners, listener);
-  },
-  onSnapshot(listener): OmnyoDesktopBrowserUnsubscribe {
-    return addListener(browserSnapshotListeners, listener);
-  },
-  findInPage(request): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_FIND_IN_PAGE_CHANNEL, request);
-  },
-  stopFindInPage(request): void {
-    ipcRenderer.send(OMNYO_DESKTOP_BROWSER_STOP_FIND_IN_PAGE_CHANNEL, request);
-  },
-  onFindResult(listener): OmnyoDesktopBrowserUnsubscribe {
-    return addListener(browserFindResultListeners, listener);
-  },
-  async listImportSources() {
-    const payload: unknown = await ipcRenderer.invoke(
+  setVisible: sendChannel(OMNYO_DESKTOP_BROWSER_SET_VISIBLE_CHANNEL),
+  setVisibleWithoutFocus: sendChannel(
+    OMNYO_DESKTOP_BROWSER_SET_VISIBLE_WITHOUT_FOCUS_CHANNEL,
+  ),
+  onState: subscribeChannel(
+    OMNYO_DESKTOP_BROWSER_STATE_CHANNEL,
+    omnyoDesktopBrowserStateSchema,
+  ),
+  onOpenTab: subscribeChannel(
+    OMNYO_DESKTOP_BROWSER_OPEN_TAB_CHANNEL,
+    omnyoDesktopBrowserOpenTabRequestSchema,
+  ),
+  onScopedOpenTab: subscribeChannel(
+    OMNYO_DESKTOP_BROWSER_SCOPED_OPEN_TAB_CHANNEL,
+    omnyoDesktopBrowserScopedOpenTabRequestSchema,
+  ),
+  onFocus: subscribeSelectedChannel(
+    OMNYO_DESKTOP_BROWSER_FOCUSED_CHANNEL,
+    omnyoDesktopBrowserTabRefSchema,
+    (value) => value.tabId,
+  ),
+  onSnapshot: subscribeChannel(
+    OMNYO_DESKTOP_BROWSER_SNAPSHOT_CHANNEL,
+    omnyoDesktopBrowserSnapshotSchema,
+  ),
+  findInPage: sendChannel(OMNYO_DESKTOP_BROWSER_FIND_IN_PAGE_CHANNEL),
+  stopFindInPage: sendChannel(OMNYO_DESKTOP_BROWSER_STOP_FIND_IN_PAGE_CHANNEL),
+  onFindResult: subscribeChannel(
+    OMNYO_DESKTOP_BROWSER_FIND_RESULT_CHANNEL,
+    omnyoDesktopBrowserFindResultSchema,
+  ),
+  listImportSources: () =>
+    invokeParsed(
       OMNYO_DESKTOP_BROWSER_LIST_IMPORT_SOURCES_CHANNEL,
-    );
-
-    return z
-      .object({
-        sources: z.array(desktopBrowserImportSourceSchema),
-        recommended: desktopBrowserImportSelectionSchema.optional(),
-      })
-      .parse(payload);
-  },
-  async importCookies(request) {
-    const payload: unknown = await ipcRenderer.invoke(
+      desktopBrowserImportSourcesSchema,
+    ),
+  importCookies: (request) =>
+    invokeParsed(
       OMNYO_DESKTOP_BROWSER_IMPORT_COOKIES_CHANNEL,
+      desktopBrowserImportOutcomeSchema,
       request,
-    );
-
-    return desktopBrowserImportOutcomeSchema.parse(payload);
-  },
-  async cookieSyncStatus() {
-    return desktopBrowserCookieSyncStatusSchema.parse(
-      await ipcRenderer.invoke(
-        OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_STATUS_CHANNEL,
-      ),
-    );
-  },
-  async configureCookieSync(source) {
-    return desktopBrowserCookieSyncStatusSchema.parse(
-      await ipcRenderer.invoke(
-        OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_CONFIGURE_CHANNEL,
-        source,
-      ),
-    );
-  },
-  async runCookieSync() {
-    return desktopBrowserCookieSyncStatusSchema.parse(
-      await ipcRenderer.invoke(OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_RUN_CHANNEL),
-    );
-  },
-  openFullDiskAccessSettings() {
-    ipcRenderer.send(
-      OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
-    );
-  },
+    ),
+  cookieSyncStatus: () =>
+    invokeParsed(
+      OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_STATUS_CHANNEL,
+      desktopBrowserCookieSyncStatusSchema,
+    ),
+  configureCookieSync: (source) =>
+    invokeParsed(
+      OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_CONFIGURE_CHANNEL,
+      desktopBrowserCookieSyncStatusSchema,
+      source,
+    ),
+  runCookieSync: () =>
+    invokeParsed(
+      OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_RUN_CHANNEL,
+      desktopBrowserCookieSyncStatusSchema,
+    ),
+  openFullDiskAccessSettings: sendChannel(
+    OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
+  ),
 };
 
 const omnyoDesktopApi: OmnyoDesktopApi = {
   browser: omnyoBrowserApi,
-  async takeWorkflowImport() {
-    return workflowImportReferenceSchema
-      .nullable()
-      .parse(await ipcRenderer.invoke(TAKE_WORKFLOW_IMPORT_CHANNEL));
-  },
+  takeWorkflowImport: () =>
+    invokeParsed(
+      TAKE_WORKFLOW_IMPORT_CHANNEL,
+      workflowImportReferenceSchema.nullable(),
+    ),
   onWorkflowImport(listener) {
     const handler = () => listener();
     ipcRenderer.on(WORKFLOW_IMPORT_READY_CHANNEL, handler);
@@ -505,17 +483,16 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     return () =>
       ipcRenderer.removeListener(WORKFLOW_IMPORT_READY_CHANNEL, handler);
   },
-  async getServerChoices() {
-    return omnyoDesktopServerChoicesSchema.parse(
-      await ipcRenderer.invoke(OMNYO_DESKTOP_GET_SERVER_CHOICES_CHANNEL),
-    );
-  },
-  onServerChoicesChange(listener) {
-    return addListener(serverChoiceListeners, listener);
-  },
-  selectServer(id) {
-    ipcRenderer.send(OMNYO_DESKTOP_SELECT_SERVER_CHANNEL, id);
-  },
+  getServerChoices: () =>
+    invokeParsed(
+      OMNYO_DESKTOP_GET_SERVER_CHOICES_CHANNEL,
+      omnyoDesktopServerChoicesSchema,
+    ),
+  onServerChoicesChange: subscribeChannel(
+    OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
+    omnyoDesktopServerChoicesSchema,
+  ),
+  selectServer: sendChannel(OMNYO_DESKTOP_SELECT_SERVER_CHANNEL),
   get lastCheckedAt() {
     return currentInfo.lastCheckedAt;
   },
@@ -542,9 +519,7 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   getInfo() {
     return invokeDesktopInfo(OMNYO_DESKTOP_GET_INFO_CHANNEL);
   },
-  focusWindow() {
-    ipcRenderer.send(OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL);
-  },
+  focusWindow: sendChannel(OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL),
   getWindowState() {
     return invokeDesktopWindowState();
   },
@@ -564,15 +539,14 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   onZoomChange(listener): OmnyoDesktopInfoUnsubscribe {
     return addListener(zoomListeners, listener);
   },
-  zoom(command): void {
-    ipcRenderer.send(OMNYO_DESKTOP_ZOOM_COMMAND_CHANNEL, command);
-  },
+  zoom: sendChannel(OMNYO_DESKTOP_ZOOM_COMMAND_CHANNEL),
   onOpenNewTab(listener): OmnyoDesktopInfoUnsubscribe {
     return addListener(openNewTabListeners, listener);
   },
-  onAppCommand(listener): OmnyoDesktopInfoUnsubscribe {
-    return addListener(appCommandListeners, listener);
-  },
+  onAppCommand: subscribeChannel(
+    OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
+    appCommandIdSchema,
+  ),
   onCloseWindowRequest(listener): OmnyoDesktopInfoUnsubscribe {
     return addListener(closeWindowRequestListeners, listener);
   },
@@ -587,31 +561,16 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   async openDataDirectory(): Promise<void> {
     await ipcRenderer.invoke(OMNYO_DESKTOP_OPEN_DATA_DIRECTORY_CHANNEL);
   },
-  openExternalUrl(url: string): void {
-    ipcRenderer.send(OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL, url);
-  },
+  openExternalUrl: sendChannel(OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL),
   async openServerDaemonLogs(): Promise<void> {
     await ipcRenderer.invoke(OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL);
   },
-  reloadWindow(): void {
-    ipcRenderer.send(OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL);
-  },
-  setSplitNavigationEnabled(
-    enabled: boolean,
-    directionalCommands?: readonly AppCommandId[],
-  ): void {
-    ipcRenderer.send(
-      OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
-      enabled,
-      directionalCommands,
-    );
-  },
-  setAttention(active: boolean): void {
-    ipcRenderer.send(OMNYO_DESKTOP_SET_ATTENTION_CHANNEL, active);
-  },
-  setTheme(theme: OmnyoDesktopTheme): void {
-    ipcRenderer.send(OMNYO_DESKTOP_SET_THEME_CHANNEL, theme);
-  },
+  reloadWindow: sendChannel(OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL),
+  setSplitNavigationEnabled: sendChannel(
+    OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
+  ),
+  setAttention: sendChannel(OMNYO_DESKTOP_SET_ATTENTION_CHANNEL),
+  setTheme: sendChannel(OMNYO_DESKTOP_SET_THEME_CHANNEL),
   async writeClipboard(content: OmnyoDesktopClipboardContent): Promise<void> {
     await ipcRenderer.invoke(OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL, content);
   },
@@ -625,12 +584,11 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
       return path === "" ? [] : [{ index, path }];
     });
 
-    const payload: unknown = await ipcRenderer.invoke(
+    const result = await invokeParsed(
       OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL,
+      omnyoDesktopNativeFileClassificationsSchema,
       { count: files.length, paths },
     );
-
-    const result = omnyoDesktopNativeFileClassificationsSchema.parse(payload);
 
     if (result.length !== files.length)
       throw new Error("Native file result count changed");
@@ -638,12 +596,6 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     return result;
   },
 };
-
-forwardParsed(
-  OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
-  omnyoDesktopServerChoicesSchema,
-  serverChoiceListeners,
-);
 
 ipcRenderer.on(
   OMNYO_DESKTOP_INFO_CHANGED_CHANNEL,
@@ -665,12 +617,6 @@ ipcRenderer.on(OMNYO_DESKTOP_OPEN_NEW_TAB_CHANNEL, () => {
   }
 });
 
-forwardParsed(
-  OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
-  appCommandIdSchema,
-  appCommandListeners,
-);
-
 ipcRenderer.on(OMNYO_DESKTOP_CLOSE_WINDOW_REQUEST_CHANNEL, () => {
   let handled = false;
 
@@ -681,89 +627,21 @@ ipcRenderer.on(OMNYO_DESKTOP_CLOSE_WINDOW_REQUEST_CHANNEL, () => {
   ipcRenderer.send(OMNYO_DESKTOP_CLOSE_WINDOW_RESPONSE_CHANNEL, handled);
 });
 
-ipcRenderer.on(
+onParsed(
   OMNYO_DESKTOP_OPEN_THREAD_REQUEST_CHANNEL,
-  (_event, payload: unknown) => {
-    const parsed = openThreadRequestSchema.safeParse(payload);
-
-    if (!parsed.success) {
-      return;
-    }
-
+  openThreadRequestSchema,
+  (data) => {
     const handled = openThreadListeners.size > 0;
 
     for (const listener of openThreadListeners) {
-      listener(parsed.data.threadId);
+      listener(data.threadId);
     }
 
     ipcRenderer.send(OMNYO_DESKTOP_OPEN_THREAD_RESPONSE_CHANNEL, {
-      requestId: parsed.data.requestId,
+      requestId: data.requestId,
       handled,
     });
   },
-);
-
-forwardParsed(
-  OMNYO_DESKTOP_BROWSER_STATE_CHANNEL,
-  omnyoDesktopBrowserStateSchema,
-  browserStateListeners,
-);
-
-forwardParsed(
-  OMNYO_DESKTOP_BROWSER_CONTROL_CHANNEL,
-  omnyoDesktopBrowserControlStateSchema,
-  browserControlListeners,
-);
-
-forwardParsed(
-  OMNYO_DESKTOP_BROWSER_REVEAL_CHANNEL,
-  omnyoDesktopBrowserRevealRequestSchema,
-  browserRevealListeners,
-);
-
-ipcRenderer.on(
-  OMNYO_DESKTOP_BROWSER_FOCUSED_CHANNEL,
-  (_event, payload: unknown) => {
-    const parsed = omnyoDesktopBrowserTabRefSchema.safeParse(payload);
-
-    if (!parsed.success) {
-      return;
-    }
-
-    for (const listener of browserFocusListeners) {
-      listener(parsed.data.tabId);
-    }
-  },
-);
-
-forwardParsed(
-  OMNYO_DESKTOP_BROWSER_OPEN_TAB_CHANNEL,
-  omnyoDesktopBrowserOpenTabRequestSchema,
-  browserOpenTabListeners,
-);
-
-forwardParsed(
-  OMNYO_DESKTOP_BROWSER_SCOPED_OPEN_TAB_CHANNEL,
-  omnyoDesktopBrowserScopedOpenTabRequestSchema,
-  browserScopedOpenTabListeners,
-);
-
-forwardParsed(
-  OMNYO_DESKTOP_BROWSER_SNAPSHOT_CHANNEL,
-  omnyoDesktopBrowserSnapshotSchema,
-  browserSnapshotListeners,
-);
-
-forwardParsed(
-  OMNYO_DESKTOP_BROWSER_PAGE_MESSAGE_CHANNEL,
-  omnyoDesktopBrowserPageMessageSchema,
-  browserPageMessageListeners,
-);
-
-forwardParsed(
-  OMNYO_DESKTOP_BROWSER_FIND_RESULT_CHANNEL,
-  omnyoDesktopBrowserFindResultSchema,
-  browserFindResultListeners,
 );
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {

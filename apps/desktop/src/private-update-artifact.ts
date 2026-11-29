@@ -5,9 +5,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Open, type File } from "unzipper";
+import { Open } from "unzipper";
 import { z } from "zod";
-import { extractFile, statFile } from "@electron/asar";
 import { macBundleVersion } from "@omnyo/config/release-version";
 import {
   parseRuntimeIdentity,
@@ -16,6 +15,15 @@ import {
   verifyRuntimeIdentity,
 } from "@omnyo/server-archive/runtime-identity";
 import {
+  collectRuntimeInventoryHashes,
+  desktopPackageFromAsar,
+  entryBytes,
+  hashFile,
+  inventoryPath,
+  validateArchiveEntries,
+  verifyExpectedFileDigest,
+} from "./private-update-archive-common.js";
+import {
   isNewerNativeVersion,
   nativeNumericVersion,
   PRIVATE_UPDATE_TEAM_ID,
@@ -23,13 +31,13 @@ import {
 } from "./private-update-config.js";
 import type { PrivateUpdateArtifact } from "./private-update-install.js";
 
+export { desktopPackageFromAsar, entryBytes, hashFile, inventoryPath };
+
 const fileSystem: typeof nodeFileSystem = process.versions.electron
   ? createRequire(process.execPath)("original-fs")
   : nodeFileSystem;
 
-const { createReadStream } = fileSystem;
-
-const { lstat, mkdtemp, readFile, readdir, readlink, rm, stat, writeFile } =
+const { lstat, mkdtemp, readFile, readdir, readlink, rm, writeFile } =
   fileSystem.promises;
 
 const execute = promisify(execFile);
@@ -58,20 +66,6 @@ function nativeIdentityMatchesRuntime(
     native.CFBundleVersion ===
       (protocolVersion >= 236 ? macBundleVersion(runtimeVersion) : version)
   );
-}
-
-export function desktopPackageFromAsar(path: string): Buffer {
-  const entry = statFile(path, "package.json", false);
-
-  if (
-    !("size" in entry) ||
-    entry.unpacked ||
-    entry.size < 0 ||
-    entry.size > 131072
-  )
-    throw new Error();
-
-  return extractFile(path, "package.json", false);
 }
 
 async function desktopVersion(contents: string): Promise<string> {
@@ -173,37 +167,6 @@ export async function verifyPrivateUpdateArchiveMatchesApp(
     throw new Error("Private ZIP bundle differs from verified app");
 }
 
-export async function hashFile(path: string, algorithm: "sha256" | "sha512") {
-  const digest = createHash(algorithm);
-
-  for await (const chunk of createReadStream(path)) digest.update(chunk);
-
-  return digest.digest(algorithm === "sha512" ? "base64" : "hex");
-}
-
-export async function entryBytes(entry: File, limit: number): Promise<Buffer> {
-  if (
-    entry.type !== "File" ||
-    entry.uncompressedSize > limit ||
-    entry.uncompressedSize < 0
-  )
-    throw new Error();
-  const chunks: Buffer[] = [];
-  let size = 0;
-
-  for await (const chunk of entry.stream()) {
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += bytes.length;
-
-    if (size > limit) throw new Error();
-    chunks.push(bytes);
-  }
-
-  if (size !== entry.uncompressedSize) throw new Error();
-
-  return Buffer.concat(chunks);
-}
-
 async function plist(path: string) {
   const result = await execute(
     "/usr/bin/plutil",
@@ -228,17 +191,6 @@ async function signedTeam(path: string) {
   return team;
 }
 
-export function inventoryPath(path: string): boolean {
-  return (
-    (path === "package.json" ||
-      ["dist/", "server/dist/", "host-daemon/dist/", "app/dist/"].some(
-        (prefix) => path.startsWith(prefix),
-      )) &&
-    path !== "dist/runtime-identity.json" &&
-    !path.endsWith(".map")
-  );
-}
-
 export async function inspectDownloadedPrivateUpdate(args: {
   file: string;
   release: PrivateReleaseInfo;
@@ -250,35 +202,15 @@ export async function inspectDownloadedPrivateUpdate(args: {
   let gate = "ZIP digest";
 
   try {
-    const zipInfo = await stat(args.file);
-    const expectedFile = args.release.files[0];
+    const expectedFile = await verifyExpectedFileDigest(
+      args.file,
+      args.release.files[0],
+      2 * 1024 ** 3,
+    );
 
-    if (
-      !zipInfo.isFile() ||
-      !expectedFile ||
-      zipInfo.size !== expectedFile.size ||
-      zipInfo.size > 2 * 1024 ** 3 ||
-      (await hashFile(args.file, "sha512")) !== expectedFile.sha512
-    )
-      throw new Error();
     gate = "archive structure";
     const archive = await Open.file(args.file);
-
-    if (archive.files.length > 200000) throw new Error();
-    const entries = new Map<string, File>();
-
-    for (const file of archive.files) {
-      const path = file.path;
-
-      if (
-        path.startsWith("/") ||
-        path.includes("\\") ||
-        path.split("/").some((part) => part === "." || part === "..") ||
-        entries.has(path)
-      )
-        throw new Error();
-      entries.set(path, file);
-    }
+    const entries = validateArchiveEntries(archive);
 
     const plists = [...entries.keys()].filter((path) =>
       /^[^/]+\.app\/Contents\/Info\.plist$/.test(path),
@@ -370,37 +302,11 @@ export async function inspectDownloadedPrivateUpdate(args: {
     }
 
     const executableSha256 = await hashFile(executable, "sha256");
-    const files: { path: string; sha256: string }[] = [];
-    let total = 0;
 
-    for (const entry of archive.files) {
-      if (!entry.path.startsWith(runtimeRoot) || entry.type === "Directory")
-        continue;
-      const path = entry.path.slice(runtimeRoot.length);
-
-      if (!inventoryPath(path)) continue;
-      const mode = Math.floor(entry.externalFileAttributes / 65536) % 65536;
-
-      if (Math.floor(mode / 4096) === 10) throw new Error();
-      total += entry.uncompressedSize;
-
-      if (total > 8 * 1024 ** 3 || entry.uncompressedSize > 1024 ** 3)
-        throw new Error();
-      const hash = createHash("sha256");
-      let size = 0;
-
-      for await (const chunk of entry.stream()) {
-        size += chunk.length;
-
-        if (size > entry.uncompressedSize) throw new Error();
-        hash.update(chunk);
-      }
-
-      if (size !== entry.uncompressedSize) throw new Error();
-      files.push({ path, sha256: hash.digest("hex") });
-    }
-
-    files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const files = await collectRuntimeInventoryHashes(
+      archive.files,
+      runtimeRoot,
+    );
 
     if (
       runtimeIdentityDigest(files) !== identity.runtimeSha256 ||

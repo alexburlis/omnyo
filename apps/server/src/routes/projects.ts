@@ -6,7 +6,6 @@ import {
   setMachineEnvironmentVariable,
   deleteMachineEnvironmentVariable,
 } from "../services/machines/environment-storage.js";
-import { getGateAuthKind } from "../request-context.js";
 import {
   APP_SURFACE_HEADER_NAME,
   parseRequestAppSurface,
@@ -47,9 +46,9 @@ import {
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppDeps } from "../types.js";
+import { assertNotMachineGate } from "../request-context.js";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
-import { readMultipartFormData } from "./multipart-form-data.js";
 import {
   copyProjectAttachments,
   readAttachmentMetadata,
@@ -91,16 +90,15 @@ import {
 } from "../services/projects/project-deletion.js";
 import { resolveDefaultWorktreeBaseBranch } from "../services/projects/worktree-base-branch.js";
 import { listProjectPromptHistory } from "../services/prompt-history.js";
-import { parsePathKindInclusion } from "./path-list-inclusion.js";
 import {
   DEFAULT_PATH_LIST_EXCLUDE_NAMES,
   WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
-} from "./path-list-policy.js";
-import {
   normalizeBranchQuery,
   parseBranchListLimit,
-} from "./branch-list-query.js";
-import { parseFileListLimit } from "./file-list-query.js";
+  parseFileListLimit,
+  parsePathKindInclusion,
+  readMultipartFormData,
+} from "./route-helpers.js";
 import { assertUsableHostId } from "../services/hosts/primary-host.js";
 import {
   resolveProjectCommandWorkspace,
@@ -388,12 +386,9 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
 
   const routes = publicApiRoutes.projects;
   del(routes.deleteMachineEnvironmentVariable, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Machine credentials cannot change project environment settings",
-      );
+    assertNotMachineGate(context, "change project environment settings", {
+      code: "forbidden",
+    });
     const project = requirePublicProject(deps.db, context.req.param("id"));
     await deleteMachineEnvironmentVariable(deps.db, payload.name, project.id);
     deps.hub.notifySystem(["config-changed"]);
@@ -404,12 +399,9 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.setMachineEnvironmentVariable, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Machine credentials cannot change project environment settings",
-      );
+    assertNotMachineGate(context, "change project environment settings", {
+      code: "forbidden",
+    });
     const project = requirePublicProject(deps.db, context.req.param("id"));
     await setMachineEnvironmentVariable(
       deps.db,
@@ -425,12 +417,9 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
   });
 
   put(routes.replaceMachineEnvironment, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
-      throw new ApiError(
-        403,
-        "forbidden",
-        "Machine credentials cannot change project environment settings",
-      );
+    assertNotMachineGate(context, "change project environment settings", {
+      code: "forbidden",
+    });
     const project = requirePublicProject(deps.db, context.req.param("id"));
     await replaceMachineEnvironment(deps.db, deps.vault, payload, project.id);
     deps.hub.notifySystem(["config-changed"]);

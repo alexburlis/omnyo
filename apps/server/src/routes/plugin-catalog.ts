@@ -4,16 +4,15 @@ import {
   pluginMarketplaceNameSchema,
   pluginMarketplaceRefreshRequestSchema,
 } from "@omnyo/server-contract";
-import type { Context, Hono } from "hono";
-import { ApiError } from "../errors.js";
-import { getGateAuthKind } from "../request-context.js";
+import type { Hono } from "hono";
+import { assertNotMachineGate } from "../request-context.js";
 import type {
   PluginCatalogEntrySelector,
   PluginCatalogService,
 } from "../services/plugin-catalog/plugin-catalog-service.js";
 import type { PluginInstallJobs } from "../services/plugins/plugin-install-jobs.js";
 import { errorMessage } from "../services/lib/error-log-fields.js";
-import { hashedAssetCacheControl } from "./plugin-image-response.js";
+import { hashedAssetCacheControl, parseJsonRequest } from "./route-helpers.js";
 import { respondWithInstallJob } from "./plugin-install-jobs.js";
 
 function entrySelector(
@@ -26,16 +25,6 @@ function entrySelector(
   });
 
   return parsed.success ? parsed.data : null;
-}
-
-function assertNotMachineGate(context: Context, action: string): void {
-  if (getGateAuthKind(context) === "machine") {
-    throw new ApiError(
-      403,
-      "machine_host_management_forbidden",
-      `Machine credentials cannot ${action}`,
-    );
-  }
 }
 
 export function registerPluginCatalogRoutes(
@@ -99,8 +88,11 @@ export function registerPluginCatalogRoutes(
 
   app.post("/plugin-catalog/install", async (context) => {
     assertNotMachineGate(context, "install catalog plugins");
-    const json: unknown = await context.req.json().catch(() => null);
-    const body = pluginCatalogInstallRequestSchema.safeParse(json);
+
+    const body = await parseJsonRequest(
+      context,
+      pluginCatalogInstallRequestSchema,
+    );
 
     if (!body.success) {
       return context.json(
@@ -143,8 +135,11 @@ export function registerPluginCatalogRoutes(
 
   app.post("/marketplaces", async (context) => {
     assertNotMachineGate(context, "add plugin marketplaces");
-    const json: unknown = await context.req.json().catch(() => null);
-    const body = pluginMarketplaceAddRequestSchema.safeParse(json);
+
+    const body = await parseJsonRequest(
+      context,
+      pluginMarketplaceAddRequestSchema,
+    );
 
     if (!body.success) {
       return context.json(
@@ -168,8 +163,12 @@ export function registerPluginCatalogRoutes(
 
   app.post("/marketplaces/refresh", async (context) => {
     assertNotMachineGate(context, "refresh plugin marketplaces");
-    const json: unknown = await context.req.json().catch(() => null);
-    const body = pluginMarketplaceRefreshRequestSchema.safeParse(json ?? {});
+
+    const body = await parseJsonRequest(
+      context,
+      pluginMarketplaceRefreshRequestSchema,
+      { defaultValue: {} },
+    );
 
     if (!body.success) {
       return context.json({ error: 'expected { "name"?: string }' }, 422);

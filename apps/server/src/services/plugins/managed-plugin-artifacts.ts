@@ -50,7 +50,7 @@ import {
   runInstallCommand,
 } from "./install-sources.js";
 import { readPluginManifest, type PluginManifest } from "./manifest.js";
-import type { PluginServiceDeps } from "./plugin-service-internal.js";
+import type { PluginSubsystemContext } from "./plugin-service-internal.js";
 import {
   createNpmResolverRun,
   evaluateCompatibility,
@@ -100,28 +100,6 @@ interface ActivateManagedUpdateArgs {
   exactResolution: PluginExactResolution;
   artifactId: string;
   beforePersist?: () => Promise<void>;
-}
-
-interface ManagedPluginArtifactsContext {
-  deps: PluginServiceDeps;
-  withArtifactLock: <T>(key: string, fn: () => Promise<T>) => Promise<T>;
-  sourceKind: (source: string) => "path" | "git" | "npm" | "builtin";
-  checkEngineRange: (manifest: PluginManifest) => string | undefined;
-  checkPluginSdkRange: (manifest: PluginManifest) => string | undefined;
-  isPackagedBuiltinEntry: (args: {
-    kind: "path" | "git" | "npm" | "builtin";
-    manifest: PluginManifest;
-    rootDir: string;
-    artifact: "app" | "server" | "host";
-  }) => boolean;
-  registerInstalled: (args: RegisterInstalledArgs) => Promise<InstalledPlugin>;
-  assertInstallRegistrationAvailable: (
-    existing: InstalledPluginRow | undefined,
-    identity: InstallRegistrationIdentity,
-    pluginId: string,
-  ) => void;
-  refuseBuiltinShadow: (pluginId: string) => void;
-  activateManagedUpdate: (args: ActivateManagedUpdateArgs) => Promise<void>;
 }
 
 async function installNpmCandidate(args: {
@@ -217,9 +195,7 @@ export function createListedRegistryNpmResolverRun(listedRegistry: string) {
   });
 }
 
-export function createManagedPluginArtifacts(
-  context: ManagedPluginArtifactsContext,
-) {
+export function createManagedPluginArtifacts(context: PluginSubsystemContext) {
   const {
     deps,
     withArtifactLock,
@@ -227,11 +203,27 @@ export function createManagedPluginArtifacts(
     checkEngineRange,
     checkPluginSdkRange,
     isPackagedBuiltinEntry,
-    registerInstalled,
-    assertInstallRegistrationAvailable,
-    refuseBuiltinShadow,
-    activateManagedUpdate,
   } = context;
+
+  const registerInstalled = (args: RegisterInstalledArgs) =>
+    context.registration.registerInstalled(args);
+
+  const assertInstallRegistrationAvailable = (
+    existing: InstalledPluginRow | undefined,
+    identity: InstallRegistrationIdentity,
+    pluginId: string,
+  ) =>
+    context.registration.assertInstallRegistrationAvailable(
+      existing,
+      identity,
+      pluginId,
+    );
+
+  const refuseBuiltinShadow = (pluginId: string) =>
+    context.registration.refuseBuiltinShadow(pluginId);
+
+  const activateManagedUpdate = (args: ActivateManagedUpdateArgs) =>
+    context.activation.activateManagedUpdate(args);
 
   const directInstallContext: InstallContext = {
     provenance: { kind: "direct" },

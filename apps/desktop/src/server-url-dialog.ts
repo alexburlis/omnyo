@@ -3,7 +3,7 @@ import { escapeHtmlText } from "@omnyo/text-utils";
 import {
   createDesktopDialogWindow,
   DESKTOP_DIALOG_BASE_CSS,
-  showDesktopDialogHtml,
+  runDesktopModalDialog,
 } from "./desktop-dialog-window.js";
 import {
   OMNYO_DESKTOP_SERVER_URL_DIALOG_CANCEL_CHANNEL,
@@ -103,77 +103,61 @@ export function openServerUrlDialog(
     width: 440,
   });
 
-  const result = new Promise<ServerUrlDialogResult>((resolvePromise) => {
-    let settled = false;
-
-    function finish(dialogResult: ServerUrlDialogResult): void {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      ipcMain.removeHandler(OMNYO_DESKTOP_SERVER_URL_DIALOG_SUBMIT_CHANNEL);
-      ipcMain.removeListener(
-        OMNYO_DESKTOP_SERVER_URL_DIALOG_CANCEL_CHANNEL,
-        handleCancel,
-      );
-      openDialog = null;
-
-      if (!dialogWindow.isDestroyed()) {
-        dialogWindow.close();
-      }
-
-      resolvePromise(dialogResult);
-    }
-
-    function handleCancel(event: { sender: { id: number } }): void {
-      if (event.sender.id === dialogWindow.webContents.id) {
-        finish({ kind: "cancelled" });
-      }
-    }
-
-    ipcMain.handle(
-      OMNYO_DESKTOP_SERVER_URL_DIALOG_SUBMIT_CHANNEL,
-      (event, payload): ServerUrlDialogSubmitResponse => {
-        if (event.sender.id !== dialogWindow.webContents.id) {
-          return { ok: false, message: "Unexpected sender." };
+  const result = runDesktopModalDialog<ServerUrlDialogResult>({
+    dialogWindow,
+    closedResult: { kind: "cancelled" },
+    html: renderServerUrlDialogHtml(args.initialUrl),
+    setup(finish) {
+      function handleCancel(event: { sender: { id: number } }): void {
+        if (event.sender.id === dialogWindow.webContents.id) {
+          finish({ kind: "cancelled" });
         }
+      }
 
-        const parsed = serverUrlDialogSubmitRequestSchema.safeParse(payload);
+      ipcMain.handle(
+        OMNYO_DESKTOP_SERVER_URL_DIALOG_SUBMIT_CHANNEL,
+        (event, payload): ServerUrlDialogSubmitResponse => {
+          if (event.sender.id !== dialogWindow.webContents.id) {
+            return { ok: false, message: "Unexpected sender." };
+          }
 
-        if (!parsed.success) {
-          return { ok: false, message: "Enter a valid http(s) URL." };
-        }
+          const parsed = serverUrlDialogSubmitRequestSchema.safeParse(payload);
 
-        if (parsed.data.url.trim().length === 0 && args.initialUrl !== null) {
-          finish({ kind: "clear" });
+          if (!parsed.success) {
+            return { ok: false, message: "Enter a valid http(s) URL." };
+          }
+
+          if (parsed.data.url.trim().length === 0 && args.initialUrl !== null) {
+            finish({ kind: "clear" });
+
+            return { ok: true };
+          }
+
+          const normalized = normalizeCustomServerUrl(parsed.data.url);
+
+          if (normalized === null) {
+            return { ok: false, message: "Enter a valid http(s) URL." };
+          }
+
+          finish({ kind: "set", url: normalized });
 
           return { ok: true };
-        }
+        },
+      );
+      ipcMain.on(OMNYO_DESKTOP_SERVER_URL_DIALOG_CANCEL_CHANNEL, handleCancel);
 
-        const normalized = normalizeCustomServerUrl(parsed.data.url);
-
-        if (normalized === null) {
-          return { ok: false, message: "Enter a valid http(s) URL." };
-        }
-
-        finish({ kind: "set", url: normalized });
-
-        return { ok: true };
-      },
-    );
-    ipcMain.on(OMNYO_DESKTOP_SERVER_URL_DIALOG_CANCEL_CHANNEL, handleCancel);
-    dialogWindow.on("closed", () => {
-      finish({ kind: "cancelled" });
-    });
+      return () => {
+        ipcMain.removeHandler(OMNYO_DESKTOP_SERVER_URL_DIALOG_SUBMIT_CHANNEL);
+        ipcMain.removeListener(
+          OMNYO_DESKTOP_SERVER_URL_DIALOG_CANCEL_CHANNEL,
+          handleCancel,
+        );
+        openDialog = null;
+      };
+    },
   });
 
   openDialog = { result, window: dialogWindow };
-
-  showDesktopDialogHtml(
-    dialogWindow,
-    renderServerUrlDialogHtml(args.initialUrl),
-  );
 
   return result;
 }
