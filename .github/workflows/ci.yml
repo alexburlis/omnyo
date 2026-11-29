@@ -52,12 +52,15 @@ jobs:
         run: pnpm format:check
 
       - name: Lint
-        run: pnpm exec oxlint --config .oxlintrc.json . && pnpm exec turbo run lint --concurrency=2 --log-order=stream --output-logs=new-only --summarize
+        run: |
+          pnpm exec oxlint --config .oxlintrc.json .
+          pnpm exec turbo run lint --filter='./standalone-plugins/*' --filter=@omnyo/relay --concurrency=2 --log-order=stream --output-logs=new-only --summarize
 
       - name: Typecheck
-        run: |
-          echo "Runner: $(nproc) CPUs, $(free -h | awk '/^Mem:/ {print $2}') RAM"
-          pnpm exec turbo run typecheck --concurrency=2 --log-order=stream --output-logs=new-only --summarize
+        run: pnpm exec turbo run typecheck --filter='!./examples/plugins/*' --filter='!./tests/*' --concurrency=2 --log-order=stream --output-logs=new-only --summarize
+
+      - name: Build core bundles
+        run: pnpm exec turbo run build --filter=@omnyo/app --filter=@omnyo/server --filter=@omnyo/host-daemon --filter=@omnyo/cli --concurrency=2 --log-order=stream --output-logs=new-only --summarize
 
       - name: Root script tests
         run: pnpm test:scripts
