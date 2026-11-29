@@ -32,7 +32,10 @@ import {
 import { PluginSettingsValidationError } from "../../../src/services/plugins/plugin-settings.js";
 import { testLogger } from "../../helpers/test-app.js";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
-import { isSealed, openSecretVault } from "@omnyo/secret-storage";
+import {
+  isSealed,
+  openSecretVault,
+} from "../../../src/services/secret-storage/index.js";
 
 const logger = testLogger as unknown as Logger;
 

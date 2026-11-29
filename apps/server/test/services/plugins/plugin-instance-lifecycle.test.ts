@@ -29,7 +29,7 @@ import {
   testLogger,
   type RunningTestServer,
 } from "../../helpers/test-app.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 
 interface LifecycleControl {
   generation: number;

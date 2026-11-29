@@ -3,7 +3,7 @@ import type { PluginThreadEventPayloads } from "@omnyo/plugin-sdk";
 import type { MachineEnrollmentService } from "../machines/machine-services.js";
 import type { AiServiceRegistry } from "../ai/ai-service-registry.js";
 import type { DbConnection, HostRow, InstalledPluginRow } from "@omnyo/db";
-import type { SecretVault } from "@omnyo/secret-storage";
+import type { SecretVault } from "../secret-storage/index.js";
 import type {
   DynamicTool,
   PendingInteraction,

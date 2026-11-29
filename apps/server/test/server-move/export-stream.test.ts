@@ -27,7 +27,7 @@ import {
   openSecretVault,
   writeSecretFile,
   type SecretVault,
-} from "@omnyo/secret-storage";
+} from "../../src/services/secret-storage/index.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { exportDataDirArchive } from "../../scripts/stream-server-export-core.js";
 import {

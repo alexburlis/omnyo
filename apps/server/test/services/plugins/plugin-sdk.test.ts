@@ -40,7 +40,7 @@ import { startTestServer, testLogger } from "../../helpers/test-app.js";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 
 const logger = testLogger as unknown as Logger;
 

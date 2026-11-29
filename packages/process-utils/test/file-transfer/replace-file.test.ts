@@ -3,7 +3,10 @@ import fs, { type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { publishFileWithoutReplacing, replaceFile } from "../src/index.js";
+import {
+  publishFileWithoutReplacing,
+  replaceFile,
+} from "../../src/file-transfer/index.js";
 
 const tempDirs: string[] = [];
 

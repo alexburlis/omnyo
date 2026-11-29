@@ -12,7 +12,7 @@ import {
   readOrCreateSecretFile,
   readSecretFile,
   type SecretVault,
-} from "@omnyo/secret-storage";
+} from "../secret-storage/index.js";
 import {
   machineEnvironmentNameSchema,
   type MachineEnvironmentReplace,

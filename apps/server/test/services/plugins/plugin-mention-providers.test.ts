@@ -30,7 +30,7 @@ import {
   type TestAppHarness,
 } from "../../helpers/test-app.js";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 
 const BASE = "http://127.0.0.1:3334";
 

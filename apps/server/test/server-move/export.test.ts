@@ -17,7 +17,10 @@ import {
   extractServerArchive,
   serverMovedFileSchema,
 } from "@omnyo/server-archive";
-import { isSealed, writeSecretFile } from "@omnyo/secret-storage";
+import {
+  isSealed,
+  writeSecretFile,
+} from "../../src/services/secret-storage/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exportServerArchive } from "../../src/services/server-move/export.js";
 import { SERVER_EXPORT_FREE_SPACE } from "../../src/services/server-move/export-snapshot.js";

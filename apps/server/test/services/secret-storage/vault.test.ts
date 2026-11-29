@@ -6,8 +6,8 @@ import {
   openSecretVault,
   SecretVaultError,
   type VaultKeyStore,
-} from "../src/index.js";
-import { createKeyFileKeyStore } from "../src/key-stores/key-file.js";
+} from "../../../src/services/secret-storage/index.js";
+import { createKeyFileKeyStore } from "../../../src/services/secret-storage/key-stores/key-file.js";
 import {
   memoryKeyStore,
   modeOf,

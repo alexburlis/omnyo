@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createConnection, migrate } from "@omnyo/db";
 import type { Logger } from "@omnyo/logger";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 import { createPluginRuntime } from "../../../src/services/plugins/plugin-runtime.js";
 import { createPluginSecretStores } from "../../../src/services/plugins/plugin-secrets.js";
 import { testLogger } from "../../helpers/test-app.js";

@@ -6,7 +6,7 @@ import {
   SecretVaultError,
   type SecretVault,
   type VaultProtection,
-} from "@omnyo/secret-storage";
+} from "../secret-storage/index.js";
 import type { ServerLogger } from "../../types.js";
 
 export const AUTH_SECRET_FILE_NAME = "auth-secret";

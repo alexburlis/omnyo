@@ -2,8 +2,8 @@ import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach } from "vitest";
-import { SecretVaultError } from "../src/errors.js";
-import type { VaultKeyStore } from "../src/key-stores/key-store.js";
+import { SecretVaultError } from "../../../src/services/secret-storage/errors.js";
+import type { VaultKeyStore } from "../../../src/services/secret-storage/key-stores/key-store.js";
 
 export function trackTempDirs(): () => Promise<string> {
   const tempDirs: string[] = [];

@@ -6,7 +6,7 @@ import {
   keyStoreForProtection,
   openSecretVault,
   SecretVaultError,
-} from "../src/index.ts";
+} from "../src/services/secret-storage/index.ts";
 
 const { values } = parseArgs({
   options: { "data-dir": { type: "string" } },

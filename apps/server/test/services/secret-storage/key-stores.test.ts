@@ -2,18 +2,18 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { SecretVaultError } from "../src/errors.js";
-import { createKeyFileKeyStore } from "../src/key-stores/key-file.js";
-import { createMacosKeychainKeyStore } from "../src/key-stores/macos-keychain.js";
+import { SecretVaultError } from "../../../src/services/secret-storage/errors.js";
+import { createKeyFileKeyStore } from "../../../src/services/secret-storage/key-stores/key-file.js";
+import { createMacosKeychainKeyStore } from "../../../src/services/secret-storage/key-stores/macos-keychain.js";
 import {
   runProcess,
   type ProcessRequest,
   type ProcessResult,
-} from "../src/key-stores/process-runner.js";
+} from "../../../src/services/secret-storage/key-stores/process-runner.js";
 import {
   createWindowsDpapiKeyStore,
   detectWindowsDpapiScope,
-} from "../src/key-stores/windows-dpapi.js";
+} from "../../../src/services/secret-storage/key-stores/windows-dpapi.js";
 import { modeOf, posixModes, trackTempDirs } from "./helpers.js";
 
 const makeTempDir = trackTempDirs();

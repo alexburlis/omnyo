@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { replaceFile } from "@omnyo/file-transfer";
+import { replaceFile } from "@omnyo/process-utils/file-transfer";
 import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
 import { isPathWithinDirectory } from "@omnyo/process-utils";
 import { CommandDispatchError } from "../command-errors.js";

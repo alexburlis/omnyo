@@ -22,7 +22,7 @@ import {
   seedTurnStarted,
 } from "../../helpers/seed.js";
 import { withTestHarness } from "../../helpers/test-app.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 
 type WorkflowApi = ReturnType<typeof createFakePluginHost>["api"];
 

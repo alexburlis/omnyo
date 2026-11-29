@@ -31,7 +31,7 @@ import {
   openPathInTargetWithRuntime,
   type OpenPathInTargetArgs,
   WorkspaceOpenTargetError,
-} from "@omnyo/local-open-targets";
+} from "./local-open-targets/index.js";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";

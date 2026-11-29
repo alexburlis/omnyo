@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { SecretVaultError } from "../src/errors.js";
-import { createMacosKeychainKeyStore } from "../src/key-stores/macos-keychain.js";
+import { SecretVaultError } from "../../../src/services/secret-storage/errors.js";
+import { createMacosKeychainKeyStore } from "../../../src/services/secret-storage/key-stores/macos-keychain.js";
 
 const enabled =
   process.platform === "darwin" &&

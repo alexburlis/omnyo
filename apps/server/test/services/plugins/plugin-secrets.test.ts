@@ -13,7 +13,7 @@ import {
   isSealed,
   openSecretVault,
   type SecretVault,
-} from "@omnyo/secret-storage";
+} from "../../../src/services/secret-storage/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createPluginSecretStore,

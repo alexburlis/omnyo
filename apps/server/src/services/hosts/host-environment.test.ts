@@ -23,7 +23,7 @@ import { resolveHostEnvironment } from "./host-environment.js";
 import { replaceMachineEnvironment } from "../machines/environment-settings.js";
 import * as machineEnvironment from "../machines/environment-settings.js";
 import * as gitCredentials from "../machines/git-credentials.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../secret-storage/index.js";
 
 it("starts user environment reads while the independent Git lookup is pending", async () => {
   const db = createConnection(":memory:");

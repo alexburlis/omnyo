@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { authApiKeys, authUsers } from "@omnyo/db";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../src/services/secret-storage/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initDb } from "../src/db.js";
 import { createMachineAuthService } from "../src/services/machine-auth.js";

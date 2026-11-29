@@ -14,7 +14,7 @@ import { expect, it, vi } from "vitest";
 import { NotificationHub } from "../../ws/hub.js";
 import { replaceMachineEnvironment } from "../machines/environment-settings.js";
 import { HostEnvironmentSync } from "./host-environment-sync.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../secret-storage/index.js";
 
 it("synchronizes configured variables to every connected host", async () => {
   const db = createConnection(":memory:");

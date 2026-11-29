@@ -12,7 +12,7 @@ import {
   isSealed,
   keyStoreForProtection,
   openSecretVault,
-} from "@omnyo/secret-storage";
+} from "../../src/services/secret-storage/index.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { openServerVault } from "../../src/services/system/server-vault.js";
 

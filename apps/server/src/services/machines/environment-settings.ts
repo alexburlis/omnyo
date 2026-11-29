@@ -1,6 +1,6 @@
 import { machineGitHealth } from "./git-credentials.js";
 import { getAppSettings, type DbConnection } from "@omnyo/db";
-import type { SecretVault } from "@omnyo/secret-storage";
+import type { SecretVault } from "../secret-storage/index.js";
 import {
   readMachineEnvironment,
   decryptMachineEnvironment,

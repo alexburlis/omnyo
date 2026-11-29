@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
-import { deleteSecretFile } from "@omnyo/secret-storage";
+import { deleteSecretFile } from "../secret-storage/index.js";
 import { join } from "node:path";
 import { DEFAULTS } from "@omnyo/config/defaults";
 import type { RecordTelemetryEventRequest } from "@omnyo/server-contract";

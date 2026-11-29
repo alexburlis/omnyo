@@ -7,7 +7,7 @@ import {
   type DbConnection,
 } from "@omnyo/db";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
-import type { SecretVault } from "@omnyo/secret-storage";
+import type { SecretVault } from "../secret-storage/index.js";
 import {
   pipeServerArchive,
   planServerArchive,

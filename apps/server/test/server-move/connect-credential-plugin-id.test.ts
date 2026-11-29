@@ -13,7 +13,7 @@ import {
   isSealed,
   openSecretVault,
   writeSecretFile,
-} from "@omnyo/secret-storage";
+} from "../../src/services/secret-storage/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BUILTIN_PLUGINS,

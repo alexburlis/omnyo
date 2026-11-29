@@ -281,6 +281,7 @@
       "files": [
         "apps/server/src/services/plugin-catalog/**/*.ts",
         "apps/server/src/services/plugins/**/*.ts",
+        "apps/server/src/services/secret-storage/**/*.ts",
         "apps/server/src/services/skills/**/*.ts",
         "apps/server/src/services/server-move/**/*.ts",
         "apps/server/src/services/install/omnyo-app-artifact.ts",

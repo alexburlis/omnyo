@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection, migrate, hosts } from "@omnyo/db";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../secret-storage/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMachineAuthService } from "../machine-auth.js";
 import { createMachineEnrollmentService } from "./enrollments.js";

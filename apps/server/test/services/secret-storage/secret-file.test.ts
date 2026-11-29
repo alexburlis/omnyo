@@ -12,7 +12,7 @@ import {
   SecretVaultError,
   writeSecretFile,
   type SecretVault,
-} from "../src/index.js";
+} from "../../../src/services/secret-storage/index.js";
 import {
   memoryKeyStore,
   modeOf,

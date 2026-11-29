@@ -29,7 +29,7 @@ import { createProviderRegistryService } from "../../src/services/providers/prov
 import { registerFirstPartyProviders } from "./provider-registry.js";
 import { validatePluginProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
 import type { PluginProviderDeclaration } from "@omnyo/plugin-sdk";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../src/services/secret-storage/index.js";
 import { buildPluginProviderRegistration } from "../../src/services/providers/plugin-provider-registration.js";
 import { SkillTreeRegistry } from "../../src/services/skills/injected-skills.js";
 import { PluginHostArtifactRegistry } from "../../src/services/plugins/plugin-host-artifact-registry.js";

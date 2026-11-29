@@ -6,7 +6,7 @@ import {
   streamServerArchive,
 } from "@omnyo/server-archive";
 import { readRuntimeIdentity } from "@omnyo/server-archive/runtime-identity";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../src/services/secret-storage/index.js";
 import { z } from "zod";
 import { readPrimaryHostIdFromDataDir } from "../src/services/hosts/primary-host-id.js";
 import {

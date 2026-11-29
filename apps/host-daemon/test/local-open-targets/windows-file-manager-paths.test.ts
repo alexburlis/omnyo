@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { buildWindowsFileManagerOpenInvocation } from "../src/windows-open-targets.js";
+import { buildWindowsFileManagerOpenInvocation } from "../../src/local-open-targets/windows-open-targets.js";
 
 it.each([
   {

@@ -8,7 +8,7 @@ import { authApiKeys, authUsers, type DbConnection } from "@omnyo/db";
 import {
   readOrCreateSecretFile,
   type SecretVault,
-} from "@omnyo/secret-storage";
+} from "./secret-storage/index.js";
 import { z } from "zod";
 import type { ServerLogger } from "../types.js";
 import { runSerialized } from "./lib/async-deduper.js";

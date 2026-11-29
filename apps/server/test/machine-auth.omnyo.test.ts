@@ -10,7 +10,7 @@ import {
   migrate,
   type DbConnection,
 } from "@omnyo/db";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../src/services/secret-storage/index.js";
 import { afterEach, expect, it } from "vitest";
 import { createMachineAuthService } from "../src/services/machine-auth.js";
 

@@ -31,7 +31,7 @@ import {
   getPluginThreadBootstrapAssetUrls,
   readPluginThreadBootstrap,
 } from "./plugin-thread-bootstrap.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../secret-storage/index.js";
 
 let db: DbConnection;
 

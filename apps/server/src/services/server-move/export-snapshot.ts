@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { formatServerDataSize } from "@omnyo/domain";
-import { isSealed, type SecretVault } from "@omnyo/secret-storage";
+import { isSealed, type SecretVault } from "../secret-storage/index.js";
 import {
   hasErrorCode,
   listServerOwnedEntries,

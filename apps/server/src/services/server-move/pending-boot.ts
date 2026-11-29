@@ -16,7 +16,7 @@ import {
   type SwapServerHostRolesResult,
 } from "@omnyo/db";
 import { appSettingsSchema } from "@omnyo/domain";
-import type { SecretVault } from "@omnyo/secret-storage";
+import type { SecretVault } from "../secret-storage/index.js";
 import {
   readLastServerMoveFile,
   readServerImportFile,

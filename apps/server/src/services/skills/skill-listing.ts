@@ -6,7 +6,7 @@ import {
   resolveDataDirSkillsRootPath,
   legacyOwnedSkillIdentitySeedV1,
 } from "@omnyo/config/skill-storage-paths";
-import { replaceFile } from "@omnyo/file-transfer";
+import { replaceFile } from "@omnyo/process-utils/file-transfer";
 import type {
   DiscoveredSkill,
   SkillRootKind,

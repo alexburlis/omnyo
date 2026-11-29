@@ -37,7 +37,7 @@ import { createNoopTelemetryService } from "../../../src/services/system/telemet
 import { setServerUpdateDraining } from "../../../src/services/system/server-update-drain.js";
 
 import { verifyBuiltinPluginArtifact } from "../../../src/services/plugins/builtin-plugin-artifacts.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 
 const disposers: Array<() => Promise<void>> = [];
 

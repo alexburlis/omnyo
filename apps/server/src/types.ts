@@ -2,7 +2,7 @@ import type { ServerCommandMetadata } from "./services/skills/command-metadata.j
 import type { ProjectCommandCatalogs } from "./services/threads/project-command-catalogs.js";
 import type { CustomProviderModel } from "@omnyo/config/managed-app-config";
 import type { DbConnection } from "@omnyo/db";
-import type { SecretVault } from "@omnyo/secret-storage";
+import type { SecretVault } from "./services/secret-storage/index.js";
 import type { FeatureFlags, ProviderNativeSkillRoots } from "@omnyo/domain";
 import type { Logger } from "@omnyo/logger";
 import type { PendingInteractionLifecycle } from "./services/interactions/pending-interactions.js";

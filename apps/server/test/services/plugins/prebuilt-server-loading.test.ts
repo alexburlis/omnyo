@@ -42,7 +42,7 @@ import {
   resolvePluginBuildToolchain,
 } from "@omnyo/plugin-build";
 import { hashInstallDir } from "../../../src/services/plugins/install-sources.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 
 const logger = testLogger as unknown as Logger;
 

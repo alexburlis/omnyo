@@ -43,7 +43,7 @@ import {
   testLogger,
   withTestHarness,
 } from "../helpers/test-app.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../src/services/secret-storage/index.js";
 
 const SOURCE_DATA_DIR = "/home/old/.omnyo";
 

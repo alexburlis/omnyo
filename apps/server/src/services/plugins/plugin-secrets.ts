@@ -8,7 +8,7 @@ import {
   SecretVaultError,
   writeSecretFile,
   type SecretVault,
-} from "@omnyo/secret-storage";
+} from "../secret-storage/index.js";
 import type { ServerLogger } from "../../types.js";
 import { createKeyedLock } from "../lib/async-deduper.js";
 

@@ -14,7 +14,7 @@ import {
   isSealed,
   openSecretVault,
   type SecretVault,
-} from "@omnyo/secret-storage";
+} from "../secret-storage/index.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   setMachineEnvironmentVariable,

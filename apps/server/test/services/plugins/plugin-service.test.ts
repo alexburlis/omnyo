@@ -39,7 +39,7 @@ import { pluginInstalledTelemetryEvent } from "../../../src/services/plugins/plu
 import type { TelemetryEvent } from "../../../src/services/system/telemetry.js";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
 import { createProviderRegistryService } from "../../../src/services/providers/provider-registry.js";
-import { openSecretVault } from "@omnyo/secret-storage";
+import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 
 const logger = testLogger as unknown as Logger;
 

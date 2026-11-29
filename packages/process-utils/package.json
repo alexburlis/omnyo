@@ -28,6 +28,11 @@
       "source": "./src/split-asset-attempt.ts",
       "types": "./src/split-asset-attempt.ts",
       "default": "./src/split-asset-attempt.ts"
+    },
+    "./file-transfer": {
+      "source": "./src/file-transfer/index.ts",
+      "types": "./src/file-transfer/index.ts",
+      "default": "./src/file-transfer/index.ts"
     }
   },
   "types": "./src/index.ts",

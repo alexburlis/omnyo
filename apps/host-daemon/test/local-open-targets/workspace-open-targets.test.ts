@@ -10,7 +10,7 @@ import {
   openPathInTargetWithRuntime,
   type OpenPathInTargetArgs,
   type WorkspaceOpenTargetRuntime,
-} from "../src/index.js";
+} from "../../src/local-open-targets/index.js";
 
 describe("default workspace open-target runtime", () => {
   it("exposes the resolved shell PATH without changing system-tool launches", async () => {

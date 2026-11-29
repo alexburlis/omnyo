@@ -12,7 +12,7 @@ import {
 import { startLocalApiServer, type LocalApiServer } from "./local-api.js";
 import { resolveHostPlatform } from "./host-platform.js";
 import type { HostDaemonLocalApiConfig } from "./local-api-config.js";
-import { WorkspaceOpenTargetError } from "@omnyo/local-open-targets";
+import { WorkspaceOpenTargetError } from "./local-open-targets/index.js";
 
 describe("local API server", () => {
   let server: LocalApiServer | null = null;
