@@ -139,7 +139,7 @@ function select() {
       .join(" ");
 
   const uiOnly = paths.every((path) =>
-    /^(?:apps\/(?:app|web)\/(?:src|public)\/|packages\/(?:core-ui|shared-ui|thread-view|client-core|mobile-bridge)\/(?:src|test|tests)\/)/u.test(
+    /^(?:apps\/(?:app|web)\/(?:src|public)\/|packages\/(?:shared-ui|thread-view|client-core)\/(?:src|test|tests)\/)/u.test(
       path,
     ),
   );

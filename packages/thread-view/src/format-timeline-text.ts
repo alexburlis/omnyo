@@ -4,7 +4,7 @@ import type {
   TimelineRow,
   TimelineRowStatus,
 } from "@omnyo/server-contract";
-import { displayWidth } from "@omnyo/text-utils";
+import { displayWidth } from "@omnyo/domain/text-utils";
 import { assertNever } from "./assert-never.js";
 import { plural } from "./format-helpers.js";
 import {

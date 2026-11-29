@@ -3,7 +3,7 @@ import {
   parsePageToShellMessage,
   type NativeShellHandshake,
   type PageToShellMessage,
-} from "@omnyo/mobile-bridge";
+} from "@omnyo/client-core/mobile-bridge";
 import { resetNativeShellForTests } from "@/lib/native-shell";
 
 const TEST_HANDSHAKE: NativeShellHandshake = {

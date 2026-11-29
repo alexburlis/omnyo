@@ -2,7 +2,7 @@ import {
   type EnvironmentDisplayInfo,
   type EnvironmentDisplayProviderLookup,
   formatEnvironmentDisplay,
-} from "@omnyo/core-ui";
+} from "@omnyo/domain/core-ui";
 import type { OmnyoSdk } from "@omnyo/sdk";
 
 export interface ThreadEnvironmentInfo {

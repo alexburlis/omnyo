@@ -52,7 +52,6 @@
   },
   "dependencies": {
     "@omnyo/config": "workspace:*",
-    "@omnyo/core-ui": "workspace:*",
     "@omnyo/domain": "workspace:*",
     "@omnyo/host-daemon-contract": "workspace:*",
     "@omnyo/server-contract": "workspace:*",

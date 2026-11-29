@@ -3,7 +3,7 @@ import {
   buildBridgeInjectionScript,
   parseAppPath,
   type NativeShellHandshake,
-} from "@omnyo/mobile-bridge";
+} from "@omnyo/client-core/mobile-bridge";
 import Constants from "expo-constants";
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
 import CookieManager from "@react-native-cookies/cookies";

@@ -100,7 +100,6 @@
   "dependencies": {
     "@omnyo/domain": "workspace:*",
     "@omnyo/process-utils": "workspace:*",
-    "@omnyo/text-utils": "workspace:*",
     "semver": "^7.7.4",
     "zod": "^4.3.6"
   },

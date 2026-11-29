@@ -1,5 +1,5 @@
 import { THREAD_EVENT_ITEM_PRESENTATION_DETAIL_MAX_LENGTH } from "@omnyo/domain";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import type { DeltaPresentation } from "../thread-delta.js";
 
 export const PRESENTATION_TITLE_MAX_LENGTH = 160;

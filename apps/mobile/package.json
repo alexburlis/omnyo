@@ -20,9 +20,7 @@
   "dependencies": {
     "@omnyo/client-core": "workspace:*",
     "@omnyo/connect-client": "workspace:*",
-    "@omnyo/core-ui": "workspace:*",
     "@omnyo/domain": "workspace:*",
-    "@omnyo/mobile-bridge": "workspace:*",
     "@omnyo/sdk": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
     "@expo/ui": "57.0.11",

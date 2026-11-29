@@ -135,7 +135,7 @@ import { ThreadWorkspaceOpenButton } from "@/components/thread/ThreadWorkspaceOp
 import {
   formatEnvironmentDisplay,
   type EnvironmentDisplayHostContext,
-} from "@omnyo/core-ui";
+} from "@omnyo/domain/core-ui";
 import { assertNever } from "@omnyo/thread-view";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useLocalOpenTargets } from "@/hooks/useLocalOpenTargets";

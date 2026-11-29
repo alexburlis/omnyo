@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { PluginSignal } from "@omnyo/server-contract";
 import { getCachedDispatchReadinessQueryKeys } from "./cache-owners/dispatch-readiness-cache-owner";
-import { assertNever } from "@omnyo/core-ui";
+import { assertNever } from "@omnyo/domain/core-ui";
 import {
   createDebouncedCallbackScheduler,
   type ChangedMessage,

@@ -7,7 +7,7 @@ import type {
   StandardSchemaV1Issue,
   StandardSchemaV1Result,
 } from "@omnyo/plugin-sdk";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import type { AppDeps } from "../types.js";
 
 export const EXTENSION_PAYLOAD_MAX_BYTES = 64 * 1024;

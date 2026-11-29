@@ -1,4 +1,4 @@
-import { toRecord } from "@omnyo/core-ui";
+import { toRecord } from "@omnyo/domain/core-ui";
 import type { Host, LastServerMove, ServerMoveStepId } from "@omnyo/domain";
 import {
   SERVER_MOVED_ERROR_CODE,

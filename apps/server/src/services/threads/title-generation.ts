@@ -11,7 +11,7 @@ import {
   displayWidth,
   truncateToWidth,
   truncateToWidthAtWordBoundary,
-} from "@omnyo/text-utils";
+} from "@omnyo/domain/text-utils";
 import type { AppDeps, LoggedWorkSessionDeps } from "../../types.js";
 import { runTextAiTask } from "../ai/ai-tasks.js";
 

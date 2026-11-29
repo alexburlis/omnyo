@@ -47,7 +47,9 @@ const build = await rollup({
       compilerOptions: {
         baseUrl: packagesRoot,
         paths: {
-          "@omnyo/hono-typed-routes": ["hono-typed-routes/src/index.ts"],
+          "@omnyo/host-daemon-contract/hono-typed-routes": [
+            "host-daemon-contract/src/hono-typed-routes/index.ts",
+          ],
         },
       },
     }),

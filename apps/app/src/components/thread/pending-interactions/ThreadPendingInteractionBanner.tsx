@@ -9,7 +9,7 @@ import {
   describePendingInteractionToolUse,
   formatPendingInteractionSubjectDetailLines,
   type PendingInteractionToolUseAsk,
-} from "@omnyo/core-ui";
+} from "@omnyo/domain/core-ui";
 import { extractShellCommandFromString } from "@omnyo/thread-view";
 import {
   isPluginPendingInteraction,

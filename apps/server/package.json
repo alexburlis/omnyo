@@ -20,7 +20,6 @@
   },
   "dependencies": {
     "@omnyo/config": "workspace:*",
-    "@omnyo/core-ui": "workspace:*",
     "@omnyo/db": "workspace:*",
     "@omnyo/domain": "workspace:*",
     "@omnyo/host-daemon-contract": "workspace:*",
@@ -31,7 +30,6 @@
     "@omnyo/server-archive": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
     "@omnyo/templates": "workspace:*",
-    "@omnyo/text-utils": "workspace:*",
     "@omnyo/thread-view": "workspace:*",
     "@better-auth/api-key": "^1.7.14",
     "@better-auth/drizzle-adapter": "^1.7.14",

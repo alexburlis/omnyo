@@ -1,5 +1,5 @@
 import { ConnectListError } from "@omnyo/connect-client";
-import { toRecord } from "@omnyo/core-ui";
+import { toRecord } from "@omnyo/domain/core-ui";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 
 export type AuthErrorKind = "auth-required" | "network" | "http" | "unknown";

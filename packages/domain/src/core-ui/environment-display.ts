@@ -1,4 +1,4 @@
-import type { Environment } from "@omnyo/domain";
+import type { Environment } from "../index.js";
 
 type EnvironmentDisplayHostLocality = "local" | "remote";
 

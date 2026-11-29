@@ -6,7 +6,7 @@ import {
   QUEUED_MESSAGE_FAILURE_REASON_MAX_LENGTH,
   type Thread,
 } from "@omnyo/domain";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import { ApiError } from "../../errors.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { dispatchEnvironmentAndHost } from "./dispatch-hooks.js";

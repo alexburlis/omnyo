@@ -10,7 +10,7 @@ import {
   postRoute,
   queryRequest,
   textResponse,
-} from "@omnyo/hono-typed-routes";
+} from "@omnyo/host-daemon-contract/hono-typed-routes";
 import {
   desktopBrowserAcquireRequestSchema,
   desktopBrowserCookieSyncConfigureRequestSchema,

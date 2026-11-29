@@ -6,7 +6,7 @@ import {
   type ThreadEventItemType,
   type ThreadEventType,
 } from "@omnyo/domain";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import { z } from "zod";
 
 const NOTE_MAX_LENGTH = 200;

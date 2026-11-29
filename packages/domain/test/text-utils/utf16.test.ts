@@ -3,7 +3,7 @@ import {
   sliceUtf16Head,
   sliceUtf16HeadAndTail,
   sliceUtf16Tail,
-} from "../src/index.js";
+} from "../../src/text-utils/index.js";
 
 describe("sliceUtf16HeadAndTail", () => {
   it("does not split surrogate pairs at either boundary", () => {

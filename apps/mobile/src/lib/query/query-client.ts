@@ -1,4 +1,4 @@
-import { toRecord } from "@omnyo/core-ui";
+import { toRecord } from "@omnyo/domain/core-ui";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { QueryClient } from "@tanstack/react-query";
 

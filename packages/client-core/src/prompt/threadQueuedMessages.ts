@@ -1,5 +1,5 @@
 import { type PromptInput } from "@omnyo/domain";
-import { displayWidth, truncateToWidth } from "@omnyo/text-utils";
+import { displayWidth, truncateToWidth } from "@omnyo/domain/text-utils";
 import { fileNameFromPath } from "@omnyo/thread-view";
 import { promptInputToDraft, type PromptDraftState } from "./prompt-draft.js";
 

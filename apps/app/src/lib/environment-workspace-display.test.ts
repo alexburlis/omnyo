@@ -1,6 +1,6 @@
 import type { Host } from "@omnyo/domain";
 import { describe, expect, it } from "vitest";
-import type { EnvironmentDisplayInfo } from "@omnyo/core-ui";
+import type { EnvironmentDisplayInfo } from "@omnyo/domain/core-ui";
 import type { SystemEnvironmentProvider } from "@omnyo/server-contract";
 import {
   findEnvironmentDisplayProvider,

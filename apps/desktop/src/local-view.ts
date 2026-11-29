@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
-import { escapeHtmlText } from "@omnyo/text-utils";
+import { escapeHtmlText } from "@omnyo/domain/text-utils";
 import { z } from "zod";
 
 export const STARTUP_ACTION_CHANNEL = "omnyo-desktop:startup-action";

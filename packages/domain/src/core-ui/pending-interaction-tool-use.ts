@@ -3,7 +3,7 @@ import type {
   PendingInteractionToolUseApprovalSubject,
   ThreadEventItemPresentationIcon,
   ThreadEventItemPresentationTint,
-} from "@omnyo/domain";
+} from "../index.js";
 
 export interface PendingInteractionToolUseAsk {
   title: string;

@@ -5,7 +5,7 @@ import type {
   WorkspaceMergeBase,
   WorkspaceWorkingTree,
 } from "@omnyo/domain";
-import type { EnvironmentDisplayHostContext } from "@omnyo/core-ui";
+import type { EnvironmentDisplayHostContext } from "@omnyo/domain/core-ui";
 import {
   makeEnvironment,
   makeThread,

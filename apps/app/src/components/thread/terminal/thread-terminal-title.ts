@@ -1,4 +1,4 @@
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 
 const TERMINAL_TITLE_MAX_LENGTH = 200;
 

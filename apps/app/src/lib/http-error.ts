@@ -1,4 +1,4 @@
-import { extractErrorMessage } from "@omnyo/core-ui";
+import { extractErrorMessage } from "@omnyo/domain/core-ui";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 
 const HTTP_STATUS_PREFIX_PATTERN = /^HTTP \d{3}:\s*/u;

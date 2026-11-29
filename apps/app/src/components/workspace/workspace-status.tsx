@@ -5,7 +5,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import { assertNever } from "@omnyo/core-ui";
+import { assertNever } from "@omnyo/domain/core-ui";
 import type { WorkspaceStatus } from "@omnyo/domain";
 import type { WorkspaceResolutionFailure } from "@omnyo/host-daemon-contract";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";

@@ -104,6 +104,16 @@
       "source": "./src/workflow-catalog-release.ts",
       "types": "./src/workflow-catalog-release.ts",
       "default": "./src/workflow-catalog-release.ts"
+    },
+    "./text-utils": {
+      "source": "./src/text-utils/index.ts",
+      "types": "./src/text-utils/index.ts",
+      "default": "./src/text-utils/index.ts"
+    },
+    "./core-ui": {
+      "source": "./src/core-ui/index.ts",
+      "types": "./src/core-ui/index.ts",
+      "default": "./src/core-ui/index.ts"
     }
   },
   "types": "./src/index.ts",

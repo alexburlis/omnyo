@@ -3,7 +3,7 @@ import type {
   PendingInteractionUserQuestionQuestion,
 } from "@omnyo/domain";
 import type { TimelineQuestionViewWorkRow } from "@omnyo/thread-view";
-import { formatPendingInteractionUserQuestionOptionLabel } from "@omnyo/core-ui";
+import { formatPendingInteractionUserQuestionOptionLabel } from "@omnyo/domain/core-ui";
 
 interface QuestionWorkRowBodyProps {
   row: TimelineQuestionViewWorkRow;

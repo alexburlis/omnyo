@@ -6,7 +6,7 @@ import {
   listStoredEventRows as listStoredEventRowRecords,
 } from "@omnyo/db";
 import type { DbConnection, StoredEventRow } from "@omnyo/db";
-import { toRecord } from "@omnyo/core-ui";
+import { toRecord } from "@omnyo/domain/core-ui";
 import { buildThreadEventRow, parseStoredThreadEvent } from "@omnyo/domain";
 import { threadScope, turnScope } from "@omnyo/domain";
 import type {

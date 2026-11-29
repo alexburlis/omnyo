@@ -30,8 +30,11 @@
     // The docs' UI-anatomy manifest is the contract this test checks the real
     // app components against, so a manifest edit must re-run it.
     "@omnyo/client-core#test": {
-      "env": ["OMNYO_CLIENT_PROJECTION_MEASUREMENT_OUTPUT"],
-      "dependsOn": ["topo"],
+      "env": [
+        "OMNYO_CLIENT_PROJECTION_MEASUREMENT_OUTPUT",
+        "OMNYO_MOBILE_BRIDGE_MEASUREMENT_OUTPUT"
+      ],
+      "dependsOn": ["//#ensure-native-modules", "topo"],
       "outputs": [".vitest-report/**"]
     },
     "@omnyo/app#check:pwa-icons": {
@@ -648,11 +651,6 @@
         "UPDATE_PARITY_ROW_COUNTS",
         "UPDATE_TRANSCRIPT_EXPECTATIONS"
       ]
-    },
-    "@omnyo/mobile-bridge#test": {
-      "env": ["OMNYO_MOBILE_BRIDGE_MEASUREMENT_OUTPUT"],
-      "dependsOn": ["//#ensure-native-modules", "topo"],
-      "outputs": [".vitest-report/**"]
     },
     "@omnyo/desktop#test:prepare": {
       "cache": false,

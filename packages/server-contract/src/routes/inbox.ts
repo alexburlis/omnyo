@@ -32,7 +32,7 @@ import {
   optionalQueryRequest,
   postRoute,
   queryRequest,
-} from "@omnyo/hono-typed-routes";
+} from "@omnyo/host-daemon-contract/hono-typed-routes";
 import {
   queuedMessageListQuerySchema,
   type ThreadQueuedMessageListResponse,

@@ -4,7 +4,7 @@ import {
   displayWidth,
   truncateToWidth,
   truncateToWidthAtWordBoundary,
-} from "../src/index.js";
+} from "../../src/text-utils/index.js";
 
 describe("text measure", () => {
   it.each(["🇺🇸", "❤️", "✈️", "1️⃣", "⌚"])(

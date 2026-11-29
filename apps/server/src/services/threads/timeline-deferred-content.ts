@@ -1,5 +1,5 @@
 import type { TimelineRow, TimelineRowStatus } from "@omnyo/server-contract";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 
 export const TIMELINE_DEFERRED_CONTENT_MIN_CHARS = 1_000;
 

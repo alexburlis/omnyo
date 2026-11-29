@@ -22,7 +22,7 @@ import {
   killProcessGroup,
   sanitizeInheritedChildProcessEnv,
 } from "@omnyo/process-utils";
-import { displayWidth, truncateToWidth } from "@omnyo/text-utils";
+import { displayWidth, truncateToWidth } from "@omnyo/domain/text-utils";
 import type { HostDaemonServerTerminalMessage } from "../server-connection-support.js";
 import type { HostDaemonLogger } from "../logger.js";
 import { RuntimeManager } from "../runtime-manager.js";

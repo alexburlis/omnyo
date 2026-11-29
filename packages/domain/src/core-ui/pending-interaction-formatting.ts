@@ -7,11 +7,11 @@ import type {
   PendingInteraction,
   PendingInteractionResolution,
   PendingInteractionRequestedPermissionProfile,
-} from "@omnyo/domain";
+} from "../index.js";
 import {
   isApprovalPendingInteractionPayload,
   isUserQuestionPendingInteractionPayload,
-} from "@omnyo/domain";
+} from "../index.js";
 import { assertNever } from "./assert-never.js";
 import {
   describePendingInteractionToolUse,

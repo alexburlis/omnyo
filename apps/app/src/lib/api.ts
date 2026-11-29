@@ -1,4 +1,4 @@
-import { extractErrorMessage, toRecord } from "@omnyo/core-ui";
+import { extractErrorMessage, toRecord } from "@omnyo/domain/core-ui";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import type { SystemVoiceTranscriptionResponse } from "@omnyo/server-contract";
 import type { VoiceTranscriptionContext } from "@omnyo/server-contract";

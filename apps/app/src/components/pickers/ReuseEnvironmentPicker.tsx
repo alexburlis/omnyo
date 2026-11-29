@@ -29,7 +29,7 @@ import {
   UNNAMED_ENVIRONMENT_LABEL,
 } from "@/lib/environment-workspace-display";
 import { useSystemEnvironmentProviders } from "@/hooks/queries/environment-provider-queries";
-import { resolveEnvironmentDisplayName } from "@omnyo/core-ui";
+import { resolveEnvironmentDisplayName } from "@omnyo/domain/core-ui";
 import {
   ThreadTitle,
   useResolveThreadTitle,

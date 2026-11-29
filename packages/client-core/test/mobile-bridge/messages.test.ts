@@ -5,7 +5,7 @@ import {
   parseShellToPageEvent,
   parseAppPath,
   type NativeShellHandshake,
-} from "../src/index.js";
+} from "../../src/mobile-bridge/index.js";
 
 function json(value: unknown): string {
   return JSON.stringify(value);

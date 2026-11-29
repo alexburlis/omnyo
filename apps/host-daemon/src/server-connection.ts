@@ -28,7 +28,7 @@ import {
   type ServerConnectionOptions,
 } from "./server-connection-support.js";
 import { isLikelySystemSuspensionDelay } from "@omnyo/process-utils";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import { normalizeCaughtError, runtimeErrorLogFields } from "./error-utils.js";
 import { ServerResponseError } from "./server-client.js";
 import {

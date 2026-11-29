@@ -34,7 +34,6 @@
     "@omnyo/provider-bridge-protocol": "workspace:*",
     "@omnyo/server-archive": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
-    "@omnyo/text-utils": "workspace:*",
     "@omnyo/tunnel-client": "workspace:*",
     "@omnyo/tunnel-contract": "workspace:*",
     "@hono/node-server": "2.1.6",

@@ -26,7 +26,7 @@ import {
   jsonResponse,
   optionalQueryRequest,
   postRoute,
-} from "@omnyo/hono-typed-routes";
+} from "@omnyo/host-daemon-contract/hono-typed-routes";
 import { attachmentDiagnosticSchema } from "../api/attachment-diagnostics.js";
 import { bootQuerySchema, type BootResponse } from "../api/boot.js";
 import {

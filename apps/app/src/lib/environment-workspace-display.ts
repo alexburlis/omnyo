@@ -3,8 +3,8 @@ import type { Host } from "@omnyo/domain";
 import type {
   EnvironmentDisplayInfo,
   EnvironmentDisplayProviderLookup,
-} from "@omnyo/core-ui";
-import { resolveEnvironmentDisplayProvider } from "@omnyo/core-ui";
+} from "@omnyo/domain/core-ui";
+import { resolveEnvironmentDisplayProvider } from "@omnyo/domain/core-ui";
 import type { SystemEnvironmentProvider } from "@omnyo/server-contract";
 import type { IconName } from "@omnyo/shared-ui/icon";
 import { pluginIconName } from "@/components/plugin/PluginIcon";

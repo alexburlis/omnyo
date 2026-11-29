@@ -30,7 +30,7 @@ import type { WorkspaceResolutionFailure } from "@omnyo/host-daemon-contract";
 import {
   formatEnvironmentDisplay,
   type EnvironmentDisplayHostContext,
-} from "@omnyo/core-ui";
+} from "@omnyo/domain/core-ui";
 import { cn, formatHomePathForDisplay } from "@omnyo/shared-ui/lib/utils";
 import {
   findEnvironmentDisplayProvider,

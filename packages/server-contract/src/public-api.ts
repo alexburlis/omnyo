@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import type { ApiSchemaFromRouteDescriptors } from "@omnyo/hono-typed-routes";
+import type { ApiSchemaFromRouteDescriptors } from "@omnyo/host-daemon-contract/hono-typed-routes";
 import {
   environmentsRoutes,
   previewsRoutes,

@@ -2,7 +2,7 @@ import type {
   ThreadTimelineResponse,
   TimelineRow,
 } from "@omnyo/server-contract";
-import { sliceUtf16HeadAndTail } from "@omnyo/text-utils";
+import { sliceUtf16HeadAndTail } from "@omnyo/domain/text-utils";
 import { mapTimelineResponseRows } from "./timeline-output-truncation.js";
 
 export const TIMELINE_INLINE_OUTPUT_PREVIEW_THRESHOLD_CHARS = 4_000;

@@ -18,7 +18,7 @@ import type {
   TimelineConversationAttachments,
   TimelineConversationRow,
 } from "@omnyo/server-contract";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import {
   buildThreadTimelineFromEvents,
   compactThreadTimelineSummaryEvents,

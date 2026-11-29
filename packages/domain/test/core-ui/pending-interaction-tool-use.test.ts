@@ -1,10 +1,10 @@
-import type { PendingInteraction } from "@omnyo/domain";
+import type { PendingInteraction } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 import {
   describePendingInteractionToolUse,
   formatPendingInteractionSubjectDetailLines,
   formatPendingInteractionSummary,
-} from "../src/index.js";
+} from "../../src/core-ui/index.js";
 
 function toolUseInteraction(args: {
   reason: string | null;

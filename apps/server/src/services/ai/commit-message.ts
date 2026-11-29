@@ -1,5 +1,5 @@
 import { renderTemplate } from "@omnyo/templates";
-import { truncateToWidthAtWordBoundary } from "@omnyo/text-utils";
+import { truncateToWidthAtWordBoundary } from "@omnyo/domain/text-utils";
 import type { LoggedWorkSessionDeps } from "../../types.js";
 import { runTextAiTask } from "./ai-tasks.js";
 

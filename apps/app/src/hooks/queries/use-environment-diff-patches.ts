@@ -7,7 +7,7 @@ import {
   type EnvironmentDiffPatchResponse,
 } from "@omnyo/server-contract";
 import { sdk } from "@/lib/sdk";
-import { extractErrorMessage } from "@omnyo/core-ui";
+import { extractErrorMessage } from "@omnyo/domain/core-ui";
 import {
   type PatchQueryIdentity,
   getDiffPatchEvictionGeneration,

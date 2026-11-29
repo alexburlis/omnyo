@@ -1,5 +1,5 @@
 import type { ThreadRuntimeDisplayStatus } from "@omnyo/domain";
-import { assertNever } from "@omnyo/core-ui";
+import { assertNever } from "@omnyo/domain/core-ui";
 
 export function getFollowUpPromptPlaceholder(
   displayStatus: ThreadRuntimeDisplayStatus,

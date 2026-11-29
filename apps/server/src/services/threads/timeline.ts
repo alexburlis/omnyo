@@ -48,7 +48,7 @@ import {
   THREAD_SESSION_OPTIONS_STATE_KIND,
   THREAD_SESSION_OPTION_SELECTIONS_STATE_KIND,
 } from "@omnyo/domain";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import type {
   ClientTurnRequestId,
   CompletedTurnDisplay,

@@ -48,7 +48,7 @@ import {
   type DbQueryConnection,
   type DbTransaction,
 } from "@omnyo/db";
-import { assertNever } from "@omnyo/core-ui";
+import { assertNever } from "@omnyo/domain/core-ui";
 import {
   COMPETING_TURN_ERROR_CODE,
   STALE_TURN_ERROR_CODE,

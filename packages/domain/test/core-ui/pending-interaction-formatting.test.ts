@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import type {
   PendingInteraction,
   PendingInteractionPayload,
-} from "@omnyo/domain";
+} from "../../src/index.js";
 import {
   buildPendingInteractionApprovalResolution,
   formatPendingInteractionApprovalResolutionOutcome,
   formatPendingInteractionSubjectDetailLines,
   summarizePendingInteractionRequestedPermissions,
-} from "../src/index.js";
+} from "../../src/core-ui/index.js";
 
 function createInteraction(
   payload: PendingInteractionPayload,

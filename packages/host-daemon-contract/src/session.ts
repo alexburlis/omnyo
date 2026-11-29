@@ -20,7 +20,7 @@ import {
   toolCallResponseSchema,
 } from "@omnyo/domain";
 import { z } from "zod";
-import type { Endpoint } from "@omnyo/hono-typed-routes";
+import type { Endpoint } from "./hono-typed-routes/index.js";
 import type {
   HostDaemonOnlineRpcCommandType,
   HostDaemonSettledCommandType,

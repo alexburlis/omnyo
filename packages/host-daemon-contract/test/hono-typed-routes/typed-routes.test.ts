@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { z } from "zod";
-import type { EmptyInput, Endpoint } from "../src/endpoint.js";
+import type {
+  EmptyInput,
+  Endpoint,
+} from "../../src/hono-typed-routes/endpoint.js";
 import {
   binaryResponse,
   defineRoute,
@@ -14,7 +17,7 @@ import {
   typedRoutes,
   type ApiSchemaFromRouteDescriptors,
   type PathParamInput,
-} from "../src/index.js";
+} from "../../src/hono-typed-routes/index.js";
 
 type TestSchema = {
   "/search": {

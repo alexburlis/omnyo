@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escapeHtmlText } from "../src/index.js";
+import { escapeHtmlText } from "../../src/text-utils/index.js";
 
 describe("escapeHtmlText", () => {
   it("escapes text with HTML syntax", () => {

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type {
   PendingInteraction,
   PendingInteractionPayload,
-} from "@omnyo/domain";
-import { formatPendingInteractionSummary } from "../src/pending-interaction-presentation.js";
+} from "../../src/index.js";
+import { formatPendingInteractionSummary } from "../../src/core-ui/pending-interaction-presentation.js";
 
 function createInteraction(
   payload: PendingInteractionPayload,

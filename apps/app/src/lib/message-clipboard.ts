@@ -1,5 +1,5 @@
 import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
-import { escapeHtmlText } from "@omnyo/text-utils";
+import { escapeHtmlText } from "@omnyo/domain/text-utils";
 import { z } from "zod";
 
 const messageClipboardSchema = z

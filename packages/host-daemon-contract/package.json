@@ -29,6 +29,11 @@
       "source": "./src/workspace.ts",
       "types": "./src/workspace.ts",
       "default": "./src/workspace.ts"
+    },
+    "./hono-typed-routes": {
+      "source": "./src/hono-typed-routes/index.ts",
+      "types": "./src/hono-typed-routes/index.ts",
+      "default": "./src/hono-typed-routes/index.ts"
     }
   },
   "types": "./src/index.ts",
@@ -39,7 +44,6 @@
   },
   "dependencies": {
     "@omnyo/domain": "workspace:*",
-    "@omnyo/hono-typed-routes": "workspace:*",
     "@omnyo/provider-bridge-protocol": "workspace:*",
     "hono": "^4.13.18",
     "zod": "^4.3.6"

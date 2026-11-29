@@ -1,4 +1,4 @@
-import { assertNever } from "@omnyo/core-ui";
+import { assertNever } from "@omnyo/domain/core-ui";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import {
   lifecycleApiErrorSchema,

@@ -3,7 +3,7 @@
 import {
   buildBridgeEventScript,
   type NativeShellHandshake,
-} from "@omnyo/mobile-bridge";
+} from "@omnyo/client-core/mobile-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { createElement, useState } from "react";

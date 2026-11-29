@@ -1,11 +1,11 @@
 import type {
   PendingInteraction,
   PendingInteractionUserQuestionQuestion,
-} from "@omnyo/domain";
+} from "../index.js";
 import {
   isApprovalPendingInteractionPayload,
   isUserQuestionPendingInteractionPayload,
-} from "@omnyo/domain";
+} from "../index.js";
 import { assertNever } from "./assert-never.js";
 import { describePendingInteractionToolUse } from "./pending-interaction-tool-use.js";
 

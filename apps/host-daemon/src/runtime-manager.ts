@@ -11,7 +11,7 @@ import {
   type RuntimeOpenBackgroundWork,
 } from "@omnyo/agent-runtime";
 import type { Logger } from "@omnyo/logger";
-import { sliceUtf16Tail } from "@omnyo/text-utils";
+import { sliceUtf16Tail } from "@omnyo/domain/text-utils";
 import type {
   RetainedProviderSession,
   PendingInteractionCreate,

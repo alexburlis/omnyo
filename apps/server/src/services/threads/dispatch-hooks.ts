@@ -12,7 +12,7 @@ import {
   type ThreadQueuedMessage,
   type ThreadTurnInitiator,
 } from "@omnyo/domain";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import type {
   ExecutionInputFieldSource,
   ThreadResponse,

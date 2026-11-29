@@ -1,5 +1,5 @@
 import Table from "cli-table3";
-import { displayWidth, truncateToWidth } from "@omnyo/text-utils";
+import { displayWidth, truncateToWidth } from "@omnyo/domain/text-utils";
 
 interface BorderlessTableOptions {
   head: string[];

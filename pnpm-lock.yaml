@@ -188,9 +188,6 @@ importers:
       '@omnyo/config':
         specifier: workspace:*
         version: link:../../packages/config
-      '@omnyo/core-ui':
-        specifier: workspace:*
-        version: link:../../packages/core-ui
       '@omnyo/desktop-contract':
         specifier: workspace:*
         version: link:../../packages/desktop-contract
@@ -203,9 +200,6 @@ importers:
       '@omnyo/host-daemon-contract':
         specifier: workspace:*
         version: link:../../packages/host-daemon-contract
-      '@omnyo/mobile-bridge':
-        specifier: workspace:*
-        version: link:../../packages/mobile-bridge
       '@omnyo/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -221,9 +215,6 @@ importers:
       '@omnyo/shared-ui':
         specifier: workspace:*
         version: link:../../packages/shared-ui
-      '@omnyo/text-utils':
-        specifier: workspace:*
-        version: link:../../packages/text-utils
       '@omnyo/thread-view':
         specifier: workspace:*
         version: link:../../packages/thread-view
@@ -540,9 +531,6 @@ importers:
       '@omnyo/config':
         specifier: workspace:*
         version: link:../../packages/config
-      '@omnyo/core-ui':
-        specifier: workspace:*
-        version: link:../../packages/core-ui
       '@omnyo/domain':
         specifier: workspace:*
         version: link:../../packages/domain
@@ -564,9 +552,6 @@ importers:
       '@omnyo/templates':
         specifier: workspace:*
         version: link:../../packages/templates
-      '@omnyo/text-utils':
-        specifier: workspace:*
-        version: link:../../packages/text-utils
       '@omnyo/thread-view':
         specifier: workspace:*
         version: link:../../packages/thread-view
@@ -665,9 +650,6 @@ importers:
       '@omnyo/server-contract':
         specifier: workspace:*
         version: link:../../packages/server-contract
-      '@omnyo/text-utils':
-        specifier: workspace:*
-        version: link:../../packages/text-utils
       '@omnyo/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
@@ -761,9 +743,6 @@ importers:
       '@omnyo/server-contract':
         specifier: workspace:*
         version: link:../../packages/server-contract
-      '@omnyo/text-utils':
-        specifier: workspace:*
-        version: link:../../packages/text-utils
       '@omnyo/tunnel-client':
         specifier: workspace:*
         version: link:../../packages/tunnel-client
@@ -876,15 +855,9 @@ importers:
       '@omnyo/connect-client':
         specifier: workspace:*
         version: link:../../packages/connect-client
-      '@omnyo/core-ui':
-        specifier: workspace:*
-        version: link:../../packages/core-ui
       '@omnyo/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@omnyo/mobile-bridge':
-        specifier: workspace:*
-        version: link:../../packages/mobile-bridge
       '@omnyo/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -1136,9 +1109,6 @@ importers:
       '@omnyo/config':
         specifier: workspace:*
         version: link:../../packages/config
-      '@omnyo/core-ui':
-        specifier: workspace:*
-        version: link:../../packages/core-ui
       '@omnyo/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -1172,9 +1142,6 @@ importers:
       '@omnyo/templates':
         specifier: workspace:*
         version: link:../../packages/templates
-      '@omnyo/text-utils':
-        specifier: workspace:*
-        version: link:../../packages/text-utils
       '@omnyo/thread-view':
         specifier: workspace:*
         version: link:../../packages/thread-view
@@ -1642,9 +1609,6 @@ importers:
 
   packages/client-core:
     dependencies:
-      '@omnyo/core-ui':
-        specifier: workspace:*
-        version: link:../core-ui
       '@omnyo/desktop-contract':
         specifier: workspace:*
         version: link:../desktop-contract
@@ -1657,9 +1621,6 @@ importers:
       '@omnyo/server-contract':
         specifier: workspace:*
         version: link:../server-contract
-      '@omnyo/text-utils':
-        specifier: workspace:*
-        version: link:../text-utils
       '@omnyo/thread-view':
         specifier: workspace:*
         version: link:../thread-view
@@ -1767,25 +1728,6 @@ importers:
         specifier: 4.1.11
         version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.19.10)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@22.19.10)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@22.19.10)(esbuild@0.25.0)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.1)(yaml@2.8.3))
 
-  packages/core-ui:
-    dependencies:
-      '@omnyo/domain':
-        specifier: workspace:*
-        version: link:../domain
-    devDependencies:
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.10
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-
   packages/db:
     dependencies:
       '@omnyo/config':
@@ -1794,9 +1736,6 @@ importers:
       '@omnyo/domain':
         specifier: workspace:*
         version: link:../domain
-      '@omnyo/text-utils':
-        specifier: workspace:*
-        version: link:../text-utils
       better-sqlite3:
         specifier: 12.10.0
         version: 12.10.0
@@ -1911,33 +1850,11 @@ importers:
         specifier: 4.1.11
         version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@24.12.4)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@24.12.4)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@24.12.4)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.1)(yaml@2.8.3))
 
-  packages/hono-typed-routes:
-    dependencies:
-      hono:
-        specifier: ^4.13.18
-        version: 4.13.18
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-
   packages/host-daemon-contract:
     dependencies:
       '@omnyo/domain':
         specifier: workspace:*
         version: link:../domain
-      '@omnyo/hono-typed-routes':
-        specifier: workspace:*
-        version: link:../hono-typed-routes
       '@omnyo/provider-bridge-protocol':
         specifier: workspace:*
         version: link:../provider-bridge-protocol
@@ -2047,25 +1964,6 @@ importers:
       typescript-7:
         specifier: npm:typescript@^7.0.2
         version: typescript@7.0.2
-
-  packages/mobile-bridge:
-    dependencies:
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.10
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      vitest:
-        specifier: 4.1.11
-        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.19.10)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@22.19.10)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@22.19.10)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.1)(yaml@2.8.3))
 
   packages/omnyo-app:
     dependencies:
@@ -2506,9 +2404,6 @@ importers:
       '@omnyo/process-utils':
         specifier: workspace:*
         version: link:../process-utils
-      '@omnyo/text-utils':
-        specifier: workspace:*
-        version: link:../text-utils
       semver:
         specifier: ^7.7.4
         version: 7.8.5
@@ -2602,9 +2497,6 @@ importers:
       '@omnyo/config':
         specifier: workspace:*
         version: link:../config
-      '@omnyo/core-ui':
-        specifier: workspace:*
-        version: link:../core-ui
       '@omnyo/domain':
         specifier: workspace:*
         version: link:../domain
@@ -2682,9 +2574,6 @@ importers:
       '@omnyo/domain':
         specifier: workspace:*
         version: link:../domain
-      '@omnyo/hono-typed-routes':
-        specifier: workspace:*
-        version: link:../hono-typed-routes
       '@omnyo/host-daemon-contract':
         specifier: workspace:*
         version: link:../host-daemon-contract
@@ -2921,21 +2810,6 @@ importers:
         specifier: npm:typescript@^7.0.2
         version: typescript@7.0.2
 
-  packages/text-utils:
-    devDependencies:
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-      vitest:
-        specifier: 4.1.11
-        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@24.12.4)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@24.12.4)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@24.12.4)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.1)(yaml@2.8.3))
-
   packages/thread-view:
     dependencies:
       '@omnyo/domain':
@@ -2944,9 +2818,6 @@ importers:
       '@omnyo/server-contract':
         specifier: workspace:*
         version: link:../server-contract
-      '@omnyo/text-utils':
-        specifier: workspace:*
-        version: link:../text-utils
       zod:
         specifier: 4.6.7
         version: 4.6.7

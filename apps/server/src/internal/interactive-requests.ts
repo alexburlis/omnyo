@@ -5,7 +5,7 @@ import {
   type HostDaemonInteractiveRequest,
   type HostDaemonInternalSchema,
 } from "@omnyo/host-daemon-contract";
-import { formatPendingInteractionSubjectDetailLines } from "@omnyo/core-ui";
+import { formatPendingInteractionSubjectDetailLines } from "@omnyo/domain/core-ui";
 import type { PendingInteraction } from "@omnyo/domain";
 import {
   isApprovalPendingInteractionPayload,
@@ -14,7 +14,7 @@ import {
   parseExtensionKind,
 } from "@omnyo/domain";
 import { getThread, hasStoredTurnStarted } from "@omnyo/db";
-import { sliceUtf16Head } from "@omnyo/text-utils";
+import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import {
   isParentNotifiableChildThread,
   resolveQuestionOwnerThread,

@@ -17,7 +17,6 @@
   "dependencies": {
     "@omnyo/client-core": "workspace:*",
     "@omnyo/config": "workspace:*",
-    "@omnyo/core-ui": "workspace:*",
     "@omnyo/domain": "workspace:*",
     "@omnyo/host-daemon-contract": "workspace:*",
     "@omnyo/plugin-build": "workspace:*",
@@ -25,7 +24,6 @@
     "@omnyo/server-archive": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
     "@omnyo/templates": "workspace:*",
-    "@omnyo/text-utils": "workspace:*",
     "@omnyo/thread-view": "workspace:*",
     "cli-table3": "^0.6.5",
     "commander": "^13.0.0",

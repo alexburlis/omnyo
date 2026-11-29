@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { Environment } from "@omnyo/domain";
+import type { Environment } from "../../src/index.js";
 import {
   formatEnvironmentDisplay,
   resolveEnvironmentDisplayName,
   type EnvironmentDisplayHostContext,
   type EnvironmentDisplayProvider,
   type EnvironmentDisplayProviderLookup,
-} from "../src/environment-display.js";
+} from "../../src/core-ui/environment-display.js";
 
 const localHostContext: EnvironmentDisplayHostContext = {
   locality: "local",

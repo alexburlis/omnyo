@@ -10,7 +10,7 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import type { Environment, Host, Thread } from "@omnyo/domain";
-import type { EnvironmentDisplayHostContext } from "@omnyo/core-ui";
+import type { EnvironmentDisplayHostContext } from "@omnyo/domain/core-ui";
 import type {
   SystemEnvironmentProvider,
   SystemMachineProvider,

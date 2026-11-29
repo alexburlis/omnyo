@@ -4,7 +4,7 @@ import {
   type ThreadEventItemType,
   type ThreadEventType,
 } from "@omnyo/domain";
-import { sliceUtf16HeadAndTail } from "@omnyo/text-utils";
+import { sliceUtf16HeadAndTail } from "@omnyo/domain/text-utils";
 import type { DbQueryConnection } from "../connection.js";
 import {
   COMPLETED_EVENT_OUTPUT_RETAINED_HEAD_CHARS,

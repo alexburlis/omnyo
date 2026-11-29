@@ -7,7 +7,7 @@ import {
   formatPendingInteractionSummary,
   formatPendingInteractionUserQuestionOptionLabel,
   summarizePendingInteractionRequestedPermissions,
-} from "@omnyo/core-ui";
+} from "@omnyo/domain/core-ui";
 import {
   isApprovalPendingInteraction,
   isApprovalPendingInteractionPayload,

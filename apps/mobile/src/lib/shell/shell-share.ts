@@ -1,4 +1,4 @@
-import type { BridgeSharePayload } from "@omnyo/mobile-bridge";
+import type { BridgeSharePayload } from "@omnyo/client-core/mobile-bridge";
 
 export interface NativeSharePayload {
   content:

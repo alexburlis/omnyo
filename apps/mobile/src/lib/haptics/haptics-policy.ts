@@ -1,4 +1,4 @@
-import type { PageToShellMessage } from "@omnyo/mobile-bridge";
+import type { PageToShellMessage } from "@omnyo/client-core/mobile-bridge";
 
 export type HapticKind = Extract<
   PageToShellMessage,

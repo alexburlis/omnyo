@@ -19,6 +19,11 @@
       "source": "./src/prompt/prompt-draft.ts",
       "types": "./src/prompt/prompt-draft.ts",
       "default": "./src/prompt/prompt-draft.ts"
+    },
+    "./mobile-bridge": {
+      "source": "./src/mobile-bridge/index.ts",
+      "types": "./src/mobile-bridge/index.ts",
+      "default": "./src/mobile-bridge/index.ts"
     }
   },
   "types": "./src/index.ts",
@@ -28,12 +33,10 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@omnyo/core-ui": "workspace:*",
     "@omnyo/desktop-contract": "workspace:*",
     "@omnyo/domain": "workspace:*",
     "@omnyo/fuzzy-match": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
-    "@omnyo/text-utils": "workspace:*",
     "@omnyo/thread-view": "workspace:*",
     "zod": "^4.3.6"
   },

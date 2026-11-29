@@ -18,7 +18,7 @@ export * from "./public-api.js";
 
 export * from "./thread-timeline.js";
 
-export { typedRoutes } from "@omnyo/hono-typed-routes";
+export { typedRoutes } from "@omnyo/host-daemon-contract/hono-typed-routes";
 
 export {
   changedMessageLenientSchema,

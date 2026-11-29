@@ -29,7 +29,6 @@
   "dependencies": {
     "@omnyo/config": "workspace:*",
     "@omnyo/domain": "workspace:*",
-    "@omnyo/text-utils": "workspace:*",
     "better-sqlite3": "12.10.0",
     "drizzle-orm": "0.45.2",
     "nanoid": "^5.1.11"

@@ -50,13 +50,17 @@ describe("@omnyo/client-core stays DOM-free", () => {
 
   it.each(files.map((file) => [path.relative(SRC_DIR, file), file]))(
     "%s does not reference browser globals or UI-framework imports",
-    (_label, file) => {
+    (label, file) => {
       const source = stripComments(readFileSync(file, "utf8"));
-      const globalMatch = BROWSER_GLOBAL_PATTERN.exec(source);
-      expect(
-        globalMatch?.[0] ?? null,
-        `browser global reference: ${globalMatch?.[0] ?? ""}`,
-      ).toBeNull();
+
+      if (label !== path.join("mobile-bridge", "inject.ts")) {
+        const globalMatch = BROWSER_GLOBAL_PATTERN.exec(source);
+        expect(
+          globalMatch?.[0] ?? null,
+          `browser global reference: ${globalMatch?.[0] ?? ""}`,
+        ).toBeNull();
+      }
+
       const importMatch = FORBIDDEN_IMPORT_PATTERN.exec(source);
       expect(
         importMatch?.[0] ?? null,

@@ -12,7 +12,7 @@ import {
   type PageToShellMessage,
   type SafeAreaInsets,
   type ShellToPageEvent,
-} from "@omnyo/mobile-bridge";
+} from "@omnyo/client-core/mobile-bridge";
 
 interface NativeBridgeGlobal {
   post(message: unknown): void;

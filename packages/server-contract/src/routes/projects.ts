@@ -11,7 +11,7 @@ import {
   patchRoute,
   postRoute,
   queryRequest,
-} from "@omnyo/hono-typed-routes";
+} from "@omnyo/host-daemon-contract/hono-typed-routes";
 import {
   machineEnvironmentDeleteSchema,
   machineEnvironmentSetSchema,

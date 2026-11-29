@@ -3,7 +3,7 @@ import {
   MOBILE_BRIDGE_VERSION,
   compareBridgeVersions,
   isBridgeUsable,
-} from "../src/index.js";
+} from "../../src/mobile-bridge/index.js";
 
 describe("compareBridgeVersions", () => {
   it("matches the shell's own version", () => {

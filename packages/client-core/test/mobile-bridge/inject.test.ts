@@ -8,7 +8,7 @@ import {
   parsePageToShellMessage,
   type NativeShellApi,
   type NativeShellHandshake,
-} from "../src/index.js";
+} from "../../src/mobile-bridge/index.js";
 
 const handshake: NativeShellHandshake = {
   bridgeVersion: 3,

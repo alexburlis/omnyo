@@ -16,7 +16,7 @@ export * from "./session.js";
 
 export * from "./daemon-wire-payload.js";
 
-export { typedRoutes } from "@omnyo/hono-typed-routes";
+export { typedRoutes } from "./hono-typed-routes/index.js";
 
 export * from "./desktop-browser.js";
 

@@ -10,7 +10,7 @@ import { hashSourceContents } from "@/components/code/source-code-budget";
 import { useRequestPierreWorkerPool } from "@/lib/pierre-worker-pool-gate";
 import type { MarkdownLinkRouting } from "@/components/ui/markdown-link-routing.js";
 import { asHttpError, getHttpErrorMessage } from "@/lib/http-error";
-import { extractErrorMessage } from "@omnyo/core-ui";
+import { extractErrorMessage } from "@omnyo/domain/core-ui";
 import type {
   FilePreview,
   FilePreviewLineRange,
