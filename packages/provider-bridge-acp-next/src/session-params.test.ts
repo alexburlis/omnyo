@@ -6,10 +6,7 @@ import {
   parseAgentModelLines,
 } from "./bridge/model-catalog.js";
 import { SAMPLE_LIST } from "./bridge/model-catalog.fixture.js";
-import {
-  acpLaunchSpecSchema,
-  type AcpLaunchSpec,
-} from "@omnyo/provider-bridge-protocol/acp/launch-spec";
+import { acpLaunchSpecSchema, type AcpLaunchSpec } from "./acp/launch-spec.js";
 import {
   buildAcpModelListParams,
   buildAcpSessionParams,

@@ -1967,6 +1967,31 @@ describe("dispatchCommand", () => {
       custom.providers.find((provider) => provider.id === "acp-team")
         ?.installed,
     ).toBe(true);
+
+    const localHome = await makeTempDir("omnyo-agy-home-");
+    const localBin = path.join(localHome, ".local", "bin");
+    await fs.mkdir(localBin, { recursive: true });
+    await fs.writeFile(
+      path.join(localBin, process.platform === "win32" ? "agy.exe" : "agy"),
+      "",
+      { mode: 0o755 },
+    );
+
+    const agyManager = new RuntimeManager({
+      createRuntime: () => createRuntime(),
+      provisionWorkspace: async () => createWorkspace(),
+      shellEnv: { PATH: agentPath, HOME: localHome },
+    });
+
+    const withAgy = await dispatchOnlineRpcCommand(
+      command,
+      makeDispatchOptions({ runtimeManager: agyManager }),
+    );
+
+    expect(
+      withAgy.providers.find((provider) => provider.id === "acp-antigravity")
+        ?.installed,
+    ).toBe(true);
   });
 
   it("routes provider health and usage to the targeted bridge runtime", async () => {

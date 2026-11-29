@@ -12,13 +12,10 @@ automatically as `acp-antigravity`, `acp-opencode`, `acp-omp`, `acp-grok`, and
 host's catalog with `omnyo provider list` and `omnyo provider models <provider-id>`
 using its environment or machine selector.
 
-Google Antigravity (`acp-antigravity`) runs `agy acp` (with
-`--dangerously-skip-permissions` in full mode) and discovers `agy` on `PATH` or
-at `~/.local/bin/agy`. Sign in with `agy acp --login`. Antigravity model quotas
-(5-hour and weekly limits across Gemini and Claude/GPT model groups) appear
-automatically in Provider usage and `omnyo settings usage --machine <id> --json`
-via `agy -p /usage --output-format json`. Custom Antigravity wrappers can opt in
-with `dialect: "antigravity"` and `providerUsage: true`.
+Google Antigravity (`acp-antigravity`) runs exclusively over `agy acp` (with
+`--dangerously-skip-permissions` in full mode), requires Antigravity `>= 1.5.1`,
+and discovers `agy` on `PATH` or at `~/.local/bin/agy`. Sign in with
+`agy acp --login`.
 
 Listing models reads the agent's current configuration. When you select a
 model whose reasoning levels are unknown, Omnyo queries that model and then

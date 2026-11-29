@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { acpLaunchSpecSchema, normalizeAcpLaunchSpec } from "./launch-spec.js";
+import {
+  acpLaunchSpecSchema,
+  normalizeAcpLaunchSpec,
+} from "./acp/launch-spec.js";
 
 describe("normalizeAcpLaunchSpec", () => {
   it("drops a model CLI that lists nothing, a mode-less permission CLI and every absent field", () => {

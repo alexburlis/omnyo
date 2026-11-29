@@ -3,7 +3,7 @@ import {
   buildAcpMcpServerConfig,
   dynamicToolBridgeRequestSchema,
   type AcpMcpServerConfig,
-} from "@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp";
+} from "../acp/tool-proxy-mcp.js";
 import type {
   BridgeToolCallContent,
   BridgeToolCallImage,

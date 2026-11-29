@@ -22,7 +22,6 @@ import type { ModelPickerSelection } from "@/components/pickers/model-picker-sel
 import type { ProviderPickerOption } from "@/components/pickers/model-brand-prefix";
 import {
   buildSessionOptionMenuSections,
-  resolveScopedPickerSessionOptions,
   splitSessionOptionsByPlacement,
   type SessionOptionChoice,
   type SessionOptionChoices,
@@ -33,11 +32,6 @@ interface UsePlacedSessionOptionsArgs {
   options: readonly ThreadTimelineSessionOption[];
   permissionModeOptions: readonly PickerOption<PermissionMode>[];
   selectedProviderComposerActions: readonly ProviderComposerAction[];
-  activeModel: Parameters<
-    typeof resolveScopedPickerSessionOptions
-  >[0]["activeModel"];
-  catalogModelOptions: readonly ModelPickerOption[];
-  moreModelOptions: readonly ModelPickerOption[];
   choices: SessionOptionChoices;
 }
 
@@ -45,9 +39,6 @@ export function usePlacedSessionOptions({
   options,
   permissionModeOptions,
   selectedProviderComposerActions,
-  activeModel,
-  catalogModelOptions,
-  moreModelOptions,
   choices,
 }: UsePlacedSessionOptionsArgs) {
   const builtInPolicyOwnsMode =
@@ -62,22 +53,10 @@ export function usePlacedSessionOptions({
     [builtInPolicyOwnsMode, options],
   );
 
-  const pickerSessionOptionSections = useMemo(() => {
-    const scoped = resolveScopedPickerSessionOptions({
-      options: placedSessionOptions.picker,
-      activeModel,
-      modelOptions: [...catalogModelOptions, ...moreModelOptions],
-      choices,
-    });
-
-    return buildSessionOptionMenuSections(scoped.options, scoped.choices);
-  }, [
-    activeModel,
-    catalogModelOptions,
-    choices,
-    moreModelOptions,
-    placedSessionOptions.picker,
-  ]);
+  const pickerSessionOptionSections = useMemo(
+    () => buildSessionOptionMenuSections(placedSessionOptions.picker, choices),
+    [choices, placedSessionOptions.picker],
+  );
 
   return { placedSessionOptions, pickerSessionOptionSections };
 }

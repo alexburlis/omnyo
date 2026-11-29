@@ -73,6 +73,8 @@ const requestLog = str("FAKE_ACP_REQUEST_LOG");
 
 const hangInitialize = flag("FAKE_ACP_HANG_INITIALIZE");
 
+const agentVersion = str("FAKE_ACP_AGENT_VERSION");
+
 const authMethods = str("FAKE_ACP_AUTH_METHODS", "")
   .split(",")
   .map((m) => m.trim())
@@ -112,10 +114,12 @@ if (process.argv.includes("--list-models")) {
 
 const sessionId = `fake-sess-${process.pid}`;
 
-const fakeModels = [
-  { value: "fake/default", name: "Fake Default" },
-  { value: "fake/strong", name: "Fake Strong" },
-];
+const fakeModels = process.env.FAKE_ACP_CUSTOM_MODELS
+  ? JSON.parse(process.env.FAKE_ACP_CUSTOM_MODELS)
+  : [
+      { value: "fake/default", name: "Fake Default" },
+      { value: "fake/strong", name: "Fake Strong" },
+    ];
 
 const effortsByModel = new Map([
   ["fake/strong", ["none", "low", "medium", "high", "xhigh"]],
@@ -944,6 +948,9 @@ async function handleMessage(message) {
 
       sendResult(message.id, {
         protocolVersion: 1,
+        ...(agentVersion !== undefined
+          ? { agentInfo: { name: "fake-acp", version: agentVersion } }
+          : {}),
         agentCapabilities: {
           loadSession,
           promptCapabilities: { image: false },

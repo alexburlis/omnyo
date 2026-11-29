@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { providerUsageResultSchema } from "@omnyo/provider-bridge-protocol";
 import { captureBridgeJsonRpcOutput } from "@omnyo/provider-bridge-protocol/testing";
-import { readOpenCodeGoUsage } from "@omnyo/provider-bridge-protocol/acp/opencode-usage";
+import { readOpenCodeGoUsage } from "../acp/opencode-usage.js";
 
 const reportedUsage = {
   usage: {

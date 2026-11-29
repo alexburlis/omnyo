@@ -1103,9 +1103,6 @@ export function NewThreadComposer({
       options: declaredSessionOptionList,
       permissionModeOptions,
       selectedProviderComposerActions,
-      activeModel,
-      catalogModelOptions,
-      moreModelOptions,
       choices: NO_SESSION_OPTION_CHOICES,
     });
 

@@ -6,8 +6,8 @@ import {
   approveCursorSessionMcpServer,
   buildCursorMcpApprovalIdentifier,
   revokeCursorSessionMcpServer,
-} from "@omnyo/provider-bridge-protocol/acp/cursor-mcp-approval";
-import type { AcpMcpServerConfig } from "@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp";
+} from "../acp/cursor-mcp-approval.js";
+import type { AcpMcpServerConfig } from "../acp/tool-proxy-mcp.js";
 
 const tempDirs: string[] = [];
 

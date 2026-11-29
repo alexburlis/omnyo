@@ -1,6 +1,9 @@
 import type { PermissionMode, PromptMode, ReasoningLevel } from "@omnyo/domain";
 import { z } from "zod";
-import { antigravityExecutionModeForPolicy } from "../antigravity-orchestrator.js";
+import {
+  antigravityExecutionModeForPolicy,
+  resolveAntigravityNativeModelId,
+} from "../antigravity-catalog.js";
 import type {
   AcpBridgeNativeReasoning,
   AcpBridgeReasoningCli,
@@ -42,7 +45,6 @@ export interface AcpNativeConfigSession {
   appThreadId: string;
   connection: AcpAgentConnection;
   dialect: AcpDialect;
-  transportKind: "acp" | "antigravity-stream-json";
   model: AcpSessionModel;
   nativeConfig: AcpNativeConfigState;
   rebuildBeforeNextPrompt: "cancel-error" | "lost-session" | null;
@@ -207,7 +209,7 @@ export function antigravityNativeModeDrifted(
     promptMode?: PromptMode | undefined;
   },
 ): boolean {
-  if (session.dialect.id !== "antigravity" || session.transportKind !== "acp") {
+  if (session.dialect.id !== "antigravity") {
     return false;
   }
 
@@ -243,7 +245,7 @@ export async function syncAntigravityNativeMode<
 }): Promise<void> {
   const { session } = args;
 
-  if (session.dialect.id !== "antigravity" || session.transportKind !== "acp") {
+  if (session.dialect.id !== "antigravity") {
     return;
   }
 
@@ -421,15 +423,25 @@ export async function selectAcpNativeModel(args: {
   const modelOption = findAcpModelConfigOption(configOptions);
   const availableSessionModels = models?.availableModels ?? [];
 
+  const availableModelIds = [
+    ...(modelOption?.options ?? []).map((entry) => entry.value),
+    ...availableSessionModels.map((model) => model.modelId),
+  ];
+
+  const targetModelId =
+    session.dialect.id === "antigravity"
+      ? resolveAntigravityNativeModelId(selection.modelId, availableModelIds)
+      : selection.modelId;
+
   const sessionModelsIncludeSelection = availableSessionModels.some(
-    (model) => model.modelId === selection.modelId,
+    (model) => model.modelId === targetModelId,
   );
 
   const shouldSetModel =
-    (modelOption && modelOption.currentValue !== selection.modelId) ||
+    (modelOption && modelOption.currentValue !== targetModelId) ||
     (!modelOption &&
       sessionModelsIncludeSelection &&
-      models?.currentModelId !== selection.modelId);
+      models?.currentModelId !== targetModelId);
 
   if (shouldSetModel) {
     let configState: AcpConfigStateResult | null = null;
@@ -442,7 +454,7 @@ export async function selectAcpNativeModel(args: {
           params: {
             sessionId: args.sessionId,
             configId: modelOption.id,
-            value: selection.modelId,
+            value: targetModelId,
           },
           resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
           timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
@@ -457,7 +469,7 @@ export async function selectAcpNativeModel(args: {
     if (setModel) {
       configState = await session.connection.request({
         method: "session/set_model",
-        params: { sessionId: args.sessionId, modelId: selection.modelId },
+        params: { sessionId: args.sessionId, modelId: targetModelId },
         resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
         timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
       });
@@ -470,13 +482,13 @@ export async function selectAcpNativeModel(args: {
         withAcpConfigValue(
           current.configOptions,
           modelOption?.id,
-          selection.modelId,
+          targetModelId,
         ),
       models:
         configState?.models ??
         (current.models && {
           ...current.models,
-          currentModelId: selection.modelId,
+          currentModelId: targetModelId,
         }),
     };
   }

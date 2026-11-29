@@ -8,7 +8,7 @@ import type {
   PendingInteractionPayload,
   PendingInteractionResolution,
 } from "@omnyo/domain";
-import { toolKindPresentation } from "@omnyo/provider-bridge-protocol/acp/presentation";
+import { toolKindPresentation } from "./acp/presentation.js";
 import {
   type AcpToolCallOperation,
   type AcpToolCallOperationInput,
@@ -16,12 +16,12 @@ import {
   classifyAcpToolCall as classifyAcpToolCallOperation,
   extractAcpToolCallPaths,
   resolveAcpFileChangeWriteScope,
-} from "@omnyo/provider-bridge-protocol/acp/tool-call-operation";
+} from "./acp/tool-call-operation.js";
 import {
   classifyAcpToolCall,
   extractAcpToolCallOutputText,
   type AcpInjectedTool,
-} from "@omnyo/provider-bridge-protocol/acp/tool-classification";
+} from "./acp/tool-classification.js";
 import type {
   AcpPermissionOptionKind,
   AcpToolCallUpdateEvent,

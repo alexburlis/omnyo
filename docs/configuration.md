@@ -1281,17 +1281,16 @@ await sdk.system.uiPreferences.set({
 ## Custom ACP Agents
 
 Known ACP agents appear automatically when their CLI is installed on the host.
-Omnyo exposes `acp-antigravity` when Google Antigravity's `agy` CLI is installed
-(on `PATH` or at `~/.local/bin/agy`, launched as `agy acp`), `acp-opencode` when
-`opencode` is on PATH and can be launched as `opencode acp`, `acp-omp` when
-`omp` (oh-my-pi) is on PATH, `acp-grok` when Grok Build's `grok` CLI is on PATH
+Omnyo exposes `acp-antigravity` when Google Antigravity's `agy` CLI (`>= 1.5.1`)
+is installed (on `PATH` or at `~/.local/bin/agy`, launched as `agy acp`),
+`acp-opencode` when `opencode` is on PATH and can be launched as `opencode acp`,
+`acp-omp` when `omp` (oh-my-pi) is on PATH, `acp-grok` when Grok Build's `grok` CLI is on PATH
 and can be launched as `grok agent stdio`, and `acp-hermes-agent` when Hermes'
 `hermes` CLI is on PATH. `acp-cursor` is always listed. No `customAgents` entry
 is needed for built-in agents.
 
-ACP Providers is the built-in ACP plugin. Its plugin ID is
-`omnyo--provider-acp-next`. Enable it in Settings → Plugins or with
-`omnyo plugin enable omnyo--provider-acp-next`. Existing installations keep their
+ACP Providers is a built-in ACP plugin and is enabled by default for new
+installations. Its plugin ID is `omnyo--provider-acp-next`, and you can toggle it in Settings → Plugins or with `omnyo plugin enable omnyo--provider-acp-next` / `omnyo plugin disable omnyo--provider-acp-next`. Existing installations keep their
 provider IDs, agent settings, and enabled or disabled choice. The plugin exposes
 agent options in the model picker, agent modes in the composer footer, live
 slash commands, question cards, sign-in guidance, and the official ACP registry.

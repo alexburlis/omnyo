@@ -46,7 +46,7 @@ import {
 import {
   delegationPresentation,
   fileChangePresentation,
-} from "@omnyo/provider-bridge-protocol/acp/presentation";
+} from "./acp/presentation.js";
 import {
   classifyAcpToolCall,
   extractAcpCommandResult,
@@ -55,8 +55,8 @@ import {
   isInjectedToolCandidate,
   type AcpClassifiedToolCall,
   type AcpInjectedTool,
-} from "@omnyo/provider-bridge-protocol/acp/tool-classification";
-import { resolveAcpToolCallPath } from "@omnyo/provider-bridge-protocol/acp/tool-call-operation";
+} from "./acp/tool-classification.js";
+import { resolveAcpToolCallPath } from "./acp/tool-call-operation.js";
 import { isJsonObject } from "./session/decode.js";
 import { acpVisibilityMetadata } from "./visibility.js";
 import {

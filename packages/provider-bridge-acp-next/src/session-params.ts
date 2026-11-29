@@ -16,7 +16,7 @@ import {
 } from "./bridge-protocol.js";
 import { cursorParameterizedSelection } from "./cursor-model-selection.js";
 import { resolveAcpDialect } from "./dialect.js";
-import type { AcpLaunchSpec } from "@omnyo/provider-bridge-protocol/acp/launch-spec";
+import type { AcpLaunchSpec } from "./acp/launch-spec.js";
 
 export interface AcpSessionExecutionOptions {
   model?: string | undefined;

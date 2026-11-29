@@ -8,10 +8,10 @@ import {
 import { execPortableFile } from "@omnyo/process-utils";
 import { z } from "zod";
 import {
+  antigravityUnsupportedVersionMessage,
   buildAntigravityModelCatalog,
-  readAntigravityCliOrchestratorDefaults,
-  type AntigravityCatalogSnapshot,
-} from "../antigravity-orchestrator.js";
+  isAntigravityVersionSupported,
+} from "../antigravity-catalog.js";
 import {
   ACP_DEFAULT_MODEL_ID,
   type AcpBridgeNativeReasoning,
@@ -102,12 +102,19 @@ let cachedDeclaredSessionOptions: {
 
 let sessionModelDiscoveryQueue = Promise.resolve();
 
-let cachedAntigravityCatalog: AntigravityCatalogSnapshot | null = null;
-
-export function getCachedAntigravityCatalog():
-  | AntigravityCatalogSnapshot
-  | undefined {
-  return cachedAntigravityCatalog ?? undefined;
+export function assertSupportedAcpAgentVersion(
+  dialectId: string,
+  capabilities: AcpAgentCapabilities,
+): void {
+  if (
+    dialectId === "antigravity" &&
+    capabilities.agentInfo?.version !== undefined &&
+    !isAntigravityVersionSupported(capabilities.agentInfo.version)
+  ) {
+    throw new Error(
+      antigravityUnsupportedVersionMessage(capabilities.agentInfo.version),
+    );
+  }
 }
 
 function reasoningSupportFromCli(
@@ -421,6 +428,7 @@ export async function loadDeclaredSessionOptions(
           fsAccess: false,
         });
 
+        assertSupportedAcpAgentVersion(effectiveDialectId, capabilities);
         await authenticateAcpAgent({
           connection,
           env: childEnv,
@@ -552,6 +560,7 @@ async function loadSessionDiscoveredModelsSerial(
         });
 
         discoveredCapabilities = capabilities;
+        assertSupportedAcpAgentVersion(effectiveDialectId, capabilities);
         await authenticateAcpAgent({
           connection,
           env: childEnv,
@@ -578,7 +587,6 @@ async function loadSessionDiscoveredModelsSerial(
       const builtAntigravity = buildAntigravityModelCatalog({
         configOptions: newSession.configOptions,
         sessionModels: newSession.models,
-        cliDefaults: readAntigravityCliOrchestratorDefaults(childEnv),
       });
 
       if (builtAntigravity) {
@@ -587,7 +595,6 @@ async function loadSessionDiscoveredModelsSerial(
           selectedOnlyModels: builtAntigravity.selectedOnlyModels,
         };
 
-        cachedAntigravityCatalog = builtAntigravity.snapshot;
         cachedSessionDiscoveredModels = {
           key,
           catalog,

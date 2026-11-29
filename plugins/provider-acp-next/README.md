@@ -4,9 +4,9 @@ First-party plugin for ACP (Agent Client Protocol) agent providers: Cursor,
 opencode, omp, Grok Build, Hermes Agent, and Google Antigravity (`agy`).
 
 Google Antigravity (`acp-antigravity`) activates automatically whenever the
-`agy` CLI is installed on a machine (on `PATH` or `~/.local/bin/agy`)—no Custom
-agents JSON entry is required. Sign in with `agy acp --login`. Model quotas
-appear under Antigravity in Provider usage via `agy -p /usage --output-format json`.
+`agy` CLI (`>= 1.5.1`) is installed on a machine (on `PATH` or
+`~/.local/bin/agy`)—no Custom agents JSON entry is required. Sessions run
+exclusively over `agy acp`; sign in with `agy acp --login`.
 
 OpenCode Go usage appears under OpenCode in the Provider usage panel for the
 selected machine. It reads the official Go endpoint using the machine's OpenCode

@@ -10,9 +10,9 @@
       "default": "./src/index.ts"
     },
     "./launch-spec": {
-      "source": "./src/launch-spec.ts",
-      "types": "./src/launch-spec.ts",
-      "default": "./src/launch-spec.ts"
+      "source": "./src/acp/launch-spec.ts",
+      "types": "./src/acp/launch-spec.ts",
+      "default": "./src/acp/launch-spec.ts"
     }
   },
   "types": "./src/index.ts",

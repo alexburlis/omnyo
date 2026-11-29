@@ -20,7 +20,12 @@ import {
   resolveExecutablePath,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { z } from "zod";
-import { readAntigravityUsage } from "./antigravity-usage.js";
+import {
+  ANTIGRAVITY_MINIMUM_SUPPORTED_VERSION,
+  antigravityUnsupportedVersionMessage,
+  isAntigravityVersionSupported,
+  parseAntigravityVersion,
+} from "../antigravity-catalog.js";
 import { readOpenCodeGoUsage } from "./opencode-usage.js";
 
 const execFileAsync = promisify(execFile);
@@ -162,9 +167,15 @@ export interface AcpMaintenanceDialect {
 
 function healthResult(args: {
   maintenance: AcpMaintenanceDialect | undefined;
-  status: "ready" | "not_installed" | "unauthenticated" | "unknown";
+  status:
+    | "ready"
+    | "not_installed"
+    | "unauthenticated"
+    | "unsupported_version"
+    | "unknown";
   accountEmail?: string | null;
   installedVersion?: string | null;
+  minimumSupportedVersion?: string | null;
   statusMessage?: string | null;
 }): ProviderHealthResult {
   const maintained = args.maintenance !== undefined;
@@ -177,7 +188,7 @@ function healthResult(args: {
       accountEmail: args.accountEmail ?? null,
       planLabel: null,
       installedVersion: args.installedVersion ?? null,
-      minimumSupportedVersion: null,
+      minimumSupportedVersion: args.minimumSupportedVersion ?? null,
       canInstall: maintained,
       canUpdate: maintained && args.status !== "not_installed",
       loginCommand: args.maintenance?.loginCommand ?? null,
@@ -239,19 +250,52 @@ export async function getAcpProviderHealth(args: {
   const resolvedCommand = await resolveAcpCommandPath(args.command, args.env);
 
   if (resolvedCommand === null) {
-    return healthResult({ maintenance, status: "not_installed" });
+    const result = healthResult({
+      maintenance,
+      status: "not_installed",
+      minimumSupportedVersion:
+        args.dialectId === "antigravity"
+          ? ANTIGRAVITY_MINIMUM_SUPPORTED_VERSION
+          : null,
+    });
+
+    if (args.dialectId === "antigravity" && result.supported) {
+      return {
+        supported: true,
+        health: {
+          ...result.health,
+          loginCommand: "agy acp --login",
+        },
+      };
+    }
+
+    return result;
   }
 
   const version = await readCliVersion(resolvedCommand);
 
   if (maintenance === undefined) {
+    const isAntigravity = args.dialectId === "antigravity";
+
+    const versionUnsupported =
+      isAntigravity &&
+      version !== null &&
+      parseAntigravityVersion(version) !== null &&
+      !isAntigravityVersionSupported(version);
+
     const result = healthResult({
       maintenance,
-      status: "ready",
+      status: versionUnsupported ? "unsupported_version" : "ready",
       installedVersion: version,
+      minimumSupportedVersion: isAntigravity
+        ? ANTIGRAVITY_MINIMUM_SUPPORTED_VERSION
+        : null,
+      statusMessage: versionUnsupported
+        ? antigravityUnsupportedVersionMessage(version)
+        : null,
     });
 
-    if (args.dialectId === "antigravity" && result.supported) {
+    if (isAntigravity && result.supported) {
       return {
         supported: true,
         health: {
@@ -312,6 +356,19 @@ export async function getAcpProviderInstallationStatus(args: {
         }
       : null;
 
+  const isAntigravity = args.dialectId === "antigravity";
+
+  const minimumSupportedVersion = isAntigravity
+    ? ANTIGRAVITY_MINIMUM_SUPPORTED_VERSION
+    : null;
+
+  const versionUnsupported =
+    isAntigravity &&
+    installed &&
+    currentVersion !== null &&
+    parseAntigravityVersion(currentVersion) !== null &&
+    !isAntigravityVersionSupported(currentVersion);
+
   return {
     executableName,
     executablePath: resolvedExecutable,
@@ -319,12 +376,12 @@ export async function getAcpProviderInstallationStatus(args: {
     installSource: installed ? "external" : "notInstalled",
     currentVersion,
     latestVersion: null,
-    minimumSupportedVersion: null,
+    minimumSupportedVersion,
     npmPackageName: null,
     npmGlobalPackageVersion: null,
     installAction,
     needsUpdate: false,
-    versionUnsupported: false,
+    versionUnsupported,
   };
 }
 
@@ -489,19 +546,7 @@ export async function getAcpProviderUsage(args: {
   const readUsage =
     args.dialectId === "opencode"
       ? () => readOpenCodeGoUsage(args.env)
-      : args.dialectId === "antigravity"
-        ? resolvedExecutable === null
-          ? undefined
-          : () =>
-              readAntigravityUsage({
-                command: resolvedExecutable,
-                env: args.env,
-              })
-        : args.maintenance?.readUsage;
-
-  if (args.dialectId === "antigravity" && resolvedExecutable === null) {
-    return { supported: true, usage: { status: "not_installed" } };
-  }
+      : args.maintenance?.readUsage;
 
   if (readUsage === undefined) return { supported: false };
 

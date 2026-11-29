@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { threadScope, turnScope, type ThreadEvent } from "@omnyo/domain";
 import type { ProviderRuntimeEvent } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { createDeltaTranslationTestHarness } from "@omnyo/provider-bridge-protocol/testing";
-import { ACP_TOOL_PAYLOAD_MAX_CHARS } from "@omnyo/provider-bridge-protocol/acp/tool-classification";
+import { ACP_TOOL_PAYLOAD_MAX_CHARS } from "./acp/tool-classification.js";
 import type { AcpToolCallUpdateEvent } from "./wire.js";
 import {
   ACP_COMPACTION_COMPLETED_METHOD,

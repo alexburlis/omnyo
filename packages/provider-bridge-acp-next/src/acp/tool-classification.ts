@@ -2,7 +2,7 @@ import type {
   DeltaFileChange,
   DeltaItemShape,
   DeltaPresentation,
-} from "../index.js";
+} from "@omnyo/provider-bridge-protocol";
 import {
   REASONING_PRESENTATION,
   extractResultText,
@@ -11,7 +11,7 @@ import {
   toOptionalString,
   toolPresentation,
   webFetchPresentation,
-} from "../bridge-kit/index.js";
+} from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { z } from "zod";
 import {
   commandPresentation,

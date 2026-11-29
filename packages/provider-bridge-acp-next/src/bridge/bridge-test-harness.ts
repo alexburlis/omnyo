@@ -12,7 +12,7 @@ import {
   type ReasoningLevel,
 } from "@omnyo/domain";
 import { THREAD_DELTA_NOTIFICATION_METHOD } from "@omnyo/provider-bridge-protocol";
-import { ACP_BRIDGE_MCP_SERVER_NAME } from "@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp";
+import { ACP_BRIDGE_MCP_SERVER_NAME } from "../acp/tool-proxy-mcp.js";
 import {
   createBridgeSessionTestHarness,
   executionOptionsPreset,

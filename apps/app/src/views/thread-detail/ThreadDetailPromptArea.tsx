@@ -651,9 +651,6 @@ export function ThreadDetailPromptArea({
       options: sessionOptions ?? [],
       permissionModeOptions,
       selectedProviderComposerActions,
-      activeModel,
-      catalogModelOptions,
-      moreModelOptions,
       choices: sessionOptionChoices.choices,
     });
 
