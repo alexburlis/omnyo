@@ -3,6 +3,7 @@ import {
   PluginCliError,
   cliCommand,
   defineCli,
+  experimental_cliJsonOption,
   type PluginApi,
   type PluginCliContext,
   type PluginCliResult,
@@ -61,10 +62,7 @@ Existing scripts without a saved policy also run there. Select
 automation-storage, project, or an absolute server-host path with
 --working-directory. An unavailable selected directory fails the run.`;
 
-const JSON_OPTION = {
-  type: "boolean",
-  description: "Emit machine-readable JSON",
-} as const;
+const JSON_OPTION = experimental_cliJsonOption;
 
 const PROJECT_OPTION = {
   type: "string",

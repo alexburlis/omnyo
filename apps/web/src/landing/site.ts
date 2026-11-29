@@ -36,9 +36,6 @@ export const OPERATOR = {
 
 export const ABUSE_EMAIL = "abuse@omnyo.link";
 
-export const OG_DESCRIPTION =
-  "Bring your coding agents together in one private workspace.";
-
 export function unfurlMeta(
   title: string,
   description: string,

@@ -235,6 +235,59 @@ export default function plugin(api: PluginApi): void {
     ];
   }
 
+  function readDatasetPage(threadId: string, query: z.infer<typeof datasetReadSchema>) {
+    requireBoard(threadId);
+    const dataset = sources.get(threadId, query.sourceId)?.dataset;
+
+    if (!dataset) throw new SourceError("This source has no dataset yet");
+
+    return datasetPage(dataset, query);
+  }
+
+  function mutateAgentBoard<Change extends { changeId?: string | null }>(
+    context: Parameters<typeof agentBoard>[0],
+    board: z.infer<typeof boardReferenceSchema> | undefined,
+    action: (resolvedBoard: string) => Change,
+  ): string {
+    return JSON.stringify(mutateBoard(context, agentBoard(context, board, true), action));
+  }
+
+  function withRequiredSourceBoard<Result>(
+    threadId: string,
+    action: (board: string) => Result,
+  ): Result {
+    requireBoard(threadId);
+
+    return action(threadId);
+  }
+
+  function withBoardSource<Input extends Parameters<typeof rpcBoard>[0], Result>(
+    action: (threadId: string, input: Input) => Result,
+  ) {
+    return (input: Input) => {
+      const threadId = rpcBoard(input);
+      requireBoard(threadId);
+
+      return action(threadId, input);
+    };
+  }
+
+  function cliSelectedBoard(
+    options: { chat?: string; section?: string; project?: string },
+    context: PluginCliContext,
+    write: boolean,
+    chatOverride?: string,
+  ): string {
+    return cliBoard(chatOverride ?? options.chat, context, write, {
+      section: options.section,
+      project: options.project,
+    });
+  }
+
+  function cliJson<Result>(run: () => Result | Promise<Result>) {
+    return guarded(async () => ({ exitCode: 0, stdout: JSON.stringify(await run()) }));
+  }
+
   function verifyNode(threadId: string, id: string) {
     const inspection = service.inspect(threadId, id);
     const binding = inspection.node.binding;
@@ -529,36 +582,16 @@ export default function plugin(api: PluginApi): void {
     "board.historyDetail": (input) => service.historyDetail(rpcBoard(input), input.changeId),
     "board.undo": (input) => service.undo(rpcBoard(input), input.changeId, "human"),
     "board.redo": (input) => service.redo(rpcBoard(input), input.changeId, "human"),
-    "source.list": (input) => {
-      requireBoard(rpcBoard(input));
-
-      return { sources: sources.list(rpcBoard(input)) };
-    },
-    "source.put": (input) => {
-      requireBoard(rpcBoard(input));
-
-      return sources.upsert(rpcBoard(input), input.source);
-    },
-    "source.refresh": (input) => {
-      requireBoard(rpcBoard(input));
-
-      return sources.refresh(rpcBoard(input), input.id);
-    },
-    "source.pause": (input) => {
-      requireBoard(rpcBoard(input));
-
-      return sources.pause(rpcBoard(input), input.id, input.paused);
-    },
-    "source.push": (input) => {
-      requireBoard(rpcBoard(input));
-
-      return sources.push(rpcBoard(input), input);
-    },
-    "source.credential": (input) => {
-      requireBoard(rpcBoard(input));
-
-      return sources.importCredential(rpcBoard(input), input);
-    },
+    "source.list": withBoardSource((threadId) => ({ sources: sources.list(threadId) })),
+    "source.put": withBoardSource((threadId, input) => sources.upsert(threadId, input.source)),
+    "source.refresh": withBoardSource((threadId, input) => sources.refresh(threadId, input.id)),
+    "source.pause": withBoardSource((threadId, input) =>
+      sources.pause(threadId, input.id, input.paused),
+    ),
+    "source.push": withBoardSource((threadId, input) => sources.push(threadId, input)),
+    "source.credential": withBoardSource((threadId, input) =>
+      sources.importCredential(threadId, input),
+    ),
     "mode.get": (input) => {
       const status = service.status(boardAddressKey(input));
 
@@ -734,10 +767,8 @@ export default function plugin(api: PluginApi): void {
       "Apply a guarded, undoable edit using expectedVersions returned by canvas_inspect. Only touched fields change; stale or human-protected fields require a fresh inspection.",
     parameters: editInputSchema.safeExtend(boardSelector),
     execute: (input, context) =>
-      JSON.stringify(
-        mutateBoard(context, agentBoard(context, input.board, true), (resolvedBoard) =>
-          service.edit(resolvedBoard, toolBody(input), "agent"),
-        ),
+      mutateAgentBoard(context, input.board, (resolvedBoard) =>
+        service.edit(resolvedBoard, toolBody(input), "agent"),
       ),
   });
   api.agents.registerTool({
@@ -769,10 +800,8 @@ export default function plugin(api: PluginApi): void {
       description: `${action === "undo" ? "Undo" : "Redo"} one authored change without overwriting later work. Same-field conflicts fail visibly.`,
       parameters: z.object({ changeId: z.string().optional() }).strict().extend(boardSelector),
       execute: (input, context) =>
-        JSON.stringify(
-          mutateBoard(context, agentBoard(context, input.board, true), (resolvedBoard) =>
-            service[action](resolvedBoard, input.changeId, "agent"),
-          ),
+        mutateAgentBoard(context, input.board, (resolvedBoard) =>
+          service[action](resolvedBoard, input.changeId, "agent"),
         ),
     });
   api.agents.registerTool({
@@ -780,29 +809,24 @@ export default function plugin(api: PluginApi): void {
     description:
       "List source metadata and freshness with small dataset previews. Supply id to read one complete saved source definition for editing. Protected credentials are never returned.",
     parameters: z.object({ id: sourceIdSchema.optional() }).strict().extend(boardSelector),
-    execute: (input, context) => {
-      requireBoard(agentBoard(context, input.board, false));
-
-      return JSON.stringify(readSources(agentBoard(context, input.board, false), input.id));
-    },
+    execute: (input, context) =>
+      JSON.stringify(
+        withRequiredSourceBoard(agentBoard(context, input.board, false), (board) =>
+          readSources(board, input.id),
+        ),
+      ),
   });
   api.agents.registerTool({
     name: toolNames.source,
     description:
       "Configure a read-only API or agent-pushed dataset source. Default interval0 is manual; positive intervals enable bounded polling. Declare source windows, units and cohorts.",
     parameters: sourceToolSchema,
-    execute: (input, context) => {
-      requireBoard(agentBoard(context, input.board, true));
-
-      return JSON.stringify(
-        sourcePreview(
-          sources.upsert(
-            agentBoard(context, input.board, true),
-            sourceInputSchema.parse(toolBody(input)),
-          ),
+    execute: (input, context) =>
+      JSON.stringify(
+        withRequiredSourceBoard(agentBoard(context, input.board, true), (board) =>
+          sourcePreview(sources.upsert(board, sourceInputSchema.parse(toolBody(input)))),
         ),
-      );
-    },
+      ),
   });
   api.agents.registerTool({
     name: toolNames.refresh,
@@ -812,55 +836,44 @@ export default function plugin(api: PluginApi): void {
       .object({ id: z.string().min(1).max(40) })
       .strict()
       .extend(boardSelector),
-    execute: async (input, context) => {
-      requireBoard(agentBoard(context, input.board, true));
-
-      return JSON.stringify(
-        sourcePreview(
-          await sources.refresh(agentBoard(context, input.board, true), input.id, context.signal),
+    execute: async (input, context) =>
+      JSON.stringify(
+        await withRequiredSourceBoard(agentBoard(context, input.board, true), async (board) =>
+          sourcePreview(await sources.refresh(board, input.id, context.signal)),
         ),
-      );
-    },
+      ),
   });
   api.agents.registerTool({
     name: toolNames.dataset,
     description:
       "Read a source dataset with explicit bounded pagination and selected columns. Supply expectedRevision on later pages to avoid mixing refreshed data.",
     parameters: datasetReadSchema.safeExtend(boardSelector),
-    execute: (input, context) => {
-      requireBoard(agentBoard(context, input.board, false));
-      const dataset = sources.get(agentBoard(context, input.board, false), input.sourceId)?.dataset;
-
-      if (!dataset) throw new SourceError("This source has no dataset yet");
-
-      return JSON.stringify(datasetPage(dataset, input));
-    },
+    execute: (input, context) =>
+      JSON.stringify(readDatasetPage(agentBoard(context, input.board, false), input)),
   });
   api.agents.registerTool({
     name: toolNames.data,
     description:
       "Publish bounded scalar rows into a manual source from any authorized collector. Values stay separate from authored board state; provenance is required for meaningful comparison.",
     parameters: datasetPushInputSchema.safeExtend(boardSelector),
-    execute: (input, context) => {
-      requireBoard(agentBoard(context, input.board, true));
-
-      return JSON.stringify(
-        sourcePreview(sources.push(agentBoard(context, input.board, true), toolBody(input))),
-      );
-    },
+    execute: (input, context) =>
+      JSON.stringify(
+        withRequiredSourceBoard(agentBoard(context, input.board, true), (board) =>
+          sourcePreview(sources.push(board, toolBody(input))),
+        ),
+      ),
   });
   api.agents.registerTool({
     name: toolNames.credential,
     description:
       "Import an approved 1Password reference (op://vault/item/field) into server-only source settings through the local 1Password CLI. Accepts references only; returns no credential. The slot's approved reference and HTTPS origin must already be set in Canvas settings.",
     parameters: sourceCredentialInputSchema.safeExtend(boardSelector),
-    execute: async (input, context) => {
-      requireBoard(agentBoard(context, input.board, true));
-
-      return JSON.stringify(
-        await sources.importCredential(agentBoard(context, input.board, true), toolBody(input)),
-      );
-    },
+    execute: async (input, context) =>
+      JSON.stringify(
+        await withRequiredSourceBoard(agentBoard(context, input.board, true), (board) =>
+          sources.importCredential(board, toolBody(input)),
+        ),
+      ),
   });
   api.agents.registerTool({
     name: toolNames.show,
@@ -879,10 +892,8 @@ export default function plugin(api: PluginApi): void {
       icon: { glyph: "GridView" },
     },
     execute: (input, context) =>
-      JSON.stringify(
-        mutateBoard(context, agentBoard(context, input.board, true), (resolvedBoard) =>
-          service.add(resolvedBoard, input.nodes),
-        ),
+      mutateAgentBoard(context, input.board, (resolvedBoard) =>
+        service.add(resolvedBoard, input.nodes),
       ),
   });
   api.agents.registerTool({
@@ -895,10 +906,8 @@ export default function plugin(api: PluginApi): void {
       icon: { glyph: "GridView" },
     },
     execute: (input, context) =>
-      JSON.stringify(
-        mutateBoard(context, agentBoard(context, input.board, true), (resolvedBoard) =>
-          service.update(resolvedBoard, updateInputSchema.parse(toolBody(input))),
-        ),
+      mutateAgentBoard(context, input.board, (resolvedBoard) =>
+        service.update(resolvedBoard, updateInputSchema.parse(toolBody(input))),
       ),
   });
   api.agents.registerTool({
@@ -907,10 +916,8 @@ export default function plugin(api: PluginApi): void {
       "Arrange existing nodes. Send composition for the whole board (nested row, column, wrap or bento groups; islands are groups with id and island {title, question, accent}), or island to replace or add one island in place (after positions a new one). Returns design notes to act on. composition null restores sections; resetPositions clears referenced manual placement.",
     parameters: composeInputSchema.safeExtend(boardSelector),
     execute: (input, context) =>
-      JSON.stringify(
-        mutateBoard(context, agentBoard(context, input.board, true), (resolvedBoard) =>
-          service.compose(resolvedBoard, toolBody(input)),
-        ),
+      mutateAgentBoard(context, input.board, (resolvedBoard) =>
+        service.compose(resolvedBoard, toolBody(input)),
       ),
   });
   api.agents.registerTool({
@@ -919,17 +926,15 @@ export default function plugin(api: PluginApi): void {
       "Connect two nodes on this chat's Canvas board with an optional short label, or remove the link.",
     parameters: linkInputSchema.safeExtend(boardSelector),
     execute: (input, context) =>
-      JSON.stringify(
-        mutateBoard(context, agentBoard(context, input.board, true), (resolvedBoard) =>
-          service.link(
-            resolvedBoard,
-            input.from,
-            input.to,
-            input.label,
-            input.remove === true,
-            "agent",
-            input.expectedRevision,
-          ),
+      mutateAgentBoard(context, input.board, (resolvedBoard) =>
+        service.link(
+          resolvedBoard,
+          input.from,
+          input.to,
+          input.label,
+          input.remove === true,
+          "agent",
+          input.expectedRevision,
         ),
       ),
   });
@@ -938,10 +943,8 @@ export default function plugin(api: PluginApi): void {
     description: "Hide superseded nodes from this chat's Canvas board.",
     parameters: archiveInputSchema.safeExtend(boardSelector),
     execute: (input, context) =>
-      JSON.stringify(
-        mutateBoard(context, agentBoard(context, input.board, true), (resolvedBoard) =>
-          service.archive(resolvedBoard, input.ids),
-        ),
+      mutateAgentBoard(context, input.board, (resolvedBoard) =>
+        service.archive(resolvedBoard, input.ids),
       ),
   });
   api.agents.registerTool({
@@ -1134,6 +1137,21 @@ export default function plugin(api: PluginApi): void {
     { name: "changeId", description: "History change ID; defaults to the latest eligible change" },
   ] as const;
 
+  const boardMutate = (
+    input: { options: { project?: string; section?: string; chat?: string } },
+    context: Parameters<typeof cliSelectedBoard>[1],
+    fn: (board: string) => { changeId?: string | null },
+  ) => cliJson(() => mutateBoard(context, cliSelectedBoard(input.options, context, true), fn));
+
+  const sourceRun = <Result>(
+    input: { options: { project?: string; section?: string; chat?: string } },
+    context: Parameters<typeof cliSelectedBoard>[1],
+    fn: (board: string) => Result,
+  ) => cliJson(() => withRequiredSourceBoard(cliSelectedBoard(input.options, context, true), fn));
+
+  const parseInputJson = <S extends z.ZodType>(schema: S, raw: string): z.infer<S> =>
+    schema.parse(JSON.parse(raw));
+
   api.cli.register(
     defineCli({
       name: "canvas",
@@ -1216,44 +1234,18 @@ export default function plugin(api: PluginApi): void {
             "Inspect authored content, versions, source previews and connected render evidence",
           positionals: identified,
           options: targetOptions,
-          run(input, context) {
-            return guarded(() => ({
-              exitCode: 0,
-              stdout: JSON.stringify(
-                inspect(
-                  cliBoard(input.options.chat, context, false, {
-                    section: input.options.section,
-                    project: input.options.project,
-                  }),
-                  input.positionals.id,
-                ),
-              ),
-            }));
-          },
+          run: (input, context) =>
+            cliJson(() =>
+              inspect(cliSelectedBoard(input.options, context, false), input.positionals.id),
+            ),
         }),
         edit: cliCommand({
           summary: "Apply an inspected, undoable field edit with expectedVersions",
           options: stdinJson('JSON {"id":…, "fields":…, "expectedVersions":…}'),
-          run(input, context) {
-            return guarded(() => ({
-              exitCode: 0,
-              stdout: JSON.stringify(
-                mutateBoard(
-                  context,
-                  cliBoard(input.options.chat, context, true, {
-                    section: input.options.section,
-                    project: input.options.project,
-                  }),
-                  (resolvedBoard) =>
-                    service.edit(
-                      resolvedBoard,
-                      editInputSchema.parse(JSON.parse(input.options.input)),
-                      "agent",
-                    ),
-                ),
-              ),
-            }));
-          },
+          run: (input, context) =>
+            boardMutate(input, context, (board) =>
+              service.edit(board, parseInputJson(editInputSchema, input.options.input), "agent"),
+            ),
         }),
         verify: cliCommand({
           summary:
@@ -1263,28 +1255,19 @@ export default function plugin(api: PluginApi): void {
             ...targetOptions,
             island: { type: "string", description: "Island ID to verify as a whole" },
           },
-          run(input, context) {
-            return guarded(() => {
+          run: (input, context) =>
+            cliJson(() => {
               const parsed = verifyInputSchema.parse({
                 id: input.positionals.id,
                 island: input.options.island,
               });
 
-              const thread = cliBoard(input.options.chat, context, false, {
-                section: input.options.section,
-                project: input.options.project,
-              });
+              const thread = cliSelectedBoard(input.options, context, false);
 
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  parsed.island === undefined
-                    ? verifyNode(thread, parsed.id ?? "")
-                    : verifyIsland(thread, parsed.island),
-                ),
-              };
-            });
-          },
+              return parsed.island === undefined
+                ? verifyNode(thread, parsed.id ?? "")
+                : verifyIsland(thread, parsed.island);
+            }),
         }),
         history: cliCommand({
           summary: "Read recent edits; request a change ID for full paged field detail",
@@ -1304,96 +1287,47 @@ export default function plugin(api: PluginApi): void {
               description: "Field offset for the next full-detail page",
             },
           },
-          run(input, context) {
-            return guarded(() => {
-              const request = historyRequestSchema.parse({
-                limit:
-                  input.positionals.limit === undefined
-                    ? 10
-                    : z.coerce.number().parse(input.positionals.limit),
-                changeId: input.options.change,
-                fieldOffset: input.options["field-offset"],
-              });
-
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  historyPreview(
-                    service.history(
-                      cliBoard(input.options.chat, context, false, {
-                        section: input.options.section,
-                        project: input.options.project,
-                      }),
-                    ),
-                    request,
-                  ),
-                ),
-              };
-            });
-          },
+          run: (input, context) =>
+            cliJson(() =>
+              historyPreview(
+                service.history(cliSelectedBoard(input.options, context, false)),
+                historyRequestSchema.parse({
+                  limit:
+                    input.positionals.limit === undefined
+                      ? 10
+                      : z.coerce.number().parse(input.positionals.limit),
+                  changeId: input.options.change,
+                  fieldOffset: input.options["field-offset"],
+                }),
+              ),
+            ),
         }),
         undo: cliCommand({
           summary: "Undo one authored change without overwriting later fields",
           positionals: change,
           options: targetOptions,
-          run(input, context) {
-            return guarded(() => ({
-              exitCode: 0,
-              stdout: JSON.stringify(
-                mutateBoard(
-                  context,
-                  cliBoard(input.options.chat, context, true, {
-                    section: input.options.section,
-                    project: input.options.project,
-                  }),
-                  (resolvedBoard) =>
-                    service.undo(resolvedBoard, input.positionals.changeId, "agent"),
-                ),
-              ),
-            }));
-          },
+          run: (input, context) =>
+            boardMutate(input, context, (board) =>
+              service.undo(board, input.positionals.changeId, "agent"),
+            ),
         }),
         redo: cliCommand({
           summary: "Redo one undone change without overwriting later fields",
           positionals: change,
           options: targetOptions,
-          run(input, context) {
-            return guarded(() => ({
-              exitCode: 0,
-              stdout: JSON.stringify(
-                mutateBoard(
-                  context,
-                  cliBoard(input.options.chat, context, true, {
-                    section: input.options.section,
-                    project: input.options.project,
-                  }),
-                  (resolvedBoard) =>
-                    service.redo(resolvedBoard, input.positionals.changeId, "agent"),
-                ),
-              ),
-            }));
-          },
+          run: (input, context) =>
+            boardMutate(input, context, (board) =>
+              service.redo(board, input.positionals.changeId, "agent"),
+            ),
         }),
         duplicate: cliCommand({
           summary: "Copy a module with its authored views and source binding",
           positionals: identified,
           options: targetOptions,
-          run(input, context) {
-            return guarded(() => ({
-              exitCode: 0,
-              stdout: JSON.stringify(
-                mutateBoard(
-                  context,
-                  cliBoard(input.options.chat, context, true, {
-                    section: input.options.section,
-                    project: input.options.project,
-                  }),
-                  (resolvedBoard) =>
-                    service.duplicate(resolvedBoard, input.positionals.id, "agent"),
-                ),
-              ),
-            }));
-          },
+          run: (input, context) =>
+            boardMutate(input, context, (board) =>
+              service.duplicate(board, input.positionals.id, "agent"),
+            ),
         }),
         dataset: cliCommand({
           summary: "Read bounded pages from a source dataset",
@@ -1416,30 +1350,19 @@ export default function plugin(api: PluginApi): void {
               description: "Require this content revision",
             },
           },
-          run(input, context) {
-            return guarded(() => {
-              const threadId = cliBoard(input.options.chat, context, false, {
-                section: input.options.section,
-                project: input.options.project,
-              });
-
-              requireBoard(threadId);
-
-              const parsed = datasetReadSchema.parse({
-                sourceId: input.positionals.source,
-                offset: input.options.offset,
-                limit: input.options.limit,
-                columns: input.options.columns?.split(",").map((key) => key.trim()),
-                expectedRevision: input.options["expected-revision"],
-              });
-
-              const dataset = sources.get(threadId, parsed.sourceId)?.dataset;
-
-              if (!dataset) throw new SourceError("This source has no dataset yet");
-
-              return { exitCode: 0, stdout: JSON.stringify(datasetPage(dataset, parsed)) };
-            });
-          },
+          run: (input, context) =>
+            cliJson(() =>
+              readDatasetPage(
+                cliSelectedBoard(input.options, context, false),
+                datasetReadSchema.parse({
+                  sourceId: input.positionals.source,
+                  offset: input.options.offset,
+                  limit: input.options.limit,
+                  columns: input.options.columns?.split(",").map((key) => key.trim()),
+                  expectedRevision: input.options["expected-revision"],
+                }),
+              ),
+            ),
         }),
         sources: cliCommand({
           summary: "List source metadata; --source ID includes one complete saved definition",
@@ -1449,169 +1372,71 @@ export default function plugin(api: PluginApi): void {
             ...selectionOptions,
             source: { type: "string", description: "Read this source's full public configuration" },
           },
-          run(input, context) {
-            return guarded(() => {
-              const threadId = cliBoard(input.positionals.chat, context, false, {
-                section: input.options.section,
-                project: input.options.project,
-              });
-
-              requireBoard(threadId);
-              const id = sourceIdSchema.optional().parse(input.options.source);
-
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify({ sources: readSources(threadId, id) }),
-              };
-            });
-          },
+          run: (input, context) =>
+            cliJson(() => ({
+              sources: withRequiredSourceBoard(
+                cliSelectedBoard(input.options, context, false, input.positionals.chat),
+                (board) =>
+                  readSources(board, sourceIdSchema.optional().parse(input.options.source)),
+              ),
+            })),
         }),
         source: cliCommand({
           summary:
             "Configure a manual, JSON, MCP, Google Search Console, PostHog or Cloudflare source",
           options: stdinJson("SourceInput JSON; provider configuration and provenance"),
-          run(input, context) {
-            return guarded(() => {
-              const threadId = cliBoard(input.options.chat, context, true, {
-                section: input.options.section,
-                project: input.options.project,
-              });
-
-              requireBoard(threadId);
-
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  sourcePreview(
-                    sources.upsert(
-                      threadId,
-                      sourceInputSchema.parse(JSON.parse(input.options.input)),
-                    ),
-                  ),
-                ),
-              };
-            });
-          },
+          run: (input, context) =>
+            sourceRun(input, context, (board) =>
+              sourcePreview(
+                sources.upsert(board, parseInputJson(sourceInputSchema, input.options.input)),
+              ),
+            ),
         }),
         refresh: cliCommand({
           summary: "Refresh a source once and return freshness plus a small preview",
           positionals: identified,
           options: targetOptions,
-          run(input, context) {
-            return guarded(async () => {
-              const threadId = cliBoard(input.options.chat, context, true, {
-                section: input.options.section,
-                project: input.options.project,
-              });
-
-              requireBoard(threadId);
-
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  sourcePreview(
-                    await sources.refresh(threadId, input.positionals.id, context.signal),
-                  ),
-                ),
-              };
-            });
-          },
+          run: (input, context) =>
+            sourceRun(input, context, async (board) =>
+              sourcePreview(await sources.refresh(board, input.positionals.id, context.signal)),
+            ),
         }),
         data: cliCommand({
           summary: "Push scalar dataset rows into a configured manual source",
           options: stdinJson("DatasetPushInput JSON; sourceId, columns, rows and provenance"),
-          run(input, context) {
-            return guarded(() => {
-              const threadId = cliBoard(input.options.chat, context, true, {
-                section: input.options.section,
-                project: input.options.project,
-              });
-
-              requireBoard(threadId);
-
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  sourcePreview(
-                    sources.push(
-                      threadId,
-                      datasetPushInputSchema.parse(JSON.parse(input.options.input)),
-                    ),
-                  ),
-                ),
-              };
-            });
-          },
+          run: (input, context) =>
+            sourceRun(input, context, (board) =>
+              sourcePreview(
+                sources.push(board, parseInputJson(datasetPushInputSchema, input.options.input)),
+              ),
+            ),
         }),
         "source-credential": cliCommand({
           summary: "Import an approved 1Password reference; raw credentials are rejected",
           options: stdinJson("Reference-only JSON with slot, reference and optional origin"),
-          run(input, context) {
-            return guarded(async () => {
-              const threadId = cliBoard(input.options.chat, context, true, {
-                section: input.options.section,
-                project: input.options.project,
-              });
-
-              requireBoard(threadId);
-
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  await sources.importCredential(
-                    threadId,
-                    sourceCredentialInputSchema.parse(JSON.parse(input.options.input)),
-                  ),
-                ),
-              };
-            });
-          },
+          run: (input, context) =>
+            sourceRun(input, context, (board) =>
+              sources.importCredential(
+                board,
+                parseInputJson(sourceCredentialInputSchema, input.options.input),
+              ),
+            ),
         }),
         add: cliCommand({
           summary: 'Add nodes: --input-stdin with {"nodes":[…]}',
           options: stdinJson('JSON {"nodes":[…]}, or --input-stdin for piped JSON'),
-          run(input, context) {
-            return guarded(async () => {
-              const parsed = addInputSchema.parse(JSON.parse(input.options.input));
-
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  mutateBoard(
-                    context,
-                    cliBoard(input.options.chat, context, true, {
-                      section: input.options.section,
-                      project: input.options.project,
-                    }),
-                    (resolvedBoard) => service.add(resolvedBoard, parsed.nodes),
-                  ),
-                ),
-              };
-            });
-          },
+          run: (input, context) =>
+            boardMutate(input, context, (board) =>
+              service.add(board, parseInputJson(addInputSchema, input.options.input).nodes),
+            ),
         }),
         update: cliCommand({
           summary: 'Update one node: --input-stdin with {"id":…, fields}',
           options: stdinJson('JSON {"id":…}, or --input-stdin for piped JSON'),
-          run(input, context) {
-            return guarded(async () => {
-              const parsed = updateInputSchema.parse(JSON.parse(input.options.input));
-
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  mutateBoard(
-                    context,
-                    cliBoard(input.options.chat, context, true, {
-                      section: input.options.section,
-                      project: input.options.project,
-                    }),
-                    (resolvedBoard) => service.update(resolvedBoard, parsed),
-                  ),
-                ),
-              };
-            });
-          },
+          run: (input, context) =>
+            boardMutate(input, context, (board) =>
+              service.update(board, parseInputJson(updateInputSchema, input.options.input)),
+            ),
         }),
         compose: cliCommand({
           summary:
@@ -1619,25 +1444,10 @@ export default function plugin(api: PluginApi): void {
           options: stdinJson(
             'JSON {"composition":…} or {"island":…,"after":…}, or --input-stdin for piped JSON',
           ),
-          run(input, context) {
-            return guarded(async () => {
-              const parsed = composeInputSchema.parse(JSON.parse(input.options.input));
-
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  mutateBoard(
-                    context,
-                    cliBoard(input.options.chat, context, true, {
-                      section: input.options.section,
-                      project: input.options.project,
-                    }),
-                    (resolvedBoard) => service.compose(resolvedBoard, parsed),
-                  ),
-                ),
-              };
-            });
-          },
+          run: (input, context) =>
+            boardMutate(input, context, (board) =>
+              service.compose(board, parseInputJson(composeInputSchema, input.options.input)),
+            ),
         }),
         link: cliCommand({
           summary: "Link two nodes, or remove the link with --remove",
@@ -1658,8 +1468,8 @@ export default function plugin(api: PluginApi): void {
               description: "Require the current board revision",
             },
           },
-          run(input, context) {
-            return guarded(async () => {
+          run: (input, context) =>
+            cliJson(() => {
               const parsed = linkInputSchema.parse({
                 from: input.positionals.from,
                 to: input.positionals.to,
@@ -1668,30 +1478,18 @@ export default function plugin(api: PluginApi): void {
                 expectedRevision: input.options["expected-revision"],
               });
 
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  mutateBoard(
-                    context,
-                    cliBoard(input.options.chat, context, true, {
-                      section: input.options.section,
-                      project: input.options.project,
-                    }),
-                    (resolvedBoard) =>
-                      service.link(
-                        resolvedBoard,
-                        parsed.from,
-                        parsed.to,
-                        parsed.label,
-                        parsed.remove === true,
-                        "agent",
-                        parsed.expectedRevision,
-                      ),
-                  ),
+              return mutateBoard(context, cliSelectedBoard(input.options, context, true), (board) =>
+                service.link(
+                  board,
+                  parsed.from,
+                  parsed.to,
+                  parsed.label,
+                  parsed.remove === true,
+                  "agent",
+                  parsed.expectedRevision,
                 ),
-              };
-            });
-          },
+              );
+            }),
         }),
         archive: cliCommand({
           summary: "Hide nodes from the board",
@@ -1701,25 +1499,14 @@ export default function plugin(api: PluginApi): void {
             ...selectionOptions,
             chat: { type: "string", description: "Target chat ID; defaults to the invoking chat" },
           },
-          run(input, context) {
-            return guarded(async () => {
+          run: (input, context) =>
+            cliJson(() => {
               const parsed = archiveInputSchema.parse({ ids: input.positionals.ids });
 
-              return {
-                exitCode: 0,
-                stdout: JSON.stringify(
-                  mutateBoard(
-                    context,
-                    cliBoard(input.options.chat, context, true, {
-                      section: input.options.section,
-                      project: input.options.project,
-                    }),
-                    (resolvedBoard) => service.archive(resolvedBoard, parsed.ids),
-                  ),
-                ),
-              };
-            });
-          },
+              return mutateBoard(context, cliSelectedBoard(input.options, context, true), (board) =>
+                service.archive(board, parsed.ids),
+              );
+            }),
         }),
         image: cliCommand({
           summary: "Add a workspace image or video to the board",

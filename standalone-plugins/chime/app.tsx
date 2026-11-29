@@ -17,7 +17,7 @@ import {
   type SoundId,
 } from "./domain";
 import { audioActivationStatus, playClientSound, startAudioClient } from "./client-audio";
-import { Button } from "./components/ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 import "./app.css";
 
 interface ProjectOption {

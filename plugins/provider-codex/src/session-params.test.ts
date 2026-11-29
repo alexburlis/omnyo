@@ -15,15 +15,15 @@ import type {
 } from "@omnyo/plugin-sdk/provider-bridge";
 import {
   buildCodexConfig,
-  codexSupportsAgentsEnabled,
-  gitWritableRootsForWorkspace,
-  resolveCodexInstructionOverrides,
-  toCodexDynamicTools,
-  toCodexPermissionSettings,
   codexPermissionProfileListSchema,
   codexSandboxConfigSchema,
   codexSandboxRequirementsSchema,
+  codexSupportsAgentsEnabled,
+  gitWritableRootsForWorkspace,
+  resolveCodexInstructionOverrides,
   resolveCodexSandboxControl,
+  toCodexDynamicTools,
+  toCodexPermissionSettings,
   toCodexServiceTier,
   toCodexThreadPermissionSettings,
   toCodexUserInput,
@@ -38,9 +38,7 @@ const WORKSPACE_ASK_OPTIONS = {
 } satisfies RuntimePermissionPolicy;
 
 const WORKSPACE_DENY_OPTIONS = {
-  permissionMode: "accept-edits",
-  permissionScope: "workspace",
-  approvalReviewer: "user",
+  ...WORKSPACE_ASK_OPTIONS,
   permissionEscalation: "deny",
 } satisfies RuntimePermissionPolicy;
 
@@ -52,9 +50,7 @@ const AUTO_ASK_OPTIONS = {
 } satisfies RuntimePermissionPolicy;
 
 const AUTO_DENY_OPTIONS = {
-  permissionMode: "auto",
-  permissionScope: "workspace",
-  approvalReviewer: "automatic",
+  ...AUTO_ASK_OPTIONS,
   permissionEscalation: "deny",
 } satisfies RuntimePermissionPolicy;
 
@@ -66,113 +62,9 @@ const FULL_OPTIONS = {
 } satisfies RuntimePermissionPolicy;
 
 interface LinkedWorktreeFixture {
-  cleanup(): void;
   commonDir: string;
-  expectedWritableRoots: string[];
   gitDir: string;
-  rootPath: string;
   workspacePath: string;
-}
-
-interface OptionalGitRootEscapeCase {
-  label: string;
-  outsidePrefix: string;
-  relativePath: string;
-}
-
-interface UnsafeHeadRefCase {
-  headContent: string;
-  label: string;
-}
-
-interface InvalidCommonDirCase {
-  label: string;
-  setup(fixture: LinkedWorktreeFixture): void;
-}
-
-const optionalGitRootEscapeCases: readonly OptionalGitRootEscapeCase[] = [
-  {
-    label: "refs",
-    outsidePrefix: "omnyo-codex-refs-escape-",
-    relativePath: "refs",
-  },
-  {
-    label: "logs refs",
-    outsidePrefix: "omnyo-codex-logs-refs-escape-",
-    relativePath: path.join("logs", "refs"),
-  },
-];
-
-const unsafeHeadRefCases: readonly UnsafeHeadRefCase[] = [
-  {
-    label: "parent traversal",
-    headContent: "ref: refs/heads/../main\n",
-  },
-  {
-    label: "absolute path",
-    headContent: "ref: /tmp/omnyo-main\n",
-  },
-  {
-    label: "empty path segment",
-    headContent: "ref: refs/heads//main\n",
-  },
-];
-
-const invalidCommonDirCases: readonly InvalidCommonDirCase[] = [
-  {
-    label: "missing commondir",
-    setup(fixture) {
-      rmSync(path.join(fixture.gitDir, "commondir"), { force: true });
-    },
-  },
-  {
-    label: "empty commondir",
-    setup(fixture) {
-      writeFileSync(path.join(fixture.gitDir, "commondir"), "\n");
-    },
-  },
-];
-
-function createLinkedWorktreeFixture(): LinkedWorktreeFixture {
-  const rootPath = realpathSync.native(
-    mkdtempSync(path.join(tmpdir(), "omnyo-codex-worktree-")),
-  );
-
-  const workspacePath = path.join(rootPath, "worktree");
-  const commonDir = path.join(rootPath, "repo.git");
-  const gitDir = path.join(commonDir, "worktrees", "bb1");
-  const headRef = "refs/heads/omnyo/probe";
-  const headRefParent = path.join(commonDir, "refs", "heads", "omnyo");
-  const headLogParent = path.join(commonDir, "logs", "refs", "heads", "omnyo");
-
-  mkdirSync(workspacePath, { recursive: true });
-  mkdirSync(gitDir, { recursive: true });
-  mkdirSync(path.join(commonDir, "objects"), { recursive: true });
-  mkdirSync(headRefParent, { recursive: true });
-  mkdirSync(headLogParent, { recursive: true });
-  writeFileSync(path.join(workspacePath, ".git"), `gitdir: ${gitDir}\n`);
-  writeFileSync(
-    path.join(gitDir, "gitdir"),
-    `${path.join(workspacePath, ".git")}\n`,
-  );
-  writeFileSync(path.join(gitDir, "commondir"), "../..\n");
-  writeFileSync(path.join(gitDir, "HEAD"), `ref: ${headRef}\n`);
-
-  return {
-    cleanup() {
-      rmSync(rootPath, { recursive: true, force: true });
-    },
-    commonDir,
-    expectedWritableRoots: [
-      gitDir,
-      path.join(commonDir, "objects"),
-      headRefParent,
-      headLogParent,
-    ],
-    gitDir,
-    rootPath,
-    workspacePath,
-  };
 }
 
 const SANDBOX_CONTROL = {
@@ -187,304 +79,250 @@ const PROFILE_CONTROL = {
   fullAccessAllowed: true,
 } as const;
 
-function workspaceConfigForCwd(args: {
-  cwd: string;
-}): ReturnType<typeof buildCodexConfig> {
-  return buildCodexConfig({
+function withLinkedWorktree(fn: (f: LinkedWorktreeFixture) => void): void {
+  const rootPath = realpathSync.native(
+    mkdtempSync(path.join(tmpdir(), "omnyo-codex-worktree-")),
+  );
+
+  const workspacePath = path.join(rootPath, "worktree");
+  const commonDir = path.join(rootPath, "repo.git");
+  const gitDir = path.join(commonDir, "worktrees", "bb1");
+  const headRefParent = path.join(commonDir, "refs", "heads", "omnyo");
+  const headLogParent = path.join(commonDir, "logs", "refs", "heads", "omnyo");
+
+  mkdirSync(workspacePath, { recursive: true });
+  mkdirSync(gitDir, { recursive: true });
+  mkdirSync(path.join(commonDir, "objects"), { recursive: true });
+  mkdirSync(headRefParent, { recursive: true });
+  mkdirSync(headLogParent, { recursive: true });
+  writeFileSync(path.join(workspacePath, ".git"), `gitdir: ${gitDir}\n`);
+  writeFileSync(
+    path.join(gitDir, "gitdir"),
+    `${path.join(workspacePath, ".git")}\n`,
+  );
+  writeFileSync(path.join(gitDir, "commondir"), "../..\n");
+  writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/omnyo/probe\n");
+
+  try {
+    fn({ commonDir, gitDir, workspacePath });
+  } finally {
+    rmSync(rootPath, { recursive: true, force: true });
+  }
+}
+
+const workspaceConfigForCwd = (cwd: string) =>
+  buildCodexConfig({
     supportsAgentsEnabled: true,
     sandboxControl: SANDBOX_CONTROL,
     threadId: "omnyo-thread-1",
     additionalWorkspaceWriteRoots: [],
-    gitWritableRoots: gitWritableRootsForWorkspace(args.cwd),
+    gitWritableRoots: gitWritableRootsForWorkspace(cwd),
     options: WORKSPACE_ASK_OPTIONS,
   });
-}
 
-function expectWorkspaceWriteWritableRootsConfigAbsent(
+const expectWritableRootsAbsent = (
   config: ReturnType<typeof buildCodexConfig>,
-): void {
+) =>
   expect(config).toEqual(
     expect.not.objectContaining({
       "sandbox_workspace_write.writable_roots": expect.anything(),
     }),
   );
-}
 
-describe("gitWritableRootsForWorkspace", () => {
-  it("rejects linked worktree git roots that escape canonical containment", () => {
-    const fixture = createLinkedWorktreeFixture();
-
-    try {
-      writeFileSync(path.join(fixture.workspacePath, ".git"), "gitdir: /\n");
-
-      expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual([]);
-      expectWorkspaceWriteWritableRootsConfigAbsent(
-        workspaceConfigForCwd({ cwd: fixture.workspacePath }),
-      );
-    } finally {
-      fixture.cleanup();
-    }
-  });
-
-  it("rejects linked worktree git roots from a foreign workspace", () => {
-    const fixture = createLinkedWorktreeFixture();
-    const foreignFixture = createLinkedWorktreeFixture();
-
-    try {
-      writeFileSync(
-        path.join(fixture.workspacePath, ".git"),
-        `gitdir: ${foreignFixture.gitDir}\n`,
-      );
-
-      expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual([]);
-      expectWorkspaceWriteWritableRootsConfigAbsent(
-        workspaceConfigForCwd({ cwd: fixture.workspacePath }),
-      );
-    } finally {
-      fixture.cleanup();
-      foreignFixture.cleanup();
-    }
-  });
-
-  it("rejects symlinked workspace .git files", () => {
-    const fixture = createLinkedWorktreeFixture();
-    const foreignFixture = createLinkedWorktreeFixture();
-
-    try {
-      rmSync(path.join(fixture.workspacePath, ".git"), { force: true });
-      symlinkSync(
-        path.join(foreignFixture.workspacePath, ".git"),
-        path.join(fixture.workspacePath, ".git"),
-      );
-
-      expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual([]);
-      expectWorkspaceWriteWritableRootsConfigAbsent(
-        workspaceConfigForCwd({ cwd: fixture.workspacePath }),
-      );
-    } finally {
-      fixture.cleanup();
-      foreignFixture.cleanup();
-    }
-  });
-
-  it("tolerates missing linked worktree ref and reflog dirs", () => {
-    const fixture = createLinkedWorktreeFixture();
-
-    const expectedWritableRoots = [
-      fixture.gitDir,
-      path.join(fixture.commonDir, "objects"),
-    ];
-
-    try {
-      rmSync(path.join(fixture.commonDir, "refs"), {
-        recursive: true,
-        force: true,
-      });
-      rmSync(path.join(fixture.commonDir, "logs"), {
-        recursive: true,
-        force: true,
-      });
-
-      expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual(
-        expectedWritableRoots,
-      );
-      expect(
-        workspaceConfigForCwd({ cwd: fixture.workspacePath }),
-      ).toMatchObject({
-        "sandbox_workspace_write.writable_roots": expectedWritableRoots,
-      });
-    } finally {
-      fixture.cleanup();
-    }
-  });
-
-  it.each(unsafeHeadRefCases)(
-    "skips linked worktree ref/log roots for unsafe HEAD ref: $label",
-    (testCase) => {
-      const fixture = createLinkedWorktreeFixture();
-
-      const expectedWritableRoots = [
-        fixture.gitDir,
-        path.join(fixture.commonDir, "objects"),
-      ];
-
-      try {
-        writeFileSync(path.join(fixture.gitDir, "HEAD"), testCase.headContent);
-
-        expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual(
-          expectedWritableRoots,
-        );
-      } finally {
-        fixture.cleanup();
-      }
-    },
-  );
-
-  it("includes branch ref roots for detached HEAD so later branch commits can update refs", () => {
-    const fixture = createLinkedWorktreeFixture();
-
-    const expectedWritableRoots = [
-      fixture.gitDir,
-      path.join(fixture.commonDir, "objects"),
-      path.join(fixture.commonDir, "refs", "heads"),
-      path.join(fixture.commonDir, "logs", "refs", "heads"),
-    ];
-
-    try {
-      writeFileSync(
-        path.join(fixture.gitDir, "HEAD"),
-        "0123456789abcdef0123456789abcdef01234567\n",
-      );
-
-      expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual(
-        expectedWritableRoots,
-      );
-      expect(
-        workspaceConfigForCwd({ cwd: fixture.workspacePath }),
-      ).toMatchObject({
-        "sandbox_workspace_write.writable_roots": expectedWritableRoots,
-      });
-    } finally {
-      fixture.cleanup();
-    }
-  });
-
-  it.each(invalidCommonDirCases)(
-    "rejects linked worktree git roots for $label",
-    (testCase) => {
-      const fixture = createLinkedWorktreeFixture();
-
-      try {
-        testCase.setup(fixture);
-
-        expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual([]);
-        expectWorkspaceWriteWritableRootsConfigAbsent(
-          workspaceConfigForCwd({ cwd: fixture.workspacePath }),
-        );
-      } finally {
-        fixture.cleanup();
-      }
-    },
-  );
-
-  it("rejects linked worktree git roots when objects symlink escapes common dir", () => {
-    const fixture = createLinkedWorktreeFixture();
-
-    const outsideObjectsPath = realpathSync.native(
-      mkdtempSync(path.join(tmpdir(), "omnyo-codex-objects-escape-")),
-    );
-
-    try {
-      rmSync(path.join(fixture.commonDir, "objects"), {
-        recursive: true,
-        force: true,
-      });
-      symlinkSync(
-        outsideObjectsPath,
-        path.join(fixture.commonDir, "objects"),
-        "dir",
-      );
-
-      const config = workspaceConfigForCwd({ cwd: fixture.workspacePath });
-
-      expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual([]);
-      expect(JSON.stringify(config)).not.toContain(outsideObjectsPath);
-      expectWorkspaceWriteWritableRootsConfigAbsent(config);
-    } finally {
-      fixture.cleanup();
-      rmSync(outsideObjectsPath, { recursive: true, force: true });
-    }
-  });
-
-  it("rejects linked worktree git roots when worktrees symlink escapes common dir", () => {
-    const fixture = createLinkedWorktreeFixture();
-
-    const outsideWorktreesPath = realpathSync.native(
-      mkdtempSync(path.join(tmpdir(), "omnyo-codex-worktrees-escape-")),
-    );
-
-    try {
-      rmSync(path.join(fixture.commonDir, "worktrees"), {
-        recursive: true,
-        force: true,
-      });
-
-      const escapedGitDir = path.join(outsideWorktreesPath, "bb1");
-      mkdirSync(escapedGitDir, { recursive: true });
-      writeFileSync(
-        path.join(escapedGitDir, "gitdir"),
-        `${path.join(fixture.workspacePath, ".git")}\n`,
-      );
-      writeFileSync(
-        path.join(escapedGitDir, "commondir"),
-        `${fixture.commonDir}\n`,
-      );
-      writeFileSync(
-        path.join(escapedGitDir, "HEAD"),
-        "ref: refs/heads/omnyo/probe\n",
-      );
-      symlinkSync(
-        outsideWorktreesPath,
-        path.join(fixture.commonDir, "worktrees"),
-        "dir",
-      );
-
-      const config = workspaceConfigForCwd({ cwd: fixture.workspacePath });
-
-      expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual([]);
-      expect(JSON.stringify(config)).not.toContain(outsideWorktreesPath);
-      expectWorkspaceWriteWritableRootsConfigAbsent(config);
-    } finally {
-      fixture.cleanup();
-      rmSync(outsideWorktreesPath, { recursive: true, force: true });
-    }
-  });
-
-  it.each(optionalGitRootEscapeCases)(
-    "rejects linked worktree git roots when $label symlink escapes common dir",
-    (escapeCase) => {
-      const fixture = createLinkedWorktreeFixture();
-
-      const outsidePath = realpathSync.native(
-        mkdtempSync(path.join(tmpdir(), escapeCase.outsidePrefix)),
-      );
-
-      try {
-        const escapePath = path.join(
-          fixture.commonDir,
-          escapeCase.relativePath,
-        );
-
-        rmSync(escapePath, {
-          recursive: true,
-          force: true,
-        });
-        symlinkSync(outsidePath, escapePath, "dir");
-
-        const config = workspaceConfigForCwd({ cwd: fixture.workspacePath });
-
-        expect(gitWritableRootsForWorkspace(fixture.workspacePath)).toEqual([]);
-        expect(JSON.stringify(config)).not.toContain(outsidePath);
-        expectWorkspaceWriteWritableRootsConfigAbsent(config);
-      } finally {
-        fixture.cleanup();
-        rmSync(outsidePath, { recursive: true, force: true });
-      }
-    },
-  );
-});
-
-function permissionSettings(
+const permissionSettings = (
   options: CodexSessionOptions,
   additionalWorkspaceWriteRoots: readonly string[] = [],
-) {
-  return toCodexPermissionSettings({
+) =>
+  toCodexPermissionSettings({
     additionalWorkspaceWriteRoots,
     gitWritableRoots: [],
     options,
     sandboxControl: SANDBOX_CONTROL,
   });
-}
+
+const configFor = (
+  options: CodexSessionOptions,
+  supportsAgentsEnabled = true,
+) =>
+  buildCodexConfig({
+    supportsAgentsEnabled,
+    sandboxControl: SANDBOX_CONTROL,
+    threadId: "omnyo-thread-1",
+    additionalWorkspaceWriteRoots: [],
+    gitWritableRoots: [],
+    options,
+  });
+
+describe("gitWritableRootsForWorkspace", () => {
+  it.each([
+    {
+      label: "escaping canonical containment",
+      mutate: (f: LinkedWorktreeFixture) =>
+        writeFileSync(path.join(f.workspacePath, ".git"), "gitdir: /\n"),
+    },
+    {
+      label: "missing commondir",
+      mutate: (f: LinkedWorktreeFixture) =>
+        rmSync(path.join(f.gitDir, "commondir"), { force: true }),
+    },
+    {
+      label: "empty commondir",
+      mutate: (f: LinkedWorktreeFixture) =>
+        writeFileSync(path.join(f.gitDir, "commondir"), "\n"),
+    },
+  ])("rejects linked worktree git roots for $label", ({ mutate }) => {
+    withLinkedWorktree((f) => {
+      mutate(f);
+      expect(gitWritableRootsForWorkspace(f.workspacePath)).toEqual([]);
+      const config = workspaceConfigForCwd(f.workspacePath);
+      expect(JSON.stringify(config)).not.toContain(f.commonDir);
+      expectWritableRootsAbsent(config);
+    });
+  });
+
+  it("rejects linked worktree git roots from a foreign workspace", () => {
+    withLinkedWorktree((f) =>
+      withLinkedWorktree((foreign) => {
+        writeFileSync(
+          path.join(f.workspacePath, ".git"),
+          `gitdir: ${foreign.gitDir}\n`,
+        );
+        expect(gitWritableRootsForWorkspace(f.workspacePath)).toEqual([]);
+        expectWritableRootsAbsent(workspaceConfigForCwd(f.workspacePath));
+      }),
+    );
+  });
+
+  it("rejects symlinked workspace .git files", () => {
+    withLinkedWorktree((f) =>
+      withLinkedWorktree((foreign) => {
+        rmSync(path.join(f.workspacePath, ".git"), { force: true });
+        symlinkSync(
+          path.join(foreign.workspacePath, ".git"),
+          path.join(f.workspacePath, ".git"),
+        );
+        expect(gitWritableRootsForWorkspace(f.workspacePath)).toEqual([]);
+        expectWritableRootsAbsent(workspaceConfigForCwd(f.workspacePath));
+      }),
+    );
+  });
+
+  it("tolerates missing linked worktree ref and reflog dirs", () => {
+    withLinkedWorktree((f) => {
+      const expected = [f.gitDir, path.join(f.commonDir, "objects")];
+
+      rmSync(path.join(f.commonDir, "refs"), { recursive: true, force: true });
+      rmSync(path.join(f.commonDir, "logs"), { recursive: true, force: true });
+      expect(gitWritableRootsForWorkspace(f.workspacePath)).toEqual(expected);
+      expect(workspaceConfigForCwd(f.workspacePath)).toMatchObject({
+        "sandbox_workspace_write.writable_roots": expected,
+      });
+    });
+  });
+
+  it.each([
+    { label: "parent traversal", headContent: "ref: refs/heads/../main\n" },
+    { label: "absolute path", headContent: "ref: /tmp/omnyo-main\n" },
+    { label: "empty path segment", headContent: "ref: refs/heads//main\n" },
+  ])(
+    "skips linked worktree ref/log roots for unsafe HEAD ref: $label",
+    ({ headContent }) => {
+      withLinkedWorktree((f) => {
+        writeFileSync(path.join(f.gitDir, "HEAD"), headContent);
+        expect(gitWritableRootsForWorkspace(f.workspacePath)).toEqual([
+          f.gitDir,
+          path.join(f.commonDir, "objects"),
+        ]);
+      });
+    },
+  );
+
+  it("includes branch ref roots for detached HEAD so later branch commits can update refs", () => {
+    withLinkedWorktree((f) => {
+      const expected = [
+        f.gitDir,
+        path.join(f.commonDir, "objects"),
+        path.join(f.commonDir, "refs", "heads"),
+        path.join(f.commonDir, "logs", "refs", "heads"),
+      ];
+
+      writeFileSync(
+        path.join(f.gitDir, "HEAD"),
+        "0123456789abcdef0123456789abcdef01234567\n",
+      );
+      expect(gitWritableRootsForWorkspace(f.workspacePath)).toEqual(expected);
+      expect(workspaceConfigForCwd(f.workspacePath)).toMatchObject({
+        "sandbox_workspace_write.writable_roots": expected,
+      });
+    });
+  });
+
+  it.each([
+    {
+      label: "objects",
+      prefix: "omnyo-codex-objects-escape-",
+      rel: "objects",
+      seedGitDir: false,
+    },
+    {
+      label: "worktrees",
+      prefix: "omnyo-codex-worktrees-escape-",
+      rel: "worktrees",
+      seedGitDir: true,
+    },
+    {
+      label: "refs",
+      prefix: "omnyo-codex-refs-escape-",
+      rel: "refs",
+      seedGitDir: false,
+    },
+    {
+      label: "logs refs",
+      prefix: "omnyo-codex-logs-refs-escape-",
+      rel: path.join("logs", "refs"),
+      seedGitDir: false,
+    },
+  ])(
+    "rejects linked worktree git roots when $label symlink escapes common dir",
+    ({ prefix, rel, seedGitDir }) => {
+      withLinkedWorktree((f) => {
+        const outsidePath = realpathSync.native(
+          mkdtempSync(path.join(tmpdir(), prefix)),
+        );
+
+        try {
+          const target = path.join(f.commonDir, rel);
+
+          rmSync(target, { recursive: true, force: true });
+
+          if (seedGitDir) {
+            const escaped = path.join(outsidePath, "bb1");
+
+            mkdirSync(escaped, { recursive: true });
+            writeFileSync(
+              path.join(escaped, "gitdir"),
+              `${path.join(f.workspacePath, ".git")}\n`,
+            );
+            writeFileSync(path.join(escaped, "commondir"), `${f.commonDir}\n`);
+            writeFileSync(
+              path.join(escaped, "HEAD"),
+              "ref: refs/heads/omnyo/probe\n",
+            );
+          }
+
+          symlinkSync(outsidePath, target, "dir");
+          const config = workspaceConfigForCwd(f.workspacePath);
+          expect(gitWritableRootsForWorkspace(f.workspacePath)).toEqual([]);
+          expect(JSON.stringify(config)).not.toContain(outsidePath);
+          expect(JSON.stringify(config)).not.toContain(f.gitDir);
+          expectWritableRootsAbsent(config);
+        } finally {
+          rmSync(outsidePath, { recursive: true, force: true });
+        }
+      });
+    },
+  );
+});
 
 describe("codex permission settings", () => {
   it("defaults full permission scope to unreviewed danger-full-access", () => {
@@ -532,23 +370,15 @@ describe("codex permission settings", () => {
   });
 
   it("passes additional workspace-write roots through in order", () => {
-    expect(
-      permissionSettings(WORKSPACE_ASK_OPTIONS, [
-        "/repo/.git/worktrees/omnyo13",
-        "/repo/.git/objects",
-        "/repo/.git/refs",
-        "/repo/.git/logs",
-      ]),
-    ).toMatchObject({
-      sandboxPolicy: {
-        type: "workspaceWrite",
-        writableRoots: [
-          "/repo/.git/worktrees/omnyo13",
-          "/repo/.git/objects",
-          "/repo/.git/refs",
-          "/repo/.git/logs",
-        ],
-      },
+    const roots = [
+      "/repo/.git/worktrees/omnyo13",
+      "/repo/.git/objects",
+      "/repo/.git/refs",
+      "/repo/.git/logs",
+    ];
+
+    expect(permissionSettings(WORKSPACE_ASK_OPTIONS, roots)).toMatchObject({
+      sandboxPolicy: { type: "workspaceWrite", writableRoots: roots },
     });
   });
 
@@ -566,25 +396,23 @@ describe("codex permission settings", () => {
   });
 
   it("selects the workspace permission profile instead of a sandbox policy", () => {
-    const settings = toCodexPermissionSettings({
-      additionalWorkspaceWriteRoots: ["/repo/.git/objects"],
-      gitWritableRoots: [],
-      options: WORKSPACE_ASK_OPTIONS,
-      sandboxControl: PROFILE_CONTROL,
-    });
-
-    expect(settings).toEqual({
+    const expected = {
       approvalPolicy: "on-request",
       approvalsReviewer: "user",
       permissions: "sandboxed",
-    });
+    };
+
+    expect(
+      toCodexPermissionSettings({
+        additionalWorkspaceWriteRoots: ["/repo/.git/objects"],
+        gitWritableRoots: [],
+        options: WORKSPACE_ASK_OPTIONS,
+        sandboxControl: PROFILE_CONTROL,
+      }),
+    ).toEqual(expected);
     expect(
       toCodexThreadPermissionSettings(WORKSPACE_ASK_OPTIONS, PROFILE_CONTROL),
-    ).toEqual({
-      approvalPolicy: "on-request",
-      approvalsReviewer: "user",
-      permissions: "sandboxed",
-    });
+    ).toEqual(expected);
   });
 
   it("selects Codex's full-access profile when its requirements allow it", () => {
@@ -610,29 +438,14 @@ describe("codex permission settings", () => {
     expect(permissionSettings(AUTO_ASK_OPTIONS)).toMatchObject({
       approvalPolicy: "on-request",
       approvalsReviewer: "auto_review",
-      sandboxPolicy: {
-        type: "workspaceWrite",
-        networkAccess: true,
-      },
+      sandboxPolicy: { type: "workspaceWrite", networkAccess: true },
     });
   });
 });
 
-function configFor(options: CodexSessionOptions, supportsAgentsEnabled = true) {
-  return buildCodexConfig({
-    supportsAgentsEnabled,
-    sandboxControl: SANDBOX_CONTROL,
-    threadId: "omnyo-thread-1",
-    additionalWorkspaceWriteRoots: [],
-    gitWritableRoots: [],
-    options,
-  });
-}
-
 describe("buildCodexConfig", () => {
   it("disables provider user-input requests without overriding web search", () => {
     const config = configFor(FULL_OPTIONS);
-
     expect(config).toMatchObject({});
     expect(JSON.stringify(config)).not.toContain("tools.web_search");
   });
@@ -678,7 +491,6 @@ describe("buildCodexConfig", () => {
     "preserves native subagent configuration when enabled is %s",
     (providerSubagentsEnabled) => {
       const config = configFor({ ...FULL_OPTIONS, providerSubagentsEnabled });
-
       expect(config).not.toHaveProperty("agents.enabled");
       expect(config).not.toHaveProperty("features.multi_agent_v2");
       expect(config).not.toHaveProperty("features.multi_agent");
@@ -734,19 +546,18 @@ describe("buildCodexConfig", () => {
       configFor({ ...FULL_OPTIONS, reasoningLevel: "high" }),
     ).toMatchObject({ model_reasoning_effort: "high" });
     expect(configFor({ ...FULL_OPTIONS, reasoningLevel: "max" })).toMatchObject(
-      {
-        model_reasoning_effort: "max",
-      },
+      { model_reasoning_effort: "max" },
     );
     expect(
       configFor({ ...FULL_OPTIONS, reasoningLevel: "ultra" }),
     ).toMatchObject({ model_reasoning_effort: "ultra" });
-    expect(() =>
-      configFor({ ...FULL_OPTIONS, reasoningLevel: "ultracode" }),
-    ).toThrow("Codex does not support the ultracode reasoning level.");
     expect(
       configFor({ ...FULL_OPTIONS, reasoningLevel: "none" }),
     ).toMatchObject({ model_reasoning_effort: "none" });
+
+    expect(() =>
+      configFor({ ...FULL_OPTIONS, reasoningLevel: "ultracode" }),
+    ).toThrow("Codex does not support the ultracode reasoning level.");
   });
 
   it("preserves a named permission profile filesystem without adding implicit write roots", () => {
@@ -760,11 +571,11 @@ describe("buildCodexConfig", () => {
     });
 
     expect(config).not.toHaveProperty("permissions.sandboxed.filesystem");
-    expectWorkspaceWriteWritableRootsConfigAbsent(config);
+    expectWritableRootsAbsent(config);
   });
 
   it("omits the writable-roots key for a full-access session", () => {
-    expectWorkspaceWriteWritableRootsConfigAbsent(
+    expectWritableRootsAbsent(
       buildCodexConfig({
         supportsAgentsEnabled: true,
         sandboxControl: SANDBOX_CONTROL,
@@ -828,6 +639,7 @@ describe("resolveCodexSandboxControl", () => {
       toCodexThreadPermissionSettings(WORKSPACE_ASK_OPTIONS, control),
     ).toMatchObject({ permissions: ":workspace" });
   });
+
   it("honors Codex 0.136 allowedPermissions when profile summaries omit allowed", () => {
     const control = resolveCodexSandboxControl({
       config: { config: { default_permissions: "sandboxed" }, origins: {} },
@@ -872,6 +684,7 @@ describe("resolveCodexSandboxControl", () => {
       });
     },
   );
+
   it("fails visibly if a configured profile cannot be read or is denied", () => {
     const args = {
       config: { config: { default_permissions: ":read-only" }, origins: {} },
@@ -882,12 +695,15 @@ describe("resolveCodexSandboxControl", () => {
       null,
       { data: [{ id: ":read-only", allowed: false }] },
     ]) {
-      const control = resolveCodexSandboxControl({ ...args, profiles });
       expect(() =>
-        toCodexThreadPermissionSettings(WORKSPACE_ASK_OPTIONS, control),
+        toCodexThreadPermissionSettings(
+          WORKSPACE_ASK_OPTIONS,
+          resolveCodexSandboxControl({ ...args, profiles }),
+        ),
       ).toThrow("unavailable or denied");
     }
   });
+
   it("preserves an explicit managed denial of full access", () => {
     const control = resolveCodexSandboxControl({
       config: { config: {}, origins: {} },
@@ -897,6 +713,8 @@ describe("resolveCodexSandboxControl", () => {
       profiles: null,
     });
 
+    const msg = 'do not allow the requested sandbox mode "danger-full-access"';
+
     expect(() =>
       toCodexPermissionSettings({
         additionalWorkspaceWriteRoots: [],
@@ -904,10 +722,10 @@ describe("resolveCodexSandboxControl", () => {
         options: FULL_OPTIONS,
         sandboxControl: control,
       }),
-    ).toThrow('do not allow the requested sandbox mode "danger-full-access"');
+    ).toThrow(msg);
     expect(() =>
       toCodexThreadPermissionSettings(FULL_OPTIONS, control),
-    ).toThrow('do not allow the requested sandbox mode "danger-full-access"');
+    ).toThrow(msg);
   });
 
   it.each([
@@ -1057,32 +875,22 @@ describe("toCodexServiceTier", () => {
 
 describe("toCodexDynamicTools", () => {
   it("passes dynamic tool specs through with their input schema intact", () => {
+    const inputSchema = {
+      type: "object",
+      properties: { ping: { type: "boolean" } },
+      required: ["ping"],
+    };
+
     expect(
       toCodexDynamicTools([
-        {
-          name: "omnyo_test_ping",
-          description: "Ping the host",
-          inputSchema: {
-            type: "object",
-            properties: {
-              ping: { type: "boolean" },
-            },
-            required: ["ping"],
-          },
-        },
+        { name: "omnyo_test_ping", description: "Ping the host", inputSchema },
       ]),
     ).toEqual([
       {
         type: "function",
         name: "omnyo_test_ping",
         description: "Ping the host",
-        inputSchema: {
-          type: "object",
-          properties: {
-            ping: { type: "boolean" },
-          },
-          required: ["ping"],
-        },
+        inputSchema,
       },
     ]);
     expect(toCodexDynamicTools(undefined)).toBeUndefined();

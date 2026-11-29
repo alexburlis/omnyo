@@ -9,8 +9,8 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { z } from "zod";
 import { planRunsChannel, type planRpcContract, type PlanRuns } from "./plan-contract";
-import { Icon } from "./components/ui/icon";
-import { cn } from "./lib/utils";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 
 type Run = PlanRuns["runs"][number];
 

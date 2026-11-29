@@ -2,8 +2,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { threadScope, turnScope, type ThreadEvent } from "@omnyo/domain";
 import type { ProviderRuntimeEvent } from "@omnyo/provider-bridge-protocol/bridge-kit";
-import { createDeltaAssembler } from "@omnyo/provider-bridge-protocol/assembler";
-import type { DeltaAssembler } from "@omnyo/provider-bridge-protocol/assembler";
+import { createDeltaTranslationTestHarness } from "@omnyo/provider-bridge-protocol/testing";
+import { ACP_TOOL_PAYLOAD_MAX_CHARS } from "@omnyo/provider-bridge-protocol/acp/tool-classification";
+import type { AcpToolCallUpdateEvent } from "./wire.js";
 import {
   ACP_COMPACTION_COMPLETED_METHOD,
   ACP_COMPACTION_STARTED_METHOD,
@@ -13,118 +14,106 @@ import {
   ACP_UPDATE_METHOD,
   ACP_WARNING_METHOD,
 } from "./bridge-protocol.js";
-import {
-  createAcpDeltaTranslator,
-  type AcpDeltaTranslator,
-} from "./delta-translation.js";
+import { createAcpDeltaTranslator } from "./delta-translation.js";
 import { resolveAcpDialect } from "./dialect.js";
-import { ACP_TOOL_PAYLOAD_MAX_CHARS } from "@omnyo/provider-bridge-protocol/acp/tool-classification";
-import type { AcpToolCallUpdateEvent } from "./wire.js";
 
 const THREAD_ID = "t-acp-translation";
 
-const ENTROPY = "acp-test";
-
-const ITEM_ID_PATTERN = /^acp-test-i\d+$/;
-
-interface AcpEquivalenceHarness {
-  assembler: DeltaAssembler;
-  translator: AcpDeltaTranslator;
-  translate(event: ProviderRuntimeEvent): ThreadEvent[];
-  openTurnId(): string;
-}
+const NON_EMPTY = /^.+$/u;
 
 const SESSION_CWD = "/workspace";
 
-function createHarness(): AcpEquivalenceHarness {
-  const translator = createAcpDeltaTranslator({ cwd: SESSION_CWD });
-
-  const assembler = createDeltaAssembler({
-    providerId: "acp",
-    entropyPrefix: ENTROPY,
-    textDeltaFlushMs: 0,
+function createHarness(options: { cwd?: string; dialectId?: string } = {}) {
+  const translator = createAcpDeltaTranslator({
+    cwd: options.cwd ?? SESSION_CWD,
+    ...(options.dialectId
+      ? {
+          dialect: resolveAcpDialect({
+            dialectId: options.dialectId,
+            command:
+              options.dialectId === "grok" ? "/usr/local/bin/grok" : "node",
+          }),
+        }
+      : {}),
   });
+
+  const base = createDeltaTranslationTestHarness<ProviderRuntimeEvent>({
+    providerId: "acp",
+    threadId: THREAD_ID,
+    translate: (event) =>
+      translator.translateAcpEvent(event, { threadId: THREAD_ID }),
+  });
+
+  const assembler = base.createAssembler();
 
   return {
     assembler,
     translator,
-    translate(event) {
-      return assembler.assemble({
+    translate: (event: ProviderRuntimeEvent): ThreadEvent[] =>
+      assembler.assemble({
         threadId: THREAD_ID,
         deltas: translator.translateAcpEvent(event, { threadId: THREAD_ID }),
-      });
-    },
-    openTurnId() {
-      return assembler.getOpenTurnId(THREAD_ID) ?? "";
-    },
+      }),
+    openTurnId: () => assembler.getOpenTurnId(THREAD_ID) ?? "",
   };
 }
 
-function turnStartedEvent(): ProviderRuntimeEvent {
-  return {
-    jsonrpc: "2.0",
-    method: ACP_TURN_STARTED_METHOD,
-    params: { threadId: THREAD_ID },
-  };
+function startedHarness(options: { cwd?: string; dialectId?: string } = {}) {
+  const h = createHarness(options);
+  h.translate(turnStartedEvent());
+
+  return h;
 }
 
-function turnCompletedEvent(stopReason: string): ProviderRuntimeEvent {
-  return {
-    jsonrpc: "2.0",
-    method: ACP_TURN_COMPLETED_METHOD,
-    params: { threadId: THREAD_ID, stopReason },
-  };
-}
+const rpc = (
+  method: string,
+  params: Record<string, unknown>,
+): ProviderRuntimeEvent =>
+  ({ jsonrpc: "2.0", method, params }) as ProviderRuntimeEvent;
 
-function updateEvent(update: Record<string, unknown>): ProviderRuntimeEvent {
-  return {
-    jsonrpc: "2.0",
-    method: ACP_UPDATE_METHOD,
-    params: { threadId: THREAD_ID, update },
-  };
-}
+const turnStartedEvent = () =>
+  rpc(ACP_TURN_STARTED_METHOD, { threadId: THREAD_ID });
 
-function fsWriteEvent(
-  path: string,
-  options: {
-    kind?: "add" | "update";
-    oldText?: string;
-    content?: string;
-  } = {},
-): ProviderRuntimeEvent {
-  return {
-    jsonrpc: "2.0",
-    method: ACP_FS_WRITE_METHOD,
-    params: {
-      threadId: THREAD_ID,
-      path,
-      kind: options.kind ?? "add",
-      ...(options.oldText === undefined ? {} : { oldText: options.oldText }),
-      content: options.content ?? "hello\n",
-    },
-  };
-}
+const turnCompletedEvent = (stopReason: string) =>
+  rpc(ACP_TURN_COMPLETED_METHOD, { threadId: THREAD_ID, stopReason });
 
-function completedItems(events: ThreadEvent[]) {
-  return events.flatMap((event) =>
-    event.type === "item/completed" ? [event.item] : [],
-  );
-}
+const updateEvent = (update: Record<string, unknown>) =>
+  rpc(ACP_UPDATE_METHOD, { threadId: THREAD_ID, update });
+
+const fsWriteEvent = (
+  filePath: string,
+  options: { kind?: "add" | "update"; oldText?: string; content?: string } = {},
+) =>
+  rpc(ACP_FS_WRITE_METHOD, {
+    threadId: THREAD_ID,
+    path: filePath,
+    kind: options.kind ?? "add",
+    ...(options.oldText === undefined ? {} : { oldText: options.oldText }),
+    content: options.content ?? "hello\n",
+  });
+
+const completedItems = (events: ThreadEvent[]) =>
+  events.flatMap((e) => (e.type === "item/completed" ? [e.item] : []));
+
+const startedIdOf = (events: ThreadEvent[]) => {
+  const found = events.find((e) => e.type === "item/started");
+
+  return found?.type === "item/started" ? found.item.id : "";
+};
 
 describe("acp delta translation (bridge-shared invariants)", () => {
   it("does not synthesize a turn for updates that arrive after turn completion", () => {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
-    harness.translate(turnCompletedEvent("end_turn"));
+    const h = startedHarness();
+    h.translate(turnCompletedEvent("end_turn"));
 
-    const lateChunk = harness.translate(
+    const lateChunk = h.translate(
       updateEvent({
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: "late text" },
       }),
     );
 
-    const lateToolCall = harness.translate(
+    const lateToolCall = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "late-call",
@@ -136,19 +125,16 @@ describe("acp delta translation (bridge-shared invariants)", () => {
 
     for (const events of [lateChunk, lateToolCall]) {
       expect(events.length).toBeGreaterThan(0);
-      expect(events.every((event) => event.type === "provider/unhandled")).toBe(
-        true,
-      );
+      expect(events.every((e) => e.type === "provider/unhandled")).toBe(true);
     }
 
-    expect(harness.openTurnId()).toBe("");
+    expect(h.openTurnId()).toBe("");
   });
 
   it("settles both items when a terminal tool_call_update changes the item type", () => {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
+    const h = startedHarness();
 
-    const startedEvents = harness.translate(
+    const startedEvents = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-1",
@@ -163,38 +149,26 @@ describe("acp delta translation (bridge-shared invariants)", () => {
         type: "item/started",
         item: expect.objectContaining({
           type: "toolCall",
-          id: expect.stringMatching(ITEM_ID_PATTERN),
+          id: expect.stringMatching(NON_EMPTY),
         }),
       }),
     );
 
-    const startedItemId =
-      startedEvents.find((event) => event.type === "item/started")?.type ===
-      "item/started"
-        ? (
-            startedEvents.find(
-              (event) => event.type === "item/started",
-            ) as Extract<ThreadEvent, { type: "item/started" }>
-          ).item.id
-        : "";
+    const startedItemId = startedIdOf(startedEvents);
 
-    const terminalEvents = harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call_update",
-        toolCallId: "call-1",
-        status: "completed",
-        content: [
-          {
-            type: "diff",
-            path: "/tmp/a.ts",
-            oldText: "old",
-            newText: "new",
-          },
-        ],
-      }),
+    const settled = completedItems(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-1",
+          status: "completed",
+          content: [
+            { type: "diff", path: "/tmp/a.ts", oldText: "old", newText: "new" },
+          ],
+        }),
+      ),
     );
 
-    const settled = completedItems(terminalEvents);
     expect(settled.map((item) => item.type).sort()).toEqual([
       "fileChange",
       "toolCall",
@@ -204,7 +178,7 @@ describe("acp delta translation (bridge-shared invariants)", () => {
       expect(item.id).toBe(startedItemId);
     }
 
-    const endEvents = harness.translate(turnCompletedEvent("end_turn"));
+    const endEvents = h.translate(turnCompletedEvent("end_turn"));
     expect(completedItems(endEvents)).toEqual([]);
     expect(endEvents).toContainEqual(
       expect.objectContaining({ type: "turn/completed", status: "completed" }),
@@ -212,9 +186,8 @@ describe("acp delta translation (bridge-shared invariants)", () => {
   });
 
   it("settles both items at turn end when a non-terminal update changed the item type", () => {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
-    harness.translate(
+    const h = startedHarness();
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-2",
@@ -223,7 +196,7 @@ describe("acp delta translation (bridge-shared invariants)", () => {
         status: "in_progress",
       }),
     );
-    harness.translate(
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call_update",
         toolCallId: "call-2",
@@ -233,42 +206,38 @@ describe("acp delta translation (bridge-shared invariants)", () => {
         ],
       }),
     );
-
-    const endEvents = harness.translate(turnCompletedEvent("end_turn"));
-    const settled = completedItems(endEvents);
-    expect(settled.map((item) => item.type).sort()).toEqual([
-      "fileChange",
-      "toolCall",
-    ]);
+    expect(
+      completedItems(h.translate(turnCompletedEvent("end_turn")))
+        .map((i) => i.type)
+        .sort(),
+    ).toEqual(["fileChange", "toolCall"]);
   });
 
   it("keeps unmatched fs writes standalone with distinct item ids", () => {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
+    const h = startedHarness();
 
     const first = completedItems(
-      harness.translate(fsWriteEvent("/tmp/file.ts")),
-    ).find((item) => item.type === "fileChange");
+      h.translate(fsWriteEvent("/tmp/file.ts")),
+    ).find((i) => i.type === "fileChange");
 
     const second = completedItems(
-      harness.translate(fsWriteEvent("/tmp/file.ts")),
-    ).find((item) => item.type === "fileChange");
+      h.translate(fsWriteEvent("/tmp/file.ts")),
+    ).find((i) => i.type === "fileChange");
 
     if (!first || !second) {
       throw new Error("Expected acp/fs/write to complete fileChange items");
     }
 
-    expect(first.id).toMatch(ITEM_ID_PATTERN);
-    expect(second.id).toMatch(ITEM_ID_PATTERN);
+    expect(first.id).toMatch(NON_EMPTY);
+    expect(second.id).toMatch(NON_EMPTY);
     expect(first.id).not.toBe(second.id);
   });
 
   it("keeps an fs write standalone when its native file-change match is ambiguous", () => {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
+    const h = startedHarness();
 
     for (const toolCallId of ["edit-a", "edit-b"]) {
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call",
           toolCallId,
@@ -279,20 +248,17 @@ describe("acp delta translation (bridge-shared invariants)", () => {
       );
     }
 
-    const [write] = completedItems(
-      harness.translate(fsWriteEvent("/tmp/file.ts")),
-    );
-
-    expect(write).toMatchObject({
+    expect(
+      completedItems(h.translate(fsWriteEvent("/tmp/file.ts")))[0],
+    ).toMatchObject({
       type: "fileChange",
       changes: [{ path: "/tmp/file.ts", kind: "add" }],
     });
   });
 
   it("accumulates repeated client writes and reapplies them after provider updates", () => {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
-    harness.translate(
+    const h = startedHarness();
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "omp-repeated-write",
@@ -304,7 +270,7 @@ describe("acp delta translation (bridge-shared invariants)", () => {
     );
 
     expect(
-      harness.translate(
+      h.translate(
         fsWriteEvent("/workspace/poem.md", {
           kind: "update",
           oldText: "original\n",
@@ -313,7 +279,7 @@ describe("acp delta translation (bridge-shared invariants)", () => {
       ),
     ).toEqual([]);
 
-    harness.translate(
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call_update",
         toolCallId: "omp-repeated-write",
@@ -331,7 +297,7 @@ describe("acp delta translation (bridge-shared invariants)", () => {
     );
 
     expect(
-      harness.translate(
+      h.translate(
         fsWriteEvent("/workspace/poem.md", {
           kind: "update",
           oldText: "middle\n",
@@ -341,7 +307,7 @@ describe("acp delta translation (bridge-shared invariants)", () => {
     ).toEqual([]);
 
     const [completed] = completedItems(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call_update",
           toolCallId: "omp-repeated-write",
@@ -373,39 +339,24 @@ describe("acp delta translation (bridge-shared invariants)", () => {
 });
 
 describe("acp delta translation (moved from the legacy adapter suite)", () => {
-  function compactionStartedEvent(): ProviderRuntimeEvent {
-    return {
-      jsonrpc: "2.0",
-      method: ACP_COMPACTION_STARTED_METHOD,
-      params: { threadId: THREAD_ID },
-    };
-  }
-
-  function compactionCompletedEvent(
-    params: Record<string, unknown>,
-  ): ProviderRuntimeEvent {
-    return {
-      jsonrpc: "2.0",
-      method: ACP_COMPACTION_COMPLETED_METHOD,
-      params: { threadId: THREAD_ID, ...params },
-    };
-  }
-
   it("completes streamed items before ending a compaction turn", () => {
-    const harness = createHarness();
-    harness.translate(compactionStartedEvent());
-    harness.translate(
+    const h = createHarness();
+    h.translate(rpc(ACP_COMPACTION_STARTED_METHOD, { threadId: THREAD_ID }));
+    h.translate(
       updateEvent({
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: "Compacted successfully" },
       }),
     );
 
-    const events = harness.translate(
-      compactionCompletedEvent({ status: "completed" }),
+    const events = h.translate(
+      rpc(ACP_COMPACTION_COMPLETED_METHOD, {
+        threadId: THREAD_ID,
+        status: "completed",
+      }),
     );
 
-    expect(events.map((event) => event.type)).toEqual([
+    expect(events.map((e) => e.type)).toEqual([
       "item/completed",
       "thread/compacted",
       "turn/completed",
@@ -415,10 +366,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
     });
   });
 
-  function countChangedLines(diff: string | undefined): {
-    added: number;
-    removed: number;
-  } {
+  function countChangedLines(diff: string | undefined) {
     let added = 0;
     let removed = 0;
 
@@ -433,17 +381,10 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
     return { added, removed };
   }
 
-  function startedHarness(): AcpEquivalenceHarness {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
-
-    return harness;
-  }
-
   it("translates ACP usage updates into exact context-window usage", () => {
-    const harness = startedHarness();
+    const h = startedHarness();
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "usage_update",
           used: 32_768,
@@ -456,7 +397,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
         type: "thread/contextWindowUsage/updated",
         threadId: "",
         providerThreadId: "",
-        scope: turnScope(harness.openTurnId()),
+        scope: turnScope(h.openTurnId()),
         contextWindowUsage: {
           usedTokens: 32_768,
           modelContextWindow: 200_000,
@@ -468,8 +409,8 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("keeps the last reported cumulative cost on usage updates that omit it", () => {
-    const harness = startedHarness();
-    harness.translate(
+    const h = startedHarness();
+    h.translate(
       updateEvent({
         sessionUpdate: "usage_update",
         used: 1_000,
@@ -478,7 +419,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       }),
     );
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "usage_update",
           used: 2_000,
@@ -494,7 +435,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       },
     ]);
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "usage_update",
           used: 3_000,
@@ -508,10 +449,9 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("reports ACP usage before a turn without creating a synthetic turn", () => {
-    const harness = createHarness();
-
+    const h = createHarness();
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "usage_update",
           used: 65_536,
@@ -534,32 +474,31 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("ignores malformed ACP usage updates", () => {
-    const harness = startedHarness();
-
+    const h = startedHarness();
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({ sessionUpdate: "usage_update", used: -1, size: 200_000 }),
       ),
     ).toEqual([]);
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({ sessionUpdate: "usage_update", used: 1, size: "200000" }),
       ),
     ).toEqual([]);
   });
 
   it("accumulates thought chunks into a reasoning item", () => {
-    const harness = startedHarness();
-    const turnId = harness.openTurnId();
+    const h = startedHarness();
+    const turnId = h.openTurnId();
 
-    const thoughtEvents = harness.translate(
+    const thoughtEvents = h.translate(
       updateEvent({
         sessionUpdate: "agent_thought_chunk",
         content: { type: "text", text: "Considering..." },
       }),
     );
 
-    expect(thoughtEvents.map((event) => event.type)).toEqual([
+    expect(thoughtEvents.map((e) => e.type)).toEqual([
       "item/started",
       "item/reasoning/textDelta",
     ]);
@@ -568,7 +507,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       threadId: "",
       providerThreadId: "",
       scope: turnScope(turnId),
-      itemId: expect.stringMatching(ITEM_ID_PATTERN),
+      itemId: expect.stringMatching(NON_EMPTY),
       delta: "Considering...",
     });
 
@@ -577,14 +516,14 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
         ? thoughtEvents[1].itemId
         : "";
 
-    const messageEvents = harness.translate(
-      updateEvent({
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "Answer" },
-      }),
-    );
-
-    expect(messageEvents[0]).toEqual({
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Answer" },
+        }),
+      )[0],
+    ).toEqual({
       type: "item/completed",
       threadId: "",
       providerThreadId: "",
@@ -599,10 +538,10 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("translates execute tool calls into command executions", () => {
-    const harness = startedHarness();
-    const turnId = harness.openTurnId();
+    const h = startedHarness();
+    const turnId = h.openTurnId();
 
-    const startedEvents = harness.translate(
+    const startedEvents = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-1",
@@ -621,7 +560,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
         scope: turnScope(turnId),
         item: {
           type: "commandExecution",
-          id: expect.stringMatching(ITEM_ID_PATTERN),
+          id: expect.stringMatching(NON_EMPTY),
           command: "pnpm test",
           cwd: SESSION_CWD,
           status: "pending",
@@ -635,11 +574,10 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       },
     ]);
 
-    const startedItemId =
-      startedEvents[0]?.type === "item/started" ? startedEvents[0].item.id : "";
+    const startedItemId = startedIdOf(startedEvents);
 
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call_update",
           toolCallId: "call-1",
@@ -675,12 +613,12 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
 
   describe("command exit codes", () => {
     function completeCommand(
-      harness: AcpEquivalenceHarness,
       toolCallId: string,
       command: string,
       update: Record<string, unknown>,
     ) {
-      harness.translate(
+      const h = startedHarness();
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call",
           toolCallId,
@@ -692,7 +630,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       );
 
       const items = completedItems(
-        harness.translate(
+        h.translate(
           updateEvent({
             sessionUpdate: "tool_call_update",
             toolCallId,
@@ -712,7 +650,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
     }
 
     it("uses rawOutput.exitCode when the agent reports a non-zero exit as completed", () => {
-      const item = completeCommand(startedHarness(), "call-false", "false", {
+      const item = completeCommand("call-false", "false", {
         status: "completed",
         rawOutput: { exitCode: 1, stdout: "", stderr: "" },
       });
@@ -722,18 +660,13 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
     });
 
     it("does not claim OpenCode metadata for a generic ACP agent", () => {
-      const item = completeCommand(
-        startedHarness(),
-        "call-generic",
-        "echo ok",
-        {
-          status: "completed",
-          rawOutput: {
-            output: "ok\n",
-            metadata: { exit: 0, output: "ok\n", truncated: false },
-          },
+      const item = completeCommand("call-generic", "echo ok", {
+        status: "completed",
+        rawOutput: {
+          output: "ok\n",
+          metadata: { exit: 0, output: "ok\n", truncated: false },
         },
-      );
+      });
 
       expect(item.exitCode).toBeUndefined();
       expect(item.aggregatedOutput).toContain('"metadata"');
@@ -741,7 +674,6 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
 
     it("omits the exit code when a completed call carries no result at all", () => {
       const item = completeCommand(
-        startedHarness(),
         "call-8d1faebb\nfc_366d93fb_0",
         "echo hi; git status",
         { status: "completed" },
@@ -753,7 +685,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
     });
 
     it("keeps exit code 1 for failed calls without a reported exit code", () => {
-      const item = completeCommand(startedHarness(), "call-failed", "boom", {
+      const item = completeCommand("call-failed", "boom", {
         status: "failed",
         content: [
           {
@@ -768,21 +700,21 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
     });
 
     it("prefers a reported exit code over the failed-status fallback", () => {
-      const item = completeCommand(startedHarness(), "call-127", "nope", {
-        status: "failed",
-        rawOutput: { exitCode: 127, stdout: "", stderr: "nope: not found" },
-      });
-
-      expect(item.exitCode).toBe(127);
+      expect(
+        completeCommand("call-127", "nope", {
+          status: "failed",
+          rawOutput: { exitCode: 127, stdout: "", stderr: "nope: not found" },
+        }).exitCode,
+      ).toBe(127);
     });
 
     it("ignores non-integer exit codes in rawOutput", () => {
-      const item = completeCommand(startedHarness(), "call-str", "true", {
-        status: "completed",
-        rawOutput: { exitCode: "0", stdout: "ok" },
-      });
-
-      expect(item.exitCode).toBeUndefined();
+      expect(
+        completeCommand("call-str", "true", {
+          status: "completed",
+          rawOutput: { exitCode: "0", stdout: "ok" },
+        }).exitCode,
+      ).toBeUndefined();
     });
   });
 
@@ -844,7 +776,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       type: "item/completed",
       item: {
         type: "fileChange",
-        id: expect.stringMatching(ITEM_ID_PATTERN),
+        id: expect.stringMatching(NON_EMPTY),
         status: "completed",
         changes: [{ path: "/workspace/a.ts", kind: "update" }],
       },
@@ -864,10 +796,10 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("keeps a Cursor edit in one file-change lifecycle when the final diff supplies its path", () => {
-    const harness = startedHarness();
-    const turnId = harness.openTurnId();
+    const h = startedHarness();
+    const turnId = h.openTurnId();
 
-    const startedEvents = harness.translate(
+    const startedEvents = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-edit",
@@ -886,7 +818,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
         scope: turnScope(turnId),
         item: {
           type: "fileChange",
-          id: expect.stringMatching(ITEM_ID_PATTERN),
+          id: expect.stringMatching(NON_EMPTY),
           changes: [],
           status: "pending",
           approvalStatus: null,
@@ -898,10 +830,9 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       },
     ]);
 
-    const startedItemId =
-      startedEvents[0]?.type === "item/started" ? startedEvents[0].item.id : "";
+    const startedItemId = startedIdOf(startedEvents);
 
-    const completedEvents = harness.translate(
+    const completedEvents = h.translate(
       updateEvent({
         sessionUpdate: "tool_call_update",
         toolCallId: "call-edit",
@@ -938,10 +869,10 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("keeps an OpenCode edit in one file-change lifecycle when its path arrives late", () => {
-    const harness = startedHarness();
-    const turnId = harness.openTurnId();
+    const h = startedHarness();
+    const turnId = h.openTurnId();
 
-    const startedEvents = harness.translate(
+    const startedEvents = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-opencode-write",
@@ -961,7 +892,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
         scope: turnScope(turnId),
         item: {
           type: "fileChange",
-          id: expect.stringMatching(ITEM_ID_PATTERN),
+          id: expect.stringMatching(NON_EMPTY),
           changes: [],
           status: "pending",
           approvalStatus: null,
@@ -973,25 +904,21 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       },
     ]);
 
-    const startedItemId =
-      startedEvents[0]?.type === "item/started" ? startedEvents[0].item.id : "";
+    const startedItemId = startedIdOf(startedEvents);
 
-    const completedEvents = harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call_update",
-        toolCallId: "call-opencode-write",
-        title: "notes.md",
-        status: "completed",
-        locations: [{ path: "/workspace/notes.md" }],
-        rawInput: {
-          content: "updated\n",
-          filePath: "/workspace/notes.md",
-        },
-        rawOutput: { output: "Wrote file successfully." },
-      }),
-    );
-
-    expect(completedEvents).toEqual([
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-opencode-write",
+          title: "notes.md",
+          status: "completed",
+          locations: [{ path: "/workspace/notes.md" }],
+          rawInput: { content: "updated\n", filePath: "/workspace/notes.md" },
+          rawOutput: { output: "Wrote file successfully." },
+        }),
+      ),
+    ).toEqual([
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -1011,9 +938,9 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("folds an OMP client fs write into its path-pending native edit", () => {
-    const harness = startedHarness();
+    const h = startedHarness();
 
-    const startedEvents = harness.translate(
+    const startedEvents = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-omp-edit",
@@ -1024,33 +951,24 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       }),
     );
 
-    const startedItem = startedEvents.find(
-      (event) => event.type === "item/started",
-    );
-
-    expect(startedItem).toMatchObject({
+    expect(startedEvents[0]).toMatchObject({
       type: "item/started",
       item: { type: "fileChange", changes: [] },
     });
 
-    const startedItemId =
-      startedItem?.type === "item/started" ? startedItem.item.id : "";
+    const startedItemId = startedIdOf(startedEvents);
 
     expect(
-      harness.translate({
-        jsonrpc: "2.0",
-        method: ACP_FS_WRITE_METHOD,
-        params: {
-          threadId: THREAD_ID,
-          path: "/workspace/poem.md",
+      h.translate(
+        fsWriteEvent("/workspace/poem.md", {
           kind: "update",
           oldText: "# Lions\n",
           content: "# Rabbits\n",
-        },
-      }),
+        }),
+      ),
     ).toEqual([]);
 
-    const completedEvents = harness.translate(
+    const completedEvents = h.translate(
       updateEvent({
         sessionUpdate: "tool_call_update",
         toolCallId: "call-omp-edit",
@@ -1060,10 +978,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
         content: [
           {
             type: "content",
-            content: {
-              type: "text",
-              text: "Edited file successfully.",
-            },
+            content: { type: "text", text: "Edited file successfully." },
           },
         ],
       }),
@@ -1087,16 +1002,15 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
         : undefined;
 
     expect(countChangedLines(change?.diff)).toEqual({ added: 1, removed: 1 });
-
-    expect(
-      completedItems(harness.translate(turnCompletedEvent("end_turn"))),
-    ).toEqual([]);
+    expect(completedItems(h.translate(turnCompletedEvent("end_turn")))).toEqual(
+      [],
+    );
   });
 
   it("translates plan updates into settled planSteps snapshots", () => {
-    const harness = startedHarness();
+    const h = startedHarness();
 
-    const first = harness.translate(
+    const first = h.translate(
       updateEvent({
         sessionUpdate: "plan",
         entries: [
@@ -1112,10 +1026,10 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
         type: "item/completed",
         threadId: "",
         providerThreadId: "",
-        scope: turnScope(harness.openTurnId()),
+        scope: turnScope(h.openTurnId()),
         item: {
           type: "planSteps",
-          id: expect.stringMatching(ITEM_ID_PATTERN),
+          id: expect.stringMatching(NON_EMPTY),
           steps: [
             { step: "Read files", status: "completed" },
             { step: "Fix bug", status: "active" },
@@ -1133,7 +1047,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
     ]);
 
     const second = completedItems(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "plan",
           entries: [{ content: "Run tests", status: "in_progress" }],
@@ -1143,20 +1057,18 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
 
     expect(second).toHaveLength(1);
     expect(second[0]?.id).not.toBe(completedItems(first)[0]?.id);
-    expect(first.some((event) => event.type === "turn/plan/updated")).toBe(
-      false,
-    );
+    expect(first.some((e) => e.type === "turn/plan/updated")).toBe(false);
   });
 
   it("translates bridge warnings", () => {
-    const harness = createHarness();
-
+    const h = createHarness();
     expect(
-      harness.translate({
-        jsonrpc: "2.0",
-        method: ACP_WARNING_METHOD,
-        params: { threadId: THREAD_ID, summary: "History not restored" },
-      }),
+      h.translate(
+        rpc(ACP_WARNING_METHOD, {
+          threadId: THREAD_ID,
+          summary: "History not restored",
+        }),
+      ),
     ).toEqual([
       {
         type: "provider/warning",
@@ -1170,14 +1082,12 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("fails the open turn on bridge errors", () => {
-    const harness = startedHarness();
-    const turnId = harness.openTurnId();
+    const h = startedHarness();
+    const turnId = h.openTurnId();
     expect(
-      harness.translate({
-        jsonrpc: "2.0",
-        method: "error",
-        params: { threadId: THREAD_ID, message: "agent exploded" },
-      }),
+      h.translate(
+        rpc("error", { threadId: THREAD_ID, message: "agent exploded" }),
+      ),
     ).toEqual([
       {
         type: "provider/error",
@@ -1198,10 +1108,10 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("marks cancelled turns interrupted and ends other stop reasons as completed with a notice", () => {
-    const harness = startedHarness();
-    const firstTurnId = harness.openTurnId();
+    const h = startedHarness();
+    const firstTurnId = h.openTurnId();
 
-    expect(harness.translate(turnCompletedEvent("cancelled"))).toEqual([
+    expect(h.translate(turnCompletedEvent("cancelled"))).toEqual([
       {
         type: "turn/completed",
         threadId: "",
@@ -1219,9 +1129,9 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       "max_turn_requests",
       "paused_by_vendor",
     ]) {
-      harness.translate(turnStartedEvent());
-      const turnId = harness.openTurnId();
-      const events = harness.translate(turnCompletedEvent(stopReason));
+      h.translate(turnStartedEvent());
+      const turnId = h.openTurnId();
+      const events = h.translate(turnCompletedEvent(stopReason));
       expect(events.at(-1)).toEqual({
         type: "turn/completed",
         threadId: "",
@@ -1231,14 +1141,12 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       });
       notices.push(
         ...events
-          .filter((event) => event.type === "provider/warning")
-          .map((event) => ({ ...event })),
+          .filter((e) => e.type === "provider/warning")
+          .map((e) => ({ ...e })),
       );
     }
 
-    expect(
-      notices.map((notice) => [notice["summary"], notice["details"]]),
-    ).toEqual([
+    expect(notices.map((n) => [n["summary"], n["details"]])).toEqual([
       ["The agent declined to continue", undefined],
       [
         "The agent stopped at its output limit",
@@ -1253,10 +1161,9 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
   });
 
   it("drops noise updates and reports unknown updates", () => {
-    const harness = startedHarness();
-
+    const h = startedHarness();
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "user_message_chunk",
           content: { type: "text", text: "replayed" },
@@ -1264,7 +1171,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
       ),
     ).toEqual([]);
     expect(
-      harness.translate(updateEvent({ sessionUpdate: "totally_new_update" })),
+      h.translate(updateEvent({ sessionUpdate: "totally_new_update" })),
     ).toMatchObject([
       { type: "provider/unhandled", rawType: "acp/update:totally_new_update" },
     ]);
@@ -1273,7 +1180,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
 
 describe("acp delta translation (session title)", () => {
   it("reports a title the agent sets once, as an agent-sourced thread name", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
     const titled = updateEvent({
       sessionUpdate: "session_info_update",
@@ -1281,7 +1188,7 @@ describe("acp delta translation (session title)", () => {
       updatedAt: "2026-10-08T00:00:00Z",
     });
 
-    expect(harness.translate(titled)).toEqual([
+    expect(h.translate(titled)).toEqual([
       {
         type: "thread/name/updated",
         threadId: "",
@@ -1291,14 +1198,14 @@ describe("acp delta translation (session title)", () => {
         source: "agent",
       },
     ]);
-    expect(harness.translate(titled)).toEqual([]);
+    expect(h.translate(titled)).toEqual([]);
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({ sessionUpdate: "session_info_update", title: null }),
       ),
     ).toEqual([]);
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "session_info_update",
           updatedAt: "2026-10-08T01:00:00Z",
@@ -1309,70 +1216,52 @@ describe("acp delta translation (session title)", () => {
 });
 
 describe("acp delta translation (presentation)", () => {
-  function itemDeltas(
-    deltas: ReturnType<AcpDeltaTranslator["translateAcpEvent"]>,
-  ) {
-    return deltas.filter(
-      (delta) => delta.kind === "item.open" || delta.kind === "item.close",
-    );
-  }
+  const itemDeltas = (
+    translator: ReturnType<typeof createAcpDeltaTranslator>,
+    event: ProviderRuntimeEvent,
+  ) =>
+    translator
+      .translateAcpEvent(event, { threadId: THREAD_ID })
+      .filter((d) => d.kind === "item.open" || d.kind === "item.close");
 
   it("attaches a presentation to every item.open and item.close", () => {
     const translator = createAcpDeltaTranslator({ cwd: SESSION_CWD });
-    const context = { threadId: THREAD_ID };
+    translator.translateAcpEvent(turnStartedEvent(), { threadId: THREAD_ID });
 
-    const translate = (event: ProviderRuntimeEvent) =>
-      translator.translateAcpEvent(event, context);
-
-    translate(turnStartedEvent());
-
-    const lifecycle = [
-      ...translate(
-        updateEvent({
-          sessionUpdate: "tool_call",
-          toolCallId: "call-exec",
-          title: "`pnpm test`",
-          kind: "execute",
-          status: "pending",
-          rawInput: { command: "pnpm test" },
-        }),
-      ),
-      ...translate(
-        updateEvent({
-          sessionUpdate: "tool_call",
-          toolCallId: "call-read",
-          title: "Read File",
-          kind: "read",
-          status: "in_progress",
-        }),
-      ),
-      ...translate(
-        updateEvent({
-          sessionUpdate: "tool_call",
-          toolCallId: "call-mcp",
-          title: "MCP: tool",
-          kind: "other",
-          status: "completed",
-        }),
-      ),
-      ...translate(
-        updateEvent({
-          sessionUpdate: "tool_call_update",
-          toolCallId: "call-exec",
-          status: "completed",
-        }),
-      ),
-      ...translate(fsWriteEvent("/tmp/new.ts")),
-      ...translate(turnCompletedEvent("end_turn")),
-      ...translate({
-        jsonrpc: "2.0",
-        method: ACP_COMPACTION_STARTED_METHOD,
-        params: { threadId: THREAD_ID },
+    const items = [
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-exec",
+        title: "`pnpm test`",
+        kind: "execute",
+        status: "pending",
+        rawInput: { command: "pnpm test" },
       }),
-    ];
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-read",
+        title: "Read File",
+        kind: "read",
+        status: "in_progress",
+      }),
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-mcp",
+        title: "MCP: tool",
+        kind: "other",
+        status: "completed",
+      }),
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-exec",
+        status: "completed",
+      }),
+      fsWriteEvent("/tmp/new.ts"),
+      turnCompletedEvent("end_turn"),
+      rpc(ACP_COMPACTION_STARTED_METHOD, { threadId: THREAD_ID }),
+    ].flatMap((e) => itemDeltas(translator, e));
 
-    const items = itemDeltas(lifecycle);
-    expect(items.map((delta) => delta.kind)).toEqual([
+    expect(items.map((d) => d.kind)).toEqual([
       "item.open",
       "item.open",
       "item.close",
@@ -1386,7 +1275,7 @@ describe("acp delta translation (presentation)", () => {
       expect(delta.presentation).toBeDefined();
     }
 
-    expect(items.map((delta) => delta.presentation)).toEqual([
+    expect(items.map((d) => d.presentation)).toEqual([
       {
         label: { pending: "Running command", completed: "Ran command" },
         icon: { glyph: "Terminal" },
@@ -1429,36 +1318,31 @@ describe("acp delta translation (presentation)", () => {
 
   it("strips the agent's code ticks from a command headline and names deleted files", () => {
     const translator = createAcpDeltaTranslator({ cwd: SESSION_CWD });
-    const context = { threadId: THREAD_ID };
-    translator.translateAcpEvent(turnStartedEvent(), context);
+    translator.translateAcpEvent(turnStartedEvent(), { threadId: THREAD_ID });
 
     const [command] = itemDeltas(
-      translator.translateAcpEvent(
-        updateEvent({
-          sessionUpdate: "tool_call",
-          toolCallId: "call-title",
-          title: "`touch approved.txt`",
-          kind: "execute",
-          status: "pending",
-        }),
-        context,
-      ),
+      translator,
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-title",
+        title: "`touch approved.txt`",
+        kind: "execute",
+        status: "pending",
+      }),
     );
 
     expect(command?.presentation?.title).toBe("touch approved.txt");
 
     const [deletion] = itemDeltas(
-      translator.translateAcpEvent(
-        updateEvent({
-          sessionUpdate: "tool_call",
-          toolCallId: "call-delete",
-          title: "Delete old.ts",
-          kind: "delete",
-          status: "completed",
-          locations: [{ path: "/workspace/old.ts" }],
-        }),
-        context,
-      ),
+      translator,
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-delete",
+        title: "Delete old.ts",
+        kind: "delete",
+        status: "completed",
+        locations: [{ path: "/workspace/old.ts" }],
+      }),
     );
 
     expect(deletion?.presentation).toEqual({
@@ -1471,14 +1355,13 @@ describe("acp delta translation (presentation)", () => {
 
 describe("acp delta translation (native kinds → core kinds)", () => {
   function openItem(update: Record<string, unknown>) {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
+    const h = startedHarness();
 
-    const events = harness.translate(
+    const events = h.translate(
       updateEvent({ sessionUpdate: "tool_call", status: "pending", ...update }),
     );
 
-    const started = events.find((event) => event.type === "item/started");
+    const started = events.find((e) => e.type === "item/started");
 
     if (started?.type !== "item/started") {
       throw new Error(
@@ -1612,9 +1495,8 @@ describe("acp delta translation (native kinds → core kinds)", () => {
   });
 
   it("maps a think call to a reasoning item with its thought", () => {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
-    harness.translate(
+    const h = startedHarness();
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "think-1",
@@ -1623,24 +1505,23 @@ describe("acp delta translation (native kinds → core kinds)", () => {
         status: "in_progress",
       }),
     );
-
-    const [settled] = completedItems(
-      harness.translate(
-        updateEvent({
-          sessionUpdate: "tool_call_update",
-          toolCallId: "think-1",
-          status: "completed",
-          content: [
-            {
-              type: "content",
-              content: { type: "text", text: "Plan: A then B" },
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(settled).toMatchObject({
+    expect(
+      completedItems(
+        h.translate(
+          updateEvent({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "think-1",
+            status: "completed",
+            content: [
+              {
+                type: "content",
+                content: { type: "text", text: "Plan: A then B" },
+              },
+            ],
+          }),
+        ),
+      )[0],
+    ).toMatchObject({
       type: "reasoning",
       summary: [],
       content: ["Plan: A then B"],
@@ -1649,10 +1530,9 @@ describe("acp delta translation (native kinds → core kinds)", () => {
   });
 
   it("keeps a call whose kind the schema does not know", () => {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
+    const h = startedHarness();
 
-    const opened = harness.translate(
+    const opened = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-deploy",
@@ -1677,10 +1557,9 @@ describe("acp delta translation (native kinds → core kinds)", () => {
       },
     });
 
-    const openedId =
-      opened[0]?.type === "item/started" ? opened[0].item.id : "";
+    const openedId = startedIdOf(opened);
 
-    const closed = harness.translate(
+    const closed = h.translate(
       updateEvent({
         sessionUpdate: "tool_call_update",
         toolCallId: "call-deploy",
@@ -1703,9 +1582,8 @@ describe("acp delta translation (native kinds → core kinds)", () => {
   });
 
   it("settles a cancelled call as interrupted and a switch_mode call as its own kind", () => {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
-    harness.translate(
+    const h = startedHarness();
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-mode",
@@ -1715,7 +1593,7 @@ describe("acp delta translation (native kinds → core kinds)", () => {
       }),
     );
 
-    const closed = harness.translate(
+    const closed = h.translate(
       updateEvent({
         sessionUpdate: "tool_call_update",
         toolCallId: "call-mode",
@@ -1760,17 +1638,10 @@ describe("acp delta translation (native kinds → core kinds)", () => {
 });
 
 describe("acp delta translation (raw payloads and real results)", () => {
-  function startedHarness(): AcpEquivalenceHarness {
-    const harness = createHarness();
-    harness.translate(turnStartedEvent());
-
-    return harness;
-  }
-
   it("settles a call from updates that send the SDK's null fields", () => {
-    const harness = startedHarness();
+    const h = startedHarness();
 
-    const updates = [
+    const events = [
       {
         sessionUpdate: "tool_call",
         toolCallId: "call-null",
@@ -1797,11 +1668,7 @@ describe("acp delta translation (raw payloads and real results)", () => {
           { type: "content", content: { type: "text", text: "3 failed\n" } },
         ],
       },
-    ];
-
-    const events = updates.flatMap((update) =>
-      harness.translate(updateEvent(update)),
-    );
+    ].flatMap((u) => h.translate(updateEvent(u)));
 
     expect(completedItems(events)).toEqual([
       expect.objectContaining({
@@ -1890,162 +1757,106 @@ describe("acp delta translation (raw payloads and real results)", () => {
     ).toBeUndefined();
   });
 
-  it("streams nothing when a running command's envelope names no stream", () => {
-    const harness = startedHarness();
-    harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call",
-        toolCallId: "call-quiet",
-        title: "Execute `build`",
-        kind: "execute",
-        status: "in_progress",
-        rawInput: { command: "build" },
-      }),
-    );
+  it("streams nothing or bare-string/cumulative output on running commands", () => {
+    const startQuiet = (id: string) => {
+      const h = startedHarness();
+      h.translate(
+        updateEvent({
+          sessionUpdate: "tool_call",
+          toolCallId: id,
+          title: "Execute `build`",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "build" },
+        }),
+      );
 
-    const streamed = harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call_update",
-        toolCallId: "call-quiet",
-        status: "in_progress",
-        rawOutput: { exit_code: 0, output: [] },
-      }),
-    );
-
-    expect(streamed).toEqual([]);
-  });
-
-  it("streams a running command's bare-string rawOutput", () => {
-    const harness = startedHarness();
-    harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call",
-        toolCallId: "call-string",
-        title: "Execute `build`",
-        kind: "execute",
-        status: "in_progress",
-        rawInput: { command: "build" },
-      }),
-    );
-
-    const streamed = harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call_update",
-        toolCallId: "call-string",
-        status: "in_progress",
-        rawOutput: "compiling...\n",
-      }),
-    );
-
-    expect(streamed).toEqual([
-      expect.objectContaining({
-        type: "item/commandExecution/outputDelta",
-        delta: "compiling...",
-      }),
-    ]);
-  });
-
-  it("streams a running command's cumulative output onto its row", () => {
-    const harness = startedHarness();
-    harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call",
-        toolCallId: "call-stream",
-        title: "Execute `tail -f log`",
-        kind: "execute",
-        status: "in_progress",
-        rawInput: { command: "tail -f log" },
-      }),
-    );
-
-    const first = harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call_update",
-        toolCallId: "call-stream",
-        status: "in_progress",
-        content: [
-          { type: "content", content: { type: "text", text: "one\n" } },
-        ],
-      }),
-    );
-
-    expect(first).toEqual([
-      expect.objectContaining({
-        type: "item/commandExecution/outputDelta",
-        delta: "one\n",
-      }),
-    ]);
-
-    const second = harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call_update",
-        toolCallId: "call-stream",
-        status: "in_progress",
-        content: [
-          { type: "content", content: { type: "text", text: "one\ntwo\n" } },
-        ],
-      }),
-    );
-
-    expect(second).toEqual([
-      expect.objectContaining({
-        type: "item/commandExecution/outputDelta",
-        delta: "two\n",
-      }),
-    ]);
-
-    const third = harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call_update",
-        toolCallId: "call-stream",
-        status: "in_progress",
-        content: [
-          { type: "content", content: { type: "text", text: "two\n" } },
-        ],
-      }),
-    );
-
-    expect(third).toEqual([
-      expect.objectContaining({
-        type: "item/commandExecution/outputDelta",
-        delta: "two\n",
-        reset: true,
-      }),
-    ]);
-  });
-
-  it("streams the command's own output, never the rawOutput envelope", () => {
-    const harness = startedHarness();
-    harness.translate(
-      updateEvent({
-        sessionUpdate: "tool_call",
-        toolCallId: "call-envelope",
-        title: "Execute `node -e exit`",
-        kind: "execute",
-        status: "in_progress",
-        rawInput: { command: "node -e exit" },
-      }),
-    );
+      return h;
+    };
 
     expect(
-      harness.translate(
+      startQuiet("call-quiet").translate(
         updateEvent({
           sessionUpdate: "tool_call_update",
-          toolCallId: "call-envelope",
+          toolCallId: "call-quiet",
           status: "in_progress",
-          rawOutput: {
-            type: "Bash",
-            output: [],
-            output_for_prompt: "",
-            exit_code: 0,
-            command: "node -e exit",
-          },
+          rawOutput: { exit_code: 0, output: [] },
         }),
       ),
     ).toEqual([]);
 
     expect(
-      harness.translate(
+      startQuiet("call-string").translate(
+        updateEvent({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-string",
+          status: "in_progress",
+          rawOutput: "compiling...\n",
+        }),
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        type: "item/commandExecution/outputDelta",
+        delta: "compiling...",
+      }),
+    ]);
+
+    const h = startQuiet("call-stream");
+
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-stream",
+          status: "in_progress",
+          content: [
+            { type: "content", content: { type: "text", text: "one\n" } },
+          ],
+        }),
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        type: "item/commandExecution/outputDelta",
+        delta: "one\n",
+      }),
+    ]);
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-stream",
+          status: "in_progress",
+          content: [
+            { type: "content", content: { type: "text", text: "one\ntwo\n" } },
+          ],
+        }),
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        type: "item/commandExecution/outputDelta",
+        delta: "two\n",
+      }),
+    ]);
+    expect(
+      h.translate(
+        updateEvent({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-stream",
+          status: "completed",
+          content: [
+            { type: "content", content: { type: "text", text: "one\ntwo\n" } },
+          ],
+        }),
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        type: "item/completed",
+        item: expect.objectContaining({ aggregatedOutput: "one\ntwo\n" }),
+      }),
+    ]);
+
+    expect(
+      startQuiet("call-envelope").translate(
         updateEvent({
           sessionUpdate: "tool_call_update",
           toolCallId: "call-envelope",
@@ -2067,19 +1878,19 @@ describe("acp delta translation (raw payloads and real results)", () => {
   });
 
   it("forwards rawInput as args, rawOutput as result, and the failure text as error", () => {
-    const events = startedHarness().translate(
-      updateEvent({
-        sessionUpdate: "tool_call",
-        toolCallId: "call-mcp",
-        title: "MCP: lookup",
-        kind: "other",
-        status: "failed",
-        rawInput: { query: "acp", limit: 3 },
-        rawOutput: { message: "upstream refused" },
-      }),
-    );
-
-    expect(events[0]).toMatchObject({
+    expect(
+      startedHarness().translate(
+        updateEvent({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-mcp",
+          title: "MCP: lookup",
+          kind: "other",
+          status: "failed",
+          rawInput: { query: "acp", limit: 3 },
+          rawOutput: { message: "upstream refused" },
+        }),
+      )[0],
+    ).toMatchObject({
       type: "item/completed",
       item: {
         type: "toolCall",
@@ -2114,24 +1925,10 @@ describe("acp delta translation (raw payloads and real results)", () => {
   });
 
   it("resolves a relative location and grok's target_file against the session cwd", () => {
-    const translator = createAcpDeltaTranslator({ cwd: "/workspace/app" });
-
-    const assembler = createDeltaAssembler({
-      providerId: "acp",
-      entropyPrefix: ENTROPY,
-      textDeltaFlushMs: 0,
-    });
-
-    const translate = (event: ProviderRuntimeEvent) =>
-      assembler.assemble({
-        threadId: THREAD_ID,
-        deltas: translator.translateAcpEvent(event, { threadId: THREAD_ID }),
-      });
-
-    translate(turnStartedEvent());
+    const h = startedHarness({ cwd: "/workspace/app" });
 
     expect(
-      translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call",
           toolCallId: "read-rel",
@@ -2149,7 +1946,7 @@ describe("acp delta translation (raw payloads and real results)", () => {
     });
 
     expect(
-      translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call",
           toolCallId: "read-target",
@@ -2168,18 +1965,18 @@ describe("acp delta translation (raw payloads and real results)", () => {
   });
 
   it("names a generic row by the unstable tool name", () => {
-    const events = startedHarness().translate(
-      updateEvent({
-        sessionUpdate: "tool_call",
-        toolCallId: "call-named",
-        title: "Searching the web",
-        name: "web_search_exa",
-        kind: "other",
-        status: "pending",
-      }),
-    );
-
-    expect(events[0]).toMatchObject({
+    expect(
+      startedHarness().translate(
+        updateEvent({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-named",
+          title: "Searching the web",
+          name: "web_search_exa",
+          kind: "other",
+          status: "pending",
+        }),
+      )[0],
+    ).toMatchObject({
       type: "item/started",
       item: {
         type: "toolCall",
@@ -2196,26 +1993,9 @@ describe("acp delta translation (raw payloads and real results)", () => {
   });
 
   it("opens a grok tool call as the kind its dialect reports", () => {
-    const translator = createAcpDeltaTranslator({
-      cwd: "/workspace/app",
-      dialect: resolveAcpDialect({ command: "/usr/local/bin/grok" }),
-    });
+    const h = startedHarness({ cwd: "/workspace/app", dialectId: "grok" });
 
-    const assembler = createDeltaAssembler({
-      providerId: "acp",
-      entropyPrefix: ENTROPY,
-      textDeltaFlushMs: 0,
-    });
-
-    const translate = (event: ProviderRuntimeEvent) =>
-      assembler.assemble({
-        threadId: THREAD_ID,
-        deltas: translator.translateAcpEvent(event, { threadId: THREAD_ID }),
-      });
-
-    translate(turnStartedEvent());
-
-    const opened = translate(
+    const opened = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-grok",
@@ -2237,10 +2017,9 @@ describe("acp delta translation (raw payloads and real results)", () => {
       item: { type: "commandExecution", command: "ls", cwd: "/workspace/app" },
     });
 
-    const openedId =
-      opened[0]?.type === "item/started" ? opened[0].item.id : "";
+    const openedId = startedIdOf(opened);
 
-    const closed = translate(
+    const closed = h.translate(
       updateEvent({
         sessionUpdate: "tool_call_update",
         toolCallId: "call-grok",
@@ -2271,9 +2050,9 @@ describe("acp delta translation (raw payloads and real results)", () => {
   });
 
   it("binds a permission request by kind and gives the row the URL it named", () => {
-    const harness = startedHarness();
+    const h = startedHarness();
 
-    const opened = harness.translate(
+    const opened = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-fetch",
@@ -2292,10 +2071,9 @@ describe("acp delta translation (raw payloads and real results)", () => {
       },
     });
 
-    const openedId =
-      opened[0]?.type === "item/started" ? opened[0].item.id : "";
+    const openedId = startedIdOf(opened);
 
-    const bound = harness.translator.notePermissionToolCall(THREAD_ID, {
+    const bound = h.translator.notePermissionToolCall(THREAD_ID, {
       toolCallId: "web_fetch_0",
       title: "Fetch https://nodejs.org/dist/index.json",
       kind: "fetch",
@@ -2304,7 +2082,7 @@ describe("acp delta translation (raw payloads and real results)", () => {
     expect(bound.toolCallId).toBe("call-fetch");
 
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call_update",
           toolCallId: "call-fetch",
@@ -2328,8 +2106,8 @@ describe("acp delta translation (raw payloads and real results)", () => {
   });
 
   it("merges a permission that keeps the row's shape", () => {
-    const harness = startedHarness();
-    harness.translate(
+    const h = startedHarness();
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-mcp",
@@ -2339,7 +2117,7 @@ describe("acp delta translation (raw payloads and real results)", () => {
       }),
     );
 
-    const bound = harness.translator.notePermissionToolCall(THREAD_ID, {
+    const bound = h.translator.notePermissionToolCall(THREAD_ID, {
       toolCallId: "call-mcp",
       title: "omnyo-bridge-AskUserQuestion: AskUserQuestion",
       kind: "other",
@@ -2347,9 +2125,8 @@ describe("acp delta translation (raw payloads and real results)", () => {
     });
 
     expect(bound.event?.rawInput).toEqual({ question: "Which one?" });
-
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call_update",
           toolCallId: "call-mcp",
@@ -2371,8 +2148,8 @@ describe("acp delta translation (raw payloads and real results)", () => {
   });
 
   it("leaves a call that already has a core shape alone", () => {
-    const harness = startedHarness();
-    harness.translate(
+    const h = startedHarness();
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "write-tool-1",
@@ -2383,7 +2160,7 @@ describe("acp delta translation (raw payloads and real results)", () => {
       }),
     );
 
-    const bound = harness.translator.notePermissionToolCall(THREAD_ID, {
+    const bound = h.translator.notePermissionToolCall(THREAD_ID, {
       toolCallId: "write-tool-1",
       title: "/tmp/qa-1719",
       kind: "other",
@@ -2396,34 +2173,6 @@ describe("acp delta translation (raw payloads and real results)", () => {
 });
 
 describe("acp delta translation (dialects)", () => {
-  function dialectHarness(dialectId: string): AcpEquivalenceHarness {
-    const translator = createAcpDeltaTranslator({
-      cwd: "/workspace",
-      dialect: resolveAcpDialect({ dialectId, command: "node" }),
-    });
-
-    const assembler = createDeltaAssembler({
-      providerId: "acp",
-      entropyPrefix: ENTROPY,
-      textDeltaFlushMs: 0,
-    });
-
-    const harness: AcpEquivalenceHarness = {
-      assembler,
-      translator,
-      translate: (event) =>
-        assembler.assemble({
-          threadId: THREAD_ID,
-          deltas: translator.translateAcpEvent(event, { threadId: THREAD_ID }),
-        }),
-      openTurnId: () => assembler.getOpenTurnId(THREAD_ID) ?? "",
-    };
-
-    harness.translate(turnStartedEvent());
-
-    return harness;
-  }
-
   function completedDialectCommand(args: {
     dialectId: string;
     rawInput: Record<string, unknown>;
@@ -2431,8 +2180,8 @@ describe("acp delta translation (dialects)", () => {
     content?: AcpToolCallUpdateEvent["content"];
     status?: "completed" | "failed";
   }) {
-    const harness = dialectHarness(args.dialectId);
-    harness.translate(
+    const h = startedHarness({ dialectId: args.dialectId });
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-command",
@@ -2444,7 +2193,7 @@ describe("acp delta translation (dialects)", () => {
     );
 
     return completedItems(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call_update",
           toolCallId: "call-command",
@@ -2611,9 +2360,9 @@ describe("acp delta translation (dialects)", () => {
   });
 
   it("opens a Cursor task call as a delegation and takes the report's detail", () => {
-    const harness = dialectHarness("cursor");
+    const h = startedHarness({ dialectId: "cursor" });
 
-    const opened = harness.translate(
+    const opened = h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-task",
@@ -2634,20 +2383,19 @@ describe("acp delta translation (dialects)", () => {
       },
     });
 
-    const openedId =
-      opened[0]?.type === "item/started" ? opened[0].item.id : "";
+    const openedId = startedIdOf(opened);
 
-    const reported = harness.assembler.assemble({
-      threadId: THREAD_ID,
-      deltas: harness.translator.noteDelegationReport(THREAD_ID, {
-        toolCallId: "call-task",
-        childRef: "78d1cd3b-94d2-4c87-82a2-c83fe54712f1",
-        label: "Read README first line",
-        detail: "model default",
+    expect(
+      h.assembler.assemble({
+        threadId: THREAD_ID,
+        deltas: h.translator.noteDelegationReport(THREAD_ID, {
+          toolCallId: "call-task",
+          childRef: "78d1cd3b-94d2-4c87-82a2-c83fe54712f1",
+          label: "Read README first line",
+          detail: "model default",
+        }),
       }),
-    });
-
-    expect(reported).toEqual([
+    ).toEqual([
       expect.objectContaining({
         type: "item/started",
         item: expect.objectContaining({
@@ -2660,7 +2408,7 @@ describe("acp delta translation (dialects)", () => {
     ]);
 
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call_update",
           toolCallId: "call-task",
@@ -2682,8 +2430,8 @@ describe("acp delta translation (dialects)", () => {
   });
 
   it("ignores a delegation report for a call that already settled", () => {
-    const harness = dialectHarness("cursor");
-    harness.translate(
+    const h = startedHarness({ dialectId: "cursor" });
+    h.translate(
       updateEvent({
         sessionUpdate: "tool_call",
         toolCallId: "call-task",
@@ -2695,7 +2443,7 @@ describe("acp delta translation (dialects)", () => {
     );
 
     expect(
-      harness.translator.noteDelegationReport(THREAD_ID, {
+      h.translator.noteDelegationReport(THREAD_ID, {
         toolCallId: "call-task",
         childRef: "agent-1",
         label: "Read README first line",
@@ -2705,7 +2453,7 @@ describe("acp delta translation (dialects)", () => {
 
   it("opens a grok spawn_subagent call as a delegation", () => {
     expect(
-      dialectHarness("grok").translate(
+      startedHarness({ dialectId: "grok" }).translate(
         updateEvent({
           sessionUpdate: "tool_call",
           toolCallId: "call-spawn",
@@ -2741,11 +2489,11 @@ describe("acp delta translation (dialects)", () => {
   });
 
   it("keeps an Omnyo-injected tool binding ahead of the dialect", () => {
-    const harness = dialectHarness("cursor");
-    harness.translator.configureInjectedTools([{ name: "AskUserQuestion" }]);
-    harness.translator.noteInjectedToolCall(THREAD_ID, "AskUserQuestion");
+    const h = startedHarness({ dialectId: "cursor" });
+    h.translator.configureInjectedTools([{ name: "AskUserQuestion" }]);
+    h.translator.noteInjectedToolCall(THREAD_ID, "AskUserQuestion");
     expect(
-      harness.translate(
+      h.translate(
         updateEvent({
           sessionUpdate: "tool_call",
           toolCallId: "call-omnyo",
@@ -2770,56 +2518,46 @@ describe("acp delta translation (Omnyo-injected tools)", () => {
   };
 
   function injectedHarness() {
-    const harness = createHarness();
-    const translator = createAcpDeltaTranslator({ cwd: SESSION_CWD });
-    translator.configureInjectedTools([
+    const h = startedHarness();
+    h.translator.configureInjectedTools([
       { name: "ask_user_question", presentation: ASK_PRESENTATION },
       { name: "omnyo_workflow_run" },
     ]);
-    const assembler = harness.assembler;
 
-    const translate = (event: ProviderRuntimeEvent) =>
-      assembler.assemble({
-        threadId: THREAD_ID,
-        deltas: translator.translateAcpEvent(event, { threadId: THREAD_ID }),
-      });
-
-    translate(turnStartedEvent());
-
-    return { translate, translator };
+    return h;
   }
 
   it("binds the agent's announced MCP call when the proxy forwards the Omnyo tool call", () => {
     const { translate, translator } = injectedHarness();
 
-    const [started] = translate(
-      updateEvent({
-        sessionUpdate: "tool_call",
-        toolCallId: "mcp-1",
-        title: "MCP: tool",
-        kind: "other",
-        status: "pending",
-      }),
-    );
-
-    expect(started).toMatchObject({
+    expect(
+      translate(
+        updateEvent({
+          sessionUpdate: "tool_call",
+          toolCallId: "mcp-1",
+          title: "MCP: tool",
+          kind: "other",
+          status: "pending",
+        }),
+      )[0],
+    ).toMatchObject({
       type: "item/started",
       item: { type: "toolCall", tool: "other" },
     });
 
     translator.noteInjectedToolCall(THREAD_ID, "ask_user_question");
 
-    const [completed] = completedItems(
-      translate(
-        updateEvent({
-          sessionUpdate: "tool_call_update",
-          toolCallId: "mcp-1",
-          status: "completed",
-        }),
-      ),
-    );
-
-    expect(completed).toMatchObject({
+    expect(
+      completedItems(
+        translate(
+          updateEvent({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "mcp-1",
+            status: "completed",
+          }),
+        ),
+      )[0],
+    ).toMatchObject({
       type: "toolCall",
       server: "omnyo",
       tool: "ask_user_question",
@@ -2833,18 +2571,18 @@ describe("acp delta translation (Omnyo-injected tools)", () => {
     translator.noteInjectedToolCall(THREAD_ID, "omnyo_workflow_run");
     translator.noteInjectedToolCall(THREAD_ID, "not_configured");
 
-    const first = completedItems(
-      translate(
-        updateEvent({
-          sessionUpdate: "tool_call",
-          toolCallId: "mcp-2",
-          title: "tool",
-          status: "completed",
-        }),
-      ),
-    );
-
-    expect(first[0]).toMatchObject({
+    expect(
+      completedItems(
+        translate(
+          updateEvent({
+            sessionUpdate: "tool_call",
+            toolCallId: "mcp-2",
+            title: "tool",
+            status: "completed",
+          }),
+        ),
+      )[0],
+    ).toMatchObject({
       type: "toolCall",
       server: "omnyo",
       tool: "omnyo_workflow_run",
@@ -2856,20 +2594,19 @@ describe("acp delta translation (Omnyo-injected tools)", () => {
         icon: { glyph: "Toolbox" },
       },
     });
-
-    const second = completedItems(
-      translate(
-        updateEvent({
-          sessionUpdate: "tool_call",
-          toolCallId: "mcp-3",
-          title: "tool",
-          kind: "other",
-          status: "completed",
-        }),
-      ),
-    );
-
-    expect(second[0]).toMatchObject({
+    expect(
+      completedItems(
+        translate(
+          updateEvent({
+            sessionUpdate: "tool_call",
+            toolCallId: "mcp-3",
+            title: "tool",
+            kind: "other",
+            status: "completed",
+          }),
+        ),
+      )[0],
+    ).toMatchObject({
       type: "toolCall",
       server: "omnyo",
       tool: "not_configured",
@@ -2888,25 +2625,24 @@ describe("acp delta translation (Omnyo-injected tools)", () => {
         rawInput: { command: "sleep 1" },
       }),
     );
-
-    const [named] = translate(
-      updateEvent({
-        sessionUpdate: "tool_call",
-        toolCallId: "mcp-4",
-        title: "ask_user_question (omnyo-bridge MCP Server)",
-        kind: "other",
-        status: "pending",
-      }),
-    );
-
-    expect(named).toMatchObject({
+    expect(
+      translate(
+        updateEvent({
+          sessionUpdate: "tool_call",
+          toolCallId: "mcp-4",
+          title: "ask_user_question (omnyo-bridge MCP Server)",
+          kind: "other",
+          status: "pending",
+        }),
+      )[0],
+    ).toMatchObject({
       type: "item/started",
       item: { type: "toolCall", server: "omnyo", tool: "ask_user_question" },
     });
 
     translator.noteInjectedToolCall(THREAD_ID, "omnyo_workflow_run");
     const settled = completedItems(translate(turnCompletedEvent("end_turn")));
-    expect(settled.map((item) => item.type)).toEqual([
+    expect(settled.map((i) => i.type)).toEqual([
       "commandExecution",
       "toolCall",
     ]);

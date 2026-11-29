@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import { parseDirectiveAttributeBody, resolveDirectiveAttributes } from "./app";
 
 let app: Awaited<ReturnType<typeof loadPluginApp>>;
 
@@ -147,6 +148,63 @@ describe("inline-vis messageDirective registration", () => {
   it("registers the inline-vis directive", () => {
     expect(app.messageDirectives).toHaveLength(1);
     expect(app.messageDirectives[0]!.id).toBe("inline-vis");
+  });
+
+  it("recovers attributes from square-bracket ::inline-vis[...] directives", async () => {
+    expect(
+      parseDirectiveAttributeBody(
+        "file=\"charts/demo.html\" height=320 note='It\\'s &quot;ok&quot;'",
+        true,
+      ),
+    ).toEqual({
+      file: "charts/demo.html",
+      height: "320",
+      note: 'It\'s "ok"',
+    });
+    expect(parseDirectiveAttributeBody("Plain label", true)).toBeNull();
+    expect(parseDirectiveAttributeBody("", true)).toBeNull();
+    expect(
+      resolveDirectiveAttributes(
+        "inline-vis",
+        {},
+        '::inline-vis[file="charts/demo.html" height="320"]',
+      ),
+    ).toEqual({ file: "charts/demo.html", height: "320" });
+    expect(
+      resolveDirectiveAttributes(
+        "inline-vis",
+        { file: "existing.html" },
+        '::inline-vis[file="charts/demo.html"]',
+      ),
+    ).toEqual({ file: "existing.html" });
+    expect(
+      resolveDirectiveAttributes(
+        "inline-vis",
+        {},
+        '::other[file="charts/demo.html"]',
+      ),
+    ).toEqual({});
+
+    const slot = renderSlot(
+      app.messageDirectives[0]!,
+      {
+        attributes: {},
+        source: '::inline-vis[file="charts/demo.html" height="320"]',
+        message,
+        openWorkspaceFile: null,
+      },
+      { rpc: { preparePreview: () => htmlPreview("charts/demo.html") } },
+    );
+
+    const iframe = await findFrame(slot);
+    expect(iframe.title).toBe("inline-vis: charts/demo.html");
+    expect(frameBox(iframe).style.height).toBe("320px");
+    expect(slot.rpcCalls).toEqual([
+      {
+        method: "preparePreview",
+        input: { threadId: "thr_1", file: "charts/demo.html" },
+      },
+    ]);
   });
 });
 
@@ -1003,5 +1061,78 @@ describe("InlineVisFence", () => {
     );
 
     expect(frameBox(await findFrame(sibling)).style.height).toBe("224px");
+  });
+});
+
+describe("directive attribute parsing and resolution", () => {
+  it.each([["file="], ["=value"], ['file="unclosed']])(
+    "returns null for malformed directive body %j",
+    (body) => {
+      expect(parseDirectiveAttributeBody(body)).toBeNull();
+    },
+  );
+
+  it("parses empty or blank body with and without requireAssignments", () => {
+    expect(parseDirectiveAttributeBody("")).toEqual({});
+    expect(parseDirectiveAttributeBody("   \t  ")).toEqual({});
+    expect(parseDirectiveAttributeBody("   \n\t  ")).toBeNull();
+    expect(parseDirectiveAttributeBody("", true)).toBeNull();
+  });
+
+  it("parses quoted, escaped, single-quoted, multiline, and entity-decoded attributes", () => {
+    const parsed = parseDirectiveAttributeBody(
+      'file="charts/q1 \\"rev\\".html" title=\'Line 1\nLine 2\' height="320"',
+    );
+
+    expect(parsed).toEqual({
+      file: 'charts/q1 "rev".html',
+      title: "Line 1\nLine 2",
+      height: "320",
+    });
+    expect(parseDirectiveAttributeBody("compact=1")).toEqual({ compact: "1" });
+    expect(parseDirectiveAttributeBody("compact")).toEqual({ compact: "" });
+    expect(parseDirectiveAttributeBody("compact", true)).toBeNull();
+    expect(
+      parseDirectiveAttributeBody("title=&quot;quoted&quot;&apos;s&#39;"),
+    ).toEqual({ title: "\"quoted\"'s'" });
+  });
+
+  it("parses unquoted tokens and repeated keys with last-write-wins", () => {
+    expect(
+      parseDirectiveAttributeBody(
+        "file=report.html source=thread-storage height=280 open height=360",
+      ),
+    ).toEqual({
+      file: "report.html",
+      source: "thread-storage",
+      height: "360",
+      open: "",
+    });
+  });
+
+  it("recovers inline-vis[bracket] attributes only when attributes are empty", () => {
+    expect(
+      resolveDirectiveAttributes(
+        "inline-vis",
+        { file: "a.html", height: "200" },
+        '::inline-vis[file="b.html" height="420"]',
+      ),
+    ).toEqual({ file: "a.html", height: "200" });
+
+    expect(
+      resolveDirectiveAttributes(
+        "inline-vis",
+        {},
+        '::inline-vis[file="b.html" height="420" title="a [b] c"]',
+      ),
+    ).toEqual({ file: "b.html", height: "420", title: "a [b] c" });
+
+    expect(
+      resolveDirectiveAttributes(
+        "inline-vis",
+        {},
+        '::other-plugin[file="b.html"]',
+      ),
+    ).toEqual({});
   });
 });

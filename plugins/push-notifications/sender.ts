@@ -1068,22 +1068,18 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     receiptTimers.add(timer);
   }
 
-  async function fetchReceipts(
-    batch: readonly PendingReceipt[],
-  ): Promise<ReceiptReadResult> {
+  async function postExpo(
+    suffix: string | null,
+    payload: unknown,
+  ): Promise<
+    | { ok: true; status: number; responseText: string }
+    | { ok: false; code: string; stopped?: true }
+  > {
     const activeDispatcher = dispatcher;
 
-    if (activeDispatcher === null)
-      return {
-        ok: false,
-        failure: {
-          code: "sender_stopped",
-          category: "network",
-          retryable: false,
-        },
-      };
-    let responseText: string;
-    let status: number;
+    if (activeDispatcher === null) {
+      return { ok: false, code: "sender_stopped", stopped: true };
+    }
 
     try {
       const baseUrl = await args.getExpoPushUrl();
@@ -1092,35 +1088,77 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         throw new Error("Disallowed Expo push relay URL");
       }
 
-      const url = new URL("getReceipts", baseUrl);
+      const targetUrl =
+        suffix === null ? baseUrl : new URL(suffix, baseUrl).toString();
 
-      if (!isAllowedExpoPushUrl(url.toString())) {
+      if (!isAllowedExpoPushUrl(targetUrl)) {
         throw new Error("Disallowed Expo push receipts URL");
       }
 
-      const response = await fetchImpl(url.toString(), {
+      const response = await fetchImpl(targetUrl, {
         method: "POST",
         headers: {
           accept: "application/json",
           "content-type": "application/json",
         },
-        body: JSON.stringify({ ids: batch.map((receipt) => receipt.ticketId) }),
+        body: JSON.stringify(payload),
         dispatcher: activeDispatcher,
         redirect: "error",
       });
 
-      status = response.status;
-      responseText = await response.text();
+      return {
+        ok: true,
+        status: response.status,
+        responseText: await response.text(),
+      };
     } catch (error) {
+      return { ok: false, code: networkErrorCode(error) };
+    }
+  }
+
+  async function handleExpoItemError(
+    stage: "receipt" | "ticket",
+    subscriptionId: string,
+    rawError: string | undefined,
+  ): Promise<string | null> {
+    const code = errorCode(rawError);
+
+    if (code === "DeviceNotRegistered") {
+      await subscriptions.remove(subscriptionId);
+      api.log.info(
+        `Removed push subscription row ${subscriptionId}: device is not registered`,
+      );
+
+      return null;
+    }
+
+    api.log.warn(
+      `Expo push ${stage} reported ${code} for subscription row ${subscriptionId}`,
+    );
+    reportFailure(stage, code);
+
+    return code;
+  }
+
+  async function fetchReceipts(
+    batch: readonly PendingReceipt[],
+  ): Promise<ReceiptReadResult> {
+    const posted = await postExpo("getReceipts", {
+      ids: batch.map((receipt) => receipt.ticketId),
+    });
+
+    if (!posted.ok) {
       return {
         ok: false,
         failure: {
-          code: networkErrorCode(error),
+          code: posted.code,
           category: "network",
-          retryable: true,
+          retryable: !posted.stopped,
         },
       };
     }
+
+    const { status, responseText } = posted;
 
     if (status < 200 || status >= 300) {
       return {
@@ -1227,21 +1265,14 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         }
 
         if (receipt.status === "ok") continue;
-        const code = errorCode(receipt.details?.error);
 
-        if (code === "DeviceNotRegistered") {
-          await subscriptions.remove(subscriptionId);
-          api.log.info(
-            `Removed push subscription row ${subscriptionId}: device is not registered`,
-          );
-          continue;
-        }
-
-        failure ??= code;
-        api.log.warn(
-          `Expo push receipt reported ${code} for subscription row ${subscriptionId}`,
+        const code = await handleExpoItemError(
+          "receipt",
+          subscriptionId,
+          receipt.details?.error,
         );
-        reportFailure("receipt", code);
+
+        if (code !== null) failure ??= code;
       }
 
       if (missing.length > 0) {
@@ -1263,36 +1294,16 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
   }
 
   async function sendBatch(batch: readonly Delivery[]): Promise<BatchResult> {
-    const activeDispatcher = dispatcher;
+    const posted = await postExpo(
+      null,
+      batch.map((delivery) => delivery.message),
+    );
 
-    if (activeDispatcher === null) {
-      return { sentCount: 0, failure: "sender is stopped", receipts: [] };
-    }
-
-    let responseText: string;
-    let status: number;
-
-    try {
-      const targetUrl = await args.getExpoPushUrl();
-
-      if (!isAllowedExpoPushUrl(targetUrl)) {
-        throw new Error("Disallowed Expo push relay URL");
+    if (!posted.ok) {
+      if (posted.stopped) {
+        return { sentCount: 0, failure: "sender is stopped", receipts: [] };
       }
 
-      const response = await fetchImpl(targetUrl, {
-        method: "POST",
-        headers: {
-          accept: "application/json",
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(batch.map((delivery) => delivery.message)),
-        dispatcher: activeDispatcher,
-        redirect: "error",
-      });
-
-      status = response.status;
-      responseText = await response.text();
-    } catch (error) {
       const warningAt = now();
 
       if (warningAt - lastNetworkWarningAt >= NETWORK_WARNING_INTERVAL_MS) {
@@ -1302,10 +1313,12 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         );
       }
 
-      reportFailure("send", networkErrorCode(error));
+      reportFailure("send", posted.code);
 
       return { sentCount: 0, failure: "network request failed", receipts: [] };
     }
+
+    const { status, responseText } = posted;
 
     const parsed = expoPushResponseSchema.safeParse(parseJson(responseText));
 
@@ -1371,21 +1384,15 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         continue;
       }
 
-      const code = errorCode(ticket.details?.error);
-
-      if (code === "DeviceNotRegistered") {
-        await subscriptions.remove(delivery.subscription.id);
-        api.log.info(
-          `Removed push subscription row ${delivery.subscription.id}: device is not registered`,
-        );
-        continue;
+      if (
+        (await handleExpoItemError(
+          "ticket",
+          delivery.subscription.id,
+          ticket.details?.error,
+        )) !== null
+      ) {
+        ticketFailure = true;
       }
-
-      ticketFailure = true;
-      api.log.warn(
-        `Expo push ticket reported ${code} for subscription row ${delivery.subscription.id}`,
-      );
-      reportFailure("ticket", code);
     }
 
     return {

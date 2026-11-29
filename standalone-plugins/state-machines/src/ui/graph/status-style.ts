@@ -108,7 +108,3 @@ function metaText(
 
   return "Waiting";
 }
-
-export function stepIsFinishing(step: StepView): boolean {
-  return step.status === "result-ready";
-}

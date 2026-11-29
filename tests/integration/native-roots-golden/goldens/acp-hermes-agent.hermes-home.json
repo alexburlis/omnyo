@@ -1,38 +1,16 @@
 {
+  "extends": "acp-hermes-agent.json",
   "providerId": "acp-hermes-agent",
   "variant": "hermes-home",
+  "replaceFilePaths": [["<home>/.hermes/", "<home>/hermes-custom/"]],
   "workspace": {
-    "commands": [
-      {
-        "name": "hermes-external-skill",
-        "source": "skill",
-        "origin": "user",
-        "description": "hermes-external-skill skill",
-        "argumentHint": null
-      },
-      {
-        "name": "nested-hermes-skill",
-        "source": "skill",
-        "origin": "user",
-        "description": "nested-hermes-skill skill",
-        "argumentHint": null
-      },
-      {
-        "name": "top-hermes-skill",
-        "source": "skill",
-        "origin": "user",
-        "description": "top-hermes-skill skill",
-        "argumentHint": null
-      }
+    "omitCommands": ["hermes-relative-skill"],
+    "omitSkills": [
+      "hermes-relative-skill",
+      "nested-hermes-skill",
+      "top-hermes-skill"
     ],
-    "skills": [
-      {
-        "name": "hermes-external-skill",
-        "description": "hermes-external-skill skill",
-        "filePath": "<root>/hermes-external/team/hermes-external-skill/SKILL.md",
-        "rootKind": "provider-user",
-        "linked": false
-      },
+    "addSkills": [
       {
         "name": "nested-hermes-skill",
         "description": "nested-hermes-skill skill",
@@ -50,37 +28,13 @@
     ]
   },
   "userOnly": {
-    "commands": [
-      {
-        "name": "hermes-external-skill",
-        "source": "skill",
-        "origin": "user",
-        "description": "hermes-external-skill skill",
-        "argumentHint": null
-      },
-      {
-        "name": "nested-hermes-skill",
-        "source": "skill",
-        "origin": "user",
-        "description": "nested-hermes-skill skill",
-        "argumentHint": null
-      },
-      {
-        "name": "top-hermes-skill",
-        "source": "skill",
-        "origin": "user",
-        "description": "top-hermes-skill skill",
-        "argumentHint": null
-      }
+    "omitCommands": ["hermes-relative-skill"],
+    "omitSkills": [
+      "hermes-relative-skill",
+      "nested-hermes-skill",
+      "top-hermes-skill"
     ],
-    "skills": [
-      {
-        "name": "hermes-external-skill",
-        "description": "hermes-external-skill skill",
-        "filePath": "<root>/hermes-external/team/hermes-external-skill/SKILL.md",
-        "rootKind": "provider-user",
-        "linked": false
-      },
+    "addSkills": [
       {
         "name": "nested-hermes-skill",
         "description": "nested-hermes-skill skill",

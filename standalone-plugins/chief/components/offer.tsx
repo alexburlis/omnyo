@@ -2,8 +2,8 @@ import { useState } from "react";
 import { useRpc } from "@omnyo/plugin-sdk/app";
 import type { AgentView, rpcContract } from "../lib/contract.ts";
 import { NO_AGENT_TEXT, OFFER_TITLE, PROVIDERS_HREF, offerText } from "./chief-logic.ts";
-import { Button } from "./ui/button.tsx";
-import { cn } from "./ui/utils.ts";
+import { Button } from "@omnyo/shared-ui/button";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { errorText } from "./use-loaded.ts";
 
 const ACTION = "pointer-coarse:h-10";

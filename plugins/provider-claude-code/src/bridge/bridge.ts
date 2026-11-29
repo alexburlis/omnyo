@@ -24,20 +24,15 @@ import {
   BRIDGE_NOTIFICATION_METHODS,
   PROVIDER_BRIDGE_PROTOCOL_VERSION,
   THREAD_DELTA_GRAMMAR_V3,
-  THREAD_DELTA_NOTIFICATION_METHOD,
   threadStartParamsSchema as canonicalThreadStartParamsSchema,
   turnStartParamsSchema as canonicalTurnStartParamsSchema,
   turnSteerParamsSchema as canonicalTurnSteerParamsSchema,
   type InitializeResult,
-  createBridgeIo,
-  createBridgeLineHandler,
   createPendingToolCallTracker,
-  decodeBridgeJsonRpcResponse,
-  runBridgeRequest,
   shouldAutoDenyInteractiveRequest,
   withoutBridgeRuntimeEnv,
-  type BridgeToolCallRequest,
-  experimental_defineProviderBridge,
+  type BridgeJsonRpcResponse,
+  experimental_createBridgeRuntime,
   experimental_filterBridgeChildEnvOverrides,
   experimental_isPathWithinDirectory,
   isStandaloneBuiltinCompactCommand,
@@ -80,12 +75,12 @@ import {
   listClaudeCodeBridgeModels,
 } from "./model-list.js";
 import {
+  claudeCodeCommandSchema,
   claudeThreadForkParamsSchema,
   claudeThreadResumeParamsSchema,
   claudeThreadStartParamsSchema,
   claudeTurnStartParamsSchema,
   claudeTurnSteerParamsSchema,
-  decodeClaudeCodeJsonRpcRequest,
   type ClaudeCodeJsonRpcRequest,
   type ThreadForkParams,
   type ThreadResumeParams,
@@ -194,12 +189,6 @@ function subagentDisallowedTools(
 }
 
 const CLAUDE_WORKFLOW_TOOL_NAME = "Workflow";
-
-interface BridgeEventNotification {
-  jsonrpc: "2.0";
-  method: string;
-  params: Record<string, unknown>;
-}
 
 interface ThreadIdRef {
   current: string;
@@ -452,9 +441,33 @@ let compactionTelemetryStart: Promise<void> | null = null;
 
 const CLAUDE_CHROME_SETTING_RESTART_REASON = "Claude in Chrome setting changed";
 
-const { send, sendResult, sendError } = createBridgeIo<
-  BridgeEventNotification | BridgeToolCallRequest
->();
+const SHUTDOWN_MESSAGE_BY_REASON = {
+  sigterm: "Bridge shutting down while awaiting permission approval",
+  sigint: "Bridge interrupted while awaiting permission approval",
+  close: "Bridge closed while awaiting permission approval",
+} as const;
+
+const bridgeRuntime = experimental_createBridgeRuntime({
+  commandSchema: claudeCodeCommandSchema,
+  handleRequest,
+  onResponse: (response) =>
+    handleToolCallResponse(response) || handleInteractiveResponse(response),
+  onDecodeError: (decoded) => {
+    logBridgeError(
+      decoded.kind === "unknown-method"
+        ? `Unknown method: ${decoded.method}`
+        : `Invalid params for ${decoded.method}: ${decoded.issues}`,
+    );
+  },
+  onStart: (context) => {
+    bridgeTempDir = context.tempDir;
+  },
+  onShutdown: (reason) => {
+    shutdownGracefully(SHUTDOWN_MESSAGE_BY_REASON[reason]);
+  },
+});
+
+const { send, sendResult, sendError } = bridgeRuntime;
 
 const threadAttachments = new Map<string, ThreadAttachment>();
 
@@ -1058,11 +1071,7 @@ function sendThreadDeltaNotification(
   threadId: string,
   deltas: readonly ThreadDelta[],
 ): void {
-  send({
-    jsonrpc: "2.0",
-    method: THREAD_DELTA_NOTIFICATION_METHOD,
-    params: { threadId, deltas: [...deltas] },
-  });
+  bridgeRuntime.sendThreadDeltas(threadId, deltas);
 }
 
 const compactionUsageHolds = createCompactionUsageHolds(
@@ -1279,14 +1288,10 @@ function emitSessionError(
     emitForSession(threadSession, threadId, "error", { threadId, message });
   }
 
-  send({
-    jsonrpc: "2.0",
-    method: BRIDGE_NOTIFICATION_METHODS.error,
-    params: {
-      threadId,
-      providerThreadId: threadSession.attachment.providerThreadId ?? threadId,
-      message,
-    },
+  bridgeRuntime.emitSessionError({
+    threadId,
+    providerThreadId: threadSession.attachment.providerThreadId ?? threadId,
+    message,
   });
 }
 
@@ -1301,16 +1306,12 @@ function emitSessionReplacement(args: {
     args.threadId,
     args.threadSession.translator.buildSessionSettlementDeltas(args.threadId),
   );
-  send({
-    jsonrpc: "2.0",
-    method: BRIDGE_NOTIFICATION_METHODS.sessionReplaced,
-    params: {
-      threadId: args.threadId,
-      providerThreadId: args.providerThreadId,
-      reason: args.reason,
-      contextLost: false,
-      showRuntimeNote: args.showRuntimeNote ?? false,
-    },
+  bridgeRuntime.sendSessionReplaced({
+    threadId: args.threadId,
+    providerThreadId: args.providerThreadId,
+    reason: args.reason,
+    contextLost: false,
+    showRuntimeNote: args.showRuntimeNote ?? false,
   });
 }
 
@@ -1327,14 +1328,10 @@ function emitCanonicalTurnInputAccepted(
 }
 
 function sendThreadIdentity(threadId: string, providerThreadId: string): void {
-  send({
-    jsonrpc: "2.0",
-    method: "thread/identity",
-    params: {
-      threadId,
-      providerThreadId,
-      sessionRestorable: true,
-    },
+  bridgeRuntime.sendThreadIdentity({
+    threadId,
+    providerThreadId,
+    sessionRestorable: true,
   });
 }
 
@@ -3298,114 +3295,75 @@ function buildPromptText(input: unknown): string | undefined {
   return chunks.length > 0 ? chunks.join("\n") : undefined;
 }
 
-function handleParsedMessage(parsed: unknown): void {
-  const response = decodeBridgeJsonRpcResponse(parsed);
+function handleInteractiveResponse(response: BridgeJsonRpcResponse): boolean {
+  const threadSession = findSessionByPendingInteractiveRequest(response.id);
 
-  if (response && handleToolCallResponse(response)) {
-    return;
+  if (!threadSession) {
+    return false;
   }
 
-  const threadSession = response
-    ? findSessionByPendingInteractiveRequest(response.id)
-    : undefined;
+  const pending = threadSession.pendingInteractiveRequests.get(response.id)!;
+  threadSession.pendingInteractiveRequests.delete(response.id);
 
-  if (response && threadSession) {
-    const pending = threadSession.pendingInteractiveRequests.get(response.id)!;
-    threadSession.pendingInteractiveRequests.delete(response.id);
+  if ("error" in response) {
+    pending.resolve({
+      behavior: "deny",
+      message: response.error.message ?? "Interactive request failed",
+      toolUseID: pending.itemId,
+    });
 
-    if ("error" in response) {
-      pending.resolve({
-        behavior: "deny",
-        message: response.error.message ?? "Interactive request failed",
-        toolUseID: pending.itemId,
-      });
+    return true;
+  }
 
-      return;
-    }
+  const interactiveResponse = decodePendingInteractiveResponse(
+    pending,
+    response.result,
+  );
 
-    const interactiveResponse = decodePendingInteractiveResponse(
-      pending,
-      response.result,
+  if (interactiveResponse === null) {
+    pending.resolve({
+      behavior: "deny",
+      message: "Invalid interactive response payload",
+      toolUseID: pending.itemId,
+    });
+
+    return true;
+  }
+
+  if (
+    pending.kind === "permission_request" &&
+    pending.toolName !== CLAUDE_BASH_TOOL_NAME &&
+    shouldCacheClaudeSessionPermission(interactiveResponse)
+  ) {
+    threadSession.attachment.sessionPermissionGrants.push({
+      permissions: pending.permissions,
+      toolName: pending.toolName,
+    });
+  }
+
+  if (
+    pending.kind === "permission_request" &&
+    pending.toolName === CLAUDE_EXIT_PLAN_MODE_TOOL_NAME &&
+    interactiveResponse.behavior === "allow"
+  ) {
+    void restoreApprovedPlanPermissionMode(threadSession).catch(
+      (error: unknown) => {
+        const message = `Failed to leave Plan mode: ${error instanceof Error ? error.message : String(error)}`;
+        sendThreadDeltas(threadSession.attachment.threadIdRef.current, [
+          { kind: "provider.error", message },
+        ]);
+      },
     );
-
-    if (interactiveResponse === null) {
-      pending.resolve({
-        behavior: "deny",
-        message: "Invalid interactive response payload",
-        toolUseID: pending.itemId,
-      });
-
-      return;
-    }
-
-    if (
-      pending.kind === "permission_request" &&
-      pending.toolName !== CLAUDE_BASH_TOOL_NAME &&
-      shouldCacheClaudeSessionPermission(interactiveResponse)
-    ) {
-      threadSession.attachment.sessionPermissionGrants.push({
-        permissions: pending.permissions,
-        toolName: pending.toolName,
-      });
-    }
-
-    if (
-      pending.kind === "permission_request" &&
-      pending.toolName === CLAUDE_EXIT_PLAN_MODE_TOOL_NAME &&
-      interactiveResponse.behavior === "allow"
-    ) {
-      void restoreApprovedPlanPermissionMode(threadSession).catch(
-        (error: unknown) => {
-          const message = `Failed to leave Plan mode: ${error instanceof Error ? error.message : String(error)}`;
-          sendThreadDeltas(threadSession.attachment.threadIdRef.current, [
-            { kind: "provider.error", message },
-          ]);
-        },
-      );
-    }
-
-    pending.resolve(
-      buildInteractivePermissionResult(pending, interactiveResponse),
-    );
-
-    return;
   }
 
-  const decoded = decodeClaudeCodeJsonRpcRequest(parsed);
+  pending.resolve(
+    buildInteractivePermissionResult(pending, interactiveResponse),
+  );
 
-  switch (decoded.kind) {
-    case "not_a_request":
-      return;
-    case "unknown_method":
-      logBridgeError(`Unknown method: ${decoded.method}`);
-      sendError(
-        decoded.id,
-        BRIDGE_JSON_RPC_ERRORS.METHOD_NOT_FOUND,
-        `Unknown method: ${decoded.method}`,
-      );
-
-      return;
-    case "invalid_params": {
-      const message = `Invalid params for ${decoded.method}: ${decoded.issues}`;
-      logBridgeError(message);
-      sendError(decoded.id, BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS, message);
-
-      return;
-    }
-
-    case "request": {
-      runBridgeRequest({
-        request: decoded.request,
-        handleRequest,
-        sendError,
-      });
-
-      return;
-    }
-  }
+  return true;
 }
 
-export const handleLine = createBridgeLineHandler({ handleParsedMessage });
+export const handleLine = bridgeRuntime.handleLine;
 
 let shuttingDown = false;
 
@@ -3422,20 +3380,4 @@ function shutdownGracefully(message: string): void {
     });
 }
 
-export const experimental_providerBridge = experimental_defineProviderBridge({
-  handleLine,
-  start: (context) => {
-    bridgeTempDir = context.tempDir;
-  },
-  onSigterm: () => {
-    shutdownGracefully(
-      "Bridge shutting down while awaiting permission approval",
-    );
-  },
-  onSigint: () => {
-    shutdownGracefully("Bridge interrupted while awaiting permission approval");
-  },
-  onClose: () => {
-    shutdownGracefully("Bridge closed while awaiting permission approval");
-  },
-});
+export const experimental_providerBridge = bridgeRuntime.providerBridge;

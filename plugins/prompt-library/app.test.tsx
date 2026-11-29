@@ -13,6 +13,7 @@ import type { PluginComposerScope } from "@omnyo/plugin-sdk/app";
 import type {
   promptLibraryRpcContract,
   RecentPromptRow,
+  SavedPromptRow,
   StarredPromptRow,
   SearchPromptsInput,
 } from "./contract.js";
@@ -91,17 +92,32 @@ function recentRow(
   };
 }
 
+function savedRow(id: string, title: string, value: string): SavedPromptRow {
+  return {
+    kind: "saved",
+    id,
+    title,
+    prompt: draft(value),
+    snippet: { text: value, highlights: [] },
+    projectId: "proj_a",
+    environmentId: null,
+    starredId: null,
+  };
+}
+
 function render(
   options: {
     scope?: PluginComposerScope;
     draft?: string;
     starred?: StarredPromptRow[];
+    saved?: SavedPromptRow[];
     recent?: RecentPromptRow[];
   } = {},
 ) {
   const search = vi.fn(async (_input: SearchPromptsInput) => ({
     prompts: [
       ...(options.starred ?? [starredRow("prompt_1", "starred prompt")]),
+      ...(options.saved ?? []),
       ...(options.recent ?? [recentRow("h1", "recent prompt")]),
     ],
   }));
@@ -120,7 +136,7 @@ function render(
         scope: options.scope ?? { kind: "thread", threadId: "thr_1" },
         text: options.draft ?? "",
       },
-      rpc: { search, star, unstar, markUsed, exportStarred: () => [] },
+      rpc: { search, star, unstar, markUsed, listStarred: () => [] },
     },
   );
 
@@ -145,6 +161,19 @@ afterEach(() => {
 });
 
 describe("prompt library popup", () => {
+  it("renders saved prompt rows under the Saved section with their title", async () => {
+    const { slot } = render({
+      saved: [savedRow("saved_1", "Release Checklist", "Check release build")],
+    });
+
+    const option = await slot.findByRole("option", {
+      name: /Check release build/,
+    });
+
+    expect(option.textContent).toContain("Release Checklist");
+    expect(slot.getByText("Saved")).toBeTruthy();
+  });
+
   it("inserts the highlighted prompt and records use of a starred one", async () => {
     const { slot, markUsed } = render();
     await slot.findByRole("option", { name: /starred prompt/ });
@@ -551,5 +580,30 @@ describe("prompt library popup", () => {
       ).getByRole("button", { name: "Insert" }),
     );
     expect(slot.composer.draft.text).toBe("recent prompt");
+  });
+
+  it("renders saved project prompts, inserts them, and handles empty results", async () => {
+    pickerWidth = 728;
+
+    const { slot } = render({
+      starred: [],
+      saved: [savedRow("saved_1", "Release check", "Run pnpm release:check")],
+      recent: [],
+    });
+
+    const matches = await slot.findAllByText("Release check");
+
+    expect(matches.length).toBeGreaterThanOrEqual(1);
+    expect(slot.getByRole("region", { name: "Prompt preview" })).toBeTruthy();
+
+    fireEvent.click(slot.getByRole("button", { name: "Insert" }));
+    expect(slot.composer.draft.text).toBe("Run pnpm release:check");
+
+    cleanup();
+
+    const empty = render({ starred: [], saved: [], recent: [] });
+
+    await empty.slot.findByRole("listbox", { name: "Prompts" });
+    expect(empty.slot.queryAllByRole("option")).toEqual([]);
   });
 });

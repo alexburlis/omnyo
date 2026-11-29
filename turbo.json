@@ -1763,12 +1763,6 @@
       ],
       "outputs": [".vitest-report/**"]
     },
-    "omnyo-plugin-replacement-lab-alpha#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-replacement-lab-beta#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
     "omnyo-plugin-scheduled-send#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],
       "inputs": [
@@ -1959,9 +1953,6 @@
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
       "outputs": [".vitest-report/**"]
-    },
-    "omnyo-plugin-thread-chat-demo#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-thread-list#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"],

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { ProjectCanvasHeader } from "../components/project-header";
-import { CompactViewportOverrideProvider } from "../ui/components/ui/hooks/use-compact-viewport";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 afterEach(cleanup);
 

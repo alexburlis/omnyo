@@ -1,22 +1,20 @@
 import {
   access,
-  mkdtemp,
   mkdir,
   readFile,
   readdir,
   realpath,
-  rm,
   writeFile,
 } from "node:fs/promises";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
 import type { PluginCliRegistration } from "@omnyo/plugin-sdk";
 import {
   createFakePluginHost,
+  createTempDirTracker,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   claimAutomationScheduledRun,
   closeAutomationRun,
@@ -76,6 +74,10 @@ function createTestDb(): Db {
 }
 
 const secretHost = createFakePluginHost({ pluginId: "automations" });
+
+const tempDirs = createTempDirTracker("omnyo-auto-");
+
+afterEach(() => tempDirs.cleanup());
 
 afterAll(() => secretHost.harness.dispose());
 
@@ -991,7 +993,7 @@ describe("automation data access", () => {
 
   it("skips scheduled script runs while the script host is offline instead of pausing", async () => {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-offline-"));
+    const pluginDataDir = tempDirs.create();
 
     const execution = {
       mode: "script" as const,
@@ -1030,61 +1032,57 @@ describe("automation data access", () => {
       },
     };
 
-    try {
-      let expectedNextRunAt = 1000;
+    let expectedNextRunAt = 1000;
 
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
-        const claim = claimAutomationScheduledRun(db, {
-          automationId: automation.id,
-          expectedNextRunAt,
-          newNextRunAt: expectedNextRunAt + 60_000,
-          now: expectedNextRunAt,
-        });
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const claim = claimAutomationScheduledRun(db, {
+        automationId: automation.id,
+        expectedNextRunAt,
+        newNextRunAt: expectedNextRunAt + 60_000,
+        now: expectedNextRunAt,
+      });
 
-        if (!claim.advanced) throw new Error(`claim ${attempt} failed`);
-        expectedNextRunAt += 60_000;
+      if (!claim.advanced) throw new Error(`claim ${attempt} failed`);
+      expectedNextRunAt += 60_000;
 
-        await executeScriptRun(api, db, {
-          pluginDataDir,
-          automation,
-          run: claim.run,
-          execution,
-          onFailure: (error) => {
-            closeAutomationRun(db, {
-              runId: claim.run.id,
-              status: "failed",
-              error: error instanceof Error ? error.message : String(error),
-              now: Date.now(),
-            });
+      await executeScriptRun(api, db, {
+        pluginDataDir,
+        automation,
+        run: claim.run,
+        execution,
+        onFailure: (error) => {
+          closeAutomationRun(db, {
+            runId: claim.run.id,
+            status: "failed",
+            error: error instanceof Error ? error.message : String(error),
+            now: Date.now(),
+          });
+        },
+        resolveWorkingDirectory: async () => pluginDataDir,
+        scriptHostRouting: {
+          hostId: () => "host_release",
+          execute: async () => {
+            throw offline;
           },
-          resolveWorkingDirectory: async () => pluginDataDir,
-          scriptHostRouting: {
-            hostId: () => "host_release",
-            execute: async () => {
-              throw offline;
-            },
-          },
-        });
-      }
-
-      const current = getAutomation(db, automation.id);
-
-      expect(current?.enabled).toBe(true);
-      expect(current?.consecutiveFailures).toBe(0);
-      expect(current?.nextRunAt).toBe(expectedNextRunAt);
-      expect(
-        listAutomationRuns(db, { automationId: automation.id, limit: 3 }).map(
-          (run) => [run.status, run.skipReason],
-        ),
-      ).toEqual(
-        Array.from({ length: 3 }, () => [
-          "skipped",
-          "script host offline: Host is not connected",
-        ]),
-      );
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
+        },
+      });
     }
+
+    const current = getAutomation(db, automation.id);
+
+    expect(current?.enabled).toBe(true);
+    expect(current?.consecutiveFailures).toBe(0);
+    expect(current?.nextRunAt).toBe(expectedNextRunAt);
+    expect(
+      listAutomationRuns(db, { automationId: automation.id, limit: 3 }).map(
+        (run) => [run.status, run.skipReason],
+      ),
+    ).toEqual(
+      Array.from({ length: 3 }, () => [
+        "skipped",
+        "script host offline: Host is not connected",
+      ]),
+    );
   });
 
   it("resets consecutive failures after a successful run", () => {
@@ -1409,7 +1407,7 @@ describe("automation data access", () => {
 describe("automation service", () => {
   it("chooses runnable defaults for new scripts and preserves the automation-storage directory on replacement", async () => {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-service-"));
+    const pluginDataDir = tempDirs.create();
 
     const service = createAutomationService({
       api: createAutomationServiceOmnyo(),
@@ -1418,120 +1416,116 @@ describe("automation service", () => {
       pluginDataDir,
     });
 
-    try {
-      const created = await service.create({
-        projectId: "proj_test",
-        name: "New project script",
-        enabled: true,
-        trigger: oneShotTrigger(),
-        execution: {
-          mode: "script",
-          script: "pwd\n",
-          timeoutMs: 120_000,
-        },
-        origin: "human",
-      });
+    const created = await service.create({
+      projectId: "proj_test",
+      name: "New project script",
+      enabled: true,
+      trigger: oneShotTrigger(),
+      execution: {
+        mode: "script",
+        script: "pwd\n",
+        timeoutMs: 120_000,
+      },
+      origin: "human",
+    });
 
-      expect(created.execution).toMatchObject({
-        workingDirectory: { type: "project" },
-      });
+    expect(created.execution).toMatchObject({
+      workingDirectory: { type: "project" },
+    });
 
-      const personal = await service.create({
-        projectId: "proj_personal",
-        name: "Personal script",
-        enabled: true,
-        trigger: oneShotTrigger(),
-        execution: {
-          mode: "script",
-          script: "pwd\n",
-          timeoutMs: 120_000,
-        },
-        origin: "human",
-      });
+    const personal = await service.create({
+      projectId: "proj_personal",
+      name: "Personal script",
+      enabled: true,
+      trigger: oneShotTrigger(),
+      execution: {
+        mode: "script",
+        script: "pwd\n",
+        timeoutMs: 120_000,
+      },
+      origin: "human",
+    });
 
-      expect(personal.execution).toMatchObject({
-        workingDirectory: { type: "automation-storage" },
-      });
+    expect(personal.execution).toMatchObject({
+      workingDirectory: { type: "automation-storage" },
+    });
 
-      const remoteOnly = await service.create({
+    const remoteOnly = await service.create({
+      projectId: "proj_remote",
+      name: "Remote-only project script",
+      enabled: true,
+      trigger: oneShotTrigger(),
+      execution: {
+        mode: "script",
+        script: "pwd\n",
+        timeoutMs: 120_000,
+      },
+      origin: "human",
+    });
+
+    expect(remoteOnly.execution).toMatchObject({
+      workingDirectory: { type: "automation-storage" },
+    });
+    await expect(
+      service.update({
         projectId: "proj_remote",
-        name: "Remote-only project script",
-        enabled: true,
-        trigger: oneShotTrigger(),
-        execution: {
-          mode: "script",
-          script: "pwd\n",
-          timeoutMs: 120_000,
-        },
-        origin: "human",
-      });
+        automationId: remoteOnly.id,
+        script: { workingDirectory: { type: "project" } },
+      }),
+    ).resolves.toMatchObject({
+      execution: { resolvedWorkingDirectory: null },
+    });
+    await expect(
+      service.get({
+        projectId: "proj_remote",
+        automationId: remoteOnly.id,
+      }),
+    ).resolves.toMatchObject({
+      execution: { resolvedWorkingDirectory: null },
+    });
 
-      expect(remoteOnly.execution).toMatchObject({
-        workingDirectory: { type: "automation-storage" },
-      });
-      await expect(
-        service.update({
-          projectId: "proj_remote",
-          automationId: remoteOnly.id,
-          script: { workingDirectory: { type: "project" } },
-        }),
-      ).resolves.toMatchObject({
-        execution: { resolvedWorkingDirectory: null },
-      });
-      await expect(
-        service.get({
-          projectId: "proj_remote",
-          automationId: remoteOnly.id,
-        }),
-      ).resolves.toMatchObject({
-        execution: { resolvedWorkingDirectory: null },
-      });
+    const legacyId = "auto_existing_legacy";
+    const legacyScriptDir = automationScriptDir(pluginDataDir, legacyId);
+    await mkdir(legacyScriptDir, { recursive: true });
+    await writeFile(join(legacyScriptDir, "old.sh"), "pwd\n");
+    db.prepare(
+      `INSERT INTO automations (
+         id, project_id, name, enabled, trigger_type, trigger_config,
+         run_mode, execution, origin, next_run_at, created_at, updated_at
+       ) VALUES (?, ?, ?, 1, 'once', ?, 'script', ?, 'human', ?, ?, ?)`,
+    ).run(
+      legacyId,
+      "proj_test",
+      "Existing legacy script",
+      JSON.stringify(oneShotTrigger()),
+      JSON.stringify({
+        mode: "script",
+        scriptFile: "old.sh",
+        timeoutMs: 120_000,
+      }),
+      Date.now() + 60_000,
+      Date.now(),
+      Date.now(),
+    );
 
-      const legacyId = "auto_existing_legacy";
-      const legacyScriptDir = automationScriptDir(pluginDataDir, legacyId);
-      await mkdir(legacyScriptDir, { recursive: true });
-      await writeFile(join(legacyScriptDir, "old.sh"), "pwd\n");
-      db.prepare(
-        `INSERT INTO automations (
-           id, project_id, name, enabled, trigger_type, trigger_config,
-           run_mode, execution, origin, next_run_at, created_at, updated_at
-         ) VALUES (?, ?, ?, 1, 'once', ?, 'script', ?, 'human', ?, ?, ?)`,
-      ).run(
-        legacyId,
-        "proj_test",
-        "Existing legacy script",
-        JSON.stringify(oneShotTrigger()),
-        JSON.stringify({
-          mode: "script",
-          scriptFile: "old.sh",
-          timeoutMs: 120_000,
-        }),
-        Date.now() + 60_000,
-        Date.now(),
-        Date.now(),
-      );
+    const replaced = await service.update({
+      projectId: "proj_test",
+      automationId: legacyId,
+      execution: {
+        mode: "script",
+        script: "pwd -P\n",
+        timeoutMs: 120_000,
+      },
+    });
 
-      const replaced = await service.update({
-        projectId: "proj_test",
-        automationId: legacyId,
-        execution: {
-          mode: "script",
-          script: "pwd -P\n",
-          timeoutMs: 120_000,
-        },
-      });
-
-      expect(replaced.execution).toMatchObject({
-        workingDirectory: { type: "automation-storage" },
-      });
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+    expect(replaced.execution).toMatchObject({
+      workingDirectory: { type: "automation-storage" },
+    });
   });
 
   it("reads the server host identity after a co-located daemon initializes", async () => {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-service-"));
+    const pluginDataDir = tempDirs.create();
     const api = createAutomationServiceOmnyo();
     let serverHostId: string | null = null;
     api.sdk.system.config = async () => ({ primaryHostId: serverHostId });
@@ -1545,31 +1539,27 @@ describe("automation service", () => {
 
     serverHostId = "host_server";
 
-    try {
-      const created = await service.create({
-        projectId: "proj_test",
-        name: "Post-startup script",
-        enabled: true,
-        trigger: oneShotTrigger(),
-        execution: {
-          mode: "script",
-          script: "pwd\n",
-          timeoutMs: 120_000,
-        },
-        origin: "human",
-      });
+    const created = await service.create({
+      projectId: "proj_test",
+      name: "Post-startup script",
+      enabled: true,
+      trigger: oneShotTrigger(),
+      execution: {
+        mode: "script",
+        script: "pwd\n",
+        timeoutMs: 120_000,
+      },
+      origin: "human",
+    });
 
-      expect(created.execution).toMatchObject({
-        workingDirectory: { type: "project" },
-      });
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+    expect(created.execution).toMatchObject({
+      workingDirectory: { type: "project" },
+    });
   });
 
   it("updates only a script working-directory policy", async () => {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-service-"));
+    const pluginDataDir = tempDirs.create();
 
     const service = createAutomationService({
       api: createAutomationServiceOmnyo(),
@@ -1578,98 +1568,94 @@ describe("automation service", () => {
       pluginDataDir,
     });
 
-    try {
-      const created = await service.create({
+    const created = await service.create({
+      projectId: "proj_test",
+      name: "Selected directory",
+      enabled: true,
+      trigger: oneShotTrigger(),
+      execution: {
+        mode: "script",
+        script: "pwd\n",
+        timeoutMs: 120_000,
+      },
+      origin: "human",
+    });
+
+    const updated = await service.update({
+      projectId: "proj_test",
+      automationId: created.id,
+      script: {
+        workingDirectory: { type: "path", path: pluginDataDir },
+      },
+    });
+
+    expect(updated.execution).toMatchObject({
+      mode: "script",
+      workingDirectory: { type: "path", path: pluginDataDir },
+      resolvedWorkingDirectory: pluginDataDir,
+    });
+    await expect(
+      service.get({
         projectId: "proj_test",
-        name: "Selected directory",
+        automationId: created.id,
+      }),
+    ).resolves.toMatchObject({
+      execution: { resolvedWorkingDirectory: pluginDataDir },
+    });
+    await service.update({
+      projectId: "proj_test",
+      automationId: created.id,
+      script: { workingDirectory: { type: "automation-storage" } },
+    });
+    await expect(
+      service.get({
+        projectId: "proj_test",
+        automationId: created.id,
+      }),
+    ).resolves.toMatchObject({
+      execution: {
+        resolvedWorkingDirectory: scriptsRoot(pluginDataDir),
+      },
+    });
+    await expect(
+      service.update({
+        projectId: "proj_test",
+        automationId: created.id,
+        script: {
+          workingDirectory: { type: "path", path: "relative/path" },
+        },
+      }),
+    ).rejects.toThrow("absolute path on the Omnyo server host");
+    await expect(
+      service.update({
+        projectId: "proj_test",
+        automationId: created.id,
+        script: {
+          workingDirectory: {
+            type: "path",
+            path: "/tmp/\u001b[31mred\u0007",
+          },
+        },
+      }),
+    ).rejects.toThrow("must not contain control characters");
+    await expect(
+      service.create({
+        projectId: "proj_test",
+        name: "Control characters",
         enabled: true,
         trigger: oneShotTrigger(),
         execution: {
           mode: "script",
           script: "pwd\n",
           timeoutMs: 120_000,
+          workingDirectory: {
+            type: "path",
+            path: "/tmp/\u001b[31mred\u0007",
+          },
         },
         origin: "human",
-      });
-
-      const updated = await service.update({
-        projectId: "proj_test",
-        automationId: created.id,
-        script: {
-          workingDirectory: { type: "path", path: pluginDataDir },
-        },
-      });
-
-      expect(updated.execution).toMatchObject({
-        mode: "script",
-        workingDirectory: { type: "path", path: pluginDataDir },
-        resolvedWorkingDirectory: pluginDataDir,
-      });
-      await expect(
-        service.get({
-          projectId: "proj_test",
-          automationId: created.id,
-        }),
-      ).resolves.toMatchObject({
-        execution: { resolvedWorkingDirectory: pluginDataDir },
-      });
-      await service.update({
-        projectId: "proj_test",
-        automationId: created.id,
-        script: { workingDirectory: { type: "automation-storage" } },
-      });
-      await expect(
-        service.get({
-          projectId: "proj_test",
-          automationId: created.id,
-        }),
-      ).resolves.toMatchObject({
-        execution: {
-          resolvedWorkingDirectory: scriptsRoot(pluginDataDir),
-        },
-      });
-      await expect(
-        service.update({
-          projectId: "proj_test",
-          automationId: created.id,
-          script: {
-            workingDirectory: { type: "path", path: "relative/path" },
-          },
-        }),
-      ).rejects.toThrow("absolute path on the Omnyo server host");
-      await expect(
-        service.update({
-          projectId: "proj_test",
-          automationId: created.id,
-          script: {
-            workingDirectory: {
-              type: "path",
-              path: "/tmp/\u001b[31mred\u0007",
-            },
-          },
-        }),
-      ).rejects.toThrow("must not contain control characters");
-      await expect(
-        service.create({
-          projectId: "proj_test",
-          name: "Control characters",
-          enabled: true,
-          trigger: oneShotTrigger(),
-          execution: {
-            mode: "script",
-            script: "pwd\n",
-            timeoutMs: 120_000,
-            workingDirectory: {
-              type: "path",
-              path: "/tmp/\u001b[31mred\u0007",
-            },
-          },
-          origin: "human",
-        }),
-      ).rejects.toThrow("must not contain control characters");
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+      }),
+    ).rejects.toThrow("must not contain control characters");
   });
 
   it("validates project availability before creating an automation", async () => {
@@ -1744,7 +1730,7 @@ describe("automation service", () => {
 
   it("removes a stored script directory after switching to agent execution", async () => {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-service-"));
+    const pluginDataDir = tempDirs.create();
 
     const automation = createAutomation(db, {
       id: "auto_script_to_agent",
@@ -1775,30 +1761,26 @@ describe("automation service", () => {
       pluginDataDir,
     });
 
-    try {
-      await service.update({
-        projectId: "proj_test",
-        automationId: automation.id,
-        execution: {
-          mode: "agent",
-          prompt: "do it",
-          providerId: "codex",
-          model: "gpt-5",
-          reasoningLevel: "medium",
-          permissionMode: "accept-edits",
-          environment: { type: "project-default" },
-        },
-      });
+    await service.update({
+      projectId: "proj_test",
+      automationId: automation.id,
+      execution: {
+        mode: "agent",
+        prompt: "do it",
+        providerId: "codex",
+        model: "gpt-5",
+        reasoningLevel: "medium",
+        permissionMode: "accept-edits",
+        environment: { type: "project-default" },
+      },
+    });
 
-      await expect(access(scriptDir)).rejects.toThrow();
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+    await expect(access(scriptDir)).rejects.toThrow();
   });
 
   it("removes only a superseded stored script file after a filename change", async () => {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-service-"));
+    const pluginDataDir = tempDirs.create();
 
     const automation = createAutomation(db, {
       id: "auto_script_rename",
@@ -1830,33 +1812,29 @@ describe("automation service", () => {
       pluginDataDir,
     });
 
-    try {
-      await service.update({
-        projectId: "proj_test",
-        automationId: automation.id,
-        execution: {
-          mode: "script",
-          script: "echo new\n",
-          scriptFile: "new.sh",
-          timeoutMs: 120_000,
-        },
-      });
+    await service.update({
+      projectId: "proj_test",
+      automationId: automation.id,
+      execution: {
+        mode: "script",
+        script: "echo new\n",
+        scriptFile: "new.sh",
+        timeoutMs: 120_000,
+      },
+    });
 
-      await expect(access(join(scriptDir, "old.sh"))).rejects.toThrow();
-      await expect(readFile(join(scriptDir, "new.sh"), "utf8")).resolves.toBe(
-        "echo new\n",
-      );
-      await expect(readFile(join(scriptDir, "keep.txt"), "utf8")).resolves.toBe(
-        "keep\n",
-      );
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+    await expect(access(join(scriptDir, "old.sh"))).rejects.toThrow();
+    await expect(readFile(join(scriptDir, "new.sh"), "utf8")).resolves.toBe(
+      "echo new\n",
+    );
+    await expect(readFile(join(scriptDir, "keep.txt"), "utf8")).resolves.toBe(
+      "keep\n",
+    );
   });
 
   it("removes a newly staged filename when the database update fails", async () => {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-service-"));
+    const pluginDataDir = tempDirs.create();
 
     const automation = createAutomation(db, {
       id: "auto_script_rollback",
@@ -1892,31 +1870,27 @@ describe("automation service", () => {
       pluginDataDir,
     });
 
-    try {
-      await expect(
-        service.update({
-          projectId: "proj_test",
-          automationId: automation.id,
-          execution: {
-            mode: "script",
-            script: "echo new\n",
-            scriptFile: "new.sh",
-            timeoutMs: 120_000,
-          },
-        }),
-      ).rejects.toThrow("update rejected");
-      await expect(readFile(join(scriptDir, "old.sh"), "utf8")).resolves.toBe(
-        "echo old\n",
-      );
-      await expect(access(join(scriptDir, "new.sh"))).rejects.toThrow();
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+    await expect(
+      service.update({
+        projectId: "proj_test",
+        automationId: automation.id,
+        execution: {
+          mode: "script",
+          script: "echo new\n",
+          scriptFile: "new.sh",
+          timeoutMs: 120_000,
+        },
+      }),
+    ).rejects.toThrow("update rejected");
+    await expect(readFile(join(scriptDir, "old.sh"), "utf8")).resolves.toBe(
+      "echo old\n",
+    );
+    await expect(access(join(scriptDir, "new.sh"))).rejects.toThrow();
   });
 
   it("does not overwrite the active filename when the database update fails", async () => {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-service-"));
+    const pluginDataDir = tempDirs.create();
 
     const automation = createAutomation(db, {
       id: "auto_script_same_name_rollback",
@@ -1952,26 +1926,22 @@ describe("automation service", () => {
       pluginDataDir,
     });
 
-    try {
-      await expect(
-        service.update({
-          projectId: "proj_test",
-          automationId: automation.id,
-          execution: {
-            mode: "script",
-            script: "echo replacement\n",
-            scriptFile: "old.sh",
-            timeoutMs: 120_000,
-          },
-        }),
-      ).rejects.toThrow("update rejected");
-      await expect(readFile(join(scriptDir, "old.sh"), "utf8")).resolves.toBe(
-        "echo old\n",
-      );
-      await expect(readdir(scriptDir)).resolves.toEqual(["old.sh"]);
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+    await expect(
+      service.update({
+        projectId: "proj_test",
+        automationId: automation.id,
+        execution: {
+          mode: "script",
+          script: "echo replacement\n",
+          scriptFile: "old.sh",
+          timeoutMs: 120_000,
+        },
+      }),
+    ).rejects.toThrow("update rejected");
+    await expect(readFile(join(scriptDir, "old.sh"), "utf8")).resolves.toBe(
+      "echo old\n",
+    );
+    await expect(readdir(scriptDir)).resolves.toEqual(["old.sh"]);
   });
 });
 
@@ -1980,8 +1950,8 @@ describe("automation CLI --script-file", () => {
 
   async function setup() {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-1649-data-"));
-    const srcDir = await mkdtemp(join(tmpdir(), "omnyo-1649-src-"));
+    const pluginDataDir = tempDirs.create();
+    const srcDir = tempDirs.create();
     const reads: FileReadCall[] = [];
     const serviceOmnyo = createAutomationServiceOmnyo();
 
@@ -2044,10 +2014,6 @@ describe("automation CLI --script-file", () => {
       pluginDataDir,
       srcDir,
       reads,
-      async cleanup() {
-        await rm(pluginDataDir, { recursive: true, force: true });
-        await rm(srcDir, { recursive: true, force: true });
-      },
     };
   }
 
@@ -2062,92 +2028,86 @@ describe("automation CLI --script-file", () => {
   it("preserves a tier named none and clears it with a separate flag", async () => {
     const t = await setup();
 
-    try {
-      const created = await t.cli.run(
-        [
-          "create",
-          "--project",
-          "proj_test",
-          "--name",
-          "tier-test",
-          "--in",
-          "30m",
-          "--prompt",
-          "Check the build",
-          "--provider",
-          "codex",
-          "--model",
-          "test-model",
-          "--permission-mode",
-          "auto",
-          "--target-thread",
-          "thr_env",
-          "--service-tier",
-          "none",
-          "--json",
-        ],
-        {},
-      );
-
-      expect(created.exitCode).toBe(0);
-      const automation = JSON.parse(created.stdout ?? "");
-      expect(automation.execution.serviceTier).toBe("none");
-
-      const conflict = await t.cli.run(
-        [
-          "update",
-          automation.id,
-          "--project",
-          "proj_test",
-          "--service-tier",
-          "none",
-          "--clear-service-tier",
-        ],
-        {},
-      );
-
-      expect(conflict.exitCode).not.toBe(0);
-      expect(conflict.stderr).toContain(
-        "Cannot combine --service-tier and --clear-service-tier",
-      );
-
-      const cleared = await t.cli.run(
-        [
-          "update",
-          automation.id,
-          "--project",
-          "proj_test",
-          "--clear-service-tier",
-          "--json",
-        ],
-        {},
-      );
-
-      expect(cleared.exitCode).toBe(0);
-      expect(
-        JSON.parse(cleared.stdout ?? "").execution.serviceTier,
-      ).toBeUndefined();
-
-      const updated = await t.cli.run(
-        [
-          "update",
-          automation.id,
-          "--project",
-          "proj_test",
-          "--service-tier",
-          "none",
-          "--json",
-        ],
-        {},
-      );
-
-      expect(updated.exitCode).toBe(0);
-      expect(JSON.parse(updated.stdout ?? "").execution.serviceTier).toBe(
+    const created = await t.cli.run(
+      [
+        "create",
+        "--project",
+        "proj_test",
+        "--name",
+        "tier-test",
+        "--in",
+        "30m",
+        "--prompt",
+        "Check the build",
+        "--provider",
+        "codex",
+        "--model",
+        "test-model",
+        "--permission-mode",
+        "auto",
+        "--target-thread",
+        "thr_env",
+        "--service-tier",
         "none",
-      );
-    } finally {
-      await t.cleanup();
-    }
+        "--json",
+      ],
+      {},
+    );
+
+    expect(created.exitCode).toBe(0);
+    const automation = JSON.parse(created.stdout ?? "");
+    expect(automation.execution.serviceTier).toBe("none");
+
+    const conflict = await t.cli.run(
+      [
+        "update",
+        automation.id,
+        "--project",
+        "proj_test",
+        "--service-tier",
+        "none",
+        "--clear-service-tier",
+      ],
+      {},
+    );
+
+    expect(conflict.exitCode).not.toBe(0);
+    expect(conflict.stderr).toContain(
+      "Cannot combine --service-tier and --clear-service-tier",
+    );
+
+    const cleared = await t.cli.run(
+      [
+        "update",
+        automation.id,
+        "--project",
+        "proj_test",
+        "--clear-service-tier",
+        "--json",
+      ],
+      {},
+    );
+
+    expect(cleared.exitCode).toBe(0);
+    expect(
+      JSON.parse(cleared.stdout ?? "").execution.serviceTier,
+    ).toBeUndefined();
+
+    const updated = await t.cli.run(
+      [
+        "update",
+        automation.id,
+        "--project",
+        "proj_test",
+        "--service-tier",
+        "none",
+        "--json",
+      ],
+      {},
+    );
+
+    expect(updated.exitCode).toBe(0);
+    expect(JSON.parse(updated.stdout ?? "").execution.serviceTier).toBe("none");
   });
 
   it("resolves the source against ctx.cwd and reports the stored snapshot copy", async () => {
@@ -2155,145 +2115,139 @@ describe("automation CLI --script-file", () => {
     const sourcePath = join(t.srcDir, "hello.sh");
     await writeFile(sourcePath, '#!/bin/sh\necho "VERSION 1"\n');
 
-    try {
-      const created = await t.cli.run(
-        [
-          "create",
-          "--project",
-          "proj_test",
-          "--name",
-          "issue-1649",
-          "--in",
-          "30m",
-          "--script-file",
-          "./hello.sh",
-        ],
-        { cwd: t.srcDir },
-      );
+    const created = await t.cli.run(
+      [
+        "create",
+        "--project",
+        "proj_test",
+        "--name",
+        "issue-1649",
+        "--in",
+        "30m",
+        "--script-file",
+        "./hello.sh",
+      ],
+      { cwd: t.srcDir },
+    );
 
-      expect(created.exitCode).toBe(0);
-      const automationId = idFrom(created.stdout);
-      expect(t.reads).toEqual([{ hostId: undefined, path: sourcePath }]);
+    expect(created.exitCode).toBe(0);
+    const automationId = idFrom(created.stdout);
+    expect(t.reads).toEqual([{ hostId: undefined, path: sourcePath }]);
 
-      const storedPath = join(
-        automationScriptDir(t.pluginDataDir, automationId),
+    const storedPath = join(
+      automationScriptDir(t.pluginDataDir, automationId),
+      "hello.sh",
+    );
+
+    expect(created.stdout).toContain(`Script:    ${storedPath}`);
+    expect(created.stdout).toContain(`Copied ${sourcePath}`);
+    expect(created.stdout).toContain(`to ${storedPath}`);
+    expect(created.stdout).toContain(
+      `omnyo automation update ${automationId} --project proj_test --script-file ${pastedShellArg(sourcePath)}\n`,
+    );
+    expect(created.stdout).toContain("Working dir: /server/project");
+
+    const shown = await t.cli.run(
+      ["show", automationId, "--project", "proj_test"],
+      {},
+    );
+
+    expect(shown.stdout).toContain(`Script:    ${storedPath}`);
+    expect(shown.stdout).toContain("Working dir: /server/project");
+
+    const shownJson = await t.cli.run(
+      ["show", automationId, "--project", "proj_test", "--json"],
+      {},
+    );
+
+    expect(JSON.parse(shownJson.stdout ?? "").execution).toEqual({
+      mode: "script",
+      script: '#!/bin/sh\necho "VERSION 1"\n',
+      interpreter: "bash",
+      workingDirectory: { type: "project" },
+      resolvedWorkingDirectory: "/server/project",
+      timeoutMs: 120_000,
+      storedScriptPath: storedPath,
+    });
+
+    const policyUpdated = await t.cli.run(
+      [
+        "update",
+        automationId,
+        "--project",
+        "proj_test",
+        "--working-directory",
+        "automation-storage",
+        "--json",
+      ],
+      {},
+    );
+
+    expect(JSON.parse(policyUpdated.stdout ?? "").execution).toMatchObject({
+      workingDirectory: { type: "automation-storage" },
+    });
+
+    const listed = await t.cli.run(
+      ["list", "--project", "proj_test", "--json"],
+      {},
+    );
+
+    expect(JSON.parse(listed.stdout ?? "")[0].execution.storedScriptPath).toBe(
+      storedPath,
+    );
+
+    const paused = await t.cli.run(
+      ["pause", automationId, "--project", "proj_test", "--json"],
+      {},
+    );
+
+    expect(JSON.parse(paused.stdout ?? "").execution.storedScriptPath).toBe(
+      storedPath,
+    );
+
+    await writeFile(sourcePath, '#!/bin/sh\necho "VERSION 2"\n');
+    await expect(readFile(storedPath, "utf8")).resolves.toContain("VERSION 1");
+
+    const updated = await t.cli.run(
+      [
+        "update",
+        automationId,
+        "--project",
+        "proj_test",
+        "--script-file",
         "hello.sh",
-      );
+      ],
+      { cwd: t.srcDir },
+    );
 
-      expect(created.stdout).toContain(`Script:    ${storedPath}`);
-      expect(created.stdout).toContain(`Copied ${sourcePath}`);
-      expect(created.stdout).toContain(`to ${storedPath}`);
-      expect(created.stdout).toContain(
-        `omnyo automation update ${automationId} --project proj_test --script-file ${pastedShellArg(sourcePath)}\n`,
-      );
-      expect(created.stdout).toContain("Working dir: /server/project");
+    expect(updated.exitCode).toBe(0);
+    expect(updated.stdout).toContain(`Copied ${sourcePath}`);
 
-      const shown = await t.cli.run(
-        ["show", automationId, "--project", "proj_test"],
-        {},
-      );
+    const updatedJson = await t.cli.run(
+      ["show", automationId, "--project", "proj_test", "--json"],
+      {},
+    );
 
-      expect(shown.stdout).toContain(`Script:    ${storedPath}`);
-      expect(shown.stdout).toContain("Working dir: /server/project");
+    const refreshedPath: unknown = JSON.parse(updatedJson.stdout ?? "")
+      .execution.storedScriptPath;
 
-      const shownJson = await t.cli.run(
-        ["show", automationId, "--project", "proj_test", "--json"],
-        {},
-      );
+    expect(
+      JSON.parse(updatedJson.stdout ?? "").execution.workingDirectory,
+    ).toEqual({ type: "automation-storage" });
 
-      expect(JSON.parse(shownJson.stdout ?? "").execution).toEqual({
-        mode: "script",
-        script: '#!/bin/sh\necho "VERSION 1"\n',
-        interpreter: "bash",
-        workingDirectory: { type: "project" },
-        resolvedWorkingDirectory: "/server/project",
-        timeoutMs: 120_000,
-        storedScriptPath: storedPath,
-      });
-
-      const policyUpdated = await t.cli.run(
-        [
-          "update",
-          automationId,
-          "--project",
-          "proj_test",
-          "--working-directory",
-          "automation-storage",
-          "--json",
-        ],
-        {},
-      );
-
-      expect(JSON.parse(policyUpdated.stdout ?? "").execution).toMatchObject({
-        workingDirectory: { type: "automation-storage" },
-      });
-
-      const listed = await t.cli.run(
-        ["list", "--project", "proj_test", "--json"],
-        {},
-      );
-
-      expect(
-        JSON.parse(listed.stdout ?? "")[0].execution.storedScriptPath,
-      ).toBe(storedPath);
-
-      const paused = await t.cli.run(
-        ["pause", automationId, "--project", "proj_test", "--json"],
-        {},
-      );
-
-      expect(JSON.parse(paused.stdout ?? "").execution.storedScriptPath).toBe(
-        storedPath,
-      );
-
-      await writeFile(sourcePath, '#!/bin/sh\necho "VERSION 2"\n');
-      await expect(readFile(storedPath, "utf8")).resolves.toContain(
-        "VERSION 1",
-      );
-
-      const updated = await t.cli.run(
-        [
-          "update",
-          automationId,
-          "--project",
-          "proj_test",
-          "--script-file",
-          "hello.sh",
-        ],
-        { cwd: t.srcDir },
-      );
-
-      expect(updated.exitCode).toBe(0);
-      expect(updated.stdout).toContain(`Copied ${sourcePath}`);
-
-      const updatedJson = await t.cli.run(
-        ["show", automationId, "--project", "proj_test", "--json"],
-        {},
-      );
-
-      const refreshedPath: unknown = JSON.parse(updatedJson.stdout ?? "")
-        .execution.storedScriptPath;
-
-      expect(
-        JSON.parse(updatedJson.stdout ?? "").execution.workingDirectory,
-      ).toEqual({ type: "automation-storage" });
-
-      if (typeof refreshedPath !== "string") {
-        throw new Error("missing storedScriptPath after update");
-      }
-
-      expect(
-        refreshedPath.startsWith(
-          automationScriptDir(t.pluginDataDir, automationId),
-        ),
-      ).toBe(true);
-      expect(updated.stdout).toContain(`to ${refreshedPath}`);
-      await expect(readFile(refreshedPath, "utf8")).resolves.toContain(
-        "VERSION 2",
-      );
-    } finally {
-      await t.cleanup();
+    if (typeof refreshedPath !== "string") {
+      throw new Error("missing storedScriptPath after update");
     }
+
+    expect(
+      refreshedPath.startsWith(
+        automationScriptDir(t.pluginDataDir, automationId),
+      ),
+    ).toBe(true);
+    expect(updated.stdout).toContain(`to ${refreshedPath}`);
+    await expect(readFile(refreshedPath, "utf8")).resolves.toContain(
+      "VERSION 2",
+    );
   });
 
   it("reads the file on the thread's environment host or the --host override", async () => {
@@ -2301,97 +2255,93 @@ describe("automation CLI --script-file", () => {
     const sourcePath = join(t.srcDir, "hello.sh");
     await writeFile(sourcePath, "echo hi\n");
 
-    try {
-      const inThread = await t.cli.run(
-        [
-          "create",
-          "--project",
-          "proj_test",
-          "--name",
-          "thread-host",
-          "--in",
-          "30m",
-          "--script-file",
-          sourcePath,
-        ],
-        { cwd: "/nonexistent", threadId: "thr_env" },
-      );
+    const inThread = await t.cli.run(
+      [
+        "create",
+        "--project",
+        "proj_test",
+        "--name",
+        "thread-host",
+        "--in",
+        "30m",
+        "--script-file",
+        sourcePath,
+      ],
+      { cwd: "/nonexistent", threadId: "thr_env" },
+    );
 
-      expect(inThread.exitCode).toBe(0);
-      expect(t.reads.at(-1)).toEqual({
-        hostId: "host_laptop",
-        path: sourcePath,
-      });
-      expect(inThread.stdout).toContain(
-        `Copied ${sourcePath} (host host_laptop)`,
-      );
-      expect(inThread.stdout).toContain(
-        `--script-file ${pastedShellArg(sourcePath)} --host host_laptop\n`,
-      );
+    expect(inThread.exitCode).toBe(0);
+    expect(t.reads.at(-1)).toEqual({
+      hostId: "host_laptop",
+      path: sourcePath,
+    });
+    expect(inThread.stdout).toContain(
+      `Copied ${sourcePath} (host host_laptop)`,
+    );
+    expect(inThread.stdout).toContain(
+      `--script-file ${pastedShellArg(sourcePath)} --host host_laptop\n`,
+    );
 
-      const byName = await t.cli.run(
-        [
-          "create",
-          "--project",
-          "proj_test",
-          "--name",
-          "named-host",
-          "--in",
-          "30m",
-          "--script-file",
-          sourcePath,
-          "--host",
-          "laptop",
-        ],
-        {},
-      );
+    const byName = await t.cli.run(
+      [
+        "create",
+        "--project",
+        "proj_test",
+        "--name",
+        "named-host",
+        "--in",
+        "30m",
+        "--script-file",
+        sourcePath,
+        "--host",
+        "laptop",
+      ],
+      {},
+    );
 
-      expect(byName.exitCode).toBe(0);
-      expect(t.reads.at(-1)).toEqual({
-        hostId: "host_laptop",
-        path: sourcePath,
-      });
+    expect(byName.exitCode).toBe(0);
+    expect(t.reads.at(-1)).toEqual({
+      hostId: "host_laptop",
+      path: sourcePath,
+    });
 
-      const noEnv = await t.cli.run(
-        [
-          "create",
-          "--project",
-          "proj_test",
-          "--name",
-          "no-env",
-          "--in",
-          "30m",
-          "--script-file",
-          sourcePath,
-        ],
-        { threadId: "thr_bare" },
-      );
+    const noEnv = await t.cli.run(
+      [
+        "create",
+        "--project",
+        "proj_test",
+        "--name",
+        "no-env",
+        "--in",
+        "30m",
+        "--script-file",
+        sourcePath,
+      ],
+      { threadId: "thr_bare" },
+    );
 
-      expect(noEnv.exitCode).toBe(1);
-      expect(noEnv.stderr).toContain("pass --host <name-or-id>");
+    expect(noEnv.exitCode).toBe(1);
+    expect(noEnv.stderr).toContain("pass --host <name-or-id>");
 
-      const hostOnly = await t.cli.run(
-        [
-          "create",
-          "--project",
-          "proj_test",
-          "--name",
-          "host-only",
-          "--in",
-          "30m",
-          "--script",
-          "echo hi",
-          "--host",
-          "laptop",
-        ],
-        {},
-      );
+    const hostOnly = await t.cli.run(
+      [
+        "create",
+        "--project",
+        "proj_test",
+        "--name",
+        "host-only",
+        "--in",
+        "30m",
+        "--script",
+        "echo hi",
+        "--host",
+        "laptop",
+      ],
+      {},
+    );
 
-      expect(hostOnly.exitCode).toBe(1);
-      expect(hostOnly.stderr).toContain("--host requires --script-file");
-    } finally {
-      await t.cleanup();
-    }
+    expect(hostOnly.exitCode).toBe(1);
+    expect(hostOnly.stderr).toContain("--host requires --script-file");
   });
 
   it("accepts one-hour owned script builds without changing existing timeout values", async () => {
@@ -2399,50 +2349,44 @@ describe("automation CLI --script-file", () => {
     const sourcePath = join(t.srcDir, "candidate.mjs");
     await writeFile(sourcePath, "process.stdout.write('candidate fixture');\n");
 
-    try {
-      const create = async (name: string, timeout: string) =>
-        t.cli.run(
-          [
-            "create",
-            "--project",
-            "proj_test",
-            "--name",
-            name,
-            "--in",
-            "30m",
-            "--script-file",
-            sourcePath,
-            "--timeout",
-            timeout,
-          ],
-          {},
-        );
-
-      const existing = await create("existing script", "900000");
-      expect(existing.exitCode).toBe(0);
-      const unchangedId = idFrom(existing.stdout);
-      const candidate = await create("candidate build", "1h");
-      expect(candidate.exitCode).toBe(0);
-
-      const shown = await t.cli.run(
-        ["show", idFrom(candidate.stdout), "--project", "proj_test", "--json"],
+    const create = async (name: string, timeout: string) =>
+      t.cli.run(
+        [
+          "create",
+          "--project",
+          "proj_test",
+          "--name",
+          name,
+          "--in",
+          "30m",
+          "--script-file",
+          sourcePath,
+          "--timeout",
+          timeout,
+        ],
         {},
       );
 
-      expect(JSON.parse(shown.stdout ?? "").execution.timeoutMs).toBe(3600000);
+    const existing = await create("existing script", "900000");
+    expect(existing.exitCode).toBe(0);
+    const unchangedId = idFrom(existing.stdout);
+    const candidate = await create("candidate build", "1h");
+    expect(candidate.exitCode).toBe(0);
 
-      const unchanged = await t.cli.run(
-        ["show", unchangedId, "--project", "proj_test", "--json"],
-        {},
-      );
+    const shown = await t.cli.run(
+      ["show", idFrom(candidate.stdout), "--project", "proj_test", "--json"],
+      {},
+    );
 
-      expect(JSON.parse(unchanged.stdout ?? "").execution.timeoutMs).toBe(
-        900000,
-      );
-      expect((await create("over budget", "3600001")).exitCode).toBe(1);
-    } finally {
-      await t.cleanup();
-    }
+    expect(JSON.parse(shown.stdout ?? "").execution.timeoutMs).toBe(3600000);
+
+    const unchanged = await t.cli.run(
+      ["show", unchangedId, "--project", "proj_test", "--json"],
+      {},
+    );
+
+    expect(JSON.parse(unchanged.stdout ?? "").execution.timeoutMs).toBe(900000);
+    expect((await create("over budget", "3600001")).exitCode).toBe(1);
   });
 
   it("prints a refresh command that quotes the path and keeps script settings", async () => {
@@ -2450,129 +2394,121 @@ describe("automation CLI --script-file", () => {
     const sourcePath = join(t.srcDir, "my check $(id).sh");
     await writeFile(sourcePath, "echo one\n");
 
-    try {
-      const created = await t.cli.run(
-        [
-          "create",
-          "--project",
-          "proj_test",
-          "--name",
-          "quoted",
-          "--in",
-          "30m",
-          "--script-file",
-          sourcePath,
-          "--interpreter",
-          "sh",
-          "--timeout",
-          "5000",
-          "--env-json",
-          '{"CHANNEL":"qa"}',
-          "--working-directory",
-          "automation-storage",
-        ],
-        {},
-      );
+    const created = await t.cli.run(
+      [
+        "create",
+        "--project",
+        "proj_test",
+        "--name",
+        "quoted",
+        "--in",
+        "30m",
+        "--script-file",
+        sourcePath,
+        "--interpreter",
+        "sh",
+        "--timeout",
+        "5000",
+        "--env-json",
+        '{"CHANNEL":"qa"}',
+        "--working-directory",
+        "automation-storage",
+      ],
+      {},
+    );
 
-      expect(created.exitCode).toBe(0);
-      const automationId = idFrom(created.stdout);
-      expect(created.stdout).toContain(
-        `omnyo automation update ${automationId} --project proj_test --script-file '${sourcePath}'\n`,
-      );
+    expect(created.exitCode).toBe(0);
+    const automationId = idFrom(created.stdout);
+    expect(created.stdout).toContain(
+      `omnyo automation update ${automationId} --project proj_test --script-file '${sourcePath}'\n`,
+    );
 
-      await writeFile(sourcePath, "echo two\n");
+    await writeFile(sourcePath, "echo two\n");
 
-      const refreshed = await t.cli.run(
-        [
-          "update",
-          automationId,
-          "--project",
-          "proj_test",
-          "--script-file",
-          sourcePath,
-          "--json",
-        ],
-        {},
-      );
+    const refreshed = await t.cli.run(
+      [
+        "update",
+        automationId,
+        "--project",
+        "proj_test",
+        "--script-file",
+        sourcePath,
+        "--json",
+      ],
+      {},
+    );
 
-      expect(refreshed.exitCode).toBe(0);
-      const { execution } = JSON.parse(refreshed.stdout ?? "");
-      expect(execution).toMatchObject({
-        interpreter: "sh",
-        timeoutMs: 5000,
-        env: { CHANNEL: "qa" },
-        workingDirectory: { type: "automation-storage" },
-      });
-      await expect(readFile(execution.storedScriptPath, "utf8")).resolves.toBe(
-        "echo two\n",
-      );
-    } finally {
-      await t.cleanup();
-    }
+    expect(refreshed.exitCode).toBe(0);
+    const { execution } = JSON.parse(refreshed.stdout ?? "");
+    expect(execution).toMatchObject({
+      interpreter: "sh",
+      timeoutMs: 5000,
+      env: { CHANNEL: "qa" },
+      workingDirectory: { type: "automation-storage" },
+    });
+    await expect(readFile(execution.storedScriptPath, "utf8")).resolves.toBe(
+      "echo two\n",
+    );
   });
 
   it("rejects an empty working-directory value on create and replacement", async () => {
     const t = await setup();
 
-    try {
-      const emptyCreate = await t.cli.run(
-        [
-          "create",
-          "--project",
-          "proj_test",
-          "--name",
-          "empty-cwd",
-          "--in",
-          "30m",
-          "--script",
-          "echo hi",
-          "--working-directory",
-          "",
-        ],
-        {},
-      );
+    const emptyCreate = await t.cli.run(
+      [
+        "create",
+        "--project",
+        "proj_test",
+        "--name",
+        "empty-cwd",
+        "--in",
+        "30m",
+        "--script",
+        "echo hi",
+        "--working-directory",
+        "",
+      ],
+      {},
+    );
 
-      expect(emptyCreate.exitCode).toBe(1);
-      expect(emptyCreate.stderr).toContain(
-        "Missing required option --working-directory <value>.",
-      );
+    expect(emptyCreate.exitCode).toBe(1);
+    expect(emptyCreate.stderr).toContain(
+      "Missing required option --working-directory <value>.",
+    );
 
-      const created = await t.cli.run(
-        [
-          "create",
-          "--project",
-          "proj_test",
-          "--name",
-          "valid",
-          "--in",
-          "30m",
-          "--script",
-          "echo hi",
-        ],
-        {},
-      );
+    const created = await t.cli.run(
+      [
+        "create",
+        "--project",
+        "proj_test",
+        "--name",
+        "valid",
+        "--in",
+        "30m",
+        "--script",
+        "echo hi",
+      ],
+      {},
+    );
 
-      const emptyReplacement = await t.cli.run(
-        [
-          "update",
-          idFrom(created.stdout),
-          "--project",
-          "proj_test",
-          "--script",
-          "echo next",
-          "--working-directory",
-          "",
-        ],
-        {},
-      );
+    const emptyReplacement = await t.cli.run(
+      [
+        "update",
+        idFrom(created.stdout),
+        "--project",
+        "proj_test",
+        "--script",
+        "echo next",
+        "--working-directory",
+        "",
+      ],
+      {},
+    );
 
-      expect(emptyReplacement.exitCode).toBe(1);
-      expect(emptyReplacement.stderr).toContain(
-        "Missing required option --working-directory <value>.",
-      );
-    } finally {
-      await t.cleanup();
-    }
+    expect(emptyReplacement.exitCode).toBe(1);
+    expect(emptyReplacement.stderr).toContain(
+      "Missing required option --working-directory <value>.",
+    );
   });
 });
 
@@ -2640,7 +2576,7 @@ describe("omnyo CLI injection for script runs", () => {
   it("passes no inherited OMNYO_ variable to the script", async ({ skip }) => {
     skip(process.platform === "win32", BASH_SCRIPT_RUNS_ARE_POSIX_ONLY);
 
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-env-"));
+    const pluginDataDir = tempDirs.create();
     const scriptDir = automationScriptDir(pluginDataDir, "auto_env");
     await mkdir(scriptDir, { recursive: true });
     await writeFile(
@@ -2648,37 +2584,33 @@ describe("omnyo CLI injection for script runs", () => {
       'printf "%s|%s|%s\\n" "${OMNYO_HOST_DAEMON_PORT-unset}" "${OMNYO_SERVER_URL-unset}" "${OMNYO_CLI-unset}"\n',
     );
 
-    try {
-      const result = await executeScriptFile({
-        automationId: "auto_env",
-        runId: "run_env",
-        projectId: "proj_test",
-        scriptPath: join(scriptDir, "script.sh"),
-        interpreter: "bash",
-        timeoutMs: 10_000,
-        serverUrl: "http://127.0.0.1:38886",
-        workingDir: scriptsRoot(pluginDataDir),
-        inheritedEnv: {
-          PATH: "/usr/bin:/bin",
-          OMNYO_HOST_DAEMON_PORT: "38887",
-          OMNYO_CLI: "/missing/omnyo",
-        },
-      });
+    const result = await executeScriptFile({
+      automationId: "auto_env",
+      runId: "run_env",
+      projectId: "proj_test",
+      scriptPath: join(scriptDir, "script.sh"),
+      interpreter: "bash",
+      timeoutMs: 10_000,
+      serverUrl: "http://127.0.0.1:38886",
+      workingDir: scriptsRoot(pluginDataDir),
+      inheritedEnv: {
+        PATH: "/usr/bin:/bin",
+        OMNYO_HOST_DAEMON_PORT: "38887",
+        OMNYO_CLI: "/missing/omnyo",
+      },
+    });
 
-      expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(0);
 
-      const [daemonPort, serverUrl, omnyoCli] = (
-        result.output.trim().split("\n").at(-1) ?? ""
-      ).split("|");
+    const [daemonPort, serverUrl, omnyoCli] = (
+      result.output.trim().split("\n").at(-1) ?? ""
+    ).split("|");
 
-      expect({ daemonPort, serverUrl }).toEqual({
-        daemonPort: "unset",
-        serverUrl: "http://127.0.0.1:38886",
-      });
-      expect(omnyoCli).not.toBe("/missing/omnyo");
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+    expect({ daemonPort, serverUrl }).toEqual({
+      daemonPort: "unset",
+      serverUrl: "http://127.0.0.1:38886",
+    });
+    expect(omnyoCli).not.toBe("/missing/omnyo");
   });
 
   it("appends the daemon's own Node directory so node scripts start under a bare service PATH", () => {
@@ -2720,7 +2652,7 @@ describe("script process containment", () => {
   it.skipIf(process.platform === "win32").each([0, 7])(
     "terminates an unreferenced worker after the script exits with code %i",
     async (exitCode) => {
-      const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-worker-"));
+      const pluginDataDir = tempDirs.create();
 
       const scriptDir = automationScriptDir(pluginDataDir, "auto_worker");
       let workerPid: number | undefined;
@@ -2769,8 +2701,6 @@ describe("script process containment", () => {
             if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
           }
         }
-
-        await rm(pluginDataDir, { recursive: true, force: true });
       }
     },
   );
@@ -2780,9 +2710,7 @@ describe("script process containment", () => {
   }) => {
     skip(process.platform === "win32", BASH_SCRIPT_RUNS_ARE_POSIX_ONLY);
 
-    const pluginDataDir = await mkdtemp(
-      join(tmpdir(), "omnyo-auto-process-group-"),
-    );
+    const pluginDataDir = tempDirs.create();
 
     const scriptDir = automationScriptDir(pluginDataDir, "auto_timeout");
     await mkdir(scriptDir, { recursive: true });
@@ -2791,37 +2719,33 @@ describe("script process containment", () => {
       "sleep 30 &\nchild_pid=$!\nprintf 'child_pid=%s\\n' \"$child_pid\"\nwait $child_pid\n",
     );
 
-    try {
-      const result = await executeStoredScript({
-        pluginDataDir,
-        automationId: "auto_timeout",
-        runId: "run_timeout",
-        projectId: "proj_test",
-        scriptFile: "script.sh",
-        interpreter: "bash",
-        timeoutMs: 1_000,
-        serverUrl: "http://127.0.0.1:38886",
-        workingDir: scriptsRoot(pluginDataDir),
-      });
+    const result = await executeStoredScript({
+      pluginDataDir,
+      automationId: "auto_timeout",
+      runId: "run_timeout",
+      projectId: "proj_test",
+      scriptFile: "script.sh",
+      interpreter: "bash",
+      timeoutMs: 1_000,
+      serverUrl: "http://127.0.0.1:38886",
+      workingDir: scriptsRoot(pluginDataDir),
+    });
 
-      const childPidMatch = result.output.match(/^child_pid=(\d+)$/mu);
-      const childPid = Number.parseInt(childPidMatch?.[1] ?? "", 10);
-      expect(result.timedOut).toBe(true);
-      expect(Number.isSafeInteger(childPid)).toBe(true);
+    const childPidMatch = result.output.match(/^child_pid=(\d+)$/mu);
+    const childPid = Number.parseInt(childPidMatch?.[1] ?? "", 10);
+    expect(result.timedOut).toBe(true);
+    expect(Number.isSafeInteger(childPid)).toBe(true);
 
-      let childRunning = true;
+    let childRunning = true;
 
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        childRunning = await isProcessRunning(childPid);
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      childRunning = await isProcessRunning(childPid);
 
-        if (!childRunning) break;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-
-      expect(childRunning).toBe(false);
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
+      if (!childRunning) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
+
+    expect(childRunning).toBe(false);
   });
 });
 
@@ -2831,7 +2755,7 @@ describe("script interpreter resolution", () => {
   }) => {
     skip(process.platform === "win32", BASH_SCRIPT_RUNS_ARE_POSIX_ONLY);
 
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-node-path-"));
+    const pluginDataDir = tempDirs.create();
     const scriptDir = automationScriptDir(pluginDataDir, "auto_node");
     await mkdir(scriptDir, { recursive: true });
     await writeFile(
@@ -2839,24 +2763,20 @@ describe("script interpreter resolution", () => {
       "console.log('node ran');\n",
     );
 
-    try {
-      const result = await executeScriptFile({
-        automationId: "auto_node",
-        runId: "run_node",
-        projectId: "proj_test",
-        scriptPath: join(scriptDir, "script.mjs"),
-        interpreter: "node",
-        timeoutMs: 10_000,
-        serverUrl: "http://127.0.0.1:38886",
-        workingDir: scriptsRoot(pluginDataDir),
-        inheritedEnv: { PATH: "/usr/bin:/bin" },
-      });
+    const result = await executeScriptFile({
+      automationId: "auto_node",
+      runId: "run_node",
+      projectId: "proj_test",
+      scriptPath: join(scriptDir, "script.mjs"),
+      interpreter: "node",
+      timeoutMs: 10_000,
+      serverUrl: "http://127.0.0.1:38886",
+      workingDir: scriptsRoot(pluginDataDir),
+      inheritedEnv: { PATH: "/usr/bin:/bin" },
+    });
 
-      expect(result.exitCode).toBe(0);
-      expect(result.output).toContain("node ran");
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+    expect(result.exitCode).toBe(0);
+    expect(result.output).toContain("node ran");
   });
 });
 
@@ -2907,7 +2827,7 @@ describe("script project context", () => {
       | { type: "path"; path: string };
   }) {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-context-"));
+    const pluginDataDir = tempDirs.create();
     const scriptDir = automationScriptDir(pluginDataDir, "auto_context");
     await mkdir(scriptDir, { recursive: true });
     await writeFile(join(scriptDir, "script.sh"), args.script);
@@ -2965,124 +2885,115 @@ describe("script project context", () => {
       },
     };
 
-    try {
-      await executeScriptRun(api, db, {
+    await executeScriptRun(api, db, {
+      pluginDataDir,
+      automation,
+      run,
+      execution,
+      onFailure: (error) => {
+        closeAutomationRun(db, {
+          runId: run.id,
+          status: "failed",
+          error: error instanceof Error ? error.message : String(error),
+          now: Date.now(),
+        });
+      },
+      resolveWorkingDirectory: createScriptWorkingDirectoryResolver({
+        sdk: api.sdk,
         pluginDataDir,
-        automation,
-        run,
-        execution,
-        onFailure: (error) => {
-          closeAutomationRun(db, {
-            runId: run.id,
-            status: "failed",
-            error: error instanceof Error ? error.message : String(error),
-            now: Date.now(),
-          });
-        },
-        resolveWorkingDirectory: createScriptWorkingDirectoryResolver({
-          sdk: api.sdk,
-          pluginDataDir,
-          serverHostId:
-            args.serverHostId === undefined ? "host_server" : args.serverHostId,
-        }),
-      });
+        serverHostId:
+          args.serverHostId === undefined ? "host_server" : args.serverHostId,
+      }),
+    });
 
-      const [closed] = listAutomationRuns(db, {
-        automationId: automation.id,
-        limit: 1,
-      });
+    const [closed] = listAutomationRuns(db, {
+      automationId: automation.id,
+      limit: 1,
+    });
 
-      const service = createAutomationService({
-        api: {
-          ...api,
-          sdk: {
-            ...api.sdk,
-            system: {
-              config: async () => ({
-                primaryHostId:
-                  args.serverHostId === undefined
-                    ? "host_server"
-                    : args.serverHostId,
-              }),
-            },
-            projects: { ...api.sdk.projects, list: async () => [] },
-            providers: { list: async () => [] as never },
+    const service = createAutomationService({
+      api: {
+        ...api,
+        sdk: {
+          ...api.sdk,
+          system: {
+            config: async () => ({
+              primaryHostId:
+                args.serverHostId === undefined
+                  ? "host_server"
+                  : args.serverHostId,
+            }),
           },
-        } as never,
-        db,
-        env: testEnv(),
-        pluginDataDir,
-      });
+          projects: { ...api.sdk.projects, list: async () => [] },
+          providers: { list: async () => [] as never },
+        },
+      } as never,
+      db,
+      env: testEnv(),
+      pluginDataDir,
+    });
 
-      const shown = await service.get({
-        projectId: automation.projectId,
-        automationId: automation.id,
-      });
+    const shown = await service.get({
+      projectId: automation.projectId,
+      automationId: automation.id,
+    });
 
-      return {
-        closed,
-        warnings,
-        scriptsDir: await realpath(scriptsRoot(pluginDataDir)),
-        displayedWorkingDirectory: await realpathOrNull(
-          "execution" in shown && shown.execution.mode === "script"
-            ? (shown.execution.resolvedWorkingDirectory ?? null)
-            : null,
-        ),
-      };
-    } finally {
-      await rm(pluginDataDir, { recursive: true, force: true });
-    }
+    return {
+      closed,
+      warnings,
+      scriptsDir: await realpath(scriptsRoot(pluginDataDir)),
+      displayedWorkingDirectory: await realpathOrNull(
+        "execution" in shown && shown.execution.mode === "script"
+          ? (shown.execution.resolvedWorkingDirectory ?? null)
+          : null,
+      ),
+    };
   }
 
   it("runs in the actual server-host source instead of a remote primary source", async ({
     skip,
   }) => {
     skip(process.platform === "win32", BASH_SCRIPT_RUNS_ARE_POSIX_ONLY);
-    const serverProjectDir = await mkdtemp(join(tmpdir(), "omnyo-server-"));
-    const remoteProjectDir = await mkdtemp(join(tmpdir(), "omnyo-remote-"));
+    const serverProjectDir = tempDirs.create();
+    const remoteProjectDir = tempDirs.create();
     await mkdir(join(serverProjectDir, "bin"));
     await writeFile(
       join(serverProjectDir, "bin", "build-views.txt"),
       "project-relative file found\n",
     );
 
-    try {
-      const result = await runScriptAutomation({
-        script: "pwd -P\ncat bin/build-views.txt\n",
-        workingDirectory: { type: "project" },
-        sources: [
-          projectSource({
-            hostId: "host_primary",
-            path: remoteProjectDir,
-            isDefault: true,
-          }),
-          projectSource({
-            hostId: "host_server",
-            path: serverProjectDir,
-            isDefault: false,
-          }),
-        ],
-      });
+    const result = await runScriptAutomation({
+      script: "pwd -P\ncat bin/build-views.txt\n",
+      workingDirectory: { type: "project" },
+      sources: [
+        projectSource({
+          hostId: "host_primary",
+          path: remoteProjectDir,
+          isDefault: true,
+        }),
+        projectSource({
+          hostId: "host_server",
+          path: serverProjectDir,
+          isDefault: false,
+        }),
+      ],
+    });
 
-      expect(result.closed).toMatchObject({
-        status: "succeeded",
-        exitCode: 0,
-      });
-      expect(withoutMissingOmnyoCliWarning(result.closed?.output)).toBe(
-        `${await realpath(serverProjectDir)}\nproject-relative file found\n`,
-      );
-    } finally {
-      await rm(serverProjectDir, { recursive: true, force: true });
-      await rm(remoteProjectDir, { recursive: true, force: true });
-    }
+    expect(result.closed).toMatchObject({
+      status: "succeeded",
+      exitCode: 0,
+    });
+    expect(withoutMissingOmnyoCliWarning(result.closed?.output)).toBe(
+      `${await realpath(serverProjectDir)}\nproject-relative file found\n`,
+    );
   });
 
   it("reports a resolved directory equal to the process working directory", async ({
     skip,
   }) => {
     skip(process.platform === "win32", BASH_SCRIPT_RUNS_ARE_POSIX_ONLY);
-    const serverProjectDir = await mkdtemp(join(tmpdir(), "omnyo-server-"));
-    const explicitDir = await mkdtemp(join(tmpdir(), "omnyo-auto-explicit-"));
+    const serverProjectDir = tempDirs.create();
+    const explicitDir = tempDirs.create();
 
     const sources = [
       projectSource({
@@ -3092,52 +3003,43 @@ describe("script project context", () => {
       }),
     ];
 
-    try {
-      for (const workingDirectory of [
-        { type: "automation-storage" } as const,
-        { type: "project" } as const,
-        { type: "path", path: explicitDir } as const,
-      ]) {
-        const result = await runScriptAutomation({
-          script: "pwd -P\n",
-          workingDirectory,
-          sources,
-        });
+    for (const workingDirectory of [
+      { type: "automation-storage" } as const,
+      { type: "project" } as const,
+      { type: "path", path: explicitDir } as const,
+    ]) {
+      const result = await runScriptAutomation({
+        script: "pwd -P\n",
+        workingDirectory,
+        sources,
+      });
 
-        expect(result.displayedWorkingDirectory).not.toBeNull();
-        expect(withoutMissingOmnyoCliWarning(result.closed?.output)).toBe(
-          `${result.displayedWorkingDirectory}\n`,
-        );
-      }
-    } finally {
-      await rm(serverProjectDir, { recursive: true, force: true });
-      await rm(explicitDir, { recursive: true, force: true });
+      expect(result.displayedWorkingDirectory).not.toBeNull();
+      expect(withoutMissingOmnyoCliWarning(result.closed?.output)).toBe(
+        `${result.displayedWorkingDirectory}\n`,
+      );
     }
   });
 
   it("fails project policy instead of using another host's source", async () => {
-    const remoteProjectDir = await mkdtemp(join(tmpdir(), "omnyo-remote-"));
+    const remoteProjectDir = tempDirs.create();
 
-    try {
-      const result = await runScriptAutomation({
-        script: "pwd -P\n",
-        workingDirectory: { type: "project" },
-        sources: [
-          projectSource({
-            hostId: "host_remote",
-            path: remoteProjectDir,
-            isDefault: true,
-          }),
-        ],
-      });
+    const result = await runScriptAutomation({
+      script: "pwd -P\n",
+      workingDirectory: { type: "project" },
+      sources: [
+        projectSource({
+          hostId: "host_remote",
+          path: remoteProjectDir,
+          isDefault: true,
+        }),
+      ],
+    });
 
-      expect(result.closed).toMatchObject({
-        status: "failed",
-        error: "Project proj_test has no source on the Omnyo server host",
-      });
-    } finally {
-      await rm(remoteProjectDir, { recursive: true, force: true });
-    }
+    expect(result.closed).toMatchObject({
+      status: "failed",
+      error: "Project proj_test has no source on the Omnyo server host",
+    });
   });
 
   it("fails project policy when the server has no co-located host", async () => {
@@ -3188,7 +3090,7 @@ describe("script project context", () => {
       sources: [
         projectSource({
           hostId: "host_server",
-          path: join(tmpdir(), "omnyo-auto-missing-project-source"),
+          path: join(tempDirs.create(), "omnyo-auto-missing-project-source"),
           isDefault: true,
         }),
       ],
@@ -3302,7 +3204,7 @@ describe("script wake gate", () => {
 describe("legacy import", () => {
   it("ingests legacy rows, moves environment into agent execution, and imports scripts once", async () => {
     const db = createTestDb();
-    const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-plugin-"));
+    const pluginDataDir = tempDirs.create();
     await mkdir(join(pluginDataDir, "import"), { recursive: true });
     await writeFile(
       join(pluginDataDir, "import", "legacy-automations.json"),
@@ -3385,39 +3287,35 @@ describe("legacy import", () => {
 
     for (const testCase of cases) {
       const db = createTestDb();
-      const pluginDataDir = await mkdtemp(join(tmpdir(), "omnyo-auto-plugin-"));
+      const pluginDataDir = tempDirs.create();
 
-      try {
-        await mkdir(join(pluginDataDir, "import"), { recursive: true });
-        await writeFile(
-          join(pluginDataDir, "import", "legacy-automations.json"),
-          JSON.stringify({
-            automations: [testCase.row],
-            runs: [],
-            scripts: {},
-          }),
-        );
-        const kv = new Map<string, unknown>();
+      await mkdir(join(pluginDataDir, "import"), { recursive: true });
+      await writeFile(
+        join(pluginDataDir, "import", "legacy-automations.json"),
+        JSON.stringify({
+          automations: [testCase.row],
+          runs: [],
+          scripts: {},
+        }),
+      );
+      const kv = new Map<string, unknown>();
 
-        const api = {
-          storage: {
-            kv: {
-              get: async <T>(key: string) => kv.get(key) as T | undefined,
-              set: async (key: string, value: unknown) => {
-                kv.set(key, value);
-              },
+      const api = {
+        storage: {
+          kv: {
+            get: async <T>(key: string) => kv.get(key) as T | undefined,
+            set: async (key: string, value: unknown) => {
+              kv.set(key, value);
             },
           },
-          log: { info: () => undefined },
-        };
+        },
+        log: { info: () => undefined },
+      };
 
-        await expect(
-          ingestLegacyImport({ api, db, pluginDataDir }),
-          testCase.name,
-        ).rejects.toThrow(/does not match/u);
-      } finally {
-        await rm(pluginDataDir, { recursive: true, force: true });
-      }
+      await expect(
+        ingestLegacyImport({ api, db, pluginDataDir }),
+        testCase.name,
+      ).rejects.toThrow(/does not match/u);
     }
   });
 });

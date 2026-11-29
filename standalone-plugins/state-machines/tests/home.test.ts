@@ -201,14 +201,28 @@ describe("run home chats", () => {
 });
 
 describe("home chat questions", () => {
-  test("opens each gate as a form in the home chat and applies the answer", async () => {
+  async function startFailedGate(home = true) {
     const f = fixture();
-    const { instance } = await publish(f, undefined, { kind: "new", title: null });
+
+    const { instance } = await publish(
+      f,
+      undefined,
+      home ? { kind: "new", title: null } : undefined,
+    );
+
     await failCheck(f, instance.instanceId, "ls exited with code 2");
+
     const { ui, requests } = fakeUi();
     const stop = new AbortController();
     stops.push(stop);
-    void new HomeQuestions(ui, { warn: () => undefined }, f.service).run(stop.signal);
+    const questions = new HomeQuestions(ui, { warn: () => undefined }, f.service);
+    void questions.run(stop.signal);
+
+    return { f, instance, requests, questions };
+  }
+
+  test("opens each gate as a form in the home chat and applies the answer", async () => {
+    const { f, instance, requests } = await startFailedGate();
 
     expect(requests).toHaveLength(1);
     const [form] = requests;
@@ -231,14 +245,7 @@ describe("home chat questions", () => {
   });
 
   test("withdraws the form when the gate is decided somewhere else", async () => {
-    const f = fixture();
-    const { instance } = await publish(f, undefined, { kind: "new", title: null });
-    await failCheck(f, instance.instanceId, "ls exited with code 2");
-    const { ui, requests } = fakeUi();
-    const stop = new AbortController();
-    stops.push(stop);
-    const questions = new HomeQuestions(ui, { warn: () => undefined }, f.service);
-    void questions.run(stop.signal);
+    const { f, instance, requests, questions } = await startFailedGate();
     const [gate] = await attention(f, instance.instanceId);
 
     await f.service.resolveAttention({
@@ -258,13 +265,7 @@ describe("home chat questions", () => {
   });
 
   test("keeps runs without a home chat in the panel only", async () => {
-    const f = fixture();
-    const { instance } = await publish(f);
-    await failCheck(f, instance.instanceId, "ls exited with code 2");
-    const { ui, requests } = fakeUi();
-    const stop = new AbortController();
-    stops.push(stop);
-    void new HomeQuestions(ui, { warn: () => undefined }, f.service).run(stop.signal);
+    const { f, instance, requests } = await startFailedGate(false);
 
     expect(requests).toEqual([]);
     expect(await attention(f, instance.instanceId)).toHaveLength(1);

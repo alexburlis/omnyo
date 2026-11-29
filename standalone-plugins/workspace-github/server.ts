@@ -1905,47 +1905,51 @@ export default async function plugin(api: PluginApi) {
     return login;
   }
 
-  const assignableCache = new Map<string, { users: string[]; fetchedAt: number }>();
-  const labelsCache = new Map<string, { labels: string[]; fetchedAt: number }>();
+  const assignableCache = new Map<string, { items: string[]; fetchedAt: number }>();
+  const labelsCache = new Map<string, { items: string[]; fetchedAt: number }>();
 
-  async function getAssignableUsers(repo: string): Promise<string[]> {
-    const cached = assignableCache.get(repo);
+  async function cachedRepoList<T>(
+    cache: Map<string, { items: string[]; fetchedAt: number }>,
+    path: string,
+    schema: z.ZodType<T>,
+    pick: (entry: T) => string,
+  ): Promise<string[]> {
+    const cached = cache.get(path);
 
     if (cached !== undefined && Date.now() - cached.fetchedAt < 10 * 60_000) {
-      return cached.users;
+      return cached.items;
     }
 
-    const raw = await gh(["api", `repos/${repo}/assignees?per_page=100`], 15_000);
-    const entries = z.array(ghLoginSchema).parse(JSON.parse(raw));
+    const raw = await gh(["api", path], 15_000);
 
-    const users = entries
-      .map((entry) => String(entry?.login ?? ""))
-      .filter((login) => login.length > 0)
+    const items = z
+      .array(schema)
+      .parse(JSON.parse(raw))
+      .map(pick)
+      .filter((value) => value.length > 0)
       .sort((a, b) => a.localeCompare(b));
 
-    assignableCache.set(repo, { users, fetchedAt: Date.now() });
+    cache.set(path, { items, fetchedAt: Date.now() });
 
-    return users;
+    return items;
   }
 
-  async function getRepoLabels(repo: string): Promise<string[]> {
-    const cached = labelsCache.get(repo);
+  function getAssignableUsers(repo: string): Promise<string[]> {
+    return cachedRepoList(
+      assignableCache,
+      `repos/${repo}/assignees?per_page=100`,
+      ghLoginSchema,
+      (entry) => String(entry?.login ?? ""),
+    );
+  }
 
-    if (cached !== undefined && Date.now() - cached.fetchedAt < 10 * 60_000) {
-      return cached.labels;
-    }
-
-    const raw = await gh(["api", `repos/${repo}/labels?per_page=100`], 15_000);
-    const entries = z.array(ghLabelSchema).parse(JSON.parse(raw));
-
-    const labels = entries
-      .map((entry) => String(entry?.name ?? "").trim())
-      .filter((name) => name.length > 0)
-      .sort((a, b) => a.localeCompare(b));
-
-    labelsCache.set(repo, { labels, fetchedAt: Date.now() });
-
-    return labels;
+  function getRepoLabels(repo: string): Promise<string[]> {
+    return cachedRepoList(
+      labelsCache,
+      `repos/${repo}/labels?per_page=100`,
+      ghLabelSchema,
+      (entry) => String(entry?.name ?? "").trim(),
+    );
   }
 
   async function getItemActions(
@@ -2064,6 +2068,51 @@ export default async function plugin(api: PluginApi) {
     patchCachedItem(kind, repo, number, { state: state === "closed" ? "CLOSED" : "OPEN" });
 
     return { ok: true };
+  }
+
+  function mapComments(
+    comments:
+      | ReadonlyArray<{
+          author?: { login?: string | null } | null;
+          body: string;
+          createdAt?: string | null;
+        }>
+      | undefined,
+  ) {
+    return (comments ?? []).map((comment) => ({
+      author: String(comment.author?.login ?? ""),
+      body: comment.body,
+      createdAt: String(comment.createdAt ?? ""),
+    }));
+  }
+
+  async function editIssueList(
+    repo: string,
+    number: number,
+    current: string[],
+    next: string[],
+    flag: "assignee" | "label",
+    joined: boolean,
+  ): Promise<boolean> {
+    const add = next.filter((value) => !current.includes(value));
+    const remove = current.filter((value) => !next.includes(value));
+
+    if (add.length === 0 && remove.length === 0) return false;
+    const args = ["issue", "edit", String(number), "-R", repo];
+
+    if (joined) {
+      if (add.length > 0) args.push(`--add-${flag}`, add.join(","));
+
+      if (remove.length > 0) args.push(`--remove-${flag}`, remove.join(","));
+    } else {
+      for (const value of add) args.push(`--add-${flag}`, value);
+
+      for (const value of remove) args.push(`--remove-${flag}`, value);
+    }
+
+    await gh(args);
+
+    return true;
   }
 
   api.rpc.register(githubRpcContract, {
@@ -2221,17 +2270,10 @@ export default async function plugin(api: PluginApi) {
     async setAssignees({ repo, number, assignees }): Promise<{ ok: true; assignees: string[] }> {
       const next = [...new Set(assignees)];
       const current = getCachedItem("issue", repo, number)?.assignees ?? [];
-      const add = next.filter((login) => !current.includes(login));
-      const remove = current.filter((login) => !next.includes(login));
 
-      if (add.length === 0 && remove.length === 0) return { ok: true, assignees: next };
-      const args = ["issue", "edit", String(number), "-R", repo];
-
-      if (add.length > 0) args.push("--add-assignee", add.join(","));
-
-      if (remove.length > 0) args.push("--remove-assignee", remove.join(","));
-      await gh(args);
-      patchCachedItem("issue", repo, number, { assignees: next });
+      if (await editIssueList(repo, number, current, next, "assignee", true)) {
+        patchCachedItem("issue", repo, number, { assignees: next });
+      }
 
       return { ok: true, assignees: next };
     },
@@ -2252,17 +2294,9 @@ export default async function plugin(api: PluginApi) {
         .map((label) => String(label?.name ?? "").trim())
         .filter((label) => label.length > 0);
 
-      const add = next.filter((label) => !current.includes(label));
-      const remove = current.filter((label) => !next.includes(label));
-
-      if (add.length === 0 && remove.length === 0) return { ok: true, labels: next };
-      const args = ["issue", "edit", String(number), "-R", repo];
-
-      for (const label of add) args.push("--add-label", label);
-
-      for (const label of remove) args.push("--remove-label", label);
-      await gh(args);
-      patchCachedItem("issue", repo, number, { labels: next });
+      if (await editIssueList(repo, number, current, next, "label", false)) {
+        patchCachedItem("issue", repo, number, { labels: next });
+      }
 
       return { ok: true, labels: next };
     },
@@ -2292,11 +2326,7 @@ export default async function plugin(api: PluginApi) {
           assignees: (detail.assignees ?? []).map((user) => String(user?.login ?? "")),
           url: String(detail.url ?? ""),
           updatedAt: String(detail.updatedAt ?? ""),
-          comments: (detail.comments ?? []).map((comment) => ({
-            author: String(comment.author?.login ?? ""),
-            body: comment.body,
-            createdAt: String(comment.createdAt ?? ""),
-          })),
+          comments: mapComments(detail.comments),
         },
       };
     },
@@ -2435,11 +2465,7 @@ export default async function plugin(api: PluginApi) {
             .map((entry) => String(entry.login ?? entry.name ?? entry.slug ?? ""))
             .filter((name) => name.length > 0),
           checks,
-          comments: (view.comments ?? []).map((comment) => ({
-            author: String(comment.author?.login ?? ""),
-            body: comment.body,
-            createdAt: String(comment.createdAt ?? ""),
-          })),
+          comments: mapComments(view.comments),
           reviews: (view.reviews ?? []).map((review) => ({
             author: String(review.author?.login ?? ""),
             state: String(review.state ?? ""),
@@ -2575,6 +2601,27 @@ export default async function plugin(api: PluginApi) {
     return { repo: match[1], number: Number(match[2]) };
   }
 
+  function formatMentionBody(
+    noun: string,
+    repo: string,
+    number: number,
+    fields: { title: string; state: string; author: string; url: string; body: string },
+    footer?: string,
+  ) {
+    const lines = [
+      `# GitHub ${noun} ${repo}#${number}: ${fields.title}`,
+      "",
+      `State: ${fields.state} · Author: ${fields.author}`,
+      `URL: ${fields.url}`,
+      "",
+      fields.body.length > 0 ? fields.body : "(no description)",
+    ];
+
+    if (footer !== undefined) lines.push("", footer);
+
+    return { context: lines.join("\n") };
+  }
+
   async function mentionContext(
     kind: "issue" | "pr",
     itemId: string,
@@ -2584,83 +2631,46 @@ export default async function plugin(api: PluginApi) {
 
     try {
       const raw = await gh(
-        kind === "pr"
-          ? [
-              "pr",
-              "view",
-              String(number),
-              "-R",
-              repo,
-              "--json",
-              "number,title,body,state,author,url",
-            ]
-          : [
-              "issue",
-              "view",
-              String(number),
-              "-R",
-              repo,
-              "--json",
-              "number,title,body,state,author,url",
-            ],
+        [kind, "view", String(number), "-R", repo, "--json", "number,title,body,state,author,url"],
         15_000,
       );
 
       const detail = ghListEntrySchema.parse(JSON.parse(raw));
 
-      return {
-        context: [
-          `# GitHub ${noun} ${repo}#${number}: ${String(detail.title ?? "")}`,
-          "",
-          `State: ${String(detail.state ?? "")} · Author: ${String(detail.author?.login ?? "")}`,
-          `URL: ${String(detail.url ?? "")}`,
-          "",
-          detail.body.length > 0 ? detail.body : "(no description)",
-          "",
-          `For full comments/diff run: gh ${kind === "pr" ? "pr" : "issue"} view ${number} -R ${repo} --comments`,
-        ].join("\n"),
-      };
+      return formatMentionBody(
+        noun,
+        repo,
+        number,
+        {
+          title: String(detail.title ?? ""),
+          state: String(detail.state ?? ""),
+          author: String(detail.author?.login ?? ""),
+          url: String(detail.url ?? ""),
+          body: detail.body,
+        },
+        `For full comments/diff run: gh ${kind} view ${number} -R ${repo} --comments`,
+      );
     } catch (error) {
       const cached = getCachedItem(kind, repo, number);
 
       if (cached === null) throw error instanceof Error ? error : new Error(String(error));
 
-      return {
-        context: [
-          `# GitHub ${noun} ${repo}#${number}: ${cached.title}`,
-          "",
-          `State: ${cached.state} · Author: ${cached.author}`,
-          `URL: ${cached.url}`,
-          "",
-          cached.body.length > 0 ? cached.body : "(no description)",
-        ].join("\n"),
-      };
+      return formatMentionBody(noun, repo, number, cached);
     }
   }
 
-  api.ui.registerMentionProvider({
-    id: "issue",
-    label: "GitHub issues",
-    triggers: ["@", "#"],
-    search({ query }) {
-      return mentionItems("issue", query);
-    },
-    resolve(itemId) {
-      return mentionContext("issue", itemId);
-    },
-  });
-
-  api.ui.registerMentionProvider({
-    id: "pr",
-    label: "GitHub pull requests",
-    triggers: ["@", "#"],
-    search({ query }) {
-      return mentionItems("pr", query);
-    },
-    resolve(itemId) {
-      return mentionContext("pr", itemId);
-    },
-  });
+  for (const [id, label] of [
+    ["issue", "GitHub issues"],
+    ["pr", "GitHub pull requests"],
+  ] as const) {
+    api.ui.registerMentionProvider({
+      id,
+      label,
+      triggers: ["@", "#"],
+      search: ({ query }) => mentionItems(id, query),
+      resolve: (itemId) => mentionContext(id, itemId),
+    });
+  }
 
   async function guarded(run: () => Promise<PluginCliResult>): Promise<PluginCliResult> {
     try {

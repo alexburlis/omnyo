@@ -1,3 +1,10 @@
+import { sendTextMessage } from "../../helpers/api.js";
+import {
+  waitForHostConnected,
+  waitForHostDisconnected,
+  waitForThreadOutputContaining,
+  waitForThreadStatus,
+} from "../../helpers/assertions.js";
 import {
   createProjectFixture,
   createReadyHostThread,
@@ -49,4 +56,39 @@ export async function createRecoveryThread(
     timeoutMs: DEFAULT_TIMEOUT_MS,
     workspace,
   });
+}
+
+export async function sendAndWaitIdle(
+  harness: IntegrationHarness,
+  threadId: string,
+  text: string,
+): Promise<void> {
+  await sendTextMessage(harness.api, threadId, { text });
+  await waitForThreadOutputContaining(
+    harness.api,
+    threadId,
+    text,
+    TURN_TIMEOUT_MS,
+  );
+  await waitForThreadStatus(harness.api, threadId, "idle", TURN_TIMEOUT_MS);
+}
+
+export async function restartAndWaitConnected(
+  harness: IntegrationHarness,
+  mode: "graceful" | "crash",
+  reason = "restart",
+): Promise<void> {
+  if (mode === "graceful") {
+    await harness.shutdownDaemon(reason);
+  } else {
+    await harness.crashDaemon();
+  }
+
+  await waitForHostDisconnected(
+    harness.api,
+    harness.hostId,
+    HOST_OFFLINE_TIMEOUT_MS,
+  );
+  await harness.startDaemon();
+  await waitForHostConnected(harness.api, RECOVERY_TIMEOUT_MS);
 }

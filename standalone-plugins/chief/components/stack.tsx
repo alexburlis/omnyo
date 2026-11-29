@@ -18,9 +18,18 @@ import {
 } from "./deck-logic.ts";
 import { AnswerPicker, SnoozeMenu } from "./picker.tsx";
 import { SwipeCard } from "./swipe.tsx";
-import { Button, Kbd } from "./ui/button.tsx";
+import { Button } from "@omnyo/shared-ui/button";
+
 import type { CardOperations } from "./use-card-operations.ts";
 import type { FailedAnswer } from "./use-deck-actions.ts";
+
+function Kbd({ children }: { children: string }) {
+  return (
+    <kbd className="rounded border border-current px-1 font-mono text-2xs text-current opacity-70 pointer-coarse:hidden">
+      {children}
+    </kbd>
+  );
+}
 
 type Panel =
   | { kind: "none" }

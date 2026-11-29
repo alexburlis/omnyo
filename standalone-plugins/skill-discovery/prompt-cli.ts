@@ -1,7 +1,64 @@
-import { cliCommand, PluginCliError } from "@omnyo/plugin-sdk";
-import type { createPromptService } from "./prompt-service";
+import { cliCommand, PluginCliError, type ComposerDraft, type PluginApi } from "@omnyo/plugin-sdk";
+import { promptLibraryRpcContract, type SearchPromptsInput } from "./prompt-contract.ts";
 
-export function promptCommands(prompts: ReturnType<typeof createPromptService>) {
+const PROMPT_LIBRARY_PLUGIN_ID = "omnyo--prompt-library";
+
+export function createPromptLibraryProxy(api: PluginApi) {
+  return {
+    listStarred: async () =>
+      promptLibraryRpcContract.listStarred.output.parse(
+        await api.sdk.plugins.callRpc({
+          pluginId: PROMPT_LIBRARY_PLUGIN_ID,
+          method: "listStarred",
+          input: null,
+          outputSchema: promptLibraryRpcContract.listStarred.output,
+        }),
+      ),
+    search: async (input: SearchPromptsInput) =>
+      promptLibraryRpcContract.search.output.parse(
+        await api.sdk.plugins.callRpc({
+          pluginId: PROMPT_LIBRARY_PLUGIN_ID,
+          method: "search",
+          input,
+          outputSchema: promptLibraryRpcContract.search.output,
+        }),
+      ),
+    star: async ({ prompt }: { prompt: ComposerDraft }) =>
+      promptLibraryRpcContract.star.output.parse(
+        await api.sdk.plugins.callRpc({
+          pluginId: PROMPT_LIBRARY_PLUGIN_ID,
+          method: "star",
+          input: {
+            prompt: {
+              text: prompt.text,
+              mentions: prompt.mentions.map((mention) => ({ ...mention })),
+            },
+          },
+          outputSchema: promptLibraryRpcContract.star.output,
+        }),
+      ),
+    unstar: async (input: { id: string }) =>
+      promptLibraryRpcContract.unstar.output.parse(
+        await api.sdk.plugins.callRpc({
+          pluginId: PROMPT_LIBRARY_PLUGIN_ID,
+          method: "unstar",
+          input,
+          outputSchema: promptLibraryRpcContract.unstar.output,
+        }),
+      ),
+    markUsed: async (input: { id: string }) =>
+      promptLibraryRpcContract.markUsed.output.parse(
+        await api.sdk.plugins.callRpc({
+          pluginId: PROMPT_LIBRARY_PLUGIN_ID,
+          method: "markUsed",
+          input,
+          outputSchema: promptLibraryRpcContract.markUsed.output,
+        }),
+      ),
+  };
+}
+
+export function promptCommands(prompts: ReturnType<typeof createPromptLibraryProxy>) {
   return {
     "prompt-search": cliCommand({
       summary: "Search saved prompts and your prompt history",

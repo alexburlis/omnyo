@@ -1,4 +1,4 @@
-import { Button } from "./ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 import { StatsChart } from "./stats-chart";
 import { StatsFabric } from "./stats-fabric";
 
@@ -7,7 +7,9 @@ interface StatsSkeletonProps {
 }
 
 function SkeletonBar() {
-  return <span aria-hidden="true" className="stats-skeleton-line" />;
+  return (
+    <span aria-hidden="true" className="block mt-[5px] h-[7px] w-3/5 rounded-[3px] bg-muted" />
+  );
 }
 
 export function StatsSkeleton({ view }: StatsSkeletonProps) {
@@ -59,8 +61,8 @@ export function StatsSkeleton({ view }: StatsSkeletonProps) {
           <h2 className="text-base font-semibold">Coverage & storage</h2>
         </div>
         <div
-          data-testid="stats-health-facts"
-          className="stats-health-facts stats-surface grid gap-x-8 py-2 sm:grid-cols-2"
+          data-testid="px-[22px]"
+          className="px-[22px] stats-surface grid gap-x-8 py-2 sm:grid-cols-2"
         >
           {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((item) => (
             <div
@@ -72,8 +74,8 @@ export function StatsSkeleton({ view }: StatsSkeletonProps) {
           ))}
         </div>
         <div
-          data-testid="stats-health-retention"
-          className="stats-health-retention stats-surface"
+          data-testid="h-[320px] overflow-auto"
+          className="h-[320px] overflow-auto stats-surface"
           style={{ scrollbarGutter: "stable" }}
         >
           <h3>Retention</h3>
@@ -82,8 +84,8 @@ export function StatsSkeleton({ view }: StatsSkeletonProps) {
           </div>
         </div>
         <div
-          data-testid="stats-health-accounts"
-          className="stats-health-accounts stats-surface"
+          data-testid="h-64 overflow-auto"
+          className="h-64 overflow-auto stats-surface"
           style={{ scrollbarGutter: "stable" }}
         >
           <h3>Account attribution</h3>
@@ -95,7 +97,7 @@ export function StatsSkeleton({ view }: StatsSkeletonProps) {
     );
 
   return (
-    <div aria-label="Loading local Stats" className="stats-overview">
+    <div aria-label="Loading local Stats" className="flex flex-col gap-5">
       <div data-testid="stats-range-totals" className="stats-range-totals stats-surface">
         {[0, 1, 2, 3, 4].map((item) => (
           <span key={item}>
@@ -112,7 +114,7 @@ export function StatsSkeleton({ view }: StatsSkeletonProps) {
         <div className="stats-section-heading stats-breakdown-heading">
           <SkeletonBar />
         </div>
-        <div className="stats-breakdown-scroll">
+        <div className="h-[340px] mt-3 overflow-auto [scrollbar-gutter:stable]">
           <div className="flex flex-col gap-6 py-2">
             {[0, 1, 2, 3, 4, 5, 6, 7].map((item) => (
               <SkeletonBar key={item} />

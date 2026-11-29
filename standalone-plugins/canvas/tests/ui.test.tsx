@@ -28,7 +28,7 @@ import { renderReportSchema } from "../workspace-contract";
 import { frameDocument } from "../lib/frame-document";
 import { BoardView, CanvasPanel } from "../components/panel";
 import { useWorkspaceEditor } from "../components/workspace-data";
-import { COMPACT_VIEWPORT_QUERY } from "../ui/components/ui/hooks/use-compact-viewport";
+import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 const originalResizeObserver = globalThis.ResizeObserver;
 
@@ -168,6 +168,10 @@ function boardFor(threadId: string): Board {
   };
 }
 
+const outsideChatFixture = () => {
+  throw new Error("Project canvas is outside this chat-board fixture");
+};
+
 function rpc(mode: () => CanvasMode): PluginRpcTestHandlers<CanvasRpcContract> {
   return {
     "project.unseen": () => ({ sectionIds: [] }),
@@ -178,63 +182,25 @@ function rpc(mode: () => CanvasMode): PluginRpcTestHandlers<CanvasRpcContract> {
     "project.boards": () => [],
     "project.boardProject": () => ({ projectId: "proj_1" }),
     "project.info": () => ({ name: "Test project" }),
-    "project.get": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.section.create": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.section.update": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.section.move": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.section.archive": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.section.restore": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.view.put": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.view.remove": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.view.reorder": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.view.home": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.chat.put": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.chat.move": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.chat.resolve": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.adopt": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.return": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.join": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.journal": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.redo": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
-    "project.undo": () => {
-      throw new Error("Project canvas is outside this chat-board fixture");
-    },
+    "project.get": outsideChatFixture,
+    "project.section.create": outsideChatFixture,
+    "project.section.update": outsideChatFixture,
+    "project.section.move": outsideChatFixture,
+    "project.section.archive": outsideChatFixture,
+    "project.section.restore": outsideChatFixture,
+    "project.view.put": outsideChatFixture,
+    "project.view.remove": outsideChatFixture,
+    "project.view.reorder": outsideChatFixture,
+    "project.view.home": outsideChatFixture,
+    "project.chat.put": outsideChatFixture,
+    "project.chat.move": outsideChatFixture,
+    "project.chat.resolve": outsideChatFixture,
+    "project.adopt": outsideChatFixture,
+    "project.return": outsideChatFixture,
+    "project.join": outsideChatFixture,
+    "project.journal": outsideChatFixture,
+    "project.redo": outsideChatFixture,
+    "project.undo": outsideChatFixture,
 
     "node.add": () => ({ revision: 4, changeId: "4", added: ["n1"] }),
     "node.duplicate": () => ({ revision: 4, changeId: "4", id: "n1" }),
@@ -344,13 +310,29 @@ describe("registration", () => {
   });
 });
 
+function renderPanel(
+  threadId: string,
+  options: {
+    rpc?: PluginRpcTestHandlers<CanvasRpcContract>;
+    draft?: string;
+    withComposer?: boolean;
+  } = {},
+) {
+  return renderSlot(
+    { component: CanvasPanel },
+    { threadId, params: null },
+    {
+      pluginId: "canvas",
+      rpc: options.rpc ?? rpc(() => on),
+      composer:
+        options.withComposer === false ? undefined : threadComposer(threadId, options.draft ?? ""),
+    },
+  );
+}
+
 describe("side panel", () => {
   it("shows the board, its changes and links for a Canvas chat", async () => {
-    renderSlot(
-      { component: CanvasPanel },
-      { threadId: "thr_board", params: null },
-      { pluginId: "canvas", rpc: rpc(() => on), composer: threadComposer("thr_board") },
-    );
+    renderPanel("thr_board");
 
     expect(await screen.findByText("Thread list under 1 s")).toBeTruthy();
     expect(screen.getByText("Investigate")).toBeTruthy();
@@ -394,11 +376,7 @@ describe("side panel", () => {
   });
 
   it("zooms on pinch around the pointer and pans with two-finger scroll", async () => {
-    renderSlot(
-      { component: CanvasPanel },
-      { threadId: "thr_zoom", params: null },
-      { pluginId: "canvas", rpc: rpc(() => on), composer: threadComposer("thr_zoom") },
-    );
+    renderPanel("thr_zoom");
 
     await screen.findByText("Thread list under 1 s");
 
@@ -423,13 +401,7 @@ describe("side panel", () => {
   it("dismisses the compact full-screen board when the desktop panel takes over", async () => {
     compact = true;
 
-    const options = {
-      pluginId: "canvas",
-      rpc: rpc(() => on),
-      composer: threadComposer("thr_full"),
-    };
-
-    renderSlot({ component: CanvasPanel }, { threadId: "thr_full", params: null }, options);
+    renderPanel("thr_full");
 
     await screen.findByRole("region", { name: "Decide" });
     expect(screen.queryByRole("dialog", { name: "Canvas" })).toBeNull();
@@ -464,13 +436,7 @@ describe("side panel", () => {
   it("opens the zoomable board from a compact outline and returns to the outline", async () => {
     compact = true;
 
-    const options = {
-      pluginId: "canvas",
-      rpc: rpc(() => on),
-      composer: threadComposer("thr_mobile_full"),
-    };
-
-    renderSlot({ component: CanvasPanel }, { threadId: "thr_mobile_full", params: null }, options);
+    renderPanel("thr_mobile_full");
 
     expect(await screen.findByRole("region", { name: "Decide" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: /^Canvas board/u })).toBeNull();
@@ -489,15 +455,7 @@ describe("side panel", () => {
   });
 
   it("sends a decision through the thread composer and restores the draft", async () => {
-    const view = renderSlot(
-      { component: CanvasPanel },
-      { threadId: "thr_decide", params: null },
-      {
-        pluginId: "canvas",
-        rpc: rpc(() => on),
-        composer: threadComposer("thr_decide", "half-typed note"),
-      },
-    );
+    const view = renderPanel("thr_decide", { draft: "half-typed note" });
 
     fireEvent.click(await screen.findByRole("button", { name: /Batch query/u }));
 
@@ -876,18 +834,25 @@ describe("composer + menu", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
 
+  function renderModeMenu(
+    mode: () => CanvasMode,
+    composer?: ReturnType<typeof threadComposer>,
+    openThreadPanel?: () => boolean,
+  ) {
+    return renderSlot(
+      { component: CanvasModeMenu },
+      {},
+      { pluginId: "canvas", rpc: rpc(mode), composer, openThreadPanel },
+    );
+  }
+
   it("opens the board again when returning after turning Canvas on", async () => {
     let mode = off;
 
-    const toggle = renderSlot(
-      { component: CanvasModeMenu },
-      {},
-      {
-        pluginId: "canvas",
-        rpc: rpc(() => mode),
-        composer: threadComposer("thr_closed"),
-        openThreadPanel: () => true,
-      },
+    const toggle = renderModeMenu(
+      () => mode,
+      threadComposer("thr_closed"),
+      () => true,
     );
 
     const button = await screen.findByRole("switch", { name: "Canvas" });
@@ -913,11 +878,7 @@ describe("composer + menu", () => {
   it("adds the pill without covering the chat on a phone", async () => {
     compact = true;
 
-    const view = renderSlot(
-      { component: CanvasModeMenu },
-      {},
-      { pluginId: "canvas", rpc: rpc(() => off), composer: threadComposer("thr_toggle_phone") },
-    );
+    const view = renderModeMenu(() => off, threadComposer("thr_toggle_phone"));
 
     const toggle = await screen.findByRole("switch", { name: "Canvas" });
 
@@ -929,11 +890,7 @@ describe("composer + menu", () => {
   });
 
   it("turns Canvas off in a Canvas chat", async () => {
-    const view = renderSlot(
-      { component: CanvasModeMenu },
-      {},
-      { pluginId: "canvas", rpc: rpc(() => on), composer: threadComposer("thr_toggle_off") },
-    );
+    const view = renderModeMenu(() => on, threadComposer("thr_toggle_off"));
 
     const toggle = await screen.findByRole("switch", { name: "Canvas" });
 
@@ -1353,11 +1310,7 @@ describe("explicit render verification", () => {
     };
 
     try {
-      const view = renderSlot(
-        { component: CanvasPanel },
-        { threadId, params: null },
-        { pluginId: "canvas", rpc: handlers },
-      );
+      const view = renderPanel(threadId, { rpc: handlers, withComposer: false });
 
       fireEvent.pointerDown(await within(view.container).findByText("Thread list under 1 s"));
       fireEvent.click(within(view.container).getByRole("button", { name: "Inspect" }));
@@ -1412,11 +1365,7 @@ describe("explicit render verification", () => {
       "node.verify": verify,
     };
 
-    const view = renderSlot(
-      { component: CanvasPanel },
-      { threadId: "thr_verify_missing", params: null },
-      { pluginId: "canvas", rpc: handlers },
-    );
+    const view = renderPanel("thr_verify_missing", { rpc: handlers, withComposer: false });
 
     fireEvent.pointerDown(await within(view.container).findByText("Thread list under 1 s"));
     fireEvent.click(within(view.container).getByRole("button", { name: "Inspect" }));

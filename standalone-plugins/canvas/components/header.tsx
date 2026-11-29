@@ -8,7 +8,7 @@ import {
   type PluginThreadActionRegistration,
   type PluginThreadHeaderActionProps,
 } from "@omnyo/plugin-sdk/app";
-import { useIsCompactViewport } from "../ui/components/ui/hooks/use-compact-viewport";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { panelAction } from "./thread-panel-action";
 import { useCanvasState } from "./thread-data";
 
@@ -81,9 +81,14 @@ export function CanvasHeaderButton({ threadId, isCompactViewport }: PluginThread
       title="Open the board beside this chat"
       onClick={open}
     >
-      <Icon name="GridView" className="cnv-toggle-icon" aria-hidden />
+      <Icon name="GridView" className="w-3.5 h-3.5 flex-none" aria-hidden />
       {isCompactViewport ? null : <span>Canvas</span>}
-      {unseen ? <span className="cnv-dot" aria-hidden="true" /> : null}
+      {unseen ? (
+        <span
+          className="absolute -top-0.5 -right-0.5 w-2 h-2 border-2 border-background rounded-full bg-attention"
+          aria-hidden="true"
+        />
+      ) : null}
     </button>
   );
 }

@@ -49,7 +49,7 @@ export function OnYouChip() {
 
   return (
     <div className="ct-on-you" role="status">
-      <span className="ct-on-you-text">On you: {match.event}</span>
+      <span className="min-w-0 truncate">On you: {match.event}</span>
       {plain ? (
         <button type="button" className="ct-on-you-action" onClick={sendThere}>
           Send there instead
@@ -64,7 +64,9 @@ export function OnYouChip() {
         </button>
       )}
       {failed?.waitId === match.waitId && failed.text === composer.text ? (
-        <span className="ct-on-you-error">Not sent; your draft is still here.</span>
+        <span className="text-[var(--destructive,var(--foreground))]">
+          Not sent; your draft is still here.
+        </span>
       ) : null}
       <button
         type="button"

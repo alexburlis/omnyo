@@ -1,4 +1,5 @@
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import { Button } from "@omnyo/shared-ui/button";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -835,7 +836,7 @@ export function Canvas(props: CanvasProps) {
           }}
         >
           <svg
-            className="stm-edges"
+            className="absolute overflow-visible"
             width={world.x + world.width + 400}
             height={world.y + world.height + 400}
             aria-hidden="true"
@@ -869,7 +870,7 @@ export function Canvas(props: CanvasProps) {
                   className={`stm-edge stm-edge--${visual}${selected ? " stm-edge--selected" : ""}${diffMark === undefined ? "" : ` stm-edge--diff-${diffMark}`}${problem === "error" ? " stm-edge--problem" : ""}`}
                 >
                   <path
-                    className="stm-edge-hit"
+                    className="fill-none stroke-transparent stroke-[12] cursor-pointer pointer-events-stroke"
                     d={pathData(edge.points)}
                     onClick={() => interactive && onSelect({ kind: "transition", id: edge.id })}
                   />
@@ -958,14 +959,16 @@ export function Canvas(props: CanvasProps) {
                 }}
                 onDoubleClick={() => editable && edit.onRename(state.id)}
               >
-                <span className="stm-node-head">
+                <span className="flex items-center gap-1.5 min-w-0">
                   <Icon
                     name={KIND_ICON[state.kind]}
                     fallback="Circle"
                     className="stm-node-glyph"
                     aria-hidden
                   />
-                  <span className="stm-node-title">{state.title}</span>
+                  <span className="flex-1 min-w-0 text-sm font-semibold overflow-hidden text-ellipsis whitespace-nowrap">
+                    {state.title}
+                  </span>
                   <NodeBadges state={state} status={status} problem={problem} diff={diffMark} />
                 </span>
                 <span className="stm-node-sub">{stateSubtitle(state)}</span>
@@ -995,21 +998,26 @@ export function Canvas(props: CanvasProps) {
         </div>
         {definition.states.length === 0 && editable ? (
           <div className="stm-canvas-hint">
-            <p className="stm-canvas-hint-title">Add your first state</p>
-            <button
-              type="button"
+            <p className="m-0 font-medium">Add your first state</p>
+            <Button
+              variant="default"
+              size="sm"
               className="stm-button stm-button--primary"
               onClick={() => setAddMenu(true)}
             >
               Add state
-            </button>
+            </Button>
           </div>
         ) : null}
       </div>
       {interactive ? (
-        <div className="stm-canvas-toolbar" role="toolbar" aria-label="Canvas">
+        <div
+          className="absolute left-2 top-2 flex items-center gap-0.5 p-0.5 rounded-lg border border-border bg-popover"
+          role="toolbar"
+          aria-label="Canvas"
+        >
           {editable ? (
-            <div className="stm-menu-anchor">
+            <div className="relative">
               <button
                 type="button"
                 className="stm-tool"
@@ -1021,7 +1029,11 @@ export function Canvas(props: CanvasProps) {
                 <span>Add state</span>
               </button>
               {addMenu ? (
-                <div className="stm-menu" role="menu" aria-label="Add state">
+                <div
+                  className="absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground"
+                  role="menu"
+                  aria-label="Add state"
+                >
                   {STATE_KINDS.map((kind) => (
                     <button
                       key={kind}
@@ -1038,7 +1050,9 @@ export function Canvas(props: CanvasProps) {
                     >
                       <Icon name={KIND_ICON[kind]} fallback="Circle" aria-hidden />
                       <span>{KIND_LABEL[kind]}</span>
-                      <kbd className="stm-kbd">N {KIND_SHORTCUT[kind].toUpperCase()}</kbd>
+                      <kbd className="ml-auto px-1 rounded border border-border font-mono text-2xs text-muted-foreground">
+                        N {KIND_SHORTCUT[kind].toUpperCase()}
+                      </kbd>
                     </button>
                   ))}
                 </div>
@@ -1114,7 +1128,10 @@ export function Canvas(props: CanvasProps) {
       ) : null}
       {showHelp ? <ShortcutHelp editable={editable} onClose={() => setShowHelp(false)} /> : null}
       {connect !== null && connect.pointer === null ? (
-        <p className="stm-canvas-status" role="status">
+        <p
+          className="absolute left-1/2 bottom-2 -translate-x-1/2 m-0 px-2 py-1 rounded-md bg-popover border border-border text-xs"
+          role="status"
+        >
           Choose a target with the arrow keys, then press Enter. Esc cancels.
         </p>
       ) : null}
@@ -1251,7 +1268,7 @@ function NodeBadges({
   if (badges.length === 0) return null;
 
   return (
-    <span className="stm-node-badges">
+    <span className="inline-flex gap-0.5 shrink-0">
       {badges.slice(0, 3).map((badge) => (
         <span key={badge.key} className={`stm-badge stm-badge--${badge.key}`} title={badge.label}>
           <Icon name={badge.icon} fallback="Circle" aria-label={badge.label} />
@@ -1285,18 +1302,24 @@ function ShortcutHelp({ editable, onClose }: { editable: boolean; onClose(): voi
     );
 
   return (
-    <div className="stm-popover stm-shortcuts" role="dialog" aria-label="Keyboard shortcuts">
-      <div className="stm-popover-head">
-        <h3 className="stm-h3">Keyboard shortcuts</h3>
+    <div
+      className="absolute right-2 top-12 z-20 w-80 max-h-[calc(100%-64px)] overflow-auto p-3 rounded-[10px] border border-border bg-popover stm-shortcuts"
+      role="dialog"
+      aria-label="Keyboard shortcuts"
+    >
+      <div className="flex items-center justify-between mb-2">
+        <h3 className="m-0 text-sm font-medium">Keyboard shortcuts</h3>
         <button type="button" className="stm-tool" aria-label="Close" onClick={onClose}>
           <Icon name="CircleX" aria-hidden />
         </button>
       </div>
-      <dl className="stm-shortcut-list">
+      <dl className="m-0 flex flex-col gap-1.5">
         {rows.map(([keys, text]) => (
           <div key={keys} className="stm-shortcut-row">
             <dt>
-              <kbd className="stm-kbd">{keys}</kbd>
+              <kbd className="ml-auto px-1 rounded border border-border font-mono text-2xs text-muted-foreground">
+                {keys}
+              </kbd>
             </dt>
             <dd>{text}</dd>
           </div>

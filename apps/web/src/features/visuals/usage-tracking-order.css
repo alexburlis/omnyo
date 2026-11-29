@@ -317,14 +317,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fv-usage-tracking-order *,
-  .fv-usage-tracking-order *::before,
-  .fv-usage-tracking-order *::after {
-    animation: none !important;
-  }
-}
-
 @container (max-width: 520px) {
   .fv-usage-tracking-order {
     padding: 1.2em 1.4em;

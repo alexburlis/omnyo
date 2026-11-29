@@ -38,6 +38,22 @@ export interface GoldenFile {
   userOnly: GoldenSection;
 }
 
+interface GoldenSectionDelta {
+  omitCommands?: string[];
+  addCommands?: GoldenCommand[];
+  omitSkills?: string[];
+  addSkills?: GoldenSkill[];
+}
+
+interface GoldenVariantPatch {
+  extends: string;
+  providerId: string;
+  variant: string;
+  replaceFilePaths?: Array<[string, string]>;
+  workspace?: GoldenSectionDelta;
+  userOnly?: GoldenSectionDelta;
+}
+
 export type ApplyEnv = (
   env: Readonly<Record<string, string | undefined>>,
 ) => () => void;
@@ -86,37 +102,45 @@ function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+function sortCommands(commands: GoldenCommand[]): GoldenCommand[] {
+  return [...commands].sort(
+    (left, right) =>
+      compareStrings(left.name, right.name) ||
+      compareStrings(JSON.stringify(left), JSON.stringify(right)),
+  );
+}
+
+function sortSkills(skills: GoldenSkill[]): GoldenSkill[] {
+  return [...skills].sort(
+    (left, right) =>
+      compareStrings(left.name, right.name) ||
+      compareStrings(left.filePath, right.filePath),
+  );
+}
+
 function projectSection(
   output: PipelineOutput,
   paths: FixturePaths,
 ): GoldenSection {
-  const commands = output.commands
-    .map((command) => ({
+  const commands = sortCommands(
+    output.commands.map((command) => ({
       name: command.name,
       source: command.source,
       origin: command.origin,
       description: command.description,
       argumentHint: command.argumentHint,
-    }))
-    .sort(
-      (left, right) =>
-        compareStrings(left.name, right.name) ||
-        compareStrings(JSON.stringify(left), JSON.stringify(right)),
-    );
+    })),
+  );
 
-  const skills = output.skills
-    .map((skill) => ({
+  const skills = sortSkills(
+    output.skills.map((skill) => ({
       name: skill.name,
       description: skill.description,
       filePath: placeholderPath(skill.filePath, paths),
       rootKind: skill.rootKind,
       linked: skill.linked,
-    }))
-    .sort(
-      (left, right) =>
-        compareStrings(left.name, right.name) ||
-        compareStrings(left.filePath, right.filePath),
-    );
+    })),
+  );
 
   return { commands, skills };
 }
@@ -203,10 +227,65 @@ export function goldenFilePath(variant: FixtureVariant): string {
   return path.join(GOLDENS_DIR, `${variant.providerId}${suffix}.json`);
 }
 
-export async function readGolden(variant: FixtureVariant): Promise<GoldenFile> {
-  const content = await fs.readFile(goldenFilePath(variant), "utf8");
+function applySectionDelta(
+  section: GoldenSection,
+  replaceFilePaths: Array<[string, string]>,
+  delta: GoldenSectionDelta | undefined,
+): GoldenSection {
+  const omitCommands = new Set(delta?.omitCommands ?? []);
+  const omitSkills = new Set(delta?.omitSkills ?? []);
 
-  return JSON.parse(content) as GoldenFile;
+  const commands = sortCommands([
+    ...section.commands.filter(
+      (cmd) =>
+        !omitCommands.has(cmd.name) &&
+        !omitCommands.has(`${cmd.name}@${cmd.origin}`),
+    ),
+    ...(delta?.addCommands ?? []),
+  ]);
+
+  const mappedSkills = section.skills.map((skill) => {
+    let filePath = skill.filePath;
+
+    for (const [from, to] of replaceFilePaths) {
+      filePath = filePath.split(from).join(to);
+    }
+
+    return filePath === skill.filePath ? skill : { ...skill, filePath };
+  });
+
+  const skills = sortSkills([
+    ...mappedSkills.filter(
+      (skill) =>
+        !omitSkills.has(skill.name) &&
+        !omitSkills.has(`${skill.name}@${skill.filePath}`),
+    ),
+    ...(delta?.addSkills ?? []),
+  ]);
+
+  return { commands, skills };
+}
+
+async function readGoldenFile(filePath: string): Promise<GoldenFile> {
+  const raw = JSON.parse(await fs.readFile(filePath, "utf8")) as
+    | GoldenFile
+    | GoldenVariantPatch;
+
+  if (!("extends" in raw)) return raw;
+
+  const base = await readGoldenFile(path.join(GOLDENS_DIR, raw.extends));
+  const replacements = raw.replaceFilePaths ?? [];
+
+  return {
+    providerId: raw.providerId,
+    variant: raw.variant,
+    workspace: applySectionDelta(base.workspace, replacements, raw.workspace),
+    userOnly: applySectionDelta(base.userOnly, replacements, raw.userOnly),
+  };
+}
+
+export async function readGolden(variant: FixtureVariant): Promise<GoldenFile> {
+  return readGoldenFile(goldenFilePath(variant));
 }
 
 export async function writeGolden(

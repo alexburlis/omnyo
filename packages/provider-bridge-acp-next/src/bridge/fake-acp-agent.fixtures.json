@@ -1,0 +1,79 @@
+{
+  "cursorModels": {
+    "parameterized": [
+      { "value": "default", "name": "Auto" },
+      { "value": "composer-2.5", "name": "Composer 2.5" },
+      { "value": "grok-4.6", "name": "Cursor Grok 4.6" },
+      { "value": "grok-4.5", "name": "Cursor Grok 4.5" },
+      { "value": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6" }
+    ],
+    "legacy": [
+      { "value": "default[]", "name": "Auto" },
+      { "value": "composer-2.5[fast=true]", "name": "composer-2.5" },
+      { "value": "grok-4.6[effort=high,fast=true]", "name": "grok-4.6" },
+      { "value": "grok-4.5[effort=high,fast=true]", "name": "grok-4.5" }
+    ]
+  },
+  "availableCommands": [
+    { "name": "review", "description": "Review the current diff" },
+    {
+      "name": "web",
+      "description": "Search the web",
+      "input": { "hint": "query" }
+    }
+  ],
+  "permissionRequests": {
+    "externalDir": {
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "write-tool-1",
+        "title": "Editing notes.md",
+        "kind": "edit",
+        "status": "pending",
+        "locations": [{ "path": "/tmp/qa-1719/notes.md" }]
+      },
+      "toolCall": {
+        "toolCallId": "write-tool-1",
+        "title": "/tmp/qa-1719",
+        "kind": "other",
+        "locations": [
+          { "path": "/tmp/qa-1719/notes.md" },
+          { "path": "/tmp/qa-1719" }
+        ],
+        "rawInput": {
+          "filepath": "/tmp/qa-1719/notes.md",
+          "parentDir": "/tmp/qa-1719"
+        }
+      },
+      "options": [
+        { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
+        { "optionId": "no", "name": "Deny", "kind": "reject_once" }
+      ]
+    },
+    "rm": {
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "perm-tool-1",
+        "title": "Run rm",
+        "kind": "execute",
+        "status": "pending",
+        "rawInput": { "command": "rm -rf /tmp/scratch" }
+      },
+      "toolCall": {
+        "toolCallId": "perm-tool-1",
+        "title": "Run rm",
+        "kind": "execute",
+        "rawInput": { "command": "rm -rf /tmp/scratch" }
+      },
+      "options": [
+        { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
+        {
+          "optionId": "always",
+          "name": "Always allow",
+          "kind": "allow_always"
+        },
+        { "optionId": "no", "name": "Deny", "kind": "reject_once" }
+      ]
+    }
+  }
+}

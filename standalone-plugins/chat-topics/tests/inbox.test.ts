@@ -914,14 +914,18 @@ describe("server-owned Inbox sections", () => {
 
 describe("rowMark", () => {
   it("badges the project icon with each state", () => {
-    assert.equal(rowMark("need", { state: "needs-you", archiveReady: false }), "need");
-    assert.equal(rowMark("idle", { state: "working", archiveReady: false }), "run");
-    assert.equal(rowMark("stop", { state: "working", archiveReady: false }), "stop");
-    assert.equal(rowMark("que", { state: "waiting", archiveReady: false }), "wait");
-    assert.equal(rowMark("done", { state: "finished", archiveReady: false }), "done");
-    assert.equal(rowMark("done", { state: "finished", archiveReady: true }), "ready");
-    assert.equal(rowMark("done", { state: "archive", archiveReady: false }), null);
-    assert.equal(rowMark("idle", { state: "resting", archiveReady: false }), null);
+    for (const [dot, state, archiveReady, expected] of [
+      ["need", "needs-you", false, "need"],
+      ["idle", "working", false, "run"],
+      ["stop", "working", false, "stop"],
+      ["que", "waiting", false, "wait"],
+      ["done", "finished", false, "done"],
+      ["done", "finished", true, "ready"],
+      ["done", "archive", false, null],
+      ["idle", "resting", false, null],
+    ] as const) {
+      assert.equal(rowMark(dot, { state, archiveReady }), expected);
+    }
   });
 });
 

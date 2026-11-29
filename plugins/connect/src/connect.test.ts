@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import {
+  createCleanupStack,
   createFakePluginHost,
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
@@ -1066,12 +1067,8 @@ async function waitFor(pred: () => boolean, timeoutMs = 2000): Promise<void> {
 }
 
 describe("TunnelSession routing", () => {
-  const cleanups: Array<() => Promise<void> | void> = [];
-  afterEach(async () => {
-    while (cleanups.length > 0) {
-      await cleanups.pop()?.();
-    }
-  });
+  const cleanups = createCleanupStack();
+  afterEach(() => cleanups.run());
 
   it("routes no-target to primary origin, target to a shared port, unregistered → 404", async () => {
     const primaryHits: string[] = [];
@@ -1091,9 +1088,11 @@ describe("TunnelSession routing", () => {
       res.end("shared");
     });
 
-    cleanups.push(
+    cleanups.add(
       () =>
         new Promise<void>((resolve) => primary.server.close(() => resolve())),
+    );
+    cleanups.add(
       () => new Promise<void>((resolve) => share.server.close(() => resolve())),
     );
 
@@ -1112,7 +1111,7 @@ describe("TunnelSession routing", () => {
     });
 
     const client = new NodeWebSocket(`ws://127.0.0.1:${wssAddr.port}`);
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     });
@@ -1155,7 +1154,7 @@ describe("TunnelSession routing", () => {
     });
 
     session.start();
-    cleanups.push(() => session.dispose());
+    cleanups.add(() => session.dispose());
 
     const inject = (frame: Frame) => {
       relay.send(Buffer.from(encodeFrame(frame)));
@@ -1243,7 +1242,7 @@ describe("TunnelSession routing", () => {
       });
     });
 
-    cleanups.push(
+    cleanups.add(
       () =>
         new Promise<void>((resolve) => origin.server.close(() => resolve())),
     );
@@ -1263,7 +1262,7 @@ describe("TunnelSession routing", () => {
     });
 
     const client = new NodeWebSocket(`ws://127.0.0.1:${wssAddr.port}`);
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     });
@@ -1286,7 +1285,7 @@ describe("TunnelSession routing", () => {
     });
 
     session.start();
-    cleanups.push(() => session.dispose());
+    cleanups.add(() => session.dispose());
 
     relay.send(
       Buffer.from(
@@ -1339,7 +1338,7 @@ describe("TunnelSession routing", () => {
       res.end(gzippedBody);
     });
 
-    cleanups.push(
+    cleanups.add(
       () =>
         new Promise<void>((resolve) => origin.server.close(() => resolve())),
     );
@@ -1359,7 +1358,7 @@ describe("TunnelSession routing", () => {
     });
 
     const client = new NodeWebSocket(`ws://127.0.0.1:${wssAddr.port}`);
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     });
@@ -1384,7 +1383,7 @@ describe("TunnelSession routing", () => {
     });
 
     session.start();
-    cleanups.push(() => session.dispose());
+    cleanups.add(() => session.dispose());
 
     const inject = (frame: Frame) => {
       relay.send(Buffer.from(encodeFrame(frame)));
@@ -1463,7 +1462,7 @@ describe("TunnelSession routing", () => {
     });
 
     const originWss = new WebSocketServer({ server: origin.server });
-    cleanups.push(
+    cleanups.add(
       () =>
         new Promise<void>((resolve) => {
           originWss.close(() => origin.server.close(() => resolve()));
@@ -1485,7 +1484,7 @@ describe("TunnelSession routing", () => {
     });
 
     const client = new NodeWebSocket(`ws://127.0.0.1:${wssAddr.port}`);
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     });
@@ -1514,7 +1513,7 @@ describe("TunnelSession routing", () => {
     });
 
     session.start();
-    cleanups.push(() => session.dispose());
+    cleanups.add(() => session.dispose());
 
     expect(session.remoteClients).toBe(0);
 
@@ -3064,6 +3063,83 @@ describe("connect CLI", () => {
       }
     } finally {
       await fakeHost.harness.dispose();
+    }
+  });
+
+  it("validates loopback origin headers and CLI help/negative invocations", async () => {
+    expect(
+      headersForLoopbackRequest(
+        [
+          ["Origin", "http://evil.example"],
+          ["Authorization", "Bearer tok"],
+        ],
+        {
+          publicOrigin: "https://sawyer.omnyo.link",
+          loopbackOrigin: "http://127.0.0.1:8000",
+        },
+      ),
+    ).toEqual({
+      Origin: "http://evil.example",
+      Authorization: "Bearer tok",
+    });
+
+    const host = createFakePluginHost({ pluginId: "connect" });
+
+    try {
+      await createConnectPlugin({})(host.api);
+
+      const help = await host.harness.runCli(["--help"]);
+
+      expect(help.exitCode).toBe(0);
+      expect(help.stdout).toContain("connect");
+
+      const badCmd = await host.harness.runCli(["unknown-subcommand"]);
+
+      expect(badCmd.exitCode).not.toBe(0);
+
+      const statusJson = await host.harness.runCli(["status", "--json"]);
+
+      expect(statusJson.exitCode).toBe(0);
+      expect(JSON.parse(statusJson.stdout)).toMatchObject({
+        state: "disconnected",
+        enabled: true,
+        paired: false,
+      });
+
+      for (const [env, expected] of [
+        [{ NODE_ENV: "production" }, DEFAULT_CONNECT_BASE_URL],
+        [
+          {
+            NODE_ENV: "development",
+            OMNYO_DEV_CONNECT_BASE_URL: "https://stg.omnyo.link",
+          },
+          "https://stg.omnyo.link",
+        ],
+        [
+          {
+            NODE_ENV: "development",
+            OMNYO_DEV_CONNECT_BASE_URL: "http://omnyo.localhost:42745/",
+          },
+          "http://omnyo.localhost:42745",
+        ],
+      ] as const) {
+        expect(resolveDefaultConnectBaseUrl(env)).toBe(expected);
+      }
+
+      for (const badOrigin of [
+        "http://stg.omnyo.link",
+        "https://omnyo.localhost:42745",
+        "https://evil.example/path",
+      ]) {
+        expect(() =>
+          resolveDefaultConnectBaseUrl({
+            NODE_ENV: "development",
+            OMNYO_DEV_CONNECT_BASE_URL: badOrigin,
+          }),
+        ).toThrow();
+      }
+    } finally {
+      await host.harness.dispose();
     }
   });
 });

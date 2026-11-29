@@ -67,15 +67,12 @@
 }
 
 .fv-usage .fv-usage-composer {
-  display: flex;
   align-items: flex-end;
   justify-content: space-between;
   height: 5.2em;
   margin-top: 0.4em;
   padding: 0.9em 0.7em 0.7em 1.1em;
-  border: 1px solid var(--fv-hair);
   border-radius: 1.1em;
-  background: var(--fv-raise);
   color: var(--u-subtle);
 }
 
@@ -100,13 +97,10 @@
   left: 0.7em;
   right: 0.7em;
   bottom: 0;
-  display: flex;
-  align-items: center;
   gap: 0.8em;
   height: 2.7em;
   font-size: 0.92em;
   color: var(--fv-soft);
-  white-space: nowrap;
 }
 
 .fv-usage .fv-usage-activity {
@@ -227,12 +221,10 @@
 }
 
 .fv-usage .fv-usage-pop {
-  position: absolute;
   right: 5.75em;
   bottom: 3.3em;
   width: 27em;
   overflow: hidden;
-  border: 1px solid var(--fv-hair);
   border-radius: 0.95em;
   background: var(--fv-side);
   box-shadow:
@@ -801,14 +793,6 @@
 
   to {
     background-position: 0 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-usage *,
-  .fv-usage *::before,
-  .fv-usage *::after {
-    animation: none !important;
   }
 }
 

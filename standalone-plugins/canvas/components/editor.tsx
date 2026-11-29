@@ -156,7 +156,7 @@ export function EditorWorkbench({
             actions={actions}
           />
         ) : (
-          <p className="cnv-editor-empty">
+          <p className="m-0 px-4 py-5 text-muted-foreground text-[13px]">
             Select a module or an island title on the board to inspect or edit it.
           </p>
         )}
@@ -266,7 +266,7 @@ function IslandInspector({
   }
 
   return (
-    <div className="cnv-island-inspector" data-accent={accent}>
+    <div className="flex flex-col min-w-0" data-accent={accent}>
       <fieldset className="cnv-editor-section" disabled={busy || processing}>
         <legend>Island</legend>
         <label className="cnv-field">
@@ -289,7 +289,7 @@ function IslandInspector({
         </label>
         <div className="cnv-field">
           <span>Accent</span>
-          <div className="cnv-swatches" role="radiogroup" aria-label="Island accent">
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Island accent">
             {islandAccents.map((value) => (
               <button
                 key={value}
@@ -322,7 +322,10 @@ function IslandInspector({
           </div>
         </div>
         {error ? (
-          <p className="cnv-editor-error" role="alert">
+          <p
+            className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+            role="alert"
+          >
             {error}
           </p>
         ) : null}
@@ -457,12 +460,18 @@ function Changes({
   return (
     <div>
       {error ? (
-        <p className="cnv-editor-error" role="alert">
+        <p
+          className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+          role="alert"
+        >
           {error}
         </p>
       ) : null}
       {historyError ? (
-        <div className="cnv-editor-error" role="alert">
+        <div
+          className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+          role="alert"
+        >
           <p>{historyError}</p>
           <button
             type="button"
@@ -476,12 +485,12 @@ function Changes({
       ) : null}
       {history === null ? (
         historyError ? null : (
-          <p className="cnv-editor-empty" aria-busy="true">
+          <p className="m-0 px-4 py-5 text-muted-foreground text-[13px]" aria-busy="true">
             Loading changes…
           </p>
         )
       ) : entries.length === 0 ? (
-        <p className="cnv-editor-empty">No saved changes yet.</p>
+        <p className="m-0 px-4 py-5 text-muted-foreground text-[13px]">No saved changes yet.</p>
       ) : (
         <ol className="cnv-history-list">
           {entries.map((entry) => (
@@ -511,7 +520,7 @@ function Changes({
                   </time>
                 </small>
                 {entry.actor !== entry.lastActor ? (
-                  <span className="cnv-history-origin">
+                  <span className="block mt-1 text-muted-foreground text-xs">
                     Original change by{" "}
                     {entry.actor === "human"
                       ? "you"
@@ -523,7 +532,7 @@ function Changes({
               </button>
               {active === entry.id ? (
                 <>
-                  <div className="cnv-change-diff">
+                  <div className="grid gap-3 mt-3 text-xs">
                     {detail === null ? <p aria-busy="true">Loading change…</p> : null}
                     {detail?.id === entry.id
                       ? detail.fields.map((field) => (
@@ -532,11 +541,15 @@ function Changes({
                               {changeTarget(board, field.target)} · {field.field}
                             </strong>
                             <div className="cnv-before">
-                              <span className="cnv-diff-label">Before</span>
+                              <span className="text-muted-foreground text-xs font-medium">
+                                Before
+                              </span>
                               <FieldValue value={field.before} />
                             </div>
                             <div className="cnv-after">
-                              <span className="cnv-diff-label">After</span>
+                              <span className="text-muted-foreground text-xs font-medium">
+                                After
+                              </span>
                               <FieldValue value={field.after} />
                             </div>
                           </div>

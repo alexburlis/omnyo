@@ -751,59 +751,55 @@ export function createDeltaAssembler(
     }
   }
 
-  function buildOpenedItem(
+  function buildItemShape(
     appItemId: string,
     shape: DeltaItemShape,
     parentToolCallId: string | undefined,
     presentation: ThreadEventItemPresentation | undefined,
+    close?: CloseFields,
   ): ThreadEventItem {
-    return withPresentation(
-      buildOpenedItemShape(appItemId, shape, parentToolCallId, presentation),
-      presentation,
-    );
-  }
+    const status: ThreadEventItemStatus = close?.status ?? "pending";
 
-  function buildOpenedItemShape(
-    appItemId: string,
-    shape: DeltaItemShape,
-    parentToolCallId: string | undefined,
-    presentation: ThreadEventItemPresentation | undefined,
-  ): ThreadEventItem {
     switch (shape.type) {
-      case "command":
+      case "command": {
+        const aggregatedOutput =
+          close?.aggregatedOutput ?? shape.aggregatedOutput;
+
+        const exitCode = close?.exitCode ?? shape.exitCode;
+
         return withParentToolCallId(
           {
             type: "commandExecution",
             id: appItemId,
             command: shape.command,
             cwd: shape.cwd,
-            ...(shape.aggregatedOutput === undefined
-              ? {}
-              : { aggregatedOutput: shape.aggregatedOutput }),
-            ...(shape.exitCode === undefined
-              ? {}
-              : { exitCode: shape.exitCode }),
+            ...(aggregatedOutput === undefined ? {} : { aggregatedOutput }),
+            ...(exitCode === undefined ? {} : { exitCode }),
             ...(shape.durationMs === undefined
               ? {}
               : { durationMs: shape.durationMs }),
-            status: "pending",
-            approvalStatus: null,
+            status,
+            approvalStatus: close?.approvalStatus ?? null,
           },
           parentToolCallId,
         );
+      }
+
       case "fileChange":
         return withParentToolCallId(
           {
             type: "fileChange",
             id: appItemId,
             changes: buildFileChanges(shape),
-            status: "pending",
-            approvalStatus: null,
+            status,
+            approvalStatus: close?.approvalStatus ?? null,
+            ...(close ? fileChangeErrorField(close) : {}),
           },
           parentToolCallId,
         );
       case "tool": {
         const toolArguments = toOptionalRecord(shape.args);
+        const result = shape.result ?? close?.resultText;
 
         return withParentToolCallId(
           {
@@ -812,8 +808,8 @@ export function createDeltaAssembler(
             ...(shape.server === undefined ? {} : { server: shape.server }),
             tool: shape.tool,
             ...(toolArguments ? { arguments: toolArguments } : {}),
-            status: "pending",
-            ...(shape.result === undefined ? {} : { result: shape.result }),
+            status,
+            ...(result === undefined ? {} : { result }),
             ...(shape.error === undefined ? {} : { error: shape.error }),
             ...(shape.durationMs === undefined
               ? {}
@@ -854,7 +850,7 @@ export function createDeltaAssembler(
             type: "webSearch",
             id: appItemId,
             queries: shape.queries,
-            resultText: null,
+            resultText: close?.resultText ?? null,
           },
           parentToolCallId,
         );
@@ -866,7 +862,7 @@ export function createDeltaAssembler(
             url: shape.url,
             prompt: shape.prompt ?? null,
             pattern: shape.pattern,
-            resultText: null,
+            resultText: close?.resultText ?? null,
           },
           parentToolCallId,
         );
@@ -880,7 +876,7 @@ export function createDeltaAssembler(
           {
             type: "imageGeneration",
             id: appItemId,
-            status: "pending",
+            status,
             prompt: shape.prompt,
             path: shape.path,
             ...(shape.result === undefined ? {} : { result: shape.result }),
@@ -892,32 +888,40 @@ export function createDeltaAssembler(
       case "backgroundTask":
         return buildBackgroundTaskItem(appItemId, shape, parentToolCallId);
       case "fileRead":
-        return buildFileReadItem(appItemId, shape, "pending", parentToolCallId);
+        return buildFileReadItem(appItemId, shape, status, parentToolCallId);
       case "search":
-        return buildSearchItem(appItemId, shape, "pending", parentToolCallId);
+        return buildSearchItem(appItemId, shape, status, parentToolCallId);
       case "delegation":
         return buildDelegationItem(
           appItemId,
           shape,
-          "pending",
+          status,
           parentToolCallId,
+          close?.delegationSummary,
         );
       case "planSteps":
-        return buildPlanStepsItem(
-          appItemId,
-          shape,
-          "pending",
-          parentToolCallId,
-        );
+        return buildPlanStepsItem(appItemId, shape, status, parentToolCallId);
       case "extension":
         return buildExtensionItem(
           appItemId,
           shape,
-          "pending",
+          status,
           parentToolCallId,
           presentation,
         );
     }
+  }
+
+  function buildOpenedItem(
+    appItemId: string,
+    shape: DeltaItemShape,
+    parentToolCallId: string | undefined,
+    presentation: ThreadEventItemPresentation | undefined,
+  ): ThreadEventItem {
+    return withPresentation(
+      buildItemShape(appItemId, shape, parentToolCallId, presentation),
+      presentation,
+    );
   }
 
   interface CloseFields {
@@ -1031,174 +1035,9 @@ export function createDeltaAssembler(
     presentation: ThreadEventItemPresentation | undefined,
   ): ThreadEventItem {
     return withPresentation(
-      buildClosedItemShape(
-        appItemId,
-        shape,
-        close,
-        parentToolCallId,
-        presentation,
-      ),
+      buildItemShape(appItemId, shape, parentToolCallId, presentation, close),
       presentation,
     );
-  }
-
-  function buildClosedItemShape(
-    appItemId: string,
-    shape: DeltaItemShape,
-    close: CloseFields,
-    parentToolCallId: string | undefined,
-    presentation: ThreadEventItemPresentation | undefined,
-  ): ThreadEventItem {
-    switch (shape.type) {
-      case "command": {
-        const aggregatedOutput =
-          close.aggregatedOutput ?? shape.aggregatedOutput;
-
-        const exitCode = close.exitCode ?? shape.exitCode;
-
-        return withParentToolCallId(
-          {
-            type: "commandExecution",
-            id: appItemId,
-            command: shape.command,
-            cwd: shape.cwd,
-            ...(aggregatedOutput === undefined ? {} : { aggregatedOutput }),
-            ...(exitCode === undefined ? {} : { exitCode }),
-            ...(shape.durationMs === undefined
-              ? {}
-              : { durationMs: shape.durationMs }),
-            status: close.status,
-            approvalStatus: close.approvalStatus ?? null,
-          },
-          parentToolCallId,
-        );
-      }
-
-      case "fileChange":
-        return withParentToolCallId(
-          {
-            type: "fileChange",
-            id: appItemId,
-            changes: buildFileChanges(shape),
-            status: close.status,
-            approvalStatus: close.approvalStatus ?? null,
-            ...fileChangeErrorField(close),
-          },
-          parentToolCallId,
-        );
-      case "tool": {
-        const toolArguments = toOptionalRecord(shape.args);
-        const result = shape.result ?? close.resultText;
-
-        return withParentToolCallId(
-          {
-            type: "toolCall",
-            id: appItemId,
-            ...(shape.server === undefined ? {} : { server: shape.server }),
-            tool: shape.tool,
-            ...(toolArguments ? { arguments: toolArguments } : {}),
-            status: close.status,
-            ...(result === undefined ? {} : { result }),
-            ...(shape.error === undefined ? {} : { error: shape.error }),
-            ...(shape.durationMs === undefined
-              ? {}
-              : { durationMs: shape.durationMs }),
-          },
-          parentToolCallId,
-        );
-      }
-
-      case "compaction":
-        return withParentToolCallId(
-          { type: "contextCompaction", id: appItemId },
-          parentToolCallId,
-        );
-      case "webSearch":
-        return withParentToolCallId(
-          {
-            type: "webSearch",
-            id: appItemId,
-            queries: shape.queries,
-            resultText: close.resultText ?? null,
-          },
-          parentToolCallId,
-        );
-      case "webFetch":
-        return withParentToolCallId(
-          {
-            type: "webFetch",
-            id: appItemId,
-            url: shape.url,
-            prompt: shape.prompt ?? null,
-            pattern: shape.pattern,
-            resultText: close.resultText ?? null,
-          },
-          parentToolCallId,
-        );
-      case "imageGeneration":
-        return withParentToolCallId(
-          {
-            type: "imageGeneration",
-            id: appItemId,
-            status: close.status,
-            prompt: shape.prompt,
-            path: shape.path,
-            ...(shape.result === undefined ? {} : { result: shape.result }),
-            error: shape.error,
-            transparentBackground: shape.transparentBackground,
-          },
-          parentToolCallId,
-        );
-      case "backgroundTask":
-        return buildBackgroundTaskItem(appItemId, shape, parentToolCallId);
-      case "fileRead":
-        return buildFileReadItem(
-          appItemId,
-          shape,
-          close.status,
-          parentToolCallId,
-        );
-      case "search":
-        return buildSearchItem(
-          appItemId,
-          shape,
-          close.status,
-          parentToolCallId,
-        );
-      case "delegation":
-        return buildDelegationItem(
-          appItemId,
-          shape,
-          close.status,
-          parentToolCallId,
-          close.delegationSummary,
-        );
-      case "planSteps":
-        return buildPlanStepsItem(
-          appItemId,
-          shape,
-          close.status,
-          parentToolCallId,
-        );
-      case "extension":
-        return buildExtensionItem(
-          appItemId,
-          shape,
-          close.status,
-          parentToolCallId,
-          presentation,
-        );
-      case "agentMessage":
-      case "reasoning":
-      case "plan":
-      case "imageView":
-        return buildOpenedItemShape(
-          appItemId,
-          shape,
-          parentToolCallId,
-          presentation,
-        );
-    }
   }
 
   function pushNoTurnFallback(

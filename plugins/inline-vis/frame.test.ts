@@ -5,6 +5,7 @@ import {
   FRAME_MAX_HEIGHT,
   FRAME_MIN_HEIGHT,
   FRAME_THEME_TOKENS,
+  clampFrameHeight,
   frameDocument,
   frameHeight,
   frameResult,
@@ -243,4 +244,154 @@ it("ships a bootstrap that reports the page size and applies a theme sent by the
     ":root{color-scheme:light;--background:whitebodydisplay:none;",
   );
   expect(themeStyle()).toContain("body{margin:0}");
+});
+
+it("clamps frame heights and validates frame message payloads strictly", () => {
+  expect(clampFrameHeight(10)).toBe(FRAME_MIN_HEIGHT);
+  expect(clampFrameHeight(5000)).toBe(FRAME_MAX_HEIGHT);
+  expect(clampFrameHeight(249.6)).toBe(250);
+  expect(
+    frameHeight({
+      requested: null,
+      contentHeight: undefined,
+      remembered: undefined,
+    }),
+  ).toBe(FRAME_HEIGHT_BEFORE_FIRST_REPORT);
+  expect(
+    frameHeight({ requested: 300, contentHeight: 600, remembered: undefined }),
+  ).toBe(300);
+  expect(
+    frameHeight({ requested: 500, contentHeight: undefined, remembered: 380 }),
+  ).toBe(380);
+
+  expect(readFrameContentHeight(null)).toBeUndefined();
+  expect(readFrameContentHeight({ jsonrpc: "1.0" })).toBeUndefined();
+  expect(
+    readFrameContentHeight({
+      jsonrpc: "2.0",
+      method: "other",
+      params: { height: 100 },
+    }),
+  ).toBeUndefined();
+  expect(
+    readFrameContentHeight({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: { height: 0 },
+    }),
+  ).toBeUndefined();
+  expect(
+    readFrameContentHeight({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: { height: Number.POSITIVE_INFINITY },
+    }),
+  ).toBeUndefined();
+  expect(
+    readFrameContentHeight({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: { height: 320 },
+    }),
+  ).toBe(320);
+
+  expect(readFrameScrollInput(null)).toBeUndefined();
+  expect(
+    readFrameScrollInput({
+      jsonrpc: "2.0",
+      method: "omnyo/notifications/scroll-input",
+      params: { kind: "touch" },
+    }),
+  ).toEqual({ kind: "touch" });
+  expect(
+    readFrameScrollInput({
+      jsonrpc: "2.0",
+      method: "omnyo/notifications/scroll-input",
+      params: { kind: "wheel", deltaY: 120 },
+    }),
+  ).toEqual({ kind: "wheel", deltaY: 120 });
+  expect(
+    readFrameScrollInput({
+      jsonrpc: "2.0",
+      method: "omnyo/notifications/scroll-input",
+      params: { kind: "wheel", deltaY: Number.NaN },
+    }),
+  ).toBeUndefined();
+
+  expect(
+    readFrameLinkRequest({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/open-link",
+      params: { url: "javascript:alert(1)" },
+    }),
+  ).toBeUndefined();
+  expect(
+    readFrameLinkRequest({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "ui/open-link",
+      params: { url: "https://omnyo.app/docs" },
+    }),
+  ).toEqual({ id: 2, url: "https://omnyo.app/docs" });
+  expect(frameResult("r1")).toEqual({ jsonrpc: "2.0", id: "r1", result: {} });
+});
+
+it("injects theme head markup accurately across html, doctype, and fragment inputs", () => {
+  const fragment = frameDocument("<main>chart</main>", options);
+  const withDoctype = frameDocument("<!doctype html><body>x</body>", options);
+  const withHtml = frameDocument("<html><body>x</body></html>", options);
+
+  const withHead = frameDocument(
+    "<html><head><title>x</title></head></html>",
+    options,
+  );
+
+  const withTemplate = frameDocument(
+    "<template><head></head></template><body>real</body>",
+    options,
+  );
+
+  expect(fragment.startsWith("<!doctype html><head>")).toBe(true);
+  expect(fragment).toContain("<main>chart</main>");
+  expect(withDoctype.startsWith("<!doctype html><head>")).toBe(true);
+  expect(withDoctype).toContain("<body>x</body>");
+  expect(withHtml.startsWith("<html><head>")).toBe(true);
+  expect(withHead).toContain("<title>x</title>");
+  expect(withHead.match(/<head/gi)).toHaveLength(1);
+  expect(withTemplate.indexOf("<template>")).toBeGreaterThan(
+    withTemplate.indexOf('<style id="omnyo-theme">'),
+  );
+  expect(
+    frameThemesEqual(
+      { appearance: "dark", variables: { "--a": "1" } },
+      { appearance: "light", variables: { "--a": "1" } },
+    ),
+  ).toBe(false);
+  expect(
+    frameThemesEqual(
+      { appearance: "dark", variables: { "--a": "1" } },
+      { appearance: "dark", variables: { "--a": "2" } },
+    ),
+  ).toBe(false);
+  expect(
+    frameThemesEqual(
+      { appearance: "dark", variables: { "--a": "1" } },
+      { appearance: "dark", variables: { "--a": "1", "--b": "2" } },
+    ),
+  ).toBe(false);
+  expect(
+    frameHeight({
+      requested: null,
+      contentHeight: 3000,
+      remembered: undefined,
+    }),
+  ).toBe(FRAME_MAX_HEIGHT);
+  expect(
+    frameHeight({ requested: 50, contentHeight: 300, remembered: undefined }),
+  ).toBe(FRAME_MIN_HEIGHT);
+  expect(
+    frameHeight({ requested: 500, contentHeight: 120, remembered: 999 }),
+  ).toBe(120);
+  expect(frameThemeMessage(theme).jsonrpc).toBe("2.0");
 });

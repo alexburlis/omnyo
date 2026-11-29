@@ -21,7 +21,7 @@ const facetDescriptions: Partial<Record<Dimension, string>> = {
 export function StatsFabric({ report, disabled = false, onSelect }: StatsFabricProps) {
   return (
     <section data-testid="stats-fabric" className="stats-fabric stats-surface">
-      <div className="stats-section-heading stats-fabric-heading">
+      <div className="stats-section-heading h-[47px]">
         <div className="min-w-0">
           <p className="stats-eyebrow">Work distribution</p>
           <h2>Execution fabric</h2>
@@ -62,7 +62,7 @@ export function StatsFabric({ report, disabled = false, onSelect }: StatsFabricP
                 </span>
                 <h3>{facetDescriptions[dimension] ?? dimensionLabels[dimension]}</h3>
               </div>
-              <div className="stats-facet-rows">
+              <div className="grid grid-rows-[repeat(6,27px)] gap-[3px]">
                 {Array.from({ length: 6 }, (_, slot) => {
                   const group = facet?.groups[slot];
 
@@ -72,7 +72,9 @@ export function StatsFabric({ report, disabled = false, onSelect }: StatsFabricP
                   if (!group)
                     return (
                       <div key={slot} className="stats-facet-empty" aria-hidden="true">
-                        {!report && <span className="stats-skeleton-line" />}
+                        {!report && (
+                          <span className="block mt-[5px] h-[7px] w-3/5 rounded-[3px] bg-muted" />
+                        )}
                       </div>
                     );
 
@@ -86,7 +88,7 @@ export function StatsFabric({ report, disabled = false, onSelect }: StatsFabricP
                       title={`${group.label} · ${number(group.output)} output tokens · ${rate(share * 100)}% · ${number(group.active)} running`}
                       onClick={() => onSelect?.(dimension, group.key, group.label)}
                     >
-                      <span className="stats-facet-node-name">
+                      <span className="whitespace-nowrap overflow-hidden text-ellipsis">
                         {group.key === "__other" ? "Other" : label(group.label)}
                       </span>
                       <span className="stats-facet-node-share">

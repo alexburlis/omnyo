@@ -481,283 +481,233 @@ export function createStateMachineRpcHandlers(
   service: StateMachineService,
   options: RpcOptions,
 ): OptionalRpcHandlers<typeof stateMachinesRpc> {
+  const handle =
+    <Input, Output>(
+      run: (input: Input) => Output | Promise<Output>,
+      allowed: readonly string[] = [],
+    ) =>
+    (input: Input, context?: ExperimentalPluginRpcHandlerContext) =>
+      attempt(() => {
+        assertCaller(context, allowed);
+
+        return run(input);
+      });
+
+  const handleWorkflow = <Input, Output>(run: (input: Input) => Output | Promise<Output>) =>
+    handle(run, SENTRY_WORKFLOW_PLUGINS);
+
+  const historyPageCursor = <T>(items: T[], limit: number, nextCursor: number | null) =>
+    items.length === limit ? nextCursor : null;
+
   return {
-    sm_machine_list: (input, context) =>
-      attempt(() => {
-        assertCaller(context);
+    sm_machine_list: handle((input) =>
+      service
+        .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit }, actor)
+        .map((machine) => machineSummary(service, machine)),
+    ),
+    sm_machine_create: handleWorkflow((input) => ({
+      machineId: service.createMachine(input, actor).machineId,
+    })),
+    sm_machine_draft_get: handleWorkflow((input) => draftView(service, input.machineId)),
+    sm_machine_draft_save: handleWorkflow((input) => {
+      service.saveDraft(input, actor);
 
-        return service
-          .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit }, actor)
-          .map((machine) => machineSummary(service, machine));
-      }),
-    sm_machine_create: (input, context) =>
-      attempt(() => {
-        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
+      return draftView(service, input.machineId);
+    }),
+    sm_machine_validate: handleWorkflow((input) => {
+      const checked = service.validateDraft(input, actor);
+      const draft = draftView(service, input.machineId);
 
-        return { machineId: service.createMachine(input, actor).machineId };
-      }),
-    sm_machine_draft_get: (input, context) =>
-      attempt(() => {
-        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
+      return {
+        revision: draft.draftRevision,
+        problems: problems(draft.document, checked.problems),
+        nextVersionNumber: (draft.baseVersionNumber ?? 0) + 1,
+        changeSummary: draft.changeSummary,
+      };
+    }),
+    sm_machine_publish: handleWorkflow((input) => {
+      const version = service.publishVersion(input, actor);
 
-        return draftView(service, input.machineId);
-      }),
-    sm_machine_draft_save: (input, context) =>
-      attempt(() => {
-        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
-        service.saveDraft(input, actor);
+      return { versionId: version.versionId, number: version.number };
+    }),
+    sm_machine_versions: handleWorkflow((input) =>
+      service.listVersions(input, actor).map((version) => versionSummary(service, version)),
+    ),
+    sm_machine_version_get: handleWorkflow((input) => {
+      const version = service.getVersion(input, actor);
 
-        return draftView(service, input.machineId);
-      }),
-    sm_machine_validate: (input, context) =>
-      attempt(() => {
-        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
-        const checked = service.validateDraft(input, actor);
-        const draft = draftView(service, input.machineId);
+      if (version.machineId !== input.machineId)
+        throw new StateMachineError(
+          "SCOPE_MISMATCH",
+          "The version belongs to a different machine.",
+        );
 
-        return {
-          revision: draft.draftRevision,
-          problems: problems(draft.document, checked.problems),
-          nextVersionNumber: (draft.baseVersionNumber ?? 0) + 1,
-          changeSummary: draft.changeSummary,
-        };
-      }),
-    sm_machine_publish: (input, context) =>
-      attempt(() => {
-        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
-        const version = service.publishVersion(input, actor);
+      return {
+        ...versionSummary(service, version),
+        machineId: version.machineId,
+        definition: version.document,
+      };
+    }),
+    sm_machine_export: handle((input) => ({ definition: service.exportDefinition(input, actor) })),
+    sm_instance_list: handle((input) => service.listInstances(input, actor).map(instanceSummary)),
+    sm_instance_start: handleWorkflow(async ({ home, ...input }) => ({
+      instanceId: (
+        await service.startInstance(
+          {
+            ...input,
+            home:
+              home?.kind === "thread"
+                ? { kind: "thread", threadId: home.threadId }
+                : { kind: "new", title: home?.title ?? null },
+          },
+          actor,
+        )
+      ).instanceId,
+    })),
+    sm_instance_inspect: handleWorkflow((input) =>
+      instanceView(service, service.inspectInstance(input, actor)),
+    ),
+    sm_instance_control: (input, context) => {
+      const operation = input.operation;
 
-        return { versionId: version.versionId, number: version.number };
-      }),
-    sm_machine_versions: (input, context) =>
-      attempt(() => {
-        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
+      const allowWorkflow = operation.kind !== "mark-unknown" && operation.kind !== "cancel-step";
 
-        return service
-          .listVersions(input, actor)
-          .map((version) => versionSummary(service, version));
-      }),
-    sm_machine_version_get: (input, context) =>
-      attempt(() => {
-        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
-        const version = service.getVersion(input, actor);
+      return handle(
+        () => {
+          const specific = allowWorkflow
+            ? {}
+            : { entryId: operation.entryId, invocationId: operation.invocationId };
 
-        if (version.machineId !== input.machineId)
-          throw new StateMachineError(
-            "SCOPE_MISMATCH",
-            "The version belongs to a different machine.",
-          );
+          const unknown =
+            operation.kind === "mark-unknown"
+              ? {
+                  expectedRevision: operation.expectedRevision,
+                  evidence: operation.evidence,
+                  reason: operation.reason ?? "Outcome could not be verified",
+                  acknowledged: operation.acknowledged,
+                }
+              : {};
 
-        return {
-          ...versionSummary(service, version),
-          machineId: version.machineId,
-          definition: version.document,
-        };
-      }),
-    sm_machine_export: (input, context) =>
-      attempt(() => {
-        assertCaller(context);
-
-        return { definition: service.exportDefinition(input, actor) };
-      }),
-    sm_instance_list: (input, context) =>
-      attempt(() => {
-        assertCaller(context);
-
-        return service.listInstances(input, actor).map(instanceSummary);
-      }),
-    sm_instance_start: ({ home, ...input }, context) =>
-      attempt(async () => {
-        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
-
-        return {
-          instanceId: (
-            await service.startInstance(
+          return instanceView(
+            service,
+            service.controlInstance(
               {
-                ...input,
-                home:
-                  home?.kind === "thread"
-                    ? { kind: "thread", threadId: home.threadId }
-                    : { kind: "new", title: home?.title ?? null },
+                instanceId: input.instanceId,
+                expectedControlRevision: input.expectedControlRevision,
+                operation: operation.kind,
+                requestId: input.requestId,
+                ...specific,
+                ...unknown,
               },
               actor,
-            )
-          ).instanceId,
-        };
-      }),
-    sm_instance_inspect: (input, context) =>
-      attempt(() => {
-        assertCaller(context, SENTRY_WORKFLOW_PLUGINS);
-
-        return instanceView(service, service.inspectInstance(input, actor));
-      }),
-    sm_instance_control: (input, context) =>
-      attempt(() => {
-        const operation = input.operation;
-        assertCaller(
-          context,
-          operation.kind === "mark-unknown" || operation.kind === "cancel-step"
-            ? []
-            : SENTRY_WORKFLOW_PLUGINS,
-        );
-
-        const specific =
-          operation.kind === "cancel-step" || operation.kind === "mark-unknown"
-            ? { entryId: operation.entryId, invocationId: operation.invocationId }
-            : {};
-
-        const unknown =
-          operation.kind === "mark-unknown"
-            ? {
-                expectedRevision: operation.expectedRevision,
-                evidence: operation.evidence,
-                reason: operation.reason ?? "Outcome could not be verified",
-                acknowledged: operation.acknowledged,
-              }
-            : {};
-
-        return instanceView(
-          service,
-          service.controlInstance(
-            {
-              instanceId: input.instanceId,
-              expectedControlRevision: input.expectedControlRevision,
-              operation: operation.kind,
-              requestId: input.requestId,
-              ...specific,
-              ...unknown,
-            },
-            actor,
-          ),
-        );
-      }),
-    sm_instance_signal: (input, context) =>
-      attempt(() => {
-        assertCaller(context);
-
-        const receipt = service.signalInstance(
-          {
-            instanceId: input.instanceId,
-            entryId: input.entryId,
-            subscriptionId: input.subscriptionId,
-            epoch: input.epoch,
-            sourceId: input.sourceId ?? "Omnyo client",
-            eventId: input.eventId ?? input.requestId,
-            subject: input.subject ?? input.entryId,
-            type: input.eventType,
-            payload: input.payload,
-            requestId: input.requestId,
-          },
+            ),
+          );
+        },
+        allowWorkflow ? SENTRY_WORKFLOW_PLUGINS : [],
+      )(input, context);
+    },
+    sm_instance_signal: handle((input) => ({
+      eventId: service.signalInstance(
+        {
+          instanceId: input.instanceId,
+          entryId: input.entryId,
+          subscriptionId: input.subscriptionId,
+          epoch: input.epoch,
+          sourceId: input.sourceId ?? "Omnyo client",
+          eventId: input.eventId ?? input.requestId,
+          subject: input.subject ?? input.entryId,
+          type: input.eventType,
+          payload: input.payload,
+          requestId: input.requestId,
+        },
+        actor,
+      ).eventId,
+    })),
+    sm_attention_list: handle((input) =>
+      service
+        .listAttention(
+          { instanceId: input.instanceId ?? undefined, machineId: input.machineId ?? undefined },
           actor,
-        );
+        )
+        .map((item) => attentionView(service, item)),
+    ),
+    sm_attention_resolve: handle(async (input) => {
+      await service.resolveAttention(input, actor);
 
-        return { eventId: receipt.eventId };
-      }),
-    sm_attention_list: (input, context) =>
-      attempt(() => {
-        assertCaller(context);
+      return { resolved: true as const };
+    }),
+    sm_history_list: handle((input) => {
+      const kinds = input.kinds.flatMap((kind) =>
+        kind === "step"
+          ? ["result-ready", "attempt-ended"]
+          : kind === "control"
+            ? ["started", "control"]
+            : [kind],
+      );
 
-        return service
-          .listAttention(
-            { instanceId: input.instanceId ?? undefined, machineId: input.machineId ?? undefined },
-            actor,
-          )
-          .map((item) => attentionView(service, item));
-      }),
-    sm_attention_resolve: (input, context) =>
-      attempt(async () => {
-        assertCaller(context);
-        await service.resolveAttention(input, actor);
+      const page = service.listHistory(
+        {
+          instanceId: input.instanceId,
+          before: input.before ?? undefined,
+          after: input.after,
+          limit: input.limit,
+          kinds,
+        },
+        actor,
+      );
 
-        return { resolved: true as const };
-      }),
-    sm_history_list: (input, context) =>
-      attempt(() => {
-        assertCaller(context);
+      return {
+        entries: page.items.map(historyEntry),
+        nextCursor: historyPageCursor(page.items, input.limit, page.nextCursor),
+      };
+    }),
+    sm_state_history: handle((input) => {
+      const page = service.listStateHistory(
+        {
+          instanceId: input.instanceId,
+          stateId: input.stateId ?? undefined,
+          before: input.before ?? undefined,
+          after: input.after,
+          limit: input.limit,
+        },
+        actor,
+      );
 
-        const kinds = input.kinds.flatMap((kind) =>
-          kind === "step"
-            ? ["result-ready", "attempt-ended"]
-            : kind === "control"
-              ? ["started", "control"]
-              : [kind],
-        );
+      return {
+        visits: page.items.map((entry) => ({
+          entryId: entry.entryId,
+          enteredAt: entry.enteredAt,
+          exitedAt: entry.exitedAt,
+          exitTrigger: entry.exitTrigger,
+          attempts: entry.attempts,
+        })),
+        nextCursor: historyPageCursor(page.items, input.limit, page.nextCursor),
+        retainedSince: page.retainedSince,
+      };
+    }),
+    sm_events_catalog: handle((input) => {
+      const instance = service.inspectInstance(input, actor);
 
-        const page = service.listHistory(
-          {
-            instanceId: input.instanceId,
-            before: input.before ?? undefined,
-            after: input.after,
-            limit: input.limit,
-            kinds,
-          },
-          actor,
-        );
+      return service.eventCatalog(input, actor).map((entry) => ({
+        eventType: entry.eventType,
+        label: entry.label,
+        source: entry.source,
+        personOnly: entry.personOnly,
+        subscriptionId: entry.subscriptionId,
+        epoch: entry.epoch,
+        stateIds: [instance.stateId],
+      }));
+    }),
+    sm_log_read: handle(async (input) => {
+      const page = await service.readLog(input, actor);
 
-        return {
-          entries: page.items.map(historyEntry),
-          nextCursor: page.items.length === input.limit ? page.nextCursor : null,
-        };
-      }),
-    sm_state_history: (input, context) =>
-      attempt(() => {
-        assertCaller(context);
-
-        const page = service.listStateHistory(
-          {
-            instanceId: input.instanceId,
-            stateId: input.stateId ?? undefined,
-            before: input.before ?? undefined,
-            after: input.after,
-            limit: input.limit,
-          },
-          actor,
-        );
-
-        return {
-          visits: page.items.map((entry) => ({
-            entryId: entry.entryId,
-            enteredAt: entry.enteredAt,
-            exitedAt: entry.exitedAt,
-            exitTrigger: entry.exitTrigger,
-            attempts: entry.attempts,
-          })),
-          nextCursor: page.items.length === input.limit ? page.nextCursor : null,
-          retainedSince: page.retainedSince,
-        };
-      }),
-    sm_events_catalog: (input, context) =>
-      attempt(() => {
-        assertCaller(context);
-        const instance = service.inspectInstance(input, actor);
-
-        return service.eventCatalog(input, actor).map((entry) => ({
-          eventType: entry.eventType,
-          label: entry.label,
-          source: entry.source,
-          personOnly: entry.personOnly,
-          subscriptionId: entry.subscriptionId,
-          epoch: entry.epoch,
-          stateIds: [instance.stateId],
-        }));
-      }),
-    sm_log_read: (input, context) =>
-      attempt(async () => {
-        assertCaller(context);
-        const page = await service.readLog(input, actor);
-
-        return {
-          ...page,
-          nextCursor:
-            page.nextCursor === input.cursor && page.text.length === 0 ? null : page.nextCursor,
-        };
-      }),
-    sm_environment_list: (input, context) =>
-      attempt(() => {
-        assertCaller(context);
-
-        return options.listEnvironments(input.projectId);
-      }),
+      return {
+        ...page,
+        nextCursor:
+          page.nextCursor === input.cursor && page.text.length === 0 ? null : page.nextCursor,
+      };
+    }),
+    sm_environment_list: handle((input) => options.listEnvironments(input.projectId)),
   };
 }
 

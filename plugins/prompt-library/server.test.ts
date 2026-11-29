@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import type { HistoryEntry } from "./history-prompt.js";
+import { createStarredPromptStore } from "./store.js";
 import plugin from "./server.js";
-import { promptLibraryRpcContract } from "./contract.js";
+import {
+  promptLibraryRpcContract,
+  savedPromptTransferSchema,
+  starredPromptTransferSchema,
+} from "./contract.js";
 
 function text(value: string): HistoryEntry["input"] {
   return [{ type: "text", text: value, mentions: [] }];
@@ -88,37 +93,17 @@ afterEach(() => {
 });
 
 describe("prompt library server", () => {
-  it("forwards old commands only after Skills imports the unchanged legacy data", async () => {
-    let skillsEnabled = false;
-    const imported: unknown[] = [];
-
-    const forwarded = vi.fn(
-      async ({ method, input }: { method: string; input?: unknown }) => {
-        if (method === "promptLibraryStatus") return { version: 1 };
-
-        if (method === "importLegacyPrompts") {
-          imported.push(input);
-
-          return { imported: 1 };
-        }
-
-        if (method === "listStarred") return [];
-
-        if (method === "searchLegacy") return { prompts: [] };
-
-        if (method === "star") return { id: "skills-star" };
-
-        if (method === "unstar") return { unstarred: true };
-
-        return null;
-      },
-    );
+  it("merges optional saved prompts from running skill-discovery and lists starred prompts", async () => {
+    let skillsRunning = true;
 
     const fake = createFakePluginHost({
       sdk: {
+        experimental_promptHistory: {
+          list: async () => ({ entries: [], nextCursor: null }),
+        },
         plugins: {
           list: async () => ({
-            plugins: skillsEnabled
+            plugins: skillsRunning
               ? [
                   {
                     id: "skill-discovery",
@@ -126,105 +111,150 @@ describe("prompt library server", () => {
                     repositoryUrl: null,
                     enabled: true,
                     status: "running",
-                    version: "0.6.0",
+                    version: "0.7.0",
                   },
                 ]
               : [],
           }),
-          callRpc: forwarded,
+          callRpc: async ({ method }) => {
+            expect(method).toBe("listSavedPrompts");
+
+            return [
+              {
+                id: "saved_1",
+                title: "Release check",
+                body: "Review release notes",
+                projectId: "proj_a",
+                environmentId: null,
+              },
+              {
+                id: "saved_2",
+                title: "Other project",
+                body: "Deploy staging",
+                projectId: "proj_b",
+                environmentId: null,
+              },
+            ];
+          },
         },
       },
     });
 
     plugin(fake.api);
 
-    const legacy = promptLibraryRpcContract.star.output.parse(
-      await fake.harness.behavior.callRpc("star", {
-        prompt: draft("Old favorite"),
-      }),
+    const starred = await fake.harness.behavior.callRpcParsed(
+      "star",
+      { prompt: draft("Review release notes") },
+      { schema: promptLibraryRpcContract.star.output },
     );
 
-    skillsEnabled = true;
-    const list = await fake.harness.behavior.runCli(["list", "--json"]);
-    expect(JSON.parse(list.stdout ?? "")).toEqual([]);
-    expect(imported[0]).toMatchObject({
-      sourceId: "omnyo--prompt-library",
-      prompts: [{ ...legacy, prompt: draft("Old favorite") }],
-    });
-    await expect(
-      fake.harness.behavior.runCli(["star", "New favorite", "--json"]),
-    ).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: JSON.stringify({ id: "skills-star", text: "New favorite" }),
-    });
-    await expect(
-      fake.harness.behavior.callRpc("search", { ...GLOBAL, query: "favorite" }),
-    ).resolves.toEqual({ prompts: [] });
-    await expect(
-      fake.harness.behavior.callRpc("unstar", { id: "skills-star" }),
-    ).resolves.toEqual({ unstarred: true });
     expect(
-      await fake.harness.behavior.callRpc("exportStarred", null),
-    ).toMatchObject([{ ...legacy, prompt: draft("Old favorite") }]);
-    expect(forwarded.mock.calls.map(([call]) => call.method)).toContain(
-      "searchLegacy",
+      await fake.harness.behavior.callRpcParsed("listStarred", null, {
+        schema: promptLibraryRpcContract.listStarred.output,
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        id: starred.id,
+        prompt: draft("Review release notes"),
+      }),
+    ]);
+
+    const scoped = await fake.harness.behavior.callRpcParsed(
+      "search",
+      {
+        query: "",
+        scope: "project",
+        projectId: "proj_b",
+        threadId: null,
+        composer: "follow-up",
+      },
+      { schema: promptLibraryRpcContract.search.output },
     );
-    expect(
-      forwarded.mock.calls.filter(
-        ([call]) => call.method === "importLegacyPrompts",
-      ),
-    ).toHaveLength(1);
-    expect(
-      forwarded.mock.calls.filter(
-        ([call]) => call.method === "promptLibraryStatus",
-      ),
-    ).toHaveLength(1);
+
+    expect(scoped.prompts).toEqual([
+      expect.objectContaining({
+        kind: "starred",
+        id: starred.id,
+      }),
+      expect.objectContaining({
+        kind: "saved",
+        id: "saved_2",
+        title: "Other project",
+        starredId: null,
+      }),
+    ]);
+
+    const globalResult = await fake.harness.behavior.callRpcParsed(
+      "search",
+      { ...GLOBAL, query: "release" },
+      { schema: promptLibraryRpcContract.search.output },
+    );
+
+    expect(globalResult.prompts.map((row) => row.kind)).toEqual(["starred"]);
+
+    skillsRunning = false;
+
+    const standalone = await fake.harness.behavior.callRpcParsed(
+      "search",
+      { ...GLOBAL, query: "" },
+      { schema: promptLibraryRpcContract.search.output },
+    );
+
+    expect(standalone.prompts.map((row) => row.id)).toEqual([starred.id]);
   });
 
-  it("rejects spoofed path: provenance for skill-discovery forwarding and exportStarred", async () => {
-    const forwarded = vi.fn(async () => ({ version: 1 }));
-
-    for (const source of [
-      "path:/tmp/spoof-plugin",
-      "path:/tmp/standalone-plugins/../skill-discovery",
-      "path:standalone-plugins/skill-discovery",
-    ]) {
-      forwarded.mockClear();
-
-      const fake = createFakePluginHost({
-        sdk: {
-          experimental_promptHistory: {
-            list: async () => ({ entries: [], nextCursor: null }),
-          },
-          plugins: {
-            list: async () => ({
-              plugins: [
-                {
-                  id: "skill-discovery",
-                  source,
-                  repositoryUrl:
-                    "https://github.com/alexburlis/omnyo/tree/HEAD/standalone-plugins/skill-discovery",
-                  enabled: true,
-                  status: "running",
-                  version: "0.6.0",
-                },
-              ],
-            }),
-            callRpc: forwarded,
-          },
+  it("imports staged skill-discovery stars once, deduplicates by text, and never resurrects unstarred prompts", async () => {
+    const fake = createFakePluginHost({
+      sdk: {
+        experimental_promptHistory: {
+          list: async () => ({ entries: [], nextCursor: null }),
         },
-      });
+        plugins: { list: async () => ({ plugins: [] }) },
+      },
+    });
 
-      plugin(fake.api);
-      await fake.harness.behavior.callRpc("search", { ...GLOBAL, query: "" });
-      expect(forwarded).not.toHaveBeenCalled();
+    const db = fake.api.storage.database();
 
-      await expect(
-        fake.harness.behavior.callRpc("exportStarred", null, {
-          experimental_caller: { kind: "plugin", pluginId: "skill-discovery" },
-        }),
-      ).rejects.toThrow(/Only Omnyo Skills/i);
-    }
+    db.exec(`CREATE TABLE prompt_library_legacy_prompts (
+      source_id TEXT NOT NULL,
+      prompt_id TEXT NOT NULL,
+      prompt_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      last_used_at INTEGER,
+      PRIMARY KEY (source_id, prompt_id)
+    )`);
+    db.prepare(
+      "INSERT INTO prompt_library_legacy_prompts VALUES (?, ?, ?, ?, ?)",
+    ).run(
+      "skill-discovery",
+      "skill_star_1",
+      JSON.stringify(draft("Migrated star")),
+      10,
+      20,
+    );
+
+    plugin(fake.api);
+
+    expect(
+      await fake.harness.behavior.callRpcParsed("listStarred", null, {
+        schema: promptLibraryRpcContract.listStarred.output,
+      }),
+    ).toEqual([
+      {
+        id: "skill_star_1",
+        prompt: draft("Migrated star"),
+        createdAt: 10,
+        lastUsedAt: 20,
+      },
+    ]);
+
+    expect(
+      await fake.harness.behavior.callRpc("unstar", { id: "skill_star_1" }),
+    ).toEqual({ unstarred: true });
+
+    const restartedStore = createStarredPromptStore(db);
+
+    expect(restartedStore.list()).toEqual([]);
   });
 
   it("searches a full pasted prompt including text beyond 256 characters", async () => {
@@ -750,5 +780,109 @@ describe("prompt library server", () => {
     ).resolves.toMatchObject({
       exitCode: 1,
     });
+  });
+
+  it("validates saved/starred transfer schemas and RPC negative inputs", async () => {
+    const { call, harness } = await setup([entry("h1", 1, "ship release")]);
+
+    expect(await call("listStarred", null)).toEqual([]);
+
+    expect(
+      savedPromptTransferSchema.safeParse({
+        id: "s1",
+        title: "Release",
+        body: "Run checks",
+        projectId: "proj_a",
+        environmentId: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      savedPromptTransferSchema.safeParse({
+        id: "s1",
+        title: "Release",
+        body: "Run checks",
+        projectId: "proj_a",
+        environmentId: null,
+        extra: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      starredPromptTransferSchema.safeParse({
+        id: "",
+        prompt: draft("hi"),
+        createdAt: 1,
+        lastUsedAt: null,
+      }).success,
+    ).toBe(false);
+
+    const starred = (await call("star", { prompt: draft("ship release") })) as {
+      id: string;
+    };
+
+    const listStarred = (await call("listStarred", null)) as { id: string }[];
+
+    expect(listStarred).toHaveLength(1);
+    expect(listStarred[0]?.id).toBe(starred.id);
+    expect(starredPromptTransferSchema.safeParse(listStarred[0]).success).toBe(
+      true,
+    );
+
+    await expect(
+      call("star", {
+        prompt: {
+          text: "short",
+          mentions: [
+            { kind: "project", projectId: "p1", from: 0, to: 100, label: "x" },
+          ],
+        },
+      }),
+    ).rejects.toThrow();
+    await expect(call("unstar", { id: "" })).rejects.toThrow();
+    await expect(call("markUsed", { id: "" })).rejects.toThrow();
+
+    await expect(
+      harness.behavior.runCli(["star", "   "]),
+    ).resolves.toMatchObject({ exitCode: 1 });
+    await expect(
+      harness.behavior.runCli(["unstar", "missing-id", "--json"]),
+    ).resolves.toMatchObject({ exitCode: 1 });
+    await expect(
+      harness.behavior.runCli(["list", "--json"]),
+    ).resolves.toMatchObject({ exitCode: 0 });
+  });
+
+  it("returns optional listSavedPrompts safely when skill-discovery is unavailable or returns malformed rows", async () => {
+    const unavailableHost = createFakePluginHost({
+      pluginId: "prompt-library",
+      sdk: {
+        experimental_promptHistory: {
+          list: async () => ({ entries: [], nextCursor: null }),
+        },
+        plugins: {
+          list: async () => ({ plugins: [] }),
+        },
+      },
+    });
+
+    await plugin(unavailableHost.api);
+
+    const searchResult = await unavailableHost.harness.behavior.callRpc(
+      "search",
+      { ...GLOBAL, query: "" },
+    );
+
+    expect(searchResult).toEqual({ prompts: [] });
+    expect(
+      promptLibraryRpcContract.listStarred.output.safeParse(
+        await unavailableHost.harness.behavior.callRpc("listStarred", null),
+      ).success,
+    ).toBe(true);
+
+    const directStore = createStarredPromptStore(
+      unavailableHost.api.storage.database(),
+    );
+
+    expect(directStore.list()).toEqual([]);
+    expect(directStore.unstar("nonexistent")).toBe(false);
   });
 });

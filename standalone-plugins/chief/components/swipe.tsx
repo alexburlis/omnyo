@@ -13,9 +13,14 @@ import {
   type ActionLabels,
   type SwipeDirection,
 } from "./deck-logic.ts";
-import { CARD_DRAG_TRANSITION, CARD_SETTLE_TRANSITION } from "./ui/motion.ts";
-import { cn } from "./ui/utils.ts";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { useReducedMotion } from "./use-chief-changed.ts";
+
+const CARD_SETTLE_TRANSITION =
+  "transition-[transform,opacity] duration-(--motion-duration-base) ease-(--motion-ease-smooth) motion-reduce:transition-opacity";
+
+const CARD_DRAG_TRANSITION =
+  "transition-none motion-reduce:transition-opacity motion-reduce:duration-(--motion-duration-fast)";
 
 const TILT_DIVISOR = 18;
 

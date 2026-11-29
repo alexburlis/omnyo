@@ -4,12 +4,6 @@ import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 
 export type ChatState = "need" | "failed" | "blk" | "run" | "que" | "ext" | "done" | "idle";
 
-const SURFACED: ReadonlySet<ChatState> = new Set(["need", "failed", "blk", "run", "que"]);
-
-export function needsAttention(state: ChatState): boolean {
-  return SURFACED.has(state);
-}
-
 type SidebarWork = NonNullable<PluginSidebarThread["experimental_work"]>;
 
 const ownStateSchema = z.object({

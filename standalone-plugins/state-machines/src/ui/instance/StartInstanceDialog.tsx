@@ -182,10 +182,10 @@ export function StartInstanceDialog({
       </Field>
       {properties.length > 0 ? (
         <fieldset className="stm-field">
-          <legend className="stm-field-label">Initial context</legend>
+          <legend className="text-xs font-medium text-muted-foreground p-0">Initial context</legend>
           {properties.map(([key, schema]) => (
-            <label key={key} className="stm-context-input">
-              <span className="stm-mono stm-text-sm">{key}</span>
+            <label key={key} className="grid grid-cols-[minmax(96px,30%)_1fr] items-center gap-2">
+              <span className="font-mono m-0 text-sm">{key}</span>
               <input
                 className="stm-input"
                 value={overrides[key] ?? valueText(definition?.initialContext[key])}
@@ -198,16 +198,16 @@ export function StartInstanceDialog({
           ))}
         </fieldset>
       ) : null}
-      <p className="stm-text-sm stm-text-muted">
+      <p className="m-0 text-sm text-muted-foreground">
         Starting creates a chat for this run in the machine's project. Step chats nest under it, and
         its decisions open there, so they reach your Inbox.
       </p>
       {externalWrite.length > 0 ? (
         <div className="stm-field">
-          <span className="stm-field-label">Authority</span>
-          <ul className="stm-list">
+          <span className="text-xs font-medium text-muted-foreground p-0">Authority</span>
+          <ul className="m-0 pl-4 flex flex-col gap-1">
             {externalWrite.map((state) => (
-              <li key={state.id} className="stm-text-sm">
+              <li key={state.id} className="m-0 text-sm">
                 {state.title}: will stop and ask. Verifiable approval isn't available yet.
               </li>
             ))}

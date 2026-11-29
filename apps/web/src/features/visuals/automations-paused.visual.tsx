@@ -1,3 +1,6 @@
+import "./automations-paused.css";
+import { FvCheckCircle } from "./primitives";
+
 export const label =
   "An automation that keeps failing: Nightly test run fails, a notification says Omnyo will retry it, two retries fail as well, and Omnyo pauses the automation and sends a second notification saying it stopped after repeated failures.";
 
@@ -54,10 +57,7 @@ export function Visual() {
         ))}
         <li className="is-old">
           <span className="fv-automations-paused-icon is-ok">
-            <svg viewBox="0 0 16 16">
-              <circle cx="8" cy="8" r="6.2" />
-              <path d="m5.4 8.2 1.8 1.8 3.5-3.7" />
-            </svg>
+            <FvCheckCircle />
           </span>
           <b>Nov 19, 2:00 AM</b>
           <span>184s</span>

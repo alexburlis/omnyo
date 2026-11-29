@@ -463,38 +463,7 @@ it("measures a live module again after its card remounts unloaded, even if it lo
   stubCapturingObserver();
   const intersections = { now: true };
 
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class implements IntersectionObserver {
-      readonly root = null;
-      readonly rootMargin = "";
-      readonly scrollMargin = "";
-      readonly thresholds = [];
-
-      constructor(private readonly callback: IntersectionObserverCallback) {}
-      observe(target: Element) {
-        this.callback(
-          [
-            {
-              target,
-              isIntersecting: intersections.now,
-              intersectionRatio: intersections.now ? 1 : 0,
-              boundingClientRect: new DOMRect(),
-              intersectionRect: new DOMRect(),
-              rootBounds: null,
-              time: 0,
-            },
-          ],
-          this,
-        );
-      }
-      unobserve() {}
-      disconnect() {}
-      takeRecords() {
-        return [];
-      }
-    },
-  );
+  stubIntersections(() => intersections.now);
 
   const board = sampleBoard("remount-unloaded");
   const note = board.nodes[0];
@@ -516,6 +485,10 @@ it("measures a live module again after its card remounts unloaded, even if it lo
 });
 
 function stubOffscreenIntersections() {
+  stubIntersections(() => false);
+}
+
+function stubIntersections(isIntersecting: () => boolean) {
   vi.stubGlobal(
     "IntersectionObserver",
     class implements IntersectionObserver {
@@ -526,12 +499,13 @@ function stubOffscreenIntersections() {
 
       constructor(private readonly callback: IntersectionObserverCallback) {}
       observe(target: Element) {
+        const visible = isIntersecting();
         this.callback(
           [
             {
               target,
-              isIntersecting: false,
-              intersectionRatio: 0,
+              isIntersecting: visible,
+              intersectionRatio: visible ? 1 : 0,
               boundingClientRect: new DOMRect(),
               intersectionRect: new DOMRect(),
               rootBounds: null,

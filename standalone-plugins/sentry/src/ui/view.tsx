@@ -409,41 +409,9 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
               )}
             </div>
           )}
-          {tab === "Projects" && routes.length > 0 && (
-            <label className="sentry-mobile-project sentry-project-select">
-              <span className="sentry-sr-only">Filter Omnyo project</span>
-              <select
-                aria-label="Filter Omnyo project"
-                value={selectedProject}
-                onChange={(event) => chooseProject(event.target.value)}
-              >
-                <option value="">All projects</option>
-                {projectIds.map((id) => (
-                  <option key={id} value={id}>
-                    {projectName(id)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {(tab === "Inbox" || tab === "Investigations") && routes.length > 0 && (
-            <div className="sentry-filterbar">
-              {tab === "Inbox" && (
-                <label className="sentry-grow">
-                  <span className="sentry-sr-only">Search issues</span>
-                  <input
-                    type="search"
-                    placeholder="Search issues…"
-                    value={search}
-                    maxLength={1000}
-                    onChange={(event) => {
-                      setSearch(event.target.value);
-                      setOffset(0);
-                    }}
-                  />
-                </label>
-              )}
-              <label className="sentry-mobile-project">
+          {(() => {
+            const projectFilter = (className: string) => (
+              <label className={className}>
                 <span className="sentry-sr-only">Filter Omnyo project</span>
                 <select
                   aria-label="Filter Omnyo project"
@@ -458,67 +426,93 @@ export function SentryView({ snapshot, client, onOpenThread, ModelPicker }: View
                   ))}
                 </select>
               </label>
-              <label>
-                <span className="sentry-sr-only">Filter route</span>
-                <select
-                  aria-label="Filter route"
-                  value={selected}
-                  onChange={(event) => {
-                    setSelected(event.target.value);
-                    setOffset(0);
-                  }}
-                >
-                  <option value="">All repositories</option>
-                  {scopedRoutes.map((route) => (
-                    <option key={route.id} value={route.id}>
-                      {route.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {tab === "Inbox" && (
-                <>
-                  <label>
-                    <span className="sentry-sr-only">Severity</span>
-                    <select
-                      aria-label="Severity"
-                      value={severity}
+            );
+
+            if (tab === "Projects" && routes.length > 0)
+              return projectFilter("sentry-mobile-project sentry-project-select");
+
+            if ((tab !== "Inbox" && tab !== "Investigations") || routes.length === 0) return null;
+
+            return (
+              <div className="sentry-filterbar">
+                {tab === "Inbox" && (
+                  <label className="sentry-grow">
+                    <span className="sentry-sr-only">Search issues</span>
+                    <input
+                      type="search"
+                      placeholder="Search issues…"
+                      value={search}
+                      maxLength={1000}
                       onChange={(event) => {
-                        const value = event.target.value;
-                        setSeverity(value === "fatal" || value === "error" ? value : "");
+                        setSearch(event.target.value);
                         setOffset(0);
                       }}
-                    >
-                      <option value="">All severities</option>
-                      <option value="fatal">Fatal</option>
-                      <option value="error">Error</option>
-                    </select>
+                    />
                   </label>
-                  <label>
-                    <span className="sentry-sr-only">Sort issues</span>
-                    <select
-                      aria-label="Sort issues"
-                      value={sort}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setSort(value === "oldest" || value === "severity" ? value : "recent");
-                        setOffset(0);
-                      }}
-                    >
-                      <option value="recent">Last seen</option>
-                      <option value="oldest">First seen</option>
-                      <option value="severity">Severity</option>
-                    </select>
-                  </label>
-                </>
-              )}
-              {filtered && (
-                <button className="sentry-clear" onClick={clearFilters}>
-                  Clear filters
-                </button>
-              )}
-            </div>
-          )}
+                )}
+                {projectFilter("sentry-mobile-project")}
+                <label>
+                  <span className="sentry-sr-only">Filter route</span>
+                  <select
+                    aria-label="Filter route"
+                    value={selected}
+                    onChange={(event) => {
+                      setSelected(event.target.value);
+                      setOffset(0);
+                    }}
+                  >
+                    <option value="">All repositories</option>
+                    {scopedRoutes.map((route) => (
+                      <option key={route.id} value={route.id}>
+                        {route.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {tab === "Inbox" && (
+                  <>
+                    <label>
+                      <span className="sentry-sr-only">Severity</span>
+                      <select
+                        aria-label="Severity"
+                        value={severity}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setSeverity(value === "fatal" || value === "error" ? value : "");
+                          setOffset(0);
+                        }}
+                      >
+                        <option value="">All severities</option>
+                        <option value="fatal">Fatal</option>
+                        <option value="error">Error</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span className="sentry-sr-only">Sort issues</span>
+                      <select
+                        aria-label="Sort issues"
+                        value={sort}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setSort(value === "oldest" || value === "severity" ? value : "recent");
+                          setOffset(0);
+                        }}
+                      >
+                        <option value="recent">Last seen</option>
+                        <option value="oldest">First seen</option>
+                        <option value="severity">Severity</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+                {filtered && (
+                  <button className="sentry-clear" onClick={clearFilters}>
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            );
+          })()}
           {tab === "Projects" && (
             <>
               {!routes.length && editor.kind === "closed" && (

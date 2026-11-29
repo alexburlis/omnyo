@@ -58,11 +58,11 @@ export function AttentionCard({
 
   return (
     <article className="stm-attention" aria-labelledby={titleId}>
-      <header className="stm-attention-head">
+      <header className="flex flex-wrap items-center gap-2">
         {compact ? null : <Pill tone="attention">Needs you</Pill>}
         <button
           type="button"
-          className="stm-attention-machine stm-text-sm"
+          className="stm-attention-machine m-0 text-sm"
           onClick={() =>
             go({
               screen: "instance",
@@ -77,26 +77,26 @@ export function AttentionCard({
             ? item.machineName
             : `${item.machineName} · ${item.stateTitle}`}
         </button>
-        <span className="stm-text-muted stm-text-xs">
+        <span className="text-muted-foreground text-xs">
           waiting {formatRelativeDuration(now - item.createdAt)}
         </span>
       </header>
-      <h3 id={titleId} className="stm-h3">
+      <h3 id={titleId} className="m-0 text-sm font-medium">
         {item.title}
       </h3>
       <AttentionContext item={item} />
       {item.evidenceSummary === null ? null : (
-        <p className="stm-text-sm stm-text-muted">{item.evidenceSummary}</p>
+        <p className="m-0 text-sm text-muted-foreground">{item.evidenceSummary}</p>
       )}
       {item.kind === "agent-input" ? (
-        <p className="stm-text-sm">
+        <p className="m-0 text-sm">
           The agent asked a question in its thread. Answer it there; nothing here resolves it.
         </p>
       ) : null}
       {item.decisions.length > 0 && !compact ? (
         <DecisionActions key={item.attentionId} decisions={item.decisions} onDecide={decide} />
       ) : null}
-      <footer className="stm-row stm-attention-actions">
+      <footer className="flex flex-wrap items-center justify-end gap-2">
         {compact ? (
           <Button onClick={() => go({ screen: "attention" })}>Review and decide</Button>
         ) : (

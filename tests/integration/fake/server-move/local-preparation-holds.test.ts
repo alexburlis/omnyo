@@ -17,16 +17,13 @@ import {
   type RunningTestServer,
   type TestAppHarness,
 } from "../../../../apps/server/test/helpers/test-app.js";
-import {
-  seedHost,
-  seedPrimaryHost,
-  seedThreadFixture,
-} from "../../../../apps/server/test/helpers/seed.js";
+import { seedThreadFixture } from "../../../../apps/server/test/helpers/seed.js";
 import { freePort } from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
 import {
   disableBundledOwners,
   launchOwnedServer,
   readJsonIfPresent,
+  seedHostPair,
   writeInertPlugin,
   type OwnedServerProcess,
 } from "./preparation-fixture.js";
@@ -95,9 +92,33 @@ async function close(server: RunningTestServer) {
   await server.close();
 }
 
+async function withAuthorityServer(
+  run: (server: RunningTestServer) => Promise<void>,
+) {
+  const server = await startTestServer({ seedFirstPartyProviders: false });
+
+  try {
+    await authority(server);
+    await run(server);
+  } finally {
+    await close(server);
+  }
+}
+
+function readHoldFile(dataDir: string) {
+  return readJsonIfPresent(join(dataDir, "server-maintenance-hold.json"));
+}
+
+function blockedLoadPlugin(entered: string, unlock: string, body = "") {
+  return `import {existsSync,writeFileSync} from 'node:fs'; export default async function plugin(api) { writeFileSync(${JSON.stringify(entered)}, 'entered'); while(!existsSync(${JSON.stringify(unlock)})) await new Promise(r=>setTimeout(r,10)); ${body} }`;
+}
+
+async function waitFactoryEntered(entered: string) {
+  await expect.poll(() => traceLines(entered)).toEqual(["entered"]);
+}
+
 async function authority(server: RunningTestServer) {
-  seedHost(server.deps, { id: HOST });
-  seedPrimaryHost(server.deps, HOST);
+  seedHostPair(server.deps, HOST);
 }
 
 function serviceSource(trace: string) {
@@ -129,8 +150,7 @@ describe("durable maintenance and framework-owned admission", () => {
         { seedFirstPartyProviders: false },
         async (harness) => {
           await disableBundledOwners(harness);
-          seedHost(harness.deps, { id: HOST });
-          seedPrimaryHost(harness.deps, HOST);
+          seedHostPair(harness.deps, HOST);
           const trace = join(harness.config.dataDir, "owner-trace.txt");
 
           const root = await writeInertPlugin(
@@ -236,8 +256,7 @@ describe("durable maintenance and framework-owned admission", () => {
       { seedFirstPartyProviders: false },
       async (harness) => {
         await disableBundledOwners(harness);
-        seedHost(harness.deps, { id: HOST });
-        seedPrimaryHost(harness.deps, HOST);
+        seedHostPair(harness.deps, HOST);
         await saveFreshStore(harness);
         let child: OwnedServerProcess | undefined;
 
@@ -379,44 +398,34 @@ describe("durable maintenance and framework-owned admission", () => {
   );
 
   it("refuses a pending factory before cancelling it or admitting native install", async () => {
-    const server = await startTestServer({ seedFirstPartyProviders: false });
-    const unlock = join(server.config.dataDir, "factory-unlock");
-    const entered = join(server.config.dataDir, "factory-entered");
-    let loading: Promise<unknown> | undefined;
+    await withAuthorityServer(async (server) => {
+      const unlock = join(server.config.dataDir, "factory-unlock");
+      const entered = join(server.config.dataDir, "factory-entered");
+      let loading: Promise<unknown> | undefined;
 
-    try {
-      await authority(server);
+      try {
+        const root = await writeInertPlugin(
+          server.config.dataDir,
+          "pending-owner",
+          blockedLoadPlugin(entered, unlock),
+        );
 
-      const root = await writeInertPlugin(
-        server.config.dataDir,
-        "pending-owner",
-        `import {existsSync,writeFileSync} from 'node:fs'; export default async function plugin() { writeFileSync(${JSON.stringify(entered)}, 'entered'); while(!existsSync(${JSON.stringify(unlock)})) await new Promise(r=>setTimeout(r,10)); }`,
-      );
-
-      loading = server.pluginService.installPath(root);
-      await expect.poll(() => traceLines(entered)).toEqual(["entered"]);
-      const actual = await status(server.baseUrl);
-      expect(actual.activity.pluginLoads).toBeGreaterThan(0);
-      const response = await acquire(server.baseUrl, actual.runtime);
-      expect(response.status).toBe(409);
-      expect(
-        await readJsonIfPresent(
-          join(server.config.dataDir, "server-maintenance-hold.json"),
-        ),
-      ).toBeNull();
-    } finally {
-      await writeFile(unlock, "released");
-      await loading;
-      await close(server);
-    }
+        loading = server.pluginService.installPath(root);
+        await waitFactoryEntered(entered);
+        const actual = await status(server.baseUrl);
+        expect(actual.activity.pluginLoads).toBeGreaterThan(0);
+        const response = await acquire(server.baseUrl, actual.runtime);
+        expect(response.status).toBe(409);
+        expect(await readHoldFile(server.config.dataDir)).toBeNull();
+      } finally {
+        await writeFile(unlock, "released");
+        await loading;
+      }
+    });
   });
 
   it("retains an acquiring hold when registered disposal fails", async () => {
-    const server = await startTestServer({ seedFirstPartyProviders: false });
-
-    try {
-      await authority(server);
-
+    await withAuthorityServer(async (server) => {
       const root = await writeInertPlugin(
         server.config.dataDir,
         "broken-dispose",
@@ -427,73 +436,68 @@ describe("durable maintenance and framework-owned admission", () => {
       const actual = await status(server.baseUrl);
       const response = await acquire(server.baseUrl, actual.runtime);
       expect(response.status).toBe(503);
-      expect(
-        await readJsonIfPresent(
-          join(server.config.dataDir, "server-maintenance-hold.json"),
-        ),
-      ).toMatchObject({ id: ID, ownerId: OWNER, phase: "acquiring" });
+      expect(await readHoldFile(server.config.dataDir)).toMatchObject({
+        id: ID,
+        ownerId: OWNER,
+        phase: "acquiring",
+      });
       expect((await status(server.baseUrl)).hold).not.toBeNull();
-    } finally {
-      await close(server);
-    }
+    });
   });
 
   it("migration suspension waits for a pending load and prevents late registered work", async () => {
-    const server = await startTestServer({ seedFirstPartyProviders: false });
+    await withAuthorityServer(async (server) => {
+      const entered = join(server.config.dataDir, "migration-factory-entered"),
+        unlock = join(server.config.dataDir, "migration-factory-unlock"),
+        trace = join(server.config.dataDir, "migration-late-service");
 
-    const entered = join(server.config.dataDir, "migration-factory-entered"),
-      unlock = join(server.config.dataDir, "migration-factory-unlock"),
-      trace = join(server.config.dataDir, "migration-late-service");
+      let loading: Promise<unknown> | undefined,
+        suspending: Promise<unknown> | undefined;
 
-    let loading: Promise<unknown> | undefined,
-      suspending: Promise<unknown> | undefined;
+      try {
+        const root = await writeInertPlugin(
+          server.config.dataDir,
+          "late-migration-owner",
+          blockedLoadPlugin(
+            entered,
+            unlock,
+            `api.background.service('late', {start(signal){writeFileSync(${JSON.stringify(trace)},'fired');return new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));}});`,
+          ),
+        );
 
-    try {
-      await authority(server);
+        loading = server.pluginService.installPath(root);
+        await waitFactoryEntered(entered);
+        setServerMoveFrozen(server.db, true);
+        let settled = false;
+        suspending = server.pluginService
+          .suspendPlugins({ keep: () => false })
+          .then((value) => {
+            settled = true;
 
-      const root = await writeInertPlugin(
-        server.config.dataDir,
-        "late-migration-owner",
-        `import {existsSync,writeFileSync} from 'node:fs'; export default async function plugin(api) { writeFileSync(${JSON.stringify(entered)},'entered'); while(!existsSync(${JSON.stringify(unlock)})) await new Promise(r=>setTimeout(r,10)); api.background.service('late', {start(signal){writeFileSync(${JSON.stringify(trace)},'fired');return new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));}}); }`,
-      );
-
-      loading = server.pluginService.installPath(root);
-      await expect.poll(() => traceLines(entered)).toEqual(["entered"]);
-      setServerMoveFrozen(server.db, true);
-      let settled = false;
-      suspending = server.pluginService
-        .suspendPlugins({ keep: () => false })
-        .then((value) => {
-          settled = true;
-
-          return value;
-        });
-      await sleep(20);
-      expect(settled).toBe(false);
-      await writeFile(unlock, "released");
-      await loading;
-      await suspending;
-      expect(await traceLines(trace)).toEqual([]);
-      expect(
-        server.pluginService.getApi("late-migration-owner"),
-      ).toBeUndefined();
-      expect(
-        getInstalledPlugin(server.db, "late-migration-owner")?.enabled,
-      ).toBe(true);
-    } finally {
-      await writeFile(unlock, "released");
-      await Promise.allSettled([loading, suspending]);
-      setServerMoveFrozen(server.db, false);
-      await close(server);
-    }
+            return value;
+          });
+        await sleep(20);
+        expect(settled).toBe(false);
+        await writeFile(unlock, "released");
+        await loading;
+        await suspending;
+        expect(await traceLines(trace)).toEqual([]);
+        expect(
+          server.pluginService.getApi("late-migration-owner"),
+        ).toBeUndefined();
+        expect(
+          getInstalledPlugin(server.db, "late-migration-owner")?.enabled,
+        ).toBe(true);
+      } finally {
+        await writeFile(unlock, "released");
+        await Promise.allSettled([loading, suspending]);
+        setServerMoveFrozen(server.db, false);
+      }
+    });
   });
 
   it("never reports a held install receipt while a registered service remains hung", async () => {
-    const server = await startTestServer({ seedFirstPartyProviders: false });
-
-    try {
-      await authority(server);
-
+    await withAuthorityServer(async (server) => {
       const root = await writeInertPlugin(
         server.config.dataDir,
         "hung-owner",
@@ -504,17 +508,14 @@ describe("durable maintenance and framework-owned admission", () => {
       const actual = await status(server.baseUrl);
       const response = await acquire(server.baseUrl, actual.runtime);
       expect(response.status).toBe(503);
-      expect(
-        await readJsonIfPresent(
-          join(server.config.dataDir, "server-maintenance-hold.json"),
-        ),
-      ).toMatchObject({ phase: "acquiring", id: ID });
+      expect(await readHoldFile(server.config.dataDir)).toMatchObject({
+        phase: "acquiring",
+        id: ID,
+      });
       expect(
         (await status(server.baseUrl)).activity.hungServices,
       ).toBeGreaterThan(0);
-    } finally {
-      await close(server);
-    }
+    });
   });
 
   it("fails startup visibly on malformed durable ownership state", async () => {

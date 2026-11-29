@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { experimental_REASONING_PRESENTATION as REASONING_PRESENTATION } from "@omnyo/plugin-sdk/provider-bridge";
-import { experimental_createDeltaAssembler as createDeltaAssembler } from "@omnyo/plugin-sdk/provider-bridge/testing";
-import type {
-  DeltaAssembler,
-  ThreadEvent,
+import {
+  experimental_createDeltaTranslationTestHarness as createDeltaTranslationTestHarness,
+  type ThreadEvent,
 } from "@omnyo/plugin-sdk/provider-bridge/testing";
 import type { ServerNotification as CodexServerNotification } from "./generated/codex-app-server/schema/ServerNotification.js";
 import type { RateLimitSnapshot } from "./generated/codex-app-server/schema/v2/RateLimitSnapshot.js";
@@ -17,10 +16,7 @@ import {
   applyCodexRateLimitUpdate,
   createCodexEventTranslationState,
 } from "./delta-translation.js";
-import {
-  createCodexEventTranslator,
-  type CodexEventTranslator,
-} from "./translator.js";
+import { createCodexEventTranslator } from "./translator.js";
 import {
   codexRateLimitReadResponseSchema,
   codexTurnSchema,
@@ -29,9 +25,9 @@ import { threadScope, turnScope } from "./event-scope.test-support.js";
 
 const THREAD_ID = "t-codex-translation";
 
-const ENTROPY = "cx-test";
+const ITEM_ID_PATTERN = /^.+$/u;
 
-const ITEM_ID_PATTERN = /^cx-test-i\d+$/;
+const noCredits = { hasCredits: false, unlimited: false, balance: "0" };
 
 const IMAGE_PRESENTATION = {
   label: { pending: "Viewing image", completed: "Viewed image" },
@@ -45,134 +41,130 @@ const IMAGE_GENERATION_PRESENTATION = {
   title: "generated.png",
 };
 
-function webSearchPresentation(query: string) {
-  return {
-    label: { pending: "Searching the web", completed: "Searched the web" },
-    icon: { glyph: "Globe" },
-    title: query,
-  };
-}
+const webSearchPresentation = (title: string) => ({
+  label: { pending: "Searching the web", completed: "Searched the web" },
+  icon: { glyph: "Globe" },
+  title,
+});
 
-function webFetchPresentation(url: string) {
-  return {
-    label: { pending: "Fetching page", completed: "Fetched page" },
-    icon: { glyph: "Browser" },
-    title: url,
-  };
-}
+const webFetchPresentation = (title: string) => ({
+  label: { pending: "Fetching page", completed: "Fetched page" },
+  icon: { glyph: "Browser" },
+  title,
+});
 
-function codexEvent<M extends CodexServerNotification["method"]>(
+const codexEvent = <M extends CodexServerNotification["method"]>(
   method: M,
   params: Extract<CodexServerNotification, { method: M }>["params"],
-) {
-  return { jsonrpc: "2.0" as const, method, params };
-}
+) => ({ jsonrpc: "2.0" as const, method, params });
 
-function codexRateLimitSnapshot(
+const rpc = (method: string, params: Record<string, unknown>) => ({
+  jsonrpc: "2.0" as const,
+  method,
+  params,
+});
+
+const codexTurn = (
+  id: string,
+  status: Turn["status"],
+  error: Turn["error"] = null,
+): Turn => ({
+  id,
+  items: [],
+  itemsView: "full",
+  status,
+  error,
+  startedAt: 0,
+  completedAt: null,
+  durationMs: null,
+});
+
+type StartedItem = Extract<
+  CodexServerNotification,
+  { method: "item/started" }
+>["params"]["item"];
+
+type CompletedItem = Extract<
+  CodexServerNotification,
+  { method: "item/completed" }
+>["params"]["item"];
+
+const itemStarted = (item: StartedItem, turnId = "turn-1", threadId = "t1") =>
+  codexEvent("item/started", { threadId, turnId, startedAtMs: 0, item });
+
+const itemCompleted = (
+  item: CompletedItem,
+  turnId = "turn-1",
+  threadId = "t1",
+) => codexEvent("item/completed", { threadId, turnId, completedAtMs: 0, item });
+
+const codexRateLimitSnapshot = (
   overrides: Partial<RateLimitSnapshot>,
-): RateLimitSnapshot {
-  return {
-    limitId: "codex",
-    limitName: null,
-    primary: null,
-    secondary: null,
-    credits: null,
-    individualLimit: null,
-    spendControlReached: null,
-    planType: null,
-    rateLimitReachedType: null,
-    ...overrides,
-  };
-}
+): RateLimitSnapshot => ({
+  limitId: "codex",
+  limitName: null,
+  primary: null,
+  secondary: null,
+  credits: null,
+  individualLimit: null,
+  spendControlReached: null,
+  planType: null,
+  rateLimitReachedType: null,
+  ...overrides,
+});
 
-function codexTurn(args: {
-  id: string;
-  status: Turn["status"];
-  error: Turn["error"];
-}): Turn {
-  return {
-    id: args.id,
-    items: [],
-    itemsView: "full",
-    status: args.status,
-    error: args.error,
-    startedAt: 0,
-    completedAt: null,
-    durationMs: null,
-  };
-}
-
-interface CodexEquivalenceHarness {
-  assembler: DeltaAssembler;
-  translator: CodexEventTranslator;
-  translate(
-    event: Parameters<CodexEventTranslator["translateEvent"]>[0],
-  ): ThreadEvent[];
-  turnId(codexTurnId: string): string;
-  itemId(codexItemId: string): string;
-}
-
-function createHarness(): CodexEquivalenceHarness {
+function createHarness() {
   const translator = createCodexEventTranslator({
     additionalWorkspaceWriteRoots: [],
   });
 
-  const assembler = createDeltaAssembler({
+  const base = createDeltaTranslationTestHarness<
+    Parameters<typeof translator.translateEvent>[0]
+  >({
     providerId: "codex",
-    entropyPrefix: ENTROPY,
-    textDeltaFlushMs: 0,
+    threadId: THREAD_ID,
+    translate: (event) => translator.translateEvent(event),
   });
+
+  const assembler = base.createAssembler();
 
   return {
     assembler,
     translator,
-    translate(event) {
-      return assembler.assemble({
+    translate: (
+      event: Parameters<typeof translator.translateEvent>[0],
+    ): ThreadEvent[] =>
+      assembler.assemble({
         threadId: THREAD_ID,
         deltas: translator.translateEvent(event),
-      });
-    },
-    turnId(codexTurnId) {
-      return assembler.getAppTurnId(THREAD_ID, codexTurnId) ?? "";
-    },
-    itemId(codexItemId) {
-      return assembler.getAppItemId(THREAD_ID, codexItemId) ?? "";
-    },
+      }),
+    turnId: (codexTurnId: string) =>
+      assembler.getAppTurnId(THREAD_ID, codexTurnId) ?? "",
+    itemId: (codexItemId: string) =>
+      assembler.getAppItemId(THREAD_ID, codexItemId) ?? "",
   };
 }
 
 describe("codex turn lifecycle translation", () => {
   it("accepts legacy Codex bridge envelopes without jsonrpc", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const events = harness.translate({
+    const events = h.translate({
       method: "turn/started",
-      params: {
-        threadId: "t1",
-        turn: codexTurn({ id: "turn-1", status: "inProgress", error: null }),
-      },
+      params: { threadId: "t1", turn: codexTurn("turn-1", "inProgress") },
     });
 
     expect(events).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
       }),
     );
   });
 
   it("surfaces malformed handled Codex events as provider/unhandled", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "turn/started",
-      params: {
-        threadId: "t1",
-      },
-    });
-
-    expect(events).toContainEqual(
+    const h = createHarness();
+    expect(h.translate(rpc("turn/started", { threadId: "t1" }))).toContainEqual(
       expect.objectContaining({
         type: "provider/unhandled",
         providerId: "codex",
@@ -182,22 +174,20 @@ describe("codex turn lifecycle translation", () => {
   });
 
   it("suppresses automatic review lifecycle notifications", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
     for (const method of [
       "item/autoApprovalReview/started",
       "item/autoApprovalReview/completed",
     ]) {
       expect(
-        harness.translate({
-          jsonrpc: "2.0",
-          method,
-          params: {
+        h.translate(
+          rpc(method, {
             threadId: "t1",
             turnId: "turn-1",
             reviewId: "review-1",
-          },
-        }),
+          }),
+        ),
       ).toEqual([]);
     }
   });
@@ -218,19 +208,19 @@ describe("codex turn lifecycle translation", () => {
   ] as const)(
     "stamps the codex turn id as providerCheckpointId on a $status turn",
     ({ status, error, expectedError }) => {
-      const harness = createHarness();
+      const h = createHarness();
 
-      const events = harness.translate(
+      const events = h.translate(
         codexEvent("turn/completed", {
           threadId: "t1",
-          turn: codexTurn({ id: "turn-1", status, error }),
+          turn: codexTurn("turn-1", status, error),
         }),
       );
 
       expect(events).toEqual([
         expect.objectContaining({
           type: "turn/completed",
-          scope: turnScope(harness.turnId("turn-1")),
+          scope: turnScope(h.turnId("turn-1")),
           status,
           providerCheckpointId: "turn-1",
           ...expectedError,
@@ -242,16 +232,15 @@ describe("codex turn lifecycle translation", () => {
 
 describe("codex thread lifecycle translation", () => {
   it("translates thread/name/updated", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("thread/name/updated", {
-        threadId: "t1",
-        threadName: "Updated title",
-      }),
-    );
-
-    expect(events).toContainEqual(
+    const h = createHarness();
+    expect(
+      h.translate(
+        codexEvent("thread/name/updated", {
+          threadId: "t1",
+          threadName: "Updated title",
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "thread/name/updated",
         threadName: "Updated title",
@@ -260,31 +249,26 @@ describe("codex thread lifecycle translation", () => {
   });
 
   it("ignores thread/name/updated with an empty name", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("thread/name/updated", { threadId: "t1" }),
-    );
-
-    expect(events).toHaveLength(0);
+    const h = createHarness();
+    expect(
+      h.translate(codexEvent("thread/name/updated", { threadId: "t1" })),
+    ).toHaveLength(0);
   });
 
   it("ignores native archive acknowledgements", () => {
-    const harness = createHarness();
-
+    const h = createHarness();
     expect(
-      harness.translate(codexEvent("thread/archived", { threadId: "t1" })),
+      h.translate(codexEvent("thread/archived", { threadId: "t1" })),
     ).toEqual([]);
     expect(
-      harness.translate(codexEvent("thread/unarchived", { threadId: "t1" })),
+      h.translate(codexEvent("thread/unarchived", { threadId: "t1" })),
     ).toEqual([]);
   });
 
   it("maps native thread goal notifications to the codex goal state", () => {
-    const harness = createHarness();
-
+    const h = createHarness();
     expect(
-      harness.translate(codexEvent("thread/goal/cleared", { threadId: "t1" })),
+      h.translate(codexEvent("thread/goal/cleared", { threadId: "t1" })),
     ).toEqual([
       {
         type: "thread/extensionState/updated",
@@ -296,7 +280,7 @@ describe("codex thread lifecycle translation", () => {
       },
     ]);
     expect(
-      harness.translate(
+      h.translate(
         codexEvent("thread/goal/updated", {
           threadId: "t1",
           turnId: null,
@@ -331,16 +315,15 @@ describe("codex thread lifecycle translation", () => {
   });
 
   it("translates thread/compacted scoped to its vouched turn", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("thread/compacted", { threadId: "t1", turnId: "turn-1" }),
-    );
-
-    expect(events).toContainEqual(
+    const h = createHarness();
+    expect(
+      h.translate(
+        codexEvent("thread/compacted", { threadId: "t1", turnId: "turn-1" }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "thread/compacted",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
       }),
     );
   });
@@ -348,32 +331,27 @@ describe("codex thread lifecycle translation", () => {
 
 describe("codex item translation", () => {
   it("translates item/started with agentMessage", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const events = harness.translate(
-      codexEvent("item/started", {
-        threadId: "t1",
-        turnId: "turn-1",
-        startedAtMs: 0,
-        item: {
-          type: "agentMessage",
-          id: "item-1",
-          text: "Hello",
-          phase: null,
-          memoryCitation: null,
-          delivery: null,
-          questions: null,
-        },
+    const events = h.translate(
+      itemStarted({
+        type: "agentMessage",
+        id: "item-1",
+        text: "Hello",
+        phase: null,
+        memoryCitation: null,
+        delivery: null,
+        questions: null,
       }),
     );
 
     expect(events).toContainEqual(
       expect.objectContaining({
         type: "item/started",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         item: {
           type: "agentMessage",
-          id: harness.itemId("item-1"),
+          id: h.itemId("item-1"),
           text: "Hello",
           presentation: AGENT_MESSAGE_PRESENTATION,
         },
@@ -382,25 +360,22 @@ describe("codex item translation", () => {
   });
 
   it("records an async question as Codex extension state", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
-          type: "agentMessage",
-          id: "call-1",
-          text: "Choose a, b, or c.\n- a\n- b\n- c\n\nWhy?",
-          phase: "final_answer",
-          memoryCitation: null,
-          delivery: "async",
-          questions: [
-            { title: "Choose a, b, or c.", options: ["a", "b", "c"] },
-            { title: "Why?", options: null },
-          ],
-        },
+    const questions = [
+      { title: "Choose a, b, or c.", options: ["a", "b", "c"] },
+      { title: "Why?", options: null },
+    ];
+
+    const events = h.translate(
+      itemCompleted({
+        type: "agentMessage",
+        id: "call-1",
+        text: "Choose a, b, or c.\n- a\n- b\n- c\n\nWhy?",
+        phase: "final_answer",
+        memoryCitation: null,
+        delivery: "async",
+        questions,
       }),
     );
 
@@ -419,50 +394,35 @@ describe("codex item translation", () => {
       providerThreadId: "",
       scope: threadScope(),
       kind: "provider-codex/async-question",
-      payload: {
-        itemId: "call-1",
-        questions: [
-          { title: "Choose a, b, or c.", options: ["a", "b", "c"] },
-          { title: "Why?", options: null },
-        ],
-      },
+      payload: { itemId: "call-1", questions },
     });
   });
 
   it("records no async question for a synchronous agentMessage", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
-          type: "agentMessage",
-          id: "msg-1",
-          text: "Done.",
-          phase: "final_answer",
-          memoryCitation: null,
-          delivery: null,
-          questions: null,
-        },
+    const events = h.translate(
+      itemCompleted({
+        type: "agentMessage",
+        id: "msg-1",
+        text: "Done.",
+        phase: "final_answer",
+        memoryCitation: null,
+        delivery: null,
+        questions: null,
       }),
     );
 
-    expect(events.map((event) => event.type)).not.toContain(
+    expect(events.map((e) => e.type)).not.toContain(
       "thread/extensionState/updated",
     );
   });
 
   it("suppresses item/started with userMessage as a provider echo", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/started", {
-        threadId: "t1",
-        turnId: "turn-1",
-        startedAtMs: 0,
-        item: {
+    const h = createHarness();
+    expect(
+      h.translate(
+        itemStarted({
           type: "userMessage",
           id: "user-1",
           clientId: null,
@@ -472,54 +432,39 @@ describe("codex item translation", () => {
             { type: "localImage", path: "/tmp/image.png" },
             { type: "skill", name: "repo-research", path: "/tmp/SKILL.md" },
           ],
-        },
-      }),
-    );
-
-    expect(events).toMatchObject([]);
+        }),
+      ),
+    ).toMatchObject([]);
   });
 
   it("maps imageView items on start and completion", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const started = harness.translate(
-      codexEvent("item/started", {
-        threadId: "t1",
-        turnId: "turn-1",
-        startedAtMs: 0,
-        item: { type: "imageView", id: "image-1", path: "/tmp/image.png" },
-      }),
-    );
+    const img = {
+      type: "imageView",
+      id: "image-1",
+      path: "/tmp/image.png",
+    } as const;
 
-    expect(started).toContainEqual(
+    expect(h.translate(itemStarted(img))).toContainEqual(
       expect.objectContaining({
         type: "item/started",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         item: {
           type: "imageView",
-          id: harness.itemId("image-1"),
+          id: h.itemId("image-1"),
           path: "/tmp/image.png",
           presentation: IMAGE_PRESENTATION,
         },
       }),
     );
-
-    const completed = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: { type: "imageView", id: "image-1", path: "/tmp/image.png" },
-      }),
-    );
-
-    expect(completed).toContainEqual(
+    expect(h.translate(itemCompleted(img))).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         item: {
           type: "imageView",
-          id: harness.itemId("image-1"),
+          id: h.itemId("image-1"),
           path: "/tmp/image.png",
           presentation: IMAGE_PRESENTATION,
         },
@@ -528,32 +473,25 @@ describe("codex item translation", () => {
   });
 
   it("maps imageGeneration items without a provider-unhandled fallback", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const started = harness.translate(
-      codexEvent("item/started", {
-        threadId: "t1",
-        turnId: "turn-1",
-        startedAtMs: 0,
-        item: {
-          type: "imageGeneration",
-          id: "generated-image-1",
-          status: "inProgress",
-          revisedPrompt: "Draw a blue circle",
-          result: "",
-          failure: null,
-          savedPath: "/tmp/generated.png",
-          transparentBackground: true,
-        },
-      }),
-    );
+    const base = {
+      type: "imageGeneration" as const,
+      id: "generated-image-1",
+      revisedPrompt: "Draw a blue circle",
+      failure: null,
+      savedPath: "/tmp/generated.png",
+      transparentBackground: true,
+    };
 
-    expect(started).toContainEqual(
+    expect(
+      h.translate(itemStarted({ ...base, status: "inProgress", result: "" })),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/started",
         item: {
           type: "imageGeneration",
-          id: harness.itemId("generated-image-1"),
+          id: h.itemId("generated-image-1"),
           status: "pending",
           prompt: "Draw a blue circle",
           path: "/tmp/generated.png",
@@ -564,21 +502,11 @@ describe("codex item translation", () => {
       }),
     );
 
-    const completed = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
-          type: "imageGeneration",
-          id: "generated-image-1",
-          status: "completed",
-          revisedPrompt: "Draw a blue circle",
-          result: "encoded-image-result",
-          failure: null,
-          savedPath: "/tmp/generated.png",
-          transparentBackground: true,
-        },
+    const completed = h.translate(
+      itemCompleted({
+        ...base,
+        status: "completed",
+        result: "encoded-image-result",
       }),
     );
 
@@ -587,7 +515,7 @@ describe("codex item translation", () => {
         type: "item/completed",
         item: {
           type: "imageGeneration",
-          id: harness.itemId("generated-image-1"),
+          id: h.itemId("generated-image-1"),
           status: "completed",
           prompt: "Draw a blue circle",
           path: "/tmp/generated.png",
@@ -598,22 +526,18 @@ describe("codex item translation", () => {
         },
       }),
     );
-    expect(completed.some((event) => event.type === "provider/unhandled")).toBe(
-      false,
-    );
+    expect(completed.some((e) => e.type === "provider/unhandled")).toBe(false);
   });
 
   it("accepts native image generation status and nullable background", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
     for (const [method, status, expectedStatus] of [
       ["item/started", "in_progress", "pending"],
       ["item/completed", "completed", "completed"],
     ]) {
-      const events = harness.translate({
-        jsonrpc: "2.0",
-        method,
-        params: {
+      const events = h.translate(
+        rpc(method, {
           threadId: "t1",
           turnId: "turn-1",
           item: {
@@ -626,8 +550,8 @@ describe("codex item translation", () => {
             savedPath: "/tmp/generated.png",
             transparentBackground: null,
           },
-        },
-      });
+        }),
+      );
 
       expect(events).toContainEqual(
         expect.objectContaining({
@@ -640,25 +564,17 @@ describe("codex item translation", () => {
           }),
         }),
       );
-      expect(events.some((event) => event.type === "provider/unhandled")).toBe(
-        false,
-      );
+      expect(events.some((e) => e.type === "provider/unhandled")).toBe(false);
     }
   });
 
   it("falls back to thread-scoped provider/unhandled for unknown notifications", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "item/tool/requestUserInput",
-      params: {
-        threadId: "t1",
-        turnId: "turn-1",
-      },
-    });
-
-    expect(events).toContainEqual(
+    const h = createHarness();
+    expect(
+      h.translate(
+        rpc("item/tool/requestUserInput", { threadId: "t1", turnId: "turn-1" }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "provider/unhandled",
         providerId: "codex",
@@ -668,99 +584,80 @@ describe("codex item translation", () => {
     );
   });
 
-  it("ignores Codex turn moderation metadata", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "turn/moderationMetadata",
-      params: {
-        threadId: "t1",
-        turnId: "turn-1",
-        metadata: {
-          prompt: {},
-          generation: {},
-          tool_call: {},
-          tool_response: {},
-        },
-      },
-    });
-
-    expect(events).toEqual([]);
-  });
-
-  it("ignores Codex raw response completions", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "rawResponse/completed",
-      params: {
-        threadId: "t1",
-        turnId: "turn-1",
-        responseId: "response-1",
-        usage: {
-          totalTokens: 19_206,
-          inputTokens: 18_971,
-          cachedInputTokens: 11_008,
-          cacheWriteInputTokens: 0,
-          outputTokens: 235,
-          reasoningOutputTokens: 53,
-        },
-      },
-    });
-
-    expect(events).toEqual([]);
+  it("ignores Codex turn moderation metadata and raw response completions", () => {
+    const h = createHarness();
+    expect(
+      h.translate(
+        rpc("turn/moderationMetadata", {
+          threadId: "t1",
+          turnId: "turn-1",
+          metadata: {
+            prompt: {},
+            generation: {},
+            tool_call: {},
+            tool_response: {},
+          },
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      h.translate(
+        rpc("rawResponse/completed", {
+          threadId: "t1",
+          turnId: "turn-1",
+          responseId: "response-1",
+          usage: {
+            totalTokens: 19_206,
+            inputTokens: 18_971,
+            cachedInputTokens: 11_008,
+            cacheWriteInputTokens: 0,
+            outputTokens: 235,
+            reasoningOutputTokens: 53,
+          },
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it("maps item/mcpToolCall/progress to shared tool progress", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/mcpToolCall/progress", {
-        threadId: "t1",
-        turnId: "turn-1",
-        itemId: "mcp-1",
-        message: "Connecting to MCP server",
-      }),
-    );
-
-    expect(events).toContainEqual(
+    const h = createHarness();
+    expect(
+      h.translate(
+        codexEvent("item/mcpToolCall/progress", {
+          threadId: "t1",
+          turnId: "turn-1",
+          itemId: "mcp-1",
+          message: "Connecting to MCP server",
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/toolCall/progress",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         message: "Connecting to MCP server",
       }),
     );
   });
 
+  const baseCmd = {
+    type: "commandExecution" as const,
+    id: "cmd-1",
+    command: "ls -la",
+    cwd: "/tmp",
+    processId: null,
+    pluginId: null,
+    scriptPath: null,
+    source: "agent" as const,
+    status: "declined" as const,
+    commandActions: [],
+    aggregatedOutput: null,
+    exitCode: null,
+    durationMs: null,
+  };
+
   it("maps a declined commandExecution to an approval denial", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
-          type: "commandExecution",
-          id: "cmd-1",
-          command: "ls -la",
-          cwd: "/tmp",
-          processId: null,
-          pluginId: null,
-          scriptPath: null,
-          source: "agent",
-          status: "declined",
-          commandActions: [],
-          aggregatedOutput: null,
-          exitCode: null,
-          durationMs: null,
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+    const h = createHarness();
+    expect(h.translate(itemCompleted(baseCmd))).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -773,32 +670,8 @@ describe("codex item translation", () => {
   });
 
   it("normalizes started commandExecutions to pending with no approval verdict", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/started", {
-        threadId: "t1",
-        turnId: "turn-1",
-        startedAtMs: 0,
-        item: {
-          type: "commandExecution",
-          id: "cmd-1",
-          command: "ls -la",
-          cwd: "/tmp",
-          processId: null,
-          pluginId: null,
-          scriptPath: null,
-          source: "agent",
-          status: "declined",
-          commandActions: [],
-          aggregatedOutput: null,
-          exitCode: null,
-          durationMs: null,
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+    const h = createHarness();
+    expect(h.translate(itemStarted(baseCmd))).toContainEqual(
       expect.objectContaining({
         type: "item/started",
         item: expect.objectContaining({
@@ -812,30 +685,25 @@ describe("codex item translation", () => {
   });
 
   it("maps fileChange kinds and diffs", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
-          type: "fileChange",
-          id: "fc-1",
-          changes: [
-            {
-              path: "src/foo.ts",
-              kind: { type: "update", move_path: null },
-              diff: "+line",
-            },
-            { path: "src/bar.ts", kind: { type: "add" }, diff: "" },
-          ],
-          status: "completed",
-        },
+    const events = h.translate(
+      itemCompleted({
+        type: "fileChange",
+        id: "fc-1",
+        changes: [
+          {
+            path: "src/foo.ts",
+            kind: { type: "update", move_path: null },
+            diff: "+line",
+          },
+          { path: "src/bar.ts", kind: { type: "add" }, diff: "" },
+        ],
+        status: "completed",
       }),
     );
 
-    const itemEvent = events.find((event) => event.type === "item/completed");
+    const itemEvent = events.find((e) => e.type === "item/completed");
     expect(itemEvent).toBeDefined();
 
     if (
@@ -851,23 +719,17 @@ describe("codex item translation", () => {
   });
 
   it("maps a declined fileChange to an approval denial", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
+    const h = createHarness();
+    expect(
+      h.translate(
+        itemCompleted({
           type: "fileChange",
           id: "edit-1",
           status: "declined",
           changes: [{ path: "new.txt", kind: { type: "add" }, diff: "+hello" }],
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -880,14 +742,10 @@ describe("codex item translation", () => {
   });
 
   it("maps mcpToolCall to toolCall with server and duration", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
+    const h = createHarness();
+    expect(
+      h.translate(
+        itemCompleted({
           type: "mcpToolCall",
           id: "mcp-1",
           server: "myserver",
@@ -900,17 +758,15 @@ describe("codex item translation", () => {
           result: null,
           error: null,
           durationMs: 200,
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         item: expect.objectContaining({
           type: "toolCall",
-          id: harness.itemId("mcp-1"),
+          id: h.itemId("mcp-1"),
           server: "myserver",
           tool: "search",
           arguments: { query: "test" },
@@ -922,14 +778,10 @@ describe("codex item translation", () => {
   });
 
   it("maps dynamicToolCall to toolCall with textual results", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
+    const h = createHarness();
+    expect(
+      h.translate(
+        itemCompleted({
           type: "dynamicToolCall",
           id: "dyn-1",
           namespace: null,
@@ -939,11 +791,9 @@ describe("codex item translation", () => {
           contentItems: [{ type: "inputText", text: "PONG_FROM_TOOL" }],
           success: true,
           durationMs: 3,
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -958,36 +808,28 @@ describe("codex item translation", () => {
   });
 
   it("stamps Omnyo-injected tool calls with server omnyo and the definition's presentation", () => {
-    const harness = createHarness();
-    harness.translator.configureInjectedTools([
-      {
-        name: "omnyo_workflow_run",
-        presentation: {
-          label: {
-            pending: "Starting workflow",
-            completed: "Started workflow",
-          },
-          icon: { glyph: "Workflow" },
-        },
-      },
+    const h = createHarness();
+
+    const presentation = {
+      label: { pending: "Starting workflow", completed: "Started workflow" },
+      icon: { glyph: "Workflow" },
+    };
+
+    h.translator.configureInjectedTools([
+      { name: "omnyo_workflow_run", presentation },
     ]);
 
-    const injected = harness.translate(
-      codexEvent("item/started", {
-        threadId: "t1",
-        turnId: "turn-1",
-        startedAtMs: 0,
-        item: {
-          type: "dynamicToolCall",
-          id: "dyn-omnyo-1",
-          namespace: null,
-          tool: "omnyo_workflow_run",
-          arguments: { name: "review" },
-          status: "inProgress",
-          contentItems: null,
-          success: null,
-          durationMs: null,
-        },
+    const injected = h.translate(
+      itemStarted({
+        type: "dynamicToolCall",
+        id: "dyn-omnyo-1",
+        namespace: null,
+        tool: "omnyo_workflow_run",
+        arguments: { name: "review" },
+        status: "inProgress",
+        contentItems: null,
+        success: null,
+        durationMs: null,
       }),
     );
 
@@ -996,38 +838,27 @@ describe("codex item translation", () => {
         type: "item/started",
         item: {
           type: "toolCall",
-          id: harness.itemId("dyn-omnyo-1"),
+          id: h.itemId("dyn-omnyo-1"),
           server: "omnyo",
           tool: "omnyo_workflow_run",
           arguments: { name: "review" },
           status: "pending",
-          presentation: {
-            label: {
-              pending: "Starting workflow",
-              completed: "Started workflow",
-            },
-            icon: { glyph: "Workflow" },
-          },
+          presentation,
         },
       }),
     );
 
-    const native = harness.translate(
-      codexEvent("item/started", {
-        threadId: "t1",
-        turnId: "turn-1",
-        startedAtMs: 0,
-        item: {
-          type: "dynamicToolCall",
-          id: "dyn-native-1",
-          namespace: null,
-          tool: "codex_native_tool",
-          arguments: {},
-          status: "inProgress",
-          contentItems: null,
-          success: null,
-          durationMs: null,
-        },
+    const native = h.translate(
+      itemStarted({
+        type: "dynamicToolCall",
+        id: "dyn-native-1",
+        namespace: null,
+        tool: "codex_native_tool",
+        arguments: {},
+        status: "inProgress",
+        contentItems: null,
+        success: null,
+        durationMs: null,
       }),
     );
 
@@ -1049,24 +880,19 @@ describe("codex item translation", () => {
     );
     expect(
       native.some(
-        (event) =>
-          event.type === "item/started" &&
-          event.item.type === "toolCall" &&
-          event.item.server !== undefined,
+        (e) =>
+          e.type === "item/started" &&
+          e.item.type === "toolCall" &&
+          e.item.server !== undefined,
       ),
     ).toBe(false);
   });
 
-  it("preserves textual errors on failed dynamicToolCalls", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "item/completed",
-      params: {
-        threadId: "t1",
-        turnId: "turn-1",
-        item: {
+  it("preserves textual errors and readable image output on failed dynamicToolCalls", () => {
+    const h = createHarness();
+    expect(
+      h.translate(
+        itemCompleted({
           type: "dynamicToolCall",
           id: "dyn-err-1",
           namespace: null,
@@ -1076,11 +902,9 @@ describe("codex item translation", () => {
           contentItems: [{ type: "inputText", text: "permission denied" }],
           success: false,
           durationMs: 8,
-        },
-      },
-    });
-
-    expect(events).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -1091,17 +915,9 @@ describe("codex item translation", () => {
         }),
       }),
     );
-  });
-
-  it("keeps readable output for image-only dynamicToolCalls", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
+    expect(
+      h.translate(
+        itemCompleted({
           type: "dynamicToolCall",
           id: "dyn-img-1",
           namespace: null,
@@ -1116,11 +932,9 @@ describe("codex item translation", () => {
           ],
           success: false,
           durationMs: 4,
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -1134,14 +948,10 @@ describe("codex item translation", () => {
   });
 
   it("maps a collabAgentToolCall that names its child to a delegation", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
+    const h = createHarness();
+    expect(
+      h.translate(
+        itemCompleted({
           type: "collabAgentToolCall",
           id: "collab-1",
           tool: "spawnAgent",
@@ -1154,16 +964,14 @@ describe("codex item translation", () => {
           agentsStates: {
             "sub-thread-1": { status: "completed", message: "done" },
           },
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: {
           type: "delegation",
-          id: harness.itemId("collab-1"),
+          id: h.itemId("collab-1"),
           childRef: "sub-thread-1",
           label: "Inspect the docs directory",
           status: "completed",
@@ -1180,30 +988,27 @@ describe("codex item translation", () => {
   });
 
   it("maps a declined collabAgentToolCall to interrupted", () => {
-    const harness = createHarness();
-
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "item/completed",
-      params: {
-        threadId: "t1",
-        turnId: "turn-1",
-        item: {
-          type: "collabAgentToolCall",
-          id: "collab-declined-1",
-          tool: "spawnAgent",
-          status: "declined",
-          senderThreadId: "t1",
-          receiverThreadIds: ["sub-thread-1"],
-          prompt: null,
-          model: null,
-          reasoningEffort: null,
-          agentsStates: {},
-        },
-      },
-    });
-
-    expect(events).toContainEqual(
+    const h = createHarness();
+    expect(
+      h.translate(
+        rpc("item/completed", {
+          threadId: "t1",
+          turnId: "turn-1",
+          item: {
+            type: "collabAgentToolCall",
+            id: "collab-declined-1",
+            tool: "spawnAgent",
+            status: "declined",
+            senderThreadId: "t1",
+            receiverThreadIds: ["sub-thread-1"],
+            prompt: null,
+            model: null,
+            reasoningEffort: null,
+            agentsStates: {},
+          },
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -1216,59 +1021,43 @@ describe("codex item translation", () => {
     );
   });
 
-  it("maps completed reasoning items", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
+  it("maps completed reasoning and plan items", () => {
+    const h = createHarness();
+    expect(
+      h.translate(
+        itemCompleted({
           type: "reasoning",
           id: "reasoning-1",
           summary: ["Read the search flow"],
           content: ["Investigated the search sidebar state machine."],
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: {
           type: "reasoning",
-          id: harness.itemId("reasoning-1"),
+          id: h.itemId("reasoning-1"),
           summary: ["Read the search flow"],
           content: ["Investigated the search sidebar state machine."],
           presentation: REASONING_PRESENTATION,
         },
       }),
     );
-  });
-
-  it("maps completed plan items", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
+    expect(
+      h.translate(
+        itemCompleted({
           type: "plan",
           id: "plan-1",
           text: "1. Read the file\n2. Edit the function",
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: {
           type: "plan",
-          id: harness.itemId("plan-1"),
+          id: h.itemId("plan-1"),
           text: "1. Read the file\n2. Edit the function",
           presentation: PLAN_PRESENTATION,
         },
@@ -1279,14 +1068,10 @@ describe("codex item translation", () => {
 
 describe("codex web item translation", () => {
   it("merges query fields on started search actions", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/started", {
-        threadId: "t1",
-        turnId: "turn-1",
-        startedAtMs: 0,
-        item: {
+    const h = createHarness();
+    expect(
+      h.translate(
+        itemStarted({
           type: "webSearch",
           id: "web-start-1",
           query: "react suspense fallback",
@@ -1296,16 +1081,14 @@ describe("codex web item translation", () => {
             query: "react suspense primary",
             queries: ["react suspense primary", "react suspense secondary"],
           },
-        },
-      }),
-    );
-
-    expect(events).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/started",
         item: {
           type: "webSearch",
-          id: harness.itemId("web-start-1"),
+          id: h.itemId("web-start-1"),
           queries: [
             "react suspense primary",
             "react suspense secondary",
@@ -1319,29 +1102,24 @@ describe("codex web item translation", () => {
   });
 
   it("maps openPage actions to webFetch on start and completion", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const started = harness.translate(
-      codexEvent("item/started", {
-        threadId: "t1",
-        turnId: "turn-1",
-        startedAtMs: 0,
-        item: {
+    expect(
+      h.translate(
+        itemStarted({
           type: "webSearch",
           id: "web-open-1",
           query: "ignored fallback",
           results: null,
           action: { type: "openPage", url: "https://example.com" },
-        },
-      }),
-    );
-
-    expect(started).toContainEqual(
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "item/started",
         item: {
           type: "webFetch",
-          id: harness.itemId("web-open-1"),
+          id: h.itemId("web-open-1"),
           url: "https://example.com",
           prompt: null,
           pattern: null,
@@ -1351,18 +1129,13 @@ describe("codex web item translation", () => {
       }),
     );
 
-    const completed = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
-          type: "webSearch",
-          id: "web-open-1",
-          query: "https://example.com",
-          results: null,
-          action: { type: "openPage", url: "https://example.com" },
-        },
+    const completed = h.translate(
+      itemCompleted({
+        type: "webSearch",
+        id: "web-open-1",
+        query: "https://example.com",
+        results: null,
+        action: { type: "openPage", url: "https://example.com" },
       }),
     );
 
@@ -1371,7 +1144,7 @@ describe("codex web item translation", () => {
         type: "item/completed",
         item: expect.objectContaining({
           type: "webFetch",
-          id: harness.itemId("web-open-1"),
+          id: h.itemId("web-open-1"),
           url: "https://example.com",
         }),
       }),
@@ -1382,23 +1155,18 @@ describe("codex web item translation", () => {
   });
 
   it("maps findInPage actions to webFetch with the pattern", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
-          type: "webSearch",
-          id: "web-find-1",
-          query: "https://example.com",
-          results: null,
-          action: {
-            type: "findInPage",
-            url: "https://example.com",
-            pattern: "Example Domain",
-          },
+    const events = h.translate(
+      itemCompleted({
+        type: "webSearch",
+        id: "web-find-1",
+        query: "https://example.com",
+        results: null,
+        action: {
+          type: "findInPage",
+          url: "https://example.com",
+          pattern: "Example Domain",
         },
       }),
     );
@@ -1408,7 +1176,7 @@ describe("codex web item translation", () => {
         type: "item/completed",
         item: {
           type: "webFetch",
-          id: harness.itemId("web-find-1"),
+          id: h.itemId("web-find-1"),
           url: "https://example.com",
           prompt: null,
           pattern: "Example Domain",
@@ -1423,71 +1191,55 @@ describe("codex web item translation", () => {
   });
 
   it("ignores placeholder webSearch items without canonical details", () => {
-    const harness = createHarness();
+    const h = createHarness();
     expect(
-      harness.translate(
-        codexEvent("item/started", {
-          threadId: "t1",
-          turnId: "turn-1",
-          startedAtMs: 0,
-          item: {
-            type: "webSearch",
-            id: "web-placeholder-1",
-            query: "",
-            results: null,
-            action: { type: "other" },
-          },
+      h.translate(
+        itemStarted({
+          type: "webSearch",
+          id: "web-placeholder-1",
+          query: "",
+          results: null,
+          action: { type: "other" },
         }),
       ),
     ).toMatchObject([]);
     expect(
-      harness.translate(
-        codexEvent("item/completed", {
-          threadId: "t1",
-          turnId: "turn-1",
-          completedAtMs: 0,
-          item: {
-            type: "webSearch",
-            id: "web-placeholder-completed-1",
-            query: "",
-            results: null,
-            action: null,
-          },
+      h.translate(
+        itemCompleted({
+          type: "webSearch",
+          id: "web-placeholder-completed-1",
+          query: "",
+          results: null,
+          action: null,
         }),
       ),
     ).toMatchObject([]);
   });
 
   it("falls back to provider/unhandled for openPage actions without a url", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const events = harness.translate(
-      codexEvent("item/completed", {
-        threadId: "t1",
-        turnId: "turn-1",
-        completedAtMs: 0,
-        item: {
-          type: "webSearch",
-          id: "web-open-missing-url-1",
-          query: "not-a-url",
-          results: null,
-          action: { type: "openPage", url: null },
-        },
+    const events = h.translate(
+      itemCompleted({
+        type: "webSearch",
+        id: "web-open-missing-url-1",
+        query: "not-a-url",
+        results: null,
+        action: { type: "openPage", url: null },
       }),
     );
 
     expect(
       events.some(
-        (event) =>
-          event.type === "provider/unhandled" &&
-          event.rawType === "item/completed" &&
-          event.scope.kind === "turn",
+        (e) =>
+          e.type === "provider/unhandled" &&
+          e.rawType === "item/completed" &&
+          e.scope.kind === "turn",
       ),
     ).toBe(true);
     expect(
       events.some(
-        (event) =>
-          event.type === "item/completed" && event.item.type === "webFetch",
+        (e) => e.type === "item/completed" && e.item.type === "webFetch",
       ),
     ).toBe(false);
   });
@@ -1495,9 +1247,9 @@ describe("codex web item translation", () => {
 
 describe("codex delta and usage translation", () => {
   it("synthesizes item/started for a delta-first agent message and keeps the id", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const events = harness.translate(
+    const events = h.translate(
       codexEvent("item/agentMessage/delta", {
         threadId: "t1",
         turnId: "turn-1",
@@ -1506,24 +1258,24 @@ describe("codex delta and usage translation", () => {
       }),
     );
 
-    const itemId = harness.itemId("item-1");
+    const itemId = h.itemId("item-1");
     expect(itemId).toMatch(ITEM_ID_PATTERN);
     expect(events).toEqual([
       expect.objectContaining({
         type: "item/started",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         item: { type: "agentMessage", id: itemId, text: "" },
       }),
       expect.objectContaining({
         type: "item/agentMessage/delta",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         itemId,
         delta: "hello ",
       }),
     ]);
 
     expect(
-      harness.translate(
+      h.translate(
         codexEvent("item/agentMessage/delta", {
           threadId: "t1",
           turnId: "turn-1",
@@ -1541,22 +1293,21 @@ describe("codex delta and usage translation", () => {
   });
 
   it("never synthesizes an opening item for command output deltas", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("item/commandExecution/outputDelta", {
-        threadId: "t1",
-        turnId: "turn-1",
-        itemId: "cmd-1",
-        delta: "output line\n",
-      }),
-    );
-
-    expect(events).toEqual([
+    const h = createHarness();
+    expect(
+      h.translate(
+        codexEvent("item/commandExecution/outputDelta", {
+          threadId: "t1",
+          turnId: "turn-1",
+          itemId: "cmd-1",
+          delta: "output line\n",
+        }),
+      ),
+    ).toEqual([
       expect.objectContaining({
         type: "item/commandExecution/outputDelta",
-        scope: turnScope(harness.turnId("turn-1")),
-        itemId: harness.itemId("cmd-1"),
+        scope: turnScope(h.turnId("turn-1")),
+        itemId: h.itemId("cmd-1"),
         delta: "output line\n",
       }),
     ]);
@@ -1565,7 +1316,7 @@ describe("codex delta and usage translation", () => {
   it.each([undefined, 0, 9])(
     "preserves older Codex usage and reported writes %s",
     (writes) => {
-      const harness = createHarness();
+      const h = createHarness();
 
       const usage = {
         totalTokens: 100,
@@ -1576,18 +1327,16 @@ describe("codex delta and usage translation", () => {
         ...(writes === undefined ? {} : { cacheWriteInputTokens: writes }),
       };
 
-      const events = harness.translate({
-        method: "thread/tokenUsage/updated",
-        params: {
-          threadId: "t1",
-          turnId: "turn-1",
-          tokenUsage: { total: usage, last: usage, modelContextWindow: null },
-        },
-      });
-
-      const event = events.find(
-        (event) => event.type === "thread/tokenUsage/updated",
-      );
+      const event = h
+        .translate({
+          method: "thread/tokenUsage/updated",
+          params: {
+            threadId: "t1",
+            turnId: "turn-1",
+            tokenUsage: { total: usage, last: usage, modelContextWindow: null },
+          },
+        })
+        .find((e) => e.type === "thread/tokenUsage/updated");
 
       expect(event?.tokenUsage.last).toEqual({
         ...usage,
@@ -1603,25 +1352,24 @@ describe("codex delta and usage translation", () => {
 
 describe("codex plan translation", () => {
   it("maps turn/plan/updated to a settled planSteps snapshot", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("turn/plan/updated", {
-        threadId: "t1",
-        turnId: "turn-1",
-        explanation: "Here's the plan",
-        plan: [
-          { step: "Read the file", status: "completed" },
-          { step: "Edit the function", status: "inProgress" },
-          { step: "Run tests", status: "pending" },
-        ],
-      }),
-    );
-
-    expect(events).toEqual([
+    const h = createHarness();
+    expect(
+      h.translate(
+        codexEvent("turn/plan/updated", {
+          threadId: "t1",
+          turnId: "turn-1",
+          explanation: "Here's the plan",
+          plan: [
+            { step: "Read the file", status: "completed" },
+            { step: "Edit the function", status: "inProgress" },
+            { step: "Run tests", status: "pending" },
+          ],
+        }),
+      ),
+    ).toEqual([
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         item: {
           type: "planSteps",
           id: expect.stringMatching(ITEM_ID_PATTERN),
@@ -1643,22 +1391,24 @@ describe("codex plan translation", () => {
   });
 
   it("mints one planSteps item per snapshot and tolerates null explanations", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const first = harness.translate({
-      method: "turn/plan/updated",
-      params: {
-        threadId: "t1",
-        turnId: "turn-1",
-        explanation: null,
-        plan: [
-          { step: "Read the file", status: "completed" },
-          { step: "Run tests", status: "pending" },
-        ],
-      },
-    });
+    const [first] = [
+      h.translate({
+        method: "turn/plan/updated",
+        params: {
+          threadId: "t1",
+          turnId: "turn-1",
+          explanation: null,
+          plan: [
+            { step: "Read the file", status: "completed" },
+            { step: "Run tests", status: "pending" },
+          ],
+        },
+      }),
+    ];
 
-    const second = harness.translate({
+    const second = h.translate({
       method: "turn/plan/updated",
       params: {
         threadId: "t1",
@@ -1674,7 +1424,7 @@ describe("codex plan translation", () => {
     expect(first).toEqual([
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         item: expect.objectContaining({
           type: "planSteps",
           steps: [
@@ -1684,21 +1434,14 @@ describe("codex plan translation", () => {
         }),
       }),
     ]);
-    expect(
-      first[0]?.type === "item/completed" ? first[0].item : null,
-    ).not.toHaveProperty("explanation");
+
+    const itemOf = (e: ThreadEvent | undefined) =>
+      e?.type === "item/completed" ? e.item : null;
+
+    expect(itemOf(first[0])).not.toHaveProperty("explanation");
     expect(second).toHaveLength(1);
-
-    const firstItem =
-      first[0]?.type === "item/completed" ? first[0].item : null;
-
-    const secondItem =
-      second[0]?.type === "item/completed" ? second[0].item : null;
-
-    expect(secondItem?.id).not.toBe(firstItem?.id);
-    expect(second.some((event) => event.type === "turn/plan/updated")).toBe(
-      false,
-    );
+    expect(itemOf(second[0])?.id).not.toBe(itemOf(first[0])?.id);
+    expect(second.some((e) => e.type === "turn/plan/updated")).toBe(false);
   });
 });
 
@@ -1734,7 +1477,7 @@ describe("codex error and warning translation", () => {
   ])(
     "shows safe rejection details in the error and failed turn",
     ({ body, summary }) => {
-      const harness = createHarness();
+      const h = createHarness();
 
       const error = {
         message: JSON.stringify(body),
@@ -1744,7 +1487,7 @@ describe("codex error and warning translation", () => {
       };
 
       expect(
-        harness.translate(
+        h.translate(
           codexEvent("error", {
             threadId: "t1",
             turnId: "turn-1",
@@ -1755,16 +1498,16 @@ describe("codex error and warning translation", () => {
       ).toEqual([
         expect.objectContaining({
           type: "provider/error",
-          scope: turnScope(harness.turnId("turn-1")),
+          scope: turnScope(h.turnId("turn-1")),
           detail: summary,
           willRetry: false,
         }),
       ]);
       expect(
-        harness.translate(
+        h.translate(
           codexEvent("turn/completed", {
             threadId: "t1",
-            turn: codexTurn({ id: "turn-1", status: "failed", error }),
+            turn: codexTurn("turn-1", "failed", error),
           }),
         ),
       ).toEqual([
@@ -1778,28 +1521,26 @@ describe("codex error and warning translation", () => {
   );
 
   it("keeps a turnless error thread-scoped even while a turn is open", () => {
-    const harness = createHarness();
-    harness.translate(
+    const h = createHarness();
+    h.translate(
       codexEvent("turn/started", {
         threadId: "t1",
-        turn: codexTurn({ id: "turn-1", status: "inProgress", error: null }),
+        turn: codexTurn("turn-1", "inProgress"),
       }),
     );
 
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "error",
-      params: {
-        threadId: "t1",
-        error: {
-          message: "startup failed",
-          codexErrorInfo: null,
-          additionalDetails: null,
-        },
-      },
-    });
-
-    expect(events).toEqual([
+    expect(
+      h.translate(
+        rpc("error", {
+          threadId: "t1",
+          error: {
+            message: "startup failed",
+            codexErrorInfo: null,
+            additionalDetails: null,
+          },
+        }),
+      ),
+    ).toEqual([
       expect.objectContaining({
         type: "provider/error",
         scope: threadScope(),
@@ -1814,26 +1555,28 @@ describe("codex error and warning translation", () => {
   ] as const)(
     "normalizes %s errors and failed turn completion",
     (codexErrorInfo, category) => {
-      const harness = createHarness();
+      const h = createHarness();
+
+      const error = {
+        message: "terminal failure",
+        codexErrorInfo,
+        additionalDetails: null,
+        misalignment: null,
+      };
 
       expect(
-        harness.translate(
+        h.translate(
           codexEvent("error", {
             threadId: "t1",
             turnId: "turn-1",
-            error: {
-              message: "terminal failure",
-              codexErrorInfo,
-              additionalDetails: null,
-              misalignment: null,
-            },
+            error,
             willRetry: false,
           }),
         ),
       ).toEqual([
         expect.objectContaining({
           type: "provider/error",
-          scope: turnScope(harness.turnId("turn-1")),
+          scope: turnScope(h.turnId("turn-1")),
           errorInfo: {
             category,
             providerCode: codexErrorInfo,
@@ -1843,25 +1586,16 @@ describe("codex error and warning translation", () => {
       ]);
 
       expect(
-        harness.translate(
+        h.translate(
           codexEvent("turn/completed", {
             threadId: "t1",
-            turn: codexTurn({
-              id: "turn-1",
-              status: "failed",
-              error: {
-                message: "terminal failure",
-                codexErrorInfo,
-                additionalDetails: null,
-                misalignment: null,
-              },
-            }),
+            turn: codexTurn("turn-1", "failed", error),
           }),
         ),
       ).toEqual([
         expect.objectContaining({
           type: "turn/completed",
-          scope: turnScope(harness.turnId("turn-1")),
+          scope: turnScope(h.turnId("turn-1")),
           status: "failed",
           error: { message: "terminal failure" },
         }),
@@ -1870,52 +1604,52 @@ describe("codex error and warning translation", () => {
   );
 
   it("closes a turn whose remote compaction failed with modelNotFound on Codex 0.167.0", () => {
-    const harness = createHarness();
+    const h = createHarness();
     const codexThreadId = "01a19175-9ed4-7312-b5e8-52b92e236f4b";
     const codexTurnId = "01a1bb75-66dd-7e80-8134-ce1bfc323c56";
 
     const message =
       "Error running remote compact task: The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account.";
 
-    harness.translate({
-      jsonrpc: "2.0",
-      method: "turn/started",
-      params: {
+    const err = {
+      message,
+      codexErrorInfo: "modelNotFound",
+      additionalDetails: null,
+      misalignment: null,
+    };
+
+    h.translate(
+      rpc("turn/started", {
         threadId: codexThreadId,
         turn: {
-          id: codexTurnId,
+          ...codexTurn(codexTurnId, "inProgress"),
           rootTurnId: codexTurnId,
-          items: [],
           itemsView: "notLoaded",
-          status: "inProgress",
-          error: null,
-          startedAt: 1794146395,
-          completedAt: null,
-          durationMs: null,
         },
-      },
-    });
-    harness.translate({
-      jsonrpc: "2.0",
-      method: "item/started",
-      params: {
+      }),
+    );
+    h.translate(
+      rpc("item/started", {
         threadId: codexThreadId,
         turnId: codexTurnId,
         startedAtMs: 1794146395000,
         item: { type: "contextCompaction", id: "compaction-1" },
-      },
-    });
-
-    const errorEvents = harness.translate(
-      JSON.parse(
-        `{"jsonrpc":"2.0","method":"error","params":{"error":{"message":"Error running remote compact task: The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account.","codexErrorInfo":"modelNotFound","additionalDetails":null,"misalignment":null},"willRetry":false,"threadId":"01a19175-9ed4-7312-b5e8-52b92e236f4b","turnId":"01a1bb75-66dd-7e80-8134-ce1bfc323c56"}}`,
-      ),
+      }),
     );
 
-    expect(errorEvents).toEqual([
+    expect(
+      h.translate(
+        rpc("error", {
+          error: err,
+          willRetry: false,
+          threadId: codexThreadId,
+          turnId: codexTurnId,
+        }),
+      ),
+    ).toEqual([
       expect.objectContaining({
         type: "provider/error",
-        scope: turnScope(harness.turnId(codexTurnId)),
+        scope: turnScope(h.turnId(codexTurnId)),
         detail: message,
         willRetry: false,
         errorInfo: {
@@ -1926,19 +1660,25 @@ describe("codex error and warning translation", () => {
       }),
     ]);
 
-    const completedEvents = harness.translate(
-      JSON.parse(
-        `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"01a19175-9ed4-7312-b5e8-52b92e236f4b","turn":{"id":"01a1bb75-66dd-7e80-8134-ce1bfc323c56","rootTurnId":"01a1bb75-66dd-7e80-8134-ce1bfc323c56","items":[],"itemsView":"notLoaded","status":"failed","error":{"message":"Error running remote compact task: The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account.","codexErrorInfo":"modelNotFound","additionalDetails":null,"misalignment":null},"startedAt":1794146395,"completedAt":1794146397,"durationMs":1895}}}`,
-      ),
+    const completed = h.translate(
+      rpc("turn/completed", {
+        threadId: codexThreadId,
+        turn: {
+          ...codexTurn(codexTurnId, "failed"),
+          rootTurnId: codexTurnId,
+          itemsView: "notLoaded",
+          error: err,
+        },
+      }),
     );
 
-    expect(
-      completedEvents.filter((event) => event.type === "provider/unhandled"),
-    ).toEqual([]);
-    expect(completedEvents).toContainEqual(
+    expect(completed.filter((e) => e.type === "provider/unhandled")).toEqual(
+      [],
+    );
+    expect(completed).toContainEqual(
       expect.objectContaining({
         type: "turn/completed",
-        scope: turnScope(harness.turnId(codexTurnId)),
+        scope: turnScope(h.turnId(codexTurnId)),
         status: "failed",
         error: { message },
         providerCheckpointId: codexTurnId,
@@ -1955,10 +1695,9 @@ describe("codex error and warning translation", () => {
   ] as const)(
     "categorizes the Codex 0.167.0 %s error",
     (codexErrorInfo, category) => {
-      const harness = createHarness();
-
+      const h = createHarness();
       expect(
-        harness.translate(
+        h.translate(
           codexEvent("error", {
             threadId: "t1",
             turnId: "turn-1",
@@ -1990,7 +1729,7 @@ describe("codex error and warning translation", () => {
   ] as const)(
     "keeps the event and the turn boundary when codexErrorInfo is %s Omnyo does not know",
     (_label, codexErrorInfo, providerCode) => {
-      const harness = createHarness();
+      const h = createHarness();
 
       const error = {
         message: "future failure",
@@ -2000,15 +1739,18 @@ describe("codex error and warning translation", () => {
       };
 
       expect(
-        harness.translate({
-          jsonrpc: "2.0",
-          method: "error",
-          params: { threadId: "t1", turnId: "turn-1", error, willRetry: false },
-        }),
+        h.translate(
+          rpc("error", {
+            threadId: "t1",
+            turnId: "turn-1",
+            error,
+            willRetry: false,
+          }),
+        ),
       ).toEqual([
         expect.objectContaining({
           type: "provider/error",
-          scope: turnScope(harness.turnId("turn-1")),
+          scope: turnScope(h.turnId("turn-1")),
           detail: "future failure",
           errorInfo: {
             category: "unknown",
@@ -2017,20 +1759,17 @@ describe("codex error and warning translation", () => {
           },
         }),
       ]);
-
       expect(
-        harness.translate({
-          jsonrpc: "2.0",
-          method: "turn/completed",
-          params: {
+        h.translate(
+          rpc("turn/completed", {
             threadId: "t1",
             turn: { id: "turn-1", status: "failed", error },
-          },
-        }),
+          }),
+        ),
       ).toEqual([
         expect.objectContaining({
           type: "turn/completed",
-          scope: turnScope(harness.turnId("turn-1")),
+          scope: turnScope(h.turnId("turn-1")),
           status: "failed",
           error: { message: "future failure" },
         }),
@@ -2039,7 +1778,7 @@ describe("codex error and warning translation", () => {
   );
 
   it("records a malformed codexErrorInfo and still closes the turn with its message", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
     const error = {
       message: "malformed failure",
@@ -2049,35 +1788,33 @@ describe("codex error and warning translation", () => {
     };
 
     expect(
-      harness.translate({
-        jsonrpc: "2.0",
-        method: "error",
-        params: { threadId: "t1", turnId: "turn-1", error, willRetry: false },
-      }),
+      h.translate(
+        rpc("error", {
+          threadId: "t1",
+          turnId: "turn-1",
+          error,
+          willRetry: false,
+        }),
+      ),
     ).toEqual([
-      expect.objectContaining({
-        type: "provider/unhandled",
-        rawType: "error",
-      }),
+      expect.objectContaining({ type: "provider/unhandled", rawType: "error" }),
     ]);
 
-    const events = harness.translate({
-      jsonrpc: "2.0",
-      method: "turn/completed",
-      params: {
-        threadId: "t1",
-        turn: { id: "turn-1", status: "failed", error },
-      },
-    });
-
-    expect(events).toEqual([
+    expect(
+      h.translate(
+        rpc("turn/completed", {
+          threadId: "t1",
+          turn: { id: "turn-1", status: "failed", error },
+        }),
+      ),
+    ).toEqual([
       expect.objectContaining({
         type: "provider/unhandled",
         rawType: "turn/completed",
       }),
       expect.objectContaining({
         type: "turn/completed",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         status: "failed",
         error: { message: "malformed failure" },
       }),
@@ -2085,32 +1822,30 @@ describe("codex error and warning translation", () => {
   });
 
   it("keeps the reported status when only the error of a completed turn is malformed", () => {
-    const harness = createHarness();
-    harness.translate(
+    const h = createHarness();
+    h.translate(
       codexEvent("turn/started", {
         threadId: "t1",
-        turn: codexTurn({ id: "turn-1", status: "inProgress", error: null }),
+        turn: codexTurn("turn-1", "inProgress"),
       }),
     );
 
-    const completed = harness
-      .translate({
-        jsonrpc: "2.0",
-        method: "turn/completed",
-        params: {
+    const completed = h
+      .translate(
+        rpc("turn/completed", {
           threadId: "t1",
           turn: {
             id: "turn-1",
             status: "interrupted",
             error: { message: "stopped", codexErrorInfo: 42 },
           },
-        },
-      })
-      .find((event) => event.type === "turn/completed");
+        }),
+      )
+      .find((e) => e.type === "turn/completed");
 
     expect(completed).toEqual(
       expect.objectContaining({
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         status: "interrupted",
         error: { message: "stopped" },
       }),
@@ -2139,33 +1874,33 @@ describe("codex error and warning translation", () => {
   ] as const)(
     "closes an open Codex turn whose completion has %s",
     (_label, turn, message) => {
-      const harness = createHarness();
-      harness.translate(
+      const h = createHarness();
+      h.translate(
         codexEvent("turn/started", {
           threadId: "t1",
-          turn: codexTurn({ id: "turn-1", status: "inProgress", error: null }),
+          turn: codexTurn("turn-1", "inProgress"),
         }),
       );
 
-      const events = harness.translate({
-        jsonrpc: "2.0",
-        method: "turn/completed",
-        params: { threadId: "t1", turn: { id: "turn-1", ...turn } },
-      });
+      const events = h.translate(
+        rpc("turn/completed", {
+          threadId: "t1",
+          turn: { id: "turn-1", ...turn },
+        }),
+      );
 
       expect(events).toContainEqual(
         expect.objectContaining({
           type: "provider/unhandled",
           rawType: "turn/completed",
-          scope: turnScope(harness.turnId("turn-1")),
+          scope: turnScope(h.turnId("turn-1")),
         }),
       );
 
-      const completed = events.find((event) => event.type === "turn/completed");
-
+      const completed = events.find((e) => e.type === "turn/completed");
       expect(completed).toEqual(
         expect.objectContaining({
-          scope: turnScope(harness.turnId("turn-1")),
+          scope: turnScope(h.turnId("turn-1")),
           status: "failed",
           providerCheckpointId: "turn-1",
         }),
@@ -2206,23 +1941,22 @@ describe("codex error and warning translation", () => {
       generated.indexOf("export type CodexErrorInfo"),
     );
 
-    const variants = [...declaration.matchAll(/(\{ )?"(\w+)"/g)].map(
-      (match) => ({ code: match[2] ?? "", isObject: match[1] !== undefined }),
-    );
+    const variants = [...declaration.matchAll(/(\{ )?"(\w+)"/g)].map((m) => ({
+      code: m[2] ?? "",
+      isObject: m[1] !== undefined,
+    }));
 
     expect(variants.length).toBeGreaterThan(20);
 
     for (const { code, isObject } of variants) {
-      const harness = createHarness();
+      const h = createHarness();
 
       const codexErrorInfo = isObject
         ? { [code]: { httpStatusCode: null, turnKind: "review" } }
         : code;
 
-      const [event] = harness.translate({
-        jsonrpc: "2.0",
-        method: "error",
-        params: {
+      const [event] = h.translate(
+        rpc("error", {
           threadId: "t1",
           turnId: "turn-1",
           error: {
@@ -2231,8 +1965,8 @@ describe("codex error and warning translation", () => {
             additionalDetails: null,
           },
           willRetry: false,
-        },
-      });
+        }),
+      );
 
       const errorInfo =
         event?.type === "provider/error" ? event.errorInfo : undefined;
@@ -2248,17 +1982,16 @@ describe("codex error and warning translation", () => {
     }
   });
 
-  it("maps deprecationNotice to a thread-scoped warning", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("deprecationNotice", {
-        summary: "Model deprecated",
-        details: "Use newer model",
-      }),
-    );
-
-    expect(events).toContainEqual(
+  it("maps deprecationNotice and configWarning to thread-scoped warnings", () => {
+    const h = createHarness();
+    expect(
+      h.translate(
+        codexEvent("deprecationNotice", {
+          summary: "Model deprecated",
+          details: "Use newer model",
+        }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "provider/warning",
         threadId: "",
@@ -2269,19 +2002,11 @@ describe("codex error and warning translation", () => {
         details: "Use newer model",
       }),
     );
-  });
-
-  it("maps configWarning to a thread-scoped warning", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("configWarning", {
-        summary: "Bad config",
-        details: null,
-      }),
-    );
-
-    expect(events).toContainEqual(
+    expect(
+      h.translate(
+        codexEvent("configWarning", { summary: "Bad config", details: null }),
+      ),
+    ).toContainEqual(
       expect.objectContaining({
         type: "provider/warning",
         threadId: "",
@@ -2293,72 +2018,62 @@ describe("codex error and warning translation", () => {
   });
 
   it("ignores MCP startup status updates", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const failedEvents = harness.translate({
-      jsonrpc: "2.0",
-      method: "mcpServer/startupStatus/updated",
-      params: {
-        name: "codex_apps",
-        status: "failed",
-        error: "MCP client failed to start",
-      },
-    });
-
-    const readyEvents = harness.translate({
-      jsonrpc: "2.0",
-      method: "mcpServer/startupStatus/updated",
-      params: {
-        name: "codex_apps",
-        status: "ready",
-        error: null,
-      },
-    });
-
-    expect(failedEvents).toEqual([]);
-    expect(readyEvents).toEqual([]);
+    for (const [status, error] of [
+      ["failed", "MCP client failed to start"],
+      ["ready", null],
+    ] as const) {
+      expect(
+        h.translate(
+          rpc("mcpServer/startupStatus/updated", {
+            name: "codex_apps",
+            status,
+            error,
+          }),
+        ),
+      ).toEqual([]);
+    }
   });
 });
 
 describe("codex account rate-limit translation", () => {
-  const blockedSpendControlSnapshot = {
-    limitId: "codex",
+  const rateUpdate = (rateLimits: Partial<RateLimitSnapshot>) =>
+    codexEvent("account/rateLimits/updated", {
+      rateLimits: codexRateLimitSnapshot(rateLimits),
+    });
+
+  const blockedSpendControlSnapshot = codexRateLimitSnapshot({
     limitName: "Codex",
-    primary: null,
-    secondary: null,
-    credits: null,
-    individualLimit: null,
     spendControlReached: true,
     planType: "team",
-    rateLimitReachedType: null,
-  } as const;
+  });
 
   it("carries Codex spend-control state from the initial read", () => {
     const response = codexRateLimitReadResponseSchema.parse({
       rateLimits: blockedSpendControlSnapshot,
     });
 
-    const snapshot = applyCodexRateLimitUpdate(
-      createCodexEventTranslationState(),
-      response.rateLimits,
-    );
-
-    expect(snapshot.spendControlReached).toBe(true);
+    expect(
+      applyCodexRateLimitUpdate(
+        createCodexEventTranslationState(),
+        response.rateLimits,
+      ).spendControlReached,
+    ).toBe(true);
   });
 
   it.each([
     ["null", { spendControlReached: null }],
     ["absence", {}],
   ])("does not resurrect blocked spend control after %s", (_, clearUpdate) => {
-    const harness = createHarness();
-
-    const [blockedEvent] = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: blockedSpendControlSnapshot,
-      }),
-    );
-
-    expect(blockedEvent).toMatchObject({
+    const h = createHarness();
+    expect(
+      h.translate(
+        codexEvent("account/rateLimits/updated", {
+          rateLimits: blockedSpendControlSnapshot,
+        }),
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "blocked",
@@ -2367,14 +2082,11 @@ describe("codex account rate-limit translation", () => {
         reachedReason: null,
       },
     });
-
-    const [clearedEvent] = harness.translate({
-      jsonrpc: "2.0",
-      method: "account/rateLimits/updated",
-      params: { rateLimits: clearUpdate },
-    });
-
-    expect(clearedEvent).toMatchObject({
+    expect(
+      h.translate(
+        rpc("account/rateLimits/updated", { rateLimits: clearUpdate }),
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "unknown",
@@ -2385,29 +2097,20 @@ describe("codex account rate-limit translation", () => {
   });
 
   it("preserves Codex subscription rate limits", () => {
-    const harness = createHarness();
-
-    const events = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: {
-          limitId: "codex",
+    const h = createHarness();
+    expect(
+      h.translate(
+        rateUpdate({
           limitName: "Codex",
           primary: {
             usedPercent: 100,
             windowDurationMins: 300,
             resetsAt: 1_781_120_400,
           },
-          secondary: null,
-          credits: null,
-          individualLimit: null,
-          spendControlReached: null,
-          planType: null,
           rateLimitReachedType: "rate_limit_reached",
-        },
-      }),
-    );
-
-    expect(events).toEqual([
+        }),
+      ),
+    ).toEqual([
       expect.objectContaining({
         type: "provider/rateLimits/updated",
         scope: threadScope(),
@@ -2430,27 +2133,20 @@ describe("codex account rate-limit translation", () => {
   });
 
   it("classifies an exhausted weekly window independently from extra credits", () => {
-    const harness = createHarness();
-
-    const [event] = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
+    const h = createHarness();
+    expect(
+      h.translate(
+        rateUpdate({
           primary: {
             usedPercent: 100,
             windowDurationMins: 10_080,
             resetsAt: 1_788_748_218,
           },
-          credits: {
-            hasCredits: false,
-            unlimited: false,
-            balance: "0",
-          },
+          credits: noCredits,
           planType: "pro",
         }),
-      }),
-    );
-
-    expect(event).toMatchObject({
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "blocked",
@@ -2477,66 +2173,42 @@ describe("codex account rate-limit translation", () => {
         windowDurationMins: 10_080,
         resetsAt: 1_788_748_218,
       },
-      credits: {
-        hasCredits: false,
-        unlimited: false,
-        balance: "0",
-      },
+      credits: noCredits,
     });
 
-    const premiumSnapshot = applyCodexRateLimitUpdate(state, {
-      limitId: "premium",
-      primary: null,
-      secondary: null,
-      credits: {
-        hasCredits: false,
-        unlimited: false,
-        balance: "0",
-      },
-    });
-
-    expect(premiumSnapshot).toMatchObject({
-      limitId: "premium",
-      primary: null,
-      secondary: null,
-    });
+    expect(
+      applyCodexRateLimitUpdate(state, {
+        limitId: "premium",
+        primary: null,
+        secondary: null,
+        credits: noCredits,
+      }),
+    ).toMatchObject({ limitId: "premium", primary: null, secondary: null });
   });
 
   it("keeps an exhausted bucket active when another bucket has no windows", () => {
-    const harness = createHarness();
-    harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
-          primary: {
-            usedPercent: 100,
-            windowDurationMins: 10_080,
-            resetsAt: 1_788_748_218,
-          },
-          credits: {
-            hasCredits: false,
-            unlimited: false,
-            balance: "0",
-          },
-          planType: "pro",
-        }),
+    const h = createHarness();
+    h.translate(
+      rateUpdate({
+        primary: {
+          usedPercent: 100,
+          windowDurationMins: 10_080,
+          resetsAt: 1_788_748_218,
+        },
+        credits: noCredits,
+        planType: "pro",
       }),
     );
 
-    const [event] = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
+    expect(
+      h.translate(
+        rateUpdate({
           limitId: "premium",
-          credits: {
-            hasCredits: false,
-            unlimited: false,
-            balance: "0",
-          },
+          credits: noCredits,
           planType: "pro",
         }),
-      }),
-    );
-
-    expect(event).toMatchObject({
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "blocked",
@@ -2554,23 +2226,21 @@ describe("codex account rate-limit translation", () => {
   });
 
   it("preserves every applicable blocked window across global and active buckets", () => {
-    const harness = createHarness();
-    harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
-          primary: {
-            usedPercent: 100,
-            windowDurationMins: 10_080,
-            resetsAt: 1_788_748_218,
-          },
-          planType: "pro",
-        }),
+    const h = createHarness();
+    h.translate(
+      rateUpdate({
+        primary: {
+          usedPercent: 100,
+          windowDurationMins: 10_080,
+          resetsAt: 1_788_748_218,
+        },
+        planType: "pro",
       }),
     );
 
-    const [event] = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
+    expect(
+      h.translate(
+        rateUpdate({
           limitId: "premium",
           primary: {
             usedPercent: 100,
@@ -2579,10 +2249,8 @@ describe("codex account rate-limit translation", () => {
           },
           planType: "pro",
         }),
-      }),
-    );
-
-    expect(event).toMatchObject({
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "blocked",
@@ -2606,24 +2274,18 @@ describe("codex account rate-limit translation", () => {
   });
 
   it("keeps a global credit block ahead of an active subscription block", () => {
-    const harness = createHarness();
-    harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
-          credits: {
-            hasCredits: false,
-            unlimited: false,
-            balance: "0",
-          },
-          planType: "pro",
-          rateLimitReachedType: "workspace_owner_credits_depleted",
-        }),
+    const h = createHarness();
+    h.translate(
+      rateUpdate({
+        credits: noCredits,
+        planType: "pro",
+        rateLimitReachedType: "workspace_owner_credits_depleted",
       }),
     );
 
-    const [event] = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
+    expect(
+      h.translate(
+        rateUpdate({
           limitId: "premium",
           primary: {
             usedPercent: 100,
@@ -2633,10 +2295,8 @@ describe("codex account rate-limit translation", () => {
           planType: "pro",
           rateLimitReachedType: "rate_limit_reached",
         }),
-      }),
-    );
-
-    expect(event).toMatchObject({
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "blocked",
@@ -2655,25 +2315,23 @@ describe("codex account rate-limit translation", () => {
   });
 
   it("does not let an inactive model bucket block the active bucket", () => {
-    const harness = createHarness();
-    harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
-          limitId: "model-a",
-          limitName: "Model A",
-          primary: {
-            usedPercent: 100,
-            windowDurationMins: 300,
-            resetsAt: 1_788_748_218,
-          },
-          planType: "pro",
-        }),
+    const h = createHarness();
+    h.translate(
+      rateUpdate({
+        limitId: "model-a",
+        limitName: "Model A",
+        primary: {
+          usedPercent: 100,
+          windowDurationMins: 300,
+          resetsAt: 1_788_748_218,
+        },
+        planType: "pro",
       }),
     );
 
-    const [event] = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
+    expect(
+      h.translate(
+        rateUpdate({
           limitId: "model-b",
           limitName: "Model B",
           primary: {
@@ -2683,10 +2341,8 @@ describe("codex account rate-limit translation", () => {
           },
           planType: "pro",
         }),
-      }),
-    );
-
-    expect(event).toMatchObject({
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "allowed",
@@ -2697,8 +2353,8 @@ describe("codex account rate-limit translation", () => {
   });
 
   it("recovers and preserves rate-limit buckets by limit id", () => {
-    const harness = createHarness();
-    harness.translator.recoverRateLimits({
+    const h = createHarness();
+    h.translator.recoverRateLimits({
       rateLimits: {
         limitId: "codex",
         primary: {
@@ -2727,21 +2383,15 @@ describe("codex account rate-limit translation", () => {
       },
     });
 
-    const [event] = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
+    expect(
+      h.translate(
+        rateUpdate({
           limitId: "premium",
-          credits: {
-            hasCredits: false,
-            unlimited: false,
-            balance: "0",
-          },
+          credits: noCredits,
           planType: "pro",
         }),
-      }),
-    );
-
-    expect(event).toMatchObject({
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "blocked",
@@ -2759,11 +2409,10 @@ describe("codex account rate-limit translation", () => {
   });
 
   it("keeps an exhausted individual limit ahead of an allowed subscription window", () => {
-    const harness = createHarness();
-
-    const [event] = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: codexRateLimitSnapshot({
+    const h = createHarness();
+    expect(
+      h.translate(
+        rateUpdate({
           primary: {
             usedPercent: 20,
             windowDurationMins: 300,
@@ -2777,10 +2426,8 @@ describe("codex account rate-limit translation", () => {
           },
           planType: "pro",
         }),
-      }),
-    );
-
-    expect(event).toMatchObject({
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "blocked",
@@ -2803,38 +2450,28 @@ describe("codex account rate-limit translation", () => {
   });
 
   it("uses Codex's reached reason before credit and spend metadata", () => {
-    const harness = createHarness();
-
-    const [event] = harness.translate(
-      codexEvent("account/rateLimits/updated", {
-        rateLimits: {
-          limitId: "codex",
+    const h = createHarness();
+    expect(
+      h.translate(
+        rateUpdate({
           limitName: "Codex",
           primary: {
             usedPercent: 100,
             windowDurationMins: 300,
             resetsAt: 1_781_120_400,
           },
-          secondary: null,
-          credits: {
-            hasCredits: false,
-            unlimited: false,
-            balance: "0",
-          },
+          credits: noCredits,
           individualLimit: {
             limit: "100",
             used: "100",
             remainingPercent: 0,
             resetsAt: 1_781_120_400,
           },
-          spendControlReached: null,
           planType: "pro",
           rateLimitReachedType: "rate_limit_reached",
-        },
-      }),
-    );
-
-    expect(event).toMatchObject({
+        }),
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "blocked",
@@ -2845,8 +2482,8 @@ describe("codex account rate-limit translation", () => {
   });
 
   it("recovers Codex rate limits before merging truly sparse rolling updates", () => {
-    const harness = createHarness();
-    harness.translator.recoverRateLimits({
+    const h = createHarness();
+    h.translator.recoverRateLimits({
       rateLimitsByLimitId: null,
       rateLimits: {
         limitId: "codex",
@@ -2866,20 +2503,15 @@ describe("codex account rate-limit translation", () => {
       },
     });
 
-    const [sparseEvent] = harness.translate({
-      jsonrpc: "2.0",
-      method: "account/rateLimits/updated",
-      params: {
-        rateLimits: {
-          primary: {
-            usedPercent: 25,
-            resetsAt: 1_781_120_400,
+    expect(
+      h.translate(
+        rpc("account/rateLimits/updated", {
+          rateLimits: {
+            primary: { usedPercent: 25, resetsAt: 1_781_120_400 },
           },
-        },
-      },
-    });
-
-    expect(sparseEvent).toMatchObject({
+        }),
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "blocked",
@@ -2895,21 +2527,15 @@ describe("codex account rate-limit translation", () => {
         ],
       },
     });
-
-    const [resetEvent] = harness.translate({
-      jsonrpc: "2.0",
-      method: "account/rateLimits/updated",
-      params: {
-        rateLimits: {
-          secondary: {
-            usedPercent: 30,
-            resetsAt: 1_781_720_400,
+    expect(
+      h.translate(
+        rpc("account/rateLimits/updated", {
+          rateLimits: {
+            secondary: { usedPercent: 30, resetsAt: 1_781_720_400 },
           },
-        },
-      },
-    });
-
-    expect(resetEvent).toMatchObject({
+        }),
+      )[0],
+    ).toMatchObject({
       type: "provider/rateLimits/updated",
       rateLimits: {
         status: "allowed",

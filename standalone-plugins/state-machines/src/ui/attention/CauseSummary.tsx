@@ -75,10 +75,12 @@ function CauseSummary({ cause }: { cause: Cause }) {
       <span className="stm-cause-glyph" aria-hidden="true">
         <Icon name={CAUSE_ICON[tone]} fallback="Circle" />
       </span>
-      <div className="stm-cause-main">
+      <div className="flex flex-col gap-1 min-w-0">
         <p className="stm-cause-eyebrow">Step {describeOutcome(cause.outcome)}</p>
         <p className="stm-cause-title">{cause.stateTitle}</p>
-        {cause.reason === null ? null : <p className="stm-cause-reason">{cause.reason}</p>}
+        {cause.reason === null ? null : (
+          <p className="m-0 text-sm text-muted-foreground text-pretty">{cause.reason}</p>
+        )}
         {stepThreadId === null ? null : (
           <button
             type="button"

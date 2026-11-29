@@ -707,14 +707,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fv-state-machine *,
-  .fv-state-machine *::before,
-  .fv-state-machine *::after {
-    animation: none !important;
-  }
-}
-
 @container (min-width: 700px) {
   .fv-state-machine .fv-sm-toggle {
     display: inline-flex;

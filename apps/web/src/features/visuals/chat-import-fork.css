@@ -18,13 +18,9 @@
 }
 
 .fv-chat-import-fork .fv-cf-bar {
-  display: flex;
-  align-items: center;
   gap: 0.5em;
   height: 2.4em;
   padding: 0 0.9em;
-  border-bottom: 1px solid var(--fv-seam);
-  white-space: nowrap;
 }
 
 .fv-chat-import-fork .fv-cf-bar b {
@@ -44,8 +40,6 @@
 }
 
 .fv-chat-import-fork .fv-cf-thread {
-  display: flex;
-  flex-direction: column;
   gap: 0.55em;
   padding: 0.7em 1em;
   font-size: 0.82em;
@@ -60,15 +54,8 @@
   color: var(--fv-dim);
 }
 
-.fv-chat-import-fork .fv-cf-say {
-  color: var(--fv-soft);
-}
-
 .fv-chat-import-fork .fv-cf-you {
-  align-self: flex-end;
   padding: 0.3em 0.85em;
-  border-radius: 1em;
-  background: var(--fv-select);
 }
 
 .fv-chat-import-fork .fv-cf-fork {
@@ -93,13 +80,11 @@
   left: 0.8em;
   right: 0.8em;
   bottom: 0.8em;
-  display: flex;
   align-items: center;
   height: 2.4em;
   padding: 0 0.5em 0 0.9em;
   border: 1px solid var(--fv-seam);
   border-radius: 0.9em;
-  background: var(--fv-raise);
   font-size: 0.86em;
 }
 
@@ -124,11 +109,8 @@
 }
 
 .fv-chat-import-fork .fv-cf-send {
-  display: grid;
-  place-items: center;
   width: 1.7em;
   height: 1.7em;
-  border-radius: 50%;
   background: var(--fv-ink);
 }
 
@@ -388,13 +370,5 @@
   48%,
   100% {
     transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-chat-import-fork *,
-  .fv-chat-import-fork *::before,
-  .fv-chat-import-fork *::after {
-    animation: none !important;
   }
 }

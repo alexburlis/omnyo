@@ -426,6 +426,24 @@ export default function server(api: PluginApi): void {
   };
 
   registerTools(api, commandPort);
+
+  function resolveCliScope(
+    options: { thread?: string; project?: string; environment?: string },
+    context: { threadId?: string; projectId?: string },
+  ) {
+    if (options.thread && context.threadId && options.thread !== context.threadId)
+      throw new PluginCliError("Conflicting thread selectors", { code: "cli_context_conflict" });
+
+    if (options.project && context.projectId && options.project !== context.projectId)
+      throw new PluginCliError("Conflicting project selectors", { code: "cli_context_conflict" });
+
+    return {
+      threadId: options.thread ?? context.threadId,
+      projectId: options.project ?? context.projectId,
+      environmentId: options.environment,
+    };
+  }
+
   api.cli.register(
     defineCli({
       name: "fastloop",
@@ -460,16 +478,7 @@ export default function server(api: PluginApi): void {
             },
           },
           async run({ options }, context) {
-            if (options.thread && context.threadId && options.thread !== context.threadId)
-              throw new PluginCliError("Conflicting thread selectors", {
-                code: "cli_context_conflict",
-              });
-
-            if (options.project && context.projectId && options.project !== context.projectId)
-              throw new PluginCliError("Conflicting project selectors", {
-                code: "cli_context_conflict",
-              });
-
+            const scope = resolveCliScope(options, context);
             const payload: SetupOptions = { nodeExecutable: options.node };
 
             if (options["native-binary"]) payload.nativeBinaryPath = options["native-binary"];
@@ -477,12 +486,7 @@ export default function server(api: PluginApi): void {
             if (options["native-license"]?.length)
               payload.nativeLicensePaths = options["native-license"];
 
-            const result = await call("setup", {
-              threadId: options.thread ?? context.threadId,
-              projectId: options.project ?? context.projectId,
-              environmentId: options.environment,
-              payload,
-            });
+            const result = await call("setup", { ...scope, payload });
 
             return { exitCode: 0, stdout: JSON.stringify(result) };
           },
@@ -505,27 +509,16 @@ export default function server(api: PluginApi): void {
             },
           },
           async run({ options }, context) {
-            if (options.thread && context.threadId && options.thread !== context.threadId)
-              throw new PluginCliError("Conflicting thread selectors", {
-                code: "cli_context_conflict",
-              });
+            const scope = resolveCliScope(options, context);
 
-            if (options.project && context.projectId && options.project !== context.projectId)
-              throw new PluginCliError("Conflicting project selectors", {
-                code: "cli_context_conflict",
-              });
-            const threadId = options.thread ?? context.threadId;
-
-            if (!threadId && !(options.project && options.environment))
+            if (!scope.threadId && !(scope.projectId && scope.environmentId))
               throw new PluginCliError("Select --thread or --project and --environment", {
                 code: "context_required",
               });
 
             try {
               const result = await call("doctor", {
-                threadId,
-                projectId: options.project ?? context.projectId,
-                environmentId: options.environment,
+                ...scope,
                 payload:
                   options["probe-service"] === undefined
                     ? {}

@@ -1,4 +1,8 @@
-import { type AvailableModel } from "@omnyo/plugin-sdk/provider-bridge";
+import {
+  experimental_canonicalEnvKey,
+  experimental_createTtlAsyncCache,
+  type AvailableModel,
+} from "@omnyo/plugin-sdk/provider-bridge";
 import {
   query,
   type ModelInfo,
@@ -258,57 +262,11 @@ export function createClaudeCodeBridgeModelListMemo({
 }: ClaudeCodeBridgeModelListMemoOptions): (
   envVars: Readonly<Record<string, string>>,
 ) => Promise<ClaudeCodeModelCatalog> {
-  const entries = new Map<
-    string,
-    {
-      settled: { catalog: ClaudeCodeModelCatalog; expiresAt: number } | null;
-      pending: Promise<ClaudeCodeModelCatalog> | null;
-    }
-  >();
+  const cache = experimental_createTtlAsyncCache<ClaudeCodeModelCatalog>({
+    ttlMs,
+    now,
+  });
 
-  return (envVars) => {
-    const currentTime = now();
-
-    for (const [key, entry] of entries) {
-      if (
-        entry.pending === null &&
-        (entry.settled === null || entry.settled.expiresAt <= currentTime)
-      ) {
-        entries.delete(key);
-      }
-    }
-
-    const key = JSON.stringify(
-      Object.entries(envVars).sort(([left], [right]) =>
-        left.localeCompare(right),
-      ),
-    );
-
-    const entry = entries.get(key) ?? { settled: null, pending: null };
-    entries.set(key, entry);
-
-    if (entry.settled !== null) {
-      return Promise.resolve(entry.settled.catalog);
-    }
-
-    if (entry.pending !== null) {
-      return entry.pending;
-    }
-
-    const probe = list(envVars)
-      .then((catalog) => {
-        entry.settled = { catalog, expiresAt: now() + ttlMs };
-
-        return catalog;
-      })
-      .finally(() => {
-        if (entry.pending === probe) {
-          entry.pending = null;
-        }
-      });
-
-    entry.pending = probe;
-
-    return probe;
-  };
+  return (envVars) =>
+    cache.getOrLoad(experimental_canonicalEnvKey(envVars), () => list(envVars));
 }

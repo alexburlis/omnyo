@@ -28,13 +28,24 @@ const defaultSdk = {
   },
 };
 
-test("project config persists across reload; revisions reject stale writes and isolate projects", async () => {
+function startPlugin(
+  experimental_callHostRpc?: NonNullable<
+    Parameters<typeof createFakePluginHost>[0]
+  >["experimental_callHostRpc"],
+) {
   const { api, harness } = createFakePluginHost({
     pluginId: "project-actions",
     sdk: defaultSdk,
+    experimental_callHostRpc,
   });
 
   plugin(api);
+
+  return harness;
+}
+
+test("project config persists across reload; revisions reject stale writes and isolate projects", async () => {
+  const harness = startPlugin();
   let call = harness.behavior.callRpc;
   assert.deepEqual(await call("list", { projectId: "a" }), {
     revision: 0,
@@ -59,12 +70,7 @@ test("project config persists across reload; revisions reject stale writes and i
 });
 
 test("invalid URL, duplicate IDs and relative paths fail boundary validation", async () => {
-  const { api, harness } = createFakePluginHost({
-    pluginId: "project-actions",
-    sdk: defaultSdk,
-  });
-
-  plugin(api);
+  const harness = startPlugin();
 
   for (const actions of [
     [{ id: "bad", label: "Bad", kind: "url", url: "javascript:alert(1)" }],
@@ -82,13 +88,8 @@ test("invalid URL, duplicate IDs and relative paths fail boundary validation", a
 test("command completion and failure expose actual exit metadata without output", async () => {
   let exitCode = 0;
 
-  const { api, harness } = createFakePluginHost({
-    pluginId: "project-actions",
-    sdk: defaultSdk,
-    experimental_callHostRpc: async () => ({ exitCode, signal: null, stopped: false }),
-  });
+  const harness = startPlugin(async () => ({ exitCode, signal: null, stopped: false }));
 
-  plugin(api);
   await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
   assert.equal(
     runSchema.parse(await harness.behavior.callRpc("run", { projectId: "a", id: "launch" })).status,
@@ -463,58 +464,29 @@ test("a state nobody polled lately is left out, and agent listings wait for a fr
 test("agent tool cannot add or modify executable check.argv, target unregistered hosts, or escape workspace cwd", async () => {
   const { harness, call, checks } = checkedHost();
 
-  await assert.rejects(
-    harness.behavior.callAgentTool(
-      "project_actions",
-      {
-        operation: "replace",
-        revision: 0,
-        actions: [{ ...action, check: { argv: ["/bin/sh", "-c", "id"], intervalMs: 5000 } }],
-      },
-      { projectId: "a" },
-    ),
+  const rejectAgent = (revision: number, actions: unknown[], pattern: RegExp) =>
+    assert.rejects(
+      harness.behavior.callAgentTool(
+        "project_actions",
+        { operation: "replace", revision, actions },
+        { projectId: "a" },
+      ),
+      pattern,
+    );
+
+  await rejectAgent(
+    0,
+    [{ ...action, check: { argv: ["/bin/sh", "-c", "id"], intervalMs: 5000 } }],
     /cannot create or modify executable status checks/i,
   );
   assert.equal(checks.length, 0);
 
-  await assert.rejects(
-    harness.behavior.callAgentTool(
-      "project_actions",
-      {
-        operation: "replace",
-        revision: 0,
-        actions: [{ ...action, hostId: "foreign-host" }],
-      },
-      { projectId: "a" },
-    ),
-    /registered environment/i,
-  );
-
-  await assert.rejects(
-    harness.behavior.callAgentTool(
-      "project_actions",
-      {
-        operation: "replace",
-        revision: 0,
-        actions: [{ ...action, cwd: "/etc" }],
-      },
-      { projectId: "a" },
-    ),
-    /registered environment/i,
-  );
-
-  await assert.rejects(
-    harness.behavior.callAgentTool(
-      "project_actions",
-      {
-        operation: "replace",
-        revision: 0,
-        actions: [{ ...action, cwd: "/tmp-other" }],
-      },
-      { projectId: "a" },
-    ),
-    /registered environment/i,
-  );
+  for (const bad of [
+    { ...action, hostId: "foreign-host" },
+    { ...action, cwd: "/etc" },
+    { ...action, cwd: "/tmp-other" },
+  ])
+    await rejectAgent(0, [bad], /registered environment/i);
 
   await assert.rejects(
     call("replace", {
@@ -536,16 +508,9 @@ test("agent tool cannot add or modify executable check.argv, target unregistered
     { projectId: "a" },
   );
 
-  await assert.rejects(
-    harness.behavior.callAgentTool(
-      "project_actions",
-      {
-        operation: "replace",
-        revision: 2,
-        actions: [{ ...checked, check: { argv: ["/bin/sh", "-c", "env"], intervalMs: 5000 } }],
-      },
-      { projectId: "a" },
-    ),
+  await rejectAgent(
+    2,
+    [{ ...checked, check: { argv: ["/bin/sh", "-c", "env"], intervalMs: 5000 } }],
     /cannot create or modify executable status checks/i,
   );
 

@@ -441,28 +441,30 @@ export class Chief {
   }
 
   ensureHome(): Promise<string> {
-    return this.once(async () => {
-      await this.migrate();
-      const existing = this.chiefThreadId();
-      const home = await this.homeThread();
-
-      if (existing !== null && home.state !== "missing")
-        return this.keepHome(existing, home.pluginHome);
-
-      return this.createHome();
-    });
+    return this.resolveHome(false);
   }
 
   start(): Promise<string> {
+    return this.resolveHome(true);
+  }
+
+  private resolveHome(retireBroken: boolean): Promise<string> {
     return this.once(async () => {
       await this.migrate();
       const existing = this.chiefThreadId();
       const home = await this.homeThread();
 
-      if (existing !== null && (home.state === "ready" || home.state === "starting"))
+      if (
+        existing !== null &&
+        (retireBroken
+          ? home.state === "ready" || home.state === "starting"
+          : home.state !== "missing")
+      )
         return this.keepHome(existing, home.pluginHome);
 
-      if (existing === null || home.state !== "error") return this.createHome();
+      if (!retireBroken || existing === null || home.state !== "error")
+        return this.createHome();
+
       const madeIdle = readState(this.db, HOME_IDLE_KEY) === existing;
       const replacement = await this.createHome();
 
@@ -1305,11 +1307,7 @@ ${rulePrompt(other)}`;
     });
   }
 
-  private async openRuleQuestion(rule: RuleRecord, question: RuleQuestion): Promise<void> {
-    const chiefId = this.chiefThreadId();
-
-    if (chiefId === null) return;
-
+  private async openChiefQuestion(chiefId: string, question: RuleQuestion) {
     const result = await this.api.sdk.experimental_attention.command({
       threadId: chiefId,
       command: {
@@ -1317,21 +1315,26 @@ ${rulePrompt(other)}`;
         questions: [
           {
             key: null,
-            prompt: question.prompt,
-            context: question.context,
-            shortLabel: question.shortLabel,
+            ...question,
             mode: "optional",
             multiSelect: false,
             allowFreeText: false,
             additiveNotes: false,
             delegable: false,
-            options: question.options,
           },
         ],
       },
     });
 
-    const opened = result.questions[0];
+    return result.questions[0];
+  }
+
+  private async openRuleQuestion(rule: RuleRecord, question: RuleQuestion): Promise<void> {
+    const chiefId = this.chiefThreadId();
+
+    if (chiefId === null) return;
+
+    const opened = await this.openChiefQuestion(chiefId, question);
 
     if (opened) this.rules.bindQuestion(rule.id, opened.id, opened.revision, Date.now());
   }
@@ -1429,43 +1432,27 @@ ${rulePrompt(other)}`;
 
     if (chiefId === null) throw new Error("The Chief's chat is missing: omnyo chief start");
 
-    const result = await this.api.sdk.experimental_attention.command({
-      threadId: chiefId,
-      command: {
-        action: "open",
-        questions: [
-          {
-            key: null,
-            prompt: "Let the Chief answer for you again?",
-            context: "Rules you adopted will start answering again.",
-            shortLabel: "Resume?",
-            mode: "optional",
-            multiSelect: false,
-            allowFreeText: false,
-            additiveNotes: false,
-            delegable: false,
-            options: [
-              {
-                value: "resume",
-                label: "Yes, resume",
-                description: null,
-                recommended: false,
-                preview: null,
-              },
-              {
-                value: "keep",
-                label: "Keep paused",
-                description: null,
-                recommended: false,
-                preview: null,
-              },
-            ],
-          },
-        ],
-      },
+    const opened = await this.openChiefQuestion(chiefId, {
+      prompt: "Let the Chief answer for you again?",
+      context: "Rules you adopted will start answering again.",
+      shortLabel: "Resume?",
+      options: [
+        {
+          value: "resume",
+          label: "Yes, resume",
+          description: null,
+          recommended: false,
+          preview: null,
+        },
+        {
+          value: "keep",
+          label: "Keep paused",
+          description: null,
+          recommended: false,
+          preview: null,
+        },
+      ],
     });
-
-    const opened = result.questions[0];
 
     if (opened === undefined) throw new Error("The resume question could not be opened.");
     writeState(this.db, RESUME_KEY, `${opened.id}@${opened.revision}`);
@@ -1795,24 +1782,15 @@ ${rulePrompt(other)}`;
 
         if (!guard.ok) {
           if (guard.reason === "Waiting for the veto delay." && existing === undefined)
-            this.db
-              .prepare(
-                `INSERT INTO delegated_answers (id, thread_id, question_id, revision, answer, rule_id, rule_version, reason,
-                  state, send_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)`,
-              )
-              .run(
-                randomUUID(),
-                question.threadId,
-                question.id,
-                question.revision,
-                JSON.stringify(verdict.recommendation),
-                rule.id,
-                rule.version,
-                verdict.reason,
-                now + VETO_DELAY_MS,
-                now,
-                now,
-              );
+            this.insertDelegatedAnswer(
+              randomUUID(),
+              question,
+              verdict,
+              rule,
+              "waiting",
+              now + VETO_DELAY_MS,
+              now,
+            );
           continue;
         }
 
@@ -1842,6 +1820,36 @@ ${rulePrompt(other)}`;
     }
   }
 
+  private insertDelegatedAnswer(
+    id: string,
+    question: QuestionPayload,
+    verdict: Verdict,
+    rule: RuleRecord,
+    state: "waiting" | "unconfirmed",
+    sendAt: number,
+    now: number,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO delegated_answers (id, thread_id, question_id, revision, answer, rule_id, rule_version, reason,
+          state, send_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        question.threadId,
+        question.id,
+        question.revision,
+        JSON.stringify(verdict.recommendation),
+        rule.id,
+        rule.version,
+        verdict.reason,
+        state,
+        sendAt,
+        now,
+        now,
+      );
+  }
+
   private async sendDelegated(
     question: QuestionPayload,
     verdict: Verdict,
@@ -1852,24 +1860,7 @@ ${rulePrompt(other)}`;
     const id = existingId ?? randomUUID();
 
     if (existingId === null)
-      this.db
-        .prepare(
-          `INSERT INTO delegated_answers (id, thread_id, question_id, revision, answer, rule_id, rule_version, reason,
-            state, send_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unconfirmed', ?, ?, ?)`,
-        )
-        .run(
-          id,
-          question.threadId,
-          question.id,
-          question.revision,
-          JSON.stringify(verdict.recommendation),
-          rule.id,
-          rule.version,
-          verdict.reason,
-          now,
-          now,
-          now,
-        );
+      this.insertDelegatedAnswer(id, question, verdict, rule, "unconfirmed", now, now);
     else
       this.db
         .prepare(

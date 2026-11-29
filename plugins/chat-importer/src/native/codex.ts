@@ -11,7 +11,6 @@ import {
   parseTimestamp,
   readFirstLine,
   readLines,
-  readTailLines,
   recordField,
   stringField,
   type JsonRecord,
@@ -23,7 +22,7 @@ import {
   firstPromptPreview,
   HEAD_SCAN_LIMITS,
   promptTitle,
-  TAIL_WINDOWS_BYTES,
+  scanTailLines,
   TurnAccumulator,
   withDiffHeader,
   type DraftFileChange,
@@ -199,12 +198,10 @@ function eventPayloadType(record: JsonRecord | null): string | null {
   return stringField(recordField(record, "payload"), "type");
 }
 
-async function codexTailActivity(filePath: string): Promise<number | null> {
-  for (const windowBytes of TAIL_WINDOWS_BYTES) {
-    const tail = await readTailLines(filePath, windowBytes);
-
-    for (let index = tail.lines.length - 1; index >= 0; index -= 1) {
-      const line = tail.lines[index] ?? "";
+function codexTailActivity(filePath: string): Promise<number | null> {
+  return scanTailLines<number | null>(filePath, null, (lines) => {
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const line = lines[index] ?? "";
 
       if (!line.includes('"event_msg"')) continue;
       const record = parseJsonRecord(line);
@@ -213,13 +210,11 @@ async function codexTailActivity(filePath: string): Promise<number | null> {
       if (type === null || !ACTIVITY_EVENT_TYPES.has(type)) continue;
       const timestamp = parseTimestamp(record?.timestamp);
 
-      if (timestamp !== null) return timestamp;
+      if (timestamp !== null) return { done: true, value: timestamp };
     }
 
-    if (tail.reachedStart) break;
-  }
-
-  return null;
+    return { done: false, value: null };
+  });
 }
 
 function userMessageText(item: JsonRecord | null): string | null {

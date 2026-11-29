@@ -19,10 +19,6 @@ import { exportServerArchive } from "../../../../apps/server/src/services/server
 import { SERVER_EXPORT_FREE_SPACE } from "../../../../apps/server/src/services/server-move/export-snapshot.js";
 import { withTestHarness } from "../../../../apps/server/test/helpers/test-app.js";
 import {
-  seedHost,
-  seedPrimaryHost,
-} from "../../../../apps/server/test/helpers/seed.js";
-import {
   createFixture,
   freePort,
   listen,
@@ -33,6 +29,7 @@ import {
   disableBundledOwners,
   launchOwnedServer,
   readJsonIfPresent,
+  seedHostPair,
   writeInertPlugin,
   type OwnedServerProcess,
 } from "./preparation-fixture.js";
@@ -45,9 +42,7 @@ describe("actual imported promotion and restart", () => {
       { seedFirstPartyProviders: false },
       async (harness) => {
         await disableBundledOwners(harness);
-        seedHost(harness.deps, { id: "host-source" });
-        seedPrimaryHost(harness.deps, "host-source");
-        seedHost(harness.deps, { id: "host-target" });
+        seedHostPair(harness.deps, "host-source", { id: "host-target" });
         const fixture = await createFixture();
         const trace = join(fixture.root, "copied-owner-trace.txt");
         const builtRoot = resolve("../../packages/omnyo-app");

@@ -63,6 +63,17 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+function pendingRefreshRead() {
+  const pending = deferred<DevServerShelf>();
+
+  const read = vi
+    .fn<PluginRpcTestHandlers<GlanceRpcContract>["servers.read"]>()
+    .mockImplementationOnce(() => ({ active: [server("live", "online")], recent: null }))
+    .mockImplementation(() => pending.promise);
+
+  return { pending, read };
+}
+
 function handlers(
   read: PluginRpcTestHandlers<GlanceRpcContract>["servers.read"],
   restart: PluginRpcTestHandlers<GlanceRpcContract>["servers.restart"] = () => empty,
@@ -84,6 +95,49 @@ function handlers(
     "card.markSeen": () => ({ ok: true }),
     "cards.index": () => ({ cards: [] }),
   };
+}
+
+function renderDevServers(
+  read: PluginRpcTestHandlers<GlanceRpcContract>["servers.read"],
+  restart?: PluginRpcTestHandlers<GlanceRpcContract>["servers.restart"],
+  openUrl?: () => boolean,
+) {
+  return renderSlot(
+    { component: DevServers },
+    { threadId: "thread-one" },
+    { rpc: handlers(read, restart), realtimeConnectionState: "connecting", openUrl },
+  );
+}
+
+function renderComposerServers(
+  component: typeof ComposerDevServers | typeof DevServersPopup,
+  read: PluginRpcTestHandlers<GlanceRpcContract>["servers.read"],
+  threadId = "thread-one",
+) {
+  return renderSlot(
+    { component },
+    {},
+    {
+      rpc: handlers(read),
+      composer: { scope: { kind: "thread", threadId } },
+      realtimeConnectionState: "connecting",
+    },
+  );
+}
+
+function renderHeaderServers(
+  read: PluginRpcTestHandlers<GlanceRpcContract>["servers.read"],
+  isCompactViewport = true,
+) {
+  return renderSlot(
+    { component: HeaderDevServers },
+    { threadId: "thread-one", projectId: "project-one", isCompactViewport },
+    {
+      rpc: handlers(read),
+      composer: { scope: { kind: "thread", threadId: "thread-one" } },
+      realtimeConnectionState: "connecting",
+    },
+  );
 }
 
 beforeEach(() => {
@@ -108,14 +162,7 @@ describe("Dev server shelf", () => {
     const ipv6 = server("ipv6", "online");
     ipv6.preview.url = "http://[::1]:3227/path?fixture=1#ready";
 
-    renderSlot(
-      { component: DevServers },
-      { threadId: "thread-one" },
-      {
-        rpc: handlers(() => ({ active: [first, second, ipv6], recent: null })),
-        realtimeConnectionState: "connecting",
-      },
-    );
+    renderDevServers(() => ({ active: [first, second, ipv6], recent: null }));
 
     const region = await screen.findByRole("region", { name: "Dev servers" });
     expect(within(region).getAllByRole("listitem")).toHaveLength(3);
@@ -144,15 +191,7 @@ describe("Dev server shelf", () => {
   it("removes the composer shelf and its polling on mobile, and restores it after resizing", async () => {
     viewport.resize(true);
     const read = vi.fn(() => ({ active: [server("live", "online")], recent: null }));
-    renderSlot(
-      { component: ComposerDevServers },
-      {},
-      {
-        rpc: handlers(read),
-        composer: { scope: { kind: "thread", threadId: "thread-one" } },
-        realtimeConnectionState: "connecting",
-      },
-    );
+    renderComposerServers(ComposerDevServers, read);
 
     await act(async () => {});
     expect(screen.queryByRole("region", { name: "Dev servers" })).toBeNull();
@@ -171,10 +210,10 @@ describe("Dev server shelf", () => {
     const recent = server("recent", "stopped", 5);
     const shelf = { active: [server("first", "online"), server("second", "online")], recent };
 
-    const slot = renderSlot(
-      { component: DevServers },
-      { threadId: "thread-one" },
-      { rpc: handlers(() => shelf), realtimeConnectionState: "connecting", openUrl: () => true },
+    const slot = renderDevServers(
+      () => shelf,
+      undefined,
+      () => true,
     );
 
     const region = await screen.findByRole("region", { name: "Dev servers" });
@@ -205,14 +244,7 @@ describe("Dev server shelf", () => {
 
     const row = server("saved", "stopped");
 
-    const slot = renderSlot(
-      { component: DevServers },
-      { threadId: "thread-one" },
-      {
-        rpc: handlers(() => ({ active: [], recent: row }), restart),
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const slot = renderDevServers(() => ({ active: [], recent: row }), restart);
 
     const button = await screen.findByRole("button", {
       name: "Restart localhost:4310/saved?fixture=1#ready",
@@ -250,14 +282,7 @@ describe("Dev server shelf", () => {
     async (state, text) => {
       const row = server("unavailable", state, 5);
       row.status.detail = "The owner could not provide a ready server";
-      renderSlot(
-        { component: DevServers },
-        { threadId: "thread-one" },
-        {
-          rpc: handlers(() => ({ active: [], recent: row })),
-          realtimeConnectionState: "connecting",
-        },
-      );
+      renderDevServers(() => ({ active: [], recent: row }));
 
       await screen.findByText(text);
       expect(screen.getByText(/^Last seen running /u)).toBeTruthy();
@@ -270,11 +295,7 @@ describe("Dev server shelf", () => {
   it("shows starting without replaying the launch and keeps failed starts restartable", async () => {
     const shelf = { active: [server("starting", "starting")], recent: server("failed", "error") };
     const restart = vi.fn(() => empty);
-    renderSlot(
-      { component: DevServers },
-      { threadId: "thread-one" },
-      { rpc: handlers(() => shelf, restart), realtimeConnectionState: "connecting" },
-    );
+    renderDevServers(() => shelf, restart);
 
     const starting = await screen.findByRole("button", {
       name: "Restart localhost:4310/starting?fixture=1#ready",
@@ -299,11 +320,7 @@ describe("Dev server shelf", () => {
       return { active: [server("live", "online")], recent: null };
     });
 
-    renderSlot(
-      { component: DevServers },
-      { threadId: "thread-one" },
-      { rpc: handlers(read), realtimeConnectionState: "connecting" },
-    );
+    renderDevServers(read);
     await screen.findByRole("link");
     failing = true;
     fireEvent.focus(window);
@@ -323,11 +340,7 @@ describe("Dev server shelf", () => {
       throw new Error("fixture ambiguous response");
     });
 
-    renderSlot(
-      { component: DevServers },
-      { threadId: "thread-one" },
-      { rpc: handlers(() => shelf, restart), realtimeConnectionState: "connecting" },
-    );
+    renderDevServers(() => shelf, restart);
     fireEvent.click(await screen.findByRole("button", { name: /Restart/u }));
     await screen.findByText("Could not start the dev server. Retry checks its current state.");
     expect(screen.queryByRole("button", { name: /Restart/u })).toBeNull();
@@ -346,15 +359,7 @@ describe("Dev server shelf", () => {
         : { active: [server("new-chat", "online")], recent: null },
     );
 
-    const slot = renderSlot(
-      { component: ComposerDevServers },
-      {},
-      {
-        rpc: handlers(read),
-        composer: { scope: { kind: "thread", threadId: "thread-one" } },
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const slot = renderComposerServers(ComposerDevServers, read);
 
     await slot.behavior.setComposerScope({ kind: "thread", threadId: "thread-two" });
     await screen.findByRole("link", { name: "Open localhost:4310/new-chat?fixture=1#ready" });
@@ -370,18 +375,9 @@ describe("Dev server shelf", () => {
 
   it("expires enabled controls while a status refresh remains unresolved", async () => {
     vi.useFakeTimers();
-    const pending = deferred<DevServerShelf>();
+    const { pending, read } = pendingRefreshRead();
 
-    const read = vi
-      .fn<PluginRpcTestHandlers<GlanceRpcContract>["servers.read"]>()
-      .mockImplementationOnce(() => ({ active: [server("live", "online")], recent: null }))
-      .mockImplementation(() => pending.promise);
-
-    const slot = renderSlot(
-      { component: DevServers },
-      { threadId: "thread-one" },
-      { rpc: handlers(read), realtimeConnectionState: "connecting" },
-    );
+    const slot = renderDevServers(read);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -405,11 +401,7 @@ describe("Dev server shelf", () => {
     const visibility = vi.spyOn(document, "hidden", "get");
     const read = vi.fn(() => ({ active: [server("live", "online")], recent: null }));
 
-    const slot = renderSlot(
-      { component: DevServers },
-      { threadId: "thread-one" },
-      { rpc: handlers(read), realtimeConnectionState: "connecting" },
-    );
+    const slot = renderDevServers(read);
 
     await act(async () => {});
     expect(read).toHaveBeenCalledTimes(1);
@@ -434,11 +426,7 @@ describe("Dev server shelf", () => {
 
   it("omits an empty shelf and refuses an online observation older than the freshness window", async () => {
     let shelf = empty;
-    renderSlot(
-      { component: DevServers },
-      { threadId: "thread-one" },
-      { rpc: handlers(() => shelf), realtimeConnectionState: "connecting" },
-    );
+    renderDevServers(() => shelf);
     await act(async () => {});
     expect(screen.queryByRole("region", { name: "Dev servers" })).toBeNull();
     const row = server("stale", "online");
@@ -503,15 +491,7 @@ describe("Mobile dev servers", () => {
         : { active: [server("new-chat", "online")], recent: null },
     );
 
-    const slot = renderSlot(
-      { component: HeaderDevServers },
-      { threadId: "thread-one", projectId: "project-one", isCompactViewport: false },
-      {
-        rpc: handlers(read),
-        composer: { scope: { kind: "thread", threadId: "thread-one" } },
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const slot = renderHeaderServers(read, false);
 
     await act(async () => {});
     expect(read).not.toHaveBeenCalled();
@@ -536,22 +516,9 @@ describe("Mobile dev servers", () => {
 
   it("replaces expired header counts with an unknown status while a refresh is unresolved", async () => {
     vi.useFakeTimers();
-    const pending = deferred<DevServerShelf>();
+    const { pending, read } = pendingRefreshRead();
 
-    const read = vi
-      .fn<PluginRpcTestHandlers<GlanceRpcContract>["servers.read"]>()
-      .mockImplementationOnce(() => ({ active: [server("live", "online")], recent: null }))
-      .mockImplementation(() => pending.promise);
-
-    const slot = renderSlot(
-      { component: HeaderDevServers },
-      { threadId: "thread-one", projectId: "project-one", isCompactViewport: true },
-      {
-        rpc: handlers(read),
-        composer: { scope: { kind: "thread", threadId: "thread-one" } },
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const slot = renderHeaderServers(read);
 
     await act(async () => {});
     expect(
@@ -567,19 +534,11 @@ describe("Mobile dev servers", () => {
 
   it("omits an empty header badge and keeps a failed check discoverable", async () => {
     let failing = false;
-    renderSlot(
-      { component: HeaderDevServers },
-      { threadId: "thread-one", projectId: "project-one", isCompactViewport: true },
-      {
-        rpc: handlers(() => {
-          if (failing) throw new Error("fixture transport failure");
+    renderHeaderServers(() => {
+      if (failing) throw new Error("fixture transport failure");
 
-          return empty;
-        }),
-        composer: { scope: { kind: "thread", threadId: "thread-one" } },
-        realtimeConnectionState: "connecting",
-      },
-    );
+      return empty;
+    });
 
     await act(async () => {});
     expect(screen.queryByRole("button")).toBeNull();
@@ -594,15 +553,7 @@ describe("Mobile dev servers", () => {
     let shelf: DevServerShelf = { active: [server("live", "online")], recent: null };
     const read = vi.fn(() => shelf);
 
-    const slot = renderSlot(
-      { component: DevServersPopup },
-      {},
-      {
-        rpc: handlers(read),
-        composer: { scope: { kind: "thread", threadId: "thread-two" } },
-        realtimeConnectionState: "connecting",
-      },
-    );
+    const slot = renderComposerServers(DevServersPopup, read, "thread-two");
 
     await screen.findByRole("link", { name: /Open/u });
     expect(slot.inspection.rpcCalls.find((call) => call.method === "servers.read")?.input).toEqual({

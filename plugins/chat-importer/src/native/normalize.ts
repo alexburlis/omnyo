@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readTailLines } from "./jsonl.js";
 import {
   HISTORY_LIMITS,
   type NativeChatSummary,
@@ -22,6 +23,24 @@ export const HEAD_SCAN_LIMITS = {
 } as const;
 
 export const TAIL_WINDOWS_BYTES = [256 * 1024, 16 * 1024 * 1024] as const;
+
+export async function scanTailLines<T>(
+  filePath: string,
+  fallback: T,
+  visitWindow: (lines: readonly string[]) => { done: boolean; value: T },
+): Promise<T> {
+  let latest = fallback;
+
+  for (const windowBytes of TAIL_WINDOWS_BYTES) {
+    const tail = await readTailLines(filePath, windowBytes);
+    const result = visitWindow(tail.lines);
+    latest = result.value;
+
+    if (result.done || tail.reachedStart) return latest;
+  }
+
+  return latest;
+}
 
 export interface DraftItemLocation {
   readonly turn: DraftTurn;

@@ -436,17 +436,17 @@ it("moves only a running chat's optional choice into Needs you, leaving family s
   }
 });
 
-it("puts running chats that ask the owner at the top of Needs you", () => {
-  const turn = [
-    {
-      id: "turn:1",
-      kind: "turn" as const,
-      phase: "running" as const,
-      label: "The agent is working.",
-      actor: { kind: "agent" as const, id: null, label: "Agent" },
-    },
-  ];
+const runningTurnActivity = [
+  {
+    id: "turn:1",
+    kind: "turn" as const,
+    phase: "running" as const,
+    label: "The agent is working.",
+    actor: { kind: "agent" as const, id: null, label: "Agent" },
+  },
+];
 
+it("puts running chats that ask the owner at the top of Needs you", () => {
   const question = (id: string) => [{ id, kind: "question" as const, label: `Question ${id}` }];
 
   const tree = buildTree([
@@ -456,16 +456,19 @@ it("puts running chats that ask the owner at the top of Needs you", () => {
     }),
     chat("asks-optional", "working", {
       createdAt: 1_000_000,
-      work: work("working", { activity: turn, optionalInput: question("optional") }),
+      work: work("working", { activity: runningTurnActivity, optionalInput: question("optional") }),
     }),
     chat("asks-required", "needs-you", {
       createdAt: 2_000_000,
-      work: work("needs-you", { activity: turn, requiredInput: question("required") }),
+      work: work("needs-you", {
+        activity: runningTurnActivity,
+        requiredInput: question("required"),
+      }),
     }),
-    chat("plain-run", "working", { work: work("working", { activity: turn }) }),
+    chat("plain-run", "working", { work: work("working", { activity: runningTurnActivity }) }),
     chat("pinned-asks", "working", {
       isPinned: true,
-      work: work("working", { activity: turn, optionalInput: question("pinned") }),
+      work: work("working", { activity: runningTurnActivity, optionalInput: question("pinned") }),
     }),
   ]);
 
@@ -488,22 +491,12 @@ it("puts running chats that ask the owner at the top of Needs you", () => {
 });
 
 it("keeps a sub-chat's question on its parent row without moving the parent", () => {
-  const turn = [
-    {
-      id: "turn:1",
-      kind: "turn" as const,
-      phase: "running" as const,
-      label: "The agent is working.",
-      actor: { kind: "agent" as const, id: null, label: "Agent" },
-    },
-  ];
-
   const tree = buildTree([
-    chat("root", "working", { work: work("working", { activity: turn }) }),
+    chat("root", "working", { work: work("working", { activity: runningTurnActivity }) }),
     chat("child", "working", {
       parentThreadId: "root",
       work: work("working", {
-        activity: turn,
+        activity: runningTurnActivity,
         optionalInput: [{ id: "optional", kind: "question", label: "Optional choice" }],
       }),
     }),

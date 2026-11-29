@@ -5,10 +5,63 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { upsertInstalledPlugin } from "@omnyo/db";
+import {
+  getAppSettings,
+  setAppSettings,
+  upsertInstalledPlugin,
+} from "@omnyo/db";
 import { listBundledPluginRegistrations } from "../../../../apps/server/src/services/plugins/builtin-registry.js";
 import { readPluginManifest } from "../../../../apps/server/src/services/plugins/manifest.js";
+import {
+  seedHost,
+  seedPrimaryHost,
+} from "../../../../apps/server/test/helpers/seed.js";
 import type { TestAppHarness } from "../../../../apps/server/test/helpers/test-app.js";
+
+export function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH")
+      return false;
+    throw error;
+  }
+}
+
+export function seedHostPair(
+  deps: Parameters<typeof seedHost>[0] & Parameters<typeof seedPrimaryHost>[0],
+  primaryId: string,
+  secondary?: { id: string; name?: string },
+  primaryName?: string,
+) {
+  seedHost(
+    deps,
+    primaryName ? { id: primaryId, name: primaryName } : { id: primaryId },
+  );
+  seedPrimaryHost(deps, primaryId);
+
+  if (secondary)
+    seedHost(
+      deps,
+      secondary.name
+        ? { id: secondary.id, name: secondary.name }
+        : { id: secondary.id },
+    );
+}
+
+export function setDirectAccessSettings(
+  db: Parameters<typeof getAppSettings>[0],
+  machineServerUrl: string,
+  extra?: Partial<ReturnType<typeof getAppSettings>>,
+) {
+  setAppSettings(db, {
+    ...getAppSettings(db),
+    machineServerUrl,
+    ...extra,
+  });
+}
 
 const require = createRequire(import.meta.url);
 

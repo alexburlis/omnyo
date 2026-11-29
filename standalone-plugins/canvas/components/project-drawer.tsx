@@ -1,7 +1,7 @@
 import { experimental_ResponsiveDrawerShell as ResponsiveDrawerShell } from "@omnyo/plugin-sdk/app";
 import type { ReactNode } from "react";
 
-import { useIsCompactViewport } from "../ui/components/ui/hooks/use-compact-viewport";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 export function ProjectDrawer({
   open,

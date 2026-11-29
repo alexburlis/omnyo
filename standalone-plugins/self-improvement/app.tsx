@@ -19,9 +19,9 @@ import {
   withSelectionContext,
   type Selection,
 } from "./selection";
-import { Button } from "./components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
-import { Icon } from "./components/ui/icon";
+import { Button } from "@omnyo/shared-ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@omnyo/shared-ui/dialog";
+import { Icon } from "@omnyo/shared-ui/icon";
 import "./app.css";
 
 const icon = "self-improvement/improve";

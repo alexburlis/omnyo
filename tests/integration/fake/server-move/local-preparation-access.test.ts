@@ -4,22 +4,16 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
   createConnection,
-  getAppSettings,
   getHost,
   hostDaemonSessions,
   hosts,
-  setAppSettings,
 } from "@omnyo/db";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import {
   freePort,
   registerServerMoveFixtureCleanup,
 } from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
-import {
-  seedHost,
-  seedHostSession,
-  seedPrimaryHost,
-} from "../../../../apps/server/test/helpers/seed.js";
+import { seedHostSession } from "../../../../apps/server/test/helpers/seed.js";
 import {
   startTestServer,
   withTestHarness,
@@ -29,6 +23,8 @@ import { connectIssuedWorker } from "./access-fixture.js";
 import {
   disableBundledOwners,
   launchOwnedServer,
+  seedHostPair,
+  setDirectAccessSettings,
   writeInertPlugin,
   type OwnedServerProcess,
 } from "./preparation-fixture.js";
@@ -39,9 +35,10 @@ const SOURCE = "host-inert-access-source",
   WORKER = "host-inert-access-worker";
 
 async function setup(server: Awaited<ReturnType<typeof startTestServer>>) {
-  seedHost(server.deps, { id: SOURCE });
-  seedPrimaryHost(server.deps, SOURCE);
-  seedHost(server.deps, { id: WORKER, name: "Retained inert identity" });
+  seedHostPair(server.deps, SOURCE, {
+    id: WORKER,
+    name: "Retained inert identity",
+  });
   server.db
     .update(hosts)
     .set({
@@ -50,10 +47,7 @@ async function setup(server: Awaited<ReturnType<typeof startTestServer>>) {
     })
     .where(eq(hosts.id, WORKER))
     .run();
-  setAppSettings(server.db, {
-    ...getAppSettings(server.db),
-    machineServerUrl: server.baseUrl,
-  });
+  setDirectAccessSettings(server.db, server.baseUrl);
 }
 
 describe("same-ID authentication and durable retirement", () => {
@@ -107,10 +101,7 @@ describe("same-ID authentication and durable retirement", () => {
     try {
       await setup(server);
       worker = await connectIssuedWorker(server, WORKER);
-      setAppSettings(server.db, {
-        ...getAppSettings(server.db),
-        machineServerUrl: other.baseUrl,
-      });
+      setDirectAccessSettings(server.db, other.baseUrl);
       const before = getHost(server.db, WORKER);
 
       const response = await fetch(
@@ -133,9 +124,10 @@ describe("same-ID authentication and durable retirement", () => {
       { seedFirstPartyProviders: false },
       async (harness) => {
         await disableBundledOwners(harness);
-        seedHost(harness.deps, { id: SOURCE });
-        seedPrimaryHost(harness.deps, SOURCE);
-        seedHost(harness.deps, { id: WORKER, name: "Retained inert identity" });
+        seedHostPair(harness.deps, SOURCE, {
+          id: WORKER,
+          name: "Retained inert identity",
+        });
         harness.db
           .update(hosts)
           .set({
@@ -147,10 +139,7 @@ describe("same-ID authentication and durable retirement", () => {
         const before = getHost(harness.db, WORKER);
         const port = await freePort();
         const baseUrl = `http://127.0.0.1:${port}`;
-        setAppSettings(harness.db, {
-          ...getAppSettings(harness.db),
-          machineServerUrl: baseUrl,
-        });
+        setDirectAccessSettings(harness.db, baseUrl);
 
         const releases = join(harness.config.dataDir, "grant-releases.txt"),
           allowRelease = join(harness.config.dataDir, "grant-release-allowed"),

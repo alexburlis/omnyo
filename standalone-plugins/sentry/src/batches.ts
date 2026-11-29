@@ -692,14 +692,10 @@ export class ProjectBatches {
         )
           await this.idle(batch.threadId);
       } catch (error) {
-        const current = this.runner.store.getBatch(batch.id);
-
-        if (!["planning", "summarizing"].includes(current.state)) continue;
-
-        if (deletedChat.safeParse(error).success)
-          this.runner.store.updateBatch(batch.id, { state: "failed", reason: coordinatorDeleted });
-        else if (current.reason !== coordinatorUnavailable)
-          this.runner.store.updateBatch(batch.id, { reason: coordinatorUnavailable });
+        this.markCoordinatorReadFailure(batch.id, deletedChat.safeParse(error).success, [
+          "planning",
+          "summarizing",
+        ]);
       }
     }
 
@@ -794,20 +790,32 @@ export class ProjectBatches {
         if (sent.state === "summarizing" && sent.summaryMarker === marker)
           this.runner.store.updateBatch(batch.id, { summarySentAt: new Date().toISOString() });
       } catch (error) {
-        if (
-          deletedChat.safeParse(error).success &&
-          ["waiting", "summarizing"].includes(this.runner.store.getBatch(batch.id).state)
-        )
-          this.runner.store.updateBatch(batch.id, { state: "failed", reason: coordinatorDeleted });
-        else
-          this.runner.store.updateBatch(batch.id, {
-            reason:
-              "Summary delivery is uncertain. Open the existing coordinator; no replacement or repeated prompt was submitted.",
-          });
+        this.markCoordinatorReadFailure(
+          batch.id,
+          deletedChat.safeParse(error).success,
+          ["waiting", "summarizing"],
+          "Summary delivery is uncertain. Open the existing coordinator; no replacement or repeated prompt was submitted.",
+        );
       }
     }
 
     this.runner.changed();
+  }
+
+  private markCoordinatorReadFailure(
+    batchId: string,
+    deleted: boolean,
+    activeStates: readonly string[],
+    fallbackReason = coordinatorUnavailable,
+  ) {
+    const current = this.runner.store.getBatch(batchId);
+
+    if (!activeStates.includes(current.state) && fallbackReason === coordinatorUnavailable) return;
+
+    if (deleted && activeStates.includes(current.state))
+      this.runner.store.updateBatch(batchId, { state: "failed", reason: coordinatorDeleted });
+    else if (fallbackReason !== coordinatorUnavailable || current.reason !== coordinatorUnavailable)
+      this.runner.store.updateBatch(batchId, { reason: fallbackReason });
   }
   async idle(threadId: string) {
     const batch = this.runner.store.ownedBatch(threadId);

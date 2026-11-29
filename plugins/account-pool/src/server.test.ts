@@ -5,11 +5,13 @@ import {
 import { experimental_providerUsageSourceV1 } from "@omnyo/plugin-sdk/provider-usage";
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import path from "node:path";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { zstdCompressSync } from "node:zlib";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import {
+  createCleanupStack,
+  createDeferred,
+  createFakePluginHost,
+  createTempDirTracker,
+} from "@omnyo/plugin-sdk/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   accountSchema,
@@ -62,7 +64,9 @@ interface Fixture {
   logins: ExistingLogins;
 }
 
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups = createCleanupStack();
+
+const tempDirs = createTempDirTracker("omnyo-account-pool-");
 
 const NEW_ACCOUNT = { kind: "add", label: null, priority: 100 } as const;
 
@@ -156,8 +160,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
-
-  while (cleanups.length > 0) await cleanups.pop()?.();
+  await cleanups.run();
+  tempDirs.cleanup();
 });
 
 async function startUpstream(handler: UpstreamHandler): Promise<Upstream> {
@@ -171,6 +175,7 @@ async function startUpstream(handler: UpstreamHandler): Promise<Upstream> {
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", resolve);
   });
+
   const address = server.address();
 
   if (address === null || typeof address === "string") {
@@ -305,16 +310,34 @@ async function addExistingAccount(
   return account;
 }
 
-async function createFixture(args: {
-  upstreamUrl: string;
-  options?: FixtureOptions;
-  provider?: "claude" | "codex";
-  source?: "api-key" | "oauth";
-  apiKey?: string;
-  priority?: number;
-  beforePlugin?: (host: Fixture["host"]) => void;
-}): Promise<Fixture> {
-  const dataDir = await mkdtemp(path.join(tmpdir(), "omnyo-account-pool-"));
+const okUpstream: UpstreamHandler = async (request, response) => {
+  await readRequestBody(request);
+  sendJson(response, 200, "{}");
+};
+
+async function startTrackedUpstream(
+  handler: UpstreamHandler = okUpstream,
+): Promise<Upstream> {
+  const upstream = await startUpstream(handler);
+  cleanups.add(upstream.close);
+
+  return upstream;
+}
+
+async function createPoolHost(
+  args: {
+    options?: FixtureOptions;
+    beforePlugin?: (host: Fixture["host"]) => Promise<void> | void;
+    startHub?: boolean;
+  } = {},
+): Promise<{
+  dataDir: string;
+  host: Fixture["host"];
+  service: ReturnType<
+    Fixture["host"]["harness"]["behavior"]["runService"]
+  > | null;
+}> {
+  const dataDir = tempDirs.create();
 
   const host = createFakePluginHost({
     pluginId: "account-pool",
@@ -322,55 +345,97 @@ async function createFixture(args: {
     sdk: sdkStubs(),
   });
 
-  await host.api.storage.kv.set("config", {
-    anthropicUpstreamBaseUrl: args.upstreamUrl,
-    codexUpstreamBaseUrl: args.upstreamUrl,
+  await args.beforePlugin?.(host);
+  await createAccountPoolPlugin(args.options)(host.api);
+
+  const service = args.startHub
+    ? host.harness.behavior.runService("hub")
+    : null;
+
+  cleanups.add(async () => {
+    if (service !== null) {
+      service.controller.abort();
+      await service.done;
+    }
+
+    await host.harness.lifecycle.dispose();
   });
+
+  return { dataDir, host, service };
+}
+
+async function createFixture(
+  args: {
+    upstreamUrl?: string;
+    upstream?: UpstreamHandler;
+    options?: FixtureOptions;
+    provider?: "claude" | "codex";
+    source?: "api-key" | "oauth";
+    apiKey?: string;
+    priority?: number;
+    beforePlugin?: (host: Fixture["host"]) => void;
+  } = {},
+): Promise<Fixture> {
+  const upstreamUrl =
+    args.upstreamUrl ?? (await startTrackedUpstream(args.upstream)).url;
+
   const { codexLogin, ...pluginOptions } = args.options ?? {};
   const logins: ExistingLogins = { codexLogin };
 
-  const plugin = createAccountPoolPlugin({
-    ...pluginOptions,
+  const { dataDir, host, service } = await createPoolHost({
+    options: pluginOptions,
+    beforePlugin: async (createdHost) => {
+      await createdHost.api.storage.kv.set("config", {
+        anthropicUpstreamBaseUrl: upstreamUrl,
+        codexUpstreamBaseUrl: upstreamUrl,
+      });
+      args.beforePlugin?.(createdHost);
+    },
   });
-
-  args.beforePlugin?.(host);
-  await plugin(host.api);
 
   const accountMetadata =
     args.source === "oauth"
       ? await addExistingAccount({ host, logins }, args.provider ?? "claude", {
           priority: args.priority ?? 100,
         })
-      : accountSchema.parse(
-          await host.harness.behavior.callRpc("account.add", {
+      : await rpcParsed(
+          host,
+          "account.add",
+          {
             provider: args.provider ?? "claude",
             apiKey: args.apiKey ?? "sk-account",
             label: null,
             priority: args.priority ?? 100,
-          }),
+          },
+          { schema: accountSchema },
         );
 
-  const service = host.harness.behavior.runService("hub");
+  const startedService = service ?? host.harness.behavior.runService("hub");
   await vi.waitFor(async () => {
-    const result = await host.harness.behavior.runCli(["status", "--json"]);
+    const { result, json } = await host.harness.behavior.runCliJson([
+      "status",
+      "--json",
+    ]);
+
     expect(result.exitCode).toBe(0);
-    expect(statusReportSchema.parse(JSON.parse(result.stdout)).accepting).toBe(
-      true,
-    );
+    expect(statusReportSchema.parse(json).accepting).toBe(true);
   });
-  const statusResult = await host.harness.behavior.runCli(["status", "--json"]);
-  const status = statusReportSchema.parse(JSON.parse(statusResult.stdout));
+
+  const { json: statusJson } = await host.harness.behavior.runCliJson([
+    "status",
+    "--json",
+  ]);
+
+  const status = statusReportSchema.parse(statusJson);
 
   const account = status.accounts.find(
     (candidate) => candidate.id === accountMetadata.id,
   );
 
   if (account === undefined) throw new Error("Added account was not listed.");
-  cleanups.push(async () => {
-    service.controller.abort();
-    await service.done;
-    await host.harness.lifecycle.dispose();
-    await fs.rm(dataDir, { recursive: true, force: true });
+  cleanups.add(async () => {
+    startedService.controller.abort();
+    await startedService.done;
   });
 
   const key =
@@ -378,7 +443,7 @@ async function createFixture(args: {
       ? (await resolveCodexToken(host)).token
       : await resolveToken(host);
 
-  return { dataDir, host, service, key, account, logins };
+  return { dataDir, host, service: startedService, key, account, logins };
 }
 
 async function createOAuthRequestFixture(
@@ -411,14 +476,23 @@ async function createOAuthRequestFixture(
   });
 }
 
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve = () => {};
+const deferred = createDeferred;
 
-  const promise = new Promise<void>((release) => {
-    resolve = release;
+function postPool(
+  fixture: { host: Fixture["host"]; key?: string },
+  routePath: string,
+  options: {
+    key?: string;
+    body?: string;
+    headers?: Record<string, string>;
+  } = {},
+) {
+  const token = options.key ?? fixture.key ?? "";
+
+  return fixture.host.harness.behavior.fetchHttp("POST", routePath, {
+    headers: { ...authHeaders(token), ...options.headers },
+    body: options.body ?? "{}",
   });
-
-  return { promise, resolve };
 }
 
 function authHeaders(key: string): Record<string, string> {
@@ -434,18 +508,19 @@ async function addApiAccount(
   apiKey: string,
   priority = 100,
 ): Promise<AccountSummary> {
-  const added = accountSchema.parse(
-    await fixture.host.harness.behavior.callRpc("account.add", {
+  const added = await rpcParsed(
+    fixture,
+    "account.add",
+    {
       provider: "claude",
       apiKey,
       label: apiKey,
       priority,
-    }),
+    },
+    { schema: accountSchema },
   );
 
-  const list = z
-    .array(accountSummarySchema)
-    .parse(await fixture.host.harness.behavior.callRpc("account.list", null));
+  const list = await listAccounts(fixture.host);
 
   const found = list.find((account) => account.id === added.id);
 
@@ -453,6 +528,53 @@ async function addApiAccount(
 
   return found;
 }
+
+function sendJson(
+  response: Parameters<UpstreamHandler>[1],
+  status: number,
+  body: unknown = {},
+  headers: Record<string, string> = {},
+): void {
+  response.writeHead(status, {
+    "content-type": "application/json",
+    ...headers,
+  });
+  response.end(typeof body === "string" ? body : JSON.stringify(body));
+}
+
+async function listAccounts(host: Fixture["host"]): Promise<AccountSummary[]> {
+  return await rpcParsed(host, "account.list", null, {
+    schema: z.array(accountSummarySchema),
+  });
+}
+
+type PoolTarget = Fixture | Fixture["host"];
+
+const behaviorOf = (target: PoolTarget) =>
+  ("host" in target ? target.host : target).harness.behavior;
+
+const rpc = (target: PoolTarget, method: string, input: unknown = null) =>
+  behaviorOf(target).callRpc(method, input);
+
+const rpcParsed = <T>(
+  target: PoolTarget,
+  method: string,
+  input: unknown,
+  options: { schema: z.ZodType<T> },
+): Promise<T> => behaviorOf(target).callRpcParsed(method, input, options);
+
+const cli = (
+  target: PoolTarget,
+  args: string[],
+  ctx?: Parameters<Fixture["host"]["harness"]["behavior"]["runCli"]>[1],
+) => behaviorOf(target).runCli(args, ctx);
+
+const fetchPool = (
+  target: PoolTarget,
+  method: Parameters<Fixture["host"]["harness"]["behavior"]["fetchHttp"]>[0],
+  route: string,
+  init?: Parameters<Fixture["host"]["harness"]["behavior"]["fetchHttp"]>[2],
+) => behaviorOf(target).fetchHttp(method, route, init);
 
 async function movePoolToOtherAccount(
   fixture: Fixture,
@@ -464,10 +586,9 @@ async function movePoolToOtherAccount(
   });
 
   try {
-    const response = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
+    const response = await postPool(
+      fixture,
       provider === "claude" ? "/v1/messages" : "/v1/responses",
-      { headers: authHeaders(fixture.key), body: "{}" },
     );
 
     expect(response.status).toBe(200);
@@ -613,19 +734,14 @@ describe("Account Pool plugin", () => {
     expect(rejected.status).toBe(401);
     expect(await rejected.text()).not.toContain("fixture-openai-key");
 
-    const status = await fixture.host.harness.behavior.callRpc(
-      "status.get",
-      null,
-    );
+    const status = await rpc(fixture, "status.get", null);
 
     expect(statusSchema.parse(status).accounts[0]?.error).toBe(
       "OpenAI rejected this API key (HTTP 401).",
     );
   });
   it("removes persisted cache debugging settings while preserving pool configuration across reloads", async () => {
-    const dataDir = await mkdtemp(
-      path.join(tmpdir(), "omnyo-account-pool-config-upgrade-"),
-    );
+    const dataDir = tempDirs.create();
 
     const host = createFakePluginHost({
       pluginId: "account-pool",
@@ -633,7 +749,7 @@ describe("Account Pool plugin", () => {
       sdk: sdkStubs(),
     });
 
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       await host.harness.lifecycle.dispose();
       await fs.rm(dataDir, { recursive: true, force: true });
     });
@@ -650,22 +766,17 @@ describe("Account Pool plugin", () => {
       composerPredictionAllowance: "included-or-prepaid-credits",
       cacheMissMinTokens: 20_000,
     });
+
     const plugin = createAccountPoolPlugin();
     await plugin(host.api);
     expect(await host.api.storage.kv.get("config")).toEqual(expected);
-    expect(await host.harness.behavior.callRpc("config.get", null)).toEqual(
-      expected,
-    );
+    expect(await rpc(host, "config.get", null)).toEqual(expected);
     await host.harness.lifecycle.reload(plugin);
-    expect(await host.harness.behavior.callRpc("config.get", null)).toEqual(
-      expected,
-    );
+    expect(await rpc(host, "config.get", null)).toEqual(expected);
   });
 
   it("reads and updates one full config record through RPC and CLI", async () => {
-    const dataDir = await mkdtemp(
-      path.join(tmpdir(), "omnyo-account-pool-config-"),
-    );
+    const dataDir = tempDirs.create();
 
     const host = createFakePluginHost({
       pluginId: "account-pool",
@@ -674,17 +785,17 @@ describe("Account Pool plugin", () => {
     });
 
     await createAccountPoolPlugin()(host.api);
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       await host.harness.lifecycle.dispose();
       await fs.rm(dataDir, { recursive: true, force: true });
     });
 
     expect(
-      accountPoolConfigSchema.parse(
-        await host.harness.behavior.callRpc("config.get", null),
-      ),
+      await rpcParsed(host, "config.get", null, {
+        schema: accountPoolConfigSchema,
+      }),
     ).toEqual(accountPoolConfigSchema.parse({}));
-    const cliGet = await host.harness.behavior.runCli(["config"]);
+    const cliGet = await cli(host, ["config"]);
     expect(cliGet.exitCode).toBe(0);
     expect(cliGet.stdout).toContain(
       "anthropicUpstreamBaseUrl: https://api.anthropic.com",
@@ -694,7 +805,7 @@ describe("Account Pool plugin", () => {
     );
     expect(cliGet.stdout).toContain("switchThreshold: 0.98");
 
-    const cliSet = await host.harness.behavior.runCli([
+    const cliSet = await cli(host, [
       "config",
       "set",
       "switchThreshold",
@@ -704,10 +815,13 @@ describe("Account Pool plugin", () => {
     expect(cliSet.exitCode).toBe(0);
     expect(cliSet.stdout).toContain("switchThreshold: 0.75");
 
-    const updated = accountPoolConfigSchema.parse(
-      await host.harness.behavior.callRpc("config.set", {
+    const updated = await rpcParsed(
+      host,
+      "config.set",
+      {
         anthropicUpstreamBaseUrl: "http://127.0.0.1:9000",
-      }),
+      },
+      { schema: accountPoolConfigSchema },
     );
 
     expect(updated).toEqual({
@@ -763,27 +877,19 @@ describe("Account Pool plugin", () => {
       const route = `/v1/${path}`;
       const body = JSON.stringify(request);
 
-      const denied = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        route,
-        { body },
-      );
+      const denied = await fetchPool(fixture, "POST", route, { body });
 
       expect(denied.status).toBe(401);
       expect(requests).toHaveLength(0);
 
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        route,
-        {
-          headers: {
-            "content-type": "application/json",
-            "x-omnyo-account-pool-token": fixture.key,
-            authorization: "Bearer local-token",
-          },
-          body,
+      const response = await fetchPool(fixture, "POST", route, {
+        headers: {
+          "content-type": "application/json",
+          "x-omnyo-account-pool-token": fixture.key,
+          authorization: "Bearer local-token",
         },
-      );
+        body,
+      });
 
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual(result);
@@ -865,8 +971,7 @@ describe("Account Pool plugin", () => {
         modelRequests.push(
           request.headers["chatgpt-account-id"]?.toString() ?? "",
         );
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end('{"data":[]}');
+        sendJson(response, 200, '{"data":[]}');
 
         return;
       }
@@ -925,11 +1030,7 @@ describe("Account Pool plugin", () => {
       );
     });
 
-    cleanups.push(upstream.close);
-
-    const dataDir = await mkdtemp(
-      path.join(tmpdir(), "omnyo-account-pool-codex-"),
-    );
+    const dataDir = tempDirs.create();
 
     let signedIn = 0;
 
@@ -956,37 +1057,40 @@ describe("Account Pool plugin", () => {
       anthropicUpstreamBaseUrl: upstream.url,
       codexUpstreamBaseUrl: upstream.url,
     });
+
     await createAccountPoolPlugin({
       codexRefreshUrl: `${upstream.url}/oauth`,
       codexUsageUrl: `${upstream.url}/usage`,
     })(host.api);
     const service = host.harness.behavior.runService("hub");
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       service.controller.abort();
       await service.done;
       await host.harness.lifecycle.dispose();
       await fs.rm(dataDir, { recursive: true, force: true });
     });
+
     await vi.waitFor(async () => {
       expect(
-        statusSchema.parse(
-          await host.harness.behavior.callRpc("status.get", null),
+        (
+          await rpcParsed(host, "status.get", null, {
+            schema: statusSchema,
+          })
         ).accepting,
       ).toBe(true);
     });
-    await host.harness.behavior.callRpc("account.add", {
+
+    await rpc(host, "account.add", {
       provider: "claude",
       apiKey: "claude-key",
       label: "Claude first",
       priority: 0,
     });
+
     await addExistingAccount({ host, logins: { codexLogin } }, "codex");
     await addExistingAccount({ host, logins: { codexLogin } }, "codex");
 
-    const accountTable = await host.harness.behavior.runCli([
-      "account",
-      "list",
-    ]);
+    const accountTable = await cli(host, ["account", "list"]);
 
     expect(accountTable.stdout).toContain("Provider");
     expect(accountTable.stdout).toContain("codex");
@@ -994,7 +1098,7 @@ describe("Account Pool plugin", () => {
     expect(accountTable.stdout).not.toContain("5h=");
 
     const codexAccount = statusSchema
-      .parse(await host.harness.behavior.callRpc("status.get", null))
+      .parse(await rpc(host, "status.get", null))
       .accounts.find((account) => account.provider === "codex")!;
 
     expect(codexAccount.subscriptionType).toBe("pro");
@@ -1009,7 +1113,7 @@ describe("Account Pool plugin", () => {
     ]) {
       planType = reportedPlan;
       expect(
-        await host.harness.behavior.callRpc("provider-usage.v1.getResource", {
+        await rpc(host, "provider-usage.v1.getResource", {
           resourceId: codexAccount.id,
           refresh: true,
         }),
@@ -1034,30 +1138,22 @@ describe("Account Pool plugin", () => {
       statusMessage: "Credentials are provided by the Account Pooler hub.",
     });
 
-    const httpResponse = await host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/responses",
-      {
-        headers: {
-          authorization: "Bearer local-codex-token",
-          "x-omnyo-account-pool-token": routed.token,
-          "content-type": "application/json",
-          "openai-beta": "responses=experimental",
-        },
-        body: JSON.stringify({ model: "gpt-5", input: [] }),
+    const httpResponse = await fetchPool(host, "POST", "/v1/responses", {
+      headers: {
+        authorization: "Bearer local-codex-token",
+        "x-omnyo-account-pool-token": routed.token,
+        "content-type": "application/json",
+        "openai-beta": "responses=experimental",
       },
-    );
+      body: JSON.stringify({ model: "gpt-5", input: [] }),
+    });
 
     expect(httpResponse.status).toBe(200);
     expect(await httpResponse.json()).toEqual({ id: "http-response" });
 
-    const modelsResponse = await host.harness.behavior.fetchHttp(
-      "GET",
-      "/v1/models",
-      {
-        headers: { "x-omnyo-account-pool-token": routed.token },
-      },
-    );
+    const modelsResponse = await fetchPool(host, "GET", "/v1/models", {
+      headers: { "x-omnyo-account-pool-token": routed.token },
+    });
 
     expect(await modelsResponse.json()).toEqual({ data: [] });
     expect(modelRequests).toHaveLength(1);
@@ -1069,7 +1165,7 @@ describe("Account Pool plugin", () => {
     });
 
     const postResponses = (input: unknown[]) =>
-      host.harness.behavior.fetchHttp("POST", "/v1/responses", {
+      fetchPool(host, "POST", "/v1/responses", {
         headers: {
           authorization: "Bearer local-codex-token",
           "x-omnyo-account-pool-token": routed.token,
@@ -1104,9 +1200,9 @@ describe("Account Pool plugin", () => {
       { type: "message", id: "delta-two" },
     ]);
 
-    const status = statusSchema.parse(
-      await host.harness.behavior.callRpc("status.get", null),
-    );
+    const status = await rpcParsed(host, "status.get", null, {
+      schema: statusSchema,
+    });
 
     const firstCodex = status.accounts.find(
       (account) => account.codexAccountId === "chatgpt-account-1",
@@ -1160,18 +1256,14 @@ describe("Account Pool plugin", () => {
     );
 
     if (secondCodex === undefined) throw new Error("Missing second account.");
-    await host.harness.behavior.callRpc("account.disable", {
+    await rpc(host, "account.disable", {
       id: secondCodex.id,
     });
 
-    const blocked = await host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/responses",
-      {
-        headers: { "x-omnyo-account-pool-token": routed.token },
-        body: JSON.stringify({ model: "gpt-5", input: [] }),
-      },
-    );
+    const blocked = await fetchPool(host, "POST", "/v1/responses", {
+      headers: { "x-omnyo-account-pool-token": routed.token },
+      body: JSON.stringify({ model: "gpt-5", input: [] }),
+    });
 
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(80_000);
@@ -1186,9 +1278,7 @@ describe("Account Pool plugin", () => {
   });
 
   it("cancels a Codex upstream read when the HTTP client aborts", async () => {
-    const dataDir = await mkdtemp(
-      path.join(tmpdir(), "omnyo-account-pool-codex-cancel-"),
-    );
+    const dataDir = tempDirs.create();
 
     let upstreamReadCanceled = false;
 
@@ -1197,6 +1287,7 @@ describe("Account Pool plugin", () => {
       init?: RequestInit,
     ): Promise<Response> => {
       if (String(input) === CODEX_USAGE_STUB_URL) return Response.json({});
+
       const signal = init?.signal;
 
       if (signal === undefined || signal === null) {
@@ -1235,24 +1326,29 @@ describe("Account Pool plugin", () => {
     await host.api.storage.kv.set("config", {
       codexUpstreamBaseUrl: "https://example.com",
     });
+
     await createAccountPoolPlugin({
       fetch: upstreamFetch,
       codexUsageUrl: CODEX_USAGE_STUB_URL,
     })(host.api);
     const service = host.harness.behavior.runService("hub");
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       service.controller.abort();
       await service.done;
       await host.harness.lifecycle.dispose();
       await fs.rm(dataDir, { recursive: true, force: true });
     });
+
     await vi.waitFor(async () => {
       expect(
-        statusSchema.parse(
-          await host.harness.behavior.callRpc("status.get", null),
+        (
+          await rpcParsed(host, "status.get", null, {
+            schema: statusSchema,
+          })
         ).accepting,
       ).toBe(true);
     });
+
     await addExistingAccount(
       {
         host,
@@ -1272,18 +1368,14 @@ describe("Account Pool plugin", () => {
     const { token } = await resolveCodexToken(host);
     const client = new AbortController();
 
-    const response = await host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/responses",
-      {
-        headers: {
-          "x-omnyo-account-pool-token": token,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ model: "gpt-5", input: [] }),
-        signal: client.signal,
+    const response = await fetchPool(host, "POST", "/v1/responses", {
+      headers: {
+        "x-omnyo-account-pool-token": token,
+        "content-type": "application/json",
       },
-    );
+      body: JSON.stringify({ model: "gpt-5", input: [] }),
+      signal: client.signal,
+    });
 
     expect(response.status).toBe(200);
     const reader = response.body?.getReader();
@@ -1296,8 +1388,10 @@ describe("Account Pool plugin", () => {
     await vi.waitFor(async () => {
       expect(upstreamReadCanceled).toBe(true);
       expect(
-        statusSchema.parse(
-          await host.harness.behavior.callRpc("status.get", null),
+        (
+          await rpcParsed(host, "status.get", null, {
+            schema: statusSchema,
+          })
         ).inFlight,
       ).toBe(0);
     });
@@ -1317,16 +1411,17 @@ describe("Account Pool plugin", () => {
     ]);
 
     await createAccountPoolPlugin()(host.api);
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       await host.harness.lifecycle.dispose();
     });
     expect(await secrets.list("accounts/hub-token-")).toEqual([]);
-    await host.harness.behavior.callRpc("account.add", {
+    await rpc(host, "account.add", {
       provider: "claude",
       apiKey: "sk-account",
       label: null,
       priority: 100,
     });
+
     await resolveToken(host, "host-two", "thread-two");
     expect(await secrets.list("accounts/hub-token-")).toEqual([
       "accounts/hub-token-host-two.json",
@@ -1335,9 +1430,9 @@ describe("Account Pool plugin", () => {
       { id: "host-one", name: "One" },
     ]);
 
-    const status = statusSchema.parse(
-      await host.harness.behavior.callRpc("status.get", null),
-    );
+    const status = await rpcParsed(host, "status.get", null, {
+      schema: statusSchema,
+    });
 
     expect(status.hosts).toEqual([]);
     expect(await secrets.list("accounts/hub-token-")).toEqual([]);
@@ -1346,7 +1441,7 @@ describe("Account Pool plugin", () => {
   it("uses a single-process token cache and throttles last-use writes", async () => {
     let now = 1_000;
     const host = createFakePluginHost({ pluginId: "account-pool" });
-    cleanups.push(() => host.harness.lifecycle.dispose());
+    cleanups.add(() => host.harness.lifecycle.dispose());
     const secrets = host.api.experimental_secrets;
     const tokens = new HubTokenStore(secrets, () => now);
     await tokens.initialize();
@@ -1380,18 +1475,13 @@ describe("Account Pool plugin", () => {
   it("forwards the next request after adding the first account through the CLI", async () => {
     let forwarded = 0;
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       forwarded += 1;
       await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end('{"forwarded":true}');
+      sendJson(response, 200, '{"forwarded":true}');
     });
 
-    cleanups.push(upstream.close);
-
-    const dataDir = await mkdtemp(
-      path.join(tmpdir(), "omnyo-account-pool-empty-"),
-    );
+    const dataDir = tempDirs.create();
 
     const host = createFakePluginHost({
       pluginId: "account-pool",
@@ -1402,19 +1492,17 @@ describe("Account Pool plugin", () => {
     await host.api.storage.kv.set("config", {
       anthropicUpstreamBaseUrl: upstream.url,
     });
+
     await createAccountPoolPlugin()(host.api);
     const service = host.harness.behavior.runService("hub");
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       service.controller.abort();
       await service.done;
       await host.harness.lifecycle.dispose();
       await fs.rm(dataDir, { recursive: true, force: true });
     });
 
-    const statusResult = await host.harness.behavior.runCli([
-      "status",
-      "--json",
-    ]);
+    const statusResult = await cli(host, ["status", "--json"]);
 
     const status = statusReportSchema.parse(JSON.parse(statusResult.stdout));
     expect(status.accepting).toBe(true);
@@ -1437,7 +1525,7 @@ describe("Account Pool plugin", () => {
     const hello = helloResponse();
     expect(hello.status).toBe(200);
 
-    const added = await host.harness.behavior.runCli([
+    const added = await cli(host, [
       "account",
       "add",
       "--provider",
@@ -1455,11 +1543,10 @@ describe("Account Pool plugin", () => {
     expect(added.stdout).not.toContain("reload");
     const key = await resolveToken(host, "host-one", "thread-empty");
 
-    const forwardedResponse = await host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: authHeaders(key), body: "{}" },
-    );
+    const forwardedResponse = await fetchPool(host, "POST", "/v1/messages", {
+      headers: authHeaders(key),
+      body: "{}",
+    });
 
     expect(forwardedResponse.status).toBe(200);
     expect(await forwardedResponse.text()).toBe('{"forwarded":true}');
@@ -1467,20 +1554,9 @@ describe("Account Pool plugin", () => {
   });
 
   it("exposes every account CLI operation", async () => {
-    const upstream = await startUpstream(async (request, response) => {
-      await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
-    });
+    const fixture = await createFixture();
 
-    cleanups.push(upstream.close);
-    const fixture = await createFixture({ upstreamUrl: upstream.url });
-
-    const help = await fixture.host.harness.behavior.runCli([
-      "account",
-      "add",
-      "--help",
-    ]);
+    const help = await cli(fixture, ["account", "add", "--help"]);
 
     expect(help.exitCode).toBe(0);
     expect(help.stdout).toContain("--login");
@@ -1489,7 +1565,7 @@ describe("Account Pool plugin", () => {
     expect(help.stdout).toContain("--api-key-stdin");
     expect(help.stdout).toContain("Unsafe: exposes the key");
 
-    const loginPollHelp = await fixture.host.harness.behavior.runCli([
+    const loginPollHelp = await cli(fixture, [
       "account",
       "login-poll",
       "--help",
@@ -1497,25 +1573,17 @@ describe("Account Pool plugin", () => {
 
     expect(loginPollHelp.exitCode).toBe(0);
     expect(loginPollHelp.stdout).toContain("--session");
-    const topLevelHelp = await fixture.host.harness.behavior.runCli(["--help"]);
+    const topLevelHelp = await cli(fixture, ["--help"]);
     expect(topLevelHelp.exitCode).toBe(0);
     expect(topLevelHelp.stdout).toContain("omnyo pool account refresh");
     expect(topLevelHelp.stdout).toContain("omnyo pool account login-poll");
 
-    const refreshHelp = await fixture.host.harness.behavior.runCli([
-      "account",
-      "refresh",
-      "--help",
-    ]);
+    const refreshHelp = await cli(fixture, ["account", "refresh", "--help"]);
 
     expect(refreshHelp.exitCode).toBe(0);
     expect(refreshHelp.stdout).toContain("omnyo pool account refresh <id>");
 
-    const list = await fixture.host.harness.behavior.runCli([
-      "account",
-      "list",
-      "--json",
-    ]);
+    const list = await cli(fixture, ["account", "list", "--json"]);
 
     const listed = z
       .object({ accounts: z.array(accountSummarySchema) })
@@ -1527,14 +1595,10 @@ describe("Account Pool plugin", () => {
     if (account === undefined) throw new Error("CLI account was not listed.");
     expect(account).toMatchObject({ label: "Claude API key", priority: 100 });
     expect(
-      await fixture.host.harness.behavior.runCli([
-        "account",
-        "refresh",
-        account.id,
-      ]),
+      await cli(fixture, ["account", "refresh", account.id]),
     ).toMatchObject({ exitCode: 0 });
 
-    const refreshedAsJson = await fixture.host.harness.behavior.runCli([
+    const refreshedAsJson = await cli(fixture, [
       "account",
       "refresh",
       account.id,
@@ -1547,10 +1611,7 @@ describe("Account Pool plugin", () => {
       account: { id: account.id },
     });
 
-    const configAsJson = await fixture.host.harness.behavior.runCli([
-      "config",
-      "--json",
-    ]);
+    const configAsJson = await cli(fixture, ["config", "--json"]);
 
     expect(configAsJson.exitCode).toBe(0);
     expect(JSON.parse(configAsJson.stdout)).toMatchObject({
@@ -1558,36 +1619,19 @@ describe("Account Pool plugin", () => {
       config: { switchThreshold: expect.any(Number) },
     });
     expect(
-      (
-        await fixture.host.harness.behavior.runCli([
-          "account",
-          "disable",
-          account.id,
-        ])
-      ).exitCode,
+      (await cli(fixture, ["account", "disable", account.id])).exitCode,
     ).toBe(0);
     expect(
       z
         .array(accountSummarySchema)
-        .parse(
-          await fixture.host.harness.behavior.callRpc("account.list", null),
-        )[0]?.status,
+        .parse(await rpc(fixture, "account.list", null))[0]?.status,
     ).toBe("disabled");
     expect(
-      (
-        await fixture.host.harness.behavior.runCli([
-          "account",
-          "enable",
-          account.id,
-        ])
-      ).exitCode,
+      (await cli(fixture, ["account", "enable", account.id])).exitCode,
     ).toBe(0);
 
     const publicStatus = statusReportSchema.parse(
-      JSON.parse(
-        (await fixture.host.harness.behavior.runCli(["status", "--json"]))
-          .stdout,
-      ),
+      JSON.parse((await cli(fixture, ["status", "--json"])).stdout),
     );
 
     expect(publicStatus.accepting).toBe(true);
@@ -1597,32 +1641,18 @@ describe("Account Pool plugin", () => {
     expect(publicStatus).not.toHaveProperty("hubKey");
     expect(JSON.stringify(publicStatus)).not.toContain(fixture.key);
 
-    const counted = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages/count_tokens",
-      { headers: authHeaders(fixture.key), body: "{}" },
-    );
+    const counted = await postPool(fixture, "/v1/messages/count_tokens");
 
     expect(counted.status).toBe(200);
     expect(await counted.text()).toBe("{}");
     expect(
-      (
-        await fixture.host.harness.behavior.runCli([
-          "account",
-          "remove",
-          account.id,
-        ])
-      ).exitCode,
+      (await cli(fixture, ["account", "remove", account.id])).exitCode,
     ).toBe(0);
-    expect(
-      await fixture.host.harness.behavior.callRpc("account.list", null),
-    ).toEqual([]);
+    expect(await rpc(fixture, "account.list", null)).toEqual([]);
   });
 
   it("refuses unusable pool invocations instead of guessing", async () => {
-    const dataDir = await mkdtemp(
-      path.join(tmpdir(), "omnyo-account-pool-cli-"),
-    );
+    const dataDir = tempDirs.create();
 
     const host = createFakePluginHost({
       pluginId: "account-pool",
@@ -1631,13 +1661,13 @@ describe("Account Pool plugin", () => {
     });
 
     await createAccountPoolPlugin()(host.api);
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       await host.harness.lifecycle.dispose();
       await fs.rm(dataDir, { recursive: true, force: true });
     });
 
     const run = (argv: string[], ctx?: { threadId: string }) =>
-      host.harness.behavior.runCli(argv, ctx);
+      cli(host, argv, ctx);
 
     const strayArgument = await run(["status", "everything"]);
     expect(strayArgument.exitCode).toBe(1);
@@ -1731,7 +1761,7 @@ describe("Account Pool plugin", () => {
       releaseTokenPoll = resolve;
     });
 
-    const auth = await startUpstream(async (request, response) => {
+    const auth = await startTrackedUpstream(async (request, response) => {
       await readRequestBody(request);
       response.setHeader("content-type", "application/json");
 
@@ -1786,11 +1816,7 @@ describe("Account Pool plugin", () => {
       response.end("{}");
     });
 
-    cleanups.push(auth.close);
-
-    const dataDir = await mkdtemp(
-      path.join(tmpdir(), "omnyo-pool-codex-login-"),
-    );
+    const dataDir = tempDirs.create();
 
     const host = createFakePluginHost({
       pluginId: "account-pool",
@@ -1802,14 +1828,14 @@ describe("Account Pool plugin", () => {
       codexAuthBaseUrl: auth.url,
       codexUsageUrl: EMPTY_USAGE_URL,
     })(host.api);
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       await host.harness.lifecycle.dispose();
       await fs.rm(dataDir, { recursive: true, force: true });
     });
 
-    const started = codexLoginStartSchema.parse(
-      await host.harness.behavior.callRpc("codexLogin.start", NEW_ACCOUNT),
-    );
+    const started = await rpcParsed(host, "codexLogin.start", NEW_ACCOUNT, {
+      schema: codexLoginStartSchema,
+    });
 
     expect(started).toMatchObject({
       verificationUri: `${auth.url}/codex/device`,
@@ -1817,18 +1843,25 @@ describe("Account Pool plugin", () => {
       intervalMs: 1_000,
     });
     expect(
-      codexLoginPollSchema.parse(
-        await host.harness.behavior.callRpc("codexLogin.poll", {
+      await rpcParsed(
+        host,
+        "codexLogin.poll",
+        {
           sessionId: started.sessionId,
-        }),
+        },
+        { schema: codexLoginPollSchema },
       ),
     ).toEqual({ status: "pending" });
+
     await new Promise((resolve) => setTimeout(resolve, 1_000));
 
-    const completed = codexLoginPollSchema.parse(
-      await host.harness.behavior.callRpc("codexLogin.poll", {
+    const completed = await rpcParsed(
+      host,
+      "codexLogin.poll",
+      {
         sessionId: started.sessionId,
-      }),
+      },
+      { schema: codexLoginPollSchema },
     );
 
     expect(completed).toMatchObject({
@@ -1840,7 +1873,7 @@ describe("Account Pool plugin", () => {
       },
     });
 
-    const cliStarted = await host.harness.behavior.runCli([
+    const cliStarted = await cli(host, [
       "account",
       "add",
       "--provider",
@@ -1860,7 +1893,7 @@ describe("Account Pool plugin", () => {
       throw new Error("Codex CLI login start omitted its session ID.");
     }
 
-    const cliCompleted = await host.harness.behavior.runCli([
+    const cliCompleted = await cli(host, [
       "account",
       "login-poll",
       "--session",
@@ -1872,7 +1905,7 @@ describe("Account Pool plugin", () => {
       stdout: expect.stringContaining("Signed in codex@example.com"),
     });
 
-    const cancelledStart = await host.harness.behavior.runCli([
+    const cancelledStart = await cli(host, [
       "account",
       "add",
       "--provider",
@@ -1891,7 +1924,8 @@ describe("Account Pool plugin", () => {
     holdTokenPoll = true;
     const controller = new AbortController();
 
-    const cancelledPoll = host.harness.behavior.runCli(
+    const cancelledPoll = cli(
+      host,
       ["account", "login-poll", "--session", cancelledSessionId],
       { signal: controller.signal },
     );
@@ -1899,10 +1933,13 @@ describe("Account Pool plugin", () => {
     await tokenPollStarted;
     controller.abort(new Error("cancelled by test"));
     expect(
-      codexLoginPollSchema.parse(
-        await host.harness.behavior.callRpc("codexLogin.poll", {
+      await rpcParsed(
+        host,
+        "codexLogin.poll",
+        {
           sessionId: cancelledSessionId,
-        }),
+        },
+        { schema: codexLoginPollSchema },
       ),
     ).toEqual({
       status: "error",
@@ -1916,14 +1953,7 @@ describe("Account Pool plugin", () => {
   });
 
   it("resolves distinct secret machine tokens and honors per-thread bypass", async () => {
-    const upstream = await startUpstream(async (request, response) => {
-      await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
-    });
-
-    cleanups.push(upstream.close);
-    const fixture = await createFixture({ upstreamUrl: upstream.url });
+    const fixture = await createFixture();
 
     const first = await fixture.host.harness.behavior.resolveProviderEnv(
       "claude-code",
@@ -1994,7 +2024,7 @@ describe("Account Pool plugin", () => {
 
     expect(secondToken).not.toBe(fixture.key);
     expect(
-      await fixture.host.harness.behavior.callRpc("bypass.set", {
+      await rpc(fixture, "bypass.set", {
         threadId: "thread-one",
         bypassed: true,
       }),
@@ -2007,11 +2037,7 @@ describe("Account Pool plugin", () => {
       }),
     ).toEqual([]);
 
-    const off = await fixture.host.harness.behavior.runCli([
-      "bypass",
-      "thread-one",
-      "--off",
-    ]);
+    const off = await cli(fixture, ["bypass", "thread-one", "--off"]);
 
     expect(off.exitCode).toBe(0);
     expect(await resolveToken(fixture.host)).toBe(fixture.key);
@@ -2023,17 +2049,14 @@ describe("Account Pool plugin", () => {
       apiKey: string | string[] | undefined;
     }> = [];
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       await readRequestBody(request);
       seen.push({
         url: request.url,
         apiKey: request.headers["x-api-key"],
       });
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end('{"data":[],"has_more":false,"last_id":null}');
+      sendJson(response, 200, '{"data":[],"has_more":false,"last_id":null}');
     });
-
-    cleanups.push(upstream.close);
 
     const fixture = await createFixture({
       upstreamUrl: upstream.url,
@@ -2054,7 +2077,8 @@ describe("Account Pool plugin", () => {
       serverPath: "/api/v1/plugins/account-pool/http/claude/v1/models",
     });
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
+    const response = await fetchPool(
+      fixture,
       "GET",
       "/claude/v1/models?limit=1000",
       {
@@ -2091,20 +2115,15 @@ describe("Account Pool plugin", () => {
         },
       });
 
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "GET",
-        "/claude/v1/models",
-        { headers: authHeaders(fixture.key) },
-      );
+      const response = await fetchPool(fixture, "GET", "/claude/v1/models", {
+        headers: authHeaders(fixture.key),
+      });
 
       expect(response.status).toBe(status);
       await response.text();
 
       const current = statusReportSchema.parse(
-        JSON.parse(
-          (await fixture.host.harness.behavior.runCli(["status", "--json"]))
-            .stdout,
-        ),
+        JSON.parse((await cli(fixture, ["status", "--json"])).stdout),
       );
 
       expect(current.accounts[0]?.heldUntil).toBeNull();
@@ -2113,14 +2132,7 @@ describe("Account Pool plugin", () => {
   );
 
   it("withholds env and proxied health when an enabled account secret is missing", async () => {
-    const upstream = await startUpstream(async (request, response) => {
-      await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
-    });
-
-    cleanups.push(upstream.close);
-    const fixture = await createFixture({ upstreamUrl: upstream.url });
+    const fixture = await createFixture();
 
     await fixture.host.api.experimental_secrets.delete(
       `accounts/account-${fixture.account.id}.json`,
@@ -2142,35 +2154,17 @@ describe("Account Pool plugin", () => {
   it("rotates a machine token with a ten-minute grace window", async () => {
     let now = 1_000;
 
-    const upstream = await startUpstream(async (request, response) => {
-      await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
-    });
-
-    cleanups.push(upstream.close);
-
     const fixture = await createFixture({
-      upstreamUrl: upstream.url,
       options: { now: () => now },
     });
 
-    const first = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: authHeaders(fixture.key), body: "{}" },
-    );
+    const first = await postPool(fixture, "/v1/messages");
 
     expect(first.status).toBe(200);
     await first.text();
     now = 2_000;
 
-    const rotate = await fixture.host.harness.behavior.runCli([
-      "token",
-      "rotate",
-      "--machine",
-      "One",
-    ]);
+    const rotate = await cli(fixture, ["token", "rotate", "--machine", "One"]);
 
     expect(rotate.exitCode).toBe(0);
     expect(rotate.stdout).not.toContain(fixture.key);
@@ -2178,29 +2172,20 @@ describe("Account Pool plugin", () => {
     expect(nextKey).not.toBe(fixture.key);
     now += 9 * 60 * 1_000;
 
-    const grace = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: authHeaders(fixture.key), body: "{}" },
-    );
+    const grace = await postPool(fixture, "/v1/messages");
 
     expect(grace.status).toBe(200);
     await grace.text();
     now = 2_000 + 10 * 60 * 1_000 + 1;
 
-    const expired = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: authHeaders(fixture.key), body: "{}" },
-    );
+    const expired = await postPool(fixture, "/v1/messages");
 
     expect(expired.status).toBe(401);
 
-    const current = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: authHeaders(nextKey), body: "{}" },
-    );
+    const current = await fetchPool(fixture, "POST", "/v1/messages", {
+      headers: authHeaders(nextKey),
+      body: "{}",
+    });
 
     expect(current.status).toBe(200);
     await current.text();
@@ -2211,9 +2196,9 @@ describe("Account Pool plugin", () => {
       ),
     ).not.toContain(fixture.key);
 
-    const status = statusSchema.parse(
-      await fixture.host.harness.behavior.callRpc("status.get", null),
-    );
+    const status = await rpcParsed(fixture, "status.get", null, {
+      schema: statusSchema,
+    });
 
     expect(status.hosts).toEqual([
       {
@@ -2228,14 +2213,7 @@ describe("Account Pool plugin", () => {
   });
 
   it("reports routed threads without local login and logs them on disable", async () => {
-    const upstream = await startUpstream(async (request, response) => {
-      await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
-    });
-
-    cleanups.push(upstream.close);
-    const fixture = await createFixture({ upstreamUrl: upstream.url });
+    const fixture = await createFixture();
     await resolveToken(fixture.host, "host-two", "thread-two");
     fixture.host.harness.sdk.stub(
       "system.providerStates",
@@ -2250,8 +2228,11 @@ describe("Account Pool plugin", () => {
       }),
     );
 
-    const routedThreads = routedThreadStatusListSchema.parse(
-      await fixture.host.harness.behavior.callRpc("status.routedThreads", null),
+    const routedThreads = await rpcParsed(
+      fixture,
+      "status.routedThreads",
+      null,
+      { schema: routedThreadStatusListSchema },
     );
 
     expect(routedThreads).toEqual([
@@ -2275,17 +2256,11 @@ describe("Account Pool plugin", () => {
   });
 
   it("does not fail disposal when disable inspection rejects", async () => {
-    const upstream = await startUpstream(async (request, response) => {
-      await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
-    });
-
-    cleanups.push(upstream.close);
-    const fixture = await createFixture({ upstreamUrl: upstream.url });
+    const fixture = await createFixture();
     fixture.host.harness.sdk.stub("plugins.list", async () => {
       throw new Error("plugin list unavailable");
     });
+
     await expect(fixture.host.harness.lifecycle.dispose()).resolves.toBe(
       undefined,
     );
@@ -2297,16 +2272,7 @@ describe("Account Pool plugin", () => {
   });
 
   it("bounds disable inspection when provider states hang", async () => {
-    const upstream = await startUpstream(async (request, response) => {
-      await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
-    });
-
-    cleanups.push(upstream.close);
-
     const fixture = await createFixture({
-      upstreamUrl: upstream.url,
       options: { disposeTimeoutMs: 10 },
     });
 
@@ -2327,14 +2293,7 @@ describe("Account Pool plugin", () => {
   });
 
   it("keeps proxied routed hosts visible in status", async () => {
-    const upstream = await startUpstream(async (request, response) => {
-      await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
-    });
-
-    cleanups.push(upstream.close);
-    const fixture = await createFixture({ upstreamUrl: upstream.url });
+    const fixture = await createFixture();
     fixture.host.harness.sdk.stub("system.providerStates", async () => ({
       providers: [
         {
@@ -2345,8 +2304,11 @@ describe("Account Pool plugin", () => {
       ],
     }));
 
-    const routedThreads = routedThreadStatusListSchema.parse(
-      await fixture.host.harness.behavior.callRpc("status.routedThreads", null),
+    const routedThreads = await rpcParsed(
+      fixture,
+      "status.routedThreads",
+      null,
+      { schema: routedThreadStatusListSchema },
     );
 
     expect(routedThreads).toEqual([
@@ -2380,7 +2342,7 @@ describe("Account Pool plugin", () => {
     const first = Buffer.from('event: message_start\ndata: {"one":1}\n\n');
     const second = Buffer.from('event: message_stop\ndata: {"two":2}\n\n');
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       seen.push({
         url: request.url ?? "",
         authorization: request.headers.authorization,
@@ -2414,25 +2376,23 @@ describe("Account Pool plugin", () => {
       setTimeout(() => response.end(second), 60);
     });
 
-    cleanups.push(upstream.close);
-
     const fixture = await createFixture({
       upstreamUrl: upstream.url,
       source: "api-key",
       apiKey: "sk-test-account",
     });
 
-    const unauthorized = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: { "content-type": "application/json" }, body: "{}" },
-    );
+    const unauthorized = await fetchPool(fixture, "POST", "/v1/messages", {
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
 
     expect(unauthorized.status).toBe(401);
     expect(seen).toHaveLength(0);
     const body = Buffer.from('{"model":"claude-fable-5","stream":true}');
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
+    const response = await fetchPool(
+      fixture,
       "POST",
       "/v1/messages?beta=true",
       {
@@ -2500,9 +2460,7 @@ describe("Account Pool plugin", () => {
       },
     ]);
 
-    const accounts = z
-      .array(accountSummarySchema)
-      .parse(await fixture.host.harness.behavior.callRpc("account.list", null));
+    const accounts = await listAccounts(fixture.host);
 
     expect(accounts[0]).toMatchObject({
       fiveHourUtilization: 0.25,
@@ -2534,21 +2492,16 @@ describe("Account Pool plugin", () => {
   it("errors a failed non-SSE stream without appending an SSE frame", async () => {
     const partial = Buffer.from('{"partial":');
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       await readRequestBody(request);
       response.writeHead(200, { "content-type": "application/json" });
       response.write(partial);
       setTimeout(() => response.destroy(new Error("upstream failed")), 30);
     });
 
-    cleanups.push(upstream.close);
     const fixture = await createFixture({ upstreamUrl: upstream.url });
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: authHeaders(fixture.key), body: "{}" },
-    );
+    const response = await postPool(fixture, "/v1/messages");
 
     const reader = response.body?.getReader();
 
@@ -2563,7 +2516,7 @@ describe("Account Pool plugin", () => {
     const keys: string[] = [];
     let requestNumber = 0;
 
-    const upstream = await startUpstream((request, response) => {
+    const upstream = await startTrackedUpstream((request, response) => {
       requestNumber += 1;
       keys.push(request.headers["x-api-key"]?.toString() ?? "");
 
@@ -2590,11 +2543,8 @@ describe("Account Pool plugin", () => {
         return;
       }
 
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end('{"rotated":true}');
+      sendJson(response, 200, '{"rotated":true}');
     });
-
-    cleanups.push(upstream.close);
 
     const fixture = await createFixture({
       upstreamUrl: upstream.url,
@@ -2604,33 +2554,24 @@ describe("Account Pool plugin", () => {
     await addApiAccount(fixture, "sk-two");
     await addApiAccount(fixture, "sk-three");
 
-    const first = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      },
-    );
+    const first = await postPool(fixture, "/v1/messages");
 
     expect(first.status).toBe(200);
     await first.text();
     expect(
-      accountPoolConfigSchema.parse(
-        await fixture.host.harness.behavior.callRpc("config.set", {
-          switchThreshold: 0.7,
-        }),
+      (
+        await rpcParsed(
+          fixture,
+          "config.set",
+          {
+            switchThreshold: 0.7,
+          },
+          { schema: accountPoolConfigSchema },
+        )
       ).switchThreshold,
     ).toBe(0.7);
 
-    const rotated = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      },
-    );
+    const rotated = await postPool(fixture, "/v1/messages");
 
     expect(rotated.status).toBe(200);
     expect(await rotated.text()).toBe('{"rotated":true}');
@@ -2640,7 +2581,7 @@ describe("Account Pool plugin", () => {
   it("routes around a Fable-spent account while retaining it for Opus", async () => {
     const keys: string[] = [];
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       keys.push(request.headers["x-api-key"]?.toString() ?? "");
       await readRequestBody(request);
 
@@ -2660,8 +2601,6 @@ describe("Account Pool plugin", () => {
       response.end("{}");
     });
 
-    cleanups.push(upstream.close);
-
     const fixture = await createFixture({
       upstreamUrl: upstream.url,
       apiKey: "sk-one",
@@ -2674,14 +2613,9 @@ describe("Account Pool plugin", () => {
       "claude-fable-5",
       "claude-opus-4-1",
     ]) {
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/messages",
-        {
-          headers: authHeaders(fixture.key),
-          body: JSON.stringify({ model }),
-        },
-      );
+      const response = await postPool(fixture, "/v1/messages", {
+        body: JSON.stringify({ model }),
+      });
 
       expect(response.status).toBe(200);
       await response.text();
@@ -2693,7 +2627,7 @@ describe("Account Pool plugin", () => {
   it("rotates a family-only 429 without exhausting other families", async () => {
     const keys: string[] = [];
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       keys.push(request.headers["x-api-key"]?.toString() ?? "");
       await readRequestBody(request);
 
@@ -2710,11 +2644,8 @@ describe("Account Pool plugin", () => {
         return;
       }
 
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
+      sendJson(response, 200, "{}");
     });
-
-    cleanups.push(upstream.close);
 
     const fixture = await createFixture({
       upstreamUrl: upstream.url,
@@ -2723,35 +2654,23 @@ describe("Account Pool plugin", () => {
 
     await addApiAccount(fixture, "sk-two");
 
-    const fable = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: JSON.stringify({ model: "claude-fable-5" }),
-      },
-    );
+    const fable = await postPool(fixture, "/v1/messages", {
+      body: JSON.stringify({ model: "claude-fable-5" }),
+    });
 
     expect(fable.status).toBe(200);
     await fable.text();
 
-    const opus = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: JSON.stringify({ model: "claude-opus-4-1" }),
-      },
-    );
+    const opus = await postPool(fixture, "/v1/messages", {
+      body: JSON.stringify({ model: "claude-opus-4-1" }),
+    });
 
     expect(opus.status).toBe(200);
     await opus.text();
 
     expect(keys).toEqual(["sk-one", "sk-two", "sk-one"]);
 
-    const accounts = z
-      .array(accountSummarySchema)
-      .parse(await fixture.host.harness.behavior.callRpc("account.list", null));
+    const accounts = await listAccounts(fixture.host);
 
     expect(accounts[0]).toMatchObject({
       status: "ready",
@@ -2800,14 +2719,9 @@ describe("Account Pool plugin", () => {
 
     await addApiAccount(fixture, "sk-two");
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: JSON.stringify({ model: "claude-fable-5" }),
-      },
-    );
+    const response = await postPool(fixture, "/v1/messages", {
+      body: JSON.stringify({ model: "claude-fable-5" }),
+    });
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ rotated: true });
@@ -2817,13 +2731,11 @@ describe("Account Pool plugin", () => {
   it("preserves request bytes when an account UUID rewrite cannot apply", async () => {
     const bodies: Buffer[] = [];
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       bodies.push(await readRequestBody(request));
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
+      sendJson(response, 200, "{}");
     });
 
-    cleanups.push(upstream.close);
     const fixture = await createFixture({ upstreamUrl: upstream.url });
 
     const inputs = [
@@ -2840,11 +2752,10 @@ describe("Account Pool plugin", () => {
     ];
 
     for (const body of inputs) {
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/messages",
-        { headers: authHeaders(fixture.key), body },
-      );
+      const response = await fetchPool(fixture, "POST", "/v1/messages", {
+        headers: authHeaders(fixture.key),
+        body,
+      });
 
       await response.text();
     }
@@ -2856,7 +2767,7 @@ describe("Account Pool plugin", () => {
     const keys: string[] = [];
     const times: number[] = [];
 
-    const upstream = await startUpstream((request, response) => {
+    const upstream = await startTrackedUpstream((request, response) => {
       keys.push(request.headers["x-api-key"]?.toString() ?? "");
       times.push(Date.now());
 
@@ -2870,11 +2781,8 @@ describe("Account Pool plugin", () => {
         return;
       }
 
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end('{"retried":true}');
+      sendJson(response, 200, '{"retried":true}');
     });
-
-    cleanups.push(upstream.close);
 
     const fixture = await createFixture({
       upstreamUrl: upstream.url,
@@ -2883,14 +2791,7 @@ describe("Account Pool plugin", () => {
 
     await addApiAccount(fixture, "sk-two");
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      },
-    );
+    const response = await postPool(fixture, "/v1/messages");
 
     expect(response.status).toBe(200);
     expect(await response.text()).toBe('{"retried":true}');
@@ -2903,7 +2804,7 @@ describe("Account Pool plugin", () => {
     async (failure) => {
       const attempts: Array<string | undefined> = [];
 
-      const upstream = await startUpstream(async (request, response) => {
+      const upstream = await startTrackedUpstream(async (request, response) => {
         await readRequestBody(request);
         const key = request.headers["x-api-key"];
         attempts.push(typeof key === "string" ? key : undefined);
@@ -2921,11 +2822,8 @@ describe("Account Pool plugin", () => {
           return;
         }
 
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end('{"result":"second"}');
+        sendJson(response, 200, '{"result":"second"}');
       });
-
-      cleanups.push(upstream.close);
 
       const fixture = await createFixture({
         upstreamUrl: upstream.url,
@@ -2935,11 +2833,7 @@ describe("Account Pool plugin", () => {
 
       await addApiAccount(fixture, "sk-second", 100);
 
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/messages",
-        { headers: authHeaders(fixture.key), body: "{}" },
-      );
+      const response = await postPool(fixture, "/v1/messages");
 
       const payload = await response.json();
       expect(response.status).toBe(200);
@@ -2948,9 +2842,7 @@ describe("Account Pool plugin", () => {
 
       const accounts = z
         .array(accountSummarySchema)
-        .parse(
-          await fixture.host.harness.behavior.callRpc("account.list", null),
-        );
+        .parse(await rpc(fixture, "account.list", null));
 
       expect(
         accounts.find((account) => account.id === fixture.account.id)?.error,
@@ -3046,14 +2938,7 @@ describe("Account Pool plugin", () => {
           () => now,
         );
 
-        const response = await fixture.host.harness.behavior.fetchHttp(
-          "POST",
-          route,
-          {
-            headers: authHeaders(fixture.key),
-            body: "{}",
-          },
-        );
+        const response = await postPool(fixture, route);
 
         await response.text();
         expect(response.status).toBe(
@@ -3070,14 +2955,7 @@ describe("Account Pool plugin", () => {
         );
 
         if (refreshStatus === 503) {
-          const held = await fixture.host.harness.behavior.fetchHttp(
-            "POST",
-            route,
-            {
-              headers: authHeaders(fixture.key),
-              body: "{}",
-            },
-          );
+          const held = await postPool(fixture, route);
 
           await held.text();
           expect(held.status).toBe(503);
@@ -3086,14 +2964,7 @@ describe("Account Pool plugin", () => {
           now += 1_000;
           oauthStatus = 200;
 
-          const recovered = await fixture.host.harness.behavior.fetchHttp(
-            "POST",
-            route,
-            {
-              headers: authHeaders(fixture.key),
-              body: "{}",
-            },
-          );
+          const recovered = await postPool(fixture, route);
 
           await recovered.text();
           expect(recovered.status).toBe(200);
@@ -3106,6 +2977,7 @@ describe("Account Pool plugin", () => {
     it("joins an unchanged normal flight once and reuses replacement tokens after a late 401", async () => {
       const now = 1_800_000_000_000;
       const newToken = testJwt({ exp: now / 1_000 + 3600 });
+
       const oldResponses: Array<() => void> = [];
       const authorizations: Array<string | null> = [];
       let refreshCalls = 0;
@@ -3144,12 +3016,7 @@ describe("Account Pool plugin", () => {
         () => now,
       );
 
-      const requests = [1, 2].map(() =>
-        fixture.host.harness.behavior.fetchHttp("POST", route, {
-          headers: authHeaders(fixture.key),
-          body: "{}",
-        }),
-      );
+      const requests = [1, 2].map(() => postPool(fixture, route));
 
       let releaseRead = () => {};
 
@@ -3169,12 +3036,7 @@ describe("Account Pool plugin", () => {
           return secret;
         });
         read.mockClear();
-        requests.push(
-          fixture.host.harness.behavior.fetchHttp("POST", route, {
-            headers: authHeaders(fixture.key),
-            body: "{}",
-          }),
-        );
+        requests.push(postPool(fixture, route));
         await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
         oldResponses[0]?.();
         oldResponses[1]?.();
@@ -3199,9 +3061,7 @@ describe("Account Pool plugin", () => {
 
         const accounts = z
           .array(accountSummarySchema)
-          .parse(
-            await fixture.host.harness.behavior.callRpc("account.list", null),
-          );
+          .parse(await rpc(fixture, "account.list", null));
 
         expect(accounts[0]?.error).toBeNull();
       } finally {
@@ -3263,11 +3123,7 @@ describe("Account Pool plugin", () => {
         () => now,
       );
 
-      const send = () =>
-        fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
-          headers: authHeaders(fixture.key),
-          body: "{}",
-        });
+      const send = () => postPool(fixture, "/v1/responses");
 
       const requests = [send()];
 
@@ -3346,7 +3202,7 @@ describe("Account Pool plugin", () => {
       const controller = new AbortController();
 
       const requests = [
-        fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
+        fetchPool(fixture, "POST", "/v1/responses", {
           headers: authHeaders(fixture.key),
           body: "{}",
           signal: controller.signal,
@@ -3355,12 +3211,7 @@ describe("Account Pool plugin", () => {
 
       try {
         await checking.promise;
-        requests.push(
-          fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
-            headers: authHeaders(fixture.key),
-            body: "{}",
-          }),
-        );
+        requests.push(postPool(fixture, "/v1/responses"));
         await vi.waitFor(() => expect(recordUsed).toHaveBeenCalledTimes(2));
         await Promise.all(
           recordUsed.mock.results.map((result) => result.value),
@@ -3415,7 +3266,7 @@ describe("Account Pool plugin", () => {
     const controller = new AbortController();
 
     const requests = [controller.signal, undefined].map((signal) =>
-      fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
+      fetchPool(fixture, "POST", "/v1/responses", {
         headers: authHeaders(fixture.key),
         body: "{}",
         signal,
@@ -3481,11 +3332,7 @@ describe("Account Pool plugin", () => {
       () => 1_800_000_000_000,
     );
 
-    const send = () =>
-      fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      });
+    const send = () => postPool(fixture, "/v1/responses");
 
     const first = send();
 
@@ -3501,9 +3348,7 @@ describe("Account Pool plugin", () => {
 
       const accounts = z
         .array(accountSummarySchema)
-        .parse(
-          await fixture.host.harness.behavior.callRpc("account.list", null),
-        );
+        .parse(await rpc(fixture, "account.list", null));
 
       expect(accounts[0]?.error).toBeNull();
       const next = await send();
@@ -3563,11 +3408,7 @@ describe("Account Pool plugin", () => {
         );
 
         const send = async () => {
-          const response = await fixture.host.harness.behavior.fetchHttp(
-            "POST",
-            route,
-            { headers: authHeaders(fixture.key), body: "{}" },
-          );
+          const response = await postPool(fixture, route);
 
           return { status: response.status, body: await response.text() };
         };
@@ -3575,9 +3416,7 @@ describe("Account Pool plugin", () => {
         const accountState = async () =>
           z
             .array(accountSummarySchema)
-            .parse(
-              await fixture.host.harness.behavior.callRpc("account.list", null),
-            )[0];
+            .parse(await rpc(fixture, "account.list", null))[0];
 
         const rejected = await send();
         expect(rejected.status).toBe(503);
@@ -3635,11 +3474,7 @@ describe("Account Pool plugin", () => {
       );
 
       const send = async () => {
-        const response = await fixture.host.harness.behavior.fetchHttp(
-          "POST",
-          route,
-          { headers: authHeaders(fixture.key), body: "{}" },
-        );
+        const response = await postPool(fixture, route);
 
         await response.text();
 
@@ -3647,14 +3482,11 @@ describe("Account Pool plugin", () => {
       };
 
       const refresh = async () =>
-        z
-          .object({ account: accountSummarySchema.nullable() })
-          .parse(
-            await fixture.host.harness.behavior.callRpc(
-              "account.refreshUsage",
-              { accountId: fixture.account.id },
-            ),
-          ).account;
+        z.object({ account: accountSummarySchema.nullable() }).parse(
+          await rpc(fixture, "account.refreshUsage", {
+            accountId: fixture.account.id,
+          }),
+        ).account;
 
       expect(await send()).toBe(401);
       expect(await send()).toBe(429);
@@ -3729,11 +3561,7 @@ describe("Account Pool plugin", () => {
       () => now,
     );
 
-    const send = () =>
-      fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      });
+    const send = () => postPool(fixture, "/v1/responses");
 
     const first = send();
 
@@ -3798,9 +3626,9 @@ describe("Account Pool plugin", () => {
                 { status: 503 },
               );
 
-            const status = statusSchema.parse(
-              await fixture.host.harness.behavior.callRpc("status.get", null),
-            );
+            const status = await rpcParsed(fixture, "status.get", null, {
+              schema: statusSchema,
+            });
 
             expect(
               status.accounts.find(
@@ -3816,14 +3644,7 @@ describe("Account Pool plugin", () => {
 
       await addApiAccount(fixture, "sk-backup", 100);
 
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/messages",
-        {
-          headers: authHeaders(fixture.key),
-          body: "{}",
-        },
-      );
+      const response = await postPool(fixture, "/v1/messages");
 
       expect(response.status).toBe(200);
       await response.text();
@@ -3848,21 +3669,14 @@ describe("Account Pool plugin", () => {
       },
     });
 
-    const request = fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      },
-    );
+    const request = postPool(fixture, "/v1/messages");
 
     await started.promise;
     fixture.service.controller.abort();
     await vi.waitFor(async () => {
-      const status = statusSchema.parse(
-        await fixture.host.harness.behavior.callRpc("status.get", null),
-      );
+      const status = await rpcParsed(fixture, "status.get", null, {
+        schema: statusSchema,
+      });
 
       expect(status.accepting).toBe(false);
     });
@@ -3882,26 +3696,20 @@ describe("Account Pool plugin", () => {
     fixture.service.controller.abort();
     await fixture.service.done;
     const restarted = fixture.host.harness.behavior.runService("hub");
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       restarted.controller.abort();
       await restarted.done;
     });
+
     await vi.waitFor(async () => {
-      const status = statusSchema.parse(
-        await fixture.host.harness.behavior.callRpc("status.get", null),
-      );
+      const status = await rpcParsed(fixture, "status.get", null, {
+        schema: statusSchema,
+      });
 
       expect(status.accepting).toBe(true);
     });
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      },
-    );
+    const response = await postPool(fixture, "/v1/messages");
 
     expect(response.status).toBe(200);
     await response.text();
@@ -3940,14 +3748,7 @@ describe("Account Pool plugin", () => {
       for (const account of [2, 3, 4])
         await addApiAccount(fixture, `sk-${account}`, account);
 
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/messages",
-        {
-          headers: authHeaders(fixture.key),
-          body: "{}",
-        },
-      );
+      const response = await postPool(fixture, "/v1/messages");
 
       await response.text();
       expect(response.status).toBe(healthyFourth ? 200 : 503);
@@ -3979,15 +3780,11 @@ describe("Account Pool plugin", () => {
       },
     });
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-        signal: controller.signal,
-      },
-    );
+    const response = await fetchPool(fixture, "POST", "/v1/messages", {
+      headers: authHeaders(fixture.key),
+      body: "{}",
+      signal: controller.signal,
+    });
 
     await response.text();
     expect(attempts).toBe(1);
@@ -4022,14 +3819,7 @@ describe("Account Pool plugin", () => {
 
     await addApiAccount(fixture, "sk-backup");
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      },
-    );
+    const response = await postPool(fixture, "/v1/messages");
 
     const reader = response.body?.getReader();
 
@@ -4150,7 +3940,8 @@ describe("Account Pool plugin", () => {
           });
 
         const send = async (id: string) => {
-          const response = await fixture.host.harness.behavior.fetchHttp(
+          const response = await fetchPool(
+            fixture,
             "POST",
             provider === "claude" ? "/v1/messages" : "/v1/responses",
             {
@@ -4208,7 +3999,8 @@ describe("Account Pool plugin", () => {
         );
 
         const send = async (id: string) => {
-          const response = await fixture.host.harness.behavior.fetchHttp(
+          const response = await fetchPool(
+            fixture,
             "POST",
             provider === "claude" ? "/v1/messages" : "/v1/responses",
             {
@@ -4249,11 +4041,9 @@ describe("Account Pool plugin", () => {
       });
 
       const send = async (id: string) => {
-        const response = await fixture.host.harness.behavior.fetchHttp(
-          "POST",
-          "/v1/messages",
-          { headers: authHeaders(fixture.key), body: claudeBody(id) },
-        );
+        const response = await postPool(fixture, "/v1/messages", {
+          body: claudeBody(id),
+        });
 
         expect(response.status).toBe(200);
         await response.text();
@@ -4302,7 +4092,8 @@ describe("Account Pool plugin", () => {
         );
 
         const send = async (id: string, status = 200) => {
-          const response = await fixture.host.harness.behavior.fetchHttp(
+          const response = await fetchPool(
+            fixture,
             "POST",
             provider === "claude" ? "/v1/messages" : "/v1/responses",
             {
@@ -4361,7 +4152,8 @@ describe("Account Pool plugin", () => {
         );
 
         for (const id of ["fresh", "another"]) {
-          const response = await fixture.host.harness.behavior.fetchHttp(
+          const response = await fetchPool(
+            fixture,
             "POST",
             provider === "claude" ? "/v1/messages" : "/v1/responses",
             {
@@ -4386,6 +4178,7 @@ describe("Account Pool plugin", () => {
 
         const upstreamFetch: typeof fetch = async (input, init) => {
           if (String(input) === EMPTY_USAGE_URL) return Response.json({});
+
           const headers = new Headers(init?.headers);
 
           const key =
@@ -4405,7 +4198,8 @@ describe("Account Pool plugin", () => {
         let host = fixture.host;
 
         const send = async (id: string) => {
-          const response = await host.harness.behavior.fetchHttp(
+          const response = await fetchPool(
+            host,
             "POST",
             provider === "claude" ? "/v1/messages" : "/v1/responses",
             {
@@ -4430,18 +4224,20 @@ describe("Account Pool plugin", () => {
           }),
         );
         const service = host.harness.behavior.runService("hub");
-        cleanups.push(async () => {
+        cleanups.add(async () => {
           service.controller.abort();
           await service.done;
           await host.harness.lifecycle.dispose();
         });
+
         await vi.waitFor(async () => {
-          const status = statusSchema.parse(
-            await host.harness.behavior.callRpc("status.get", null),
-          );
+          const status = await rpcParsed(host, "status.get", null, {
+            schema: statusSchema,
+          });
 
           expect(status.accepting).toBe(true);
         });
+
         await send("fresh-after-restart");
         await send("original");
         await send("fallback");
@@ -4489,14 +4285,10 @@ describe("Account Pool plugin", () => {
         let host = fixture.host;
 
         const send = async (id: string) => {
-          const response = await host.harness.behavior.fetchHttp(
-            "POST",
-            "/v1/messages",
-            {
-              headers: authHeaders(fixture.key),
-              body: claudeBody(id),
-            },
-          );
+          const response = await fetchPool(host, "POST", "/v1/messages", {
+            headers: authHeaders(fixture.key),
+            body: claudeBody(id),
+          });
 
           expect(response.status).toBe(200);
           await response.text();
@@ -4518,15 +4310,16 @@ describe("Account Pool plugin", () => {
             }),
           );
           const service = host.harness.behavior.runService("hub");
-          cleanups.push(async () => {
+          cleanups.add(async () => {
             service.controller.abort();
             await service.done;
             await host.harness.lifecycle.dispose();
           });
+
           await vi.waitFor(async () => {
-            const status = statusSchema.parse(
-              await host.harness.behavior.callRpc("status.get", null),
-            );
+            const status = await rpcParsed(host, "status.get", null, {
+              schema: statusSchema,
+            });
 
             expect(status.accepting).toBe(true);
           });
@@ -4582,7 +4375,8 @@ describe("Account Pool plugin", () => {
         );
 
         const send = (id: string) =>
-          fixture.host.harness.behavior.fetchHttp(
+          fetchPool(
+            fixture,
             "POST",
             provider === "claude" ? "/v1/messages" : "/v1/responses",
             {
@@ -4660,48 +4454,42 @@ describe("Account Pool plugin", () => {
           },
         });
 
-        const response = await fixture.host.harness.behavior.fetchHttp(
-          "POST",
-          "/v1/messages",
-          {
-            headers: authHeaders(fixture.key),
-            body: JSON.stringify({ model: "claude-opus-4-1", messages: [] }),
-          },
-        );
+        const response = await fetchPool(fixture, "POST", "/v1/messages", {
+          headers: authHeaders(fixture.key),
+          body: JSON.stringify({ model: "claude-opus-4-1", messages: [] }),
+        });
 
         await response.text();
         const input = { threadId: "thread-one", requestId: "creq_aaaaaaaaaa" };
+        expect(await rpc(fixture, retryAvailabilityMethod, input)).toEqual(
+          expected,
+        );
         expect(
-          await fixture.host.harness.behavior.callRpc(
-            retryAvailabilityMethod,
-            input,
-          ),
-        ).toEqual(expected);
-        expect(
-          await fixture.host.harness.behavior.callRpc(retryAvailabilityMethod, {
+          await rpc(fixture, retryAvailabilityMethod, {
             ...input,
             requestId: "another-request",
           }),
         ).toEqual({ kind: "unavailable", reason: "source-unavailable" });
-        await fixture.host.harness.behavior.callRpc("account.disable", {
+
+        await rpc(fixture, "account.disable", {
           id: fixture.account.id,
         });
-        expect(
-          await fixture.host.harness.behavior.callRpc(
-            retryAvailabilityMethod,
-            input,
-          ),
-        ).toEqual({ kind: "unavailable", reason: "no-enabled-account" });
+        expect(await rpc(fixture, retryAvailabilityMethod, input)).toEqual({
+          kind: "unavailable",
+          reason: "no-enabled-account",
+        });
         expect(
           (
-            await fixture.host.harness.behavior.fetchHttp(
+            await fetchPool(
+              fixture,
               "GET",
               "/retry-availability?provider=claude&family=opus",
             )
           ).status,
         ).toBe(401);
 
-        const remote = await fixture.host.harness.behavior.fetchHttp(
+        const remote = await fetchPool(
+          fixture,
           "GET",
           "/retry-availability?provider=claude&family=opus",
           { headers: authHeaders(fixture.key) },
@@ -4764,7 +4552,8 @@ describe("Account Pool plugin", () => {
 
         const threadId = provider === "claude" ? "thread-one" : "thread-codex";
 
-        const response = await fixture.host.harness.behavior.fetchHttp(
+        const response = await fetchPool(
+          fixture,
           "POST",
           provider === "claude" ? "/v1/messages" : "/v1/responses",
           {
@@ -4779,26 +4568,23 @@ describe("Account Pool plugin", () => {
         expect(response.status).toBe(429);
         await response.text();
         const input = { threadId, requestId: "creq_aaaaaaaaaa" };
-        expect(
-          await fixture.host.harness.behavior.callRpc(
-            retryAvailabilityMethod,
-            input,
-          ),
-        ).toEqual({ kind: "blocked", retryAt: now + 180_000 });
-        await fixture.host.harness.behavior.callRpc("bypass.set", {
+        expect(await rpc(fixture, retryAvailabilityMethod, input)).toEqual({
+          kind: "blocked",
+          retryAt: now + 180_000,
+        });
+
+        await rpc(fixture, "bypass.set", {
           threadId,
           bypassed: true,
         });
+
         await fixture.host.harness.behavior.resolveProviderEnv(
           provider === "claude" ? "claude-code" : "codex",
           { threadId, projectId: "project-one", hostId: "host-one" },
         );
-        expect(
-          await fixture.host.harness.behavior.callRpc(
-            retryAvailabilityMethod,
-            input,
-          ),
-        ).toEqual({ kind: "not-routed" });
+        expect(await rpc(fixture, retryAvailabilityMethod, input)).toEqual({
+          kind: "not-routed",
+        });
       },
     );
 
@@ -4823,6 +4609,7 @@ describe("Account Pool plugin", () => {
             attempts.push(key);
 
             if (!exhausted.has(key)) return Response.json({ account: key });
+
             const resetSeconds = key === "sk-first" ? 60 : 120;
 
             return Response.json(
@@ -4850,7 +4637,8 @@ describe("Account Pool plugin", () => {
         );
 
         const send = () =>
-          fixture.host.harness.behavior.fetchHttp(
+          fetchPool(
+            fixture,
             "POST",
             provider === "claude" ? "/v1/messages" : "/v1/responses",
             {
@@ -4910,9 +4698,9 @@ describe("Account Pool plugin", () => {
         await expectAccount("sk-first");
         expect(attempts.slice(7)).toEqual(["sk-first", "sk-first"]);
 
-        const status = statusSchema.parse(
-          await fixture.host.harness.behavior.callRpc("status.get", null),
-        );
+        const status = await rpcParsed(fixture, "status.get", null, {
+          schema: statusSchema,
+        });
 
         expect(status.accounts.map((account) => account.status)).toEqual([
           "ready",
@@ -5041,7 +4829,8 @@ describe("Account Pool plugin", () => {
           const send = (own: string, parent: string | null) => {
             const request = forkRequest(wire, own, parent);
 
-            return fixture.host.harness.behavior.fetchHttp(
+            return fetchPool(
+              fixture,
               "POST",
               provider === "claude" ? "/v1/messages" : "/v1/responses",
               {
@@ -5058,12 +4847,9 @@ describe("Account Pool plugin", () => {
           try {
             await vi.waitFor(
               async () => {
-                const status = statusSchema.parse(
-                  await fixture.host.harness.behavior.callRpc(
-                    "status.get",
-                    null,
-                  ),
-                );
+                const status = await rpcParsed(fixture, "status.get", null, {
+                  schema: statusSchema,
+                });
 
                 expect(
                   status.accounts.find(
@@ -5150,7 +4936,7 @@ describe("Account Pool plugin", () => {
           const send = (own: string, parent: string | null) => {
             const request = forkRequest(wire, own, parent);
 
-            return fixture.host.harness.behavior.fetchHttp("POST", route, {
+            return fetchPool(fixture, "POST", route, {
               headers: { ...authHeaders(fixture.key), ...request.headers },
               body: request.body,
             });
@@ -5223,24 +5009,19 @@ describe("Account Pool plugin", () => {
 
               const parent = forkRequest(wire, "parent-session", null);
 
-              const held = await fixture.host.harness.behavior.fetchHttp(
-                "POST",
-                route,
-                {
-                  headers: { ...authHeaders(fixture.key), ...parent.headers },
-                  body: parent.body,
-                },
-              );
+              const held = await fetchPool(fixture, "POST", route, {
+                headers: { ...authHeaders(fixture.key), ...parent.headers },
+                body: parent.body,
+              });
 
               try {
                 await movePoolToOtherAccount(fixture, provider);
                 attempts.splice(1);
 
                 if (reason === "disabled")
-                  await fixture.host.harness.behavior.callRpc(
-                    "account.disable",
-                    { id: fixture.account.id },
-                  );
+                  await rpc(fixture, "account.disable", {
+                    id: fixture.account.id,
+                  });
 
                 if (reason === "expired") now += 66 * 60 * 1_000;
 
@@ -5258,14 +5039,10 @@ describe("Account Pool plugin", () => {
                   reason === "missing" ? "missing-parent" : "parent-session",
                 );
 
-                const child = await fixture.host.harness.behavior.fetchHttp(
-                  "POST",
-                  route,
-                  {
-                    headers: { ...authHeaders(key), ...request.headers },
-                    body: request.body,
-                  },
-                );
+                const child = await fetchPool(fixture, "POST", route, {
+                  headers: { ...authHeaders(key), ...request.headers },
+                  body: request.body,
+                });
 
                 expect(child.status).toBe(200);
                 await child.text();
@@ -5298,7 +5075,7 @@ describe("Account Pool plugin", () => {
             const send = (own: string, parent: string | null) => {
               const request = forkRequest(wire, own, parent);
 
-              return fixture.host.harness.behavior.fetchHttp("POST", route, {
+              return fetchPool(fixture, "POST", route, {
                 headers: { ...authHeaders(fixture.key), ...request.headers },
                 body: request.body,
               });
@@ -5346,19 +5123,11 @@ describe("Account Pool plugin", () => {
         const codex = forkRequest("codex-fork", "unrelated-session", null);
 
         const held = [
-          await fixture.host.harness.behavior.fetchHttp(
-            "POST",
-            "/v1/messages",
-            { headers: authHeaders(fixture.key), body: claude.body },
-          ),
-          await fixture.host.harness.behavior.fetchHttp(
-            "POST",
-            "/v1/responses",
-            {
-              headers: { ...authHeaders(fixture.key), ...codex.headers },
-              body: codex.body,
-            },
-          ),
+          await postPool(fixture, "/v1/messages", { body: claude.body }),
+          await fetchPool(fixture, "POST", "/v1/responses", {
+            headers: { ...authHeaders(fixture.key), ...codex.headers },
+            body: codex.body,
+          }),
         ];
 
         try {
@@ -5371,14 +5140,10 @@ describe("Account Pool plugin", () => {
             "parent-session",
           );
 
-          const child = await fixture.host.harness.behavior.fetchHttp(
-            "POST",
-            "/v1/responses",
-            {
-              headers: { ...authHeaders(fixture.key), ...request.headers },
-              body: request.body,
-            },
-          );
+          const child = await fetchPool(fixture, "POST", "/v1/responses", {
+            headers: { ...authHeaders(fixture.key), ...request.headers },
+            body: request.body,
+          });
 
           expect(child.status).toBe(200);
           await child.text();
@@ -5464,14 +5229,10 @@ describe("Account Pool plugin", () => {
           requestBody: string,
           sessionHeaders = headers,
         ) => {
-          const response = await fixture.host.harness.behavior.fetchHttp(
-            "POST",
-            route,
-            {
-              headers: { ...authHeaders(key), ...sessionHeaders },
-              body: requestBody,
-            },
-          );
+          const response = await fetchPool(fixture, "POST", route, {
+            headers: { ...authHeaders(key), ...sessionHeaders },
+            body: requestBody,
+          });
 
           await response.text();
           expect(response.status).toBe(200);
@@ -5479,14 +5240,10 @@ describe("Account Pool plugin", () => {
           return attempts.at(-1);
         };
 
-        const held = await fixture.host.harness.behavior.fetchHttp(
-          "POST",
-          route,
-          {
-            headers: { ...authHeaders(fixture.key), ...headers },
-            body,
-          },
-        );
+        const held = await fetchPool(fixture, "POST", route, {
+          headers: { ...authHeaders(fixture.key), ...headers },
+          body,
+        });
 
         try {
           const otherHost =
@@ -5495,11 +5252,11 @@ describe("Account Pool plugin", () => {
               : await resolveToken(fixture.host, "host-two");
 
           expect(await send(fixture.key, body)).toBe(keyFor("sk-first"));
-          await fixture.host.harness.behavior.callRpc("account.disable", {
+          await rpc(fixture, "account.disable", {
             id: fixture.account.id,
           });
           expect(await send(otherHost, body)).toBe(keyFor("sk-second"));
-          await fixture.host.harness.behavior.callRpc("account.enable", {
+          await rpc(fixture, "account.enable", {
             id: fixture.account.id,
           });
           expect(await send(fixture.key, "{}", {})).toBe(keyFor("sk-second"));
@@ -5585,7 +5342,7 @@ describe("Account Pool plugin", () => {
         await addApiAccount(fixture, "sk-second");
 
         const send = (model: string) =>
-          fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
+          fetchPool(fixture, "POST", "/v1/messages", {
             headers: authHeaders(fixture.key),
             body: claudeBody(sessionId, model),
           });
@@ -5596,15 +5353,16 @@ describe("Account Pool plugin", () => {
 
         try {
           if (reason === "disabled account")
-            await fixture.host.harness.behavior.callRpc("account.disable", {
+            await rpc(fixture, "account.disable", {
               id: fixture.account.id,
             });
+
           const rebound = await send("claude-fable-5");
           expect(rebound.status).toBe(200);
           await rebound.text();
 
           if (reason !== "family quota")
-            await fixture.host.harness.behavior.callRpc("account.enable", {
+            await rpc(fixture, "account.enable", {
               id: fixture.account.id,
             });
           finishOld();
@@ -5662,10 +5420,7 @@ describe("Account Pool plugin", () => {
         });
 
       const requests = [1, 2].map(() =>
-        fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
-          headers: authHeaders(fixture.key),
-          body: claudeBody(sessionId),
-        }),
+        postPool(fixture, "/v1/messages", { body: claudeBody(sessionId) }),
       );
 
       try {
@@ -5720,11 +5475,10 @@ describe("Account Pool plugin", () => {
         "thread-id": "native-thread",
       };
 
-      const held = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/responses",
-        { headers, body: "{}" },
-      );
+      const held = await fetchPool(fixture, "POST", "/v1/responses", {
+        headers,
+        body: "{}",
+      });
 
       try {
         const fields = {
@@ -5747,27 +5501,22 @@ describe("Account Pool plugin", () => {
           { type: "compaction_trigger" },
         ];
 
-        const first = await fixture.host.harness.behavior.fetchHttp(
-          "POST",
-          "/v1/responses",
-          { headers, body: JSON.stringify({ ...fields, input }) },
-        );
+        const first = await fetchPool(fixture, "POST", "/v1/responses", {
+          headers,
+          body: JSON.stringify({ ...fields, input }),
+        });
 
         expect(first.status).toBe(200);
         await first.text();
         const delta = { type: "message", role: "user", content: "next" };
 
-        const second = await fixture.host.harness.behavior.fetchHttp(
-          "POST",
-          "/v1/responses",
-          {
-            headers,
-            body: JSON.stringify({
-              ...fields,
-              input: [...input, compacted, delta],
-            }),
-          },
-        );
+        const second = await fetchPool(fixture, "POST", "/v1/responses", {
+          headers,
+          body: JSON.stringify({
+            ...fields,
+            input: [...input, compacted, delta],
+          }),
+        });
 
         expect(second.status).toBe(200);
         await second.text();
@@ -5825,24 +5574,22 @@ describe("Account Pool plugin", () => {
         const fallback = await addApiAccount(fixture, "sk-fallback", 20);
 
         if (!hasFallback)
-          await fixture.host.harness.behavior.callRpc("account.disable", {
+          await rpc(fixture, "account.disable", {
             id: fallback.id,
           });
 
         const send = () =>
-          fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
-            headers: authHeaders(fixture.key),
-            body: claudeBody(sessionId),
-          });
+          postPool(fixture, "/v1/messages", { body: claudeBody(sessionId) });
 
         const old = send();
 
         try {
           await vi.waitFor(() => expect(attempts).toEqual(["sk-first"]));
           await addApiAccount(fixture, "sk-new", 10);
-          await fixture.host.harness.behavior.callRpc("account.disable", {
+          await rpc(fixture, "account.disable", {
             id: fixture.account.id,
           });
+
           const rebound = await send();
           expect(rebound.status).toBe(200);
           await rebound.text();
@@ -5850,9 +5597,10 @@ describe("Account Pool plugin", () => {
           const exhausted = await old;
           expect(exhausted.status).toBe(hasFallback ? 200 : 503);
           await exhausted.text();
-          await fixture.host.harness.behavior.callRpc("account.enable", {
+          await rpc(fixture, "account.enable", {
             id: fixture.account.id,
           });
+
           const next = await send();
           expect(next.status).toBe(200);
           await next.text();
@@ -5901,10 +5649,7 @@ describe("Account Pool plugin", () => {
       await addApiAccount(fixture, "sk-fallback", 20);
 
       const send = () =>
-        fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
-          headers: authHeaders(fixture.key),
-          body: claudeBody(sessionId),
-        });
+        postPool(fixture, "/v1/messages", { body: claudeBody(sessionId) });
 
       const old = send();
 
@@ -5912,9 +5657,10 @@ describe("Account Pool plugin", () => {
         await vi.waitFor(() =>
           expect(attempts).toEqual(["sk-first", "sk-second"]),
         );
-        await fixture.host.harness.behavior.callRpc("account.disable", {
+        await rpc(fixture, "account.disable", {
           id: second.id,
         });
+
         const rebound = await send();
         expect(rebound.status).toBe(200);
         await rebound.text();
@@ -5963,9 +5709,7 @@ describe("Account Pool plugin", () => {
 
       const accounts = z
         .array(accountSummarySchema)
-        .parse(
-          await fixture.host.harness.behavior.callRpc("account.list", null),
-        );
+        .parse(await rpc(fixture, "account.list", null));
 
       const codexSecond = accounts.find(
         (account) => account.codexAccountId === "codex-account-2",
@@ -5975,13 +5719,10 @@ describe("Account Pool plugin", () => {
         throw new Error("Missing second Codex account.");
 
       const sendClaude = () =>
-        fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
-          headers: authHeaders(fixture.key),
-          body: claudeBody(sessionId),
-        });
+        postPool(fixture, "/v1/messages", { body: claudeBody(sessionId) });
 
       const sendCodex = () =>
-        fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
+        fetchPool(fixture, "POST", "/v1/responses", {
           headers: { ...authHeaders(fixture.key), "session-id": sessionId },
           body: "{}",
         });
@@ -5990,10 +5731,11 @@ describe("Account Pool plugin", () => {
 
       try {
         for (const account of [claudeSecond, codexSecond])
-          await fixture.host.harness.behavior.callRpc("account.setPriority", {
+          await rpc(fixture, "account.setPriority", {
             accountId: account.id,
             priority: 0,
           });
+
         await (await sendClaude()).text();
         await (await sendCodex()).text();
 
@@ -6001,17 +5743,19 @@ describe("Account Pool plugin", () => {
         fixture.service.controller.abort();
         await fixture.service.done;
         const restarted = fixture.host.harness.behavior.runService("hub");
-        cleanups.push(async () => {
+        cleanups.add(async () => {
           restarted.controller.abort();
           await restarted.done;
         });
+
         await vi.waitFor(async () => {
-          const status = statusSchema.parse(
-            await fixture.host.harness.behavior.callRpc("status.get", null),
-          );
+          const status = await rpcParsed(fixture, "status.get", null, {
+            schema: statusSchema,
+          });
 
           expect(status.accepting).toBe(true);
         });
+
         await (await sendClaude()).text();
         await (await sendCodex()).text();
         expect(attempts).toEqual([
@@ -6050,28 +5794,18 @@ describe("Account Pool plugin", () => {
       const second = await addApiAccount(fixture, "sk-second");
 
       const send = async (id: string) => {
-        const response = await fixture.host.harness.behavior.fetchHttp(
-          "POST",
-          "/v1/messages",
-          {
-            headers: authHeaders(fixture.key),
-            body: claudeBody(id),
-          },
-        );
+        const response = await postPool(fixture, "/v1/messages", {
+          body: claudeBody(id),
+        });
 
         await response.text();
 
         return lastKey;
       };
 
-      const held = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/messages",
-        {
-          headers: authHeaders(fixture.key),
-          body: claudeBody("oldest"),
-        },
-      );
+      const held = await postPool(fixture, "/v1/messages", {
+        body: claudeBody("oldest"),
+      });
 
       try {
         await movePoolToOtherAccount(fixture, "claude");
@@ -6102,7 +5836,7 @@ describe("Account Pool plugin", () => {
     let refreshCalls = 0;
     const authorizations: Array<string | undefined> = [];
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       if (request.url === "/oauth/token") {
         refreshCalls += 1;
         response.writeHead(200, { "content-type": "application/json" });
@@ -6119,11 +5853,8 @@ describe("Account Pool plugin", () => {
 
       authorizations.push(request.headers.authorization);
       await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
+      sendJson(response, 200, "{}");
     });
-
-    cleanups.push(upstream.close);
 
     const fixture = await createFixture({
       upstreamUrl: upstream.url,
@@ -6161,17 +5892,13 @@ describe("Account Pool plugin", () => {
 
     const recordUsed = vi.spyOn(AccountStore.prototype, "recordUsed");
 
-    const requests = [1, 2].map(() =>
-      fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      }),
-    );
+    const requests = [1, 2].map(() => postPool(fixture, "/v1/responses"));
 
     try {
       await vi.waitFor(() => {
         expect(recordUsed).toHaveBeenCalledTimes(2);
       });
+
       await Promise.all(recordUsed.mock.results.map((result) => result.value));
       await new Promise<void>((resolve) => setImmediate(resolve));
       await Promise.all(pendingSecretReads);
@@ -6209,7 +5936,7 @@ describe("Account Pool plugin", () => {
     const refreshes: string[] = [];
     const authorizations: Array<string | undefined> = [];
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       if (request.url === "/oauth/token") {
         const { refresh_token } = z
           .object({ refresh_token: z.string() })
@@ -6232,11 +5959,9 @@ describe("Account Pool plugin", () => {
 
       authorizations.push(request.headers.authorization);
       await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
+      sendJson(response, 200, "{}");
     });
 
-    cleanups.push(upstream.close);
     let signedIn = 0;
 
     const fixture = await createFixture({
@@ -6272,24 +5997,15 @@ describe("Account Pool plugin", () => {
     const requests: Promise<Response>[] = [];
 
     try {
-      requests.push(
-        fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
-          headers: authHeaders(fixture.key),
-          body: "{}",
-        }),
-      );
+      requests.push(postPool(fixture, "/v1/responses"));
       await vi.waitFor(() => {
         expect(refreshes).toEqual(["refresh-1"]);
       });
-      await fixture.host.harness.behavior.callRpc("account.disable", {
+
+      await rpc(fixture, "account.disable", {
         id: fixture.account.id,
       });
-      requests.push(
-        fixture.host.harness.behavior.fetchHttp("POST", "/v1/responses", {
-          headers: authHeaders(fixture.key),
-          body: "{}",
-        }),
-      );
+      requests.push(postPool(fixture, "/v1/responses"));
       await vi.waitFor(() => {
         expect(authorizations).toEqual(["Bearer new-refresh-2"]);
       });
@@ -6334,12 +6050,14 @@ describe("Account Pool plugin", () => {
       let now = 1_800_000_000_000;
       const expiresAt = now + 10 * 60 * 1_000;
       const oldToken = testJwt({ exp: expiresAt / 1_000 });
+
       const newToken = testJwt({ exp: now / 1_000 + 3600 });
+
       let refreshStatus = failureStatus;
       let refreshCalls = 0;
       const authorizations: Array<string | undefined> = [];
 
-      const upstream = await startUpstream(async (request, response) => {
+      const upstream = await startTrackedUpstream(async (request, response) => {
         await readRequestBody(request);
         response.writeHead(
           request.url === "/oauth/token" ? refreshStatus : 200,
@@ -6372,8 +6090,6 @@ describe("Account Pool plugin", () => {
         response.end("{}");
       });
 
-      cleanups.push(upstream.close);
-
       const fixture = await createFixture({
         upstreamUrl: upstream.url,
         provider,
@@ -6398,11 +6114,7 @@ describe("Account Pool plugin", () => {
       now += elapsedMinutes * 60 * 1_000;
 
       for (let request = 0; request < 2; request += 1) {
-        const response = await fixture.host.harness.behavior.fetchHttp(
-          "POST",
-          route,
-          { headers: authHeaders(fixture.key), body: "{}" },
-        );
+        const response = await postPool(fixture, route);
 
         await response.text();
         expect(response.status).toBe(expectedStatus);
@@ -6411,9 +6123,7 @@ describe("Account Pool plugin", () => {
 
       const accounts = z
         .array(accountSummarySchema)
-        .parse(
-          await fixture.host.harness.behavior.callRpc("account.list", null),
-        );
+        .parse(await rpc(fixture, "account.list", null));
 
       expect(accounts[0]?.error).toBeNull();
 
@@ -6425,11 +6135,7 @@ describe("Account Pool plugin", () => {
       refreshStatus = 200;
       now += 1_000;
 
-      const recovered = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        route,
-        { headers: authHeaders(fixture.key), body: "{}" },
-      );
+      const recovered = await postPool(fixture, route);
 
       await recovered.text();
       expect(recovered.status).toBe(200);
@@ -6440,9 +6146,7 @@ describe("Account Pool plugin", () => {
 
       const recoveredAccounts = z
         .array(accountSummarySchema)
-        .parse(
-          await fixture.host.harness.behavior.callRpc("account.list", null),
-        );
+        .parse(await rpc(fixture, "account.list", null));
 
       expect(recoveredAccounts[0]?.error).toBeNull();
     });
@@ -6455,7 +6159,7 @@ describe("Account Pool plugin", () => {
     let refreshStatus = 503;
     const authorizations: Array<string | undefined> = [];
 
-    const upstream = await startUpstream(async (request, response) => {
+    const upstream = await startTrackedUpstream(async (request, response) => {
       await readRequestBody(request);
 
       if (request.url === "/oauth/token") {
@@ -6476,11 +6180,8 @@ describe("Account Pool plugin", () => {
       }
 
       authorizations.push(request.headers.authorization);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
+      sendJson(response, 200, "{}");
     });
-
-    cleanups.push(upstream.close);
 
     const fixture = await createFixture({
       upstreamUrl: upstream.url,
@@ -6507,11 +6208,7 @@ describe("Account Pool plugin", () => {
     for (const [advanceMs, expectedStatus, expectedRefreshes] of attempts) {
       now += advanceMs;
 
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/responses",
-        { headers: authHeaders(fixture.key), body: "{}" },
-      );
+      const response = await postPool(fixture, "/v1/responses");
 
       await response.text();
       expect(response.status).toBe(expectedStatus);
@@ -6523,19 +6220,15 @@ describe("Account Pool plugin", () => {
   });
 
   it("marks refresh and upstream authorization failures as account errors", async () => {
-    const upstream = await startUpstream((request, response) => {
+    const upstream = await startTrackedUpstream((request, response) => {
       if (request.url === "/oauth/token") {
-        response.writeHead(401, { "content-type": "application/json" });
-        response.end("{}");
+        sendJson(response, 401, "{}");
 
         return;
       }
 
-      response.writeHead(401, { "content-type": "application/json" });
-      response.end('{"error":{"message":"bad account"}}');
+      sendJson(response, 401, '{"error":{"message":"bad account"}}');
     });
-
-    cleanups.push(upstream.close);
 
     const refreshFixture = await createFixture({
       upstreamUrl: upstream.url,
@@ -6547,43 +6240,35 @@ describe("Account Pool plugin", () => {
       },
     });
 
-    const refreshResponse =
-      await refreshFixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/responses",
-        { headers: authHeaders(refreshFixture.key), body: "{}" },
-      );
+    const refreshResponse = await fetchPool(
+      refreshFixture,
+      "POST",
+      "/v1/responses",
+      { headers: authHeaders(refreshFixture.key), body: "{}" },
+    );
 
     expect(refreshResponse.status).toBe(429);
 
     const refreshAccounts = z
       .array(accountSummarySchema)
-      .parse(
-        await refreshFixture.host.harness.behavior.callRpc(
-          "account.list",
-          null,
-        ),
-      );
+      .parse(await rpc(refreshFixture, "account.list", null));
 
     expect(refreshAccounts[0]?.status).toBe("error");
     expect(refreshAccounts[0]?.error).toContain("OAuth refresh failed");
 
     const authFixture = await createFixture({ upstreamUrl: upstream.url });
 
-    const authResponse = await authFixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: authHeaders(authFixture.key), body: "{}" },
-    );
+    const authResponse = await fetchPool(authFixture, "POST", "/v1/messages", {
+      headers: authHeaders(authFixture.key),
+      body: "{}",
+    });
 
     expect(authResponse.status).toBe(401);
     await authResponse.text();
 
     const authAccounts = z
       .array(accountSummarySchema)
-      .parse(
-        await authFixture.host.harness.behavior.callRpc("account.list", null),
-      );
+      .parse(await rpc(authFixture, "account.list", null));
 
     expect(authAccounts[0]?.status).toBe("error");
     expect(authAccounts[0]?.error).toContain("bad account");
@@ -6608,13 +6293,10 @@ describe("Account Pool plugin", () => {
 
     await addExistingAccount(fixture, "codex", { label: null, priority: 100 });
 
-    const disabled = await fixture.host.harness.behavior.runCli([
-      "routing",
-      "claude",
-      "--off",
-    ]);
+    const disabled = await cli(fixture, ["routing", "claude", "--off"]);
 
     expect(disabled).toMatchObject({ exitCode: 0 });
+
     await expect(
       fixture.host.harness.behavior.resolveProviderEnv("claude-code", {
         threadId: "thread-off",
@@ -6631,20 +6313,18 @@ describe("Account Pool plugin", () => {
       baseUrl: "/api/v1/plugins/account-pool/http/v1",
     });
 
-    const result = statusSchema.parse(
-      await fixture.host.harness.behavior.callRpc("status.get", null),
-    );
+    const result = await rpcParsed(fixture, "status.get", null, {
+      schema: statusSchema,
+    });
 
     expect(result.routing).toEqual({ claude: false, codex: true });
   });
 
   it("records the selected account's last-use time and host", async () => {
-    const upstream = await startUpstream((_request, response) => {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
+    const upstream = await startTrackedUpstream((_request, response) => {
+      sendJson(response, 200, "{}");
     });
 
-    cleanups.push(upstream.close);
     let now = 1_800_000_000_000;
 
     const fixture = await createFixture({
@@ -6660,11 +6340,10 @@ describe("Account Pool plugin", () => {
     const baseline = changedCount();
 
     const forward = async (key: string) => {
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/messages",
-        { headers: authHeaders(key), body: "{}" },
-      );
+      const response = await fetchPool(fixture, "POST", "/v1/messages", {
+        headers: authHeaders(key),
+        body: "{}",
+      });
 
       await response.text();
     };
@@ -6684,9 +6363,9 @@ describe("Account Pool plugin", () => {
     await forward(secondHostKey);
     expect(changedCount()).toBe(baseline + 2);
 
-    const result = statusSchema.parse(
-      await fixture.host.harness.behavior.callRpc("status.get", null),
-    );
+    const result = await rpcParsed(fixture, "status.get", null, {
+      schema: statusSchema,
+    });
 
     expect(result.accounts[0]).toMatchObject({
       lastUsedAt: now,
@@ -6696,16 +6375,14 @@ describe("Account Pool plugin", () => {
   });
 
   it("sets priority, refreshes one account, and returns status over RPC", async () => {
-    const upstream = await startUpstream((_request, response) => {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
+    const upstream = await startTrackedUpstream((_request, response) => {
+      sendJson(response, 200, "{}");
     });
 
-    cleanups.push(upstream.close);
     const fixture = await createFixture({ upstreamUrl: upstream.url });
 
     const priority = z.object({ account: accountSchema.nullable() }).parse(
-      await fixture.host.harness.behavior.callRpc("account.setPriority", {
+      await rpc(fixture, "account.setPriority", {
         accountId: fixture.account.id,
         priority: 42,
       }),
@@ -6716,40 +6393,33 @@ describe("Account Pool plugin", () => {
     const refreshed = z
       .object({ account: accountSummarySchema.nullable() })
       .parse(
-        await fixture.host.harness.behavior.callRpc("account.refreshUsage", {
+        await rpc(fixture, "account.refreshUsage", {
           accountId: fixture.account.id,
         }),
       );
 
     expect(refreshed.account?.id).toBe(fixture.account.id);
     expect(
-      statusSchema.parse(
-        await fixture.host.harness.behavior.callRpc("status.get", null),
+      (
+        await rpcParsed(fixture, "status.get", null, {
+          schema: statusSchema,
+        })
       ).accounts[0]?.priority,
     ).toBe(42);
   });
 
   it("drains completed streams and aborts a stuck stream after the stop deadline", async () => {
-    const upstream = await startUpstream((_request, response) => {
+    const upstream = await startTrackedUpstream((_request, response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write("data: started\n\n");
     });
-
-    cleanups.push(upstream.close);
 
     const fixture = await createFixture({
       upstreamUrl: upstream.url,
       options: { drainTimeoutMs: 40 },
     });
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: authHeaders(fixture.key),
-        body: "{}",
-      },
-    );
+    const response = await postPool(fixture, "/v1/messages");
 
     const reader = response.body?.getReader();
 
@@ -6765,11 +6435,7 @@ describe("Account Pool plugin", () => {
       "Account Pooler stopped",
     );
 
-    const rejected = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: authHeaders(fixture.key), body: "{}" },
-    );
+    const rejected = await postPool(fixture, "/v1/messages");
 
     expect(rejected.status).toBe(503);
   });
@@ -6799,7 +6465,7 @@ describe("sequential pool recovery", () => {
     });
 
     const send = () =>
-      fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
+      fetchPool(fixture, "POST", "/v1/messages", {
         headers: authHeaders(fixture.key),
         body,
         signal: AbortSignal.timeout(1_000),
@@ -6847,7 +6513,7 @@ describe("sequential pool recovery", () => {
     await addApiAccount(fixture, "sk-second");
 
     const send = () =>
-      fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
+      fetchPool(fixture, "POST", "/v1/messages", {
         headers: authHeaders(fixture.key),
         body,
       });
@@ -6857,15 +6523,16 @@ describe("sequential pool recovery", () => {
 
     try {
       await vi.waitFor(async () => {
-        const status = statusSchema.parse(
-          await fixture.host.harness.behavior.callRpc("status.get", null),
-        );
+        const status = await rpcParsed(fixture, "status.get", null, {
+          schema: statusSchema,
+        });
 
         expect(
           status.accounts.find((account) => account.id === fixture.account.id)
             ?.status,
         ).toBe("held");
       });
+
       const duringHold = send();
       now += 249;
       const duringHoldResponse = await duringHold;
@@ -6912,7 +6579,7 @@ describe("sequential pool recovery", () => {
     await addApiAccount(fixture, "sk-second");
 
     const send = () =>
-      fixture.host.harness.behavior.fetchHttp("POST", "/v1/messages", {
+      fetchPool(fixture, "POST", "/v1/messages", {
         headers: authHeaders(fixture.key),
         body,
       });
@@ -6954,6 +6621,7 @@ describe("sequential pool recovery", () => {
         }),
         fetch: async (input, init) => {
           if (String(input) === EMPTY_USAGE_URL) return Response.json({});
+
           const key = new Headers(init?.headers).get("authorization");
           attempts.push(key);
 
@@ -6977,14 +6645,10 @@ describe("sequential pool recovery", () => {
     await addExistingAccount(fixture, "codex", { label: null, priority: 100 });
 
     for (const session of ["first-session", "second-session"]) {
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/responses",
-        {
-          headers: { ...authHeaders(fixture.key), "thread-id": session },
-          body: "{}",
-        },
-      );
+      const response = await fetchPool(fixture, "POST", "/v1/responses", {
+        headers: { ...authHeaders(fixture.key), "thread-id": session },
+        body: "{}",
+      });
 
       expect(response.status).toBe(200);
       await response.text();
@@ -6996,9 +6660,9 @@ describe("sequential pool recovery", () => {
       "Bearer sk-second",
     ]);
 
-    const status = statusSchema.parse(
-      await fixture.host.harness.behavior.callRpc("status.get", null),
-    );
+    const status = await rpcParsed(fixture, "status.get", null, {
+      schema: statusSchema,
+    });
 
     expect(
       status.accounts.find((account) => account.id === fixture.account.id)
@@ -7064,19 +6728,15 @@ describe("sequential pool recovery", () => {
         },
       });
 
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/responses",
-        { headers: authHeaders(fixture.key), body: "{}" },
-      );
+      const response = await postPool(fixture, "/v1/responses");
 
       expect(response.status).toBe(expected);
       await response.text();
       expect(calls).toBe(expected === 200 ? 1 : 0);
 
-      const report = statusSchema.parse(
-        await fixture.host.harness.behavior.callRpc("status.get", null),
-      );
+      const report = await rpcParsed(fixture, "status.get", null, {
+        schema: statusSchema,
+      });
 
       expect(report.accounts[0]?.extraUsage?.status ?? null).toBe(
         credits === null ? null : expected === 200 ? "allowed" : "rejected",
@@ -7153,17 +6813,13 @@ describe("sequential pool recovery", () => {
     let host = fixture.host;
 
     const send = async () => {
-      const response = await host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/responses",
-        {
-          headers: {
-            ...authHeaders(fixture.key),
-            "session-id": "credit-session",
-          },
-          body: "{}",
+      const response = await fetchPool(host, "POST", "/v1/responses", {
+        headers: {
+          ...authHeaders(fixture.key),
+          "session-id": "credit-session",
         },
-      );
+        body: "{}",
+      });
 
       await response.text();
 
@@ -7172,7 +6828,7 @@ describe("sequential pool recovery", () => {
 
     expect(await send()).toBe(200);
     includedPercent = 100;
-    await host.harness.behavior.callRpc("account.refreshUsage", {
+    await rpc(host, "account.refreshUsage", {
       accountId: second.id,
     });
     expect(await send()).toBe(200);
@@ -7185,7 +6841,7 @@ describe("sequential pool recovery", () => {
       "Bearer included",
     ]);
     includedPercent = 100;
-    await host.harness.behavior.callRpc("account.refreshUsage", {
+    await rpc(host, "account.refreshUsage", {
       accountId: second.id,
     });
     spendingBlocked = true;
@@ -7194,15 +6850,18 @@ describe("sequential pool recovery", () => {
       createAccountPoolPlugin(options),
     );
     const service = host.harness.behavior.runService("hub");
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       service.controller.abort();
       await service.done;
       await host.harness.lifecycle.dispose();
     });
+
     await vi.waitFor(async () =>
       expect(
-        statusSchema.parse(
-          await host.harness.behavior.callRpc("status.get", null),
+        (
+          await rpcParsed(host, "status.get", null, {
+            schema: statusSchema,
+          })
         ).accepting,
       ).toBe(true),
     );
@@ -7210,7 +6869,7 @@ describe("sequential pool recovery", () => {
     expect(calls).toHaveLength(4);
     expect(
       statusSchema
-        .parse(await host.harness.behavior.callRpc("status.get", null))
+        .parse(await rpc(host, "status.get", null))
         .accounts.find((a) => a.id === fixture.account.id)?.usageRestriction
         ?.reason,
     ).toBe("workspace_member_usage_limit_reached");
@@ -7247,16 +6906,12 @@ describe("sequential pool recovery", () => {
     const third = await addApiAccount(fixture, "sk-third");
 
     const send = async (session: string) => {
-      const response = await fixture.host.harness.behavior.fetchHttp(
-        "POST",
-        "/v1/messages",
-        {
-          headers: authHeaders(fixture.key),
-          body: JSON.stringify({
-            metadata: { user_id: JSON.stringify({ session_id: session }) },
-          }),
-        },
-      );
+      const response = await fetchPool(fixture, "POST", "/v1/messages", {
+        headers: authHeaders(fixture.key),
+        body: JSON.stringify({
+          metadata: { user_id: JSON.stringify({ session_id: session }) },
+        }),
+      });
 
       expect(response.status).toBe(200);
       await response.text();
@@ -7264,7 +6919,7 @@ describe("sequential pool recovery", () => {
 
     await send("original");
 
-    const reorder = await fixture.host.harness.behavior.runCli([
+    const reorder = await cli(fixture, [
       "account",
       "reorder",
       "claude",
@@ -7275,9 +6930,7 @@ describe("sequential pool recovery", () => {
 
     expect(reorder.exitCode).toBe(0);
 
-    const ordered = z
-      .array(accountSummarySchema)
-      .parse(await fixture.host.harness.behavior.callRpc("account.list", null));
+    const ordered = await listAccounts(fixture.host);
 
     expect(ordered.map((account) => account.id)).toEqual([
       fixture.account.id,
@@ -7301,7 +6954,7 @@ describe("sequential pool recovery", () => {
       [fixture.account.id, third.id, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
     ]) {
       await expect(
-        fixture.host.harness.behavior.callRpc("account.reorder", {
+        rpc(fixture, "account.reorder", {
           provider: "claude",
           accountIds,
         }),
@@ -7328,7 +6981,7 @@ describe("sequential pool recovery", () => {
       "sk-second",
     ]);
 
-    const negativePriority = await fixture.host.harness.behavior.runCli([
+    const negativePriority = await cli(fixture, [
       "account",
       "priority",
       second.id,
@@ -7337,7 +6990,7 @@ describe("sequential pool recovery", () => {
 
     expect(negativePriority.exitCode, negativePriority.stderr).toBe(0);
 
-    const priority = await fixture.host.harness.behavior.runCli([
+    const priority = await cli(fixture, [
       "account",
       "priority",
       second.id,
@@ -7348,9 +7001,7 @@ describe("sequential pool recovery", () => {
     expect(
       z
         .array(accountSummarySchema)
-        .parse(
-          await fixture.host.harness.behavior.callRpc("account.list", null),
-        )[0]?.id,
+        .parse(await rpc(fixture, "account.list", null))[0]?.id,
     ).toBe(second.id);
   });
 });
@@ -7431,14 +7082,10 @@ it.each([
         turn_id: headerTurnId,
       });
 
-    const response = await fixture.host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/responses",
-      {
-        headers,
-        body: new Uint8Array(wireBody),
-      },
-    );
+    const response = await fetchPool(fixture, "POST", "/v1/responses", {
+      headers,
+      body: new Uint8Array(wireBody),
+    });
 
     expect(response.status).toBe(400);
     expect(await response.text()).toBe(rejection);
@@ -7484,14 +7131,7 @@ it("logs a sanitized transport cause when pooled fetch fails", async () => {
     },
   });
 
-  const response = await fixture.host.harness.behavior.fetchHttp(
-    "POST",
-    "/v1/messages",
-    {
-      headers: authHeaders(fixture.key),
-      body: "{}",
-    },
-  );
+  const response = await postPool(fixture, "/v1/messages");
 
   expect(response.status).toBe(502);
   expect(await response.text()).not.toContain("secret-token");
@@ -7523,7 +7163,7 @@ it("logs a sanitized transport cause when pooled fetch fails", async () => {
 it("drains a streamed response before disposing the owned transport", async () => {
   const finish = deferred();
 
-  const upstream = await startUpstream(async (request, response) => {
+  const upstream = await startTrackedUpstream(async (request, response) => {
     await readRequestBody(request);
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write("first");
@@ -7531,7 +7171,6 @@ it("drains a streamed response before disposing the owned transport", async () =
     response.end("last");
   });
 
-  cleanups.push(upstream.close);
   const hooks: Array<() => void | Promise<void>> = [];
 
   const fixture = await createFixture({
@@ -7545,14 +7184,7 @@ it("drains a streamed response before disposing the owned transport", async () =
     },
   });
 
-  const response = await fixture.host.harness.behavior.fetchHttp(
-    "POST",
-    "/v1/messages",
-    {
-      headers: authHeaders(fixture.key),
-      body: "{}",
-    },
-  );
+  const response = await postPool(fixture, "/v1/messages");
 
   const reader = response.body?.getReader();
 
@@ -7587,15 +7219,17 @@ it("drains a streamed response before disposing the owned transport", async () =
 });
 
 it("publishes pooled usage without a display plugin and does not invent unobserved utilization", async () => {
-  const upstream = await startUpstream((_request, response) => {
+  const upstream = await startTrackedUpstream((_request, response) => {
     response.end();
   });
 
-  cleanups.push(upstream.close);
   const fixture = await createFixture({ upstreamUrl: upstream.url });
 
-  const inventory = usageResourceListSchema.parse(
-    await fixture.host.harness.behavior.callRpc(usageListMethod, {}),
+  const inventory = await rpcParsed(
+    fixture,
+    usageListMethod,
+    {},
+    { schema: usageResourceListSchema },
   );
 
   expect(inventory.label).toBe("Account Pooler [EXPERIMENTAL]");
@@ -7607,11 +7241,14 @@ it("publishes pooled usage without a display plugin and does not invent unobserv
     }),
   ]);
 
-  const result = usageMeasurementSchema.parse(
-    await fixture.host.harness.behavior.callRpc(usageFetchMethod, {
+  const result = await rpcParsed(
+    fixture,
+    usageFetchMethod,
+    {
       resourceId: fixture.account.id,
       refresh: false,
-    }),
+    },
+    { schema: usageMeasurementSchema },
   );
 
   expect(result).toMatchObject({
@@ -7629,7 +7266,7 @@ it("publishes pooled usage without a display plugin and does not invent unobserv
 });
 
 it("publishes an empty shared usage group before any accounts or settings are configured", async () => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), "omnyo-empty-usage-pool-"));
+  const dataDir = tempDirs.create();
 
   const host = createFakePluginHost({
     pluginId: "account-pool",
@@ -7648,14 +7285,13 @@ it("publishes an empty shared usage group before any accounts or settings are co
         (entry) => entry.method,
       ),
     ).toContain(usageListMethod);
-    await expect(
-      host.harness.behavior.callRpc(usageListMethod, {}),
-    ).resolves.toEqual({
+    await expect(rpc(host, usageListMethod, {})).resolves.toEqual({
       label: "Account Pooler [EXPERIMENTAL]",
       resources: [],
     });
+
     await expect(
-      host.harness.behavior.callRpc(usageFetchMethod, {
+      rpc(host, usageFetchMethod, {
         resourceId: "removed",
         refresh: false,
       }),
@@ -7708,8 +7344,7 @@ describe("Account Pool nested proxy", () => {
         return;
       }
 
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ ok: true }));
+      sendJson(response, 200, JSON.stringify({ ok: true }));
     });
 
     return { upstream, records };
@@ -7719,9 +7354,7 @@ describe("Account Pool nested proxy", () => {
     parentUrl: string | null;
     parentMode?: "proxy" | "isolate";
   }): Promise<ReturnType<typeof createFakePluginHost>> {
-    const dataDir = await mkdtemp(
-      path.join(tmpdir(), "omnyo-account-pool-child-"),
-    );
+    const dataDir = tempDirs.create();
 
     const host = createFakePluginHost({
       pluginId: "account-pool",
@@ -7744,7 +7377,7 @@ describe("Account Pool nested proxy", () => {
             },
     })(host.api);
     host.harness.behavior.runService("hub");
-    cleanups.push(async () => {
+    cleanups.add(async () => {
       await host.harness.lifecycle.dispose();
       await fs.rm(dataDir, { recursive: true, force: true });
     });
@@ -7755,7 +7388,7 @@ describe("Account Pool nested proxy", () => {
   it("reads retry availability from the parent and fails closed on an unsupported parent", async () => {
     let supported = true;
 
-    const parent = await startUpstream((request, response) => {
+    const parent = await startTrackedUpstream((request, response) => {
       expect(request.headers["x-omnyo-account-pool-token"]).toBe(PARENT_TOKEN);
       response.setHeader("content-type", "application/json");
 
@@ -7773,17 +7406,19 @@ describe("Account Pool nested proxy", () => {
       }
     });
 
-    cleanups.push(parent.close);
     const child = await createChild({ parentUrl: parent.url });
+
     await resolveToken(child);
     const input = { threadId: "thread-one", requestId: "creq_aaaaaaaaaa" };
-    expect(
-      await child.harness.behavior.callRpc(retryAvailabilityMethod, input),
-    ).toEqual({ kind: "blocked", retryAt: 1_800_003_600_000 });
+    expect(await rpc(child, retryAvailabilityMethod, input)).toEqual({
+      kind: "blocked",
+      retryAt: 1_800_003_600_000,
+    });
     supported = false;
-    expect(
-      await child.harness.behavior.callRpc(retryAvailabilityMethod, input),
-    ).toEqual({ kind: "unavailable", reason: "source-unavailable" });
+    expect(await rpc(child, retryAvailabilityMethod, input)).toEqual({
+      kind: "unavailable",
+      reason: "source-unavailable",
+    });
   });
 
   const PROVIDER_ENV = {
@@ -7838,7 +7473,7 @@ describe("Account Pool nested proxy", () => {
     );
 
     if (args.stopParent) await parent.upstream.close();
-    else cleanups.push(parent.upstream.close);
+    else cleanups.add(parent.upstream.close);
 
     const host = await createChild({
       parentUrl: parent.upstream.url,
@@ -7859,7 +7494,7 @@ describe("Account Pool nested proxy", () => {
 
   it("contributes self-pointing routing and the marker while proxying", async () => {
     const parent = await startParent({});
-    cleanups.push(parent.upstream.close);
+    cleanups.add(parent.upstream.close);
     const host = await createChild({ parentUrl: parent.upstream.url });
 
     const entries = await host.harness.behavior.resolveProviderEnv(
@@ -7886,7 +7521,7 @@ describe("Account Pool nested proxy", () => {
 
   it("forwards pooled traffic to the parent with the parent token", async () => {
     const parent = await startParent({});
-    cleanups.push(parent.upstream.close);
+    cleanups.add(parent.upstream.close);
     const host = await createChild({ parentUrl: parent.upstream.url });
 
     const entries = await host.harness.behavior.resolveProviderEnv(
@@ -7898,14 +7533,10 @@ describe("Account Pool nested proxy", () => {
       (entry) => entry.name === "ANTHROPIC_AUTH_TOKEN",
     )?.value;
 
-    const response = await host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      {
-        headers: { authorization: `Bearer ${String(childToken)}` },
-        body: JSON.stringify({ model: "claude-opus-4", messages: [] }),
-      },
-    );
+    const response = await fetchPool(host, "POST", "/v1/messages", {
+      headers: { authorization: `Bearer ${String(childToken)}` },
+      body: JSON.stringify({ model: "claude-opus-4", messages: [] }),
+    });
 
     expect(response.status).toBe(200);
     await response.text();
@@ -7925,14 +7556,13 @@ describe("Account Pool nested proxy", () => {
 
   it("rejects pooled traffic that does not present the child's own token", async () => {
     const parent = await startParent({});
-    cleanups.push(parent.upstream.close);
+    cleanups.add(parent.upstream.close);
     const host = await createChild({ parentUrl: parent.upstream.url });
 
-    const response = await host.harness.behavior.fetchHttp(
-      "POST",
-      "/v1/messages",
-      { headers: { authorization: `Bearer ${PARENT_TOKEN}` }, body: "{}" },
-    );
+    const response = await fetchPool(host, "POST", "/v1/messages", {
+      headers: { authorization: `Bearer ${PARENT_TOKEN}` },
+      body: "{}",
+    });
 
     expect(response.status).toBe(401);
     expect(
@@ -7941,28 +7571,15 @@ describe("Account Pool nested proxy", () => {
   });
 
   it("serves availability only to hub token holders", async () => {
-    const upstream = await startUpstream(async (request, response) => {
-      await readRequestBody(request);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
-    });
+    const fixture = await createFixture();
 
-    cleanups.push(upstream.close);
-    const fixture = await createFixture({ upstreamUrl: upstream.url });
-
-    const denied = await fixture.host.harness.behavior.fetchHttp(
-      "GET",
-      "/availability",
-      {},
-    );
+    const denied = await fetchPool(fixture, "GET", "/availability", {});
 
     expect(denied.status).toBe(401);
 
-    const allowed = await fixture.host.harness.behavior.fetchHttp(
-      "GET",
-      "/availability",
-      { headers: { "x-omnyo-account-pool-token": fixture.key } },
-    );
+    const allowed = await fetchPool(fixture, "GET", "/availability", {
+      headers: { "x-omnyo-account-pool-token": fixture.key },
+    });
 
     expect(allowed.status).toBe(200);
     expect(await allowed.json()).toEqual({ claude: true, codex: false });
@@ -8036,3 +7653,87 @@ it.each(["codex"] as const)(
     }
   },
 );
+
+describe("Account Pool CLI and schema boundaries", () => {
+  it.each([
+    { switchThreshold: -0.1 },
+    { switchThreshold: 1.5 },
+    { anthropicUpstreamBaseUrl: "ftp://example.com" },
+    { codexUpstreamBaseUrl: "not-a-url" },
+    { parentMode: "invalid" },
+  ])("rejects invalid config update %j over schema and RPC", async (patch) => {
+    expect(accountPoolConfigSetInputSchema.safeParse(patch).success).toBe(
+      false,
+    );
+
+    const fixture = await createFixture();
+    await expect(rpc(fixture, "config.set", patch)).rejects.toThrow();
+  });
+
+  it("rejects unknown CLI flags, missing args, and validates status --json output", async () => {
+    const fixture = await createFixture();
+
+    for (const args of [
+      ["unknown-command"],
+      ["account", "refresh"],
+      ["account", "remove"],
+      ["account", "enable"],
+      ["account", "disable"],
+      ["config", "set", "--switch-threshold", "2"],
+    ]) {
+      const plain = await cli(fixture, args);
+      const json = await cli(fixture, [...args, "--json"]);
+
+      expect(plain.exitCode).not.toBe(0);
+      expect(json.exitCode).not.toBe(0);
+      expect(JSON.parse(json.stdout)).toMatchObject({ ok: false });
+    }
+
+    const status = await cli(fixture, ["status", "--json"]);
+
+    expect(status.exitCode).toBe(0);
+    expect(
+      statusReportSchema.safeParse(JSON.parse(status.stdout)).success,
+    ).toBe(true);
+  });
+
+  it("refuses unknown HTTP routes, unauthenticated requests, and retired Claude provider path", async () => {
+    const fixture = await createFixture();
+
+    const noAuth = await fetchPool(fixture, "POST", "/v1/messages", {
+      body: "{}",
+    });
+
+    expect(noAuth.status).toBe(401);
+
+    const retired = await postPool(fixture, "/retired-claude-pool/v1/messages");
+
+    expect(retired.status).toBe(409);
+
+    const claudeEnv = await fixture.host.harness.behavior.resolveProviderEnv(
+      "claude-code",
+      {
+        threadId: "thr-guard-check",
+        projectId: "proj-1",
+        hostId: "host-1",
+      },
+    );
+
+    expect(claudeEnv).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "ANTHROPIC_BASE_URL" }),
+        expect.objectContaining({ name: "ANTHROPIC_AUTH_TOKEN" }),
+      ]),
+    );
+
+    await expect(
+      rpc(fixture, "account.remove", { id: "missing-account-id" }),
+    ).rejects.toThrow();
+    await expect(
+      rpc(fixture, "account.enable", { id: "missing-account-id" }),
+    ).rejects.toThrow();
+    await expect(
+      rpc(fixture, "account.disable", { id: "missing-account-id" }),
+    ).rejects.toThrow();
+  });
+});

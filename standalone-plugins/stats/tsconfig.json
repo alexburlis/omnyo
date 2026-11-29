@@ -7,9 +7,6 @@
     "jsx": "react-jsx",
     "lib": ["ES2023", "DOM"],
     "types": ["node"],
-    "paths": {
-      "@/*": ["./*"]
-    },
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,

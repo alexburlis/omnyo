@@ -9,88 +9,76 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RuntimePermissionPolicy } from "@omnyo/plugin-sdk/provider-bridge";
-import { experimental_createDeltaAssembler as createDeltaAssembler } from "@omnyo/plugin-sdk/provider-bridge/testing";
-import type {
-  DeltaAssembler,
-  ThreadEvent,
+import {
+  experimental_createDeltaTranslationTestHarness as createDeltaTranslationTestHarness,
+  type ThreadEvent,
 } from "@omnyo/plugin-sdk/provider-bridge/testing";
 import type { ServerNotification as CodexServerNotification } from "./generated/codex-app-server/schema/ServerNotification.js";
 import type { Turn } from "./generated/codex-app-server/schema/v2/Turn.js";
-import {
-  createCodexEventTranslator,
-  type CodexEventTranslator,
-} from "./translator.js";
+import { createCodexEventTranslator } from "./translator.js";
 import { turnScope } from "./event-scope.test-support.js";
 
 const THREAD_ID = "t-codex-translator";
 
-const ENTROPY = "cxt-test";
-
-function codexEvent<M extends CodexServerNotification["method"]>(
+const codexEvent = <M extends CodexServerNotification["method"]>(
   method: M,
   params: Extract<CodexServerNotification, { method: M }>["params"],
-) {
-  return { jsonrpc: "2.0" as const, method, params };
+) => ({ jsonrpc: "2.0" as const, method, params });
+
+const codexTurn = (
+  id: string,
+  status: Turn["status"],
+  error: Turn["error"] = null,
+): Turn => ({
+  id,
+  items: [],
+  itemsView: "full",
+  status,
+  error,
+  startedAt: 0,
+  completedAt: null,
+  durationMs: null,
+});
+
+const turnStarted = (id: string, threadId = "root-provider-thread") =>
+  codexEvent("turn/started", { threadId, turn: codexTurn(id, "inProgress") });
+
+const turnCompleted = (
+  id: string,
+  threadId = "root-provider-thread",
+  status: Turn["status"] = "completed",
+) => codexEvent("turn/completed", { threadId, turn: codexTurn(id, status) });
+
+function createTranslator() {
+  return createCodexEventTranslator({ additionalWorkspaceWriteRoots: [] });
 }
 
-function codexTurn(args: {
-  id: string;
-  status: Turn["status"];
-  error: Turn["error"];
-}): Turn {
-  return {
-    id: args.id,
-    items: [],
-    itemsView: "full",
-    status: args.status,
-    error: args.error,
-    startedAt: 0,
-    completedAt: null,
-    durationMs: null,
-  };
-}
-
-interface CodexTranslatorHarness {
-  assembler: DeltaAssembler;
-  translator: CodexEventTranslator;
-  translate(
-    event: Parameters<CodexEventTranslator["translateEvent"]>[0],
-  ): ThreadEvent[];
-  turnId(codexTurnId: string): string;
-  itemId(codexItemId: string): string;
-}
-
-function createHarness(
-  translator = createCodexEventTranslator({
-    additionalWorkspaceWriteRoots: [],
-  }),
-): CodexTranslatorHarness {
-  const assembler = createDeltaAssembler({
+function createHarness(translator = createTranslator()) {
+  const base = createDeltaTranslationTestHarness<
+    Parameters<typeof translator.translateEvent>[0]
+  >({
     providerId: "codex",
-    entropyPrefix: ENTROPY,
-    textDeltaFlushMs: 0,
+    threadId: THREAD_ID,
+    translate: (event) => translator.translateEvent(event),
   });
+
+  const assembler = base.createAssembler();
 
   return {
     assembler,
     translator,
-    translate(event) {
-      return assembler.assemble({
+    translate: (
+      event: Parameters<typeof translator.translateEvent>[0],
+    ): ThreadEvent[] =>
+      assembler.assemble({
         threadId: THREAD_ID,
         deltas: translator.translateEvent(event),
-      });
-    },
-    turnId(codexTurnId) {
-      return assembler.getAppTurnId(THREAD_ID, codexTurnId) ?? "";
-    },
-    itemId(codexItemId) {
-      return assembler.getAppItemId(THREAD_ID, codexItemId) ?? "";
-    },
+      }),
+    turnId: (codexTurnId: string) =>
+      assembler.getAppTurnId(THREAD_ID, codexTurnId) ?? "",
+    itemId: (codexItemId: string) =>
+      assembler.getAppItemId(THREAD_ID, codexItemId) ?? "",
   };
-}
-
-function createTranslator() {
-  return createCodexEventTranslator({ additionalWorkspaceWriteRoots: [] });
 }
 
 const WORKSPACE_ASK_OPTIONS = {
@@ -134,9 +122,7 @@ function createLinkedWorktreeFixture(): LinkedWorktreeFixture {
   writeFileSync(path.join(gitDir, "HEAD"), `ref: ${headRef}\n`);
 
   return {
-    cleanup() {
-      rmSync(rootPath, { recursive: true, force: true });
-    },
+    cleanup: () => rmSync(rootPath, { recursive: true, force: true }),
     expectedWritableRoots: [
       gitDir,
       path.join(commonDir, "objects"),
@@ -149,13 +135,10 @@ function createLinkedWorktreeFixture(): LinkedWorktreeFixture {
   };
 }
 
-function unlinkWorkspaceGitDir(fixture: LinkedWorktreeFixture): void {
+const unlinkWorkspaceGitDir = (fixture: LinkedWorktreeFixture) =>
   writeFileSync(path.join(fixture.workspacePath, ".git"), "gitdir: /\n");
-}
 
-function dedupeRoots(roots: readonly string[]): string[] {
-  return [...new Set(roots)];
-}
+const dedupeRoots = (roots: readonly string[]) => [...new Set(roots)];
 
 const SANDBOX_CONTROL = {
   kind: "sandbox",
@@ -216,17 +199,14 @@ describe("codex workspace-write git-root staging", () => {
       expect(prepared.config).toMatchObject({
         "sandbox_workspace_write.writable_roots": fixture.expectedWritableRoots,
       });
-
       expect(translator.getThreadGitWritableRoots("omnyo-thread-1")).toEqual(
         [],
       );
-
       translator.activateThreadGitWritableRoots({
         providerThreadId: "codex-thread-1",
         threadId: "omnyo-thread-1",
       });
       unlinkWorkspaceGitDir(fixture);
-
       expect(translator.getThreadGitWritableRoots("omnyo-thread-1")).toEqual(
         fixture.expectedWritableRoots,
       );
@@ -264,12 +244,10 @@ describe("codex workspace-write git-root staging", () => {
           ...fixture.expectedWritableRoots,
         ]),
       });
-
       translator.activateThreadGitWritableRoots({
         providerThreadId: "codex-thread-1",
         threadId: "omnyo-thread-1",
       });
-
       expect(translator.getThreadGitWritableRoots("omnyo-thread-1")).toEqual(
         fixture.expectedWritableRoots,
       );
@@ -307,11 +285,9 @@ describe("codex workspace-write git-root staging", () => {
         providerThreadId: "codex-thread-1",
         threadId: "omnyo-thread-1",
       });
-
       translator.translateEvent(
         codexEvent("thread/closed", { threadId: "codex-thread-1" }),
       );
-
       expect(translator.getThreadGitWritableRoots("omnyo-thread-1")).toEqual(
         [],
       );
@@ -325,13 +301,13 @@ describe("codex workspace-write git-root staging", () => {
   });
 });
 
-function rawShellCall(args: {
+const rawShellCall = (args: {
   callId: string;
   providerThreadId: string;
   toolName?: string;
   turnId: string;
-}) {
-  return codexEvent("rawResponseItem/completed", {
+}) =>
+  codexEvent("rawResponseItem/completed", {
     threadId: args.providerThreadId,
     turnId: args.turnId,
     item: {
@@ -341,15 +317,14 @@ function rawShellCall(args: {
       call_id: args.callId,
     },
   });
-}
 
-function rawShellOutput(args: {
+const rawShellOutput = (args: {
   callId: string;
   output: string;
   providerThreadId: string;
   turnId: string;
-}) {
-  return codexEvent("rawResponseItem/completed", {
+}) =>
+  codexEvent("rawResponseItem/completed", {
     threadId: args.providerThreadId,
     turnId: args.turnId,
     item: {
@@ -358,15 +333,14 @@ function rawShellOutput(args: {
       output: args.output,
     },
   });
-}
 
-function completedCommand(args: {
+const completedCommand = (args: {
   aggregatedOutput: string;
   callId: string;
   providerThreadId: string;
   turnId: string;
-}) {
-  return codexEvent("item/completed", {
+}) =>
+  codexEvent("item/completed", {
     threadId: args.providerThreadId,
     turnId: args.turnId,
     completedAtMs: 0,
@@ -386,14 +360,13 @@ function completedCommand(args: {
       durationMs: 150,
     },
   });
-}
 
 function publishedCommandOutput(args: {
   providerAggregatedOutput: string;
   rawOutput: string;
   toolName?: string;
 }): string | undefined {
-  const harness = createHarness();
+  const h = createHarness();
 
   const call = {
     callId: "cmd-1",
@@ -402,29 +375,28 @@ function publishedCommandOutput(args: {
     toolName: args.toolName,
   };
 
-  harness.translate(rawShellCall(call));
-  harness.translate(rawShellOutput({ ...call, output: args.rawOutput }));
+  h.translate(rawShellCall(call));
+  h.translate(rawShellOutput({ ...call, output: args.rawOutput }));
 
-  const events = harness.translate(
-    completedCommand({
-      ...call,
-      aggregatedOutput: args.providerAggregatedOutput,
-    }),
-  );
+  const completed = h
+    .translate(
+      completedCommand({
+        ...call,
+        aggregatedOutput: args.providerAggregatedOutput,
+      }),
+    )
+    .find(
+      (e) =>
+        e.type === "item/completed" &&
+        e.item.type === "commandExecution" &&
+        e.item.id === h.itemId("cmd-1"),
+    );
 
-  const completed = events.find(
-    (event) =>
-      event.type === "item/completed" &&
-      event.item.type === "commandExecution" &&
-      event.item.id === harness.itemId("cmd-1"),
-  );
-
-  if (completed?.type !== "item/completed") {
-    throw new Error("Expected a completed commandExecution event");
-  }
-
-  if (completed.item.type !== "commandExecution") {
-    throw new Error("Expected a commandExecution item");
+  if (
+    completed?.type !== "item/completed" ||
+    completed.item.type !== "commandExecution"
+  ) {
+    throw new Error("Expected a completed commandExecution item");
   }
 
   return completed.item.aggregatedOutput;
@@ -502,40 +474,40 @@ describe("codex raw shell command-output recovery", () => {
   );
 
   it("repairs concurrent command executions independently", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
     const commands = [
       { callId: "cmd-a", output: "A-1\nA-2\nA-3\n", truncated: "A-2\nA-3\n" },
       { callId: "cmd-b", output: "B-1\nB-2\nB-3\n", truncated: "B-2\nB-3\n" },
     ];
 
-    for (const command of commands) {
-      harness.translate(
+    for (const c of commands) {
+      h.translate(
         rawShellCall({
-          callId: command.callId,
+          callId: c.callId,
           providerThreadId: "t1",
           turnId: "turn-1",
         }),
       );
     }
 
-    for (const command of commands) {
-      harness.translate(
+    for (const c of commands) {
+      h.translate(
         rawShellOutput({
-          callId: command.callId,
-          output: `Output:\n${command.output}`,
+          callId: c.callId,
+          output: `Output:\n${c.output}`,
           providerThreadId: "t1",
           turnId: "turn-1",
         }),
       );
     }
 
-    for (const command of commands) {
+    for (const c of commands) {
       expect(
-        harness.translate(
+        h.translate(
           completedCommand({
-            aggregatedOutput: command.truncated,
-            callId: command.callId,
+            aggregatedOutput: c.truncated,
+            callId: c.callId,
             providerThreadId: "t1",
             turnId: "turn-1",
           }),
@@ -543,11 +515,11 @@ describe("codex raw shell command-output recovery", () => {
       ).toContainEqual(
         expect.objectContaining({
           type: "item/completed",
-          scope: turnScope(harness.turnId("turn-1")),
+          scope: turnScope(h.turnId("turn-1")),
           item: expect.objectContaining({
             type: "commandExecution",
-            id: harness.itemId(command.callId),
-            aggregatedOutput: command.output,
+            id: h.itemId(c.callId),
+            aggregatedOutput: c.output,
           }),
         }),
       );
@@ -555,17 +527,17 @@ describe("codex raw shell command-output recovery", () => {
   });
 
   it("keeps a thread's captured output when a different thread completes a turn", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
     for (const suffix of ["a", "b"]) {
-      harness.translate(
+      h.translate(
         rawShellCall({
           callId: `cmd-${suffix}`,
           providerThreadId: `thread-${suffix}`,
           turnId: `turn-${suffix}`,
         }),
       );
-      harness.translate(
+      h.translate(
         rawShellOutput({
           callId: `cmd-${suffix}`,
           output: `Output:\n${suffix.toUpperCase()}-1\n${suffix.toUpperCase()}-2\n`,
@@ -575,15 +547,9 @@ describe("codex raw shell command-output recovery", () => {
       );
     }
 
-    harness.translate(
-      codexEvent("turn/completed", {
-        threadId: "thread-a",
-        turn: codexTurn({ id: "turn-a", status: "completed", error: null }),
-      }),
-    );
-
+    h.translate(turnCompleted("turn-a", "thread-a"));
     expect(
-      harness.translate(
+      h.translate(
         completedCommand({
           aggregatedOutput: "B-2\n",
           callId: "cmd-b",
@@ -594,10 +560,10 @@ describe("codex raw shell command-output recovery", () => {
     ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("turn-b")),
+        scope: turnScope(h.turnId("turn-b")),
         item: expect.objectContaining({
           type: "commandExecution",
-          id: harness.itemId("cmd-b"),
+          id: h.itemId("cmd-b"),
           aggregatedOutput: "B-1\nB-2\n",
         }),
       }),
@@ -605,16 +571,16 @@ describe("codex raw shell command-output recovery", () => {
   });
 
   it("drops recovered output state when the thread closes", () => {
-    const harness = createHarness();
-    harness.translate(
+    const h = createHarness();
+    h.translate(
       rawShellCall({
         callId: "cmd-a",
         providerThreadId: "thread-a",
         turnId: "turn-a",
       }),
     );
-    harness.translate(codexEvent("thread/closed", { threadId: "thread-a" }));
-    harness.translate(
+    h.translate(codexEvent("thread/closed", { threadId: "thread-a" }));
+    h.translate(
       rawShellOutput({
         callId: "cmd-a",
         output: "Output:\nSTALE\n",
@@ -622,9 +588,8 @@ describe("codex raw shell command-output recovery", () => {
         turnId: "turn-a",
       }),
     );
-
     expect(
-      harness.translate(
+      h.translate(
         completedCommand({
           aggregatedOutput: "provider output\n",
           callId: "cmd-a",
@@ -635,10 +600,10 @@ describe("codex raw shell command-output recovery", () => {
     ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("turn-a")),
+        scope: turnScope(h.turnId("turn-a")),
         item: expect.objectContaining({
           type: "commandExecution",
-          id: harness.itemId("cmd-a"),
+          id: h.itemId("cmd-a"),
           aggregatedOutput: "provider output\n",
         }),
       }),
@@ -654,17 +619,15 @@ describe("codex command output capture across reordering", () => {
   };
 
   it("defers a completed command until the later raw shell result arrives", () => {
-    const harness = createHarness();
-    harness.translate(rawShellCall(shellCall));
-
+    const h = createHarness();
+    h.translate(rawShellCall(shellCall));
     expect(
-      harness.translate(
+      h.translate(
         completedCommand({ ...shellCall, aggregatedOutput: "OUT-2\nOUT-3\n" }),
       ),
     ).toEqual([]);
-
     expect(
-      harness.translate(
+      h.translate(
         rawShellOutput({
           ...shellCall,
           output: "Output:\nOUT-1\nOUT-2\nOUT-3\n",
@@ -673,10 +636,10 @@ describe("codex command output capture across reordering", () => {
     ).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         item: expect.objectContaining({
           type: "commandExecution",
-          id: harness.itemId("cmd-1"),
+          id: h.itemId("cmd-1"),
           aggregatedOutput: "OUT-1\nOUT-2\nOUT-3\n",
         }),
       }),
@@ -684,10 +647,10 @@ describe("codex command output capture across reordering", () => {
   });
 
   it("releases a deferred command before turn completion when no raw result arrives", () => {
-    const harness = createHarness();
-    harness.translate(rawShellCall(shellCall));
+    const h = createHarness();
+    h.translate(rawShellCall(shellCall));
     expect(
-      harness.translate(
+      h.translate(
         completedCommand({
           ...shellCall,
           aggregatedOutput: "provider output\n",
@@ -695,22 +658,13 @@ describe("codex command output capture across reordering", () => {
       ),
     ).toEqual([]);
 
-    const completedEvents = harness.translate(
-      codexEvent("turn/completed", {
-        threadId: "t1",
-        turn: codexTurn({ id: "turn-1", status: "completed", error: null }),
-      }),
-    );
-
-    expect(completedEvents.map((event) => event.type)).toEqual([
+    const completedEvents = h.translate(turnCompleted("turn-1", "t1"));
+    expect(completedEvents.map((e) => e.type)).toEqual([
       "item/completed",
       "turn/completed",
     ]);
     expect(completedEvents[0]).toMatchObject({
-      item: {
-        id: harness.itemId("cmd-1"),
-        aggregatedOutput: "provider output\n",
-      },
+      item: { id: h.itemId("cmd-1"), aggregatedOutput: "provider output\n" },
     });
   });
 });
@@ -718,12 +672,12 @@ describe("codex command output capture across reordering", () => {
 describe("codex subagent activity correlation", () => {
   const rootProviderThreadId = "root-provider-thread";
 
-  function rawCollaborationCall(args: {
+  const rawCollaborationCall = (args: {
     callId: string;
     name: "followup_task" | "send_message";
     turnId?: string;
-  }) {
-    return codexEvent("rawResponseItem/completed", {
+  }) =>
+    codexEvent("rawResponseItem/completed", {
       threadId: rootProviderThreadId,
       turnId: args.turnId ?? "parent-turn",
       item: {
@@ -733,54 +687,34 @@ describe("codex subagent activity correlation", () => {
         call_id: args.callId,
       },
     });
-  }
 
-  function subAgentActivity(args: {
+  const subAgentActivity = (args: {
     agentThreadId?: string;
     id: string;
     kind: "started" | "interacted" | "interrupted" | "completed";
     threadId?: string;
     turnId?: string;
-  }) {
-    const agentThreadId = args.agentThreadId ?? "agent-thread-1";
-
-    return {
-      jsonrpc: "2.0" as const,
-      method: "item/completed",
-      params: {
-        threadId: args.threadId ?? rootProviderThreadId,
-        turnId: args.turnId ?? "parent-turn",
-        item: {
-          type: "subAgentActivity",
-          id: args.id,
-          kind: args.kind,
-          agentThreadId,
-          agentPath: "/root/lifecycle_child",
-        },
+  }) => ({
+    jsonrpc: "2.0" as const,
+    method: "item/completed",
+    params: {
+      threadId: args.threadId ?? rootProviderThreadId,
+      turnId: args.turnId ?? "parent-turn",
+      item: {
+        type: "subAgentActivity",
+        id: args.id,
+        kind: args.kind,
+        agentThreadId: args.agentThreadId ?? "agent-thread-1",
+        agentPath: "/root/lifecycle_child",
       },
-    };
-  }
-
-  function childTurnStarted(id: string, threadId = rootProviderThreadId) {
-    return codexEvent("turn/started", {
-      threadId,
-      turn: codexTurn({ id, status: "inProgress", error: null }),
-    });
-  }
-
-  function childTurnCompleted(id: string, threadId = rootProviderThreadId) {
-    return codexEvent("turn/completed", {
-      threadId,
-      turn: codexTurn({ id, status: "completed", error: null }),
-    });
-  }
+    },
+  });
 
   it("consumes completion activity notifications without duplicating the finished agent", () => {
-    const harness = createHarness();
-    harness.translate(subAgentActivity({ id: "spawn-1", kind: "started" }));
-    harness.translate(childTurnStarted("child-turn-1"));
-    const settled = harness.translate(childTurnCompleted("child-turn-1"));
-    expect(settled).toContainEqual(
+    const h = createHarness();
+    h.translate(subAgentActivity({ id: "spawn-1", kind: "started" }));
+    h.translate(turnStarted("child-turn-1"));
+    expect(h.translate(turnCompleted("child-turn-1"))).toContainEqual(
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
@@ -795,27 +729,22 @@ describe("codex subagent activity correlation", () => {
       kind: "completed",
     });
 
-    expect(
-      harness.translate({ ...completion, method: "item/started" }),
-    ).toEqual([]);
-    expect(harness.translate(completion)).toEqual([]);
-    expect(harness.translate(completion)).toEqual([]);
+    expect(h.translate({ ...completion, method: "item/started" })).toEqual([]);
+    expect(h.translate(completion)).toEqual([]);
+    expect(h.translate(completion)).toEqual([]);
   });
 
   it("materializes subagent activity as a nested delegation lifecycle", () => {
-    const harness = createHarness();
-
+    const h = createHarness();
     expect(
-      harness.translate(
-        subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-      ),
+      h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" })),
     ).toEqual([
       expect.objectContaining({
         type: "item/started",
-        scope: turnScope(harness.turnId("parent-turn")),
+        scope: turnScope(h.turnId("parent-turn")),
         item: {
           type: "delegation",
-          id: harness.itemId("subagent-call-1"),
+          id: h.itemId("subagent-call-1"),
           childRef: "agent-thread-1",
           label: "/root/lifecycle_child",
           status: "pending",
@@ -829,22 +758,20 @@ describe("codex subagent activity correlation", () => {
       }),
     ]);
 
-    expect(harness.translate(childTurnStarted("child-turn-1"))).toContainEqual(
+    expect(h.translate(turnStarted("child-turn-1"))).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("child-turn-1")),
-        parentToolCallId: harness.itemId("subagent-call-1"),
+        scope: turnScope(h.turnId("child-turn-1")),
+        parentToolCallId: h.itemId("subagent-call-1"),
       }),
     );
-
     expect(
-      harness.translate(
+      h.translate(
         subAgentActivity({ id: "interaction-1", kind: "interacted" }),
       ),
     ).toEqual([]);
-
     expect(
-      harness.translate(
+      h.translate(
         codexEvent("item/completed", {
           threadId: rootProviderThreadId,
           turnId: "child-turn-1",
@@ -864,23 +791,22 @@ describe("codex subagent activity correlation", () => {
       expect.objectContaining({
         type: "item/completed",
         item: expect.objectContaining({
-          id: harness.itemId("child-message-1"),
-          parentToolCallId: harness.itemId("subagent-call-1"),
+          id: h.itemId("child-message-1"),
+          parentToolCallId: h.itemId("subagent-call-1"),
         }),
       }),
     );
-
-    expect(harness.translate(childTurnCompleted("child-turn-1"))).toEqual([
+    expect(h.translate(turnCompleted("child-turn-1"))).toEqual([
       expect.objectContaining({
         type: "turn/completed",
-        scope: turnScope(harness.turnId("child-turn-1")),
+        scope: turnScope(h.turnId("child-turn-1")),
       }),
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("parent-turn")),
+        scope: turnScope(h.turnId("parent-turn")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("subagent-call-1"),
+          id: h.itemId("subagent-call-1"),
           childRef: "agent-thread-1",
           status: "completed",
         }),
@@ -889,22 +815,19 @@ describe("codex subagent activity correlation", () => {
   });
 
   it("opens a new delegation in the follow-up's turn when a completed subagent is interacted with again", () => {
-    const harness = createHarness();
-    harness.translate(
-      subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-    );
-
-    expect(harness.translate(childTurnStarted("child-turn-1"))).toContainEqual(
+    const h = createHarness();
+    h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
+    expect(h.translate(turnStarted("child-turn-1"))).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("child-turn-1")),
-        parentToolCallId: harness.itemId("subagent-call-1"),
+        scope: turnScope(h.turnId("child-turn-1")),
+        parentToolCallId: h.itemId("subagent-call-1"),
       }),
     );
-    harness.translate(childTurnCompleted("child-turn-1"));
+    h.translate(turnCompleted("child-turn-1"));
 
     expect(
-      harness.translate(
+      h.translate(
         subAgentActivity({
           id: "interaction-1",
           kind: "interacted",
@@ -912,39 +835,33 @@ describe("codex subagent activity correlation", () => {
         }),
       ),
     ).toEqual([]);
-
-    expect(harness.translate(childTurnStarted("child-turn-2"))).toEqual([
+    expect(h.translate(turnStarted("child-turn-2"))).toEqual([
       expect.objectContaining({
         type: "item/started",
-        scope: turnScope(harness.turnId("parent-turn-2")),
+        scope: turnScope(h.turnId("parent-turn-2")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("interaction-1"),
+          id: h.itemId("interaction-1"),
           status: "pending",
         }),
       }),
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("child-turn-2")),
-        parentToolCallId: harness.itemId("interaction-1"),
+        scope: turnScope(h.turnId("child-turn-2")),
+        parentToolCallId: h.itemId("interaction-1"),
       }),
     ]);
-
-    const resumedTurnCompleted = harness.translate(
-      childTurnCompleted("child-turn-2"),
-    );
-
-    expect(resumedTurnCompleted).toEqual([
+    expect(h.translate(turnCompleted("child-turn-2"))).toEqual([
       expect.objectContaining({
         type: "turn/completed",
-        scope: turnScope(harness.turnId("child-turn-2")),
+        scope: turnScope(h.turnId("child-turn-2")),
       }),
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("parent-turn-2")),
+        scope: turnScope(h.turnId("parent-turn-2")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("interaction-1"),
+          id: h.itemId("interaction-1"),
           status: "completed",
         }),
       }),
@@ -954,15 +871,13 @@ describe("codex subagent activity correlation", () => {
   it.each(["before", "after"] as const)(
     "keeps a resumed child nested when follow-up activity arrives %s its turn start",
     (activityOrder) => {
-      const harness = createHarness();
+      const h = createHarness();
       const childThreadId = "agent-thread-1";
-      harness.translate(childTurnStarted("parent-turn"));
-      harness.translate(
-        subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-      );
-      harness.translate(childTurnStarted("child-turn-1", childThreadId));
-      harness.translate(childTurnCompleted("child-turn-1", childThreadId));
-      harness.translate(
+      h.translate(turnStarted("parent-turn"));
+      h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
+      h.translate(turnStarted("child-turn-1", childThreadId));
+      h.translate(turnCompleted("child-turn-1", childThreadId));
+      h.translate(
         rawCollaborationCall({ callId: "resume-call", name: "followup_task" }),
       );
 
@@ -972,68 +887,59 @@ describe("codex subagent activity correlation", () => {
       });
 
       if (activityOrder === "before") {
-        harness.translate(activity);
+        h.translate(activity);
       }
 
-      const started = harness.translate(
-        childTurnStarted("child-turn-2", childThreadId),
-      );
+      const started = h.translate(turnStarted("child-turn-2", childThreadId));
 
       const activityEvents =
-        activityOrder === "after" ? harness.translate(activity) : [];
+        activityOrder === "after" ? h.translate(activity) : [];
 
-      const completed = harness.translate(
-        childTurnCompleted("child-turn-2", childThreadId),
+      const completed = h.translate(
+        turnCompleted("child-turn-2", childThreadId),
       );
 
       expect(started).toContainEqual(
         expect.objectContaining({
           type: "turn/started",
-          scope: turnScope(harness.turnId("child-turn-2")),
+          scope: turnScope(h.turnId("child-turn-2")),
           parentToolCallId: expect.any(String),
         }),
       );
       expect(completed).toEqual([
         expect.objectContaining({
           type: "turn/completed",
-          scope: turnScope(harness.turnId("child-turn-2")),
+          scope: turnScope(h.turnId("child-turn-2")),
         }),
         expect.objectContaining({
           type: "item/completed",
           item: expect.objectContaining({
             type: "delegation",
-            id: harness.itemId("resume-call"),
+            id: h.itemId("resume-call"),
             status: "completed",
           }),
         }),
       ]);
       expect(
         [...started, ...activityEvents, ...completed].filter(
-          (event) => event.type === "turn/started" && !event.parentToolCallId,
+          (e) => e.type === "turn/started" && !e.parentToolCallId,
         ),
       ).toEqual([]);
     },
   );
 
   it("links an unknown resumed subagent from the raw followup intent after translator restart", () => {
-    const harness = createHarness();
-
+    const h = createHarness();
     expect(
-      harness.translate(
-        rawCollaborationCall({
-          callId: "message-call",
-          name: "send_message",
-        }),
+      h.translate(
+        rawCollaborationCall({ callId: "message-call", name: "send_message" }),
       ),
     ).toEqual([]);
     expect(
-      harness.translate(
-        subAgentActivity({ id: "message-call", kind: "interacted" }),
-      ),
+      h.translate(subAgentActivity({ id: "message-call", kind: "interacted" })),
     ).toEqual([]);
-
     expect(
-      harness.translate(
+      h.translate(
         rawCollaborationCall({
           callId: "followup-call",
           name: "followup_task",
@@ -1041,91 +947,78 @@ describe("codex subagent activity correlation", () => {
       ),
     ).toEqual([]);
     expect(
-      harness.translate(
+      h.translate(
         subAgentActivity({ id: "followup-call", kind: "interacted" }),
       ),
     ).toEqual([
       expect.objectContaining({
         type: "item/started",
-        scope: turnScope(harness.turnId("parent-turn")),
+        scope: turnScope(h.turnId("parent-turn")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("followup-call"),
+          id: h.itemId("followup-call"),
           childRef: "agent-thread-1",
           status: "pending",
         }),
       }),
     ]);
-
-    expect(
-      harness.translate(childTurnStarted("resumed-child-turn")),
-    ).toContainEqual(
+    expect(h.translate(turnStarted("resumed-child-turn"))).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("resumed-child-turn")),
-        parentToolCallId: harness.itemId("followup-call"),
+        scope: turnScope(h.turnId("resumed-child-turn")),
+        parentToolCallId: h.itemId("followup-call"),
       }),
     );
   });
 
   it("does not reopen a known terminal subagent for send_message", () => {
-    const harness = createHarness();
-    harness.translate(
-      subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-    );
-    harness.translate(childTurnStarted("child-turn-1"));
-    harness.translate(childTurnCompleted("child-turn-1"));
-
-    harness.translate(
+    const h = createHarness();
+    h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
+    h.translate(turnStarted("child-turn-1"));
+    h.translate(turnCompleted("child-turn-1"));
+    h.translate(
       rawCollaborationCall({ callId: "message-call", name: "send_message" }),
     );
     expect(
-      harness.translate(
-        subAgentActivity({ id: "message-call", kind: "interacted" }),
-      ),
+      h.translate(subAgentActivity({ id: "message-call", kind: "interacted" })),
     ).toEqual([]);
-
     expect(
-      harness.translator.prepareTurnStart({
+      h.translator.prepareTurnStart({
         clientRequestId: "creq_after_message",
         providerThreadId: rootProviderThreadId,
       }),
     ).not.toBeNull();
 
-    const nextRootTurn = harness
-      .translate(childTurnStarted("next-root-turn"))
-      .find((event) => event.type === "turn/started");
+    const nextRootTurn = h
+      .translate(turnStarted("next-root-turn"))
+      .find((e) => e.type === "turn/started");
 
     expect(nextRootTurn).not.toHaveProperty("parentToolCallId");
   });
 
   it("links a rawless resumed subagent when its child turn starts", () => {
-    const harness = createHarness();
-
+    const h = createHarness();
     expect(
-      harness.translate(
+      h.translate(
         subAgentActivity({ id: "rawless-followup", kind: "interacted" }),
       ),
     ).toEqual([]);
 
-    const resumedEvents = harness.translate(
-      childTurnStarted("rawless-child-turn"),
-    );
-
+    const resumedEvents = h.translate(turnStarted("rawless-child-turn"));
     expect(resumedEvents).toEqual([
       expect.objectContaining({
         type: "item/started",
-        scope: turnScope(harness.turnId("parent-turn")),
+        scope: turnScope(h.turnId("parent-turn")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("rawless-followup"),
+          id: h.itemId("rawless-followup"),
           childRef: "agent-thread-1",
         }),
       }),
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("rawless-child-turn")),
-        parentToolCallId: harness.itemId("rawless-followup"),
+        scope: turnScope(h.turnId("rawless-child-turn")),
+        parentToolCallId: h.itemId("rawless-followup"),
       }),
     ]);
     expect(resumedEvents[0]).not.toHaveProperty("parentToolCallId");
@@ -1133,93 +1026,86 @@ describe("codex subagent activity correlation", () => {
   });
 
   it("keeps root input correlation independent from a rawless resumed child thread", () => {
-    const harness = createHarness();
-
+    const h = createHarness();
     expect(
-      harness.translate(
+      h.translate(
         subAgentActivity({ id: "rawless-followup", kind: "interacted" }),
       ),
     ).toEqual([]);
-
     expect(
-      harness.translate(
-        childTurnStarted("rawless-child-turn", "agent-thread-1"),
-      ),
+      h.translate(turnStarted("rawless-child-turn", "agent-thread-1")),
     ).toEqual([
       expect.objectContaining({
         type: "item/started",
-        scope: turnScope(harness.turnId("parent-turn")),
+        scope: turnScope(h.turnId("parent-turn")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("rawless-followup"),
+          id: h.itemId("rawless-followup"),
           childRef: "agent-thread-1",
         }),
       }),
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("rawless-child-turn")),
-        parentToolCallId: harness.itemId("rawless-followup"),
+        scope: turnScope(h.turnId("rawless-child-turn")),
+        parentToolCallId: h.itemId("rawless-followup"),
       }),
     ]);
 
-    harness.translate(childTurnCompleted("parent-turn"));
+    h.translate(turnCompleted("parent-turn"));
     expect(
-      harness.translator.prepareTurnStart({
+      h.translator.prepareTurnStart({
         clientRequestId: "creq_while_child_running",
         providerThreadId: rootProviderThreadId,
       }),
     ).not.toBeNull();
 
-    const rootEvents = harness.translate(childTurnStarted("next-root-turn"));
+    const rootEvents = h.translate(turnStarted("next-root-turn"));
     expect(rootEvents).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("next-root-turn")),
+        scope: turnScope(h.turnId("next-root-turn")),
       }),
     );
     expect(rootEvents).toContainEqual(
       expect.objectContaining({
         type: "turn/input/accepted",
-        scope: turnScope(harness.turnId("next-root-turn")),
+        scope: turnScope(h.turnId("next-root-turn")),
         clientRequestId: "creq_while_child_running",
       }),
     );
     expect(
-      rootEvents.find((event) => event.type === "turn/started"),
+      rootEvents.find((e) => e.type === "turn/started"),
     ).not.toHaveProperty("parentToolCallId");
-
     expect(
-      harness
-        .translate(childTurnCompleted("rawless-child-turn", "agent-thread-1"))
-        .map((event) => event.type),
+      h
+        .translate(turnCompleted("rawless-child-turn", "agent-thread-1"))
+        .map((e) => e.type),
     ).toEqual(["turn/completed", "item/completed"]);
   });
 
   it("discards a rawless message interaction at its parent boundary", () => {
-    const harness = createHarness();
+    const h = createHarness();
     expect(
-      harness.translate(
+      h.translate(
         subAgentActivity({ id: "rawless-message", kind: "interacted" }),
       ),
     ).toEqual([]);
-    harness.translate(childTurnCompleted("parent-turn"));
-
-    harness.translator.prepareTurnStart({
+    h.translate(turnCompleted("parent-turn"));
+    h.translator.prepareTurnStart({
       clientRequestId: "creq_after_rawless_message",
       providerThreadId: rootProviderThreadId,
     });
-
-    const nextRootTurn = harness
-      .translate(childTurnStarted("next-root-after-message"))
-      .find((event) => event.type === "turn/started");
-
-    expect(nextRootTurn).not.toHaveProperty("parentToolCallId");
+    expect(
+      h
+        .translate(turnStarted("next-root-after-message"))
+        .find((e) => e.type === "turn/started"),
+    ).not.toHaveProperty("parentToolCallId");
   });
 
   it("does not attach a rawless message to an unrelated multiplexed child", () => {
-    const harness = createHarness();
+    const h = createHarness();
     expect(
-      harness.translate(
+      h.translate(
         subAgentActivity({
           agentThreadId: "message-target-thread",
           id: "rawless-message",
@@ -1228,7 +1114,7 @@ describe("codex subagent activity correlation", () => {
       ),
     ).toEqual([]);
 
-    harness.translate(
+    h.translate(
       subAgentActivity({
         agentThreadId: "unrelated-agent-thread",
         id: "unrelated-subagent-call",
@@ -1236,54 +1122,48 @@ describe("codex subagent activity correlation", () => {
       }),
     );
 
-    const unrelatedChild = harness
-      .translate(childTurnStarted("unrelated-child-turn"))
-      .find((event) => event.type === "turn/started");
+    const unrelatedChild = h
+      .translate(turnStarted("unrelated-child-turn"))
+      .find((e) => e.type === "turn/started");
 
     expect(unrelatedChild).toEqual(
       expect.objectContaining({
         type: "turn/started",
-        parentToolCallId: harness.itemId("unrelated-subagent-call"),
+        parentToolCallId: h.itemId("unrelated-subagent-call"),
       }),
     );
     expect(unrelatedChild).not.toHaveProperty(
       "parentToolCallId",
-      harness.itemId("rawless-message"),
+      h.itemId("rawless-message"),
     );
 
-    harness.translate(childTurnCompleted("unrelated-child-turn"));
-    harness.translate(childTurnCompleted("parent-turn"));
+    h.translate(turnCompleted("unrelated-child-turn"));
+    h.translate(turnCompleted("parent-turn"));
     expect(
-      harness.translator.prepareTurnStart({
+      h.translator.prepareTurnStart({
         clientRequestId: "creq_after_unrelated_child",
         providerThreadId: rootProviderThreadId,
       }),
     ).not.toBeNull();
-
-    const nextRootTurn = harness
-      .translate(childTurnStarted("next-root-after-unrelated-child"))
-      .find((event) => event.type === "turn/started");
-
-    expect(nextRootTurn).not.toHaveProperty("parentToolCallId");
+    expect(
+      h
+        .translate(turnStarted("next-root-after-unrelated-child"))
+        .find((e) => e.type === "turn/started"),
+    ).not.toHaveProperty("parentToolCallId");
   });
 
   it("preserves the parent link across queued follow-up resumes", () => {
-    const harness = createHarness();
-    harness.translate(
-      subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-    );
-    harness.translate(childTurnStarted("child-turn-1"));
-    harness.translate(childTurnCompleted("child-turn-1"));
-
+    const h = createHarness();
+    h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
+    h.translate(turnStarted("child-turn-1"));
+    h.translate(turnCompleted("child-turn-1"));
     expect(
-      harness
-        .translate(
-          subAgentActivity({ id: "interaction-1", kind: "interacted" }),
-        )
-        .map((event) => event.type),
+      h.translate(
+        subAgentActivity({ id: "interaction-1", kind: "interacted" }),
+      ),
     ).toEqual([]);
     expect(
-      harness.translate(
+      h.translate(
         subAgentActivity({ id: "interaction-2", kind: "interacted" }),
       ),
     ).toEqual([]);
@@ -1291,9 +1171,7 @@ describe("codex subagent activity correlation", () => {
     const roundIds: string[] = [];
 
     for (const index of [2, 3]) {
-      const started = harness.translate(
-        childTurnStarted(`child-turn-${index}`),
-      );
+      const started = h.translate(turnStarted(`child-turn-${index}`));
 
       const roundId =
         started[0]?.type === "item/started" ? started[0].item.id : "";
@@ -1305,113 +1183,98 @@ describe("codex subagent activity correlation", () => {
         }),
         expect.objectContaining({
           type: "turn/started",
-          scope: turnScope(harness.turnId(`child-turn-${index}`)),
+          scope: turnScope(h.turnId(`child-turn-${index}`)),
           parentToolCallId: roundId,
         }),
       ]);
       roundIds.push(roundId);
       expect(
-        harness
-          .translate(childTurnCompleted(`child-turn-${index}`))
-          .map((event) => event.type),
+        h.translate(turnCompleted(`child-turn-${index}`)).map((e) => e.type),
       ).toEqual(["turn/completed", "item/completed"]);
     }
 
     expect(roundIds.sort()).toEqual(
-      [harness.itemId("interaction-1"), harness.itemId("interaction-2")].sort(),
+      [h.itemId("interaction-1"), h.itemId("interaction-2")].sort(),
     );
   });
 
   it("does not attach a resumed subagent parent to a later human turn", () => {
-    const harness = createHarness();
-    harness.translate(
-      subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-    );
-    harness.translate(childTurnStarted("child-turn-1"));
-    harness.translate(childTurnCompleted("child-turn-1"));
-    harness.translate(
-      subAgentActivity({ id: "interaction-1", kind: "interacted" }),
-    );
-
+    const h = createHarness();
+    h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
+    h.translate(turnStarted("child-turn-1"));
+    h.translate(turnCompleted("child-turn-1"));
+    h.translate(subAgentActivity({ id: "interaction-1", kind: "interacted" }));
     expect(
-      harness.translator.prepareTurnStart({
+      h.translator.prepareTurnStart({
         clientRequestId: "creq_followup",
         providerThreadId: rootProviderThreadId,
       }),
     ).not.toBeNull();
 
-    const humanTurnStarted = harness
-      .translate(childTurnStarted("human-turn"))
-      .find((event) => event.type === "turn/started");
+    const humanTurnStarted = h
+      .translate(turnStarted("human-turn"))
+      .find((e) => e.type === "turn/started");
 
     expect(humanTurnStarted).toEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("human-turn")),
+        scope: turnScope(h.turnId("human-turn")),
       }),
     );
     expect(humanTurnStarted).not.toHaveProperty("parentToolCallId");
-
-    expect(harness.translate(childTurnStarted("child-turn-2"))).toContainEqual(
+    expect(h.translate(turnStarted("child-turn-2"))).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("child-turn-2")),
-        parentToolCallId: harness.itemId("interaction-1"),
+        scope: turnScope(h.turnId("child-turn-2")),
+        parentToolCallId: h.itemId("interaction-1"),
       }),
     );
   });
 
   it("settles open delegations as failed when the child exits", () => {
-    const harness = createHarness();
-    harness.translate(
-      subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-    );
-    harness.translate(childTurnStarted("child-turn-1"));
+    const h = createHarness();
+    h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
+    h.translate(turnStarted("child-turn-1"));
 
-    const closes = harness.translator.clearExitedChildThreadState({
+    const closes = h.translator.clearExitedChildThreadState({
       providerThreadId: rootProviderThreadId,
     });
 
     expect(
-      harness.assembler.assemble({ threadId: THREAD_ID, deltas: closes }),
+      h.assembler.assemble({ threadId: THREAD_ID, deltas: closes }),
     ).toEqual([
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("parent-turn")),
+        scope: turnScope(h.turnId("parent-turn")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("subagent-call-1"),
+          id: h.itemId("subagent-call-1"),
           status: "failed",
         }),
       }),
     ]);
     expect(
-      harness.translator.clearExitedChildThreadState({
+      h.translator.clearExitedChildThreadState({
         providerThreadId: rootProviderThreadId,
       }),
     ).toEqual([]);
   });
 
   it("settles an open delegation as failed when its subagent thread closes", () => {
-    const harness = createHarness();
+    const h = createHarness();
     const childThreadId = "agent-thread-1";
-    harness.translate(childTurnStarted("parent-turn"));
-    harness.translate(
-      subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-    );
-    harness.translate(childTurnStarted("child-turn-1", childThreadId));
-
+    h.translate(turnStarted("parent-turn"));
+    h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
+    h.translate(turnStarted("child-turn-1", childThreadId));
     expect(
-      harness.translate(
-        codexEvent("thread/closed", { threadId: childThreadId }),
-      ),
+      h.translate(codexEvent("thread/closed", { threadId: childThreadId })),
     ).toEqual([
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("parent-turn")),
+        scope: turnScope(h.turnId("parent-turn")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("subagent-call-1"),
+          id: h.itemId("subagent-call-1"),
           status: "failed",
         }),
       }),
@@ -1419,24 +1282,19 @@ describe("codex subagent activity correlation", () => {
   });
 
   it("keeps a finished subagent resumable after its thread closes", () => {
-    const harness = createHarness();
+    const h = createHarness();
     const childThreadId = "agent-thread-1";
-    harness.translate(childTurnStarted("parent-turn"));
-    harness.translate(
-      subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-    );
-    harness.translate(childTurnStarted("child-turn-1", childThreadId));
-    harness.translate(childTurnCompleted("child-turn-1", childThreadId));
-
+    h.translate(turnStarted("parent-turn"));
+    h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
+    h.translate(turnStarted("child-turn-1", childThreadId));
+    h.translate(turnCompleted("child-turn-1", childThreadId));
     expect(
-      harness.translate(
-        codexEvent("thread/closed", { threadId: childThreadId }),
-      ),
+      h.translate(codexEvent("thread/closed", { threadId: childThreadId })),
     ).toEqual([]);
 
-    harness.translate(childTurnCompleted("parent-turn"));
-    harness.translate(childTurnStarted("parent-turn-2"));
-    harness.translate(
+    h.translate(turnCompleted("parent-turn"));
+    h.translate(turnStarted("parent-turn-2"));
+    h.translate(
       rawCollaborationCall({
         callId: "resume-call",
         name: "followup_task",
@@ -1444,11 +1302,9 @@ describe("codex subagent activity correlation", () => {
       }),
     );
 
-    const started = harness.translate(
-      childTurnStarted("child-turn-2", childThreadId),
-    );
+    const started = h.translate(turnStarted("child-turn-2", childThreadId));
 
-    const activityEvents = harness.translate(
+    const activityEvents = h.translate(
       subAgentActivity({
         id: "resume-call",
         kind: "interacted",
@@ -1456,94 +1312,81 @@ describe("codex subagent activity correlation", () => {
       }),
     );
 
-    const completed = harness.translate(
-      childTurnCompleted("child-turn-2", childThreadId),
-    );
-
+    const completed = h.translate(turnCompleted("child-turn-2", childThreadId));
     expect(started).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("child-turn-2")),
+        scope: turnScope(h.turnId("child-turn-2")),
         parentToolCallId: expect.any(String),
       }),
     );
     expect(completed).toEqual([
       expect.objectContaining({
         type: "turn/completed",
-        scope: turnScope(harness.turnId("child-turn-2")),
+        scope: turnScope(h.turnId("child-turn-2")),
       }),
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("parent-turn-2")),
+        scope: turnScope(h.turnId("parent-turn-2")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("resume-call"),
+          id: h.itemId("resume-call"),
           status: "completed",
         }),
       }),
     ]);
     expect(
       [...started, ...activityEvents, ...completed].filter(
-        (event) => event.type === "turn/started" && !event.parentToolCallId,
+        (e) => e.type === "turn/started" && !e.parentToolCallId,
       ),
     ).toEqual([]);
   });
 
   it("ignores a duplicated interacted item", () => {
-    const harness = createHarness();
-    harness.translate(
-      subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-    );
-    harness.translate(childTurnStarted("child-turn-1"));
-    harness.translate(childTurnCompleted("child-turn-1"));
-
-    harness.translate(
-      subAgentActivity({ id: "interaction-1", kind: "interacted" }),
-    );
-    harness.translate(
-      subAgentActivity({ id: "interaction-1", kind: "interacted" }),
-    );
-
-    expect(harness.translate(childTurnStarted("child-turn-2"))).toContainEqual(
+    const h = createHarness();
+    h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
+    h.translate(turnStarted("child-turn-1"));
+    h.translate(turnCompleted("child-turn-1"));
+    h.translate(subAgentActivity({ id: "interaction-1", kind: "interacted" }));
+    h.translate(subAgentActivity({ id: "interaction-1", kind: "interacted" }));
+    expect(h.translate(turnStarted("child-turn-2"))).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("child-turn-2")),
-        parentToolCallId: harness.itemId("interaction-1"),
+        scope: turnScope(h.turnId("child-turn-2")),
+        parentToolCallId: h.itemId("interaction-1"),
       }),
     );
-    harness.translate(childTurnCompleted("child-turn-2"));
-
+    h.translate(turnCompleted("child-turn-2"));
     expect(
-      harness.translator.prepareTurnStart({
+      h.translator.prepareTurnStart({
         clientRequestId: "creq_after_duplicate",
         providerThreadId: rootProviderThreadId,
       }),
     ).not.toBeNull();
-
-    const laterHumanTurn = harness
-      .translate(childTurnStarted("human-turn"))
-      .find((event) => event.type === "turn/started");
-
-    expect(laterHumanTurn).not.toHaveProperty("parentToolCallId");
+    expect(
+      h
+        .translate(turnStarted("human-turn"))
+        .find((e) => e.type === "turn/started"),
+    ).not.toHaveProperty("parentToolCallId");
   });
 
   it("does not FIFO-cross-link concurrently resumed subagents", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
     for (const index of [1, 2]) {
-      harness.translate(
+      h.translate(
         subAgentActivity({
           agentThreadId: `agent-thread-${index}`,
           id: `subagent-call-${index}`,
           kind: "started",
         }),
       );
-      harness.translate(childTurnStarted(`child-turn-${index}`));
-      harness.translate(childTurnCompleted(`child-turn-${index}`));
+      h.translate(turnStarted(`child-turn-${index}`));
+      h.translate(turnCompleted(`child-turn-${index}`));
     }
 
     for (const index of [1, 2]) {
-      harness.translate(
+      h.translate(
         subAgentActivity({
           agentThreadId: `agent-thread-${index}`,
           id: `interaction-${index}`,
@@ -1553,37 +1396,34 @@ describe("codex subagent activity correlation", () => {
     }
 
     expect(
-      harness.translate(childTurnStarted("resumed-turn-2", "agent-thread-2")),
+      h.translate(turnStarted("resumed-turn-2", "agent-thread-2")),
     ).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("resumed-turn-2")),
-        parentToolCallId: harness.itemId("interaction-2"),
+        scope: turnScope(h.turnId("resumed-turn-2")),
+        parentToolCallId: h.itemId("interaction-2"),
       }),
     );
-
-    expect(
-      harness.translate(childTurnStarted("resumed-turn-1")),
-    ).toContainEqual(
+    expect(h.translate(turnStarted("resumed-turn-1"))).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("resumed-turn-1")),
-        parentToolCallId: harness.itemId("interaction-1"),
+        scope: turnScope(h.turnId("resumed-turn-1")),
+        parentToolCallId: h.itemId("interaction-1"),
       }),
     );
   });
 
   it("parents a nested follow-up under its parent's current delegation", () => {
-    const harness = createHarness();
-    harness.translate(
+    const h = createHarness();
+    h.translate(
       subAgentActivity({
         agentThreadId: "agent-a",
         id: "a-spawn",
         kind: "started",
       }),
     );
-    harness.translate(childTurnStarted("a-turn-1", "agent-a"));
-    harness.translate(
+    h.translate(turnStarted("a-turn-1", "agent-a"));
+    h.translate(
       subAgentActivity({
         agentThreadId: "agent-b",
         id: "b-spawn",
@@ -1592,11 +1432,10 @@ describe("codex subagent activity correlation", () => {
         turnId: "a-turn-1",
       }),
     );
-    harness.translate(childTurnStarted("b-turn-1", "agent-b"));
-    harness.translate(childTurnCompleted("b-turn-1", "agent-b"));
-    harness.translate(childTurnCompleted("a-turn-1", "agent-a"));
-
-    harness.translate(
+    h.translate(turnStarted("b-turn-1", "agent-b"));
+    h.translate(turnCompleted("b-turn-1", "agent-b"));
+    h.translate(turnCompleted("a-turn-1", "agent-a"));
+    h.translate(
       subAgentActivity({
         agentThreadId: "agent-a",
         id: "a-followup",
@@ -1604,8 +1443,8 @@ describe("codex subagent activity correlation", () => {
         turnId: "parent-turn-2",
       }),
     );
-    harness.translate(childTurnStarted("a-turn-2", "agent-a"));
-    harness.translate(
+    h.translate(turnStarted("a-turn-2", "agent-a"));
+    h.translate(
       subAgentActivity({
         agentThreadId: "agent-b",
         id: "b-followup",
@@ -1614,30 +1453,29 @@ describe("codex subagent activity correlation", () => {
         turnId: "a-turn-2",
       }),
     );
-
-    expect(harness.translate(childTurnStarted("b-turn-2", "agent-b"))).toEqual([
+    expect(h.translate(turnStarted("b-turn-2", "agent-b"))).toEqual([
       expect.objectContaining({
         type: "item/started",
-        scope: turnScope(harness.turnId("a-turn-2")),
+        scope: turnScope(h.turnId("a-turn-2")),
         item: expect.objectContaining({
           type: "delegation",
-          id: harness.itemId("b-followup"),
-          parentToolCallId: harness.itemId("a-followup"),
+          id: h.itemId("b-followup"),
+          parentToolCallId: h.itemId("a-followup"),
         }),
       }),
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("b-turn-2")),
-        parentToolCallId: harness.itemId("b-followup"),
+        scope: turnScope(h.turnId("b-turn-2")),
+        parentToolCallId: h.itemId("b-followup"),
       }),
     ]);
   });
 
-  it("links concurrent subagents to child turns in activity order", () => {
-    const harness = createHarness();
+  it("links concurrent subagents to child turns in activity order and terminates on interrupt", () => {
+    const h = createHarness();
 
     for (const index of [1, 2]) {
-      harness.translate(
+      h.translate(
         subAgentActivity({
           agentThreadId: `agent-thread-${index}`,
           id: `subagent-call-${index}`,
@@ -1647,41 +1485,33 @@ describe("codex subagent activity correlation", () => {
     }
 
     for (const index of [1, 2]) {
-      expect(
-        harness.translate(childTurnStarted(`child-turn-${index}`)),
-      ).toContainEqual(
+      expect(h.translate(turnStarted(`child-turn-${index}`))).toContainEqual(
         expect.objectContaining({
           type: "turn/started",
-          scope: turnScope(harness.turnId(`child-turn-${index}`)),
-          parentToolCallId: harness.itemId(`subagent-call-${index}`),
+          scope: turnScope(h.turnId(`child-turn-${index}`)),
+          parentToolCallId: h.itemId(`subagent-call-${index}`),
         }),
       );
     }
-  });
 
-  it("terminalizes an open subagent when activity is interrupted", () => {
-    const harness = createHarness();
-    harness.translate(
-      subAgentActivity({ id: "subagent-call-1", kind: "started" }),
-    );
-
+    const h2 = createHarness();
+    h2.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
     expect(
-      harness.translate(
+      h2.translate(
         subAgentActivity({ id: "interrupt-activity-1", kind: "interrupted" }),
       ),
     ).toEqual([
       expect.objectContaining({
         type: "item/completed",
-        scope: turnScope(harness.turnId("parent-turn")),
+        scope: turnScope(h2.turnId("parent-turn")),
         item: expect.objectContaining({
-          id: harness.itemId("subagent-call-1"),
+          id: h2.itemId("subagent-call-1"),
           status: "interrupted",
         }),
       }),
     ]);
-
     expect(
-      harness.translate(
+      h2.translate(
         subAgentActivity({ id: "subagent-call-1", kind: "started" }),
       ),
     ).toHaveLength(0);
@@ -1703,8 +1533,8 @@ const UNKNOWN_ERROR_INFO = {
   httpStatusCode: null,
 };
 
-function codexReconnectError(turnId: string) {
-  return codexEvent("error", {
+const codexReconnectError = (turnId: string) =>
+  codexEvent("error", {
     threadId: "t1",
     turnId,
     error: {
@@ -1715,10 +1545,9 @@ function codexReconnectError(turnId: string) {
     },
     willRetry: true,
   });
-}
 
-function codexTerminalOtherError(turnId: string, message: string) {
-  return codexEvent("error", {
+const codexTerminalOtherError = (turnId: string, message: string) =>
+  codexEvent("error", {
     threadId: "t1",
     turnId,
     error: {
@@ -1729,31 +1558,24 @@ function codexTerminalOtherError(turnId: string, message: string) {
     },
     willRetry: false,
   });
-}
 
 describe("codex terminal retry-error classification", () => {
   it("carries the retry classification into the degraded terminal error", () => {
-    const harness = createHarness();
-    harness.translate(codexReconnectError("turn-1"));
-
+    const h = createHarness();
+    h.translate(codexReconnectError("turn-1"));
     expect(
-      harness.translate(
-        codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE),
-      ),
+      h.translate(codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE)),
     ).toContainEqual(
       expect.objectContaining({
         type: "provider/error",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         willRetry: false,
         detail: STREAM_DISCONNECT_MESSAGE,
         errorInfo: STREAM_DISCONNECTED_ERROR_INFO,
       }),
     );
-
     expect(
-      harness.translate(
-        codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE),
-      ),
+      h.translate(codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE)),
     ).toContainEqual(
       expect.objectContaining({
         type: "provider/error",
@@ -1763,8 +1585,8 @@ describe("codex terminal retry-error classification", () => {
   });
 
   it("matches the terminal error to an earlier reconnect with the same text", () => {
-    const harness = createHarness();
-    harness.translate(
+    const h = createHarness();
+    h.translate(
       codexEvent("error", {
         threadId: "t1",
         turnId: "turn-1",
@@ -1781,7 +1603,7 @@ describe("codex terminal retry-error classification", () => {
     );
 
     for (const attempt of [2, 3, 4, 5]) {
-      harness.translate(
+      h.translate(
         codexEvent("error", {
           threadId: "t1",
           turnId: "turn-1",
@@ -1800,9 +1622,7 @@ describe("codex terminal retry-error classification", () => {
     }
 
     expect(
-      harness.translate(
-        codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE),
-      ),
+      h.translate(codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE)),
     ).toContainEqual(
       expect.objectContaining({
         type: "provider/error",
@@ -1816,28 +1636,19 @@ describe("codex terminal retry-error classification", () => {
     );
   });
 
-  it("does not relabel an unrelated terminal error after a reconnect", () => {
-    const harness = createHarness();
-    harness.translate(codexReconnectError("turn-1"));
-
+  it("does not relabel an unrelated error, scopes to turn, and drops on turn/completed or thread/closed", () => {
+    const h = createHarness();
+    h.translate(codexReconnectError("turn-1"));
     expect(
-      harness.translate(codexTerminalOtherError("turn-1", "request failed")),
+      h.translate(codexTerminalOtherError("turn-1", "request failed")),
     ).toContainEqual(
       expect.objectContaining({
         type: "provider/error",
         errorInfo: UNKNOWN_ERROR_INFO,
       }),
     );
-  });
-
-  it("scopes the retry context to the turn and drops it on turn/completed", () => {
-    const harness = createHarness();
-    harness.translate(codexReconnectError("turn-1"));
-
     expect(
-      harness.translate(
-        codexTerminalOtherError("turn-2", STREAM_DISCONNECT_MESSAGE),
-      ),
+      h.translate(codexTerminalOtherError("turn-2", STREAM_DISCONNECT_MESSAGE)),
     ).toContainEqual(
       expect.objectContaining({
         type: "provider/error",
@@ -1845,33 +1656,20 @@ describe("codex terminal retry-error classification", () => {
       }),
     );
 
-    harness.translate(
-      codexEvent("turn/completed", {
-        threadId: "t1",
-        turn: codexTurn({ id: "turn-1", status: "completed", error: null }),
-      }),
-    );
+    h.translate(turnCompleted("turn-1", "t1"));
     expect(
-      harness.translate(
-        codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE),
-      ),
+      h.translate(codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE)),
     ).toContainEqual(
       expect.objectContaining({
         type: "provider/error",
         errorInfo: UNKNOWN_ERROR_INFO,
       }),
     );
-  });
 
-  it("drops the retry context when the codex thread closes", () => {
-    const harness = createHarness();
-    harness.translate(codexReconnectError("turn-1"));
-    harness.translate(codexEvent("thread/closed", { threadId: "t1" }));
-
+    h.translate(codexReconnectError("turn-1"));
+    h.translate(codexEvent("thread/closed", { threadId: "t1" }));
     expect(
-      harness.translate(
-        codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE),
-      ),
+      h.translate(codexTerminalOtherError("turn-1", STREAM_DISCONNECT_MESSAGE)),
     ).toContainEqual(
       expect.objectContaining({
         type: "provider/error",
@@ -1883,39 +1681,30 @@ describe("codex terminal retry-error classification", () => {
 
 describe("codex accepted-input correlation", () => {
   it("acks a queued turn on turn/started and suppresses the later echo", () => {
-    const harness = createHarness();
+    const h = createHarness();
     expect(
-      harness.translator.prepareTurnStart({
+      h.translator.prepareTurnStart({
         clientRequestId: "creq_23456789ag",
         providerThreadId: "provider-thread-1",
       }),
     ).not.toBeNull();
-
-    const events = harness.translate(
-      codexEvent("turn/started", {
-        threadId: "provider-thread-1",
-        turn: codexTurn({ id: "turn-1", status: "inProgress", error: null }),
-      }),
-    );
-
-    expect(events).toEqual([
+    expect(h.translate(turnStarted("turn-1", "provider-thread-1"))).toEqual([
       {
         type: "turn/started",
         threadId: "",
         providerThreadId: "",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
       },
       {
         type: "turn/input/accepted",
         threadId: "",
         providerThreadId: "",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
         clientRequestId: "creq_23456789ag",
       },
     ]);
-
     expect(
-      harness.translate(
+      h.translate(
         codexEvent("item/completed", {
           threadId: "provider-thread-1",
           turnId: "turn-1",
@@ -1932,9 +1721,9 @@ describe("codex accepted-input correlation", () => {
   });
 
   it("drops the queued ack when the dispatch is rolled back", () => {
-    const harness = createHarness();
+    const h = createHarness();
 
-    const prepared = harness.translator.prepareTurnStart({
+    const prepared = h.translator.prepareTurnStart({
       clientRequestId: "creq_23456789ag",
       providerThreadId: "provider-thread-1",
     });
@@ -1944,20 +1733,12 @@ describe("codex accepted-input correlation", () => {
     }
 
     prepared.rollback();
-
-    expect(
-      harness.translate(
-        codexEvent("turn/started", {
-          threadId: "provider-thread-1",
-          turn: codexTurn({ id: "turn-1", status: "inProgress", error: null }),
-        }),
-      ),
-    ).toEqual([
+    expect(h.translate(turnStarted("turn-1", "provider-thread-1"))).toEqual([
       {
         type: "turn/started",
         threadId: "",
         providerThreadId: "",
-        scope: turnScope(harness.turnId("turn-1")),
+        scope: turnScope(h.turnId("turn-1")),
       },
     ]);
   });
@@ -1965,21 +1746,12 @@ describe("codex accepted-input correlation", () => {
 
 describe("codex delegation-turn nesting", () => {
   it("does not inherit a delegation link onto a later human turn", () => {
-    const harness = createHarness();
+    const h = createHarness();
     const providerThreadId = "root-provider-thread";
     const parentCallId = "call_MV1jTrxEd9bsYdEXQo1PhVOs";
 
-    harness.translate(
-      codexEvent("turn/started", {
-        threadId: providerThreadId,
-        turn: codexTurn({
-          id: "parent-turn",
-          status: "inProgress",
-          error: null,
-        }),
-      }),
-    );
-    harness.translate(
+    h.translate(turnStarted("parent-turn", providerThreadId));
+    h.translate(
       codexEvent("item/started", {
         threadId: providerThreadId,
         turnId: "parent-turn",
@@ -1998,7 +1770,7 @@ describe("codex delegation-turn nesting", () => {
         },
       }),
     );
-    harness.translate(
+    h.translate(
       codexEvent("item/completed", {
         threadId: providerThreadId,
         turnId: "parent-turn",
@@ -2019,39 +1791,20 @@ describe("codex delegation-turn nesting", () => {
         },
       }),
     );
-    harness.translate(
-      codexEvent("turn/completed", {
-        threadId: providerThreadId,
-        turn: codexTurn({
-          id: "parent-turn",
-          status: "completed",
-          error: null,
-        }),
-      }),
-    );
-    const parentToolCallId = harness.itemId(parentCallId);
+    h.translate(turnCompleted("parent-turn", providerThreadId));
 
+    const parentToolCallId = h.itemId(parentCallId);
     expect(
-      harness.translate(
-        codexEvent("turn/started", {
-          threadId: providerThreadId,
-          turn: codexTurn({
-            id: "child-turn",
-            status: "inProgress",
-            error: null,
-          }),
-        }),
-      ),
+      h.translate(turnStarted("child-turn", providerThreadId)),
     ).toContainEqual(
       expect.objectContaining({
         type: "turn/started",
         parentToolCallId,
-        scope: turnScope(harness.turnId("child-turn")),
+        scope: turnScope(h.turnId("child-turn")),
       }),
     );
-
     expect(
-      harness.translate(
+      h.translate(
         codexEvent("item/started", {
           threadId: providerThreadId,
           turnId: "child-turn",
@@ -2078,39 +1831,30 @@ describe("codex delegation-turn nesting", () => {
         type: "item/started",
         item: expect.objectContaining({
           type: "commandExecution",
-          id: harness.itemId("child-command"),
+          id: h.itemId("child-command"),
           parentToolCallId,
         }),
       }),
     );
 
-    harness.translator.prepareTurnStart({
+    h.translator.prepareTurnStart({
       clientRequestId: "creq_followup",
       providerThreadId,
     });
 
-    const followUpTurnStarted = harness
-      .translate(
-        codexEvent("turn/started", {
-          threadId: providerThreadId,
-          turn: codexTurn({
-            id: "follow-up-turn",
-            status: "inProgress",
-            error: null,
-          }),
-        }),
-      )
-      .find((event) => event.type === "turn/started");
+    const followUpTurnStarted = h
+      .translate(turnStarted("follow-up-turn", providerThreadId))
+      .find((e) => e.type === "turn/started");
 
     expect(followUpTurnStarted).toEqual(
       expect.objectContaining({
         type: "turn/started",
-        scope: turnScope(harness.turnId("follow-up-turn")),
+        scope: turnScope(h.turnId("follow-up-turn")),
       }),
     );
     expect(followUpTurnStarted).not.toHaveProperty("parentToolCallId");
 
-    const followUpAssistant = harness
+    const followUpAssistant = h
       .translate(
         codexEvent("item/completed", {
           threadId: providerThreadId,
@@ -2128,8 +1872,7 @@ describe("codex delegation-turn nesting", () => {
         }),
       )
       .find(
-        (event) =>
-          event.type === "item/completed" && event.item.type === "agentMessage",
+        (e) => e.type === "item/completed" && e.item.type === "agentMessage",
       );
 
     expect(followUpAssistant).toEqual(
@@ -2137,14 +1880,13 @@ describe("codex delegation-turn nesting", () => {
         type: "item/completed",
         item: expect.objectContaining({
           type: "agentMessage",
-          id: harness.itemId("follow-up-assistant"),
+          id: h.itemId("follow-up-assistant"),
         }),
       }),
     );
     expect(followUpAssistant).not.toHaveProperty("item.parentToolCallId");
-
     expect(
-      harness.translate(
+      h.translate(
         codexEvent("item/commandExecution/outputDelta", {
           threadId: providerThreadId,
           turnId: "child-turn",
@@ -2156,7 +1898,7 @@ describe("codex delegation-turn nesting", () => {
       expect.objectContaining({
         type: "item/commandExecution/outputDelta",
         parentToolCallId,
-        scope: turnScope(harness.turnId("child-turn")),
+        scope: turnScope(h.turnId("child-turn")),
       }),
     );
   });
@@ -2164,20 +1906,10 @@ describe("codex delegation-turn nesting", () => {
   it.each(["spawnAgent", "resumeAgent"] as const)(
     "stamps pending same-provider child turn events for %s",
     (tool) => {
-      const harness = createHarness();
+      const h = createHarness();
       const providerThreadId = "root-provider-thread";
-
-      harness.translate(
-        codexEvent("turn/started", {
-          threadId: providerThreadId,
-          turn: codexTurn({
-            id: "parent-turn",
-            status: "inProgress",
-            error: null,
-          }),
-        }),
-      );
-      harness.translate(
+      h.translate(turnStarted("parent-turn", providerThreadId));
+      h.translate(
         codexEvent("item/started", {
           threadId: providerThreadId,
           turnId: "parent-turn",
@@ -2196,28 +1928,17 @@ describe("codex delegation-turn nesting", () => {
           },
         }),
       );
-
       expect(
-        harness.translate(
-          codexEvent("turn/started", {
-            threadId: providerThreadId,
-            turn: codexTurn({
-              id: "child-turn",
-              status: "inProgress",
-              error: null,
-            }),
-          }),
-        ),
+        h.translate(turnStarted("child-turn", providerThreadId)),
       ).toContainEqual(
         expect.objectContaining({
           type: "turn/started",
-          parentToolCallId: harness.itemId("delegation-1"),
-          scope: turnScope(harness.turnId("child-turn")),
+          parentToolCallId: h.itemId("delegation-1"),
+          scope: turnScope(h.turnId("child-turn")),
         }),
       );
-
       expect(
-        harness.translate(
+        h.translate(
           codexEvent("item/completed", {
             threadId: providerThreadId,
             turnId: "child-turn",
@@ -2238,8 +1959,8 @@ describe("codex delegation-turn nesting", () => {
           type: "item/completed",
           item: expect.objectContaining({
             type: "agentMessage",
-            id: harness.itemId("child-assistant-1"),
-            parentToolCallId: harness.itemId("delegation-1"),
+            id: h.itemId("child-assistant-1"),
+            parentToolCallId: h.itemId("delegation-1"),
           }),
         }),
       );
@@ -2249,9 +1970,8 @@ describe("codex delegation-turn nesting", () => {
   it.each(["spawnAgent", "resumeAgent"] as const)(
     "stamps explicit receiver-thread child events under the %s call",
     (tool) => {
-      const harness = createHarness();
-
-      harness.translate(
+      const h = createHarness();
+      h.translate(
         codexEvent("item/completed", {
           threadId: "root-provider-thread",
           turnId: "parent-turn",
@@ -2272,28 +1992,17 @@ describe("codex delegation-turn nesting", () => {
           },
         }),
       );
-
       expect(
-        harness.translate(
-          codexEvent("turn/started", {
-            threadId: "child-provider-thread",
-            turn: codexTurn({
-              id: "child-turn",
-              status: "inProgress",
-              error: null,
-            }),
-          }),
-        ),
+        h.translate(turnStarted("child-turn", "child-provider-thread")),
       ).toContainEqual(
         expect.objectContaining({
           type: "turn/started",
-          parentToolCallId: harness.itemId("delegation-1"),
-          scope: turnScope(harness.turnId("child-turn")),
+          parentToolCallId: h.itemId("delegation-1"),
+          scope: turnScope(h.turnId("child-turn")),
         }),
       );
-
       expect(
-        harness.translate(
+        h.translate(
           codexEvent("item/completed", {
             threadId: "child-provider-thread",
             turnId: "child-turn",
@@ -2314,8 +2023,8 @@ describe("codex delegation-turn nesting", () => {
           type: "item/completed",
           item: expect.objectContaining({
             type: "agentMessage",
-            id: harness.itemId("child-assistant-1"),
-            parentToolCallId: harness.itemId("delegation-1"),
+            id: h.itemId("child-assistant-1"),
+            parentToolCallId: h.itemId("delegation-1"),
           }),
         }),
       );

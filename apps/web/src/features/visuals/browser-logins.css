@@ -224,7 +224,7 @@
   }
 
   .fv-browser-logins .fv-browser-logins-spin {
-    animation: fv-browser-logins-turn 0.8s linear infinite;
+    animation: fv-spin 0.8s linear infinite;
   }
 }
 
@@ -339,11 +339,5 @@
   56%,
   100% {
     opacity: 1;
-  }
-}
-
-@keyframes fv-browser-logins-turn {
-  to {
-    transform: rotate(1turn);
   }
 }

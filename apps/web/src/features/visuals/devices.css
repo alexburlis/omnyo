@@ -24,7 +24,7 @@
 .fv-devices-links path.is-flow {
   stroke: color-mix(in oklch, var(--fv-accent) 80%, var(--fv-canvas));
   stroke-dasharray: 3 5;
-  animation: fv-devices-flow 1.2s linear infinite;
+  animation: fv-flow-dash 1.2s linear infinite;
 }
 
 .fv-devices-head {
@@ -202,12 +202,6 @@
   box-shadow: 0 0 0.6em color-mix(in oklch, var(--fv-accent) 70%, transparent);
 }
 
-@keyframes fv-devices-flow {
-  to {
-    stroke-dashoffset: -8;
-  }
-}
-
 @keyframes fv-devices-host {
   0%,
   22% {
@@ -256,12 +250,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fv-devices-links path.is-flow,
-  .fv-devices-machine,
-  .fv-devices-badge {
-    animation: none;
-  }
-
   .fv-devices-machine:first-child {
     border-color: color-mix(in oklch, var(--fv-accent) 60%, var(--fv-seam));
   }

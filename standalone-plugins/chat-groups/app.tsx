@@ -35,7 +35,12 @@ import {
   type GroupId,
   type SectionId,
 } from "./groups";
-import { ChatMenu, ChatMenuItem } from "./components/ui/chat-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@omnyo/shared-ui/dropdown-menu";
 import { useWorkflowActivity } from "./workflow-activity";
 import "./app.css";
 
@@ -118,7 +123,11 @@ function ViewToggle() {
   };
 
   return (
-    <div role="group" aria-label="Chat view" className="cg-view-toggle">
+    <div
+      role="group"
+      aria-label="Chat view"
+      className="inline-flex items-center max-w-full gap-0.5 p-0.5 border border-border rounded-[7px]"
+    >
       <button
         type="button"
         className="cg-view-button"
@@ -222,7 +231,10 @@ function ProjectHeader({ item }: { item: ProjectEntry }) {
       data-chat-project-header={item.projectId}
       data-chat-group={item.group}
     >
-      <span className="cg-project-group-pill" title={item.projectName}>
+      <span
+        className="inline-flex items-center gap-[5px] max-w-full min-h-[26px] px-[7px] py-[3px] border border-border rounded-full bg-muted text-foreground text-[13px] leading-[18px] font-semibold"
+        title={item.projectName}
+      >
         <Icon name="Folder" className="size-3.5 shrink-0" aria-hidden />
         <span className="cg-project-group-name">{item.projectName}</span>
       </span>
@@ -368,7 +380,7 @@ const ChatRow = memo(function ChatRow({
           <Icon name={expanded ? "ChevronDown" : "ChevronRight"} className="size-3.5" aria-hidden />
         </button>
       ) : (
-        <span className="cg-row-spacer" aria-hidden />
+        <span className="w-5 shrink-0" aria-hidden />
       )}
       <a
         {...splitProps}
@@ -393,12 +405,12 @@ const ChatRow = memo(function ChatRow({
           onNavigate();
         }}
       >
-        <span className="cg-row-body">
+        <span className="flex flex-col gap-0.5 flex-1 min-w-0">
           <span className="cg-row-title">
             <ThreadTitle threadId={thread.id} />
           </span>
           {childCount > 0 ? (
-            <span className="cg-row-meta cg-child-count">
+            <span className="flex items-center gap-1.5 min-w-0 text-xs leading-4 text-muted-foreground cg-child-count">
               {childCount} {childCount === 1 ? "sub-chat" : "sub-chats"}
             </span>
           ) : null}
@@ -426,28 +438,50 @@ const ChatRow = memo(function ChatRow({
           <Icon name="AlertCircle" className="size-3.5" />
         </span>
       ) : null}
-      <ChatMenu title={thread.displayTitle}>
-        {(["read", "pin", "rename", "split", "archive", "delete"] as const).map((key) => {
-          const action = hostAction(key);
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className="cg-row-menu"
+            aria-label={`Chat actions for ${thread.displayTitle}`}
+          >
+            <Icon name="MoreHorizontal" aria-hidden className="size-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          className="cg-menu"
+          side="right"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+        >
+          {(["read", "pin", "rename", "split", "archive", "delete"] as const).map((key) => {
+            const action = hostAction(key);
 
-          if (action === undefined) return null;
+            if (action === undefined) return null;
 
-          const label =
-            key === "read"
-              ? thread.isUnread
-                ? "Mark as read"
-                : "Mark as unread"
-              : key === "delete"
-                ? "Delete…"
-                : action.label;
+            const label =
+              key === "read"
+                ? thread.isUnread
+                  ? "Mark as read"
+                  : "Mark as unread"
+                : key === "delete"
+                  ? "Delete…"
+                  : action.label;
 
-          return (
-            <ChatMenuItem key={key} disabled={action.disabled} onSelect={() => void action.run()}>
-              {label}
-            </ChatMenuItem>
-          );
-        })}
-      </ChatMenu>
+            return (
+              <DropdownMenuItem
+                key={key}
+                className="cg-menu-item"
+                disabled={action.disabled}
+                onSelect={() => void action.run()}
+              >
+                {label}
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
       {archiveSuggested ? (
         <button
           type="button"
@@ -762,22 +796,25 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
       aria-label="Chats grouped by status"
     >
       {workflows.failed ? (
-        <p role="alert" className="cg-notice">
+        <p role="alert" className="p-2.5 text-xs text-muted-foreground">
           Could not check workflow progress. Ready status is paused.
         </p>
       ) : null}
       {status !== "ready" ? (
-        <p role={status === "error" ? "alert" : "status"} className="cg-notice">
+        <p
+          role={status === "error" ? "alert" : "status"}
+          className="p-2.5 text-xs text-muted-foreground"
+        >
           {status === "error"
             ? "Could not load chats. Refresh Omnyo to try again."
             : "Loading chats…"}
         </p>
       ) : items.length === 0 ? (
-        <p className="cg-notice">No chats to show.</p>
+        <p className="p-2.5 text-xs text-muted-foreground">No chats to show.</p>
       ) : (
         <>
           {stickyHeading ? (
-            <div className="cg-sticky-section">
+            <div className="sticky top-0 h-0 z-[5]">
               <SectionHeader
                 item={stickyHeading}
                 collapsed={false}
@@ -786,7 +823,7 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
               />
             </div>
           ) : null}
-          <div className="cg-list-space" style={{ height: virtualizer.getTotalSize() }}>
+          <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
             {virtualRows.map((virtualRow) => {
               const item = items[virtualRow.index];
 
@@ -828,7 +865,7 @@ function GroupedChats({ activeThreadId, onNavigate }: PluginThreadListProps) {
                       onArchive={archiveAndNext}
                     />
                   ) : (
-                    <h3 className="cg-group-frame">
+                    <h3 className="m-0">
                       <button
                         type="button"
                         className="cg-group-heading"

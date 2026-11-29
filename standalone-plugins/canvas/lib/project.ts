@@ -818,6 +818,12 @@ export class ProjectService {
       ownership,
     );
 
+    this.publishAffectedThreads(affected);
+
+    return result;
+  }
+
+  private publishAffectedThreads(affected: Iterable<string>): void {
     for (const threadId of affected) {
       const row = this.database()
         .prepare("SELECT revision FROM canvas_threads WHERE thread_id=?")
@@ -828,8 +834,6 @@ export class ProjectService {
 
       this.api.realtime.publish(realtimeChannel, { threadId, revision });
     }
-
-    return result;
   }
 
   private validateAnchor(
@@ -1498,16 +1502,7 @@ export class ProjectService {
       false,
     );
 
-    for (const threadId of affected) {
-      const row = this.database()
-        .prepare("SELECT revision FROM canvas_threads WHERE thread_id=?")
-        .get(threadId);
-
-      const revision =
-        row === undefined ? 0 : z.object({ revision: z.number() }).parse(row).revision;
-
-      this.api.realtime.publish(realtimeChannel, { threadId, revision });
-    }
+    this.publishAffectedThreads(affected);
 
     return this.get(input.projectId);
   }

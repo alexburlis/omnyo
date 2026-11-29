@@ -91,7 +91,7 @@ export function RowChip({
       aria-label={description}
       tabIndex={focusable ? 0 : undefined}
     >
-      <Icon name={icon} className="ct-meta-icon" aria-hidden />
+      <Icon name={icon} className="size-3 shrink-0" aria-hidden />
       {label === undefined ? null : <span aria-hidden>{label}</span>}
       {hint}
     </span>
@@ -124,9 +124,14 @@ export function SubChatToggle({ count, fresh, expanded, title, onToggle }: SubCh
         onToggle();
       }}
     >
-      <Icon name="Layers" className="ct-meta-icon" aria-hidden />
+      <Icon name="Layers" className="size-3 shrink-0" aria-hidden />
       <span className="ct-kids-count">{count}</span>
-      {fresh > 0 ? <span className="ct-kids-fresh" aria-hidden /> : null}
+      {fresh > 0 ? (
+        <span
+          className="absolute -top-px -right-px size-1.5 rounded-full bg-[var(--attention,var(--foreground))] shadow-[0_0_0_1.5px_var(--sidebar,var(--background))]"
+          aria-hidden
+        />
+      ) : null}
       {hint}
     </button>
   );

@@ -7,7 +7,7 @@ import {
   type PluginNavPanelProps,
 } from "@omnyo/plugin-sdk/app";
 import type { CanvasRpcContract } from "../contract";
-import { useIsCompactViewport } from "../ui/components/ui/hooks/use-compact-viewport";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { readProjectRoute } from "./project-route";
 
 const headerAction = z.object({
@@ -100,7 +100,7 @@ function headerCommand(projectId: string, action: z.infer<typeof headerAction>["
 
 export function ProjectCanvasHeader({ subPath }: PluginNavPanelProps) {
   return subPath === "" ? (
-    <span className="cnv-project-overview-heading">Canvas</span>
+    <span className="px-2 text-foreground text-sm font-semibold">Canvas</span>
   ) : (
     <ProjectTools subPath={subPath} />
   );
@@ -203,11 +203,11 @@ function ProjectTools({ subPath }: Pick<PluginNavPanelProps, "subPath">) {
                 <span className="cnv-project-crumb-place">{place}</span>
               </>
             ) : null}
-            <Icon name="ChevronDown" className="cnv-project-crumb-caret" aria-hidden />
+            <Icon name="ChevronDown" className="flex-none w-3.5 h-3.5 opacity-60" aria-hidden />
           </>
         )}
       </button>
-      <span className="cnv-project-toolbar-spacer" />
+      <span className="flex-1 min-w-1" />
       <button
         type="button"
         className="cnv-tool"
@@ -235,7 +235,7 @@ function ProjectTools({ subPath }: Pick<PluginNavPanelProps, "subPath">) {
           <span>Save view</span>
         </button>
       )}
-      <span className="cnv-tool-divider" aria-hidden="true" />
+      <span className="flex-none w-px h-4 mx-1 bg-border" aria-hidden="true" />
       {tools.map((tool) => (
         <button
           key={tool.action}

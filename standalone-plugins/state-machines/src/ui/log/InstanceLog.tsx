@@ -145,10 +145,14 @@ export function InstanceLog({
   let lastDay = "";
 
   return (
-    <div className="stm-log">
+    <div className="flex flex-col gap-2">
       {compact ? null : (
-        <div className="stm-log-filters">
-          <div className="stm-toggle-group" role="group" aria-label="Filter events">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex gap-0.5 p-0.5 rounded-lg bg-surface-recessed"
+            role="group"
+            aria-label="Filter events"
+          >
             {FILTERS.map((filter) => (
               <button
                 key={filter.id}
@@ -167,12 +171,12 @@ export function InstanceLog({
               </button>
             ))}
           </div>
-          <label className="stm-sr-only" htmlFor={searchId}>
+          <label className="sr-only" htmlFor={searchId}>
             Search loaded events
           </label>
           <input
             id={searchId}
-            className="stm-input stm-log-search"
+            className="stm-input w-auto flex-1 min-w-[160px]"
             placeholder="Search loaded events"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -187,7 +191,7 @@ export function InstanceLog({
       {newCount > 0 ? (
         <button
           type="button"
-          className="stm-new-events"
+          className="self-center px-2.5 py-0.5 rounded-full border border-border bg-popover font-[inherit] text-xs cursor-pointer"
           onClick={() => {
             setNewCount(0);
             listRef.current?.closest(".stm-page-body")?.scrollTo({ top: 0 });
@@ -199,9 +203,9 @@ export function InstanceLog({
       {error !== null ? <ErrorAlert error={error} onRetry={() => void loadFirst()} /> : null}
       {entries === null && error === null ? <Skeleton rows={compact ? 3 : 8} height={22} /> : null}
       {entries !== null && visible.length === 0 ? (
-        <p className="stm-text-sm stm-text-muted">No events yet.</p>
+        <p className="m-0 text-sm text-muted-foreground">No events yet.</p>
       ) : null}
-      <ol ref={listRef} className="stm-log-list">
+      <ol ref={listRef} className="list-none m-0 p-0 flex flex-col">
         {visible.map((entry) => {
           const day = dayLabel(entry.at, now);
           const header = day !== lastDay && !compact ? day : null;
@@ -212,7 +216,7 @@ export function InstanceLog({
         })}
       </ol>
       {olderError !== null ? (
-        <p className="stm-text-sm">
+        <p className="m-0 text-sm">
           Couldn't load older events.{" "}
           <button type="button" className="stm-link" onClick={() => void loadOlder()}>
             Try again
@@ -246,11 +250,17 @@ function LogRow({
   const hasDetail = entry.detail.length > 0 || entry.invocationId !== null;
 
   return (
-    <li className={`stm-log-row${entry.problem ? " stm-log-row--problem" : ""}`}>
-      {header === null ? null : <div className="stm-log-day">{header}</div>}
+    <li
+      className={`border-b border-border-hairline${entry.problem ? " stm-log-row--problem" : ""}`}
+    >
+      {header === null ? null : (
+        <div className="sticky top-0 pt-1.5 pb-0.5 bg-background text-xs font-medium text-muted-foreground">
+          {header}
+        </div>
+      )}
       <div className="stm-log-line">
         <time
-          className="stm-log-time stm-mono"
+          className="text-xs text-muted-foreground tabular-nums font-mono"
           dateTime={formatAbsolute(entry.at)}
           title={formatAbsolute(entry.at)}
         >
@@ -260,18 +270,21 @@ function LogRow({
           name={KIND_GLYPH[entry.kind]}
           fallback="Circle"
           aria-hidden
-          className="stm-log-glyph"
+          className="size-3.5 text-muted-foreground"
         />
-        <span className="stm-log-text">
+        <span className="min-w-0 [overflow-wrap:anywhere]">
           {entry.text}
           {entry.coalescedCount > 1 ? (
-            <span className="stm-text-muted"> · {entry.coalescedCount} checks coalesced</span>
+            <span className="text-muted-foreground">
+              {" "}
+              · {entry.coalescedCount} checks coalesced
+            </span>
           ) : null}
           {entry.disposition === null ? null : (
-            <span className="stm-text-muted"> · {entry.disposition}</span>
+            <span className="text-muted-foreground"> · {entry.disposition}</span>
           )}
         </span>
-        <span className="stm-log-actor stm-text-muted">
+        <span className="stm-log-actor text-muted-foreground">
           {entry.actor.kind === "system"
             ? "system"
             : entry.actor.kind === "client"
@@ -305,10 +318,10 @@ function LogRow({
       </div>
       {open && hasDetail ? (
         <div id={detailId} className="stm-log-detail">
-          <dl className="stm-kv">
+          <dl className="flex flex-col gap-1 m-0">
             {entry.detail.map((item) => (
               <div key={item.label} className="stm-kv-row">
-                <dt className="stm-text-muted">{item.label}</dt>
+                <dt className="text-muted-foreground">{item.label}</dt>
                 <dd>{item.value}</dd>
               </div>
             ))}
@@ -371,10 +384,12 @@ export function OutputDialog({ invocationId, onClose }: { invocationId: string; 
       )}
       {pages.length === 0 && loading ? <Skeleton rows={6} height={14} /> : null}
       {pages.length > 0 ? (
-        <pre className="stm-output stm-mono">{text.length > 0 ? text : "No output."}</pre>
+        <pre className="max-h-[50vh] overflow-auto m-0 p-2.5 rounded-lg bg-surface-recessed text-xs whitespace-pre-wrap [overflow-wrap:anywhere] font-mono">
+          {text.length > 0 ? text : "No output."}
+        </pre>
       ) : null}
       {pages.some((page) => page.truncated) ? (
-        <p className="stm-text-sm stm-text-muted">
+        <p className="m-0 text-sm text-muted-foreground">
           Output reached the 1 MiB cap and was truncated.
         </p>
       ) : null}

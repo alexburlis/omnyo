@@ -306,7 +306,9 @@ export function BoardLayer({
             height: section.rect.height,
           }}
         >
-          <span className="cnv-section-label">{section.name}</span>
+          <span className="absolute -top-2.5 left-3.5 px-1.5 bg-surface-recessed text-muted-foreground text-xs font-semibold tracking-[0.04em] uppercase">
+            {section.name}
+          </span>
         </div>
       ))}
       {layout.islands.map((frame) => (
@@ -473,7 +475,11 @@ function IslandSurface({
           ⠿
         </span>
         {frame.island.question === undefined ? null : (
-          <span className="cnv-island-question" role="heading" aria-level={2}>
+          <span
+            className="col-span-full text-foreground text-xl font-semibold leading-[1.28] tracking-[-0.022em] text-balance"
+            role="heading"
+            aria-level={2}
+          >
             {frame.island.question}
           </span>
         )}

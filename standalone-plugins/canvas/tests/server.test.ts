@@ -149,6 +149,14 @@ function fixture() {
   return { host, dispatch, tool, board, mode, configure, reads, readCalls };
 }
 
+async function activeBoard(status: "pending" | "idle" = "pending") {
+  const test = fixture();
+
+  await test.dispatch("thread-1", status, true);
+
+  return test;
+}
+
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.harness.dispose();
 });
@@ -228,9 +236,7 @@ describe("canvas mode", () => {
   });
 
   it("gives canvas tools, skill and instructions only to Canvas chats", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
 
     const canvas = test.configure("thread-1");
 
@@ -266,9 +272,7 @@ describe("canvas mode", () => {
   });
 
   it("returns the change ID of each panel move, pin and hide so Omnyo can undo exactly that change", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "idle", true);
+    const test = await activeBoard("idle");
     await test.tool(toolNames.add, { nodes: [{ id: "goal", kind: "note", title: "Goal" }] });
 
     for (const [method, input] of [
@@ -283,9 +287,7 @@ describe("canvas mode", () => {
   });
 
   it("turns Canvas off and back on, keeping the board", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "idle", true);
+    const test = await activeBoard("idle");
     await test.tool(toolNames.add, { nodes: [{ id: "goal", kind: "note", title: "Goal" }] });
 
     expect(await test.host.harness.callRpc("mode.off", { threadId: "thread-1" })).toEqual({
@@ -313,9 +315,7 @@ describe("canvas mode", () => {
   });
 
   it("reports unseen board changes until the user has looked", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
     await test.tool(toolNames.add, { nodes: [{ kind: "note", title: "One" }] });
 
     expect(await test.mode("thread-1")).toEqual({
@@ -429,9 +429,7 @@ describe("canvas mode", () => {
 
 describe("board", () => {
   it("adds, places, updates, links and archives nodes in revisions", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
     await test.tool(toolNames.add, {
       nodes: [
         { id: "goal", kind: "note", title: "Goal", section: "Investigate", pinned: true },
@@ -472,9 +470,7 @@ describe("board", () => {
   });
 
   it("rejects duplicate ids, unknown references and invalid decisions", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
     await test.tool(toolNames.add, { nodes: [{ id: "goal", kind: "note" }] });
 
     await expect(
@@ -495,9 +491,7 @@ describe("board", () => {
   });
 
   it("stores workspace images and serves them with passive headers", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
 
     const result = JSON.parse(
       String(await test.tool(toolNames.image, { path: "shots/flame.png", title: "Flame" })),
@@ -532,9 +526,7 @@ describe("board", () => {
   });
 
   it("stores wide videos and serves byte ranges for playback", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
 
     const result = JSON.parse(
       String(await test.tool(toolNames.image, { path: "rec/demo.mp4", title: "Demo" })),
@@ -571,9 +563,7 @@ describe("board", () => {
   });
 
   it("lets the agent make a note wide and narrow again", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
     await test.tool(toolNames.add, { nodes: [{ id: "chart", kind: "note", title: "Chart" }] });
     expect((await test.board())?.nodes[0]?.wide).toBe(false);
     await test.tool(toolNames.update, { id: "chart", wide: true });
@@ -581,9 +571,7 @@ describe("board", () => {
   });
 
   it("keeps seen state monotonic and within the board revision", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
     await test.tool(toolNames.add, { nodes: [{ kind: "note", title: "One" }] });
 
     expect(
@@ -599,9 +587,7 @@ describe("board", () => {
   });
 
   it("keeps user positions until the agent moves a node to another section", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
     await test.tool(toolNames.add, { nodes: [{ id: "a", kind: "note", section: "One" }] });
     await test.host.harness.callRpc("node.move", {
       threadId: "thread-1",
@@ -630,9 +616,7 @@ describe("board", () => {
   });
 
   it("publishes changes, describes the board and clears it when the chat is deleted", async () => {
-    const test = fixture();
-
-    await test.dispatch("thread-1", "pending", true);
+    const test = await activeBoard();
 
     const cli = await test.host.harness.runCli([
       "add",

@@ -1,13 +1,8 @@
+import "./storage.css";
+import { FvPathIcon as Glyph } from "./primitives";
+
 export const label =
   "Omnyo's Storage & retention page for one machine: thread storage by category with free disk space. Clear archived files deletes the stored files of archived threads but keeps their conversations, the archived total drops from 8.4 GB to 94 MB, free disk space rises, and a toast confirms 8.3 GB freed.";
-
-function Glyph({ d, className }: { d: string; className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
 
 function Roll({ values }: { values: readonly string[] }) {
   return (
@@ -124,7 +119,7 @@ export function Visual() {
           </div>
         </section>
       </div>
-      <div className="fv-storage-toast">
+      <div className="fv-toast fv-storage-toast">
         <Glyph d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18ZM8.5 12.2l2.3 2.3 4.7-4.8" />
         <p>
           <b>Archived thread files deleted</b>

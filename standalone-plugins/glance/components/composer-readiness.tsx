@@ -6,7 +6,7 @@ import {
 import { useInboxStates } from "./inbox-views";
 import { ArchiveRow } from "./companion";
 import { useReadiness } from "./readiness";
-import { useCompactViewport } from "./viewport";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 function ReadinessBadge({ threadId }: { threadId: string }) {
   const readiness = useReadiness(threadId);
@@ -34,7 +34,7 @@ function ReadinessBadge({ threadId }: { threadId: string }) {
 
 export function ComposerReadiness() {
   const composer = useComposer();
-  const compact = useCompactViewport();
+  const compact = useIsCompactViewport();
 
   return !compact && composer.scope.kind === "thread" ? (
     <ReadinessBadge key={composer.scope.threadId} threadId={composer.scope.threadId} />

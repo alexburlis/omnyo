@@ -21,16 +21,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
 import {
   DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { formatUsageReset } from "./usage-format.js";
 import {
-  formatUsageReset,
-  formatUsdCents,
-  usageBarColorClass,
-} from "./usage-format.js";
+  formatUsageWindowValue,
+  groupUsageProviders,
+  resolveAccountUsageMessage,
+  UsageSourceMenu,
+  usageSourceIconName,
+  UsageStateMessage,
+  usageValueToneClass,
+  UsageWindowBar,
+} from "./usage-ui.js";
 import {
   CONTROL_PRESS_FEEDBACK,
   CONTROL_PRESS_TRANSITION,
@@ -237,14 +241,6 @@ function shortWindowLabel(label: string): string {
     .replace(/^Daily limit$/u, "1d");
 }
 
-function usageToneTextClass(usedPercent: number): string {
-  if (usedPercent >= 95) return "text-destructive";
-
-  if (usedPercent >= 80) return "text-warning";
-
-  return "text-sidebar-foreground";
-}
-
 type MessageNotice = {
   kind: "stale" | "empty";
   icon: "CloudOff" | "AlertTriangle" | "AlertCircle" | "Info";
@@ -335,13 +331,7 @@ function UsageWindow({ window }: { window: UsageWindowValue }) {
   const [showReset, setShowReset] = useState(false);
   const reset = formatUsageReset(window.resetsAt);
   const countdown = formatResetCountdown(window.resetsAt);
-
-  const value =
-    window.cost === null
-      ? Math.round(window.usedPercent) + "% used"
-      : formatUsdCents(window.cost.usedUsdCents, true) +
-        " / " +
-        formatUsdCents(window.cost.limitUsdCents, false);
+  const value = formatUsageWindowValue(window, true);
 
   return (
     <button
@@ -356,21 +346,14 @@ function UsageWindow({ window }: { window: UsageWindowValue }) {
         <span className="max-w-20 truncate text-subtle-foreground">
           {shortWindowLabel(window.label)}
         </span>
-        <span className="h-1 min-w-0 overflow-hidden rounded-full bg-sidebar-border">
-          <span
-            className={
-              "block h-full rounded-full " +
-              usageBarColorClass(window.usedPercent)
-            }
-            style={{
-              width: Math.max(2, Math.min(100, window.usedPercent)) + "%",
-            }}
-          />
-        </span>
+        <UsageWindowBar
+          usedPercent={window.usedPercent}
+          className="h-1 min-w-0 bg-sidebar-border"
+        />
         <span
           className={cn(
             "text-right tabular-nums",
-            usageToneTextClass(window.usedPercent),
+            usageValueToneClass(window.usedPercent, "sidebar"),
           )}
         >
           {Math.round(window.usedPercent)}%
@@ -397,46 +380,6 @@ function UsageWindow({ window }: { window: UsageWindowValue }) {
   );
 }
 
-type AccountMessage = {
-  text: string;
-  tone: "loading" | "quiet" | "warning" | "error";
-};
-
-function accountStatusMessage(account: UsageProvider): AccountMessage | null {
-  const usage = account.usage;
-
-  switch (usage?.status) {
-    case undefined:
-      return { text: "Usage not reported.", tone: "quiet" };
-    case "ok":
-      return usage.windows.length === 0
-        ? { text: "No usage limits reported for this plan.", tone: "quiet" }
-        : null;
-    case "not_installed":
-      return { text: "Not installed on this machine.", tone: "quiet" };
-    case "unauthenticated":
-      return { text: account.signInHint, tone: "warning" };
-    case "expired":
-      return { text: account.expiredHint, tone: "warning" };
-    case "error":
-      return { text: usage.message, tone: "error" };
-  }
-}
-
-const ACCOUNT_MESSAGE_CLASS: Record<AccountMessage["tone"], string> = {
-  loading: "text-subtle-foreground",
-  quiet: "text-subtle-foreground",
-  warning: "text-warning-text",
-  error: "text-destructive-text",
-};
-
-const ACCOUNT_MESSAGE_ICON = {
-  loading: "Spinner",
-  quiet: "Info",
-  warning: "Lock",
-  error: "AlertCircle",
-} as const;
-
 function AccountUsage({
   account,
   loading,
@@ -453,12 +396,12 @@ function AccountUsage({
   const title = account.accountLabel ?? email ?? account.displayName;
   const plan = usage?.status === "ok" ? usage.planLabel : null;
 
-  const message: AccountMessage | null =
-    usage === null && loading
-      ? { text: usageFeedbackMessages.loading, tone: "loading" }
-      : usage === null && unavailable
-        ? { text: usageFeedbackMessages.unavailable, tone: "error" }
-        : accountStatusMessage(account);
+  const message = resolveAccountUsageMessage({
+    account,
+    loading,
+    unavailable,
+    notReportedText: "Usage not reported.",
+  });
 
   return (
     <section
@@ -495,22 +438,14 @@ function AccountUsage({
         </p>
       ) : null}
       {message !== null ? (
-        <p
-          className={cn(
-            "col-span-full flex min-w-0 items-start gap-1 text-2xs leading-4",
-            ACCOUNT_MESSAGE_CLASS[message.tone],
-          )}
+        <UsageStateMessage
+          tone={message.tone}
+          variant="sidebar"
+          className="col-span-full gap-1 text-2xs leading-4"
+          iconClassName="size-3"
         >
-          <Icon
-            name={ACCOUNT_MESSAGE_ICON[message.tone]}
-            aria-hidden="true"
-            className={cn(
-              "mt-0.5 size-3 shrink-0",
-              message.tone === "loading" && "animate-spin",
-            )}
-          />
-          <span className="min-w-0 break-words">{message.text}</span>
-        </p>
+          {message.text}
+        </UsageStateMessage>
       ) : usage?.status === "ok" ? (
         usage.windows.map((window) => (
           <UsageWindow key={window.label} window={window} />
@@ -572,7 +507,7 @@ function MachineSelector({
           )}
         >
           <Icon
-            name={activeMachine?.id.startsWith("source:") ? "Layers" : "Laptop"}
+            name={usageSourceIconName(activeMachine?.id ?? "")}
             aria-hidden="true"
             className="size-3 shrink-0"
           />
@@ -586,42 +521,16 @@ function MachineSelector({
           />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        mobileTitle="Usage source"
+      <UsageSourceMenu
+        items={machines.map((machine) => ({
+          id: machine.id,
+          name: machine.displayName,
+        }))}
+        selectedId={activeMachine?.id ?? null}
+        onSelect={onSelect}
         className="max-w-72"
-      >
-        {machines.map((machine) => {
-          const isActive = machine.id === activeMachine?.id;
-
-          return (
-            <DropdownMenuItem
-              key={machine.id}
-              role="menuitemradio"
-              aria-label={machine.displayName}
-              aria-checked={isActive}
-              onSelect={() => onSelect(machine.id)}
-              className="flex items-center gap-2"
-            >
-              <Icon
-                name={machine.id.startsWith("source:") ? "Layers" : "Laptop"}
-                className="size-3.5 shrink-0"
-              />
-              <span className="min-w-0 flex-1 truncate">
-                {machine.displayName}
-              </span>
-              <Icon
-                name="Check"
-                aria-hidden="true"
-                className={cn(
-                  "size-3.5 shrink-0",
-                  isActive ? "opacity-100" : "opacity-0",
-                )}
-              />
-            </DropdownMenuItem>
-          );
-        })}
-      </DropdownMenuContent>
+        radioMode
+      />
     </DropdownMenu>
   );
 }
@@ -665,27 +574,17 @@ export function ProviderUsageStatusContent({
     threadMachineId,
   );
 
-  const providers = useMemo(() => {
-    const groups = new Map<
-      string,
-      UsageProvider & { accounts: UsageProvider[] }
-    >();
-
-    for (const account of activeMachine?.providers ?? []) {
-      if (account.usage?.status === "not_installed") continue;
-      const group = groups.get(account.providerId);
-
-      if (group) group.accounts.push(account);
-      else
-        groups.set(account.providerId, {
-          ...account,
-          id: account.providerId,
-          accounts: [account],
-        });
-    }
-
-    return [...groups.values()];
-  }, [activeMachine]);
+  const providers = useMemo(
+    () =>
+      [...groupUsageProviders(activeMachine?.providers ?? []).values()].map(
+        (accounts) => ({
+          ...accounts[0]!,
+          id: accounts[0]!.providerId,
+          accounts,
+        }),
+      ),
+    [activeMachine],
+  );
 
   const requestedProviderId =
     activeMachine === null

@@ -28,19 +28,7 @@
 .fv-remote-links path.is-live {
   stroke: color-mix(in oklch, var(--fv-accent) 60%, var(--fv-canvas));
   stroke-dasharray: 4 4;
-  animation: fv-remote-flow 1.6s linear infinite;
-}
-
-@keyframes fv-remote-flow {
-  to {
-    stroke-dashoffset: -8;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-remote-links path.is-live {
-    animation: none;
-  }
+  animation: fv-flow-dash 1.6s linear infinite;
 }
 
 .fv-remote-server {

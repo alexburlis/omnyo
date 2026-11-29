@@ -111,18 +111,6 @@ export function parseQuery(query: string): ParsedQuery {
   return parsed;
 }
 
-export function withoutStateQuery(query: string): string {
-  return tokenizeQuery(query)
-    .filter((term) => parseQuery(term).states.length === 0)
-    .join(" ");
-}
-
-export function withoutRepoQuery(query: string): string {
-  return tokenizeQuery(query)
-    .filter((term) => !term.toLowerCase().startsWith("repo:"))
-    .join(" ");
-}
-
 export function matchesQuery(item: Item, query: ParsedQuery, viewer: string | null): boolean {
   if (
     query.states.length > 0 &&

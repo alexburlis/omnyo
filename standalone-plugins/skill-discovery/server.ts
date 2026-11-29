@@ -4,9 +4,8 @@ import { libraryCommands } from "./library-cli";
 import { type Workspace } from "./library-contract";
 import { addPackCollection, exportCollection, getInstalledPackSources } from "./library-packs";
 import { libraryRpc } from "./library-rpc";
-import { promptCommands } from "./prompt-cli";
-import { createPromptService } from "./prompt-service";
-import { promptLibraryRpcContract } from "./prompt-contract";
+import { promptCommands, createPromptLibraryProxy } from "./prompt-cli";
+import { promptLibraryRpcContract, savedPromptsRpcContract } from "./prompt-contract";
 import { createLibraryStore } from "./library-store";
 import { createPackService } from "./pack-service";
 import { inspectSource, selectSource, usesSkillApi } from "./invocation";
@@ -44,8 +43,15 @@ async function resolveWorkspace(api: PluginApi, options: WorkspaceOptions, ctx: 
 
 export default function plugin(api: PluginApi): void {
   const library = createLibraryStore(api);
-  const prompts = createPromptService(api, library);
-  api.rpc.register(promptLibraryRpcContract, prompts);
+  const prompts = createPromptLibraryProxy(api);
+  api.rpc.register(savedPromptsRpcContract, { listSavedPrompts: () => library.savedPrompts() });
+  api.rpc.register(promptLibraryRpcContract, {
+    listStarred: prompts.listStarred,
+    search: prompts.search,
+    star: prompts.star,
+    unstar: prompts.unstar,
+    markUsed: prompts.markUsed,
+  });
   const packs = createPackService(api);
   const curated = createCuratedService(api, packs);
 

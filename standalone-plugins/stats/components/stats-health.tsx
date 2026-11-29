@@ -37,8 +37,8 @@ export function StatsHealth({ health, summary }: StatsHealthProps) {
         </span>
       </div>
       <dl
-        data-testid="stats-health-facts"
-        className="stats-health-facts stats-surface grid gap-x-8 py-2 sm:grid-cols-2"
+        data-testid="px-[22px]"
+        className="px-[22px] stats-surface grid gap-x-8 py-2 sm:grid-cols-2"
       >
         {facts.map(([name, value]) => (
           <div
@@ -53,8 +53,8 @@ export function StatsHealth({ health, summary }: StatsHealthProps) {
         ))}
       </dl>
       <div
-        data-testid="stats-health-retention"
-        className="stats-health-retention stats-surface"
+        data-testid="h-[320px] overflow-auto"
+        className="h-[320px] overflow-auto stats-surface"
         style={{ scrollbarGutter: "stable" }}
       >
         <h3 className="text-sm font-medium">Retention</h3>
@@ -69,8 +69,8 @@ export function StatsHealth({ health, summary }: StatsHealthProps) {
         </p>
       </div>
       <div
-        data-testid="stats-health-accounts"
-        className="stats-health-accounts stats-surface"
+        data-testid="h-64 overflow-auto"
+        className="h-64 overflow-auto stats-surface"
         style={{ scrollbarGutter: "stable" }}
       >
         <h3 className="text-sm font-medium">Account attribution</h3>

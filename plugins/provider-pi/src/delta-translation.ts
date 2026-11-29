@@ -6,10 +6,12 @@ import {
   addTokenUsage,
   bashArgsSchema,
   errorEnvelopeSchema,
+  experimental_classifyHttpErrorCategory,
+  experimental_createDeltaVisibilityHelpers,
+  experimental_extractHttpStatusCode,
   extractResultText,
   jsonRpcEnvelopeSchema,
   normalizeProviderCommandOutput,
-  providerRawEventSchema,
   sdkMessageEnvelopeSchema,
   textBlockSchema,
   threadContextWindowUsageEnvelopeSchema,
@@ -19,7 +21,6 @@ import {
   type DeltaItemShape,
   type DeltaNoTurnFallback,
   type JsonRpcMessage,
-  type ProviderRawEvent,
   type ProviderErrorInfo,
   type ThreadDelta,
   type ThreadEventTokenUsageBreakdown,
@@ -163,21 +164,28 @@ function isPiCompactionNoop(errorMessage: string): boolean {
   return piCompactionNoopMessages.has(errorMessage.trim());
 }
 
-function piErrorInfo(message: string): ProviderErrorInfo {
-  const status = message.match(
-    /\b(?:HTTP(?:\/[\d.]+)?\s+|status(?:\s+code)?[=:\s]+)([45]\d{2})\b|(?:^|:\s*)([45]\d{2})(?=[\s:]|$)/i,
-  );
+const { toRawEvent } =
+  experimental_createDeltaVisibilityHelpers(piVisibilityMetadata);
 
-  const httpStatusCode = status ? Number(status[1] ?? status[2]) : null;
+function piErrorInfo(message: string): ProviderErrorInfo {
+  const httpStatusCode = experimental_extractHttpStatusCode(message);
 
   const category = (): ProviderErrorInfo["category"] => {
-    if (httpStatusCode === 401 || httpStatusCode === 403) return "unauthorized";
+    const httpCategory =
+      httpStatusCode !== null
+        ? experimental_classifyHttpErrorCategory(httpStatusCode, {
+            treat408AsConnectionFailed: true,
+          })
+        : null;
 
-    if (httpStatusCode === 402) return "billing";
-
-    if (httpStatusCode === 429) return "rate-limit";
-
-    if (httpStatusCode === 529) return "overloaded";
+    if (
+      httpCategory === "unauthorized" ||
+      httpCategory === "billing" ||
+      httpCategory === "rate-limit" ||
+      httpCategory === "overloaded"
+    ) {
+      return httpCategory;
+    }
 
     if (
       /unauthorized|authentication[_ ](?:error|failed)|invalid api key/i.test(
@@ -198,13 +206,16 @@ function piErrorInfo(message: string): ProviderErrorInfo {
     )
       return "context-window-exceeded";
 
-    if (httpStatusCode === 408) return "connection-failed";
-
-    if (httpStatusCode !== null && httpStatusCode < 500) return "bad-request";
+    if (
+      httpCategory === "connection-failed" ||
+      httpCategory === "bad-request"
+    ) {
+      return httpCategory;
+    }
 
     if (/\boverloaded(?:_error)?\b/i.test(message)) return "overloaded";
 
-    if (httpStatusCode !== null && httpStatusCode >= 500) return "internal";
+    if (httpCategory === "internal") return "internal";
 
     if (
       /ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|network (?:error|failure)|connection (?:reset|closed|refused|failed)|timed out|timeout/i.test(
@@ -600,24 +611,6 @@ export function createPiDeltaTranslator(
         startedToolShapes.delete(key);
       }
     }
-  }
-
-  function toRawEvent(rawEvent: JsonRpcMessage): ProviderRawEvent {
-    const parsed = providerRawEventSchema.safeParse(rawEvent);
-
-    if (parsed.success) {
-      return parsed.data;
-    }
-
-    return {
-      jsonrpc: "2.0",
-      ...(rawEvent.id !== undefined ? { id: rawEvent.id } : {}),
-      method: rawEvent.method,
-      params: {
-        serializationError:
-          "Provider raw event params were not JSON-serializable.",
-      },
-    };
   }
 
   function unhandledDeltas(

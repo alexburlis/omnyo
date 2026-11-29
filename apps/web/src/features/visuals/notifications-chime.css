@@ -356,11 +356,3 @@
     transform: scaleY(0.2);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-notifications-chime *,
-  .fv-notifications-chime *::before,
-  .fv-notifications-chime *::after {
-    animation: none !important;
-  }
-}

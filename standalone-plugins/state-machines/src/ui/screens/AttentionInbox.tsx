@@ -24,7 +24,7 @@ export function AttentionInbox() {
       {attention.data !== undefined && items.length === 0 ? (
         <EmptyState title="Nothing needs you." />
       ) : null}
-      <div className="stm-stack">
+      <div className="flex flex-col gap-3">
         {items.map((item) => (
           <AttentionCard key={item.attentionId} item={item} />
         ))}

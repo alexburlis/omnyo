@@ -420,7 +420,7 @@ const ChatRow = memo(function ChatRow({
             <Icon name="Pin" className="ct-pin size-3" data-ct-trailing="" aria-label="Pinned" />
           ) : null}
           {shortcut !== null ? (
-            <kbd className="ct-kbd" data-ct-trailing="">
+            <kbd className="shrink-0 text-[11px] text-muted-foreground" data-ct-trailing="">
               {shortcut.label}
             </kbd>
           ) : null}
@@ -428,7 +428,7 @@ const ChatRow = memo(function ChatRow({
         {rowFailure !== null ? (
           <span
             role="alert"
-            className="ct-row-alert"
+            className="inline-flex shrink-0 text-destructive"
             data-ct-trailing=""
             title={rowFailure}
             aria-label={rowFailure}
@@ -568,7 +568,7 @@ function HoverHint({ hint }: { hint: Hint }) {
       data-side={hint.below ? "below" : "above"}
       style={{ left: hint.left, width: hint.width, top: hint.top }}
     >
-      <span className="ct-hint-title">{hint.title}</span>
+      <span className="text-[12.5px] font-semibold leading-[17px]">{hint.title}</span>
     </div>
   );
 }
@@ -1131,7 +1131,7 @@ function ChatList(props: PluginThreadListProps) {
               (group) => group.projectId === scopedGroup.projectId && group.items.length > 0,
             ) ? (
             <div className="ct-empty">
-              <p className="ct-empty-text">No chats yet</p>
+              <p className="m-0 text-xs text-muted-foreground">No chats yet</p>
               <button
                 type="button"
                 className="ct-empty-new"
@@ -1212,7 +1212,7 @@ function ChatList(props: PluginThreadListProps) {
                           <Icon
                             name={item.collapsed ? "ChevronRight" : "ChevronDown"}
                             aria-hidden
-                            className="ct-fold size-3"
+                            className="shrink-0 text-muted-foreground size-3"
                           />
                           <span className="ct-project-name">{item.name}</span>
                           <span className="ct-count" title={`${item.count} top-level chats`}>
@@ -1244,7 +1244,10 @@ function ChatList(props: PluginThreadListProps) {
                       >
                         <span className="ct-section-name">{item.label}</span>
                         <Icon name="ChevronRight" aria-hidden className="ct-section-fold size-3" />
-                        <span className="ct-section-rule" aria-hidden />
+                        <span
+                          className="flex-1 min-w-3 h-px bg-[color-mix(in_oklab,var(--border)_80%,transparent)]"
+                          aria-hidden
+                        />
                         <span className="ct-count">
                           {item.count}
                           {item.more ? "+" : ""}

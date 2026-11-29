@@ -53,20 +53,20 @@ export function MachineList() {
         </Button>
       }
     >
-      <p className="stm-text-sm stm-text-muted stm-lede">
+      <p className="m-0 text-sm text-muted-foreground max-w-[72ch]">
         Repeatable workflows of steps, checks and approvals that keep running in the background.
       </p>
       {openAttention.length > 0 ? (
         <section className="stm-section" aria-labelledby="stm-needs-you">
-          <div className="stm-section-head">
-            <h2 id="stm-needs-you" className="stm-h2">
+          <div className="flex items-center justify-between mb-2">
+            <h2 id="stm-needs-you" className="m-0 text-sm font-semibold">
               Needs you
             </h2>
             <Button variant="ghost" onClick={() => go({ screen: "attention" })}>
               {openAttention.length > 3 ? `See all ${openAttention.length}` : "See all"}
             </Button>
           </div>
-          <div className="stm-stack">
+          <div className="flex flex-col gap-3">
             {openAttention.slice(0, 3).map((item) => (
               <AttentionCard key={item.attentionId} item={item} compact />
             ))}
@@ -127,9 +127,11 @@ export function MachineList() {
                       className="stm-row-link"
                       onClick={() => go({ screen: "machine", machineId: machine.machineId })}
                     >
-                      <span className="stm-text-strong">{machine.name}</span>
+                      <span className="font-medium">{machine.name}</span>
                       {machine.description.length > 0 ? (
-                        <span className="stm-text-muted stm-truncate">{machine.description}</span>
+                        <span className="text-muted-foreground block overflow-hidden text-ellipsis whitespace-nowrap max-w-[48ch]">
+                          {machine.description}
+                        </span>
                       ) : null}
                     </button>
                   </td>
@@ -137,12 +139,12 @@ export function MachineList() {
                     {machine.openAttentionCount > 0 ? (
                       <Pill tone="attention">Needs you</Pill>
                     ) : presentation === null ? (
-                      <span className="stm-text-muted">No instances</span>
+                      <span className="text-muted-foreground">No instances</span>
                     ) : (
                       <Pill tone={presentation.tone}>{presentation.label}</Pill>
                     )}
                     {machine.instances.length > 1 ? (
-                      <span className="stm-text-muted stm-text-xs">
+                      <span className="text-muted-foreground text-xs">
                         {" "}
                         {`+${machine.instances.length - 1} more ${machine.instances.length === 2 ? "instance" : "instances"}`}
                       </span>
@@ -150,18 +152,21 @@ export function MachineList() {
                   </td>
                   <td className="stm-hide-compact">
                     {urgent === undefined ? (
-                      <span className="stm-text-muted">—</span>
+                      <span className="text-muted-foreground">—</span>
                     ) : (
                       <>
                         <span>{urgent.stateTitle}</span>
                         {urgent.phase === null ? null : (
-                          <span className="stm-text-muted"> · {phaseText(urgent.phase)}</span>
+                          <span className="text-muted-foreground">
+                            {" "}
+                            · {phaseText(urgent.phase)}
+                          </span>
                         )}
                       </>
                     )}
                   </td>
                   <td className="stm-hide-compact">
-                    <span className="stm-row stm-row--tight">
+                    <span className="flex flex-wrap items-center gap-1">
                       {machine.latestVersionNumber === null ? (
                         <Chip>Not published</Chip>
                       ) : (
@@ -175,7 +180,7 @@ export function MachineList() {
                       ) : null}
                     </span>
                   </td>
-                  <td className="stm-hide-compact stm-text-muted">
+                  <td className="stm-hide-compact text-muted-foreground">
                     <TimeAgo at={machine.updatedAt} now={now} />
                   </td>
                 </tr>

@@ -1,4 +1,4 @@
-import { useIsCompactViewport } from "../ui/components/ui/hooks/use-compact-viewport";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
@@ -496,7 +496,7 @@ export function ProjectChatSurface({
         data-composer={expanded && recipient === null}
         aria-label="Canvas chat composer"
       >
-        <div className="cnv-project-chat-context">
+        <div className="flex items-center gap-1.5 min-w-0 px-0.5">
           {emptyCanvas ? null : (
             <button
               type="button"
@@ -519,7 +519,7 @@ export function ProjectChatSurface({
                 className="cnv-project-icon"
                 aria-hidden
               />
-              <span className="cnv-project-chat-target-label">
+              <span className="min-w-0 truncate">
                 {wholeCanvas ? "Whole canvas" : target.label}
               </span>
               {wholeCanvas ? null : (
@@ -527,7 +527,7 @@ export function ProjectChatSurface({
               )}
             </button>
           )}
-          <span className="cnv-project-toolbar-spacer" />
+          <span className="flex-1 min-w-1" />
           {cards.length > 0 ? (
             <label
               className="cnv-project-chat-recipient"

@@ -7,17 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import {
   DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import {
-  formatUsageReset,
-  formatUsdCents,
-  usageBarColorClass,
-} from "./usage-format.js";
+import { formatUsageReset, usageBarColorClass } from "./usage-format.js";
 import type { providerUsageRpcContract } from "./server.js";
 import {
   emptyUsageMessage,
@@ -30,9 +24,17 @@ import {
   selectUsageMachine,
   type UsageMachine,
   type UsageProvider,
-  type ProviderUsage,
   type UsageWindow,
 } from "./usage-schema.js";
+import {
+  formatUsageWindowValue,
+  groupUsageProviders,
+  resolveAccountUsageMessage,
+  UsageSourceMenu,
+  usageSourceIconName,
+  UsageStateMessage,
+  usageValueToneClass,
+} from "./usage-ui.js";
 
 function SettingsBadge({ children }: { children: ReactNode }) {
   return (
@@ -45,30 +47,12 @@ function SettingsBadge({ children }: { children: ReactNode }) {
 interface ProviderConfig {
   name: string;
   providerId: string;
-  signInHint: string;
-  expiredHint: string;
   provider: UsageProvider;
-}
-
-function usageWindowValue(window: UsageWindow): string {
-  if (!window.cost) {
-    return `${window.usedPercent}% used`;
-  }
-
-  return `${formatUsdCents(window.cost.usedUsdCents, true)} / ${formatUsdCents(window.cost.limitUsdCents, false)}`;
-}
-
-function usageValueToneClass(usedPercent: number): string {
-  if (usedPercent >= 95) return "text-destructive-text";
-
-  if (usedPercent >= 80) return "text-warning-text";
-
-  return "text-muted-foreground";
 }
 
 function UsageWindowRow({ window }: { window: UsageWindow }) {
   const reset = formatUsageReset(window.resetsAt);
-  const value = usageWindowValue(window);
+  const value = formatUsageWindowValue(window);
 
   return (
     <div className="space-y-1.5">
@@ -79,7 +63,7 @@ function UsageWindowRow({ window }: { window: UsageWindow }) {
         <span
           className={cn(
             "shrink-0 text-xs font-medium tabular-nums",
-            usageValueToneClass(window.usedPercent),
+            usageValueToneClass(window.usedPercent, "settings"),
           )}
         >
           {value}
@@ -116,7 +100,6 @@ function UsageWindowRow({ window }: { window: UsageWindow }) {
 interface UsageLocation {
   id: string;
   name: string;
-  kind: "host" | "source";
   disabled: boolean;
 }
 
@@ -144,7 +127,7 @@ function UsageLocationPicker({
           aria-label="Usage source"
         >
           <Icon
-            name={selectedLocation?.kind === "source" ? "Layers" : "Laptop"}
+            name={usageSourceIconName(selectedLocation?.id ?? "")}
             className="size-3.5 shrink-0"
           />
           <span className="min-w-0 truncate">
@@ -153,73 +136,13 @@ function UsageLocationPicker({
           <Icon name="ChevronDown" className="size-3.5 shrink-0" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" mobileTitle="Usage source">
-        {locations.map((location) => {
-          const connected = !location.disabled;
-
-          return (
-            <DropdownMenuItem
-              key={location.id}
-              disabled={!connected}
-              onSelect={() => onSelectLocation(location.id)}
-              className="flex items-center gap-2"
-            >
-              <Icon
-                name={location.kind === "source" ? "Layers" : "Laptop"}
-                className="size-3.5 shrink-0"
-              />
-              <span className="min-w-0 flex-1 truncate">{location.name}</span>
-              {connected ? null : (
-                <span className="shrink-0 text-xs text-subtle-foreground">
-                  Offline
-                </span>
-              )}
-              {location.id === selectedLocation?.id ? (
-                <Icon name="Check" className="size-3.5 shrink-0" />
-              ) : null}
-            </DropdownMenuItem>
-          );
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-type UsageStateTone = "neutral" | "warning" | "error";
-
-const USAGE_STATE_CLASS: Record<UsageStateTone, string> = {
-  neutral: "text-muted-foreground",
-  warning: "text-warning-text",
-  error: "text-destructive-text",
-};
-
-const USAGE_STATE_ICON = {
-  neutral: "Info",
-  warning: "Lock",
-  error: "AlertCircle",
-} as const;
-
-function UsageStateMessage({
-  tone,
-  children,
-}: {
-  tone: UsageStateTone;
-  children: ReactNode;
-}) {
-  return (
-    <p
-      className={cn(
-        "flex min-w-0 items-start gap-1.5 text-xs leading-5",
-        USAGE_STATE_CLASS[tone],
-      )}
-    >
-      <Icon
-        name={USAGE_STATE_ICON[tone]}
-        aria-hidden="true"
-        className="mt-0.5 size-3.5 shrink-0"
+      <UsageSourceMenu
+        items={locations}
+        selectedId={selectedLocation?.id ?? null}
+        onSelect={onSelectLocation}
+        showOfflineLabel
       />
-      <span className="min-w-0 break-words">{children}</span>
-    </p>
+    </DropdownMenu>
   );
 }
 
@@ -240,77 +163,50 @@ function UsageWindowsSkeleton() {
   );
 }
 
-interface AccountUsageBodyProps {
-  config: ProviderConfig;
-  usage: ProviderUsage | undefined;
-  isLoading: boolean;
-  isError: boolean;
-}
-
 function AccountUsageBody({
-  config,
-  usage,
+  account,
   isLoading,
   isError,
-}: AccountUsageBodyProps) {
-  if (isError) {
+}: {
+  account: UsageProvider;
+  isLoading: boolean;
+  isError: boolean;
+}) {
+  if (!isError && !account.usage && isLoading) {
+    return <UsageWindowsSkeleton />;
+  }
+
+  const message = resolveAccountUsageMessage({
+    account,
+    loading: isLoading,
+    unavailable: isError,
+    notReportedText: "Usage not provided.",
+  });
+
+  if (message) {
     return (
-      <UsageStateMessage tone="error">
-        {usageFeedbackMessages.unavailable}
+      <UsageStateMessage
+        tone={message.tone}
+        variant="settings"
+        className="gap-1.5 text-xs leading-5"
+        iconClassName="size-3.5"
+      >
+        {message.text}
       </UsageStateMessage>
     );
   }
 
-  if (!usage) {
-    return isLoading ? (
-      <UsageWindowsSkeleton />
-    ) : (
-      <UsageStateMessage tone="neutral">Usage not provided.</UsageStateMessage>
+  if (account.usage?.status === "ok") {
+    return (
+      <div className="space-y-3.5">
+        {account.usage.windows.map((window) => (
+          <UsageWindowRow key={window.label} window={window} />
+        ))}
+      </div>
     );
   }
 
-  switch (usage.status) {
-    case "ok":
-      if (usage.windows.length === 0) {
-        return (
-          <UsageStateMessage tone="neutral">
-            No usage limits reported for this plan.
-          </UsageStateMessage>
-        );
-      }
-
-      return (
-        <div className="space-y-3.5">
-          {usage.windows.map((window) => (
-            <UsageWindowRow key={window.label} window={window} />
-          ))}
-        </div>
-      );
-    case "not_installed":
-      return (
-        <UsageStateMessage tone="neutral">
-          Not installed on this machine.
-        </UsageStateMessage>
-      );
-    case "unauthenticated":
-      return (
-        <UsageStateMessage tone="warning">
-          {config.signInHint}
-        </UsageStateMessage>
-      );
-    case "expired":
-      return (
-        <UsageStateMessage tone="warning">
-          {config.expiredHint}
-        </UsageStateMessage>
-      );
-    case "error":
-      return (
-        <UsageStateMessage tone="error">{usage.message}</UsageStateMessage>
-      );
-    default:
-      return null;
-  }
+  return null;
 }
 
 function UsageResourceGroup({
@@ -330,6 +226,7 @@ function UsageResourceGroup({
     const usage = resource.usage ?? undefined;
 
     return {
+      resource,
       id: resource.id,
       usage,
       email:
@@ -377,8 +274,7 @@ function UsageResourceGroup({
       <div className="mt-3 pl-9.5">
         {single !== undefined ? (
           <AccountUsageBody
-            config={config}
-            usage={single.usage}
+            account={single.resource}
             isLoading={isLoading}
             isError={isError && single.usage === undefined}
           />
@@ -399,8 +295,7 @@ function UsageResourceGroup({
                   ) : null}
                 </div>
                 <AccountUsageBody
-                  config={config}
-                  usage={account.usage}
+                  account={account.resource}
                   isLoading={isLoading}
                   isError={isError && account.usage === undefined}
                 />
@@ -429,15 +324,7 @@ export function UsageSettingsContent({
   onRefresh: () => void;
 }) {
   const selected = selectUsageMachine(machines, selectedId, null);
-  const groups = new Map<string, UsageProvider[]>();
-
-  for (const provider of selected?.providers ?? []) {
-    if (provider.usage?.status === "not_installed") continue;
-    const group = groups.get(provider.providerId);
-
-    if (group) group.push(provider);
-    else groups.set(provider.providerId, [provider]);
-  }
+  const groups = groupUsageProviders(selected?.providers ?? []);
 
   const notice =
     selected?.status === "disconnected"
@@ -479,7 +366,6 @@ export function UsageSettingsContent({
                 locations={machines.map((machine) => ({
                   id: machine.id,
                   name: machine.displayName,
-                  kind: machine.id.startsWith("source:") ? "source" : "host",
                   disabled: machine.status !== "connected",
                 }))}
                 selectedLocationId={selected?.id ?? null}
@@ -522,8 +408,6 @@ export function UsageSettingsContent({
                 config={{
                   name: provider.displayName,
                   providerId: id,
-                  signInHint: provider.signInHint,
-                  expiredHint: provider.expiredHint,
                   provider,
                 }}
                 resources={resources}

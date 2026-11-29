@@ -1,61 +1,37 @@
 import type { ThreadEvent } from "@omnyo/plugin-sdk/provider-bridge/testing";
 import { describe, expect, it } from "vitest";
 import {
+  assistantText,
   createClaudeDeltaHarness,
   spawningToolUseFor,
+  toolResult,
+  toolUse,
 } from "./delta-test-harness.js";
 import { createClaudeDeltaTranslator } from "./delta-translation.js";
 
-function toolUse(
-  id: string,
-  name: string,
-  input: unknown,
-): Record<string, unknown> {
-  return {
-    type: "assistant",
-    message: {
-      role: "assistant",
-      content: [{ type: "tool_use", id, name, input }],
-    },
-    session_id: "sess-1",
-  };
-}
+const blocksMsg = (content: Record<string, unknown>[]) => ({
+  type: "assistant",
+  message: { role: "assistant", content },
+  session_id: "sess-1",
+});
 
-function toolResult(
-  id: string,
-  content: unknown,
-  extra: Record<string, unknown> = {},
-): Record<string, unknown> {
-  return {
-    type: "user",
-    message: {
-      role: "user",
-      content: [{ type: "tool_result", tool_use_id: id, content }],
-    },
-    session_id: "sess-1",
-    ...extra,
-  };
-}
+const block = (id: string, name: string, input: unknown) => ({
+  type: "tool_use",
+  id,
+  name,
+  input,
+});
 
-function startedItems(events: ThreadEvent[]) {
-  return events.flatMap((event) =>
-    event.type === "item/started" ? [event.item] : [],
-  );
-}
+const startedItems = (events: ThreadEvent[]) =>
+  events.flatMap((e) => (e.type === "item/started" ? [e.item] : []));
 
-function completedItems(events: ThreadEvent[]) {
-  return events.flatMap((event) =>
-    event.type === "item/completed" ? [event.item] : [],
-  );
-}
+const completedItems = (events: ThreadEvent[]) =>
+  events.flatMap((e) => (e.type === "item/completed" ? [e.item] : []));
 
-type StartedItem = ReturnType<typeof startedItems>[number];
-
-function presentationOf(item: StartedItem | undefined): unknown {
-  return item !== undefined && "presentation" in item
-    ? item.presentation
-    : undefined;
-}
+const presentationOf = (
+  item: ReturnType<typeof startedItems>[number] | undefined,
+) =>
+  item !== undefined && "presentation" in item ? item.presentation : undefined;
 
 describe("claude item presentation", () => {
   it("emits a TodoWrite call as a collapsed tool row plus a settled planSteps snapshot", () => {
@@ -76,8 +52,7 @@ describe("claude item presentation", () => {
       }),
     );
 
-    const started = startedItems(events);
-    expect(started).toEqual([
+    expect(startedItems(events)).toEqual([
       expect.objectContaining({
         type: "toolCall",
         tool: "TodoWrite",
@@ -110,6 +85,7 @@ describe("claude item presentation", () => {
 
   it("folds TaskCreate/TaskUpdate/TaskList results into planSteps snapshots", () => {
     const harness = createClaudeDeltaHarness();
+
     harness.translate(
       toolUse("create-1", "TaskCreate", {
         subject: "Ship the bridge",
@@ -154,9 +130,7 @@ describe("claude item presentation", () => {
       expect.objectContaining({
         type: "planSteps",
         steps: [{ step: "Shipping the bridge", status: "active" }],
-        presentation: expect.objectContaining({
-          title: "Shipping the bridge",
-        }),
+        presentation: expect.objectContaining({ title: "Shipping the bridge" }),
       }),
     ]);
 
@@ -202,41 +176,22 @@ describe("claude item presentation", () => {
   it("collapses the low-value housekeeping calls and titles them from their arguments", () => {
     const harness = createClaudeDeltaHarness();
 
-    const events = harness.translate({
-      type: "assistant",
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "ts-1",
-            name: "ToolSearch",
-            input: { query: "select:Monitor", max_results: 1 },
-          },
-          { type: "tool_use", id: "to-1", name: "TaskOutput", input: {} },
-          {
-            type: "tool_use",
-            id: "mon-1",
-            name: "Monitor",
-            input: { command: "tail -f build.log" },
-          },
-          {
-            type: "tool_use",
-            id: "sw-1",
-            name: "ScheduleWakeup",
-            input: { delaySeconds: 600, reason: "watching CI" },
-          },
-          {
-            type: "tool_use",
-            id: "sm-1",
-            name: "SendMessage",
-            input: { to: "reviewer", message: "done" },
-          },
-          { type: "tool_use", id: "q-1", name: "AskUserQuestion", input: {} },
-        ],
-      },
-      session_id: "sess-1",
-    });
+    const events = harness.translate(
+      blocksMsg([
+        block("ts-1", "ToolSearch", {
+          query: "select:Monitor",
+          max_results: 1,
+        }),
+        block("to-1", "TaskOutput", {}),
+        block("mon-1", "Monitor", { command: "tail -f build.log" }),
+        block("sw-1", "ScheduleWakeup", {
+          delaySeconds: 600,
+          reason: "watching CI",
+        }),
+        block("sm-1", "SendMessage", { to: "reviewer", message: "done" }),
+        block("q-1", "AskUserQuestion", {}),
+      ]),
+    );
 
     const byTool = new Map(
       startedItems(events).flatMap((item) =>
@@ -297,6 +252,7 @@ describe("claude item presentation", () => {
 
   it("emits an Omnyo-injected tool call as server:omnyo with the definition's presentation", () => {
     const translator = createClaudeDeltaTranslator({ sandboxEnabled: false });
+
     translator.configureInjectedTools([
       {
         name: "omnyo_workflow_result",
@@ -313,38 +269,17 @@ describe("claude item presentation", () => {
     ]);
 
     const deltas = translator.translate(
-      {
-        type: "assistant",
-        message: {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "omnyo-1",
-              name: "mcp__omnyo-bridge__omnyo_workflow_result",
-              input: { runId: "wfr_1" },
-            },
-            {
-              type: "tool_use",
-              id: "omnyo-2",
-              name: "mcp__omnyo-bridge__omnyo_thread_list",
-              input: {},
-            },
-            {
-              type: "tool_use",
-              id: "omnyo-3",
-              name: "mcp__omnyo-bridge__not_in_session",
-              input: {},
-            },
-          ],
-        },
-        session_id: "sess-1",
-      },
+      blocksMsg([
+        block("omnyo-1", "mcp__omnyo-bridge__omnyo_workflow_result", {
+          runId: "wfr_1",
+        }),
+        block("omnyo-2", "mcp__omnyo-bridge__omnyo_thread_list", {}),
+        block("omnyo-3", "mcp__omnyo-bridge__not_in_session", {}),
+      ]),
       { threadId: "t" },
     );
 
-    const opens = deltas.filter((delta) => delta.kind === "item.open");
-    expect(opens).toEqual([
+    expect(deltas.filter((d) => d.kind === "item.open")).toEqual([
       expect.objectContaining({
         item: {
           type: "tool",
@@ -414,7 +349,7 @@ describe("claude item presentation", () => {
       title: "debugging",
     };
 
-    expect(events.map((event) => event.type)).toEqual([
+    expect(events.map((e) => e.type)).toEqual([
       "turn/started",
       "item/started",
       "item/completed",
@@ -454,7 +389,7 @@ describe("claude item presentation", () => {
       title: "code-review",
     };
 
-    expect(startedItems(events).map((item) => item.type)).toEqual([
+    expect(startedItems(events).map((i) => i.type)).toEqual([
       "toolCall",
       "backgroundTask",
     ]);
@@ -465,31 +400,14 @@ describe("claude item presentation", () => {
   it("opens a Skill call before a tool call sharing its assistant message", () => {
     const harness = createClaudeDeltaHarness();
 
-    const events = harness.translate({
-      type: "assistant",
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "skill-1",
-            name: "Skill",
-            input: { skill: "debugging" },
-          },
-          {
-            type: "tool_use",
-            id: "read-1",
-            name: "Read",
-            input: { file_path: "/workspace/a.ts" },
-          },
-        ],
-      },
-      session_id: "sess-1",
-    });
+    const events = harness.translate(
+      blocksMsg([
+        block("skill-1", "Skill", { skill: "debugging" }),
+        block("read-1", "Read", { file_path: "/workspace/a.ts" }),
+      ]),
+    );
 
-    expect(
-      startedItems(events).map((item) => presentationOf(item)),
-    ).toMatchObject([
+    expect(startedItems(events).map(presentationOf)).toMatchObject([
       { label: { pending: "Loading skill" }, title: "debugging" },
       { title: "a.ts" },
     ]);
@@ -519,12 +437,12 @@ describe("claude item presentation", () => {
 
   it("opens a held Skill before reporting a provider error", () => {
     const harness = createClaudeDeltaHarness();
-    const context = { threadId: "skill-error-thread" };
+    const ctx = { threadId: "skill-error-thread" };
 
     const events = [
       ...harness.translate(
         toolUse("skill-1", "Skill", { skill: "debugging" }),
-        context,
+        ctx,
       ),
       ...harness.translate(
         {
@@ -532,11 +450,11 @@ describe("claude item presentation", () => {
           method: "error",
           params: { message: "bridge failed" },
         },
-        context,
+        ctx,
       ),
     ];
 
-    expect(events.map((event) => event.type)).toEqual([
+    expect(events.map((e) => e.type)).toEqual([
       "turn/started",
       "item/started",
       "provider/error",
@@ -566,41 +484,25 @@ describe("claude item presentation", () => {
   it("maps MultiEdit and NotebookEdit to file changes with their own verbs", () => {
     const harness = createClaudeDeltaHarness();
 
-    const events = harness.translate({
-      type: "assistant",
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "me-1",
-            name: "MultiEdit",
-            input: {
-              file_path: "/repo/src/a.ts",
-              edits: [
-                { old_string: "a", new_string: "b" },
-                { old_string: "c", new_string: "d" },
-              ],
-            },
-          },
-          {
-            type: "tool_use",
-            id: "nb-1",
-            name: "NotebookEdit",
-            input: { notebook_path: "/repo/nb.ipynb", new_source: "print(1)" },
-          },
-          {
-            type: "tool_use",
-            id: "w-1",
-            name: "Write",
-            input: { file_path: "/repo/new.txt", content: "hi" },
-          },
-        ],
-      },
-      session_id: "sess-1",
-    });
+    const started = startedItems(
+      harness.translate(
+        blocksMsg([
+          block("me-1", "MultiEdit", {
+            file_path: "/repo/src/a.ts",
+            edits: [
+              { old_string: "a", new_string: "b" },
+              { old_string: "c", new_string: "d" },
+            ],
+          }),
+          block("nb-1", "NotebookEdit", {
+            notebook_path: "/repo/nb.ipynb",
+            new_source: "print(1)",
+          }),
+          block("w-1", "Write", { file_path: "/repo/new.txt", content: "hi" }),
+        ]),
+      ),
+    );
 
-    const started = startedItems(events);
     expect(started[0]).toMatchObject({
       type: "fileChange",
       changes: [
@@ -634,32 +536,18 @@ describe("claude item presentation", () => {
   it("labels a backgrounded Bash call as a launch and titles commands by their first line", () => {
     const harness = createClaudeDeltaHarness();
 
-    const events = harness.translate({
-      type: "assistant",
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "b-1",
-            name: "Bash",
-            input: {
-              command: "pnpm dev\n# keep going",
-              run_in_background: true,
-            },
-          },
-          {
-            type: "tool_use",
-            id: "b-2",
-            name: "Bash",
-            input: { command: "ls -la" },
-          },
-        ],
-      },
-      session_id: "sess-1",
-    });
+    const started = startedItems(
+      harness.translate(
+        blocksMsg([
+          block("b-1", "Bash", {
+            command: "pnpm dev\n# keep going",
+            run_in_background: true,
+          }),
+          block("b-2", "Bash", { command: "ls -la" }),
+        ]),
+      ),
+    );
 
-    const started = startedItems(events);
     expect(presentationOf(started[0])).toEqual({
       label: {
         pending: "Starting background command",
@@ -678,32 +566,18 @@ describe("claude item presentation", () => {
   it("badges a Bash call that opts out of the session sandbox", () => {
     const harness = createClaudeDeltaHarness({ sandboxEnabled: true });
 
-    const events = harness.translate({
-      type: "assistant",
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "b-1",
-            name: "Bash",
-            input: {
-              command: "ls -la ~/.claude/ide",
-              dangerouslyDisableSandbox: true,
-            },
-          },
-          {
-            type: "tool_use",
-            id: "b-2",
-            name: "Bash",
-            input: { command: "ls -la ~/.claude/ide" },
-          },
-        ],
-      },
-      session_id: "sess-1",
-    });
+    const started = startedItems(
+      harness.translate(
+        blocksMsg([
+          block("b-1", "Bash", {
+            command: "ls -la ~/.claude/ide",
+            dangerouslyDisableSandbox: true,
+          }),
+          block("b-2", "Bash", { command: "ls -la ~/.claude/ide" }),
+        ]),
+      ),
+    );
 
-    const started = startedItems(events);
     expect(presentationOf(started[0])).toEqual({
       label: { pending: "Running command", completed: "Ran command" },
       icon: { glyph: "Terminal" },
@@ -721,32 +595,20 @@ describe("claude item presentation", () => {
   it("omits the sandbox badge when the session never enabled the sandbox", () => {
     const harness = createClaudeDeltaHarness({ sandboxEnabled: false });
 
-    const events = harness.translate({
-      type: "assistant",
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "b-1",
-            name: "Bash",
-            input: { command: "ls", dangerouslyDisableSandbox: true },
-          },
-        ],
-      },
-      session_id: "sess-1",
-    });
+    const events = harness.translate(
+      toolUse("b-1", "Bash", {
+        command: "ls",
+        dangerouslyDisableSandbox: true,
+      }),
+    );
 
     expect(presentationOf(startedItems(events)[0])).not.toHaveProperty("badge");
   });
 
   it("presents a close without an open from the tool name alone", () => {
     const harness = createClaudeDeltaHarness();
-    harness.translate({
-      type: "assistant",
-      message: { role: "assistant", content: [{ type: "text", text: "hi" }] },
-      session_id: "sess-1",
-    });
+
+    harness.translate(assistantText("hi"));
 
     const events = harness.translate({
       type: "user",
@@ -778,103 +640,46 @@ describe("claude item presentation", () => {
 
   it("attaches a presentation to every item.open and item.close delta", () => {
     const translator = createClaudeDeltaTranslator({ sandboxEnabled: false });
-    const context = { threadId: "t" };
+    const ctx = { threadId: "t" };
+
+    const calls = [
+      ["Bash", { command: "ls" }],
+      ["Read", { file_path: "/a" }],
+      ["Grep", { pattern: "x" }],
+      ["Glob", { pattern: "*" }],
+      ["Edit", { file_path: "/a", old_string: "a", new_string: "b" }],
+      ["WebSearch", { query: "q" }],
+      ["WebFetch", { url: "https://x" }],
+      ["Agent", { description: "d", prompt: "p", subagent_type: "Explore" }],
+      ["TodoWrite", { todos: [] }],
+      ["ToolSearch", { query: "q" }],
+      ["Whatever", {}],
+      ["mcp__srv__tool", {}],
+      ["Bash", "bad"],
+      ["Read", {}],
+    ] as const;
 
     const deltas = [
       ...translator.translate(
-        {
-          type: "assistant",
-          message: {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: "1",
-                name: "Bash",
-                input: { command: "ls" },
-              },
-              {
-                type: "tool_use",
-                id: "2",
-                name: "Read",
-                input: { file_path: "/a" },
-              },
-              {
-                type: "tool_use",
-                id: "3",
-                name: "Grep",
-                input: { pattern: "x" },
-              },
-              {
-                type: "tool_use",
-                id: "4",
-                name: "Glob",
-                input: { pattern: "*" },
-              },
-              {
-                type: "tool_use",
-                id: "5",
-                name: "Edit",
-                input: { file_path: "/a", old_string: "a", new_string: "b" },
-              },
-              {
-                type: "tool_use",
-                id: "6",
-                name: "WebSearch",
-                input: { query: "q" },
-              },
-              {
-                type: "tool_use",
-                id: "7",
-                name: "WebFetch",
-                input: { url: "https://x" },
-              },
-              {
-                type: "tool_use",
-                id: "8",
-                name: "Agent",
-                input: {
-                  description: "d",
-                  prompt: "p",
-                  subagent_type: "Explore",
-                },
-              },
-              {
-                type: "tool_use",
-                id: "9",
-                name: "TodoWrite",
-                input: { todos: [] },
-              },
-              {
-                type: "tool_use",
-                id: "10",
-                name: "ToolSearch",
-                input: { query: "q" },
-              },
-              { type: "tool_use", id: "11", name: "Whatever", input: {} },
-              { type: "tool_use", id: "12", name: "mcp__srv__tool", input: {} },
-              { type: "tool_use", id: "13", name: "Bash", input: "bad" },
-              { type: "tool_use", id: "14", name: "Read", input: {} },
-            ],
-          },
-          session_id: "sess-1",
-        },
-        context,
+        blocksMsg(
+          calls.map(([name, input], i) => block(String(i + 1), name, input)),
+        ),
+        ctx,
       ),
       ...translator.translate(
         {
           type: "user",
           message: {
             role: "user",
-            content: Array.from({ length: 14 }, (_, index) => ({
+            content: calls.map((_, i) => ({
               type: "tool_result",
-              tool_use_id: String(index + 1),
+              tool_use_id: String(i + 1),
               content: "done",
             })),
           },
           session_id: "sess-1",
         },
-        context,
+        ctx,
       ),
       ...translator.translate(
         {
@@ -883,7 +688,7 @@ describe("claude item presentation", () => {
           status: "compacting",
           session_id: "sess-1",
         },
-        context,
+        ctx,
       ),
       ...translator.translate(
         {
@@ -892,12 +697,12 @@ describe("claude item presentation", () => {
           status: null,
           session_id: "sess-1",
         },
-        context,
+        ctx,
       ),
     ];
 
     const lifecycle = deltas.filter(
-      (delta) => delta.kind === "item.open" || delta.kind === "item.close",
+      (d) => d.kind === "item.open" || d.kind === "item.close",
     );
 
     expect(lifecycle.length).toBeGreaterThanOrEqual(30);
@@ -914,21 +719,19 @@ describe("claude item presentation", () => {
 });
 
 describe("claude background-task presentation", () => {
-  function taskStarted(
+  const taskStarted = (
     taskType: string,
     extra: Record<string, unknown> = {},
-  ): Record<string, unknown> {
-    return {
-      type: "system",
-      subtype: "task_started",
-      task_id: `task-${taskType}`,
-      tool_use_id: `call-${taskType}`,
-      description: "Survey the build",
-      task_type: taskType,
-      session_id: "sess-1",
-      ...extra,
-    };
-  }
+  ) => ({
+    type: "system",
+    subtype: "task_started",
+    task_id: `task-${taskType}`,
+    tool_use_id: `call-${taskType}`,
+    description: "Survey the build",
+    task_type: taskType,
+    session_id: "sess-1",
+    ...extra,
+  });
 
   it("presents workflows, background commands and background subagents on open and close", () => {
     const harness = createClaudeDeltaHarness();
@@ -941,12 +744,9 @@ describe("claude background-task presentation", () => {
     ] as const) {
       harness.translate(spawningToolUseFor(taskStarted(taskType, extra)));
       const opened = harness.translate(taskStarted(taskType, extra));
-      const started = startedItems(opened)[0];
       presentations.set(
         `${taskType}:open`,
-        started !== undefined && "presentation" in started
-          ? started.presentation
-          : undefined,
+        presentationOf(startedItems(opened)[0]),
       );
 
       const closed = harness.translate({
@@ -961,7 +761,7 @@ describe("claude background-task presentation", () => {
       });
 
       const completed = closed.find(
-        (event) => event.type === "item/backgroundTask/completed",
+        (e) => e.type === "item/backgroundTask/completed",
       );
 
       presentations.set(

@@ -6,14 +6,9 @@
 }
 
 .fv-multi-agent-spawn .fv-ms-bar {
-  display: flex;
-  align-items: center;
   gap: 0.5em;
   height: 2.7em;
   padding: 0 1.2em;
-  border-bottom: 1px solid var(--fv-seam);
-  background: var(--fv-chrome);
-  white-space: nowrap;
 }
 
 .fv-multi-agent-spawn .fv-ms-bar b {
@@ -27,15 +22,9 @@
 }
 
 .fv-multi-agent-spawn .fv-ms-thread {
-  display: flex;
-  flex-direction: column;
   gap: 0.55em;
   padding: 1em 1.8em 0;
   font-size: 0.9em;
-}
-
-.fv-multi-agent-spawn .fv-ms-say {
-  color: var(--fv-soft);
 }
 
 .fv-multi-agent-spawn .fv-ms-cmd {
@@ -199,8 +188,8 @@
   animation-name: fv-ms-tell;
 }
 
-.fv-multi-agent-spawn .fv-ms-say.is-back {
-  animation-name: fv-ms-back;
+.is-back {
+  animation-name: fv-rise-late;
 }
 
 .fv-multi-agent-spawn .fv-ms-child {
@@ -218,7 +207,7 @@
 .fv-multi-agent-spawn .fv-ms-spin {
   animation:
     fv-ms-spin-show var(--ms-loop) var(--fv-swap) infinite both,
-    fv-ms-turn 1.1s linear infinite;
+    fv-spin 1.1s linear infinite;
 }
 
 .fv-multi-agent-spawn .fv-ms-done {
@@ -327,25 +316,6 @@
   }
 }
 
-@keyframes fv-ms-back {
-  0%,
-  68% {
-    opacity: 0;
-    transform: translateY(0.6em);
-  }
-
-  74%,
-  94% {
-    opacity: 1;
-    transform: none;
-  }
-
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
 @keyframes fv-ms-spin-show {
   0%,
   20% {
@@ -360,12 +330,6 @@
   67%,
   100% {
     opacity: 0;
-  }
-}
-
-@keyframes fv-ms-turn {
-  to {
-    transform: rotate(1turn);
   }
 }
 
@@ -435,13 +399,5 @@
 
   100% {
     opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fv-multi-agent-spawn *,
-  .fv-multi-agent-spawn *::before,
-  .fv-multi-agent-spawn *::after {
-    animation: none !important;
   }
 }

@@ -102,6 +102,19 @@ async function writeSkill(
   );
 }
 
+async function writeSkillBatch(
+  entries: ReadonlyArray<readonly [string, string]>,
+): Promise<void> {
+  for (const [dir, name] of entries) await writeSkill(dir, name);
+}
+
+async function writeLinkedRoots(
+  entries: ReadonlyArray<readonly [string, string, string]>,
+): Promise<void> {
+  for (const [linkPath, targetDir, name] of entries)
+    await writeLinkedSkillsRoot(linkPath, targetDir, name);
+}
+
 async function writeCommand(
   commandsDir: string,
   relativeFile: string,
@@ -376,20 +389,14 @@ async function buildClaudeCode(
   claudeDir: string,
 ): Promise<void> {
   const { root, home, workspace, cwd } = paths;
-  await writeSkill(path.join(cwd, ".claude", "skills"), "cwd-claude-skill");
-  await writeSkill(
-    path.join(workspace, ".claude", "skills"),
-    "ws-claude-skill",
-  );
-  await writeSkill(
-    path.join(workspace, "packages", ".claude", "skills"),
-    "pkg-claude-skill",
-  );
-  await writeSkill(
-    path.join(root, ".claude", "skills"),
-    "above-root-claude-skill",
-  );
-  await writeSkill(path.join(home, ".claude", "skills"), "home-claude-skill");
+
+  await writeSkillBatch([
+    [path.join(cwd, ".claude", "skills"), "cwd-claude-skill"],
+    [path.join(workspace, ".claude", "skills"), "ws-claude-skill"],
+    [path.join(workspace, "packages", ".claude", "skills"), "pkg-claude-skill"],
+    [path.join(root, ".claude", "skills"), "above-root-claude-skill"],
+    [path.join(home, ".claude", "skills"), "home-claude-skill"],
+  ]);
   await writeLinkedSkill(
     paths,
     path.join(home, ".claude", "skills"),
@@ -400,27 +407,24 @@ async function buildClaudeCode(
     await writeSkill(path.join(claudeDir, "skills"), "configdir-claude-skill");
   }
 
-  await writeCommand(
-    path.join(cwd, ".claude", "commands"),
-    "cwd-review.md",
-    "Review the diff",
-  );
-  await writeCommand(
-    path.join(cwd, ".claude", "commands"),
-    "frontend/cwd-component.md",
-    "Scaffold a component",
-    "<name>",
-  );
-  await writeCommand(
-    path.join(workspace, ".claude", "commands"),
-    "ws-command.md",
-    "Repo root command (not scanned)",
-  );
-  await writeCommand(
-    path.join(claudeDir, "commands"),
-    "home-lint.md",
-    "Lint everything",
-  );
+  for (const [dir, file, desc, hint] of [
+    [path.join(cwd, ".claude", "commands"), "cwd-review.md", "Review the diff"],
+    [
+      path.join(cwd, ".claude", "commands"),
+      "frontend/cwd-component.md",
+      "Scaffold a component",
+      "<name>",
+    ],
+    [
+      path.join(workspace, ".claude", "commands"),
+      "ws-command.md",
+      "Repo root command (not scanned)",
+    ],
+    [path.join(claudeDir, "commands"), "home-lint.md", "Lint everything"],
+  ] as const) {
+    await writeCommand(dir, file, desc, hint);
+  }
+
   await writeClaudePluginInstall(paths, claudeDir);
 }
 
@@ -448,6 +452,38 @@ const CLAUDE_ABSENT = [
   ...CLAUDE_PLUGIN_ABSENT,
 ];
 
+function scopeVariant(args: {
+  providerId: ProviderId;
+  variant: string;
+  env?: (paths: FixturePaths) => FixtureEnv;
+  build: (paths: FixturePaths) => Promise<void>;
+  projectPresent: readonly string[];
+  userPresent: readonly string[];
+  absent: readonly string[];
+  extraUserAbsent?: readonly string[];
+}): FixtureVariant {
+  return {
+    providerId: args.providerId,
+    variant: args.variant,
+    env: args.env ?? (() => ({})),
+    build: args.build,
+    expected: {
+      workspace: {
+        present: [...args.projectPresent, ...args.userPresent],
+        absent: args.absent,
+      },
+      userOnly: {
+        present: args.userPresent,
+        absent: [
+          ...args.absent,
+          ...args.projectPresent,
+          ...(args.extraUserAbsent ?? []),
+        ],
+      },
+    },
+  };
+}
+
 function claudeCodeVariant(
   variant: string,
   claudeDirFor: (paths: FixturePaths) => string,
@@ -455,26 +491,15 @@ function claudeCodeVariant(
   extraUserNames: readonly string[],
   unusedUserNames: readonly string[],
 ): FixtureVariant {
-  return {
+  return scopeVariant({
     providerId: "claude-code",
     variant,
     env,
     build: (paths) => buildClaudeCode(paths, claudeDirFor(paths)),
-    expected: {
-      workspace: {
-        present: [
-          ...CLAUDE_PROJECT_NAMES,
-          ...CLAUDE_USER_NAMES,
-          ...extraUserNames,
-        ],
-        absent: [...CLAUDE_ABSENT, ...unusedUserNames],
-      },
-      userOnly: {
-        present: [...CLAUDE_USER_NAMES, ...extraUserNames],
-        absent: [...CLAUDE_ABSENT, ...CLAUDE_PROJECT_NAMES, ...unusedUserNames],
-      },
-    },
-  };
+    projectPresent: CLAUDE_PROJECT_NAMES,
+    userPresent: [...CLAUDE_USER_NAMES, ...extraUserNames],
+    absent: [...CLAUDE_ABSENT, ...unusedUserNames],
+  });
 }
 
 async function writeCodexPlugin(
@@ -492,31 +517,22 @@ async function buildCodex(
   codexHome: string,
 ): Promise<void> {
   const { root, home, workspace, cwd } = paths;
-  await writeSkill(path.join(cwd, ".codex", "skills"), "cwd-codex-skill");
-  await writeSkill(path.join(cwd, ".agents", "skills"), "cwd-agents-skill");
-  await writeSkill(
-    path.join(workspace, ".agents", "skills"),
-    "ws-agents-skill",
-  );
-  await writeSkill(
-    path.join(workspace, "packages", ".agents", "skills"),
-    "pkg-agents-skill",
-  );
-  await writeSkill(
-    path.join(root, ".agents", "skills"),
-    "above-root-agents-skill",
-  );
-  await writeSkill(path.join(workspace, ".codex", "skills"), "ws-codex-skill");
-  await writeSkill(path.join(home, ".codex", "skills"), "home-codex-skill");
-  await writeSkill(path.join(home, ".agents", "skills"), "home-agents-skill");
+
+  await writeSkillBatch([
+    [path.join(cwd, ".codex", "skills"), "cwd-codex-skill"],
+    [path.join(cwd, ".agents", "skills"), "cwd-agents-skill"],
+    [path.join(workspace, ".agents", "skills"), "ws-agents-skill"],
+    [path.join(workspace, "packages", ".agents", "skills"), "pkg-agents-skill"],
+    [path.join(root, ".agents", "skills"), "above-root-agents-skill"],
+    [path.join(workspace, ".codex", "skills"), "ws-codex-skill"],
+    [path.join(home, ".codex", "skills"), "home-codex-skill"],
+    [path.join(home, ".agents", "skills"), "home-agents-skill"],
+    [path.join(codexHome, "skills", ".system"), "system-codex-skill"],
+  ]);
   await writeLinkedSkill(
     paths,
     path.join(home, ".agents", "skills"),
     "linked-agents-skill",
-  );
-  await writeSkill(
-    path.join(codexHome, "skills", ".system"),
-    "system-codex-skill",
   );
 
   if (codexHome !== path.join(home, ".codex")) {
@@ -596,26 +612,15 @@ function codexVariant(
   env: (paths: FixturePaths) => FixtureEnv,
   extraUserNames: readonly string[],
 ): FixtureVariant {
-  return {
+  return scopeVariant({
     providerId: "codex",
     variant,
     env,
     build: (paths) => buildCodex(paths, codexHomeFor(paths)),
-    expected: {
-      workspace: {
-        present: [
-          ...CODEX_PROJECT_NAMES,
-          ...CODEX_USER_NAMES,
-          ...extraUserNames,
-        ],
-        absent: CODEX_ABSENT,
-      },
-      userOnly: {
-        present: [...CODEX_USER_NAMES, ...extraUserNames],
-        absent: [...CODEX_ABSENT, ...CODEX_PROJECT_NAMES],
-      },
-    },
-  };
+    projectPresent: CODEX_PROJECT_NAMES,
+    userPresent: [...CODEX_USER_NAMES, ...extraUserNames],
+    absent: CODEX_ABSENT,
+  });
 }
 
 async function buildPi(paths: FixturePaths, agentDir: string): Promise<void> {
@@ -673,27 +678,17 @@ function piVariant(
   env: (paths: FixturePaths) => FixtureEnv,
   movedAgentDir: boolean,
 ): FixtureVariant {
-  const userNames = movedAgentDir
-    ? [...PI_USER_NAMES, "moved-agent-skill"]
-    : PI_USER_NAMES;
-
-  const absent = movedAgentDir
-    ? PI_ABSENT
-    : [...PI_ABSENT, "moved-agent-skill"];
-
-  return {
+  return scopeVariant({
     providerId: "pi",
     variant,
     env,
     build: (paths) => buildPi(paths, agentDirFor(paths)),
-    expected: {
-      workspace: { present: [...PI_PROJECT_NAMES, ...userNames], absent },
-      userOnly: {
-        present: userNames,
-        absent: [...absent, ...PI_PROJECT_NAMES],
-      },
-    },
-  };
+    projectPresent: PI_PROJECT_NAMES,
+    userPresent: movedAgentDir
+      ? [...PI_USER_NAMES, "moved-agent-skill"]
+      : PI_USER_NAMES,
+    absent: movedAgentDir ? PI_ABSENT : [...PI_ABSENT, "moved-agent-skill"],
+  });
 }
 
 const CURSOR_DIRS = [".cursor", ".agents", ".claude", ".codex"] as const;
@@ -839,26 +834,15 @@ function openCodeVariant(
   env: (paths: FixturePaths) => FixtureEnv,
   extraUserNames: readonly string[],
 ): FixtureVariant {
-  return {
+  return scopeVariant({
     providerId: "acp-opencode",
     variant,
     env,
     build: (paths) => buildOpenCode(paths, dirsFor(paths)),
-    expected: {
-      workspace: {
-        present: [
-          ...OPENCODE_PROJECT_NAMES,
-          ...OPENCODE_USER_NAMES,
-          ...extraUserNames,
-        ],
-        absent: OPENCODE_ABSENT,
-      },
-      userOnly: {
-        present: [...OPENCODE_USER_NAMES, ...extraUserNames],
-        absent: [...OPENCODE_ABSENT, ...OPENCODE_PROJECT_NAMES],
-      },
-    },
-  };
+    projectPresent: OPENCODE_PROJECT_NAMES,
+    userPresent: [...OPENCODE_USER_NAMES, ...extraUserNames],
+    absent: OPENCODE_ABSENT,
+  });
 }
 
 const OMP_PROJECT_DIRS = [
@@ -886,26 +870,19 @@ async function buildOmp(paths: FixturePaths, dirs: OmpDirs): Promise<void> {
     );
   }
 
-  await writeSkill(path.join(workspace, ".omp", "skills"), "ws-omp-skill");
-  await writeSkill(
-    path.join(workspace, "packages", ".pi", "skills"),
-    "pkg-pi-skill",
-  );
-  await writeSkill(path.join(root, ".omp", "skills"), "above-root-omp-skill");
-  await writeSkill(path.join(dirs.agentDir, "skills"), "omp-agent-skill");
-  await writeSkill(
-    path.join(dirs.agentDir, "managed-skills"),
-    "omp-managed-skill",
-  );
-  await writeSkill(path.join(dirs.piAgentDir, "skills"), "pi-agent-skill");
-  await writeSkill(path.join(home, ".agent", "skills"), "home-agent-skill");
-  await writeSkill(path.join(home, ".agents", "skills"), "home-agents-skill");
-  await writeSkill(path.join(home, ".claude", "skills"), "home-claude-skill");
-  await writeSkill(path.join(home, ".codex", "skills"), "home-codex-skill");
-  await writeSkill(
-    path.join(home, ".config", "opencode", "skills"),
-    "opencode-config-skill",
-  );
+  await writeSkillBatch([
+    [path.join(workspace, ".omp", "skills"), "ws-omp-skill"],
+    [path.join(workspace, "packages", ".pi", "skills"), "pkg-pi-skill"],
+    [path.join(root, ".omp", "skills"), "above-root-omp-skill"],
+    [path.join(dirs.agentDir, "skills"), "omp-agent-skill"],
+    [path.join(dirs.agentDir, "managed-skills"), "omp-managed-skill"],
+    [path.join(dirs.piAgentDir, "skills"), "pi-agent-skill"],
+    [path.join(home, ".agent", "skills"), "home-agent-skill"],
+    [path.join(home, ".agents", "skills"), "home-agents-skill"],
+    [path.join(home, ".claude", "skills"), "home-claude-skill"],
+    [path.join(home, ".codex", "skills"), "home-codex-skill"],
+    [path.join(home, ".config", "opencode", "skills"), "opencode-config-skill"],
+  ]);
   await writeText(
     path.join(dirs.agentDir, "config.yml"),
     "skills:\n  customDirectories:\n    - ~/omp-custom-user\n",
@@ -997,32 +974,23 @@ async function buildGrok(
 ): Promise<void> {
   const { root, home, workspace, cwd } = paths;
   const { grokDir } = options;
-  await writeSkill(path.join(cwd, ".grok", "skills"), "cwd-grok-skill");
-  await writeSkill(path.join(root, ".grok", "skills"), "above-root-grok-skill");
-  await writeSkill(
-    path.join(cwd, ".grok", "skills", "team"),
-    "nested-grok-skill",
-  );
-  await writeSkill(path.join(cwd, ".agents", "skills"), "cwd-agents-skill");
-  await writeSkill(path.join(cwd, ".claude", "skills"), "cwd-claude-skill");
-  await writeSkill(path.join(cwd, ".cursor", "skills"), "cwd-cursor-skill");
-  await writeSkill(path.join(workspace, ".grok", "skills"), "ws-grok-skill");
-  await writeSkill(
-    path.join(workspace, ".claude", "skills"),
-    "ws-claude-skill",
-  );
-  await writeSkill(
-    path.join(workspace, "packages", ".cursor", "skills"),
-    "pkg-cursor-skill",
-  );
-  await writeSkill(path.join(grokDir, "skills"), "grok-home-skill");
-  await writeSkill(
-    path.join(grokDir, "skills", "team"),
-    "nested-grok-home-skill",
-  );
-  await writeSkill(path.join(home, ".agents", "skills"), "home-agents-skill");
-  await writeSkill(path.join(home, ".claude", "skills"), "home-claude-skill");
-  await writeSkill(path.join(home, ".cursor", "skills"), "home-cursor-skill");
+
+  await writeSkillBatch([
+    [path.join(cwd, ".grok", "skills"), "cwd-grok-skill"],
+    [path.join(root, ".grok", "skills"), "above-root-grok-skill"],
+    [path.join(cwd, ".grok", "skills", "team"), "nested-grok-skill"],
+    [path.join(cwd, ".agents", "skills"), "cwd-agents-skill"],
+    [path.join(cwd, ".claude", "skills"), "cwd-claude-skill"],
+    [path.join(cwd, ".cursor", "skills"), "cwd-cursor-skill"],
+    [path.join(workspace, ".grok", "skills"), "ws-grok-skill"],
+    [path.join(workspace, ".claude", "skills"), "ws-claude-skill"],
+    [path.join(workspace, "packages", ".cursor", "skills"), "pkg-cursor-skill"],
+    [path.join(grokDir, "skills"), "grok-home-skill"],
+    [path.join(grokDir, "skills", "team"), "nested-grok-home-skill"],
+    [path.join(home, ".agents", "skills"), "home-agents-skill"],
+    [path.join(home, ".claude", "skills"), "home-claude-skill"],
+    [path.join(home, ".cursor", "skills"), "home-cursor-skill"],
+  ]);
 
   const compatLines = [
     ...(options.compat.claude === undefined
@@ -1169,28 +1137,16 @@ function grokVariant(
     ...drop(effective.cursor, [...GROK_CURSOR_USER, ...GROK_CURSOR_PROJECT]),
   ];
 
-  return {
+  return scopeVariant({
     providerId: "acp-grok",
     variant,
     env,
     build: (paths) => buildGrok(paths, optionsFor(paths)),
-    expected: {
-      workspace: {
-        present: [...projectPresent, ...userPresent],
-        absent: [...GROK_ALWAYS_ABSENT, ...compatAbsent],
-      },
-      userOnly: {
-        present: userPresent,
-        absent: [
-          ...GROK_ALWAYS_ABSENT,
-          ...compatAbsent,
-          ...GROK_ALWAYS_PROJECT,
-          ...GROK_CLAUDE_PROJECT,
-          ...GROK_CURSOR_PROJECT,
-        ],
-      },
-    },
-  };
+    projectPresent,
+    userPresent,
+    absent: [...GROK_ALWAYS_ABSENT, ...compatAbsent],
+    extraUserAbsent: [...GROK_CLAUDE_PROJECT, ...GROK_CURSOR_PROJECT],
+  });
 }
 
 const GROK_SYMLINK_CONTROL_PROJECT = ["ws-grok-skill"];
@@ -1209,21 +1165,23 @@ async function buildGrokSymlinkAncestor(paths: FixturePaths): Promise<void> {
   const { workspace } = paths;
   const shared = path.join(workspace, "shared");
   await writeGrokSymlinkControls(paths);
-  await writeLinkedSkillsRoot(
-    path.join(workspace, "packages", ".grok", "skills"),
-    path.join(shared, "pkg-grok-skills"),
-    "linked-pkg-grok-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(workspace, "packages", ".agents", "skills"),
-    path.join(shared, "pkg-agents-skills"),
-    "linked-pkg-agents-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(workspace, "packages", ".cursor", "skills"),
-    path.join(shared, "pkg-cursor-skills"),
-    "linked-pkg-cursor-skill",
-  );
+  await writeLinkedRoots([
+    [
+      path.join(workspace, "packages", ".grok", "skills"),
+      path.join(shared, "pkg-grok-skills"),
+      "linked-pkg-grok-skill",
+    ],
+    [
+      path.join(workspace, "packages", ".agents", "skills"),
+      path.join(shared, "pkg-agents-skills"),
+      "linked-pkg-agents-skill",
+    ],
+    [
+      path.join(workspace, "packages", ".cursor", "skills"),
+      path.join(shared, "pkg-cursor-skills"),
+      "linked-pkg-cursor-skill",
+    ],
+  ]);
 }
 
 const GROK_SYMLINK_ANCESTOR_PROJECT = [
@@ -1236,26 +1194,28 @@ async function buildGrokSymlinkOutside(paths: FixturePaths): Promise<void> {
   const { root, workspace, cwd } = paths;
   const outside = path.join(root, "outside");
   await writeGrokSymlinkControls(paths);
-  await writeLinkedSkillsRoot(
-    path.join(cwd, ".grok", "skills"),
-    path.join(outside, "cwd-grok-skills"),
-    "escaped-cwd-grok-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(workspace, "packages", ".grok", "skills"),
-    path.join(outside, "pkg-grok-skills"),
-    "escaped-pkg-grok-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(workspace, ".agents", "skills"),
-    path.join(outside, "ws-agents-skills"),
-    "escaped-ws-agents-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(cwd, ".cursor", "skills"),
-    path.join(outside, "cwd-cursor-skills"),
-    "escaped-cwd-cursor-skill",
-  );
+  await writeLinkedRoots([
+    [
+      path.join(cwd, ".grok", "skills"),
+      path.join(outside, "cwd-grok-skills"),
+      "escaped-cwd-grok-skill",
+    ],
+    [
+      path.join(workspace, "packages", ".grok", "skills"),
+      path.join(outside, "pkg-grok-skills"),
+      "escaped-pkg-grok-skill",
+    ],
+    [
+      path.join(workspace, ".agents", "skills"),
+      path.join(outside, "ws-agents-skills"),
+      "escaped-ws-agents-skill",
+    ],
+    [
+      path.join(cwd, ".cursor", "skills"),
+      path.join(outside, "cwd-cursor-skills"),
+      "escaped-cwd-cursor-skill",
+    ],
+  ]);
 }
 
 const GROK_SYMLINK_OUTSIDE_ABSENT = [
@@ -1269,26 +1229,28 @@ async function buildGrokSymlinkCwd(paths: FixturePaths): Promise<void> {
   const { workspace, cwd } = paths;
   const shared = path.join(workspace, "shared");
   await writeGrokSymlinkControls(paths);
-  await writeLinkedSkillsRoot(
-    path.join(cwd, ".grok", "skills"),
-    path.join(shared, "cwd-grok-skills"),
-    "linked-cwd-grok-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(cwd, ".agents", "skills"),
-    path.join(shared, "cwd-agents-skills"),
-    "linked-cwd-agents-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(cwd, ".claude", "skills"),
-    path.join(shared, "cwd-claude-skills"),
-    "linked-cwd-claude-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(cwd, ".cursor", "skills"),
-    path.join(shared, "cwd-cursor-skills"),
-    "linked-cwd-cursor-skill",
-  );
+  await writeLinkedRoots([
+    [
+      path.join(cwd, ".grok", "skills"),
+      path.join(shared, "cwd-grok-skills"),
+      "linked-cwd-grok-skill",
+    ],
+    [
+      path.join(cwd, ".agents", "skills"),
+      path.join(shared, "cwd-agents-skills"),
+      "linked-cwd-agents-skill",
+    ],
+    [
+      path.join(cwd, ".claude", "skills"),
+      path.join(shared, "cwd-claude-skills"),
+      "linked-cwd-claude-skill",
+    ],
+    [
+      path.join(cwd, ".cursor", "skills"),
+      path.join(shared, "cwd-cursor-skills"),
+      "linked-cwd-cursor-skill",
+    ],
+  ]);
 }
 
 const GROK_SYMLINK_CWD_PROJECT = [
@@ -1303,45 +1265,39 @@ function grokSymlinkVariant(
   build: (paths: FixturePaths) => Promise<void>,
   linked: { present: readonly string[]; absent: readonly string[] },
 ): FixtureVariant {
-  const projectPresent = [...GROK_SYMLINK_CONTROL_PROJECT, ...linked.present];
-
-  return {
+  return scopeVariant({
     providerId: "acp-grok",
     variant,
-    env: () => ({}),
     build,
-    expected: {
-      workspace: {
-        present: [...projectPresent, ...GROK_SYMLINK_CONTROL_USER],
-        absent: linked.absent,
-      },
-      userOnly: {
-        present: GROK_SYMLINK_CONTROL_USER,
-        absent: [...linked.absent, ...projectPresent],
-      },
-    },
-  };
+    projectPresent: [...GROK_SYMLINK_CONTROL_PROJECT, ...linked.present],
+    userPresent: GROK_SYMLINK_CONTROL_USER,
+    absent: linked.absent,
+  });
 }
 
 async function buildCursorSymlinkBoundary(paths: FixturePaths): Promise<void> {
   const { root, home, workspace, cwd } = paths;
-  await writeSkill(path.join(cwd, ".codex", "skills"), "cwd-codex-skill");
-  await writeSkill(path.join(home, ".cursor", "skills"), "home-cursor-skill");
-  await writeLinkedSkillsRoot(
-    path.join(cwd, ".cursor", "skills"),
-    path.join(cwd, "shared", "cursor-skills"),
-    "linked-cwd-cursor-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(cwd, ".agents", "skills"),
-    path.join(workspace, "shared", "agents-skills"),
-    "linked-repo-agents-skill",
-  );
-  await writeLinkedSkillsRoot(
-    path.join(cwd, ".claude", "skills"),
-    path.join(root, "outside", "claude-skills"),
-    "escaped-claude-skill",
-  );
+  await writeSkillBatch([
+    [path.join(cwd, ".codex", "skills"), "cwd-codex-skill"],
+    [path.join(home, ".cursor", "skills"), "home-cursor-skill"],
+  ]);
+  await writeLinkedRoots([
+    [
+      path.join(cwd, ".cursor", "skills"),
+      path.join(cwd, "shared", "cursor-skills"),
+      "linked-cwd-cursor-skill",
+    ],
+    [
+      path.join(cwd, ".agents", "skills"),
+      path.join(workspace, "shared", "agents-skills"),
+      "linked-repo-agents-skill",
+    ],
+    [
+      path.join(cwd, ".claude", "skills"),
+      path.join(root, "outside", "claude-skills"),
+      "escaped-claude-skill",
+    ],
+  ]);
 }
 
 const CURSOR_SYMLINK_PROJECT = [

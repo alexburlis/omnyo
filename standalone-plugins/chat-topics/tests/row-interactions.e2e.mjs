@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
-import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import { chromium, webkit } from "playwright-core";
+import {
+  createBrowserPluginModuleLoader,
+  loadReactPluginRuntimeSources,
+} from "../../test-harness/playwright-plugin-app.mjs";
 import { work } from "./work-fixtures.ts";
 import {
   entry as inboxEntry,
@@ -13,28 +16,9 @@ import {
 
 const origin = "https://chat-topics-row.test";
 
-const require = createRequire(import.meta.url);
-
-const reactPath = dirname(require.resolve("react/package.json"));
-
-const reactDomPath = dirname(require.resolve("react-dom/package.json"));
-
-const domRequire = createRequire(join(reactDomPath, "package.json"));
-
-const schedulerPath = dirname(domRequire.resolve("scheduler/package.json"));
-
-const moduleSources = Object.fromEntries(
-  await Promise.all(
-    [
-      ["react", join(reactPath, "cjs/react.production.js")],
-      ["react-dom", join(reactDomPath, "cjs/react-dom.production.js")],
-      ["react-dom/client", join(reactDomPath, "cjs/react-dom-client.production.js")],
-      ["react/jsx-runtime", join(reactPath, "cjs/react-jsx-runtime.production.js")],
-      ["scheduler", join(schedulerPath, "cjs/scheduler.production.js")],
-      ["sonner", require.resolve("sonner")],
-    ].map(async ([name, path]) => [name, await readFile(path, "utf8")]),
-  ),
-);
+const moduleSources = await loadReactPluginRuntimeSources(import.meta.url, {
+  includeSonner: true,
+});
 
 const bundlePaths = process.argv.slice(2).filter((value) => !value.startsWith("--"));
 
@@ -121,6 +105,61 @@ try {
     if ((await toggle.count()) > 0) await toggle.click();
   };
 
+  const bundleDigest = () => createHash("sha256").update(bundle).digest("hex");
+
+  const finishRun = async ({
+    reportedChecks = checks,
+    digest = false,
+    closeServer = false,
+  } = {}) => {
+    await page.evaluate(() => globalThis.__rowInteractions.close());
+
+    if (closeServer && browserServer !== null) await browserServer.kill();
+    else await browser.close();
+
+    const payload = { status: "passed", checks: reportedChecks, productionWrites: 0 };
+
+    if (digest) payload.bundleSha256 = bundleDigest();
+    console.log(JSON.stringify(payload));
+    process.exit(0);
+  };
+
+  const setScope = (scope, active) =>
+    page.evaluate(
+      ([nextScope, nextActive]) => {
+        const fixture = globalThis.__rowInteractions;
+
+        if (nextActive !== undefined) fixture.active = nextActive;
+        fixture.scope = nextScope;
+        fixture.render();
+      },
+      [scope, active],
+    );
+
+  const patchThread = (id, value) =>
+    page.evaluate(
+      ([threadId, patch]) => globalThis.__rowInteractions.patch(threadId, patch),
+      [id, value],
+    );
+
+  const setActive = (active) =>
+    page.evaluate((next) => {
+      const fixture = globalThis.__rowInteractions;
+
+      fixture.active = next;
+      fixture.render();
+    }, active);
+
+  const activeId = () => page.evaluate(() => globalThis.__rowInteractions.active);
+
+  const resolveLastInbox = async (snapshot) => {
+    await page.waitForFunction(() => globalThis.__rowInteractions.inboxRequests.length > 0);
+    await page.evaluate(
+      (next) => globalThis.__rowInteractions.inboxRequests.at(-1).resolve(next),
+      snapshot,
+    );
+  };
+
   const needsYou = (id, title) =>
     inboxEntry(id, {
       title,
@@ -162,24 +201,13 @@ try {
           body: "<!doctype html><html><head></head><body></body></html>",
         }),
   );
+  await page.addInitScript(
+    `globalThis.__createPluginModuleLoader = ${createBrowserPluginModuleLoader.toString()};`,
+  );
   await page.goto(origin);
   await page.evaluate(
     ([sources, groupsOnly]) => {
-      const loaded = new Map();
-
-      const load = (name) => {
-        if (loaded.has(name)) return loaded.get(name).exports;
-        const module = { exports: {} };
-        loaded.set(name, module);
-        new Function("module", "exports", "require", "process", sources[name])(
-          module,
-          module.exports,
-          load,
-          { env: { NODE_ENV: "production" } },
-        );
-
-        return module.exports;
-      };
+      const load = globalThis.__createPluginModuleLoader()(sources);
 
       const react = load("react");
       const MenuState = react.createContext(null);
@@ -379,37 +407,18 @@ try {
     };
 
     if (capsuleOnly)
-      state.threads = state.threads.map((thread) => ({
-        ...thread,
-        experimental_work: {
-          primary: {
-            label:
-              thread.id === "human"
-                ? "needs-you"
-                : thread.id === "error"
-                  ? "blocked"
-                  : ["active", "callback"].includes(thread.id)
-                    ? "working"
-                    : "open",
-            reason: { code: "fixture", text: "Recorded work" },
-          },
-          activity: [],
-          requiredInput: [],
-          optionalInput: [],
-          failures: [],
-          waits: [],
-          nextActors: [],
-          archive: { eligible: false, recommended: false, reason: "Recorded work" },
-          assessment: {
-            availability: "available",
-            reason: "Recorded assessment",
-            sourceSeq: null,
-            suggestion: "omitted",
-            noSuggestionReason: null,
-            waitingOn: null,
-          },
-        },
-      }));
+      state.threads = state.threads.map((thread) => {
+        const label =
+          thread.id === "human"
+            ? "needs-you"
+            : thread.id === "error"
+              ? "blocked"
+              : ["active", "callback"].includes(thread.id)
+                ? "working"
+                : "open";
+
+        return { ...thread, experimental_work: work(label) };
+      });
 
     const working = ["active", "starting"];
     let readyIds = new Set();
@@ -1128,11 +1137,7 @@ try {
     assert.equal(layout.nested, false);
     assert.ok(layout.listBottom <= layout.footerTop + 1);
     assert.ok(layout.usageRight <= layout.listRight);
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.scope = { kind: "inbox" };
-      fixture.render();
-    });
+    await setScope({ kind: "inbox" });
     await supplyInbox(fixtureInbox());
     await page.locator('[data-feed-row="active"] [data-thread-usage="active"]').waitFor();
 
@@ -1217,10 +1222,7 @@ try {
     checks.push(
       "Hover previews tasks without moving rows, machine selection changes the overview, clicking toggles persisted metrics, idle rows hide missing readings, and polling stops when both views close",
     );
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(JSON.stringify({ status: "passed", checks, productionWrites: 0 }));
-    process.exit(0);
+    await finishRun();
   }
 
   if (shelfOnly) {
@@ -1261,17 +1263,12 @@ try {
       nextThreadId: "callback",
     });
     assert.deepEqual(await order(), ["pinned", "callback"]);
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(
-      JSON.stringify({
-        status: "passed",
-        checks: ["Dragging a Shelf row sends the expected neighbors and moves it above the target"],
-        productionWrites: 0,
-        bundleSha256: createHash("sha256").update(bundle).digest("hex"),
-      }),
-    );
-    process.exit(0);
+    await finishRun({
+      reportedChecks: [
+        "Dragging a Shelf row sends the expected neighbors and moves it above the target",
+      ],
+      digest: true,
+    });
   }
 
   if (childFailureOnly) {
@@ -1312,19 +1309,12 @@ try {
     assert.equal(await child.getAttribute("data-state"), "failed");
     assert.equal(await parent.locator(":scope > .ctf-row-surface > .ctf-row-detail").count(), 0);
     assert.equal(await page.locator('[data-feed-section="failed"]').count(), 0);
-    console.log(
-      JSON.stringify({
-        status: "passed",
-        checks: [
-          "The working parent owns the failed child; its failure is visible only inside the expanded branch",
-        ],
-        productionWrites: 0,
-        bundleSha256: createHash("sha256").update(bundle).digest("hex"),
-      }),
-    );
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    process.exit(0);
+    await finishRun({
+      reportedChecks: [
+        "The working parent owns the failed child; its failure is visible only inside the expanded branch",
+      ],
+      digest: true,
+    });
   }
 
   if (inboxFamilyOnly) {
@@ -1338,11 +1328,7 @@ try {
       fixture.scope = { kind: "inbox" };
       fixture.render();
     });
-    await page.waitForFunction(() => globalThis.__rowInteractions.inboxRequests.length > 0);
-    await page.evaluate(
-      (snapshot) => {
-        globalThis.__rowInteractions.inboxRequests.at(-1).resolve(snapshot);
-      },
+    await resolveLastInbox(
       inboxSnapshot({
         inbox: runningFamily
           ? [
@@ -1471,7 +1457,7 @@ try {
     await parent
       .locator(':scope > .ctf-row-surface > .ctf-row-main [data-sidebar-thread-id="active"]')
       .click();
-    assert.equal(await page.evaluate(() => globalThis.__rowInteractions.active), "active");
+    assert.equal(await activeId(), "active");
     const ownSurface = parent.locator(":scope > .ctf-row-surface");
     const activeSurface = await ownSurface.boundingBox();
     const childBounds = await earlier.boundingBox();
@@ -1507,25 +1493,17 @@ try {
     }
 
     if (waitingFamily) {
-      await page.evaluate(() => {
-        const fixture = globalThis.__rowInteractions;
-        fixture.active = "active";
-        fixture.render();
-      });
+      await setActive("active");
       await earlier
         .locator(":scope > .ctf-row-surface > .ctf-row-detail .ctf-row-detail-text")
         .click();
       await page.waitForFunction(() => globalThis.__rowInteractions.active === "callback");
       checks.push("The line under a title opens that chat, not its mother");
 
-      await page.evaluate(() => {
-        const fixture = globalThis.__rowInteractions;
-        fixture.active = "active";
-        fixture.render();
-      });
+      await setActive("active");
       await earlier.locator(":scope > .ctf-row-surface > .ctf-row-detail .ctf-row-act").click();
       assert.equal(
-        await page.evaluate(() => globalThis.__rowInteractions.active),
+        await activeId(),
         "active",
         "a button on the line keeps its own action instead of opening the chat",
       );
@@ -1538,34 +1516,16 @@ try {
       checks.push("Wait actions appear on the child and target its exact wait");
     }
 
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    console.log(
-      JSON.stringify({
-        status: "passed",
-        checks,
-        executedChecks: checks.length,
-        productionWrites: 0,
-        bundleSha256: createHash("sha256").update(bundle).digest("hex"),
-      }),
-    );
-
-    if (browserServer !== null) await browserServer.kill();
-    else await browser.close();
-    process.exit(0);
+    await finishRun({ closeServer: true, digest: true });
   }
 
   if (inboxLoadingOnly) {
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.scope = { kind: "inbox" };
-      globalThis.__rowInteractions.render();
-    });
+    await setScope({ kind: "inbox" });
     await page.waitForFunction(() => globalThis.__rowInteractions.inboxRequests.length === 1);
     await page.clock.install();
 
     for (let index = 0; index < 3; index += 1) {
-      await page.evaluate((index) => {
-        globalThis.__rowInteractions.patch("active", { title: `Streaming ${index}` });
-      }, index);
+      await patchThread("active", { title: `Streaming ${index}` });
       await page.clock.runFor(300);
     }
 
@@ -1594,15 +1554,10 @@ try {
       globalThis.__rowInteractions.render();
     }, snapshot);
     await page.clock.runFor(300);
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.patch("active", { title: "Project update" });
-    });
+    await patchThread("active", { title: "Project update" });
     await page.clock.runFor(300);
     await page.waitForFunction(() => globalThis.__rowInteractions.inboxRequests.length === 3);
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.scope = { kind: "inbox" };
-      globalThis.__rowInteractions.render();
-    });
+    await setScope({ kind: "inbox" });
     await page.clock.runFor(32);
     assert.equal(await page.getByRole("status", { name: "Loading the Inbox" }).count(), 0);
     assert.equal(await page.getByText("Loaded Inbox chat", { exact: true }).count(), 1);
@@ -1617,9 +1572,7 @@ try {
         .count(),
       1,
     );
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.patch("active", { title: "Another update" });
-    });
+    await patchThread("active", { title: "Another update" });
     await page.clock.runFor(300);
     await page.waitForFunction(() => globalThis.__rowInteractions.inboxRequests.length === 4);
     await page.clock.runFor(1100);
@@ -1633,23 +1586,16 @@ try {
     }, snapshot);
     await page.clock.runFor(32);
     assert.equal(await page.getByText("Loaded Inbox chat", { exact: true }).count(), 0);
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(
-      JSON.stringify({
-        status: "passed",
-        checks: [
-          "streaming cannot starve Inbox loading",
-          "project view prefetches Inbox updates",
-          "reopening renders the retained snapshot immediately",
-          "refresh failure retains Inbox contents",
-          "an older snapshot cannot restore a handled card",
-        ],
-        productionWrites: 0,
-        bundleSha256: createHash("sha256").update(bundle).digest("hex"),
-      }),
-    );
-    process.exit(0);
+    await finishRun({
+      reportedChecks: [
+        "streaming cannot starve Inbox loading",
+        "project view prefetches Inbox updates",
+        "reopening renders the retained snapshot immediately",
+        "refresh failure retains Inbox contents",
+        "an older snapshot cannot restore a handled card",
+      ],
+      digest: true,
+    });
   }
 
   const row = (id) => page.locator(`[data-sidebar-thread-id="${id}"]`).locator("xpath=..");
@@ -1814,25 +1760,11 @@ try {
     ]);
     checks.push("Ungroup asks Omnyo to remove the group and its chats return to their sections");
 
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(
-      JSON.stringify({
-        status: "passed",
-        checks,
-        productionWrites: 0,
-        bundleSha256: createHash("sha256").update(bundle).digest("hex"),
-      }),
-    );
-    process.exit(0);
+    await finishRun({ digest: true });
   }
 
   if (projectAttentionOnly) {
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.scope = null;
-      fixture.render();
-    });
+    await setScope(null);
     const project = page.locator('[data-project-id="row-fixture-project"]');
     const toggle = project.locator(".ct-project-button");
     await toggle.waitFor();
@@ -1847,20 +1779,13 @@ try {
 
     if (process.env.OMNYO_TEST_SCREENSHOT)
       await page.screenshot({ path: process.env.OMNYO_TEST_SCREENSHOT });
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(
-      JSON.stringify({
-        status: "passed",
-        checks: [
-          "Project attention badge names its count and reveals the represented blocked chat with keyboard input",
-          "Project total labels top-level chats",
-        ],
-        productionWrites: 0,
-        bundleSha256: createHash("sha256").update(bundle).digest("hex"),
-      }),
-    );
-    process.exit(0);
+    await finishRun({
+      reportedChecks: [
+        "Project attention badge names its count and reveals the represented blocked chat with keyboard input",
+        "Project total labels top-level chats",
+      ],
+      digest: true,
+    });
   }
 
   if (!headerOnly) {
@@ -1872,10 +1797,7 @@ try {
   if (!headerOnly) await row("active").waitFor({ state: "visible" });
 
   if (descriptionAlignmentOnly) {
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.scope = { kind: "inbox" };
-      globalThis.__rowInteractions.render();
-    });
+    await setScope({ kind: "inbox" });
     await supplyInbox(fixtureInbox());
 
     for (const width of [1280, 390]) {
@@ -1898,16 +1820,9 @@ try {
       );
     }
 
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(
-      JSON.stringify({
-        status: "passed",
-        checks: ["Inbox descriptions align with titles at desktop and 390px"],
-        productionWrites: 0,
-      }),
-    );
-    process.exit(0);
+    await finishRun({
+      reportedChecks: ["Inbox descriptions align with titles at desktop and 390px"],
+    });
   }
 
   if (summariesOnly) {
@@ -1956,15 +1871,13 @@ try {
     assert.match(hoverMask, /linear-gradient/u);
     await page.mouse.move(0, 0);
 
-    await page.evaluate(() =>
-      globalThis.__rowInteractions.patch("pinned", {
-        status: "idle",
-        runtimeStatus: "idle",
-        isPinned: false,
-        experimental_shelvedAt: 10,
-        experimental_shelfSortKey: "a1",
-      }),
-    );
+    await patchThread("pinned", {
+      status: "idle",
+      runtimeStatus: "idle",
+      isPinned: false,
+      experimental_shelvedAt: 10,
+      experimental_shelfSortKey: "a1",
+    });
     const shelf = page.locator('[data-section="shelf"]');
 
     if ((await shelf.getAttribute("aria-expanded")) === "false") await shelf.click();
@@ -1976,40 +1889,30 @@ try {
       0,
       "Shelf rows show only titles",
     );
-    await page.evaluate(() =>
-      globalThis.__rowInteractions.patch("pinned", {
-        isPinned: true,
-        experimental_shelvedAt: null,
-        experimental_shelfSortKey: null,
-      }),
-    );
+    await patchThread("pinned", {
+      isPinned: true,
+      experimental_shelvedAt: null,
+      experimental_shelfSortKey: null,
+    });
     await row("pinned").waitFor({ timeout: 3000 });
 
-    await page.evaluate(() =>
-      globalThis.__rowInteractions.patch("pinned", {
-        experimental_subtitle: "Pinned chat",
-        experimental_work: null,
-      }),
-    );
+    await patchThread("pinned", {
+      experimental_subtitle: "Pinned chat",
+      experimental_work: null,
+    });
     await frame();
     assert.equal(await row("pinned").locator(".ct-row-summary").count(), 0);
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(
-      JSON.stringify({
-        status: "passed",
-        checks: [
-          "desktop and narrow sidebar show title and current summary on separate lines",
-          "a running chat shows only its title",
-          "hover fades the summary under the time and menu",
-          "Shelf rows show only titles",
-          "repeated title is omitted",
-          "compact rows do not inherit summary markup",
-        ],
-        bundleSha256: createHash("sha256").update(bundle).digest("hex"),
-      }),
-    );
-    process.exit(0);
+    await finishRun({
+      reportedChecks: [
+        "desktop and narrow sidebar show title and current summary on separate lines",
+        "a running chat shows only its title",
+        "hover fades the summary under the time and menu",
+        "Shelf rows show only titles",
+        "repeated title is omitted",
+        "compact rows do not inherit summary markup",
+      ],
+      digest: true,
+    });
   }
 
   if (waitingOnly) {
@@ -2150,18 +2053,15 @@ try {
 
     if (process.env.OMNYO_TEST_SCREENSHOT)
       await page.screenshot({ path: process.env.OMNYO_TEST_SCREENSHOT });
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(JSON.stringify({ status: "passed", checks, productionWrites: 0 }));
-    process.exit(0);
+    await finishRun({
+      reportedChecks: [
+        "Waiting sits above Shelf, folds whole on demand while its heading keeps the count, permits inbox zero, and moves a chat that needs input to Needs you",
+      ],
+    });
   }
 
   if (runningTitleOnly) {
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.scope = { kind: "inbox" };
-      fixture.render();
-    });
+    await setScope({ kind: "inbox" });
     await supplyInbox(
       fixtureInbox({
         running: [
@@ -2221,17 +2121,7 @@ try {
 
     if (process.env.OMNYO_TEST_SCREENSHOT)
       await page.screenshot({ path: process.env.OMNYO_TEST_SCREENSHOT });
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(
-      JSON.stringify({
-        status: "passed",
-        checks,
-        productionWrites: 0,
-        bundleSha256: createHash("sha256").update(bundle).digest("hex"),
-      }),
-    );
-    process.exit(0);
+    await finishRun({ digest: true });
   }
 
   if (hoverStabilityOnly) {
@@ -2344,11 +2234,7 @@ try {
     );
     checks.push("Projects rows keep every mark, toggle and title edge still on hover");
 
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.scope = { kind: "inbox" };
-      fixture.render();
-    });
+    await setScope({ kind: "inbox" });
     await supplyInbox(
       inboxSnapshot({
         inbox: [needsYou("human", "Mother chat"), inboxEntry("pinned", { title: "Plain chat" })],
@@ -2396,20 +2282,17 @@ try {
     ]);
     checks.push("Inbox rows and nested sub-chat rows keep their layout still on hover");
 
-    await page.evaluate(() => globalThis.__rowInteractions.close());
-    await browser.close();
-    console.log(JSON.stringify({ status: "passed", checks, productionWrites: 0 }));
-    process.exit(0);
+    await finishRun({
+      reportedChecks: [
+        "Waiting sits above Shelf, folds whole on demand while its heading keeps the count, permits inbox zero, and moves a chat that needs input to Needs you",
+      ],
+    });
   }
 
   const leadingDot = (id) => row(id).locator(".ct-row-link > .ct-dot:first-child");
 
   if (capsuleOnly) {
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.scope = { kind: "inbox" };
-      fixture.render();
-    });
+    await setScope({ kind: "inbox" });
     await supplyInbox(fixtureInbox());
     await page.locator("[data-feed]").waitFor({ state: "visible" });
     const pill = page.locator('[data-live-capsule][data-placement="footer"] button');
@@ -2553,11 +2436,7 @@ try {
     assert.equal(await panel.count(), 0);
     checks.push("compact sidebar capsule expands Running while preserving ordinary Inbox sections");
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.scope = { kind: "project", projectId: "row-fixture-project" };
-      fixture.render();
-    });
+    await setScope({ kind: "project", projectId: "row-fixture-project" });
     await page.locator("[data-feed]").waitFor({ state: "hidden" });
     await pill.click();
     await panel.waitFor({ state: "visible" });
@@ -2566,32 +2445,14 @@ try {
     checks.push("footer pill toggles the same list outside the Inbox");
 
     const setWork = (id, label, text, patch = {}) =>
-      page.evaluate(
-        ({ id, label, text, patch }) =>
-          globalThis.__rowInteractions.patch(id, {
-            ...patch,
-            experimental_work: {
-              primary: { label, reason: { code: "fixture", text } },
-              activity: patch.activity ?? [],
-              experimental_ownState: patch.experimental_ownState,
-              requiredInput: [],
-              optionalInput: [],
-              failures: [],
-              waits: [],
-              nextActors: [],
-              archive: { eligible: false, recommended: false, reason: "Recorded work" },
-              assessment: {
-                availability: "available",
-                reason: "Recorded assessment",
-                sourceSeq: null,
-                suggestion: "omitted",
-                noSuggestionReason: null,
-                waitingOn: null,
-              },
-            },
-          }),
-        { id, label, text, patch },
-      );
+      patchThread(id, {
+        ...patch,
+        experimental_work: work(label, {
+          primary: { label, reason: { code: "fixture", text } },
+          activity: patch.activity ?? [],
+          experimental_ownState: patch.experimental_ownState,
+        }),
+      });
 
     await setWork("extra-0", "needs-you", "Question for parent", {
       parentThreadId: "pinned",
@@ -2940,11 +2801,7 @@ try {
     await expectCategories("Running", "Running");
     checks.push("hovered rows take their new category at once and clicks never restore stale ones");
 
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.active = "error";
-      fixture.render();
-    });
+    await setActive("error");
     await expectCategories("Running", "Running");
     checks.push("route navigation keeps the previously opened chat in its current category");
   }
@@ -2956,12 +2813,7 @@ try {
       "Project Running starts expanded",
     );
     await row("active").waitFor({ state: "visible" });
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.active = null;
-      fixture.scope = { kind: "inbox" };
-      fixture.render();
-    });
+    await setScope({ kind: "inbox" }, null);
     await supplyInbox(fixtureInbox());
     const running = page.locator("[data-feed-running]");
     await running.waitFor({ state: "visible" });
@@ -2993,12 +2845,7 @@ try {
     await page.locator('[data-feed-section="run"] [data-feed-row="active"]').waitFor();
     checks.push("Running starts open and can fold and open again alongside ordinary sections");
 
-    if (runningOnly) {
-      await page.evaluate(() => globalThis.__rowInteractions.close());
-      await browser.close();
-      console.log(JSON.stringify({ status: "passed", checks, productionWrites: 0 }));
-      process.exit(0);
-    }
+    if (runningOnly) await finishRun();
   }
 
   if (
@@ -3075,6 +2922,11 @@ try {
     assert.equal(await row("active").locator(".ct-draft").count(), 0);
     checks.push("Pinned section drops the pin icon; an unsent draft keeps a trailing pencil");
 
+    const setPatchMode = (mode) =>
+      page.evaluate((next) => {
+        globalThis.__rowInteractions.mode = next;
+      }, mode);
+
     await edit();
     assert.deepEqual(
       await input.evaluate((node) => [
@@ -3084,9 +2936,7 @@ try {
       ]),
       [true, 0, 11],
     );
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.mode = "hold";
-    });
+    await setPatchMode("hold");
     await input.fill("Renamed once");
     await input.press("Enter");
     await page.locator("#row-fixture-outside").click();
@@ -3135,9 +2985,7 @@ try {
     checks.push("blank title stays editable with visible validation");
 
     await edit();
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.mode = "failure";
-    });
+    await setPatchMode("failure");
     await input.fill("Retry title");
     await input.press("Enter");
     await input.waitFor({ state: "detached" });
@@ -3146,9 +2994,7 @@ try {
     assert.equal(await failure.getAttribute("aria-label"), "Could not rename the chat.");
     assert.equal(await row("active").locator(".ct-row-title").textContent(), "Blur saved");
     assert.equal(await requestCount(), 3);
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.mode = "success";
-    });
+    await setPatchMode("success");
     await edit();
     assert.equal(await row("active").getByRole("alert").count(), 0);
     await input.fill("Retry title");
@@ -3181,8 +3027,26 @@ try {
     await frame();
     const motionSamples = [];
 
-    const patch = (id, value) =>
-      page.evaluate(([id, value]) => globalThis.__rowInteractions.patch(id, value), [id, value]);
+    await page.evaluate(() => {
+      globalThis.__rowInteractions.sampleFrames = async (durationMs, collect) => {
+        const started = performance.now();
+        const samples = [];
+
+        while (performance.now() - started < durationMs) {
+          await new Promise(requestAnimationFrame);
+          const entry = collect(performance.now() - started);
+
+          if (entry !== undefined) samples.push(entry);
+        }
+
+        return samples;
+      };
+    });
+
+    const showProjectScope = async () => {
+      await setScope({ kind: "project", projectId: "row-fixture-project" }, null);
+      await page.locator(".ct-space").waitFor();
+    };
 
     const idle = {
       status: "idle",
@@ -3319,11 +3183,7 @@ try {
       inboxEntry("pinned", { title: "Pinned chat" }),
     ];
 
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.active = null;
-      globalThis.__rowInteractions.scope = { kind: "inbox" };
-      globalThis.__rowInteractions.render();
-    });
+    await setScope({ kind: "inbox" }, null);
     await supplyInbox(
       motionInbox("motion-start", [needsYou("active", "Active chat"), human, ...finishedRows]),
     );
@@ -3335,29 +3195,25 @@ try {
         const fixture = globalThis.__rowInteractions;
         const locate = () => document.querySelector('[data-sidebar-thread-id="active"]');
         const before = locate().getBoundingClientRect().top;
-        const started = performance.now();
-        const positions = [];
         let delivered = null;
 
         fixture.patch("active", value);
 
-        while (performance.now() - started < 3000) {
-          await new Promise(requestAnimationFrame);
-
-          if (delivered === null && performance.now() - started >= 300) {
-            delivered = performance.now() - started;
+        const positions = await fixture.sampleFrames(3000, (elapsed) => {
+          if (delivered === null && elapsed >= 300) {
+            delivered = elapsed;
             fixture.deliverInbox(snapshot);
           }
 
-          positions.push({
-            at: performance.now() - started,
+          return {
+            at: elapsed,
             y: locate().getBoundingClientRect().top,
             moving: locate()
               .closest(".ctf-row")
               .getAnimations()
               .some((animation) => animation.playState === "running"),
-          });
-        }
+          };
+        });
 
         return { before, delivered, positions };
       },
@@ -3402,25 +3258,17 @@ try {
     const resumed = await page.evaluate(
       async ({ value, snapshot }) => {
         const fixture = globalThis.__rowInteractions;
-        const started = performance.now();
-        const frames = [];
-
         fixture.patch("active", value);
         fixture.deliverInbox(snapshot);
 
-        while (performance.now() - started < 4000) {
-          await new Promise(requestAnimationFrame);
-          frames.push({
-            at: Math.round(performance.now() - started),
-            section:
-              document
-                .querySelector('[data-feed-row="active"]')
-                ?.closest("[data-feed-section]")
-                ?.getAttribute("data-feed-section") ?? null,
-          });
-        }
-
-        return frames;
+        return fixture.sampleFrames(4000, (elapsed) => ({
+          at: Math.round(elapsed),
+          section:
+            document
+              .querySelector('[data-feed-row="active"]')
+              ?.closest("[data-feed-section]")
+              ?.getAttribute("data-feed-section") ?? null,
+        }));
       },
       {
         value: running,
@@ -3457,18 +3305,16 @@ try {
         notice.className = "ct-notice";
         notice.style.height = "120px";
         notice.textContent = "Could not load tags. Chats keep their titles.";
-        const frames = [];
-        const started = performance.now();
 
         feed.before(notice);
         fixture.patch("human", { isArchived: true, archivedAt: 9 });
         fixture.deliverInbox(without);
 
-        while (performance.now() - started < 1400) {
-          await new Promise(requestAnimationFrame);
+        const frames = await fixture.sampleFrames(1400, () => {
           const top = feed.getBoundingClientRect().top;
-          frames.push(Math.min(...rows().map((row) => row.getBoundingClientRect().top - top)));
-        }
+
+          return Math.min(...rows().map((row) => row.getBoundingClientRect().top - top));
+        });
 
         notice.remove();
         fixture.patch("human", { isArchived: false, archivedAt: null });
@@ -3499,17 +3345,14 @@ try {
         const rows = () => Array.from(list.querySelectorAll("[data-chat-motion-key]"));
         const moving = [];
         const ghosts = [];
-        const started = performance.now();
 
         list.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true }));
         fixture.patch("human", { isArchived: true, archivedAt: 9 });
         fixture.deliverInbox(without);
-
-        while (performance.now() - started < 600) {
-          await new Promise(requestAnimationFrame);
+        await fixture.sampleFrames(600, () => {
           moving.push(rows().filter((row) => row.getAnimations().length > 0).length);
           ghosts.push(list.querySelectorAll("[data-chat-motion-ghost]").length);
-        }
+        });
 
         const archived = document.querySelector('[data-feed-row="human"]') === null;
         fixture.patch("human", { isArchived: false, archivedAt: null });
@@ -3531,16 +3374,12 @@ try {
     );
     checks.push("a reorder that lands while the list scrolls starts no row animations");
 
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.scope = { kind: "project", projectId: "row-fixture-project" };
-      globalThis.__rowInteractions.render();
-    });
-    await page.locator(".ct-space").waitFor();
-    await patch("active", running);
+    await showProjectScope();
+    await patchThread("active", running);
     await page.waitForTimeout(280);
     await row("active").hover();
     const hoveredY = (await row("active").boundingBox()).y;
-    await patch("active", idle);
+    await patchThread("active", idle);
     await frame();
     const movedY = (await row("active").boundingBox()).y;
     assert.ok(Math.abs(movedY - hoveredY) > 1, "A hovered row moves to its new place at once");
@@ -3551,7 +3390,7 @@ try {
     );
     checks.push("a hovered row moves to its new place at once");
 
-    await patch("active", running);
+    await patchThread("active", running);
     await page.waitForTimeout(280);
 
     const interrupt = await page.evaluate(
@@ -3583,21 +3422,18 @@ try {
     checks.push("rapid state changes each land at once");
 
     const streaming = await page.evaluate(async (needs) => {
-      const positions = [];
-      const started = performance.now();
-
       const top = () =>
         document.querySelector('[data-sidebar-thread-id="active"]').getBoundingClientRect().top;
 
       globalThis.__rowInteractions.patch("active", needs);
 
-      while (performance.now() - started < 360) {
-        await new Promise(requestAnimationFrame);
+      const positions = await globalThis.__rowInteractions.sampleFrames(360, (elapsed) => {
         globalThis.__rowInteractions.patch("callback", {
           experimental_subtitle: String(performance.now()),
         });
-        positions.push({ at: performance.now() - started, y: top() });
-      }
+
+        return { at: elapsed, y: top() };
+      });
 
       await new Promise((done) => setTimeout(done, 280));
 
@@ -3615,10 +3451,7 @@ try {
     });
     checks.push("streaming rerenders keep an instantly placed row still");
 
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.active = "human";
-      globalThis.__rowInteractions.render();
-    });
+    await setActive("human");
     await page.waitForTimeout(300);
 
     const archived = await page.evaluate(async () => {
@@ -3679,12 +3512,9 @@ try {
     assert.equal(restored.opacity, 1, "A restored row is fully visible on the next frame");
     assert.equal(restored.animations, 0, "A restored row appears without an entrance animation");
     checks.push("restored rows appear at once");
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.active = "active";
-      globalThis.__rowInteractions.render();
-    });
+    await setActive("active");
     await page.waitForTimeout(300);
-    await patch("active", running);
+    await patchThread("active", running);
     await page.waitForTimeout(280);
 
     await page.evaluate(() => {
@@ -3703,7 +3533,7 @@ try {
     await page.mouse.move(dragBox.x + 50, dragBox.y + dragBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(1000, 600);
-    await patch("active", needs);
+    await patchThread("active", needs);
     await frame();
     const pointerY = (await row("active").boundingBox()).y;
     await page.waitForTimeout(100);
@@ -3725,7 +3555,7 @@ try {
     );
     checks.push("held pointer keeps placement direct");
 
-    await patch("active", idle);
+    await patchThread("active", idle);
     await page.waitForTimeout(280);
 
     const stroke = await page.evaluate(async () => {
@@ -3820,11 +3650,7 @@ try {
     );
     assert.equal(remounted.marks, 0, "A remounted completed row carries no state mark");
     checks.push("remounted completed Inbox row leads with its project icon alone");
-    await page.evaluate(() => {
-      globalThis.__rowInteractions.scope = { kind: "project", projectId: "row-fixture-project" };
-      globalThis.__rowInteractions.render();
-    });
-    await page.locator(".ct-space").waitFor();
+    await showProjectScope();
 
     if (motionEvidence !== null)
       await page
@@ -3833,7 +3659,7 @@ try {
 
     await page.evaluate(() => globalThis.__rowInteractions.append(80));
     await frame();
-    await patch("active", running);
+    await patchThread("active", running);
     await page.waitForTimeout(60);
 
     const scrolled = await page.evaluate(async () => {
@@ -3861,7 +3687,7 @@ try {
       indicatorLabel: "Unread thread failed",
     };
 
-    await patch("error", idle);
+    await patchThread("error", idle);
     await page.evaluate(() => {
       document.querySelector(".ct-list").scrollTop = 600;
     });
@@ -3886,16 +3712,13 @@ try {
 
       const before = visible();
       const scrollTop = list.scrollTop;
-      const started = performance.now();
       let drift = 0;
       globalThis.__rowInteractions.patch("extra-70", failed);
 
-      while (performance.now() - started < 500) {
-        await new Promise(requestAnimationFrame);
-
+      await globalThis.__rowInteractions.sampleFrames(500, () => {
         for (const [key, top] of visible())
           if (before.has(key)) drift = Math.max(drift, Math.abs(top - before.get(key)));
-      }
+      });
 
       return { rows: before.size, drift, scrolled: list.scrollTop - scrollTop };
     }, failed);
@@ -3907,14 +3730,14 @@ try {
       `Visible rows hold still when a section opens above them: ${anchored.drift}px`,
     );
     checks.push("a section opening above the scrolled viewport keeps visible rows in place");
-    await patch("extra-70", idle);
+    await patchThread("extra-70", idle);
     await page.evaluate(() => {
       document.querySelector(".ct-list").scrollTop = 0;
     });
-    await patch("pinned", { isPinned: false, pinnedAt: null });
-    await patch("human", idle);
+    await patchThread("pinned", { isPinned: false, pinnedAt: null });
+    await patchThread("human", idle);
 
-    for (const id of ["active", "callback"]) await patch(id, idle);
+    for (const id of ["active", "callback"]) await patchThread(id, idle);
     await page.waitForTimeout(500);
 
     const revealed = await page.evaluate(async (failed) => {
@@ -3929,25 +3752,23 @@ try {
         );
 
       const before = tops();
-      const started = performance.now();
-      const frames = [];
       globalThis.__rowInteractions.patch("extra-5", failed);
 
-      while (performance.now() - started < 600) {
-        await new Promise(requestAnimationFrame);
+      const frames = await globalThis.__rowInteractions.sampleFrames(600, () => {
         const header = space.querySelector('[data-chat-motion-key$=":blk"]');
 
-        if (header === null) continue;
+        if (header === null) return undefined;
         const box = header.getBoundingClientRect();
         const inset = getComputedStyle(header).clipPath.match(/-?[\d.]+px/g) ?? [];
         const hidden = Number.parseFloat(inset[2] ?? inset[0] ?? "0");
-        frames.push({
+
+        return {
           top: box.top,
           height: box.height,
           shown: box.height - hidden,
           now: tops(),
-        });
-      }
+        };
+      });
 
       const last = frames.at(-1);
 
@@ -3993,9 +3814,9 @@ try {
       `Rows below never hop back up when the first section changes: ${revealed.backtrack}px`,
     );
     checks.push("a new first section appears whole at once with the rows below it, without hops");
-    await patch("extra-5", idle);
-    await patch("human", needs);
-    await patch("pinned", { isPinned: true, pinnedAt: 5 });
+    await patchThread("extra-5", idle);
+    await patchThread("human", needs);
+    await patchThread("pinned", { isPinned: true, pinnedAt: 5 });
     await page.evaluate(() => {
       document.querySelector(".ct-list").scrollTop = 0;
     });
@@ -4148,15 +3969,8 @@ try {
     checks.push("every working parent counts all nested chats and live subagents in its spinner");
     checks.push("a counted ring stays centred, clears the title and keeps every title column");
 
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-
-      fixture.scope = { kind: "inbox" };
-      fixture.render();
-    });
-    await page.waitForFunction(() => globalThis.__rowInteractions.inboxRequests.length > 0);
-    await page.evaluate(
-      (snapshot) => globalThis.__rowInteractions.inboxRequests.at(-1).resolve(snapshot),
+    await setScope({ kind: "inbox" });
+    await resolveLastInbox(
       inboxSnapshot({
         inbox: ["human", "error", "pinned"].map((id) => inboxEntry(id, { title: id })),
         running: ["active", "callback", "extra-0", "extra-1"].map((id) =>
@@ -4169,11 +3983,7 @@ try {
     if ((await page.locator("[data-feed-running]").getAttribute("aria-expanded")) === "false")
       await page.locator("[data-feed-running]").dispatchEvent("click");
 
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.active = null;
-      fixture.render();
-    });
+    await setActive(null);
     await frame();
 
     const callbackKids = page.locator(
@@ -4215,13 +4025,13 @@ try {
             ?.textContent ?? null,
       );
 
-    await page.evaluate(() => globalThis.__rowInteractions.patch("extra-6", { isArchived: true }));
+    await patchThread("extra-6", { isArchived: true });
     await page.waitForFunction(
       () =>
         document.querySelector('.ctf-kid[data-sidebar-thread-id="extra-2"] .ct-dot-count')
           ?.textContent === "2",
     );
-    await page.evaluate(() => globalThis.__rowInteractions.patch("extra-6", { isArchived: false }));
+    await patchThread("extra-6", { isArchived: false });
     await page.waitForFunction(
       () =>
         document.querySelector('.ctf-kid[data-sidebar-thread-id="extra-2"] .ct-dot-count')
@@ -4229,47 +4039,22 @@ try {
     );
     assert.equal(await kidCount(), "3");
     checks.push("the spinner count follows subchats entering and leaving the sidebar tree");
-    await page.evaluate(() =>
-      globalThis.__rowInteractions.patch("extra-1", { experimental_shelvedAt: 1 }),
-    );
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.scope = { kind: "project", projectId: "row-fixture-project" };
-      fixture.render();
-    });
+    await patchThread("extra-1", { experimental_shelvedAt: 1 });
+    await setScope({ kind: "project", projectId: "row-fixture-project" });
     await page.locator('.ct-row-link[data-sidebar-thread-id="extra-1"] .ct-dot-count').waitFor();
     assert.equal(await leadingDot("extra-1").getAttribute("data-agents"), "1");
     checks.push("running shelved parents keep the count in their Projects spinner");
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.scope = { kind: "inbox" };
-      fixture.active = null;
-      fixture.patch("human", {
-        isUnread: true,
-        experimental_work: {
-          primary: {
-            label: "needs-you",
-            reason: { code: "fixture", text: "Needs input while active" },
-          },
-          activity: [{ id: "turn", label: "The agent is working." }],
-          requiredInput: [],
-          optionalInput: [],
-          failures: [],
-          waits: [],
-          nextActors: [],
-          archive: { eligible: false, recommended: false, reason: "Recorded work" },
-          assessment: {
-            availability: "available",
-            reason: "Recorded assessment",
-            sourceSeq: null,
-            suggestion: "omitted",
-            noSuggestionReason: null,
-            waitingOn: null,
-          },
+    await patchThread("human", {
+      isUnread: true,
+      experimental_work: work("needs-you", {
+        primary: {
+          label: "needs-you",
+          reason: { code: "fixture", text: "Needs input while active" },
         },
-      });
-      fixture.render();
+        activity: [{ id: "turn", label: "The agent is working." }],
+      }),
     });
+    await setScope({ kind: "inbox" }, null);
     await supplyInbox(
       inboxSnapshot({
         inbox: [
@@ -4347,15 +4132,8 @@ try {
 
     for (const surface of ["Projects", "Inbox"]) {
       if (surface === "Inbox") {
-        await page.evaluate(() => {
-          const fixture = globalThis.__rowInteractions;
-          fixture.scope = { kind: "inbox" };
-          fixture.active = "callback";
-          fixture.render();
-        });
-        await page.waitForFunction(() => globalThis.__rowInteractions.inboxRequests.length > 0);
-        await page.evaluate(
-          (snapshot) => globalThis.__rowInteractions.inboxRequests.at(-1).resolve(snapshot),
+        await setScope({ kind: "inbox" }, "callback");
+        await resolveLastInbox(
           inboxSnapshot({
             inbox: [inboxEntry("callback", { title: "callback" })],
             running: [inboxEntry("active", { title: "active", view: "running", card: null })],
@@ -4371,11 +4149,7 @@ try {
       const open = async (id) => {
         await link(id).click();
         await frame();
-        assert.equal(
-          await page.evaluate(() => globalThis.__rowInteractions.active),
-          id,
-          `${surface} opens the clicked chat`,
-        );
+        assert.equal(await activeId(), id, `${surface} opens the clicked chat`);
       };
 
       const childCount = (id) => page.locator(`[data-sidebar-thread-id="${id}"]`).count();
@@ -4398,11 +4172,7 @@ try {
       await link("extra-0").waitFor();
       await link("extra-1").waitFor();
       assert.equal(await toggle("active").getAttribute("aria-expanded"), "true");
-      assert.equal(
-        await page.evaluate(() => globalThis.__rowInteractions.active),
-        "active",
-        `${surface} toggles subchats without navigating`,
-      );
+      assert.equal(await activeId(), "active", `${surface} toggles subchats without navigating`);
       await open("extra-0");
       assert.equal(await childCount("extra-1"), 1, `${surface} keeps siblings visible`);
       await open("callback");
@@ -4432,11 +4202,7 @@ try {
         checks.push("Projects expands and collapses nested branches independently");
       }
 
-      await page.evaluate(() => {
-        const fixture = globalThis.__rowInteractions;
-        fixture.active = "extra-1";
-        fixture.render();
-      });
+      await setActive("extra-1");
       await link("extra-1").waitFor();
       assert.equal(await link("extra-1").getAttribute("aria-current"), "page");
       await open("callback");
@@ -4450,18 +4216,14 @@ try {
       );
 
       await open("active");
-      await page.evaluate(() => {
-        const fixture = globalThis.__rowInteractions;
-        fixture.active = "extra-3";
-        fixture.render();
-      });
+      await setActive("extra-3");
       await frame();
       assert.equal(
         await childCount("extra-0"),
         0,
         `${surface} collapses the previous family while the destination is absent`,
       );
-      await page.evaluate(() => globalThis.__rowInteractions.patch("extra-3", { isHidden: false }));
+      await patchThread("extra-3", { isHidden: false });
       await link("extra-3").waitFor();
       assert.equal(await link("extra-3").getAttribute("aria-current"), "page");
       assert.equal(
@@ -4470,7 +4232,7 @@ try {
         `${surface} reveals the family when the destination arrives`,
       );
       await open("callback");
-      await page.evaluate(() => globalThis.__rowInteractions.patch("extra-3", { isHidden: true }));
+      await patchThread("extra-3", { isHidden: true });
       checks.push(
         `${surface} collapses for an absent destination and reveals it when the snapshot arrives`,
       );

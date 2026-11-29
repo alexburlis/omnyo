@@ -1,10 +1,5 @@
-import {
-  useEffect,
-  useId,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { useDocumentVisibility } from "@/components/ui/hooks/use-document-visibility";
 import {
   activityIconClass,
   activityMetaClass,
@@ -65,23 +60,7 @@ const STATUS_LABEL: Record<PreviewStatus, string> = {
   unavailable: "Unavailable",
 };
 
-function subscribeDocumentVisibility(onChange: () => void): () => void {
-  document.addEventListener("visibilitychange", onChange);
-
-  return () => document.removeEventListener("visibilitychange", onChange);
-}
-
-function readDocumentVisible(): boolean {
-  return document.visibilityState !== "hidden";
-}
-
-function useDocumentVisible(): boolean {
-  return useSyncExternalStore(
-    subscribeDocumentVisibility,
-    readDocumentVisible,
-    () => true,
-  );
-}
+const useDocumentVisible = useDocumentVisibility;
 
 function useInViewport(): [(element: Element | null) => void, boolean] {
   const [element, setElement] = useState<Element | null>(null);

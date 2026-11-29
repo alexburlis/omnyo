@@ -9,7 +9,7 @@ import {
   type PluginComposerApi,
 } from "@omnyo/plugin-sdk/app";
 import { type CanvasRpcContract } from "../contract";
-import { useIsCompactViewport } from "../ui/components/ui/hooks/use-compact-viewport";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { useCanvasState, type CanvasState } from "./thread-data";
 import { addModeMention, hasModeMention, removeModeMention } from "./mode-mention";
 import { panelAction } from "./thread-panel-action";
@@ -39,7 +39,7 @@ function Switch({
   }, []);
 
   return (
-    <div className="cnv-mode-menu">
+    <div className="p-1">
       <button
         ref={button}
         type="button"
@@ -52,9 +52,9 @@ function Switch({
         disabled={state === "loading"}
         onClick={onClick}
       >
-        <Icon name="GridView" className="cnv-toggle-icon" aria-hidden />
-        <span className="cnv-switch-text">
-          <span className="cnv-switch-label">Canvas</span>
+        <Icon name="GridView" className="w-3.5 h-3.5 flex-none" aria-hidden />
+        <span className="flex flex-1 flex-col min-w-0">
+          <span className="text-sm">Canvas</span>
           <span id={caption} className="cnv-switch-caption">
             {error ?? captions[state]}
           </span>

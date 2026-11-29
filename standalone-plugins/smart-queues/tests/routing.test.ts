@@ -25,6 +25,14 @@ import plugin from "../server.ts";
 
 const text = (value: string): PromptInput => ({ type: "text", text: value, mentions: [] });
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const sdkCalls = (f: ReturnType<typeof setup>, method: string) =>
+  f.host.harness.inspection.sdk.callsTo(method);
+
+const emitQueued = (f: ReturnType<typeof setup>, entry = f.getQueue()[0]!) =>
+  f.host.harness.behavior.emitThreadEvent("message.queued", { entry });
+
 function setup() {
   const source = makeThreadResponse({
     id: "thr_source",
@@ -299,11 +307,34 @@ function setup() {
   };
 }
 
-test("new chat preserves exact blocks and every historical user instruction before replacing source with a receipt", async () => {
+async function withPlugin(run: (f: ReturnType<typeof setup>) => Promise<void>, loadPlugin = true) {
   const f = setup();
 
   try {
-    await plugin(f.host.api);
+    if (loadPlugin) await plugin(f.host.api);
+    await run(f);
+  } finally {
+    await f.host.harness.lifecycle.dispose();
+  }
+}
+
+function dispatchGate(
+  f: ReturnType<typeof setup>,
+  context: Parameters<typeof makeMessageDispatchHookContext>[0] = {
+    thread: { id: "thr_child_1", status: "pending" },
+  },
+) {
+  return f.host.harness.inspection.registrations.hooks["message.dispatch"]!(
+    makeMessageDispatchHookContext(context),
+  );
+}
+
+function classifySource(f: ReturnType<typeof setup>) {
+  return f.host.harness.behavior.callRpc("classify", { threadId: f.source.id });
+}
+
+test("new chat preserves exact blocks and every historical user instruction before replacing source with a receipt", async () => {
+  await withPlugin(async (f) => {
     f.failNotification();
 
     const result = await f.host.harness.behavior.callRpc("route", {
@@ -323,28 +354,19 @@ test("new chat preserves exact blocks and every historical user instruction befo
     assert.match(sourceReceipt.type === "text" ? sourceReceipt.text : "", /thr_child_1/);
     assert.equal(f.host.harness.inspection.sdk.callsTo("threads.queuedMessages.delete").length, 0);
 
-    const gate = await f.host.harness.inspection.registrations.hooks["message.dispatch"]!(
-      makeMessageDispatchHookContext({ thread: { id: "thr_child_1", status: "pending" } }),
-    );
+    const gate = await dispatchGate(f);
 
     assert.equal(gate.action, "wait");
     f.source.status = "idle";
 
-    const released = await f.host.harness.inspection.registrations.hooks["message.dispatch"]!(
-      makeMessageDispatchHookContext({ thread: { id: "thr_child_1", status: "pending" } }),
-    );
+    const released = await dispatchGate(f);
 
     assert.equal(released.action, "proceed");
-  } finally {
-    await f.host.harness.lifecycle.dispose();
-  }
+  });
 });
 
 test("concurrent source edit stays queued and destination remains held with a visible recovery error", async () => {
-  const f = setup();
-
-  try {
-    await plugin(f.host.api);
+  await withPlugin(async (f) => {
     f.setQueue([
       ...f.getQueue(),
       makeQueueEntry({
@@ -368,15 +390,14 @@ test("concurrent source edit stays queued and destination remains held with a vi
     const status = await f.host.harness.behavior.callRpc("status", null);
     assert.match(JSON.stringify(status), /error/);
 
-    const gate = await f.host.harness.inspection.registrations.hooks["message.dispatch"]!(
-      makeMessageDispatchHookContext({ thread: { id: "thr_child_1", status: "pending" } }),
-    );
+    const gate = await dispatchGate(f);
 
     assert.equal(gate.action, "wait");
 
-    const sourceGate = await f.host.harness.inspection.registrations.hooks["message.dispatch"]!(
-      makeMessageDispatchHookContext({ thread: f.source, queuedMessages: f.getQueue() }),
-    );
+    const sourceGate = await dispatchGate(f, {
+      thread: f.source,
+      queuedMessages: f.getQueue(),
+    });
 
     assert.equal(sourceGate.action, "wait");
     const jobs = await f.host.harness.behavior.callRpc("status", null);
@@ -385,22 +406,17 @@ test("concurrent source edit stays queued and destination remains held with a vi
     assert.deepEqual(f.getQueue()[0]!.content, f.original);
     assert.match(JSON.stringify(f.getQueue()[1]!.content), /Keep this changed instruction/);
 
-    const restoredGate = await f.host.harness.inspection.registrations.hooks["message.dispatch"]!(
-      makeMessageDispatchHookContext({ thread: f.source, queuedMessages: f.getQueue() }),
-    );
+    const restoredGate = await dispatchGate(f, {
+      thread: f.source,
+      queuedMessages: f.getQueue(),
+    });
 
     assert.equal(restoredGate.action, "proceed");
-  } finally {
-    await f.host.harness.lifecycle.dispose();
-  }
+  });
 });
 
 test("combining and steering preserve original order and contradictory instructions", async () => {
-  const f = setup();
-
-  try {
-    await plugin(f.host.api);
-
+  await withPlugin(async (f) => {
     const rows = [
       ...f.getQueue(),
       makeQueueEntry({
@@ -455,27 +471,20 @@ test("combining and steering preserve original order and contradictory instructi
     assert.ok(call);
     assert.match(JSON.stringify(call), /qm_1/);
     assert.doesNotMatch(JSON.stringify(call), /qm_2/);
-  } finally {
-    await f.host.harness.lifecycle.dispose();
-  }
+  });
 });
 
 test("one classifier handles a burst and an unrelated agent cannot submit its decision", async () => {
-  const f = setup();
-
-  try {
-    await plugin(f.host.api);
-
-    await f.host.harness.behavior.emitThreadEvent("message.queued", { entry: f.getQueue()[0]! });
+  await withPlugin(async (f) => {
+    await emitQueued(f);
     await f.host.harness.behavior.setSettings({ enabled: false });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 0);
+    await pause(100);
+    assert.equal(sdkCalls(f, "threads.spawn").length, 0);
     await f.host.harness.behavior.setSettings({ enabled: true });
 
-    for (let i = 0; i < 3; i++)
-      await f.host.harness.behavior.emitThreadEvent("message.queued", { entry: f.getQueue()[0]! });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 1);
+    for (let i = 0; i < 3; i++) await emitQueued(f);
+    await pause(100);
+    assert.equal(sdkCalls(f, "threads.spawn").length, 1);
     await assert.rejects(
       f.host.harness.behavior.callAgentTool(
         "smart_queues_decide",
@@ -491,13 +500,11 @@ test("one classifier handles a burst and an unrelated agent cannot submit its de
         { threadId: "thr_child_1" },
       ),
     );
-    assert.equal(f.host.harness.inspection.sdk.callsTo("threads.queuedMessages.send").length, 0);
+    assert.equal(sdkCalls(f, "threads.queuedMessages.send").length, 0);
     f.source.status = "idle";
-    const idle = await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id });
+    const idle = await classifySource(f);
     assert.deepEqual(idle, { started: false });
-  } finally {
-    await f.host.harness.lifecycle.dispose();
-  }
+  });
 });
 
 async function settleAsyncCleanup() {
@@ -540,12 +547,9 @@ test("a timed-out classifier removes only positively owned prompts and retains o
 
   for (const ownership of ["owned", "foreign-thread", "foreign-job", "foreign-row"] as const) {
     await t.test(ownership, async () => {
-      const f = setup();
-
-      try {
-        await plugin(f.host.api);
+      await withPlugin(async (f) => {
         const sourceBefore = structuredClone(f.getQueue());
-        await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id });
+        await classifySource(f);
         const routerId = (await routeJobs(f))[0]!.routerThreadId!;
         const foreign = retainForeignRows(f, routerId);
 
@@ -565,12 +569,10 @@ test("a timed-out classifier removes only positively owned prompts and retains o
         assert.deepEqual(f.getQueue(), sourceBefore);
         assert.deepEqual(f.queues.get(routerId), ownership === "owned" ? foreign : allBefore);
 
-        const gate = await f.host.harness.inspection.registrations.hooks["message.dispatch"]!(
-          makeMessageDispatchHookContext({
-            thread: f.children.get(routerId),
-            queuedMessages: f.queues.get(routerId),
-          }),
-        );
+        const gate = await dispatchGate(f, {
+          thread: f.children.get(routerId),
+          queuedMessages: f.queues.get(routerId),
+        });
 
         assert.equal(gate.action, "wait", "A retired classifier must never run another prompt");
 
@@ -578,9 +580,7 @@ test("a timed-out classifier removes only positively owned prompts and retains o
           assert.equal(f.host.harness.inspection.sdk.callsTo("threads.stop").length, 0);
           assert.match(job.error!, /cleanup|ownership/);
         }
-      } finally {
-        await f.host.harness.lifecycle.dispose();
-      }
+      });
     });
   }
 });
@@ -688,7 +688,7 @@ test("terminal classifier lifecycle paths retire owned prompts without clearing 
   }
 });
 
-function withMaintenanceEvents(api: PluginApi) {
+function maintenanceEventApi(api: PluginApi, supported: boolean) {
   const handlers: PluginThreadEventHandler<"experimental_thread.maintenance">[] = [];
 
   function on<E extends PluginThreadEventName>(
@@ -700,40 +700,28 @@ function withMaintenanceEvents(api: PluginApi) {
     event: PluginThreadEventName,
     handler: PluginThreadEventHandler<PluginThreadEventName>,
   ): void {
-    if (event === "experimental_thread.maintenance") handlers.push(handler);
-    else api.events.on(event, handler);
+    if (event === "experimental_thread.maintenance") {
+      if (!supported) throw new Error('unknown event "experimental_thread.maintenance"');
+      handlers.push(handler);
+    } else {
+      api.events.on(event, handler);
+    }
   }
 
-  const events: PluginEvents = { on };
-
   return {
-    api: { ...api, events },
+    api: { ...api, events: { on } satisfies PluginEvents },
     emit: async (payload: PluginThreadEventPayloads["experimental_thread.maintenance"]) => {
       for (const handler of handlers) await handler(payload);
     },
   };
 }
 
+function withMaintenanceEvents(api: PluginApi) {
+  return maintenanceEventApi(api, true);
+}
+
 function withoutMaintenanceEvents(api: PluginApi): PluginApi {
-  function on<E extends PluginThreadEventName>(
-    event: E,
-    handler: PluginThreadEventHandler<E>,
-  ): void;
-
-  function on(
-    event: PluginThreadEventName,
-    handler: PluginThreadEventHandler<PluginThreadEventName>,
-  ): void {
-    if (event === "experimental_thread.maintenance") {
-      throw new Error('unknown event "experimental_thread.maintenance"');
-    }
-
-    api.events.on(event, handler);
-  }
-
-  const events: PluginEvents = { on };
-
-  return { ...api, events };
+  return maintenanceEventApi(api, false).api;
 }
 
 test("an automatic compaction ending settles the source queue like an idle turn", async () => {
@@ -766,33 +754,29 @@ test("a message queued during an automatic compaction is left for the queue to d
   try {
     await plugin(core.api);
     await core.emit({ thread: f.source, phase: "started", outcome: null });
-    await f.host.harness.behavior.emitThreadEvent("message.queued", { entry: f.getQueue()[0]! });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 0);
+    await emitQueued(f);
+    await pause(100);
+    assert.equal(sdkCalls(f, "threads.spawn").length, 0);
     assert.deepEqual(await routeJobs(f), []);
     await core.emit({ thread: f.source, phase: "ended", outcome: "completed" });
-    await f.host.harness.behavior.emitThreadEvent("message.queued", { entry: f.getQueue()[0]! });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 1);
+    await emitQueued(f);
+    await pause(100);
+    assert.equal(sdkCalls(f, "threads.spawn").length, 1);
   } finally {
     await f.host.harness.lifecycle.dispose();
   }
 });
 
 test("a compaction that starts before a queued message is classified spawns no router", async () => {
-  const f = setup();
-  const core = withMaintenanceEvents(f.host.api);
-
-  try {
+  await withPlugin(async (f) => {
+    const core = withMaintenanceEvents(f.host.api);
     await plugin(core.api);
-    await f.host.harness.behavior.emitThreadEvent("message.queued", { entry: f.getQueue()[0]! });
+    await emitQueued(f);
     await core.emit({ thread: f.source, phase: "started", outcome: null });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 0);
+    await pause(100);
+    assert.equal(sdkCalls(f, "threads.spawn").length, 0);
     assert.deepEqual(await routeJobs(f), []);
-  } finally {
-    await f.host.harness.lifecycle.dispose();
-  }
+  }, false);
 });
 
 test("loads on a core without automatic compaction events and keeps its lifecycle listeners", async () => {
@@ -822,12 +806,9 @@ test("loads on a core without automatic compaction events and keeps its lifecycl
 });
 
 test("a failed classifier cleanup stays visible and retries only that router on its next settlement", async () => {
-  const f = setup();
-
-  try {
-    await plugin(f.host.api);
+  await withPlugin(async (f) => {
     const sourceBefore = structuredClone(f.getQueue());
-    await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id });
+    await classifySource(f);
     const routerId = (await routeJobs(f))[0]!.routerThreadId!;
     const foreign = retainForeignRows(f, routerId);
     f.failDeletion(true);
@@ -851,9 +832,7 @@ test("a failed classifier cleanup stays visible and retries only that router on 
       "Cleanup must preserve the routing ledger outcome",
     );
     assert.equal((await routeJobs(f))[0]!.error, failed.error, "Retain the failure history");
-  } finally {
-    await f.host.harness.lifecycle.dispose();
-  }
+  });
 });
 
 test("disposal waits for an already requested classifier spawn and retires its late result before closing storage", async () => {
@@ -1100,38 +1079,25 @@ test("completed classifications reuse only identical semantic input with fresh a
 
   for (const [name, change] of changes) {
     await t.test(`${name} requires a fresh classifier`, async () => {
-      const f = setup();
-
-      try {
-        await plugin(f.host.api);
+      await withPlugin(async (f) => {
         addSecondOriginal(f);
         await finishClassification(f, "queue", 2);
         await change(f);
         const originals = structuredClone(f.getQueue().map((row) => row.content));
-        assert.deepEqual(
-          await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id }),
-          {
-            started: true,
-          },
-        );
-        assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 2);
+        assert.deepEqual(await classifySource(f), { started: true });
+        assert.equal(sdkCalls(f, "threads.spawn").length, 2);
         assert.deepEqual(
           f.getQueue().map((row) => row.content),
           originals,
         );
-      } finally {
-        await f.host.harness.lifecycle.dispose();
-      }
+      });
     });
   }
 
   await t.test(
     "a source edit during cached combine application is refused and retained",
     async () => {
-      const f = setup();
-
-      try {
-        await plugin(f.host.api);
+      await withPlugin(async (f) => {
         addSecondOriginal(f);
         await finishClassification(f, "combine", 2);
         f.setQueue(
@@ -1154,28 +1120,18 @@ test("completed classifications reuse only identical semantic input with fresh a
             ),
           );
         });
-        await assert.rejects(
-          f.host.harness.behavior.callRpc("classify", { threadId: f.source.id }),
-        );
-        assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 1);
-        assert.equal(
-          f.host.harness.inspection.sdk.callsTo("threads.queuedMessages.setGroupBoundary").length,
-          1,
-        );
+        await assert.rejects(classifySource(f));
+        assert.equal(sdkCalls(f, "threads.spawn").length, 1);
+        assert.equal(sdkCalls(f, "threads.queuedMessages.setGroupBoundary").length, 1);
         assert.match(JSON.stringify(f.getQueue()[0]!.content), /Changed instruction must survive/);
-      } finally {
-        await f.host.harness.lifecycle.dispose();
-      }
+      });
     },
   );
 
   await t.test(
     "router settings changed during context read match the spawned classifier and saved identity",
     async () => {
-      const f = setup();
-
-      try {
-        await plugin(f.host.api);
+      await withPlugin(async (f) => {
         f.beforeOutput(async () => {
           await f.host.harness.behavior.setSettings({ routerModel: "late-router-model" });
         });
@@ -1187,41 +1143,26 @@ test("completed classifications reuse only identical semantic input with fresh a
 
         assert.equal(spawn.model, "late-router-model");
         f.beforeOutput(() => undefined);
-        assert.deepEqual(
-          await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id }),
-          { started: false },
-        );
+        assert.deepEqual(await classifySource(f), { started: false });
         await f.host.harness.behavior.setSettings({ routerModel: "claude-haiku-5-5" });
-        assert.deepEqual(
-          await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id }),
-          { started: true },
-        );
-        assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 2);
-      } finally {
-        await f.host.harness.lifecycle.dispose();
-      }
+        assert.deepEqual(await classifySource(f), { started: true });
+        assert.equal(sdkCalls(f, "threads.spawn").length, 2);
+      });
     },
   );
 
   await t.test(
     "a context read failure remains visible without changing original instructions",
     async () => {
-      const f = setup();
-
-      try {
-        await plugin(f.host.api);
+      await withPlugin(async (f) => {
         f.beforeOutput(() => {
           throw new Error("Output unavailable.");
         });
-        await assert.rejects(
-          f.host.harness.behavior.callRpc("classify", { threadId: f.source.id }),
-        );
+        await assert.rejects(classifySource(f));
         assert.equal((await routeJobs(f))[0]!.state, "error");
         assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 0);
         assert.deepEqual(f.getQueue()[0]!.content, f.original);
-      } finally {
-        await f.host.harness.lifecycle.dispose();
-      }
+      });
     },
   );
 
@@ -1285,70 +1226,45 @@ test("completed classifications reuse only identical semantic input with fresh a
   await t.test(
     "explicit queue choices are not silently reused as model classifications",
     async () => {
-      const f = setup();
-
-      try {
-        await plugin(f.host.api);
+      await withPlugin(async (f) => {
         await f.host.harness.behavior.callRpc("route", {
           threadId: f.source.id,
           action: "queue",
           count: 1,
         });
-        assert.deepEqual(
-          await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id }),
-          { started: true },
-        );
+        assert.deepEqual(await classifySource(f), { started: true });
         assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 1);
-      } finally {
-        await f.host.harness.lifecycle.dispose();
-      }
+      });
     },
   );
 
   await t.test("failed classifiers remain visible and retryable", async () => {
-    const f = setup();
-
-    try {
-      await plugin(f.host.api);
-      await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id });
+    await withPlugin(async (f) => {
+      await classifySource(f);
       await f.host.harness.behavior.emitThreadEvent("thread.idle", {
         thread: f.children.get("thr_child_1")!,
         lastAssistantText: null,
       });
       assert.equal((await routeJobs(f))[0]!.state, "error");
-      assert.deepEqual(
-        await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id }),
-        { started: true },
-      );
+      assert.deepEqual(await classifySource(f), { started: true });
       assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 2);
       assert.deepEqual(f.getQueue()[0]!.content, f.original);
-    } finally {
-      await f.host.harness.lifecycle.dispose();
-    }
+    });
   });
 
   for (const action of ["steer", "new-chat"] as const) {
     await t.test(`${action} outcomes are not replayed as cached queue decisions`, async () => {
-      const f = setup();
-
-      try {
-        await plugin(f.host.api);
-
+      await withPlugin(async (f) => {
         if (action === "new-chat") f.failNotification();
         await finishClassification(f, action);
         f.setQueue([
           { ...f.getQueue()[0]!, content: f.original, updatedAt: f.getQueue()[0]!.updatedAt + 1 },
         ]);
         const before = f.host.harness.inspection.sdk.callsTo("threads.spawn").length;
-        assert.deepEqual(
-          await f.host.harness.behavior.callRpc("classify", { threadId: f.source.id }),
-          { started: true },
-        );
+        assert.deepEqual(await classifySource(f), { started: true });
         assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, before + 1);
         assert.deepEqual(f.getQueue()[0]!.content, f.original);
-      } finally {
-        await f.host.harness.lifecycle.dispose();
-      }
+      });
     });
   }
 });

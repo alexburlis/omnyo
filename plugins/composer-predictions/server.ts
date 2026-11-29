@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import {
+  cliCommand,
+  defineCli,
+  experimental_cliJsonOption,
+  experimental_cliOutput,
+  type PluginApi,
+} from "@omnyo/plugin-sdk";
 import { registerCompletionReports } from "./completion-report";
 import {
   checkRead,
@@ -392,40 +398,56 @@ export default async function plugin(api: PluginApi) {
     return AbortSignal.timeout(READ_TIMEOUT_MS);
   }
 
-  function cacheKey(threadId: string): string {
-    return `prediction:v1:${threadId}`;
+  function kvRecord<S extends z.ZodType>(prefix: string, schema: S) {
+    const keyFor = (threadId: string) => `${prefix}${threadId}`;
+
+    return {
+      keyFor,
+      async get(threadId: string): Promise<z.infer<S> | null> {
+        await saving.catch(() => {});
+
+        const parsed = schema.safeParse(
+          await api.storage.kv.get(keyFor(threadId)),
+        );
+
+        return parsed.success ? parsed.data : null;
+      },
+      set(threadId: string, value: z.infer<S>, warnMessage?: string) {
+        const pending = saving
+          .catch(() => {})
+          .then(() => api.storage.kv.set(keyFor(threadId), value));
+
+        saving = pending;
+
+        if (warnMessage !== undefined) {
+          void pending.catch(() => api.log.warn(warnMessage));
+        }
+
+        return pending;
+      },
+      remove: (threadId: string) => api.storage.kv.delete(keyFor(threadId)),
+    };
   }
 
-  function failureKey(threadId: string): string {
-    return `prediction-failure:v1:${threadId}`;
-  }
+  const cacheStore = kvRecord("prediction:v1:", cacheSchema);
 
-  function skipKey(threadId: string): string {
-    return `prediction-skip:v1:${threadId}`;
-  }
+  const failureStore = kvRecord(
+    "prediction-failure:v1:",
+    predictionFailureSchema,
+  );
+
+  const skipStore = kvRecord("prediction-skip:v1:", predictionSkipSchema);
 
   async function diagnostics(threadId: string) {
-    await saving.catch(() => {});
-
-    const [failure, skip] = await Promise.all([
-      api.storage.kv.get(failureKey(threadId)),
-      api.storage.kv.get(skipKey(threadId)),
+    const [lastFailure, lastSkip] = await Promise.all([
+      failureStore.get(threadId),
+      skipStore.get(threadId),
     ]);
-
-    const parsedFailure = predictionFailureSchema.safeParse(failure);
-
-    const parsedSkip = predictionSkipSchema.safeParse(skip);
 
     return {
       threadId,
-      lastFailure:
-        parsedFailure.success && parsedFailure.data.threadId === threadId
-          ? parsedFailure.data
-          : null,
-      lastSkip:
-        parsedSkip.success && parsedSkip.data.threadId === threadId
-          ? parsedSkip.data
-          : null,
+      lastFailure: lastFailure?.threadId === threadId ? lastFailure : null,
+      lastSkip: lastSkip?.threadId === threadId ? lastSkip : null,
     };
   }
 
@@ -448,14 +470,10 @@ export default async function plugin(api: PluginApi) {
     };
 
     api.log.info(`Prediction skipped: ${JSON.stringify(skip)}`);
-
-    const pending = saving
-      .catch(() => {})
-      .then(() => api.storage.kv.set(skipKey(threadId), skip));
-
-    saving = pending;
-    void pending.catch(() =>
-      api.log.warn("Prediction skip diagnostics could not be saved."),
+    void skipStore.set(
+      threadId,
+      skip,
+      "Prediction skip diagnostics could not be saved.",
     );
   }
 
@@ -531,48 +549,30 @@ export default async function plugin(api: PluginApi) {
     };
 
     api.log.warn(`Prediction failure: ${JSON.stringify(failure)}`);
-
-    const pending = saving
-      .catch(() => {})
-      .then(() => api.storage.kv.set(failureKey(failure.threadId), failure));
-
-    saving = pending;
-    void pending.catch(() =>
-      api.log.warn("Prediction failure diagnostics could not be saved."),
+    void failureStore.set(
+      failure.threadId,
+      failure,
+      "Prediction failure diagnostics could not be saved.",
     );
   }
 
   function store(sourceSeq: number, state: PredictionState): Promise<void> {
-    const provider = config.provider;
-
-    const pending = saving
-      .catch(() => {})
-      .then(() =>
-        api.storage.kv.set(cacheKey(state.threadId), {
-          sourceSeq,
-          state,
-          provider,
-        }),
-      );
-
-    saving = pending;
-
-    return pending;
+    return cacheStore.set(state.threadId, {
+      sourceSeq,
+      state,
+      provider: predictionProviderSchema.parse(config.provider),
+    });
   }
 
   async function storedResult(
     threadId: string,
   ): Promise<z.infer<typeof cacheSchema> | null> {
-    await saving.catch(() => {});
+    const cached = await cacheStore.get(threadId);
 
-    const cached = cacheSchema.safeParse(
-      await api.storage.kv.get(cacheKey(threadId)),
-    );
-
-    return cached.success &&
-      cached.data.state.threadId === threadId &&
-      cached.data.provider === config.provider
-      ? cached.data
+    return cached !== null &&
+      cached.state.threadId === threadId &&
+      cached.provider === config.provider
+      ? cached
       : null;
   }
 
@@ -598,9 +598,9 @@ export default async function plugin(api: PluginApi) {
     const pending = saving
       .catch(() => {})
       .then(async () => {
-        await api.storage.kv.delete(cacheKey(threadId));
-        await api.storage.kv.delete(failureKey(threadId));
-        await api.storage.kv.delete(skipKey(threadId));
+        await cacheStore.remove(threadId);
+        await failureStore.remove(threadId);
+        await skipStore.remove(threadId);
         await reports.forget(threadId);
       });
 
@@ -2025,7 +2025,11 @@ export default async function plugin(api: PluginApi) {
   }
 
   async function pruneCache(open: Set<string>): Promise<void> {
-    for (const prefix of [cacheKey(""), failureKey(""), skipKey("")]) {
+    for (const prefix of [
+      cacheStore.keyFor(""),
+      failureStore.keyFor(""),
+      skipStore.keyFor(""),
+    ]) {
       const keys = await api.storage.kv.list(prefix);
 
       for (const key of keys) {
@@ -2306,95 +2310,105 @@ export default async function plugin(api: PluginApi) {
     await saving.catch(() => {});
   });
 
-  const usage =
-    "Usage: omnyo composer-predictions <status|diagnostics> <thread-id> [--json]\n       omnyo composer-predictions request <thread-id> [--fresh | --force] [--json]";
+  const threadIdPositional = {
+    name: "thread-id",
+    description: "Thread ID",
+    required: true,
+  } as const;
 
-  api.cli.register({
-    name: "composer-predictions",
-    summary: "Inspect next-message and archive-readiness predictions",
-    commands: [
-      {
-        name: "status",
-        summary:
-          "Inspect cached next-message and archive-readiness predictions",
-        usage: "omnyo composer-predictions status <thread-id> [--json]",
-      },
-      {
-        name: "diagnostics",
-        summary: "Inspect the retained safe failure record without inference",
-        usage: "omnyo composer-predictions diagnostics <thread-id> [--json]",
-      },
-      {
-        name: "request",
-        summary: "Request and await a prediction using Codex allowance",
-        usage:
-          "omnyo composer-predictions request <thread-id> [--fresh | --force] [--json]",
-      },
-    ],
-    async run(argv) {
-      const json = argv.includes("--json");
-      const fresh = argv.includes("--fresh");
-      const force = argv.includes("--force");
+  async function renderPredictionState(
+    threadId: string,
+    jsonFlag: boolean | undefined,
+    runRequest?: { fresh: boolean; force: boolean },
+  ) {
+    await restore(prediction(threadId));
+    let state = prediction(threadId).state;
 
-      const args = argv.filter(
-        (argument) => !["--json", "--fresh", "--force"].includes(argument),
+    if (runRequest !== undefined) {
+      state = await request(
+        threadId,
+        false,
+        manualRun(runRequest.fresh, runRequest.force),
       );
 
-      const [command, threadId] = args;
+      const task = prediction(threadId).task;
 
-      if (command === undefined || command === "help" || command === "--help")
-        return { exitCode: 0, stdout: usage };
+      if (task) await task;
+      state = prediction(threadId).state;
+    }
 
-      if (
-        !["status", "diagnostics", "request"].includes(command) ||
-        !threadId ||
-        args.length !== 2 ||
-        (fresh && force) ||
-        ((fresh || force) && command !== "request")
-      )
-        return { exitCode: 1, stderr: usage };
+    const archive = state.archiveReadiness;
 
-      if (command === "diagnostics") {
-        const result = await diagnostics(threadId);
+    const archiveSummary =
+      archive === null
+        ? ""
+        : `\n${archiveVerdictLabel(archive)}: ${archive.reason}`;
 
-        return {
-          exitCode: 0,
-          stdout: json
-            ? JSON.stringify(result)
-            : [
-                result.lastFailure === null
-                  ? "No recorded prediction failure."
-                  : JSON.stringify(result.lastFailure, null, 2),
-                result.lastSkip === null
-                  ? "No recorded prediction skip."
-                  : JSON.stringify(result.lastSkip, null, 2),
-              ].join("\n"),
-        };
-      }
+    return experimental_cliOutput(state, {
+      json: jsonFlag,
+      exitCode: state.status === "failed" ? 1 : 0,
+      text: () =>
+        `${state.status}${state.status === "ready" && state.text === null ? `: No suggested reply. ${state.noSuggestionReason ?? "This prediction did not record why it omitted a reply."}` : ""}${state.text ? `: ${state.text}` : state.message ? `: ${state.message}` : ""}${archiveSummary}`,
+    });
+  }
 
-      await restore(prediction(threadId));
-      let state = prediction(threadId).state;
+  api.cli.register(
+    defineCli({
+      name: "composer-predictions",
+      summary: "Inspect next-message and archive-readiness predictions",
+      commands: {
+        status: cliCommand({
+          summary:
+            "Inspect cached next-message and archive-readiness predictions",
+          positionals: [threadIdPositional],
+          options: { json: experimental_cliJsonOption },
+          run: ({ positionals, options }) =>
+            renderPredictionState(positionals["thread-id"], options.json),
+        }),
+        diagnostics: cliCommand({
+          summary: "Inspect the retained safe failure record without inference",
+          positionals: [threadIdPositional],
+          options: { json: experimental_cliJsonOption },
+          async run({ positionals, options }) {
+            const result = await diagnostics(positionals["thread-id"]);
 
-      if (command === "request") {
-        state = await request(threadId, false, manualRun(fresh, force));
-        const task = prediction(threadId).task;
-
-        if (task) await task;
-        state = prediction(threadId).state;
-      }
-
-      const archive = state.archiveReadiness;
-
-      const archiveSummary =
-        archive === null
-          ? ""
-          : `\n${archiveVerdictLabel(archive)}: ${archive.reason}`;
-
-      const stdout = json
-        ? JSON.stringify(state)
-        : `${state.status}${state.status === "ready" && state.text === null ? `: No suggested reply. ${state.noSuggestionReason ?? "This prediction did not record why it omitted a reply."}` : ""}${state.text ? `: ${state.text}` : state.message ? `: ${state.message}` : ""}${archiveSummary}`;
-
-      return { exitCode: state.status === "failed" ? 1 : 0, stdout };
-    },
-  });
+            return experimental_cliOutput(result, {
+              json: options.json,
+              text: () =>
+                [
+                  result.lastFailure === null
+                    ? "No recorded prediction failure."
+                    : JSON.stringify(result.lastFailure, null, 2),
+                  result.lastSkip === null
+                    ? "No recorded prediction skip."
+                    : JSON.stringify(result.lastSkip, null, 2),
+                ].join("\n"),
+            });
+          },
+        }),
+        request: cliCommand({
+          summary: "Request and await a prediction using Codex allowance",
+          positionals: [threadIdPositional],
+          options: {
+            fresh: {
+              type: "boolean",
+              description:
+                "Bypass cached results and request a fresh prediction",
+            },
+            force: {
+              type: "boolean",
+              description: "Force a prediction even if normally skipped",
+            },
+            json: experimental_cliJsonOption,
+          },
+          constraints: [{ kind: "at-most-one", options: ["fresh", "force"] }],
+          run: ({ positionals, options }) =>
+            renderPredictionState(positionals["thread-id"], options.json, {
+              fresh: options.fresh === true,
+              force: options.force === true,
+            }),
+        }),
+      },
+    }),
+  );
 }

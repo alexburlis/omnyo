@@ -8,7 +8,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { CHIEF_PLUGIN_ID, type rpcContract } from "../lib/contract.ts";
 import { NO_AGENT_TEXT, PROVIDERS_HREF, plural } from "./chief-logic.ts";
-import { Button } from "./ui/button.tsx";
+import { Button } from "@omnyo/shared-ui/button";
 import { useChiefChanged } from "./use-chief-changed.ts";
 import { errorText, useLoaded } from "./use-loaded.ts";
 

@@ -1,16 +1,16 @@
 import {
   cliCommand,
   defineCli,
+  experimental_cliJsonOption,
   PluginCliError,
+  type ComposerDraft,
   type PluginApi,
 } from "@omnyo/plugin-sdk";
-import type { ComposerDraft } from "@omnyo/plugin-sdk";
 import {
   promptLibraryRpcContract,
-  starredPromptTransferSchema,
-  skillsPromptStatusSchema,
-  skillsPromptImportResultSchema,
+  savedPromptTransferSchema,
   type PromptRow,
+  type SavedPromptTransfer,
   type SearchPromptsInput,
 } from "./contract.js";
 import { createHistoryCache, type HistoryCandidate } from "./history-cache.js";
@@ -30,214 +30,57 @@ const STARRED_RESULT_LIMIT = 20;
 
 const RECENT_RESULT_LIMIT = 30;
 
+const SAVED_RESULT_LIMIT = 30;
+
 const INDEX_CHUNK_SIZE = 500;
 
 type SearchItem =
   | { kind: "starred"; prompt: StarredPrompt }
-  | { kind: "recent"; candidate: HistoryCandidate };
-
-const JSON_OPTION = {
-  type: "boolean",
-  description: "Emit machine-readable JSON",
-} as const;
-
-const TRUSTED_SKILLS_PATH_PROVENANCE = [
-  {
-    suffix: ["omnyo-plugins", "skill-discovery"],
-    repositoryUrl:
-      "https://github.com/alexburlis/omnyo-plugins/tree/HEAD/skill-discovery",
-  },
-  {
-    suffix: ["standalone-plugins", "skill-discovery"],
-    repositoryUrl:
-      "https://github.com/alexburlis/omnyo/tree/HEAD/standalone-plugins/skill-discovery",
-  },
-] as const;
-
-function isTrustedSkillsPathSource(
-  source: string,
-  repositoryUrl: string | null,
-): boolean {
-  if (!source.startsWith("path:") || repositoryUrl === null) return false;
-  const rawPath = source.slice("path:".length);
-
-  if (
-    rawPath.length === 0 ||
-    rawPath.includes("\0") ||
-    (!rawPath.startsWith("/") && !/^[A-Za-z]:[\\/]/u.test(rawPath))
-  ) {
-    return false;
-  }
-
-  const segments = rawPath
-    .split(/[/\\]+/u)
-    .filter((segment) => segment.length > 0);
-
-  if (segments.some((segment) => segment === "." || segment === "..")) {
-    return false;
-  }
-
-  return TRUSTED_SKILLS_PATH_PROVENANCE.some(
-    ({ suffix, repositoryUrl: expectedUrl }) =>
-      repositoryUrl === expectedUrl &&
-      segments.length >= suffix.length &&
-      suffix.every(
-        (expectedSegment, index) =>
-          segments[segments.length - suffix.length + index] === expectedSegment,
-      ),
-  );
-}
+  | { kind: "recent"; candidate: HistoryCandidate }
+  | { kind: "saved"; saved: SavedPromptTransfer };
 
 export default function promptLibraryPlugin(api: PluginApi): void {
   const db = api.storage.database();
   api.storage.migrate(db, STARRED_PROMPT_MIGRATIONS);
   const store = createStarredPromptStore(db);
-  let migratedSkillsInstanceKey: string | null = null;
 
-  let migrationInFlight: {
-    key: string;
-    promise: Promise<void>;
-  } | null = null;
-
-  function isOmnyoSkills(plugin: {
-    id: string;
-    source: string;
-    repositoryUrl: string | null;
-  }): boolean {
-    return (
-      plugin.id === "skill-discovery" &&
-      (plugin.source === "builtin:skill-discovery" ||
-        isTrustedSkillsPathSource(plugin.source, plugin.repositoryUrl))
-    );
-  }
-
-  async function ensureLegacyImported(
-    pluginId: string,
-    instanceKey: string,
-  ): Promise<void> {
-    if (migratedSkillsInstanceKey === instanceKey) return;
-
-    if (migrationInFlight?.key === instanceKey) {
-      await migrationInFlight.promise;
-
-      return;
-    }
-
-    const run = (async () => {
-      const status = await api.sdk.plugins.callRpc({
-        pluginId,
-        method: "promptLibraryStatus",
-        input: null,
-        outputSchema: skillsPromptStatusSchema,
-      });
-
-      skillsPromptStatusSchema.parse(status);
-      await api.sdk.plugins.callRpc({
-        pluginId,
-        method: "importLegacyPrompts",
-        input: {
-          sourceId: "omnyo--prompt-library",
-          prompts: store
-            .list()
-            .map(({ id, prompt, createdAt, lastUsedAt }) => ({
-              id,
-              prompt: {
-                text: prompt.text,
-                mentions: prompt.mentions.map((mention) => ({ ...mention })),
-              },
-              createdAt,
-              lastUsedAt,
-            })),
-        },
-        outputSchema: skillsPromptImportResultSchema,
-      });
-
-      migratedSkillsInstanceKey = instanceKey;
-    })();
-
-    const tracked = { key: instanceKey, promise: run };
-    migrationInFlight = tracked;
-
+  async function loadSavedPrompts(
+    input: SearchPromptsInput,
+  ): Promise<SavedPromptTransfer[]> {
     try {
-      await run;
-    } finally {
-      if (migrationInFlight === tracked) {
-        migrationInFlight = null;
-      }
-    }
-  }
+      const { plugins } = await api.sdk.plugins.list();
 
-  async function skillsOwner(): Promise<string | null> {
-    const { plugins } = await api.sdk.plugins.list();
+      const skills = plugins.find(
+        (plugin) =>
+          plugin.id === "skill-discovery" &&
+          plugin.enabled &&
+          plugin.status === "running",
+      );
 
-    const skills = plugins.find((plugin) => {
-      if (
-        !isOmnyoSkills(plugin) ||
-        !plugin.enabled ||
-        plugin.status !== "running"
-      )
-        return false;
-      const match = /^(\d+)\.(\d+)\./u.exec(plugin.version);
+      if (skills === undefined) return [];
 
-      return match !== null && (Number(match[1]) > 0 || Number(match[2]) >= 6);
-    });
-
-    if (!skills) {
-      migratedSkillsInstanceKey = null;
-      migrationInFlight = null;
-
-      return null;
-    }
-
-    const instanceKey = `${skills.id}@${skills.version}:${skills.source}:${skills.repositoryUrl ?? ""}`;
-    await ensureLegacyImported(skills.id, instanceKey);
-
-    return skills.id;
-  }
-
-  async function listStarred() {
-    const owner = await skillsOwner();
-
-    if (owner === null) return store.list();
-
-    const result = await api.sdk.plugins.callRpc({
-      pluginId: owner,
-      method: "listStarred",
-      input: null,
-      outputSchema: starredPromptTransferSchema.array(),
-    });
-
-    return starredPromptTransferSchema.array().parse(result);
-  }
-
-  async function unstar(id: string) {
-    const owner = await skillsOwner();
-
-    if (owner === null) return { unstarred: store.unstar(id) };
-
-    return promptLibraryRpcContract.unstar.output.parse(
-      await api.sdk.plugins.callRpc({
-        pluginId: owner,
-        method: "unstar",
-        input: { id },
-        outputSchema: promptLibraryRpcContract.unstar.output,
-      }),
-    );
-  }
-
-  async function markUsed(id: string) {
-    const owner = await skillsOwner();
-
-    if (owner === null) store.markUsed(id, Date.now());
-    else
-      await api.sdk.plugins.callRpc({
-        pluginId: owner,
-        method: "markUsed",
-        input: { id },
-        outputSchema: promptLibraryRpcContract.markUsed.output,
+      const saved = await api.sdk.plugins.callRpc({
+        pluginId: skills.id,
+        method: "listSavedPrompts",
+        input: null,
+        outputSchema: savedPromptTransferSchema.array(),
       });
 
-    return null;
+      return savedPromptTransferSchema
+        .array()
+        .parse(saved)
+        .filter((prompt) => {
+          if (input.scope === "global") return true;
+
+          return (
+            prompt.projectId === input.projectId &&
+            (input.environmentId === undefined ||
+              prompt.environmentId === input.environmentId)
+          );
+        });
+    } catch {
+      return [];
+    }
   }
 
   const historyCache = createHistoryCache((args) =>
@@ -305,6 +148,7 @@ export default function promptLibraryPlugin(api: PluginApi): void {
     input: SearchPromptsInput,
     starredPrompts: readonly StarredPrompt[],
     history: readonly HistoryCandidate[],
+    savedPrompts: readonly SavedPromptTransfer[],
   ): SearchItem[] {
     const searching = queryTerms(input.query).length > 0;
 
@@ -312,14 +156,21 @@ export default function promptLibraryPlugin(api: PluginApi): void {
       ? index
           .search(
             input.query,
-            starredPrompts.map((prompt) => ({
-              item: { kind: "starred", prompt },
-              text: prompt.prompt.text,
-              time: prompt.lastUsedAt ?? prompt.createdAt,
-            })),
+            [
+              ...starredPrompts.map((prompt) => ({
+                item: { kind: "starred" as const, prompt },
+                text: prompt.prompt.text,
+                time: prompt.lastUsedAt ?? prompt.createdAt,
+              })),
+              ...savedPrompts.map((saved) => ({
+                item: { kind: "saved" as const, saved },
+                text: saved.body,
+                time: Date.now(),
+              })),
+            ],
             Date.now(),
             (item) =>
-              item.kind === "starred" ||
+              item.kind !== "recent" ||
               item.candidate.scope ===
                 (input.composer === "new-thread" ? "project" : "thread"),
           )
@@ -329,11 +180,19 @@ export default function promptLibraryPlugin(api: PluginApi): void {
             kind: "starred",
             prompt,
           })),
+          ...savedPrompts.map((saved): SearchItem => ({
+            kind: "saved",
+            saved,
+          })),
           ...history.map((candidate): SearchItem => ({
             kind: "recent",
             candidate,
           })),
         ];
+
+    const starredTexts = new Set(
+      starredPrompts.map((prompt) => prompt.prompt.text),
+    );
 
     const seenTexts = new Set(
       searching ? starredPrompts.map((prompt) => prompt.prompt.text) : [],
@@ -342,12 +201,28 @@ export default function promptLibraryPlugin(api: PluginApi): void {
     const includeHistory = historySearchable(input);
     let starredCount = 0;
     let recentCount = 0;
+    let savedCount = 0;
     const ordered: SearchItem[] = [];
 
     for (const item of items) {
       if (item.kind === "starred") {
         if (starredCount === STARRED_RESULT_LIMIT) continue;
         starredCount += 1;
+        ordered.push(item);
+        continue;
+      }
+
+      if (item.kind === "saved") {
+        if (
+          savedCount === SAVED_RESULT_LIMIT ||
+          seenTexts.has(item.saved.body) ||
+          starredTexts.has(item.saved.body)
+        ) {
+          continue;
+        }
+
+        savedCount += 1;
+        seenTexts.add(item.saved.body);
         ordered.push(item);
         continue;
       }
@@ -386,25 +261,18 @@ export default function promptLibraryPlugin(api: PluginApi): void {
   }
 
   async function search(input: SearchPromptsInput) {
-    const owner = await skillsOwner();
-
-    if (owner !== null)
-      return promptLibraryRpcContract.search.output.parse(
-        await api.sdk.plugins.callRpc({
-          pluginId: owner,
-          method: "searchLegacy",
-          input,
-          outputSchema: promptLibraryRpcContract.search.output,
-        }),
-      );
     const starredPrompts = store.list();
 
     const starredIdsByText = new Map(
       starredPrompts.map((prompt) => [prompt.prompt.text, prompt.id]),
     );
 
-    const history = historySearchable(input) ? await loadHistory() : [];
-    const items = orderedItems(input, starredPrompts, history);
+    const [savedPrompts, history] = await Promise.all([
+      loadSavedPrompts(input),
+      historySearchable(input) ? loadHistory() : Promise.resolve([]),
+    ]);
+
+    const items = orderedItems(input, starredPrompts, history, savedPrompts);
 
     const names = await projectNames(
       new Set(
@@ -428,6 +296,19 @@ export default function promptLibraryPlugin(api: PluginApi): void {
         };
       }
 
+      if (item.kind === "saved") {
+        return {
+          kind: "saved",
+          id: item.saved.id,
+          title: item.saved.title,
+          prompt: { text: item.saved.body, mentions: [] },
+          snippet: snippet(item.saved.body, input.query),
+          projectId: item.saved.projectId,
+          environmentId: item.saved.environmentId,
+          starredId: starredIdsByText.get(item.saved.body) ?? null,
+        };
+      }
+
       const { candidate } = item;
       const text = candidate.prompt.text;
 
@@ -447,29 +328,7 @@ export default function promptLibraryPlugin(api: PluginApi): void {
     return { prompts };
   }
 
-  async function star(
-    prompt: ComposerDraft,
-  ): Promise<{ id: string; prompt: ComposerDraft }> {
-    const owner = await skillsOwner();
-
-    if (owner !== null) {
-      const result = promptLibraryRpcContract.star.output.parse(
-        await api.sdk.plugins.callRpc({
-          pluginId: owner,
-          method: "star",
-          input: {
-            prompt: {
-              text: prompt.text,
-              mentions: prompt.mentions.map((mention) => ({ ...mention })),
-            },
-          },
-          outputSchema: promptLibraryRpcContract.star.output,
-        }),
-      );
-
-      return { ...result, prompt };
-    }
-
+  function star(prompt: ComposerDraft): { id: string; prompt: ComposerDraft } {
     const starred = store.star(prompt, Date.now());
 
     if (starred === null) {
@@ -480,27 +339,15 @@ export default function promptLibraryPlugin(api: PluginApi): void {
   }
 
   api.rpc.register(promptLibraryRpcContract, {
-    exportStarred: async (_input, { experimental_caller: caller }) => {
-      if (caller.kind === "plugin") {
-        const { plugins } = await api.sdk.plugins.list();
-
-        if (
-          !plugins.some(
-            (plugin) => plugin.id === caller.pluginId && isOmnyoSkills(plugin),
-          )
-        ) {
-          throw new Error(
-            "Only Omnyo Skills can import Prompt Library favorites.",
-          );
-        }
-      }
-
-      return store.list();
-    },
+    listStarred: () => store.list(),
     search,
-    star: async ({ prompt }) => ({ id: (await star(prompt)).id }),
-    unstar: ({ id }) => unstar(id),
-    markUsed: ({ id }) => markUsed(id),
+    star: ({ prompt }) => ({ id: star(prompt).id }),
+    unstar: ({ id }) => ({ unstarred: store.unstar(id) }),
+    markUsed: ({ id }) => {
+      store.markUsed(id, Date.now());
+
+      return null;
+    },
   });
 
   api.cli.register(
@@ -536,7 +383,7 @@ export default function promptLibraryPlugin(api: PluginApi): void {
               description:
                 "Rank like this composer: new-thread favors prompts that started threads, follow-up favors follow-ups",
             },
-            json: JSON_OPTION,
+            json: experimental_cliJsonOption,
           },
           constraints: [
             { kind: "at-most-one", options: ["project", "thread"] },
@@ -562,7 +409,9 @@ export default function promptLibraryPlugin(api: PluginApi): void {
             const lines = result.prompts.map((row) =>
               row.kind === "starred"
                 ? `★ ${row.id}  ${row.snippet.text}`
-                : `  ${new Date(row.createdAt).toISOString()}  ${row.snippet.text}`,
+                : row.kind === "saved"
+                  ? `  ${row.title}  ${row.snippet.text}`
+                  : `  ${new Date(row.createdAt).toISOString()}  ${row.snippet.text}`,
             );
 
             return {
@@ -573,9 +422,9 @@ export default function promptLibraryPlugin(api: PluginApi): void {
         }),
         list: cliCommand({
           summary: "List starred prompts, most recently used first",
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           async run({ options }) {
-            const prompts = await listStarred();
+            const prompts = store.list();
 
             if (options.json) {
               return {
@@ -615,9 +464,9 @@ export default function promptLibraryPlugin(api: PluginApi): void {
               variadic: true,
             },
           ],
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           async run({ options, positionals }) {
-            const starred = await star({
+            const starred = star({
               text: positionals.text.join(" "),
               mentions: [],
             });
@@ -640,9 +489,9 @@ export default function promptLibraryPlugin(api: PluginApi): void {
               required: true,
             },
           ],
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           async run({ options, positionals }) {
-            if (!(await unstar(positionals.id)).unstarred) {
+            if (!store.unstar(positionals.id)) {
               throw new PluginCliError(
                 `Unknown starred prompt: ${positionals.id}`,
                 {

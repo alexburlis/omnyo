@@ -652,6 +652,29 @@ export default async function plugin(api: PluginApi) {
     })
     .strict();
 
+  function mapDecisionInput(decision: z.output<typeof decisionInput>): NewDecision {
+    return {
+      key: decision.key ?? null,
+      question: decision.question,
+      context: decision.context ?? null,
+      options: (decision.options ?? []).map((option) => ({
+        label: option.label,
+        description: option.description ?? null,
+        recommended: option.recommended ?? false,
+      })),
+      multiSelect: decision.multiSelect ?? false,
+      allowText: decision.allowText ?? true,
+    };
+  }
+
+  async function runTool(operation: () => Promise<string>) {
+    try {
+      return await operation();
+    } catch (cause) {
+      return { content: [{ type: "text" as const, text: errorText(cause) }], isError: true };
+    }
+  }
+
   api.agents.registerTool({
     name: "decisions_open",
     description:
@@ -674,25 +697,10 @@ export default async function plugin(api: PluginApi) {
           "Chat id. Omit for your own chat; pass one only when the user asked you to open decisions in another chat.",
         ),
     }),
-    execute: async (params, ctx) => {
-      try {
+    execute: (params, ctx) =>
+      runTool(async () => {
         const threadId = resolveThreadId(params.thread, ctx.threadId);
-
-        const created = await openDecisions(
-          threadId,
-          params.decisions.map((decision) => ({
-            key: decision.key ?? null,
-            question: decision.question,
-            context: decision.context ?? null,
-            options: (decision.options ?? []).map((option) => ({
-              label: option.label,
-              description: option.description ?? null,
-              recommended: option.recommended ?? false,
-            })),
-            multiSelect: decision.multiSelect ?? false,
-            allowText: decision.allowText ?? true,
-          })),
-        );
+        const created = await openDecisions(threadId, params.decisions.map(mapDecisionInput));
 
         return [
           `Opened ${plural(created.length, "decision", "decisions")}${threadId === ctx.threadId ? "" : ` in chat ${threadId}`}:`,
@@ -700,10 +708,7 @@ export default async function plugin(api: PluginApi) {
           "",
           'Continue the task with your stated reversible defaults; do not wait for optional answers or ask again in prose. Later "Question answered" messages steer ongoing work. Only missing required authority, essential information/access or an unsafe irreversible guess blocks its specific action. Skip/dismiss closes a question silently.',
         ].join("\n");
-      } catch (cause) {
-        return { content: [{ type: "text" as const, text: errorText(cause) }], isError: true };
-      }
-    },
+      }),
   });
 
   api.agents.registerTool({
@@ -721,8 +726,8 @@ export default async function plugin(api: PluginApi) {
       ),
       thread: z.string().optional().describe("Chat id. Omit for your own chat."),
     }),
-    execute: async (params, ctx) => {
-      try {
+    execute: (params, ctx) =>
+      runTool(async () => {
         const decision = await updateDecision(
           resolveThreadId(params.thread, ctx.threadId),
           params.id,
@@ -730,10 +735,7 @@ export default async function plugin(api: PluginApi) {
         );
 
         return `Updated ${decision.id} (revision ${decision.revision}): ${label(decision)}. Continue the task with your stated default; any later answer is steering.`;
-      } catch (cause) {
-        return { content: [{ type: "text" as const, text: errorText(cause) }], isError: true };
-      }
-    },
+      }),
   });
 
   api.agents.registerTool({
@@ -747,18 +749,13 @@ export default async function plugin(api: PluginApi) {
     parameters: z.object({
       thread: z.string().optional().describe("Chat id. Omit for your own chat."),
     }),
-    execute: async (params, ctx) => {
-      try {
+    execute: (params, ctx) =>
+      runTool(async () => {
         const threadId = resolveThreadId(params.thread, ctx.threadId);
         const rows = (await readRecent(threadId, 50)).map(toDecision);
 
-        if (rows.length === 0) return "This chat has no decisions.";
-
-        return rows.map(formatDecision).join("\n\n");
-      } catch (cause) {
-        return { content: [{ type: "text" as const, text: errorText(cause) }], isError: true };
-      }
-    },
+        return rows.length === 0 ? "This chat has no decisions." : rows.map(formatDecision).join("\n\n");
+      }),
   });
 
   api.agents.registerTool({
@@ -778,8 +775,8 @@ export default async function plugin(api: PluginApi) {
       all: z.boolean().optional().describe("Withdraw every open decision in the chat."),
       thread: z.string().optional().describe("Chat id. Omit for your own chat."),
     }),
-    execute: async (params, ctx) => {
-      try {
+    execute: (params, ctx) =>
+      runTool(async () => {
         const threadId = resolveThreadId(params.thread, ctx.threadId);
 
         if (params.all !== true && (params.ids === undefined || params.ids.length === 0)) {
@@ -804,10 +801,7 @@ export default async function plugin(api: PluginApi) {
         }
 
         return lines.join("\n");
-      } catch (cause) {
-        return { content: [{ type: "text" as const, text: errorText(cause) }], isError: true };
-      }
-    },
+      }),
   });
 
   /* ----------------------------------------------------------- cli -- */
@@ -965,18 +959,7 @@ export default async function plugin(api: PluginApi) {
 
     const decisions = Array.isArray(parsed) ? parsed : parsed.decisions;
 
-    return decisions.map((decision) => ({
-      key: decision.key ?? null,
-      question: decision.question,
-      context: decision.context ?? null,
-      options: (decision.options ?? []).map((option) => ({
-        label: option.label,
-        description: option.description ?? null,
-        recommended: option.recommended ?? false,
-      })),
-      multiSelect: decision.multiSelect ?? false,
-      allowText: decision.allowText ?? true,
-    }));
+    return decisions.map(mapDecisionInput);
   }
 
   const usage = [

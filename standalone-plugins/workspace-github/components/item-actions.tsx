@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useRpc, type PluginRpcResult } from "@omnyo/plugin-sdk/app";
 import type { githubRpcContract } from "../server.js";
 import { toast } from "sonner";
-import { Button } from "./ui/button.js";
-import { Icon } from "./ui/icon.js";
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
 import {
   Dialog,
   DialogContent,
@@ -11,8 +11,14 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "./ui/dialog.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select.js";
+} from "@omnyo/shared-ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@omnyo/shared-ui/select";
 
 type Actions = PluginRpcResult<(typeof githubRpcContract)["itemActions"]>;
 

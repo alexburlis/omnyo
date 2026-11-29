@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Button } from "./ui/button.js";
-import { Icon } from "./ui/icon.js";
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
 
 const STORAGE_KEY = "omnyo-plugin-workspace-github:dismissed-sync-notice";
 

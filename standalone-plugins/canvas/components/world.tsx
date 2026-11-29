@@ -681,7 +681,7 @@ export function WorldSurface({
         </button>
         <button
           type="button"
-          className="cnv-hud-button cnv-hud-zoom-level"
+          className="cnv-hud-button min-w-[46px]"
           aria-label={`${Math.round(viewport.zoom * 100)}%, fit board`}
           title="Fit board"
           onClick={fit}
@@ -803,7 +803,10 @@ function Minimap({
         if (draggable && event.buttons === 1) onJump(event);
       }}
     >
-      <div className="cnv-minimap-scene" style={{ clipPath: `inset(${minimapInset}px round 4px)` }}>
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{ clipPath: `inset(${minimapInset}px round 4px)` }}
+      >
         {sections.map((section) => (
           <span
             key={section.name}
@@ -849,7 +852,7 @@ function Minimap({
           );
         })}
         <span
-          className="cnv-minimap-view"
+          className="absolute border-[1.5px] border-ring rounded-[3px]"
           style={{
             left: projection.x - (viewport.x / viewport.zoom) * projection.scale,
             top: projection.y - (viewport.y / viewport.zoom) * projection.scale,

@@ -484,17 +484,26 @@ function reverses(points: readonly Point[]): boolean {
   return false;
 }
 
-function endsLongEnough(points: readonly Point[]): boolean {
+function endSegments(points: readonly Point[]) {
   const [first, second] = points;
   const last = points.at(-1);
   const beforeLast = points.at(-2);
 
   if (first === undefined || second === undefined || last === undefined || beforeLast === undefined)
-    return false;
+    return null;
+
+  return { first, second, last, beforeLast };
+}
+
+function endsLongEnough(points: readonly Point[]): boolean {
+  const ends = endSegments(points);
+
+  if (ends === null) return false;
 
   return (
-    Math.abs(first.x - second.x) + Math.abs(first.y - second.y) >= MIN_FIRST &&
-    Math.abs(last.x - beforeLast.x) + Math.abs(last.y - beforeLast.y) >= MIN_LAST
+    Math.abs(ends.first.x - ends.second.x) + Math.abs(ends.first.y - ends.second.y) >= MIN_FIRST &&
+    Math.abs(ends.last.x - ends.beforeLast.x) + Math.abs(ends.last.y - ends.beforeLast.y) >=
+      MIN_LAST
   );
 }
 
@@ -503,12 +512,9 @@ function leavesAndEntersCleanly(
   sourceSide: Side,
   targetSide: Side,
 ): boolean {
-  const [first, second] = points;
-  const last = points.at(-1);
-  const beforeLast = points.at(-2);
+  const ends = endSegments(points);
 
-  if (first === undefined || second === undefined || last === undefined || beforeLast === undefined)
-    return false;
+  if (ends === null) return false;
 
   const out = outward(sourceSide);
   const inward = outward(targetSide);
@@ -516,10 +522,10 @@ function leavesAndEntersCleanly(
   if (!endsLongEnough(points) || reverses(points)) return false;
 
   return (
-    Math.sign(second.x - first.x) === out.x &&
-    Math.sign(second.y - first.y) === out.y &&
-    Math.sign(last.x - beforeLast.x) === -inward.x &&
-    Math.sign(last.y - beforeLast.y) === -inward.y
+    Math.sign(ends.second.x - ends.first.x) === out.x &&
+    Math.sign(ends.second.y - ends.first.y) === out.y &&
+    Math.sign(ends.last.x - ends.beforeLast.x) === -inward.x &&
+    Math.sign(ends.last.y - ends.beforeLast.y) === -inward.y
   );
 }
 
@@ -578,22 +584,13 @@ interface Segment {
 }
 
 function toSegments(points: readonly Point[]): Segment[] {
-  const result: Segment[] = [];
-
-  for (let index = 1; index < points.length; index += 1) {
-    const a = points[index - 1];
-    const b = points[index];
-
-    if (a === undefined || b === undefined) continue;
-
+  return segmentsOf(points).map(([a, b]) => {
     const horizontal = a.y === b.y;
     const low = horizontal ? Math.min(a.x, b.x) : Math.min(a.y, b.y);
     const high = horizontal ? Math.max(a.x, b.x) : Math.max(a.y, b.y);
 
-    result.push({ horizontal, at: horizontal ? a.y : a.x, low, high, length: high - low });
-  }
-
-  return result;
+    return { horizontal, at: horizontal ? a.y : a.x, low, high, length: high - low };
+  });
 }
 
 function pathCost(

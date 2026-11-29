@@ -1,4 +1,5 @@
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import { Button } from "@omnyo/shared-ui/button";
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 
 import type { GraphDefinition, StateKind } from "../data/contract.js";
@@ -117,12 +118,12 @@ export function Outline({
   };
 
   return (
-    <div className="stm-outline">
+    <div className="flex flex-col gap-2">
       <ul
         ref={treeRef}
         role="tree"
         aria-label={`${label} outline`}
-        className="stm-outline-tree"
+        className="list-none m-0 p-0 flex flex-col rounded-[10px] border border-border bg-card"
         onKeyDown={onKeyDown}
       >
         {rows.map((row) => {
@@ -158,20 +159,20 @@ export function Outline({
                   name={KIND_ICON[state.kind]}
                   fallback="Circle"
                   aria-hidden
-                  className="stm-outline-glyph"
+                  className="size-3.5 mt-[3px] text-muted-foreground"
                 />
-                <span className="stm-outline-main">
-                  <span className="stm-text-strong">
+                <span className="flex flex-col gap-0.5 flex-1 min-w-0">
+                  <span className="font-medium">
                     {state.title}
                     {definition.initialStateId === state.id ? (
-                      <span className="stm-text-muted"> · initial</span>
+                      <span className="text-muted-foreground"> · initial</span>
                     ) : null}
                   </span>
-                  <span className="stm-text-muted stm-text-xs">
+                  <span className="text-muted-foreground text-xs">
                     {KIND_LABEL[state.kind]} · {stateSubtitle(state)}
                   </span>
                   {status?.isCurrent === true ? (
-                    <span className="stm-outline-meta">{status.meta}</span>
+                    <span className="text-xs tabular-nums">{status.meta}</span>
                   ) : null}
                 </span>
                 {onAddTransition !== undefined && state.kind !== "end" ? (
@@ -217,28 +218,35 @@ export function Outline({
                 onSelect(row.selection);
               }}
             >
-              <span className="stm-text-muted">on</span>{" "}
+              <span className="text-muted-foreground">on</span>{" "}
               <span>{edgeLabel(edge, definition.layout.edgeLabels)}</span>{" "}
-              <span className="stm-text-muted">→</span> <span>{target}</span>
-              {last ? <span className="stm-text-muted stm-text-xs"> · last taken</span> : null}
+              <span className="text-muted-foreground">→</span> <span>{target}</span>
+              {last ? <span className="text-muted-foreground text-xs"> · last taken</span> : null}
             </li>
           );
         })}
       </ul>
-      {rows.length === 0 ? <p className="stm-text-muted stm-text-sm">No states yet.</p> : null}
+      {rows.length === 0 ? (
+        <p className="text-muted-foreground m-0 text-sm">No states yet.</p>
+      ) : null}
       {onAddState !== undefined ? (
-        <div className="stm-menu-anchor">
-          <button
-            type="button"
+        <div className="relative">
+          <Button
+            variant="outline"
+            size="sm"
             className="stm-button stm-button--secondary"
             aria-haspopup="menu"
             aria-expanded={addOpen}
             onClick={() => setAddOpen((value) => !value)}
           >
             Add state
-          </button>
+          </Button>
           {addOpen ? (
-            <div className="stm-menu" role="menu" aria-label="Add state">
+            <div
+              className="absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground"
+              role="menu"
+              aria-label="Add state"
+            >
               {STATE_KINDS.map((kind) => (
                 <button
                   key={kind}

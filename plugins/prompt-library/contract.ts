@@ -132,9 +132,25 @@ const recentPromptSchema = z
 
 export type RecentPromptRow = z.infer<typeof recentPromptSchema>;
 
+const savedPromptRowSchema = z
+  .object({
+    kind: z.literal("saved"),
+    id: z.string(),
+    title: z.string(),
+    prompt: promptSchema,
+    snippet: snippetSchema,
+    projectId: z.string(),
+    environmentId: z.string().nullable(),
+    starredId: z.string().nullable(),
+  })
+  .strict();
+
+export type SavedPromptRow = z.infer<typeof savedPromptRowSchema>;
+
 const promptRowSchema = z.discriminatedUnion("kind", [
   starredPromptSchema,
   recentPromptSchema,
+  savedPromptRowSchema,
 ]);
 
 export type PromptRow = z.infer<typeof promptRowSchema>;
@@ -146,6 +162,7 @@ export const searchPromptsInputSchema = z
     projectId: z.string().min(1).nullable(),
     threadId: z.string().min(1).nullable(),
     composer: z.enum(["new-thread", "follow-up"]),
+    environmentId: z.string().min(1).nullable().optional(),
   })
   .strict();
 
@@ -160,16 +177,20 @@ export const starredPromptTransferSchema = z
   })
   .strict();
 
-export const skillsPromptImportResultSchema = z
-  .object({ imported: z.number().int().nonnegative() })
+export const savedPromptTransferSchema = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    body: z.string(),
+    projectId: z.string(),
+    environmentId: z.string().nullable(),
+  })
   .strict();
 
-export const skillsPromptStatusSchema = z
-  .object({ version: z.literal(1) })
-  .strict();
+export type SavedPromptTransfer = z.infer<typeof savedPromptTransferSchema>;
 
 export const promptLibraryRpcContract = defineRpcContract({
-  exportStarred: {
+  listStarred: {
     input: z.null(),
     output: z.array(starredPromptTransferSchema),
   },

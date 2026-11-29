@@ -209,63 +209,75 @@ async function fixture(actions = [{ kind: "runtime" }], repository = "fixture/om
   };
 }
 
+async function createHost(actions = [{ kind: "runtime" }], repository = "fixture/omnyo") {
+  const f = await fixture(actions, repository);
+
+  return { f, host: new WorkflowHost(f.journalRoot, undefined, f.runner) };
+}
+
+async function planRelease(host: WorkflowHost, f: Awaited<ReturnType<typeof fixture>>) {
+  const planned = await host.plan(f.plan);
+
+  return {
+    planned,
+    input: {
+      runId: f.plan.runId,
+      planPath: planned.planPath,
+      planDigest: planned.planDigest,
+    },
+  };
+}
+
 describe("Sentry workflow host effects", () => {
   it.each(["sentry-run:run-fixture-other", "quoted sentry-run:run-fixture"])(
     "refuses a pull request without the exact owned marker: %s",
     async (body) => {
-      const f = await fixture();
+      const { f, host } = await createHost();
       f.pull.body = body;
-      const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
       await expect(host.merge(f.merge)).rejects.toThrow("owned reviewed repair");
       expect(f.calls.some((call) => call[2] === "merge")).toBe(false);
     },
   );
 
   it("accepts the exact owned marker in a CRLF pull request body", async () => {
-    const f = await fixture();
+    const { f, host } = await createHost();
     f.pull.body += "\r\n";
     f.checks([{ name: "tests", bucket: "pending" }]);
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
     expect((await host.merge(f.merge)).status).toBe("pending");
   });
 
   it("waits for required checks without submitting a merge", async () => {
-    const f = await fixture();
+    const { f, host } = await createHost();
     f.checks([{ name: "tests", bucket: "pending" }]);
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
     expect((await host.merge(f.merge)).status).toBe("pending");
     expect(f.calls.some((call) => call[2] === "merge")).toBe(false);
   });
 
   it("merges a pull request that GitHub reports no checks for", async () => {
-    const f = await fixture();
+    const { f, host } = await createHost();
     f.checks(null);
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
     expect((await host.merge(f.merge)).status).toBe("merged");
     expect(f.calls.filter((call) => call[2] === "merge")).toHaveLength(1);
   });
 
   it("waits for checks to appear on a pull request opened moments ago", async () => {
-    const f = await fixture();
+    const { f, host } = await createHost();
     f.checks(null);
     f.pull.createdAt = new Date().toISOString();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
     expect(await host.merge(f.merge)).toMatchObject({ status: "pending" });
     expect(f.calls.some((call) => call[2] === "merge")).toBe(false);
   });
 
   it("stops when GitHub has checks that do not report as passing", async () => {
-    const f = await fixture();
+    const { f, host } = await createHost();
     f.checks([{ name: "tests", bucket: "fail" }], 1);
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
     expect(await host.merge(f.merge)).toMatchObject({ status: "blocked" });
     expect(f.calls.some((call) => call[2] === "merge")).toBe(false);
   });
 
   it("recovers a lost merge response and never submits a second merge", async () => {
-    const f = await fixture();
+    const { f, host } = await createHost();
     f.loseMerge();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
     expect((await host.merge(f.merge)).status).toBe("merged");
     expect((await host.merge(f.merge)).status).toBe("merged");
     expect(f.calls.filter((call) => call[2] === "merge")).toHaveLength(1);
@@ -275,8 +287,7 @@ describe("Sentry workflow host effects", () => {
   });
 
   it("refuses a changed head and evidence outside the repository", async () => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
+    const { f, host } = await createHost();
     f.pull.headRefOid = "b".repeat(40);
     await expect(host.merge(f.merge)).rejects.toThrow("does not match");
     expect(f.calls.some((call) => call[2] === "merge")).toBe(false);
@@ -323,25 +334,17 @@ describe("Sentry workflow host effects", () => {
   );
 
   it("skips the release gate when the installed release already contains the repair", async () => {
-    const f = await fixture();
+    const { f, host } = await createHost();
     await f.publish();
     f.installed("1.0.200");
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
 
     expect(await host.plan(f.plan)).toMatchObject({ kind: "runtime", releaseRequired: false });
   });
 
   it("verifies a no-delivery plan without a delivery journal", async () => {
-    const f = await fixture([]);
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
-    const planned = await host.plan(f.plan);
+    const { f, host } = await createHost([]);
+    const { planned, input } = await planRelease(host, f);
     expect(planned).toMatchObject({ status: "planned", kind: "none" });
-
-    const input = {
-      runId: f.plan.runId,
-      planPath: planned.planPath,
-      planDigest: planned.planDigest,
-    };
 
     await expect(host.verify({ ...input, planDigest: "a".repeat(64) })).rejects.toThrow(
       "Delivery plan changed after verification",
@@ -355,21 +358,14 @@ describe("Sentry workflow host effects", () => {
   });
 
   it("keeps a blocked plan blocked before a publisher attempts it", async () => {
-    const f = await fixture([{ kind: "web" }]);
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
-    const planned = await host.plan(f.plan);
+    const { f, host } = await createHost([{ kind: "web" }]);
+    const { planned, input } = await planRelease(host, f);
     expect(planned).toMatchObject({
       status: "blocked",
       reason: "Web delivery requires the source-bound selective test artifact",
     });
 
-    await expect(
-      host.verify({
-        runId: f.plan.runId,
-        planPath: planned.planPath,
-        planDigest: planned.planDigest,
-      }),
-    ).resolves.toEqual({
+    await expect(host.verify(input)).resolves.toEqual({
       status: "blocked",
       sourceCommit: f.head,
       proof: planned.reason,
@@ -378,15 +374,8 @@ describe("Sentry workflow host effects", () => {
   });
 
   it("starts one requested release on approval and never repeats it", async () => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
-    const planned = await host.plan(f.plan);
-
-    const input = {
-      runId: f.plan.runId,
-      planPath: planned.planPath,
-      planDigest: planned.planDigest,
-    };
+    const { f, host } = await createHost();
+    const { input } = await planRelease(host, f);
 
     const requested = await host.release(input);
 
@@ -408,24 +397,20 @@ describe("Sentry workflow host effects", () => {
     ["before its receipt exists", null],
     ["before it pushes its source", { status: "running", phases: {} }],
   ])("joins a live release %s instead of starting another", async (_label, receipt) => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
+    const { f, host } = await createHost();
     const queued = await f.ticket("1.0.201", process.pid, receipt);
-    const planned = await host.plan(f.plan);
+    const { input } = await planRelease(host, f);
 
-    expect(
-      await host.release({
-        runId: f.plan.runId,
-        planPath: planned.planPath,
-        planDigest: planned.planDigest,
-      }),
-    ).toMatchObject({ status: "pending", offeredVersion: "1.0.201", receiptPath: queued });
+    expect(await host.release(input)).toMatchObject({
+      status: "pending",
+      offeredVersion: "1.0.201",
+      receiptPath: queued,
+    });
     expect(f.calls.some((call) => call[1] === "private:ship")).toBe(false);
   });
 
   it("starts a release when the lane only holds a dead job or one frozen before the repair", async () => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
+    const { f, host } = await createHost();
     const tree = git(f.path, "hash-object", "-t", "tree", "/dev/null");
     const unrelated = git(f.path, "commit-tree", tree, "-m", "older release");
     await f.ticket("1.0.201", 999_999_999, null);
@@ -434,29 +419,19 @@ describe("Sentry workflow host effects", () => {
       sourceCommit: unrelated,
       phases: { "source-push": { status: "complete" } },
     });
-    const planned = await host.plan(f.plan);
+    const { input } = await planRelease(host, f);
 
-    expect(
-      await host.release({
-        runId: f.plan.runId,
-        planPath: planned.planPath,
-        planDigest: planned.planDigest,
-      }),
-    ).toMatchObject({ status: "pending", offeredVersion: "1.0.200" });
+    expect(await host.release(input)).toMatchObject({
+      status: "pending",
+      offeredVersion: "1.0.200",
+    });
     expect(f.calls.filter((call) => call[1] === "private:ship")).toHaveLength(1);
   });
 
   it("never replays an unconfirmed request but joins the release it started", async () => {
-    const f = await fixture();
+    const { f, host } = await createHost();
     f.loseDelivery();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
-    const planned = await host.plan(f.plan);
-
-    const input = {
-      runId: f.plan.runId,
-      planPath: planned.planPath,
-      planDigest: planned.planDigest,
-    };
+    const { planned, input } = await planRelease(host, f);
 
     expect((await host.release(input)).status).toBe("blocked");
     const queued = await f.ticket("1.0.200", process.pid, null);
@@ -469,15 +444,8 @@ describe("Sentry workflow host effects", () => {
   });
 
   it("returns a failed release to the owner and lets a new approval start another", async () => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
-    const planned = await host.plan(f.plan);
-
-    const input = {
-      runId: f.plan.runId,
-      planPath: planned.planPath,
-      planDigest: planned.planDigest,
-    };
+    const { f, host } = await createHost();
+    const { input } = await planRelease(host, f);
 
     await host.release(input);
     await writeFile(f.releasePath, JSON.stringify({ status: "failed", phases: {} }));
@@ -487,16 +455,9 @@ describe("Sentry workflow host effects", () => {
   });
 
   it("asks again when an unconfirmed request left no release, then starts one on approval", async () => {
-    const f = await fixture();
+    const { f, host } = await createHost();
     f.loseDelivery();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
-    const planned = await host.plan(f.plan);
-
-    const input = {
-      runId: f.plan.runId,
-      planPath: planned.planPath,
-      planDigest: planned.planDigest,
-    };
+    const { input } = await planRelease(host, f);
 
     expect((await host.release(input)).status).toBe("blocked");
     expect((await host.release(input)).status).toBe("release-failed");
@@ -506,15 +467,8 @@ describe("Sentry workflow host effects", () => {
   });
 
   it("reports a failed release once, so waiting for the next release stays put", async () => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
-    const planned = await host.plan(f.plan);
-
-    const input = {
-      runId: f.plan.runId,
-      planPath: planned.planPath,
-      planDigest: planned.planDigest,
-    };
+    const { f, host } = await createHost();
+    const { input } = await planRelease(host, f);
 
     await host.release(input);
     await writeFile(f.releasePath, JSON.stringify({ status: "failed", phases: {} }));
@@ -525,16 +479,9 @@ describe("Sentry workflow host effects", () => {
   });
 
   it("asks again when a joined release stops before writing its receipt", async () => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
+    const { f, host } = await createHost();
     const queued = await f.ticket("1.0.201", process.pid, null);
-    const planned = await host.plan(f.plan);
-
-    const input = {
-      runId: f.plan.runId,
-      planPath: planned.planPath,
-      planDigest: planned.planDigest,
-    };
+    const { input } = await planRelease(host, f);
 
     expect(await host.release(input)).toMatchObject({ status: "pending", receiptPath: queued });
     expect((await host.deliver(input)).status).toBe("pending");
@@ -546,15 +493,8 @@ describe("Sentry workflow host effects", () => {
   });
 
   it("pauses on an ambiguous release instead of starting another", async () => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
-    const planned = await host.plan(f.plan);
-
-    const input = {
-      runId: f.plan.runId,
-      planPath: planned.planPath,
-      planDigest: planned.planDigest,
-    };
+    const { f, host } = await createHost();
+    const { input } = await planRelease(host, f);
 
     await host.release(input);
     await writeFile(
@@ -570,24 +510,19 @@ describe("Sentry workflow host effects", () => {
   });
 
   it("does not count a prepare-only job as a release that will ship", async () => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
+    const { f, host } = await createHost();
     await f.ticket("1.0.201", process.pid, null, "prepare");
-    const planned = await host.plan(f.plan);
+    const { input } = await planRelease(host, f);
 
-    expect(
-      await host.release({
-        runId: f.plan.runId,
-        planPath: planned.planPath,
-        planDigest: planned.planDigest,
-      }),
-    ).toMatchObject({ status: "pending", offeredVersion: "1.0.200" });
+    expect(await host.release(input)).toMatchObject({
+      status: "pending",
+      offeredVersion: "1.0.200",
+    });
     expect(f.calls.filter((call) => call[1] === "private:ship")).toHaveLength(1);
   });
 
   it("ignores stray files and unreadable receipts beside releases", async () => {
-    const f = await fixture();
-    const host = new WorkflowHost(f.journalRoot, undefined, f.runner);
+    const { f, host } = await createHost();
     await mkdir(join(f.root, "releases", "private-ship", "1.0.199", "broken"), { recursive: true });
     await writeFile(join(f.root, "releases", "private-ship", "1.0.199", ".DS_Store"), "");
     await writeFile(

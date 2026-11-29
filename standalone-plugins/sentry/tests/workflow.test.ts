@@ -110,47 +110,39 @@ async function fixture(issueCount = 1, substatus = "new") {
       },
       plugins: {
         callRpc: async (request) => {
+          const call = async <I, O>(schema: z.ZodType<I>, fn: (arg: I) => Promise<O> | O) =>
+            await fn(schema.parse(request.input));
+
           switch (request.method) {
             case "sm_machine_create":
-              return handlers.sm_machine_create(
-                stateMachinesRpc.sm_machine_create.input.parse(request.input),
-              );
+              return call(stateMachinesRpc.sm_machine_create.input, handlers.sm_machine_create);
             case "sm_machine_draft_get":
-              return handlers.sm_machine_draft_get(
-                stateMachinesRpc.sm_machine_draft_get.input.parse(request.input),
+              return call(
+                stateMachinesRpc.sm_machine_draft_get.input,
+                handlers.sm_machine_draft_get,
               );
             case "sm_machine_draft_save":
-              return handlers.sm_machine_draft_save(
-                stateMachinesRpc.sm_machine_draft_save.input.parse(request.input),
+              return call(
+                stateMachinesRpc.sm_machine_draft_save.input,
+                handlers.sm_machine_draft_save,
               );
             case "sm_machine_validate":
-              return handlers.sm_machine_validate(
-                stateMachinesRpc.sm_machine_validate.input.parse(request.input),
-              );
+              return call(stateMachinesRpc.sm_machine_validate.input, handlers.sm_machine_validate);
             case "sm_machine_publish":
-              return handlers.sm_machine_publish(
-                stateMachinesRpc.sm_machine_publish.input.parse(request.input),
-              );
+              return call(stateMachinesRpc.sm_machine_publish.input, handlers.sm_machine_publish);
             case "sm_machine_versions":
-              return handlers.sm_machine_versions(
-                stateMachinesRpc.sm_machine_versions.input.parse(request.input),
-              );
+              return call(stateMachinesRpc.sm_machine_versions.input, handlers.sm_machine_versions);
             case "sm_machine_version_get":
-              return handlers.sm_machine_version_get(
-                stateMachinesRpc.sm_machine_version_get.input.parse(request.input),
+              return call(
+                stateMachinesRpc.sm_machine_version_get.input,
+                handlers.sm_machine_version_get,
               );
             case "sm_instance_start":
-              return handlers.sm_instance_start(
-                stateMachinesRpc.sm_instance_start.input.parse(request.input),
-              );
+              return call(stateMachinesRpc.sm_instance_start.input, handlers.sm_instance_start);
             case "sm_instance_inspect":
-              return handlers.sm_instance_inspect(
-                stateMachinesRpc.sm_instance_inspect.input.parse(request.input),
-              );
+              return call(stateMachinesRpc.sm_instance_inspect.input, handlers.sm_instance_inspect);
             case "sm_instance_control":
-              return handlers.sm_instance_control(
-                stateMachinesRpc.sm_instance_control.input.parse(request.input),
-              );
+              return call(stateMachinesRpc.sm_instance_control.input, handlers.sm_instance_control);
             default:
               throw new Error(`Unexpected method ${request.method}`);
           }
@@ -707,13 +699,7 @@ describe("Sentry workflow authority and durable ownership", () => {
       result: { type: "failed" },
       retrySafe: false,
     });
-    const invocation = f.engine.adapter.starts.at(-1);
-
-    if (!invocation) throw new Error("No graph invocation");
-    f.engine.adapter.settle(invocation, observation);
-    f.engine.advance(1000);
-    await f.engine.service.tick();
-    await f.engine.service.tick();
+    await settleLatestGraph(f, observation);
     expect(f.engine.service.inspectInstance({ instanceId: repair.instanceId })).toMatchObject({
       stateId: "blocked",
       unknownOutcomes: [],
@@ -723,6 +709,19 @@ describe("Sentry workflow authority and durable ownership", () => {
     expect(f.runner.store.hasClaim(first.runId)).toBe(false);
     expect(f.runner.store.getRun(first.runId).state).toBe("needs-evidence");
   });
+
+  async function settleLatestGraph(
+    f: Awaited<ReturnType<typeof fixture>>,
+    observation: Awaited<ReturnType<typeof f.workflow.inspect>>,
+  ) {
+    const invocation = f.engine.adapter.starts.at(-1);
+
+    if (!invocation) throw new Error("No graph invocation");
+    f.engine.adapter.settle(invocation, observation);
+    f.engine.advance(1000);
+    await f.engine.service.tick();
+    await f.engine.service.tick();
+  }
 
   it("stops a repair refused by a busy execution slot instead of leaving an unknown outcome", async () => {
     const f = await fixture(2);
@@ -748,13 +747,7 @@ describe("Sentry workflow authority and durable ownership", () => {
       ).toBe("complete"),
     );
     const observation = await f.workflow.inspect(repair);
-    const invocation = f.engine.adapter.starts.at(-1);
-
-    if (!invocation) throw new Error("No graph invocation");
-    f.engine.adapter.settle(invocation, observation);
-    f.engine.advance(1000);
-    await f.engine.service.tick();
-    await f.engine.service.tick();
+    await settleLatestGraph(f, observation);
 
     expect(observation).toMatchObject({ status: "quiescent", result: { type: "failed" } });
     expect(f.engine.service.inspectInstance({ instanceId: repair.instanceId })).toMatchObject({

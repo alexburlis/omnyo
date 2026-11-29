@@ -180,14 +180,19 @@ export function NodeInspector({
     }
   }
 
+  const errorBanner = error ? (
+    <p
+      className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+      role="alert"
+    >
+      {error}
+    </p>
+  ) : null;
+
   if (!base || !draft)
     return (
       <div className="cnv-editor-form">
-        {error ? (
-          <p className="cnv-editor-error" role="alert">
-            {error}
-          </p>
-        ) : (
+        {errorBanner ?? (
           <p className="cnv-muted" aria-busy="true">
             Loading module…
           </p>
@@ -238,13 +243,11 @@ export function NodeInspector({
       }}
     >
       {node.updatedRevision > base.node.updatedRevision ? (
-        <p className="cnv-editor-notice">Newer changes are available. Your draft is kept.</p>
-      ) : null}
-      {error ? (
-        <p className="cnv-editor-error" role="alert">
-          {error}
+        <p className="m-0 text-[var(--warning-text)] text-xs leading-normal">
+          Newer changes are available. Your draft is kept.
         </p>
       ) : null}
+      <ErrorBanner error={error} />
       <div className="cnv-editor-actions">
         <button
           type="button"
@@ -266,24 +269,24 @@ export function NodeInspector({
         ) : null}
       </div>
       {reviewed && dirty ? (
-        <div className="cnv-change-diff" aria-label="Current values and your draft">
+        <div className="grid gap-3 mt-3 text-xs" aria-label="Current values and your draft">
           <p className="cnv-muted">Your draft is kept. Review these values before applying.</p>
           {Object.entries(currentFields).map(([field, value]) => (
             <div key={field}>
               <strong>{field}</strong>
               <div className="cnv-before">
-                <span className="cnv-diff-label">Current</span>
+                <span className="text-muted-foreground text-xs font-medium">Current</span>
                 <FieldValue value={base.node[nodeFieldsSchema.keyof().parse(field)]} />
               </div>
               <div className="cnv-after">
-                <span className="cnv-diff-label">Your draft</span>
+                <span className="text-muted-foreground text-xs font-medium">Your draft</span>
                 <FieldValue value={value} />
               </div>
             </div>
           ))}
         </div>
       ) : null}
-      <fieldset className="cnv-editor-fields" disabled={disabled}>
+      <fieldset className="grid min-w-0 m-0 p-0 gap-4 border-0" disabled={disabled}>
         <label className="cnv-field">
           Title
           <input
@@ -302,7 +305,7 @@ export function NodeInspector({
             onChange={(event) => update("body", event.target.value)}
           />
         </label>
-        <div className="cnv-field-row">
+        <div className="grid grid-cols-2 items-start gap-3 min-w-0">
           <label className="cnv-field">
             Tone
             <select
@@ -365,7 +368,7 @@ export function NodeInspector({
           </label>
           {draft.bindingSource ? (
             <>
-              <div className="cnv-field-row">
+              <div className="grid grid-cols-2 items-start gap-3 min-w-0">
                 <label className="cnv-field">
                   View
                   <select
@@ -404,7 +407,7 @@ export function NodeInspector({
                   </select>
                 </label>
               </div>
-              <div className="cnv-field-row">
+              <div className="grid grid-cols-2 items-start gap-3 min-w-0">
                 <label className="cnv-field">
                   Labels
                   <input
@@ -644,6 +647,17 @@ function Verification({ value }: { value: RenderVerification }) {
   );
 }
 
+function ErrorBanner({ error }: { error: string | null }) {
+  return error ? (
+    <p
+      className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+      role="alert"
+    >
+      {error}
+    </p>
+  ) : null;
+}
+
 function FlowEditor({
   composition,
   nodeId,
@@ -731,8 +745,12 @@ function FlowEditor({
   return (
     <fieldset className="cnv-editor-section" disabled={busy || processing}>
       <legend>Layout</legend>
-      {stale ? <p className="cnv-editor-notice">The board layout changed.</p> : null}
-      <div className="cnv-field-row">
+      {stale ? (
+        <p className="m-0 text-[var(--warning-text)] text-xs leading-normal">
+          The board layout changed.
+        </p>
+      ) : null}
+      <div className="grid grid-cols-2 items-start gap-3 min-w-0">
         <label className="cnv-field">
           Group flow
           <select
@@ -769,7 +787,7 @@ function FlowEditor({
         </label>
       </div>
       {flow === "bento" ? (
-        <div className="cnv-field-row">
+        <div className="grid grid-cols-2 items-start gap-3 min-w-0">
           <label className="cnv-field">
             Columns
             <input
@@ -807,11 +825,7 @@ function FlowEditor({
           />
         </label>
       )}
-      {error ? (
-        <p className="cnv-editor-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <ErrorBanner error={error} />
       <div className="cnv-editor-actions">
         <button
           type="button"

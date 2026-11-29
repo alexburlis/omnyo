@@ -8,10 +8,13 @@ import {
   type ProviderInstallationCommand,
   type ProviderInstallationRunResult,
   type ProviderInstallationStatus,
+  experimental_buildHealthResult as buildHealthResult,
+  experimental_buildInstallationRun as buildInstallationRun,
+  experimental_buildInstallationStatus as buildInstallationStatus,
   experimental_commandOutput as commandOutput,
   experimental_compareVersions as compareVersions,
+  experimental_createTtlAsyncCache as createTtlAsyncCache,
   experimental_formatCommand as formatCommand,
-  experimental_installationVerification as installationVerification,
   experimental_isPathWithinDirectory as isPathWithinDirectory,
   experimental_npmGlobalInstallCommand as npmGlobalInstallCommand,
   experimental_npmGlobalInstallSource as npmGlobalInstallSource,
@@ -245,7 +248,7 @@ export async function getPiProviderInstallationStatus(
             .displayCommand,
         };
 
-  return {
+  return buildInstallationStatus({
     executableName: "pi",
     executablePath: resolvedExecutable,
     installed,
@@ -262,7 +265,7 @@ export async function getPiProviderInstallationStatus(
     installAction,
     needsUpdate,
     versionUnsupported,
-  };
+  });
 }
 
 export async function getPiProviderInstallationRun(
@@ -277,11 +280,11 @@ export async function getPiProviderInstallationRun(
     };
   }
 
-  return {
-    available: true,
+  return buildInstallationRun({
+    action,
+    status,
     command: await piGlobalInstallCommand(status.executablePath),
-    verification: installationVerification(status, action),
-  };
+  });
 }
 
 export function piHealthResult(
@@ -296,20 +299,15 @@ export function piHealthResult(
     statusMessage?: string | null;
   } = {},
 ): ProviderHealthResult {
-  return {
-    supported: true,
-    health: {
-      status,
-      statusMessage: args.statusMessage ?? null,
-      accountEmail: null,
-      planLabel: null,
-      installedVersion: args.installedVersion ?? null,
-      minimumSupportedVersion: PI_MINIMUM_SUPPORTED_VERSION,
-      canInstall: true,
-      canUpdate: status !== "not_installed",
-      loginCommand: "pi",
-    },
-  };
+  return buildHealthResult({
+    status,
+    statusMessage: args.statusMessage ?? null,
+    installedVersion: args.installedVersion ?? null,
+    minimumSupportedVersion: PI_MINIMUM_SUPPORTED_VERSION,
+    canInstall: true,
+    canUpdate: status !== "not_installed",
+    loginCommand: "pi",
+  });
 }
 
 export type PiInstallGate =
@@ -367,30 +365,17 @@ async function probePiInstallGate(): Promise<PiInstallGate> {
   return { ok: true, installedVersion };
 }
 
-const installGateMemo = new Map<
-  string,
-  { expiresAt: number; gate: Promise<PiInstallGate> }
->();
+const installGateCache = createTtlAsyncCache<PiInstallGate>({
+  ttlMs: INSTALL_GATE_TTL_MS,
+});
 
 export function getPiInstallGate(): Promise<PiInstallGate> {
   const launch = resolvePiLaunch(process.env);
   const key = JSON.stringify([launch.command, launch.args]);
-  const now = Date.now();
-  const cached = installGateMemo.get(key);
 
-  if (cached !== undefined && cached.expiresAt > now) {
-    return cached.gate;
-  }
-
-  const gate = probePiInstallGate();
-  installGateMemo.set(key, { expiresAt: now + INSTALL_GATE_TTL_MS, gate });
-  gate.catch(() => {
-    if (installGateMemo.get(key)?.gate === gate) installGateMemo.delete(key);
-  });
-
-  return gate;
+  return installGateCache.getOrLoad(key, probePiInstallGate);
 }
 
 export function resetPiInstallGateForTests(): void {
-  installGateMemo.clear();
+  installGateCache.clear();
 }

@@ -2,7 +2,6 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
   realpath,
@@ -10,10 +9,13 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  createCleanupStack,
+  createTempDirTracker,
+} from "@omnyo/plugin-sdk/testing";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorktreeHostEntry } from "./host.js";
@@ -21,7 +23,9 @@ import { removeWorktree } from "./host/worktree.js";
 
 const execFileAsync = promisify(execFile);
 
-const temporaryRoots: string[] = [];
+const cleanups = createCleanupStack();
+
+const tempDirs = createTempDirTracker("omnyo-worktree-plugin-");
 
 function isPidAlive(pid: number): boolean {
   try {
@@ -53,8 +57,7 @@ async function createSourceRepository(repositoryName = "repo"): Promise<{
   sourcePath: string;
   dataDir: string;
 }> {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-worktree-plugin-"));
-  temporaryRoots.push(root);
+  const root = tempDirs.create();
   const sourcePath = join(root, repositoryName);
   const dataDir = join(root, "plugin-data");
   await mkdir(sourcePath, { recursive: true });
@@ -72,8 +75,7 @@ async function createDetachedSingleBranchRepository(): Promise<{
   sourcePath: string;
   dataDir: string;
 }> {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-worktree-plugin-detached-"));
-  temporaryRoots.push(root);
+  const root = tempDirs.create();
   const originPath = join(root, "origin");
   const sourcePath = join(root, "repo");
   const dataDir = join(root, "plugin-data");
@@ -98,9 +100,16 @@ async function createDetachedSingleBranchRepository(): Promise<{
 }
 
 function createHarness(dataDir: string) {
-  return experimental_createHostEntryHarness(createWorktreeHostEntry(), {
-    experimental_paths: { dataDir, tempDir: join(dataDir, "tmp") },
-  });
+  const harness = experimental_createHostEntryHarness(
+    createWorktreeHostEntry(),
+    {
+      experimental_paths: { dataDir, tempDir: join(dataDir, "tmp") },
+    },
+  );
+
+  cleanups.add(() => harness.experimental_dispose());
+
+  return harness;
 }
 
 function createInput(args: {
@@ -154,38 +163,31 @@ async function inHiddenIndexWorktree(
   const harness = createHarness(dataDir);
   let removals = 0;
 
-  try {
-    const created = await harness.experimental_call(
-      "create",
-      createInput({
-        operationId: "create-hidden-index",
-        sourcePath,
-        pathKey: "hidden-index",
-        branchName: "omnyo/hidden-index",
-      }),
-    );
+  const created = await harness.experimental_call(
+    "create",
+    createInput({
+      operationId: "create-hidden-index",
+      sourcePath,
+      pathKey: "hidden-index",
+      branchName: "omnyo/hidden-index",
+    }),
+  );
 
-    if (created.status !== "created") throw new Error(created.message);
+  if (created.status !== "created") throw new Error(created.message);
 
-    await check(created.path, () =>
-      harness.experimental_call("remove", {
-        operationId: `remove-hidden-index-${(removals += 1)}`,
-        pathKey: "hidden-index",
-        path: created.path,
-      }),
-    );
-    expect(existsSync(created.path)).toBe(false);
-  } finally {
-    await harness.experimental_dispose();
-  }
+  await check(created.path, () =>
+    harness.experimental_call("remove", {
+      operationId: `remove-hidden-index-${(removals += 1)}`,
+      pathKey: "hidden-index",
+      path: created.path,
+    }),
+  );
+  expect(existsSync(created.path)).toBe(false);
 }
 
 afterEach(async () => {
-  await Promise.all(
-    temporaryRoots
-      .splice(0)
-      .map((root) => rm(root, { recursive: true, force: true })),
-  );
+  await cleanups.run();
+  tempDirs.cleanup();
 });
 
 describe("worktree host entry", () => {
@@ -215,52 +217,48 @@ describe("worktree host entry", () => {
     const inspect = { sourcePath, path, pathKey, ref };
     const refs = await git(sourcePath, "show-ref");
 
-    try {
-      const proof = await harness.experimental_call(
-        "inspectMissingRegistration",
-        inspect,
-      );
+    const proof = await harness.experimental_call(
+      "inspectMissingRegistration",
+      inspect,
+    );
 
-      expect(proof).toMatchObject({
-        head: (await git(sourcePath, "rev-parse", "main")).trim(),
-        fileCount: 1,
-        bytes: 6,
-      });
+    expect(proof).toMatchObject({
+      head: (await git(sourcePath, "rev-parse", "main")).trim(),
+      fileCount: 1,
+      bytes: 6,
+    });
 
-      const remove = {
-        operationId: "broken-remove",
-        pathKey,
-        path,
-        recovery: {
-          sourcePath,
-          ref,
-          proof: {
-            head: proof.head,
-            identity: proof.identity,
-            registration: proof.registration,
-          },
+    const remove = {
+      operationId: "broken-remove",
+      pathKey,
+      path,
+      recovery: {
+        sourcePath,
+        ref,
+        proof: {
+          head: proof.head,
+          identity: proof.identity,
+          registration: proof.registration,
         },
-      };
+      },
+    };
 
-      await writeFile(join(path, "local.tmp"), "unique data\n");
-      expect(await harness.experimental_call("remove", remove)).toMatchObject({
-        status: "failed",
-        message: expect.stringContaining("Extra worktree entry"),
-      });
-      expect(await readFile(join(path, "local.tmp"), "utf8")).toBe(
-        "unique data\n",
-      );
-      await rm(join(path, "local.tmp"));
+    await writeFile(join(path, "local.tmp"), "unique data\n");
+    expect(await harness.experimental_call("remove", remove)).toMatchObject({
+      status: "failed",
+      message: expect.stringContaining("Extra worktree entry"),
+    });
+    expect(await readFile(join(path, "local.tmp"), "utf8")).toBe(
+      "unique data\n",
+    );
+    await rm(join(path, "local.tmp"));
 
-      expect(await harness.experimental_call("remove", remove)).toEqual({
-        status: "removed",
-      });
-      expect(existsSync(path)).toBe(false);
-      expect(existsSync(`${path}.completed`)).toBe(false);
-      expect(await git(sourcePath, "show-ref")).toBe(refs);
-    } finally {
-      await harness.experimental_dispose();
-    }
+    expect(await harness.experimental_call("remove", remove)).toEqual({
+      status: "removed",
+    });
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(`${path}.completed`)).toBe(false);
+    expect(await git(sourcePath, "show-ref")).toBe(refs);
   }, 120_000);
 
   it("automatic worktree cleanup preserves a real consumer without stopping it", async () => {
@@ -358,57 +356,53 @@ describe("worktree host entry", () => {
       const worktreePath = await realpath(worktree);
       const harness = createHarness(dataDir);
 
-      try {
-        const head = await git(worktreePath, "rev-parse", "HEAD");
+      const head = await git(worktreePath, "rev-parse", "HEAD");
 
-        const dependencyPath = join(
-          worktreePath,
-          "node_modules/worktree-fixture-dependency/package.json",
-        );
+      const dependencyPath = join(
+        worktreePath,
+        "node_modules/worktree-fixture-dependency/package.json",
+      );
 
-        await execFileAsync(
-          "pnpm",
-          ["install", "--offline", "--frozen-lockfile"],
-          {
-            cwd: worktreePath,
-            env: { ...process.env, COREPACK_ENABLE_NETWORK: "0" },
-          },
-        );
-        await execFileAsync(
-          process.execPath,
-          [
-            "--experimental-strip-types",
-            fileURLToPath(new URL("./host/setup-outputs.ts", import.meta.url)),
-          ],
-          { cwd: worktreePath },
-        );
+      await execFileAsync(
+        "pnpm",
+        ["install", "--offline", "--frozen-lockfile"],
+        {
+          cwd: worktreePath,
+          env: { ...process.env, COREPACK_ENABLE_NETWORK: "0" },
+        },
+      );
+      await execFileAsync(
+        process.execPath,
+        [
+          "--experimental-strip-types",
+          fileURLToPath(new URL("./host/setup-outputs.ts", import.meta.url)),
+        ],
+        { cwd: worktreePath },
+      );
+      expect(existsSync(dependencyPath)).toBe(true);
+
+      const artifact = join(worktreePath, "node_modules", "keep.tgz");
+
+      if (hasArtifact) await writeFile(artifact, "unique artifact\n");
+
+      const removed = await harness.experimental_call("remove", {
+        operationId: "remove-pnpm",
+        pathKey: "pnpm",
+        path: worktreePath,
+      });
+
+      expect(removed.status).toBe(hasArtifact ? "failed" : "removed");
+      expect(existsSync(worktreePath)).toBe(hasArtifact);
+      expect(
+        (await git(sourcePath, "worktree", "list", "--porcelain")).includes(
+          `worktree ${worktreePath}`,
+        ),
+      ).toBe(hasArtifact);
+      expect(await git(sourcePath, "rev-parse", branchName)).toBe(head);
+
+      if (hasArtifact) {
+        expect(await readFile(artifact, "utf8")).toBe("unique artifact\n");
         expect(existsSync(dependencyPath)).toBe(true);
-
-        const artifact = join(worktreePath, "node_modules", "keep.tgz");
-
-        if (hasArtifact) await writeFile(artifact, "unique artifact\n");
-
-        const removed = await harness.experimental_call("remove", {
-          operationId: "remove-pnpm",
-          pathKey: "pnpm",
-          path: worktreePath,
-        });
-
-        expect(removed.status).toBe(hasArtifact ? "failed" : "removed");
-        expect(existsSync(worktreePath)).toBe(hasArtifact);
-        expect(
-          (await git(sourcePath, "worktree", "list", "--porcelain")).includes(
-            `worktree ${worktreePath}`,
-          ),
-        ).toBe(hasArtifact);
-        expect(await git(sourcePath, "rev-parse", branchName)).toBe(head);
-
-        if (hasArtifact) {
-          expect(await readFile(artifact, "utf8")).toBe("unique artifact\n");
-          expect(existsSync(dependencyPath)).toBe(true);
-        }
-      } finally {
-        await harness.experimental_dispose();
       }
     },
   );
@@ -419,55 +413,45 @@ describe("worktree host entry", () => {
       const { sourcePath, dataDir } = await createSourceRepository();
       const harness = createHarness(dataDir);
 
-      try {
-        const created = await harness.experimental_call(
-          "create",
-          createInput({
-            operationId: "create-preservation",
-            sourcePath,
-            pathKey: "preservation",
-            branchName: "omnyo/preservation",
-          }),
-        );
-
-        if (created.status !== "created") throw new Error(created.message);
-        const marker = `${created.path}.completed`;
-        const markerBytes = await readFile(marker, "utf8");
-
-        if (state === "untracked") {
-          await writeFile(join(created.path, "unique.txt"), "unique work\n");
-        } else if (state === "ignored") {
-          await writeFile(join(created.path, ".gitignore"), "unique.txt\n");
-          await git(created.path, "add", ".gitignore");
-          await git(created.path, "commit", "-m", "ignore fixture");
-          await writeFile(join(created.path, "unique.txt"), "ignored work\n");
-        } else if (state === "detached") {
-          await git(created.path, "checkout", "--detach");
-          await git(
-            created.path,
-            "commit",
-            "--allow-empty",
-            "-m",
-            "unique tip",
-          );
-        } else if (state === "locked") {
-          await git(sourcePath, "worktree", "lock", created.path);
-        } else {
-          await writeFile(join(created.path, ".git"), "gitdir: missing\n");
-        }
-
-        const result = await harness.experimental_call("remove", {
-          operationId: "remove-preservation",
+      const created = await harness.experimental_call(
+        "create",
+        createInput({
+          operationId: "create-preservation",
+          sourcePath,
           pathKey: "preservation",
-          path: created.path,
-        });
+          branchName: "omnyo/preservation",
+        }),
+      );
 
-        expect(result.status).toBe("failed");
-        expect(existsSync(created.path)).toBe(true);
-        expect(await readFile(marker, "utf8")).toBe(markerBytes);
-      } finally {
-        await harness.experimental_dispose();
+      if (created.status !== "created") throw new Error(created.message);
+      const marker = `${created.path}.completed`;
+      const markerBytes = await readFile(marker, "utf8");
+
+      if (state === "untracked") {
+        await writeFile(join(created.path, "unique.txt"), "unique work\n");
+      } else if (state === "ignored") {
+        await writeFile(join(created.path, ".gitignore"), "unique.txt\n");
+        await git(created.path, "add", ".gitignore");
+        await git(created.path, "commit", "-m", "ignore fixture");
+        await writeFile(join(created.path, "unique.txt"), "ignored work\n");
+      } else if (state === "detached") {
+        await git(created.path, "checkout", "--detach");
+        await git(created.path, "commit", "--allow-empty", "-m", "unique tip");
+      } else if (state === "locked") {
+        await git(sourcePath, "worktree", "lock", created.path);
+      } else {
+        await writeFile(join(created.path, ".git"), "gitdir: missing\n");
       }
+
+      const result = await harness.experimental_call("remove", {
+        operationId: "remove-preservation",
+        pathKey: "preservation",
+        path: created.path,
+      });
+
+      expect(result.status).toBe("failed");
+      expect(existsSync(created.path)).toBe(true);
+      expect(await readFile(marker, "utf8")).toBe(markerBytes);
     },
   );
 
@@ -481,87 +465,83 @@ describe("worktree host entry", () => {
     const { sourcePath, dataDir } = await createSourceRepository();
     const harness = createHarness(dataDir);
 
-    try {
-      const created = await harness.experimental_call(
-        "create",
-        createInput({
-          operationId: "create-state",
-          sourcePath,
-          pathKey: "saved-state",
-          branchName: "omnyo/saved-state",
-        }),
-      );
-
-      if (created.status !== "created") throw new Error(created.message);
-
-      const savedCommit = (
-        await git(
-          created.path,
-          "commit-tree",
-          "HEAD^{tree}",
-          "-p",
-          "HEAD",
-          "-m",
-          "saved",
-        )
-      ).trim();
-
-      if (state === "MERGE_HEAD") {
-        await git(created.path, "merge", "--no-ff", "--no-commit", savedCommit);
-      } else {
-        await git(created.path, "update-ref", state, savedCommit);
-      }
-
-      const gitDir = (
-        await git(created.path, "rev-parse", "--absolute-git-dir")
-      ).trim();
-
-      expect(await git(created.path, "status", "--porcelain")).toBe("");
-      expect((await git(created.path, "rev-parse", state)).trim()).toBe(
-        savedCommit,
-      );
-      expect(
-        (await git(sourcePath, "rev-parse", "omnyo/saved-state")).trim(),
-      ).toBe((await git(created.path, "rev-parse", "HEAD")).trim());
-
-      const result = await harness.experimental_call("remove", {
-        operationId: "remove-state",
+    const created = await harness.experimental_call(
+      "create",
+      createInput({
+        operationId: "create-state",
+        sourcePath,
         pathKey: "saved-state",
-        path: created.path,
-      });
+        branchName: "omnyo/saved-state",
+      }),
+    );
 
-      expect({
-        status: result.status,
-        worktreeExists: existsSync(created.path),
-        metadataExists: existsSync(gitDir),
-      }).toEqual({
-        status: "failed",
-        worktreeExists: true,
-        metadataExists: true,
-      });
-      expect((await git(created.path, "rev-parse", state)).trim()).toBe(
-        savedCommit,
-      );
+    if (created.status !== "created") throw new Error(created.message);
 
-      if (state === "MERGE_HEAD") {
-        await git(created.path, "merge", "--abort");
-      } else {
-        await git(created.path, "update-ref", "-d", state);
-      }
+    const savedCommit = (
+      await git(
+        created.path,
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "saved",
+      )
+    ).trim();
 
-      const resolvedRemoval = await harness.experimental_call("remove", {
-        operationId: "remove-resolved-state",
-        pathKey: "saved-state",
-        path: created.path,
-      });
-
-      if (resolvedRemoval.status === "failed")
-        throw new Error(resolvedRemoval.message);
-      expect(resolvedRemoval).toEqual({ status: "removed" });
-      expect(existsSync(created.path)).toBe(false);
-    } finally {
-      await harness.experimental_dispose();
+    if (state === "MERGE_HEAD") {
+      await git(created.path, "merge", "--no-ff", "--no-commit", savedCommit);
+    } else {
+      await git(created.path, "update-ref", state, savedCommit);
     }
+
+    const gitDir = (
+      await git(created.path, "rev-parse", "--absolute-git-dir")
+    ).trim();
+
+    expect(await git(created.path, "status", "--porcelain")).toBe("");
+    expect((await git(created.path, "rev-parse", state)).trim()).toBe(
+      savedCommit,
+    );
+    expect(
+      (await git(sourcePath, "rev-parse", "omnyo/saved-state")).trim(),
+    ).toBe((await git(created.path, "rev-parse", "HEAD")).trim());
+
+    const result = await harness.experimental_call("remove", {
+      operationId: "remove-state",
+      pathKey: "saved-state",
+      path: created.path,
+    });
+
+    expect({
+      status: result.status,
+      worktreeExists: existsSync(created.path),
+      metadataExists: existsSync(gitDir),
+    }).toEqual({
+      status: "failed",
+      worktreeExists: true,
+      metadataExists: true,
+    });
+    expect((await git(created.path, "rev-parse", state)).trim()).toBe(
+      savedCommit,
+    );
+
+    if (state === "MERGE_HEAD") {
+      await git(created.path, "merge", "--abort");
+    } else {
+      await git(created.path, "update-ref", "-d", state);
+    }
+
+    const resolvedRemoval = await harness.experimental_call("remove", {
+      operationId: "remove-resolved-state",
+      pathKey: "saved-state",
+      path: created.path,
+    });
+
+    if (resolvedRemoval.status === "failed")
+      throw new Error(resolvedRemoval.message);
+    expect(resolvedRemoval).toEqual({ status: "removed" });
+    expect(existsSync(created.path)).toBe(false);
   });
 
   it.each(["assume-unchanged", "skip-worktree", "core.ignoreStat"])(
@@ -824,29 +804,25 @@ describe("worktree host entry", () => {
     const remoteHead = (await git(sourcePath, "rev-parse", "HEAD")).trim();
     const harness = createHarness(dataDir);
 
-    try {
-      const result = await harness.experimental_call("create", {
-        ...createInput({
-          operationId: "local-work",
-          sourcePath: clone,
-          pathKey: "local-work",
-          branchName: "omnyo/child",
-        }),
-        baseBranch:
-          base === "default"
-            ? { kind: "default" }
-            : { kind: "named", name: base },
-      });
+    const result = await harness.experimental_call("create", {
+      ...createInput({
+        operationId: "local-work",
+        sourcePath: clone,
+        pathKey: "local-work",
+        branchName: "omnyo/child",
+      }),
+      baseBranch:
+        base === "default"
+          ? { kind: "default" }
+          : { kind: "named", name: base },
+    });
 
-      expect(result.status).toBe("created");
+    expect(result.status).toBe("created");
 
-      if (result.status !== "created") throw new Error(result.message);
-      expect((await git(result.path, "rev-parse", "HEAD")).trim()).toBe(
-        base === "origin/main" ? remoteHead : localHead,
-      );
-    } finally {
-      await harness.experimental_dispose();
-    }
+    if (result.status !== "created") throw new Error(result.message);
+    expect((await git(result.path, "rev-parse", "HEAD")).trim()).toBe(
+      base === "origin/main" ? remoteHead : localHead,
+    );
   });
 
   it.each([
@@ -880,40 +856,36 @@ describe("worktree host entry", () => {
       await git(clone, "remote", "set-url", "origin", join(root, "missing"));
       const harness = createHarness(dataDir);
 
-      try {
-        const result = await harness.experimental_call("create", {
-          ...createInput({
-            operationId: "offline",
-            sourcePath: clone,
-            pathKey: "offline",
-            branchName: "omnyo/offline",
-          }),
-          baseBranch:
-            base === "default"
-              ? { kind: "default" }
-              : { kind: "named", name: base },
-        });
+      const result = await harness.experimental_call("create", {
+        ...createInput({
+          operationId: "offline",
+          sourcePath: clone,
+          pathKey: "offline",
+          branchName: "omnyo/offline",
+        }),
+        baseBranch:
+          base === "default"
+            ? { kind: "default" }
+            : { kind: "named", name: base },
+      });
 
-        expect(result).toMatchObject({
-          status: "created",
-          baseBranch: lastFetched,
-        });
+      expect(result).toMatchObject({
+        status: "created",
+        baseBranch: lastFetched,
+      });
 
-        if (result.status !== "created") throw new Error(result.message);
-        expect((await git(result.path, "rev-parse", "HEAD")).trim()).toBe(
-          lastFetchedHead,
-        );
-        expect((await git(clone, "rev-parse", "main")).trim()).toBe(localHead);
+      if (result.status !== "created") throw new Error(result.message);
+      expect((await git(result.path, "rev-parse", "HEAD")).trim()).toBe(
+        lastFetchedHead,
+      );
+      expect((await git(clone, "rev-parse", "main")).trim()).toBe(localHead);
 
-        const progress = progressText(harness);
+      const progress = progressText(harness);
 
-        expect(progress).toContain(`Failed to fetch ${lastFetched}`);
-        expect(progress).toContain(
-          `Using the last fetched ${lastFetched} (${lastFetchedHead.slice(0, 7)}`,
-        );
-      } finally {
-        await harness.experimental_dispose();
-      }
+      expect(progress).toContain(`Failed to fetch ${lastFetched}`);
+      expect(progress).toContain(
+        `Using the last fetched ${lastFetched} (${lastFetchedHead.slice(0, 7)}`,
+      );
     },
   );
 
@@ -933,33 +905,29 @@ describe("worktree host entry", () => {
       await git(clone, "remote", "set-url", "origin", join(root, "missing"));
       const harness = createHarness(dataDir);
 
-      try {
-        const result = await harness.experimental_call("create", {
-          ...createInput({
-            operationId: "offline-ahead",
-            sourcePath: clone,
-            pathKey: "offline-ahead",
-            branchName: "omnyo/offline-ahead",
-          }),
-          baseBranch:
-            base === "default"
-              ? { kind: "default" }
-              : { kind: "named", name: base },
-        });
+      const result = await harness.experimental_call("create", {
+        ...createInput({
+          operationId: "offline-ahead",
+          sourcePath: clone,
+          pathKey: "offline-ahead",
+          branchName: "omnyo/offline-ahead",
+        }),
+        baseBranch:
+          base === "default"
+            ? { kind: "default" }
+            : { kind: "named", name: base },
+      });
 
-        expect(result).toMatchObject({
-          status: "created",
-          baseBranch: reportedBase,
-        });
+      expect(result).toMatchObject({
+        status: "created",
+        baseBranch: reportedBase,
+      });
 
-        if (result.status !== "created") throw new Error(result.message);
-        expect((await git(result.path, "rev-parse", "HEAD")).trim()).toBe(
-          localHead,
-        );
-        expect(progressText(harness)).not.toMatch(/fetch/iu);
-      } finally {
-        await harness.experimental_dispose();
-      }
+      if (result.status !== "created") throw new Error(result.message);
+      expect((await git(result.path, "rev-parse", "HEAD")).trim()).toBe(
+        localHead,
+      );
+      expect(progressText(harness)).not.toMatch(/fetch/iu);
     },
   );
 
@@ -970,28 +938,24 @@ describe("worktree host entry", () => {
     await git(clone, "remote", "set-url", "origin", join(root, "missing"));
     const harness = createHarness(dataDir);
 
-    try {
-      const result = await harness.experimental_call("create", {
-        ...createInput({
-          operationId: "offline-explicit",
-          sourcePath: clone,
-          pathKey: "offline-explicit",
-          branchName: "omnyo/offline-explicit",
-        }),
-        baseBranch: { kind: "named", name: "origin/main" },
-      });
+    const result = await harness.experimental_call("create", {
+      ...createInput({
+        operationId: "offline-explicit",
+        sourcePath: clone,
+        pathKey: "offline-explicit",
+        branchName: "omnyo/offline-explicit",
+      }),
+      baseBranch: { kind: "named", name: "origin/main" },
+    });
 
-      expect(result).toMatchObject({
-        status: "failed",
-        message: expect.stringContaining("git fetch"),
-      });
-      expect(progressText(harness)).not.toContain("Using the last fetched");
-      expect(
-        existsSync(join(dataDir, "worktrees", "offline-explicit", "clone")),
-      ).toBe(false);
-    } finally {
-      await harness.experimental_dispose();
-    }
+    expect(result).toMatchObject({
+      status: "failed",
+      message: expect.stringContaining("git fetch"),
+    });
+    expect(progressText(harness)).not.toContain("Using the last fetched");
+    expect(
+      existsSync(join(dataDir, "worktrees", "offline-explicit", "clone")),
+    ).toBe(false);
   });
 
   it.skipIf(process.platform === "win32")(
@@ -1084,45 +1048,41 @@ describe("worktree host entry", () => {
       await writeFile(lockPath, "another Git writer\n");
       const harness = createHarness(dataDir);
 
-      try {
-        const result = await harness.experimental_call("create", {
-          ...createInput({
-            operationId: "config-lock",
-            sourcePath,
-            pathKey: "config-lock",
-            branchName,
-          }),
-          branchMode,
-          baseBranch: { kind: "named", name: "origin/main" },
-        });
+      const result = await harness.experimental_call("create", {
+        ...createInput({
+          operationId: "config-lock",
+          sourcePath,
+          pathKey: "config-lock",
+          branchName,
+        }),
+        branchMode,
+        baseBranch: { kind: "named", name: "origin/main" },
+      });
 
-        expect(result.status).toBe("created");
+      expect(result.status).toBe("created");
 
-        if (result.status !== "created") throw new Error(result.message);
-        expect(
-          (await readFile(join(result.path, "README.md"), "utf8")).replace(
-            /\r\n/gu,
-            "\n",
-          ),
-        ).toBe("hello\n");
-        expect(await git(result.path, "rev-parse", "HEAD")).toBe(
-          await git(sourcePath, "rev-parse", "origin/main"),
-        );
-        expect(
-          (
-            await git(
-              result.path,
-              "for-each-ref",
-              "--format=%(upstream:short)",
-              `refs/heads/${branchName}`,
-            )
-          ).trim(),
-        ).toBe(existingBranch ? "origin/published" : "");
-        expect(await readFile(lockPath, "utf8")).toBe("another Git writer\n");
-        expect(await readFile(configPath, "utf8")).toBe(originalConfig);
-      } finally {
-        await harness.experimental_dispose();
-      }
+      if (result.status !== "created") throw new Error(result.message);
+      expect(
+        (await readFile(join(result.path, "README.md"), "utf8")).replace(
+          /\r\n/gu,
+          "\n",
+        ),
+      ).toBe("hello\n");
+      expect(await git(result.path, "rev-parse", "HEAD")).toBe(
+        await git(sourcePath, "rev-parse", "origin/main"),
+      );
+      expect(
+        (
+          await git(
+            result.path,
+            "for-each-ref",
+            "--format=%(upstream:short)",
+            `refs/heads/${branchName}`,
+          )
+        ).trim(),
+      ).toBe(existingBranch ? "origin/published" : "");
+      expect(await readFile(lockPath, "utf8")).toBe("another Git writer\n");
+      expect(await readFile(configPath, "utf8")).toBe(originalConfig);
     },
   );
 

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import semver from "semver";
 import { z } from "zod";
@@ -8,12 +8,12 @@ const PROMPT_LIBRARY_ID = "omnyo--prompt-library";
 
 const SKILLS_ID = "skill-discovery";
 
-const SKILLS_WITH_PROMPT_LIBRARY = ">=0.6.0";
+const SKILLS_WITH_PROMPT_LIBRARY = ">=0.6.0 <0.7.0";
 
 const consolidations: ReadonlyMap<string, { id: string; range: string }> =
   new Map([
     ["needs-you", { id: "ask-user-question", range: ">=0.2.0" }],
-    ["inline-vis", { id: "inline-ui", range: ">=0.4.0" }],
+    ["inline-vis", { id: "inline-ui", range: ">=0.4.0 <0.5.0" }],
     [PROMPT_LIBRARY_ID, { id: SKILLS_ID, range: SKILLS_WITH_PROMPT_LIBRARY }],
   ]);
 
@@ -36,7 +36,8 @@ export function needsPromptLibraryAdoption(
   version: string,
 ): boolean {
   return (
-    id === SKILLS_ID && semver.satisfies(version, SKILLS_WITH_PROMPT_LIBRARY)
+    id === PROMPT_LIBRARY_ID ||
+    (id === SKILLS_ID && semver.satisfies(version, SKILLS_WITH_PROMPT_LIBRARY))
   );
 }
 
@@ -66,8 +67,8 @@ const legacyPromptRows = z.array(
   }),
 );
 
-function readLegacyPromptRows(dataDir: string) {
-  const sourcePath = join(dataDir, "plugins", PROMPT_LIBRARY_ID, "data.db");
+function readLegacyPromptRows(dataDir: string, sourceId: string) {
+  const sourcePath = join(dataDir, "plugins", sourceId, "data.db");
 
   if (!existsSync(sourcePath)) return [];
 
@@ -97,11 +98,12 @@ function readLegacyPromptRows(dataDir: string) {
   }
 }
 
-export function stageLegacyPromptLibrary(
+function stagePromptRows(
   dataDir: string,
+  sourceId: string,
   target: Database.Database,
 ): void {
-  const rows = readLegacyPromptRows(dataDir);
+  const rows = readLegacyPromptRows(dataDir, sourceId);
 
   target.transaction(() => {
     target.exec(`CREATE TABLE IF NOT EXISTS prompt_library_legacy_prompts (
@@ -129,7 +131,7 @@ export function stageLegacyPromptLibrary(
 
     for (const row of rows) {
       stage.run(
-        PROMPT_LIBRARY_ID,
+        sourceId,
         row.id,
         row.prompt_json,
         row.created_at,
@@ -143,6 +145,24 @@ export function stageLegacyPromptLibrary(
       VALUES (?, ?)
       ON CONFLICT(source_id) DO UPDATE SET imported_count = excluded.imported_count
     `)
-      .run(PROMPT_LIBRARY_ID, rows.length);
+      .run(sourceId, rows.length);
   })();
+}
+
+export function stageLegacyPromptLibrary(
+  dataDir: string,
+  target: Database.Database,
+): void {
+  const promptLibraryDb = resolve(
+    join(dataDir, "plugins", PROMPT_LIBRARY_ID, "data.db"),
+  );
+
+  const isReverseTarget =
+    target.name !== ":memory:" && resolve(target.name) === promptLibraryDb;
+
+  stagePromptRows(
+    dataDir,
+    isReverseTarget ? SKILLS_ID : PROMPT_LIBRARY_ID,
+    target,
+  );
 }

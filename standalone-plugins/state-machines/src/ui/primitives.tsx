@@ -2,15 +2,31 @@ import {
   experimental_Icon as Icon,
   experimental_ResponsiveDrawerShell as ResponsiveDrawerShell,
 } from "@omnyo/plugin-sdk/app";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { Alert as SharedAlert, AlertTitle } from "@omnyo/shared-ui/alert";
+import { Button as SharedButton } from "@omnyo/shared-ui/button";
+import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
+import {
+  Dialog as SharedDialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@omnyo/shared-ui/dialog";
+import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
+import { Skeleton as SharedSkeleton } from "@omnyo/shared-ui/skeleton";
+import { type ReactNode, useEffect, useState } from "react";
 
-import { useIsCompactViewport } from "../../components/omnyo/components/ui/hooks/use-compact-viewport.js";
-import { usePersistentOverlayFocus } from "../../components/omnyo/components/ui/responsive-overlay.js";
 import type { SmError } from "./data/client.js";
 import { errorCopy } from "./errors.js";
 
 export type Tone = "success" | "warning" | "muted" | "danger" | "attention" | "info";
+
+const BUTTON_VARIANTS = {
+  primary: "default",
+  secondary: "outline",
+  ghost: "ghost",
+  destructive: "destructive",
+} as const;
 
 export function Pill({ tone, children, icon }: { tone: Tone; children: ReactNode; icon?: string }) {
   return (
@@ -18,7 +34,7 @@ export function Pill({ tone, children, icon }: { tone: Tone; children: ReactNode
       {icon === undefined ? (
         <span className="stm-pill-dot" aria-hidden="true" />
       ) : (
-        <Icon name={icon} fallback="Circle" aria-hidden className="stm-pill-icon" />
+        <Icon name={icon} fallback="Circle" aria-hidden className="size-3" />
       )}
       <span>{children}</span>
     </span>
@@ -56,23 +72,32 @@ export function Button({
   ariaLabel?: string;
   pending?: boolean;
 }) {
-  return (
-    <button
+  const button = (
+    <SharedButton
       type={type}
+      variant={BUTTON_VARIANTS[variant]}
+      size="sm"
       className={`stm-button stm-button--${variant}`}
       disabled={disabled || pending}
       aria-disabled={disabled || pending}
       aria-busy={pending || undefined}
       aria-label={ariaLabel}
-      title={disabled ? disabledReason : undefined}
       onClick={onClick}
     >
-      {icon !== undefined ? (
-        <Icon name={icon} fallback="Circle" aria-hidden className="stm-button-icon" />
-      ) : null}
+      {icon !== undefined ? <Icon name={icon} fallback="Circle" aria-hidden /> : null}
       {children}
-    </button>
+    </SharedButton>
   );
+
+  if (disabled && disabledReason !== undefined) {
+    return (
+      <span className="inline-flex" title={disabledReason}>
+        {button}
+      </span>
+    );
+  }
+
+  return button;
 }
 
 export function EmptyState({
@@ -84,13 +109,7 @@ export function EmptyState({
   body?: string;
   actions?: ReactNode;
 }) {
-  return (
-    <div className="stm-empty">
-      <p className="stm-empty-title">{title}</p>
-      {body === undefined ? null : <p className="stm-empty-body">{body}</p>}
-      {actions === undefined ? null : <div className="stm-row">{actions}</div>}
-    </div>
-  );
+  return <EmptyStateBlock title={title} description={body} actions={actions} />;
 }
 
 export function Alert({
@@ -104,14 +123,22 @@ export function Alert({
   children?: ReactNode;
   actions?: ReactNode;
 }) {
+  const variant = tone === "danger" ? "destructive" : tone === "warning" ? "warning" : "default";
+
   return (
-    <div className={`stm-alert stm-alert--${tone}`} role={tone === "danger" ? "alert" : "status"}>
-      <div className="stm-alert-body">
-        {title === undefined ? null : <p className="stm-alert-title">{title}</p>}
+    <SharedAlert
+      variant={variant}
+      role={tone === "danger" ? "alert" : "status"}
+      className="flex flex-wrap items-center justify-between gap-3"
+    >
+      <div className="flex min-w-0 flex-col gap-1">
+        {title === undefined ? null : <AlertTitle className="m-0">{title}</AlertTitle>}
         {children}
       </div>
-      {actions === undefined ? null : <div className="stm-row">{actions}</div>}
-    </div>
+      {actions === undefined ? null : (
+        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      )}
+    </SharedAlert>
   );
 }
 
@@ -132,12 +159,12 @@ export function ErrorAlert({
       title={copy.title}
       actions={onRetry === undefined ? undefined : <Button onClick={onRetry}>Try again</Button>}
     >
-      {copy.body === null ? null : <p className="stm-text-sm">{copy.body}</p>}
+      {copy.body === null ? null : <p className="m-0 text-sm">{copy.body}</p>}
       {error.issues.length > 0 ? (
-        <ul className="stm-issues">
+        <ul className="mt-1 mb-0 pl-4 text-xs">
           {error.issues.map((issue) => (
             <li key={`${issue.path}:${issue.message}`}>
-              <code className="stm-mono">{issue.path || "/"}</code> {issue.message}
+              <code className="font-mono">{issue.path || "/"}</code> {issue.message}
             </li>
           ))}
         </ul>
@@ -147,22 +174,14 @@ export function ErrorAlert({
 }
 
 export function Skeleton({ rows = 3, height = 20 }: { rows?: number; height?: number }) {
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(true), 150);
-
-    return () => window.clearTimeout(timer);
-  }, []);
-
   return (
-    <div className="stm-skeleton-group" aria-busy="true" aria-label="Loading">
-      {visible
-        ? Array.from({ length: rows }, (_, index) => (
-            <div key={index} className="stm-skeleton" style={{ height }} />
-          ))
-        : null}
-    </div>
+    <DelayedLoading>
+      <div className="flex min-h-6 flex-col gap-2" aria-busy="true" aria-label="Loading">
+        {Array.from({ length: rows }, (_, index) => (
+          <SharedSkeleton key={index} className="rounded-lg" style={{ height }} />
+        ))}
+      </div>
+    </DelayedLoading>
   );
 }
 
@@ -181,14 +200,14 @@ export function Field({
 }) {
   return (
     <div className={`stm-field${error ? " stm-field--error" : ""}`}>
-      <label className="stm-field-label" htmlFor={htmlFor}>
+      <label className="text-xs font-medium text-muted-foreground p-0" htmlFor={htmlFor}>
         {label}
       </label>
       {children}
       {error ? (
-        <p className="stm-field-error">{error}</p>
+        <p className="m-0 text-xs text-destructive-text">{error}</p>
       ) : hint === undefined ? null : (
-        <p className="stm-field-hint">{hint}</p>
+        <p className="m-0 text-xs text-muted-foreground">{hint}</p>
       )}
     </div>
   );
@@ -209,72 +228,16 @@ export function Dialog({
   footer?: ReactNode;
   wide?: boolean;
 }) {
-  const compact = useIsCompactViewport();
-  const titleId = useId();
-
-  const body = (
-    <div className="stm-root stm-dialog-content">
-      <h2 id={titleId} className="stm-h2 stm-dialog-title">
-        {title}
-      </h2>
-      <div className="stm-dialog-body">{children}</div>
-      {footer === undefined ? null : <div className="stm-dialog-footer">{footer}</div>}
-    </div>
-  );
-
-  if (compact)
-    return (
-      <ResponsiveDrawerShell
-        motionDurationMs={220}
-        open={open}
-        onOpenChange={onOpenChange}
-        labelledBy={titleId}
-        contentClassName="stm-drawer"
-      >
-        {body}
-      </ResponsiveDrawerShell>
-    );
-
-  if (!open) return null;
-
   return (
-    <CenteredDialog onClose={() => onOpenChange(false)} titleId={titleId} wide={wide}>
-      {body}
-    </CenteredDialog>
-  );
-}
-
-function CenteredDialog({
-  children,
-  onClose,
-  titleId,
-  wide,
-}: {
-  children: ReactNode;
-  onClose(): void;
-  titleId: string;
-  wide: boolean;
-}) {
-  const panelRef = useRef<HTMLDivElement>(null);
-  const requestClose = useCallback(() => onClose(), [onClose]);
-
-  usePersistentOverlayFocus({ open: true, panelRef, requestClose });
-
-  return createPortal(
-    <div className="stm-root stm-dialog-layer" data-omnyo-portaled-overlay="">
-      <div className="stm-dialog-backdrop" aria-hidden="true" onClick={requestClose} />
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className={`stm-dialog${wide ? " stm-dialog--wide" : ""}`}
-      >
-        {children}
-      </div>
-    </div>,
-    document.body,
+    <SharedDialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className={wide ? "stm-root sm:max-w-[720px]" : "stm-root sm:max-w-[480px]"}>
+        <DialogHeader>
+          <DialogTitle className="m-0 text-sm font-semibold">{title}</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col gap-3">{children}</div>
+        {footer === undefined ? null : <DialogFooter>{footer}</DialogFooter>}
+      </DialogContent>
+    </SharedDialog>
   );
 }
 
@@ -297,7 +260,7 @@ export function Sheet({
       srLabel={label}
       contentClassName="stm-drawer"
     >
-      <div className="stm-root stm-drawer-body">{children}</div>
+      <div className="stm-root flex flex-col gap-3 px-4 pt-2 pb-6 overflow-auto">{children}</div>
     </ResponsiveDrawerShell>
   );
 }

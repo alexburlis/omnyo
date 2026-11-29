@@ -43,7 +43,10 @@ export function Connections({ board, id }: { board: Board; id: string }) {
     <details className="cnv-connections">
       <summary>Connections</summary>
       {error ? (
-        <p className="cnv-editor-error" role="alert">
+        <p
+          className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+          role="alert"
+        >
           {error}
         </p>
       ) : null}

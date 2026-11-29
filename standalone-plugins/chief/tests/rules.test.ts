@@ -60,11 +60,17 @@ test("anything told to the Chief starts as a candidate that grants nothing", () 
   assert.deepEqual(rules.forTriage("omnyo"), []);
 });
 
-test("an owner answer at the bound revision adopts the rule at the chosen level", () => {
+function boundRule() {
   const rules = ledger();
   const rule = rules.propose(proposal(), "learned", 1);
 
   rules.bindQuestion(rule.id, "question_rule", 1, 2);
+
+  return { rules, rule };
+}
+
+test("an owner answer at the bound revision adopts the rule at the chosen level", () => {
+  const { rules, rule } = boundRule();
   const result = rules.applyAnswer(rule.id, owner(), 3);
 
   assert.equal(result.applied, true);
@@ -73,10 +79,8 @@ test("an owner answer at the bound revision adopts the rule at the chosen level"
 });
 
 test("an answer to a question rewritten after the plugin opened it is discarded", () => {
-  const rules = ledger();
-  const rule = rules.propose(proposal(), "learned", 1);
+  const { rules, rule } = boundRule();
 
-  rules.bindQuestion(rule.id, "question_rule", 1, 2);
   assert.deepEqual(rules.applyAnswer(rule.id, owner({ questionRevision: 2 }), 3), {
     applied: false,
     reason: "changed",
@@ -85,10 +89,8 @@ test("an answer to a question rewritten after the plugin opened it is discarded"
 });
 
 test("a non-owner answer cannot adopt once core records who answered", () => {
-  const rules = ledger();
-  const rule = rules.propose(proposal(), "learned", 1);
+  const { rules, rule } = boundRule();
 
-  rules.bindQuestion(rule.id, "question_rule", 1, 2);
   assert.deepEqual(rules.applyAnswer(rule.id, owner({ ownerAttributed: false }), 3), {
     applied: false,
     reason: "not-owner",
@@ -96,10 +98,7 @@ test("a non-owner answer cannot adopt once core records who answered", () => {
 });
 
 test("before core attribution exists adoption is limited to recommending and stays out of chat instructions", () => {
-  const rules = ledger();
-  const rule = rules.propose(proposal(), "learned", 1);
-
-  rules.bindQuestion(rule.id, "question_rule", 1, 2);
+  const { rules, rule } = boundRule();
 
   const result = rules.applyAnswer(
     rule.id,
@@ -113,20 +112,14 @@ test("before core attribution exists adoption is limited to recommending and sta
 });
 
 test("auto is clamped to veto when replay precision misses the gate", () => {
-  const rules = ledger();
-  const rule = rules.propose(proposal(), "learned", 1);
-
-  rules.bindQuestion(rule.id, "question_rule", 1, 2);
+  const { rules, rule } = boundRule();
   const result = rules.applyAnswer(rule.id, owner({ precision: 90 }), 3);
 
   assert.equal(result.applied && result.rule.level, "veto");
 });
 
 test("edits supersede earlier versions and an override demotes auto to veto", () => {
-  const rules = ledger();
-  const rule = rules.propose(proposal(), "learned", 1);
-
-  rules.bindQuestion(rule.id, "question_rule", 1, 2);
+  const { rules, rule } = boundRule();
   rules.applyAnswer(rule.id, owner(), 3);
   const demoted = rules.recordOverride(rule.id, 4);
   const history = rules.history(rule.id);

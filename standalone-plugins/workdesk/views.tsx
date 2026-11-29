@@ -7,14 +7,14 @@ import {
   useRpc,
 } from "@omnyo/plugin-sdk/app";
 import type { rpcContract, RecordItem } from "./server";
-import { Button } from "./components/ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 import {
   Dialog,
   DialogContent,
   DialogTitle,
   DialogDescription,
-} from "./components/ui/dialog";
-import { Icon } from "./components/ui/icon";
+} from "@omnyo/shared-ui/dialog";
+import { Icon } from "@omnyo/shared-ui/icon";
 
 type Status = "open" | "snoozed" | "done" | "dismissed" | "all";
 type Edit = {
@@ -139,7 +139,7 @@ function Outcome({ outcome }: { outcome: RecordItem["outcome"] }) {
           <span key={step} data-on={i <= reached} />
         ))}
       </span>
-      <span className="wd-outcome">{outcome}</span>
+      <span className="capitalize tracking-[0.01em]">{outcome}</span>
     </span>
   );
 }
@@ -313,18 +313,18 @@ function RecordRow({
           </time>
         </div>
       )}
-      <div className="wd-body">
+      <div className="flex-1 min-w-0">
         <details>
           <summary>
-            <span className="wd-line">
+            <span className="flex items-baseline gap-2 mb-1">
               {isAction && <span className="wd-priority">P{priority}</span>}
               <span className="wd-identity">
                 <b>{item.projectName}</b> / {item.area}
               </span>
-              <span className="wd-age">{age(item.createdAt)}</span>
+              <span className="ml-auto shrink-0 text-[10.5px] text-subtle-foreground tabular-nums">{age(item.createdAt)}</span>
             </span>
             <span className="wd-summary">{item.summary}</span>
-            <span className="wd-meta">
+            <span className="flex flex-wrap gap-1.5 items-center mt-[7px]">
               {item.approval && <Chip icon="MessageQuestion">Approval</Chip>}
               {!isAction && <Outcome outcome={item.outcome} />}
               {item.important && !item.seenAt && (
@@ -360,12 +360,12 @@ function RecordRow({
           <div className="wd-details">
             <BriefNotes item={item} />
             {item.approval && !item.decision && (
-              <p className="wd-decision-help">
+              <p className="text-[11px] text-subtle-foreground">
                 Approve sends to chat. Decline only dismisses.
               </p>
             )}
             <SourceLinks item={item} onNavigate={onNavigate} />
-            <span className="wd-timestamps">
+            <span className="block text-[10.5px] text-subtle-foreground tabular-nums">
               Recorded {when(item.createdAt)}
               {item.updatedAt !== item.createdAt
                 ? ` · Updated ${when(item.updatedAt)}`
@@ -492,7 +492,7 @@ function RecordRow({
         item.status === "open" &&
         item.approval &&
         !item.decision && (
-          <div className="wd-decisions">
+          <div className="flex flex-col gap-1.5 shrink-0">
             <button
               className="wd-decision"
               disabled={pending}
@@ -633,7 +633,7 @@ function Records({
         Object.entries(groups).map(([group, items]) => (
           <section key={group}>
             {group && <h3 className="wd-group">{group}</h3>}
-            <div className={kind === "action" ? "wd-cards" : "wd-timeline"}>
+            <div className={kind === "action" ? "flex flex-col gap-1.5" : "wd-timeline"}>
               {items.map((item) => (
                 <RecordRow
                   key={item.id}
@@ -647,7 +647,7 @@ function Records({
         ))
       )}
       {data.total > 50 && (
-        <div className="wd-pagination">
+        <div className="flex gap-2 justify-center items-center text-[11px] text-muted-foreground tabular-nums pt-3.5">
           <Button
             variant="ghost"
             size="sm"
@@ -688,9 +688,9 @@ function WorkdeskPage() {
   return (
     <div className="wd-page">
       <div className="wd-container">
-        <header className="wd-masthead">
+        <header className="flex items-start justify-between gap-4 pb-5 mb-5 border-b border-border-seam">
           <div>
-            <span className="wd-eyebrow">Workdesk</span>
+            <span className="block font-mono text-[10px] leading-none tracking-[0.22em] uppercase text-subtle-foreground">Workdesk</span>
             <h1 className="wd-title">
               <b>What needs you.</b> <span>What got done.</span>
             </h1>
@@ -794,7 +794,7 @@ function WorkdeskPage() {
               ))}
             </div>
           </div>
-          <div className="wd-lede">
+          <div className="flex justify-between items-center gap-3 text-[11.5px] text-muted-foreground -mt-1 mb-3.5">
             <span>Outcomes, grouped by project.</span>
             <button
               className="wd-toggle"
@@ -914,7 +914,7 @@ function GlobalDrawer() {
         <DialogDescription>
           Only what needs you, across every project.
         </DialogDescription>
-        <div className="wd-drawer-list">
+        <div className="overflow-auto min-h-[80px] flex-1 -mx-1 px-1 pb-1">
           <Records kind="action" project="" onNavigate={() => setOpen(false)} />
         </div>
         <Button

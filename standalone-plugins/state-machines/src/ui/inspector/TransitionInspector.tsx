@@ -64,10 +64,10 @@ export function TransitionInspector({
   ];
 
   return (
-    <div className="stm-inspector-content">
+    <div className="flex flex-col gap-3 pb-6">
       <header className="stm-inspector-header">
-        <p className="stm-text-xs stm-text-muted">Transition</p>
-        <h2 className="stm-h2">
+        <p className="text-xs text-muted-foreground">Transition</p>
+        <h2 className="m-0 text-sm font-semibold">
           <button type="button" className="stm-link" onClick={() => onSelectState(edge.from)}>
             {source?.title ?? edge.from}
           </button>{" "}
@@ -86,7 +86,7 @@ export function TransitionInspector({
         </h2>
       </header>
       {liveTaken === undefined || liveTaken === null ? null : (
-        <p className="stm-text-sm stm-text-muted">
+        <p className="m-0 text-sm text-muted-foreground">
           {liveTaken.lastAt === null
             ? "Not taken in retained history."
             : `Last taken ${new Date(liveTaken.lastAt).toLocaleString()}.`}
@@ -132,7 +132,7 @@ export function TransitionInspector({
           hint="Display only."
           onCommit={(label) => dispatch(setEdgeLabelOperation(edge.id, label))}
         />
-        <p className="stm-text-sm stm-text-muted">
+        <p className="m-0 text-sm text-muted-foreground">
           Priority {edge.priority}. Reorder in the source state's transition list.
         </p>
         {editable && hasCustomRoute ? (
@@ -147,7 +147,9 @@ export function TransitionInspector({
           onChange={(guard) => update("Edit condition", (item) => ({ ...item, guard }))}
         />
         {problemFor(problems, `${path}/guard`) === null ? null : (
-          <p className="stm-field-error">{problemFor(problems, `${path}/guard`)}</p>
+          <p className="m-0 text-xs text-destructive-text">
+            {problemFor(problems, `${path}/guard`)}
+          </p>
         )}
       </Section>
       <Section title="Context changes">

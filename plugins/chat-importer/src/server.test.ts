@@ -1286,4 +1286,40 @@ describe("chat importer server", () => {
     );
     expect(scan.stdout).toContain("claude-code:b");
   });
+
+  it("validates scan CLI flags and emits JSON output", async () => {
+    const ready = summary({
+      sourceProviderThreadId: "a",
+      sourcePath: `${HOME}/.claude/projects/x/a.jsonl`,
+    });
+
+    const { host } = await start({ chats: [ready] });
+
+    const help = await host.harness.runCli(["--help"]);
+
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain("scan");
+
+    const scanJson = await host.harness.runCli([
+      "scan",
+      "--days",
+      "7",
+      "--json",
+    ]);
+
+    expect(scanJson.exitCode).toBe(0);
+    expect(JSON.parse(scanJson.stdout)).toMatchObject({
+      hosts: expect.arrayContaining([
+        expect.objectContaining({ id: "host-1", connected: true }),
+      ]),
+    });
+
+    const badDays = await host.harness.runCli(["scan", "--days", "0"]);
+
+    expect(badDays.exitCode).not.toBe(0);
+
+    const unknown = await host.harness.runCli(["unknown-command"]);
+
+    expect(unknown.exitCode).not.toBe(0);
+  });
 });

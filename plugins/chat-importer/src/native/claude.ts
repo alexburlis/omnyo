@@ -10,7 +10,6 @@ import {
   parseJsonRecord,
   parseTimestamp,
   readLines,
-  readTailLines,
   recordField,
   stringField,
   type JsonRecord,
@@ -24,7 +23,7 @@ import {
   hunksDiff,
   promptTitle,
   replacementHunk,
-  TAIL_WINDOWS_BYTES,
+  scanTailLines,
   TurnAccumulator,
   type DiffHunk,
   type DraftItem,
@@ -412,37 +411,36 @@ interface ClaudeTailScan {
   readonly aiTitle: string | null;
 }
 
-async function scanClaudeTail(filePath: string): Promise<ClaudeTailScan> {
-  let customTitle: string | null = null;
-  let aiTitle: string | null = null;
+function scanClaudeTail(filePath: string): Promise<ClaudeTailScan> {
+  return scanTailLines<ClaudeTailScan>(
+    filePath,
+    { lastMessageAt: null, customTitle: null, aiTitle: null },
+    (lines) => {
+      let lastMessageAt: number | null = null;
+      let customTitle: string | null = null;
+      let aiTitle: string | null = null;
 
-  for (const windowBytes of TAIL_WINDOWS_BYTES) {
-    const tail = await readTailLines(filePath, windowBytes);
-    let lastMessageAt: number | null = null;
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const record = parseJsonRecord(lines[index] ?? "");
+        const type = stringField(record, "type");
 
-    customTitle = null;
-    aiTitle = null;
+        if (type === "custom-title")
+          customTitle ??= readTitle(record, "customTitle");
+        else if (type === "ai-title") aiTitle ??= readTitle(record, "aiTitle");
+        else if (
+          lastMessageAt === null &&
+          (type === "user" || type === "assistant") &&
+          record?.isSidechain !== true
+        )
+          lastMessageAt = parseTimestamp(record?.timestamp);
+      }
 
-    for (let index = tail.lines.length - 1; index >= 0; index -= 1) {
-      const record = parseJsonRecord(tail.lines[index] ?? "");
-      const type = stringField(record, "type");
-
-      if (type === "custom-title")
-        customTitle ??= readTitle(record, "customTitle");
-      else if (type === "ai-title") aiTitle ??= readTitle(record, "aiTitle");
-      else if (
-        lastMessageAt === null &&
-        (type === "user" || type === "assistant") &&
-        record?.isSidechain !== true
-      )
-        lastMessageAt = parseTimestamp(record?.timestamp);
-    }
-
-    if (lastMessageAt !== null || tail.reachedStart)
-      return { lastMessageAt, customTitle, aiTitle };
-  }
-
-  return { lastMessageAt: null, customTitle, aiTitle };
+      return {
+        done: lastMessageAt !== null,
+        value: { lastMessageAt, customTitle, aiTitle },
+      };
+    },
+  );
 }
 
 export interface ClaudeSummaryOptions {

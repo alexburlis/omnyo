@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "noUncheckedSideEffectImports": false
   },
-  "include": ["*.ts", "*.tsx", "components/ui/chat-menu.tsx"]
+  "include": ["*.ts", "*.tsx"]
 }

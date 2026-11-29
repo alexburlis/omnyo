@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { PassThrough, Writable, type Readable } from "node:stream";
 import {
+  experimental_createStderrTailCollector,
   experimental_filterBridgeChildEnvOverrides,
   experimental_isProviderBridgeRecording,
   experimental_killPortableProcess,
@@ -9,6 +10,7 @@ import {
   experimental_spawnPortableProcess,
   sanitizeInheritedChildProcessEnv,
   withoutBridgeRuntimeEnv,
+  type StderrTailCollector,
 } from "@omnyo/plugin-sdk/provider-bridge";
 
 import { resolveWindowsPiProcessLaunch } from "./windows-pi-launch.js";
@@ -125,7 +127,7 @@ export class PiRpcChild {
   readonly child: ChildProcess;
   private readonly pending = new Map<string, PendingRequest>();
   private nextRequestId = 0;
-  private stderrTail = "";
+  private readonly stderr: StderrTailCollector;
   private exitInfo: PiRpcChildExitInfo | null = null;
   private readonly settledExit: Promise<PiRpcChildExitInfo>;
   private readonly channelWriter: Writable | null;
@@ -154,7 +156,10 @@ export class PiRpcChild {
     });
     this.channelRecorder = createChannelRecorder(args.recordThreadId);
     const stdout = this.child.stdout;
-    const stderr = this.child.stderr;
+    this.stderr = experimental_createStderrTailCollector(this.child.stderr, {
+      maxBytes: STDERR_TAIL_BYTES,
+      mirrorPrefix: `pi[${String(this.child.pid ?? "?")}]: `,
+    });
     const channelIn = this.child.stdio[3] as Readable | null | undefined;
     this.channelWriter = (this.child.stdio[4] as Writable | null) ?? null;
     this.child.stdin?.on("error", () => undefined);
@@ -169,14 +174,6 @@ export class PiRpcChild {
             `pi bridge: dropped a ${bytes}-byte stdout line\n`,
           );
         },
-      });
-    }
-
-    if (stderr) {
-      stderr.on("data", (chunk: Buffer | string) => {
-        const text = chunk.toString();
-        this.stderrTail = (this.stderrTail + text).slice(-STDERR_TAIL_BYTES);
-        process.stderr.write(`pi[${String(this.child.pid ?? "?")}]: ${text}`);
       });
     }
 
@@ -205,7 +202,7 @@ export class PiRpcChild {
       const info: PiRpcChildExitInfo = {
         code,
         signal,
-        stderrTail: this.stderrTail,
+        stderrTail: this.stderr.formatTail(),
       };
 
       this.exitInfo = info;
@@ -221,7 +218,7 @@ export class PiRpcChild {
     };
 
     this.child.on("error", (error) => {
-      this.stderrTail = `${this.stderrTail}${error.message}`;
+      this.stderr.append(error.message);
     });
     this.child.on("exit", settleExit);
     this.child.on("close", (code, signal) => settleExit(code, signal));

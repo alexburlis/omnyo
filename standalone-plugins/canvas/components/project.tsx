@@ -1,7 +1,7 @@
 import { maxZoom, nodeChange } from "../lib/layout";
 import type { NodeWorkspace } from "./node";
 import { ProjectContentsTree, ProjectOutline } from "./project-outline";
-import { useIsCompactViewport } from "../ui/components/ui/hooks/use-compact-viewport";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ReturnBoard } from "./project-return";
 import { useProjectHistory } from "./project-history";
 import { ProjectDrawer } from "./project-drawer";
@@ -102,10 +102,14 @@ function ChatLabel({ chat }: { chat: ProjectChat }) {
   return (
     <>
       <Icon name="MessageSquare" className="cnv-project-icon" aria-hidden />
-      <span className="cnv-project-row-label">
+      <span className="flex-1 min-w-0 truncate">
         <ThreadTitle threadId={chat.threadId} />
       </span>
-      {chat.role === "origin" ? <span className="cnv-project-tag">Original chat</span> : null}
+      {chat.role === "origin" ? (
+        <span className="flex-none px-1.5 rounded-full bg-muted text-muted-foreground text-2xs leading-[18px]">
+          Original chat
+        </span>
+      ) : null}
     </>
   );
 }
@@ -645,13 +649,17 @@ function ProjectCanvasBody({
     [size, camera, cancelNavigationFit, sections, sectionRect],
   );
 
+  const selectBoardNode = (sectionId: string, nodeId: string) => {
+    setSelectedSection(sectionId);
+    setSelectedNode(nodeId);
+    setSelectedIsland(null);
+    setPendingNode(null);
+  };
+
   const jumpNode = useCallback(
     (sectionId: string, nodeId: string) => {
       if (outlineVisible) {
-        setSelectedSection(sectionId);
-        setSelectedNode(nodeId);
-        setSelectedIsland(null);
-        setPendingNode(null);
+        selectBoardNode(sectionId, nodeId);
         refreshBoard(sectionId);
 
         return;
@@ -661,10 +669,7 @@ function ProjectCanvasBody({
 
       if (rect) {
         show(rect);
-        setSelectedSection(sectionId);
-        setSelectedNode(nodeId);
-        setSelectedIsland(null);
-        setPendingNode(null);
+        selectBoardNode(sectionId, nodeId);
       } else {
         setPendingNode({ sectionId, nodeId });
         setSelectedSection(sectionId);
@@ -730,6 +735,16 @@ function ProjectCanvasBody({
       );
     },
     [navigate, projectId, compact, refreshBoard, setContents, routeKind, routeId],
+  );
+
+  const openChatRoute = useCallback(
+    (threadId: string) => {
+      setOpenChat(threadId);
+      navigate.toPluginPanel("p", {
+        subPath: projectPath(projectId, { kind: "c", id: threadId }),
+      });
+    },
+    [navigate, projectId],
   );
 
   const homeRedirected = useRef(false);
@@ -1501,6 +1516,26 @@ function ProjectCanvasBody({
   }
 
   function sectionMenu(section: ProjectSection) {
+    const menuButton = (
+      icon: React.ComponentProps<typeof Icon>["name"],
+      label: string,
+      onClick: () => void,
+      destructive = false,
+    ) => (
+      <button
+        type="button"
+        className="cnv-project-menu-item"
+        data-tone={destructive ? "destructive" : undefined}
+        onClick={() => {
+          onClick();
+          setMenu(null);
+        }}
+      >
+        <Icon name={icon} className="cnv-project-icon" aria-hidden />
+        {label}
+      </button>
+    );
+
     return (
       <div
         className="cnv-project-menu"
@@ -1508,21 +1543,17 @@ function ProjectCanvasBody({
         aria-label={`${section.title} options`}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <button
-          type="button"
-          className="cnv-project-menu-item"
-          onClick={() => {
-            setForm({ kind: "rename", id: section.id, title: section.title });
-            setMenu(null);
-          }}
-        >
-          <Icon name="Edit" className="cnv-project-icon" aria-hidden />
-          Rename
-        </button>
-        <button
-          type="button"
-          className="cnv-project-menu-item"
-          onClick={() => {
+        {menuButton("Edit", "Rename", () =>
+          setForm({ kind: "rename", id: section.id, title: section.title }),
+        )}
+        {menuButton(
+          "Pin",
+          viewAnchor?.kind === "node"
+            ? "Save view of this module"
+            : viewAnchor?.kind === "island"
+              ? "Save view of this group"
+              : "Save view of this section",
+          () => {
             const content = geometry.get(section.id);
 
             const rect =
@@ -1543,82 +1574,40 @@ function ProjectCanvasBody({
                 rect: { ...rect, x: rect.x - section.x, y: rect.y - section.y },
               }),
             );
-            setMenu(null);
-          }}
-        >
-          <Icon name="Pin" className="cnv-project-icon" aria-hidden />
-          {viewAnchor?.kind === "node"
-            ? "Save view of this module"
-            : viewAnchor?.kind === "island"
-              ? "Save view of this group"
-              : "Save view of this section"}
-        </button>
-        <button
-          type="button"
-          className="cnv-project-menu-item"
-          onClick={() => {
+          },
+        )}
+        {menuButton(
+          section.locked ? "SquareUnlock02" : "Lock",
+          section.locked ? "Unlock for agents" : "Lock for agents",
+          () =>
             run(
               rpc.call("project.section.update", {
                 ...mutation,
                 sectionId: section.id,
                 locked: !section.locked,
               }),
-            );
-            setMenu(null);
-          }}
-        >
-          <Icon
-            name={section.locked ? "SquareUnlock02" : "Lock"}
-            className="cnv-project-icon"
-            aria-hidden
-          />
-          {section.locked ? "Unlock for agents" : "Lock for agents"}
-        </button>
-        {(["sources", "changes"] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            className="cnv-project-menu-item"
-            onClick={() => {
+            ),
+        )}
+        {(["sources", "changes"] as const).map((value) =>
+          menuButton(
+            value === "sources" ? "Plug02" : "Clock",
+            value === "sources" ? "Sources" : "Section changes",
+            () => {
               setSelectedSection(section.id);
               setMode(value);
-              setMenu(null);
-            }}
-          >
-            <Icon
-              name={value === "sources" ? "Plug02" : "Clock"}
-              className="cnv-project-icon"
-              aria-hidden
-            />
-            {value === "sources" ? "Sources" : "Section changes"}
-          </button>
-        ))}
-        {section.originThreadId ? (
-          <button
-            type="button"
-            className="cnv-project-menu-item"
-            onClick={() => {
-              setReturnSection(section);
-              setMenu(null);
-            }}
-          >
-            <Icon name="MoveTo" className="cnv-project-icon" aria-hidden />
-            Move back to chat
-          </button>
-        ) : null}
-        <hr className="cnv-project-menu-separator" />
-        <button
-          type="button"
-          className="cnv-project-menu-item"
-          data-tone="destructive"
-          onClick={() => {
-            run(rpc.call("project.section.archive", { ...mutation, sectionId: section.id }));
-            setMenu(null);
-          }}
-        >
-          <Icon name="Archive" className="cnv-project-icon" aria-hidden />
-          Archive
-        </button>
+            },
+          ),
+        )}
+        {section.originThreadId
+          ? menuButton("MoveTo", "Move back to chat", () => setReturnSection(section))
+          : null}
+        <hr className="my-1 mx-0.5 border-0 border-t border-border" />
+        {menuButton(
+          "Archive",
+          "Archive",
+          () => run(rpc.call("project.section.archive", { ...mutation, sectionId: section.id })),
+          true,
+        )}
       </div>
     );
   }
@@ -1642,6 +1631,22 @@ function ProjectCanvasBody({
       </div>
     );
 
+  const adoptBoardRow = (option: (typeof boardOptions)[number]) => (
+    <button
+      key={option.threadId}
+      type="button"
+      className="cnv-project-row"
+      disabled={adopting}
+      onClick={() => adopt(option.threadId, option.title)}
+    >
+      <Icon name="GridView" className="cnv-project-icon" aria-hidden />
+      <span className="flex-1 min-w-0 truncate">{option.title}</span>
+      <span className="cnv-project-row-meta">
+        {option.nodeCount} {option.nodeCount === 1 ? "module" : "modules"}
+      </span>
+    </button>
+  );
+
   const emptyState = (
     <div className="cnv-project-empty" onPointerDown={(event) => event.stopPropagation()}>
       <span className="cnv-project-empty-mark" aria-hidden="true">
@@ -1652,21 +1657,7 @@ function ProjectCanvasBody({
       {boardOptions.length > 0 ? (
         <section className="cnv-project-empty-boards" aria-label="Start from a chat’s board">
           <h3>Or start from a chat’s board</h3>
-          {boardOptions.slice(0, 4).map((option) => (
-            <button
-              key={option.threadId}
-              type="button"
-              className="cnv-project-row"
-              disabled={adopting}
-              onClick={() => adopt(option.threadId, option.title)}
-            >
-              <Icon name="GridView" className="cnv-project-icon" aria-hidden />
-              <span className="cnv-project-row-label">{option.title}</span>
-              <span className="cnv-project-row-meta">
-                {option.nodeCount} {option.nodeCount === 1 ? "module" : "modules"}
-              </span>
-            </button>
-          ))}
+          {boardOptions.slice(0, 4).map(adoptBoardRow)}
         </section>
       ) : null}
       <button
@@ -1721,7 +1712,9 @@ function ProjectCanvasBody({
         {error || shownEditorError ? (
           <div className="cnv-project-toast" data-tone="destructive" role="alert">
             <Icon name="AlertCircle" className="cnv-project-icon" aria-hidden />
-            <span className="cnv-project-toast-text">{error ?? shownEditorError}</span>
+            <span className="min-w-0 overflow-hidden text-ellipsis">
+              {error ?? shownEditorError}
+            </span>
             <button
               type="button"
               className="cnv-project-toast-action"
@@ -1749,7 +1742,9 @@ function ProjectCanvasBody({
         {adopted ? (
           <div className="cnv-project-toast" role="status">
             <Icon name="Check" className="cnv-project-icon" aria-hidden />
-            <span className="cnv-project-toast-text">Board added to the project canvas.</span>
+            <span className="min-w-0 overflow-hidden text-ellipsis">
+              Board added to the project canvas.
+            </span>
             <button
               type="button"
               className="cnv-project-toast-action"
@@ -1774,7 +1769,7 @@ function ProjectCanvasBody({
         {camera.zoom <= 0.12 && sections.length > 64 && dismissed !== "atlas-cap" ? (
           <div className="cnv-project-toast" role="status">
             <Icon name="Info" className="cnv-project-icon" aria-hidden />
-            <span className="cnv-project-toast-text">
+            <span className="min-w-0 overflow-hidden text-ellipsis">
               Showing 64 of {sections.length} sections. Zoom in or open Contents for the rest.
             </span>
             <button
@@ -1859,12 +1854,7 @@ function ProjectCanvasBody({
                       className="cnv-project-row"
                       onClick={() => {
                         if (chat.role === "origin") navigate.toThread(chat.threadId);
-                        else {
-                          setOpenChat(chat.threadId);
-                          navigate.toPluginPanel("p", {
-                            subPath: projectPath(projectId, { kind: "c", id: chat.threadId }),
-                          });
-                        }
+                        else openChatRoute(chat.threadId);
                       }}
                     >
                       <ChatLabel chat={chat} />
@@ -1877,7 +1867,7 @@ function ProjectCanvasBody({
           <div className="cnv-project-outline">{emptyState}</div>
         ) : (
           <div className="cnv-project-outline">
-            <p className="cnv-project-outline-note">
+            <p className="my-10 text-muted-foreground text-center">
               {selectedSection
                 ? "Opening section…"
                 : "Choose a section in Contents to read it here."}
@@ -1967,7 +1957,9 @@ function ProjectCanvasBody({
                             Locked
                           </span>
                         ) : null}
-                        <span className="cnv-project-section-question">{section.question}</span>
+                        <span className="flex-1 min-w-0 truncate text-muted-foreground">
+                          {section.question}
+                        </span>
                         {(sectionSources.get(section.id)?.length ?? 0) > 0 ? (
                           <span
                             className="cnv-project-badge"
@@ -2125,7 +2117,7 @@ function ProjectCanvasBody({
           )}
         />
       </div>
-      <div className="cnv-project-announcement" aria-live="polite" aria-atomic="true">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
         {routeKind === "v"
           ? `${project.views.find((entry) => entry.id === routeId)?.title ?? "View"}, ${currentBoard ? `${currentBoard.nodes.length} modules` : "Loading modules"}, ${sourceFreshness(editor.sources)}`
           : ""}
@@ -2143,12 +2135,7 @@ function ProjectCanvasBody({
 
           return rect ? [{ sectionId: change.sectionId, nodeId: change.nodeId, rect }] : [];
         })}
-        onOpen={(threadId) => {
-          setOpenChat(threadId);
-          navigate.toPluginPanel("p", {
-            subPath: projectPath(projectId, { kind: "c", id: threadId }),
-          });
-        }}
+        onOpen={openChatRoute}
         onClose={() => {
           setOpenChat(null);
 
@@ -2156,10 +2143,7 @@ function ProjectCanvasBody({
         }}
         onCreated={(threadId) => {
           refresh();
-          setOpenChat(threadId);
-          navigate.toPluginPanel("p", {
-            subPath: projectPath(projectId, { kind: "c", id: threadId }),
-          });
+          openChatRoute(threadId);
         }}
         onJumpNode={jumpNode}
         onChanges={(sectionId, threadId) => {
@@ -2230,12 +2214,16 @@ function ProjectCanvasBody({
                     className="cnv-project-icon"
                     aria-hidden
                   />
-                  <span className="cnv-project-row-label">{view.title}</span>
+                  <span className="flex-1 min-w-0 truncate">{view.title}</span>
                   {project.homeViewId === view.id ? (
-                    <span className="cnv-project-tag">Home</span>
+                    <span className="flex-none px-1.5 rounded-full bg-muted text-muted-foreground text-2xs leading-[18px]">
+                      Home
+                    </span>
                   ) : null}
                   {view.createdBy !== "human" && view.createdBy !== "system" ? (
-                    <span className="cnv-project-tag">Agent</span>
+                    <span className="flex-none px-1.5 rounded-full bg-muted text-muted-foreground text-2xs leading-[18px]">
+                      Agent
+                    </span>
                   ) : null}
                 </button>
                 <details className="cnv-project-row-menu">
@@ -2313,7 +2301,7 @@ function ProjectCanvasBody({
                     </button>
                     {!view.id.startsWith("view_overview_") ? (
                       <>
-                        <hr className="cnv-project-menu-separator" />
+                        <hr className="my-1 mx-0.5 border-0 border-t border-border" />
                         <button
                           type="button"
                           className="cnv-project-menu-item"
@@ -2360,7 +2348,7 @@ function ProjectCanvasBody({
                     onClick={() => jump("s", section.id)}
                   >
                     <Icon name="Layers" className="cnv-project-icon" aria-hidden />
-                    <span className="cnv-project-row-label">{section.title}</span>
+                    <span className="flex-1 min-w-0 truncate">{section.title}</span>
                   </button>
                 </summary>
                 <div role="group">
@@ -2388,7 +2376,7 @@ function ProjectCanvasBody({
                         data-accent={frame.accent}
                         aria-hidden="true"
                       />
-                      <span className="cnv-project-row-label">{frame.island.title}</span>
+                      <span className="flex-1 min-w-0 truncate">{frame.island.title}</span>
                     </button>
                   ))}
                   {project.chats
@@ -2401,12 +2389,8 @@ function ProjectCanvasBody({
                         type="button"
                         className="cnv-project-row"
                         onClick={() => {
-                          if (chat.role === "spawned") {
-                            setOpenChat(chat.threadId);
-                            navigate.toPluginPanel("p", {
-                              subPath: projectPath(projectId, { kind: "c", id: chat.threadId }),
-                            });
-                          } else navigate.toThread(chat.threadId);
+                          if (chat.role === "spawned") openChatRoute(chat.threadId);
+                          else navigate.toThread(chat.threadId);
                         }}
                       >
                         <ChatLabel chat={chat} />
@@ -2427,9 +2411,11 @@ function ProjectCanvasBody({
         others.canvases.length === 0 &&
         !project.views.some((view) => view.title.toLowerCase().includes(search.toLowerCase())) &&
         !sections.some((section) => section.title.toLowerCase().includes(search.toLowerCase())) ? (
-          <p className="cnv-project-panel-note">Nothing matches “{search}”.</p>
+          <p className="mt-0.5 mx-2 mb-1.5 text-muted-foreground text-xs">
+            Nothing matches “{search}”.
+          </p>
         ) : null}
-        <div className="cnv-project-panel-actions">
+        <div className="flex flex-col gap-px mt-1.5 pt-1.5 border-t border-border">
           <button
             type="button"
             className="cnv-project-quiet-button"
@@ -2452,23 +2438,11 @@ function ProjectCanvasBody({
           <div className="cnv-project-board-picker">
             <strong>Choose a chat board</strong>
             {boardOptions.length === 0 ? (
-              <p className="cnv-project-panel-note">No chat in this project has a board yet.</p>
+              <p className="mt-0.5 mx-2 mb-1.5 text-muted-foreground text-xs">
+                No chat in this project has a board yet.
+              </p>
             ) : (
-              boardOptions.map((option) => (
-                <button
-                  key={option.threadId}
-                  type="button"
-                  className="cnv-project-row"
-                  disabled={adopting}
-                  onClick={() => adopt(option.threadId, option.title)}
-                >
-                  <Icon name="GridView" className="cnv-project-icon" aria-hidden />
-                  <span className="cnv-project-row-label">{option.title}</span>
-                  <span className="cnv-project-row-meta">
-                    {option.nodeCount} {option.nodeCount === 1 ? "module" : "modules"}
-                  </span>
-                </button>
-              ))
+              boardOptions.map(adoptBoardRow)
             )}
           </div>
         ) : null}
@@ -2486,7 +2460,7 @@ function ProjectCanvasBody({
               .map((section) => (
                 <div key={section.id} className="cnv-project-row" data-static>
                   <Icon name="Archive" className="cnv-project-icon" aria-hidden />
-                  <span className="cnv-project-row-label">{section.title}</span>
+                  <span className="flex-1 min-w-0 truncate">{section.title}</span>
                   <button
                     type="button"
                     className="cnv-project-toast-action"
@@ -2583,7 +2557,7 @@ function ProjectCanvasBody({
               />
             </label>
             {form.kind === "section" ? (
-              <label className="cnv-project-check">
+              <label className="flex items-center gap-2 text-muted-foreground cursor-pointer">
                 <input
                   type="checkbox"
                   checked={placeHere}
@@ -2592,7 +2566,7 @@ function ProjectCanvasBody({
                 Place it where I am looking
               </label>
             ) : null}
-            <div className="cnv-project-form-actions">
+            <div className="flex justify-end gap-1.5 mt-1">
               <button
                 type="button"
                 className="cnv-project-quiet-button"
@@ -2629,11 +2603,11 @@ function ProjectCanvasBody({
             <Icon name="X" className="cnv-project-icon" aria-hidden />
           </button>
         </div>
-        <p className="cnv-project-panel-note">
+        <p className="mt-0.5 mx-2 mb-1.5 text-muted-foreground text-xs">
           Changes inside a section are in that section’s menu.
         </p>
         {journal.length === 0 ? (
-          <p className="cnv-project-panel-empty">No project changes yet.</p>
+          <p className="my-4 mx-2 text-muted-foreground text-center">No project changes yet.</p>
         ) : (
           <ol className="cnv-project-journal-list">
             {journal.map((entry) => (

@@ -14,44 +14,23 @@ import {
   type ThreadDelta,
   type ProviderRateLimitState,
   sanitizeInheritedChildProcessEnv,
-  experimental_createBridgeCommandDecoder as createBridgeCommandDecoder,
-  experimental_createBridgeRuntimeRequestBroker as createBridgeRuntimeRequestBroker,
+  experimental_STANDARD_BRIDGE_COMMAND_PARAMS,
+  experimental_canonicalEnvKey,
+  experimental_createBridgeRuntime,
+  experimental_createStandardBridgeCommandSchema,
   experimental_filterBridgeChildEnvOverrides as filterBridgeChildEnvOverrides,
   BRIDGE_INBOUND_REQUEST_METHODS,
   BRIDGE_JSON_RPC_ERRORS,
   BRIDGE_NOTIFICATION_METHODS,
   PROVIDER_BRIDGE_PROTOCOL_VERSION,
   THREAD_DELTA_GRAMMAR_V3,
-  THREAD_DELTA_NOTIFICATION_METHOD,
-  initializeParamsSchema,
-  modelListParamsSchema,
-  providerInstallationRunParamsSchema,
-  providerInstallationStatusParamsSchema,
-  providerMaintenanceParamsSchema,
-  skillsConfigureParamsSchema,
-  threadArchiveParamsSchema,
-  threadDiscardParamsSchema,
-  threadForkParamsSchema,
-  threadGoalClearParamsSchema,
-  threadSpeedSetParamsSchema,
-  threadNameSetParamsSchema,
-  threadResumeParamsSchema,
-  threadStartParamsSchema,
-  threadStopParamsSchema,
-  threadUnarchiveParamsSchema,
-  turnStartParamsSchema,
-  turnSteerParamsSchema,
+  type BridgeCommandDiscriminatedUnion,
   type BridgeExecutionOptions,
   type InitializeResult,
-  createBridgeIo,
-  createBridgeLineHandler,
-  decodeBridgeJsonRpcResponse,
-  runBridgeRequest,
   withoutBridgeRuntimeEnv,
   type DecodedInteractiveRequest,
   type PreparedProviderCommandDispatch,
   type ProviderRuntimeEvent,
-  experimental_defineProviderBridge,
   type ProviderRecoveryHint,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import { z } from "zod";
@@ -133,113 +112,61 @@ type OmnyoThreadResumeParams = ThreadResumeParams & {
   permissions?: string | null;
 };
 
-const codexBridgeCommandSchema = z.discriminatedUnion("method", [
-  z.object({
-    method: z.literal("initialize"),
-    params: initializeParamsSchema,
-  }),
-  z.object({ method: z.literal("model/list"), params: modelListParamsSchema }),
-  z.object({
-    method: z.literal("provider/health"),
-    params: providerMaintenanceParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/usage"),
-    params: providerMaintenanceParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/installation/status"),
-    params: providerInstallationStatusParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/installation/run"),
-    params: providerInstallationRunParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/start"),
-    params: threadStartParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/resume"),
-    params: threadResumeParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/fork"),
-    params: threadForkParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/speed/set"),
-    params: threadSpeedSetParamsSchema,
-  }),
-  z.object({ method: z.literal("turn/start"), params: turnStartParamsSchema }),
-  z.object({ method: z.literal("turn/steer"), params: turnSteerParamsSchema }),
-  z.object({
-    method: z.literal("thread/stop"),
-    params: threadStopParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/discard"),
-    params: threadDiscardParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/name/set"),
-    params: threadNameSetParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/archive"),
-    params: threadArchiveParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/unarchive"),
-    params: threadUnarchiveParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/goal/clear"),
-    params: threadGoalClearParamsSchema,
-  }),
-  z.object({
-    method: z.literal("skills/configure"),
-    params: skillsConfigureParamsSchema,
-  }),
-]);
+const CODEX_BRIDGE_COMMAND_METHODS = [
+  "initialize",
+  "model/list",
+  "provider/health",
+  "provider/usage",
+  "provider/installation/status",
+  "provider/installation/run",
+  "thread/start",
+  "thread/resume",
+  "thread/fork",
+  "thread/speed/set",
+  "turn/start",
+  "turn/steer",
+  "thread/stop",
+  "thread/discard",
+  "thread/name/set",
+  "thread/archive",
+  "thread/unarchive",
+  "thread/goal/clear",
+  "skills/configure",
+] as const;
 
-type CodexBridgeCommand = z.infer<typeof codexBridgeCommandSchema>;
+type CodexBridgeCommand = {
+  [M in (typeof CODEX_BRIDGE_COMMAND_METHODS)[number]]: {
+    method: M;
+    params: z.infer<(typeof experimental_STANDARD_BRIDGE_COMMAND_PARAMS)[M]>;
+  };
+}[(typeof CODEX_BRIDGE_COMMAND_METHODS)[number]];
 
-const decodeCodexBridgeJsonRpcRequest = createBridgeCommandDecoder(
-  codexBridgeCommandSchema,
-);
+const codexBridgeCommandSchema = experimental_createStandardBridgeCommandSchema(
+  CODEX_BRIDGE_COMMAND_METHODS,
+) as BridgeCommandDiscriminatedUnion<CodexBridgeCommand>;
 
-interface BridgeNotification {
-  jsonrpc: "2.0";
-  method: string;
-  params: Record<string, unknown>;
-}
+const bridgeRuntime = experimental_createBridgeRuntime({
+  commandSchema: codexBridgeCommandSchema,
+  handleRequest,
+  onStart: ({ dataDir }) => {
+    instructionContextStore = new InstructionContextStore(
+      join(dataDir, "codex-instruction-context"),
+    );
+  },
+  onShutdown: () => {
+    void killAllChildren().finally(() => {
+      process.exit(0);
+    });
+  },
+});
 
-interface BridgeRuntimeRequest {
-  jsonrpc: "2.0";
-  id: number;
-  method: string;
-  params: Record<string, unknown>;
-}
-
-const { send, sendResult, sendError } = createBridgeIo<
-  BridgeNotification | BridgeRuntimeRequest
->();
-
-function sendNotification(
-  method: string,
-  params: Record<string, unknown>,
-): void {
-  send({ jsonrpc: "2.0", method, params });
-}
-
-const runtimeRequestBroker = createBridgeRuntimeRequestBroker({ send });
+const { sendResult, sendError, sendNotification } = bridgeRuntime;
 
 function sendRuntimeRequest(
   method: string,
   params: Record<string, unknown>,
 ): Promise<unknown> {
-  return runtimeRequestBroker.sendRequest(method, params);
+  return bridgeRuntime.runtimeRequestBroker.sendRequest(method, params);
 }
 
 const CODEX_APP_SERVER_COMMAND_ENV = "OMNYO_CODEX_BRIDGE_APP_SERVER_COMMAND";
@@ -885,10 +812,7 @@ function sendThreadDeltas(
     return;
   }
 
-  sendNotification(THREAD_DELTA_NOTIFICATION_METHOD, {
-    threadId: session.appThreadId,
-    deltas: outDeltas,
-  });
+  bridgeRuntime.sendThreadDeltas(session.appThreadId, outDeltas);
 }
 
 function announceSessionIdentity(
@@ -904,7 +828,7 @@ function announceSessionIdentity(
   }
 
   session.identityAnnounced = true;
-  sendNotification(BRIDGE_NOTIFICATION_METHODS.threadIdentity, {
+  bridgeRuntime.sendThreadIdentity({
     threadId: session.appThreadId,
     providerThreadId: codexThreadId,
     sessionRestorable: true,
@@ -1251,7 +1175,7 @@ function handleChildExit(
     });
   }
 
-  sendNotification(BRIDGE_NOTIFICATION_METHODS.error, {
+  bridgeRuntime.emitSessionError({
     threadId: session.appThreadId,
     ...(session.codexThreadId !== null
       ? { providerThreadId: session.codexThreadId }
@@ -2212,7 +2136,7 @@ async function rebuildThreadSession(
     throw error;
   }
 
-  sendNotification(BRIDGE_NOTIFICATION_METHODS.sessionReplaced, {
+  bridgeRuntime.sendSessionReplaced({
     threadId: replacement.session.appThreadId,
     providerThreadId: replacement.codexThreadId,
     reason,
@@ -2252,11 +2176,7 @@ async function withMaintenanceChild<T>(
 function modelListEnvKeyOf(
   envVars: Readonly<Record<string, string>> | undefined,
 ): string {
-  return JSON.stringify(
-    Object.entries(envVars ?? {}).sort(([left], [right]) =>
-      left.localeCompare(right),
-    ),
-  );
+  return experimental_canonicalEnvKey(envVars ?? {});
 }
 
 async function getModelListConnection(
@@ -2361,13 +2281,18 @@ async function withChildForThread<T>(
   return withMaintenanceChild(fn);
 }
 
-type ThreadStartParamsShape = z.infer<typeof threadStartParamsSchema>;
+type CodexCommandParams<TMethod extends CodexBridgeCommand["method"]> = Extract<
+  CodexBridgeCommand,
+  { method: TMethod }
+>["params"];
 
-type TurnStartParamsShape = z.infer<typeof turnStartParamsSchema>;
+type ThreadStartParamsShape = CodexCommandParams<"thread/start">;
 
-type TurnSteerParamsShape = z.infer<typeof turnSteerParamsSchema>;
+type TurnStartParamsShape = CodexCommandParams<"turn/start">;
 
-type ThreadStopParamsShape = z.infer<typeof threadStopParamsSchema>;
+type TurnSteerParamsShape = CodexCommandParams<"turn/steer">;
+
+type ThreadStopParamsShape = CodexCommandParams<"thread/stop">;
 
 function handleInitialize(id: string | number): void {
   const result: InitializeResult = {
@@ -3519,7 +3444,7 @@ async function sendMaintenanceRequestWithRetries(
 
 async function handleSkillsConfigure(
   id: string | number,
-  params: z.infer<typeof skillsConfigureParamsSchema>,
+  params: CodexCommandParams<"skills/configure">,
 ): Promise<void> {
   configuredSkillExtraRoots = params.roots.map((root) => root.path);
 
@@ -3706,43 +3631,7 @@ async function handleRequest(
   }
 }
 
-function handleParsedMessage(parsed: unknown): void {
-  const response = decodeBridgeJsonRpcResponse(parsed);
-
-  if (response && runtimeRequestBroker.handleResponse(response)) {
-    return;
-  }
-
-  const decoded = decodeCodexBridgeJsonRpcRequest(parsed);
-
-  if (decoded.kind === "ignored") {
-    return;
-  }
-
-  if (decoded.kind === "unknown-method") {
-    sendError(
-      decoded.id,
-      BRIDGE_JSON_RPC_ERRORS.METHOD_NOT_FOUND,
-      `Unknown method "${decoded.method}"`,
-    );
-
-    return;
-  }
-
-  if (decoded.kind === "invalid-params") {
-    sendError(
-      decoded.id,
-      BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS,
-      `Invalid params for "${decoded.method}": ${decoded.issues}`,
-    );
-
-    return;
-  }
-
-  runBridgeRequest({ request: decoded.request, handleRequest, sendError });
-}
-
-export const handleLine = createBridgeLineHandler({ handleParsedMessage });
+export const handleLine = bridgeRuntime.handleLine;
 
 function killAllChildren(): Promise<void> {
   const kills: Promise<unknown>[] = [];
@@ -3774,27 +3663,4 @@ function killAllChildren(): Promise<void> {
 /** @internal Test cleanup for bridge tests that create a persistent child. */
 export const experimental_killAllChildrenForTests = killAllChildren;
 
-let codexBridgeShuttingDown = false;
-
-function shutdownCodexBridge(): void {
-  if (codexBridgeShuttingDown) {
-    return;
-  }
-
-  codexBridgeShuttingDown = true;
-  void killAllChildren().finally(() => {
-    process.exit(0);
-  });
-}
-
-export const experimental_providerBridge = experimental_defineProviderBridge({
-  handleLine,
-  start: ({ dataDir }) => {
-    instructionContextStore = new InstructionContextStore(
-      join(dataDir, "codex-instruction-context"),
-    );
-  },
-  onClose: shutdownCodexBridge,
-  onSigterm: shutdownCodexBridge,
-  onSigint: shutdownCodexBridge,
-});
+export const experimental_providerBridge = bridgeRuntime.providerBridge;

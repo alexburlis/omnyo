@@ -1,15 +1,14 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
   type PluginRpcResult,
 } from "@omnyo/plugin-sdk/app";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { cn } from "@omnyo/shared-ui/lib/utils";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@omnyo/shared-ui/tooltip";
 import type { githubRpcContract } from "../server.js";
-import { Icon } from "./ui/icon.js";
-import { cn } from "../lib/utils.js";
-import { usePortalScopeProps } from "../lib/portal-scope.js";
 
 type Counts = PluginRpcResult<(typeof githubRpcContract)["counts"]>;
 
@@ -103,7 +102,6 @@ export function GithubNavCounts() {
 export function GithubNavIcon({ className }: { className?: string }) {
   const state = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
   const { counts } = state;
-  const scopeProps = usePortalScopeProps();
   const known = counts !== null && counts.lastSyncedAt !== null;
   const total = counts === null ? 0 : counts.prs + counts.issues;
   const label = countLabel(state);
@@ -111,9 +109,9 @@ export function GithubNavIcon({ className }: { className?: string }) {
   const stale = known && counts.stale;
 
   return (
-    <Tooltip.Provider delayDuration={300}>
-      <Tooltip.Root>
-        <Tooltip.Trigger asChild>
+    <TooltipProvider delayDuration={300}>
+      <Tooltip>
+        <TooltipTrigger asChild>
           <span
             data-omnyo-plugin-root=""
             data-omnyo-plugin="workspace-github"
@@ -135,18 +133,15 @@ export function GithubNavIcon({ className }: { className?: string }) {
               {count}
             </span>
           </span>
-        </Tooltip.Trigger>
-        <Tooltip.Portal>
-          <Tooltip.Content
-            {...scopeProps}
-            side="right"
-            sideOffset={12}
-            className="z-50 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
-          >
-            {label}
-          </Tooltip.Content>
-        </Tooltip.Portal>
-      </Tooltip.Root>
-    </Tooltip.Provider>
+        </TooltipTrigger>
+        <TooltipContent
+          side="right"
+          sideOffset={12}
+          className="rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+        >
+          {label}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }

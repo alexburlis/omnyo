@@ -1,3 +1,6 @@
+import "./canvas.css";
+import { FvPathIcon as Glyph } from "./primitives";
+
 export const label =
   "A chat with its Canvas board open beside it. While the agent fixes the date parser, the board updates live: the parser status runs to Done, the failing case turns into a passing one, the European bar on the test chart fills up, and the toolbar counts the updated cards.";
 
@@ -7,14 +10,6 @@ const BARS = [
   { name: "UK", fix: false },
   { name: "EU", fix: true },
 ] as const;
-
-function Glyph({ d, className }: { d: string; className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
 
 const TOOLS = [
   "M4 5h16v11H9l-5 4zM12 8v5M9.5 10.5h5",
@@ -36,9 +31,9 @@ export function Visual() {
           <span className="fv-canvas-working">Working…</span>
           <span className="fv-canvas-done">Fixed. All four formats pass.</span>
         </p>
-        <div className="fv-canvas-composer">
+        <div className="fv-composer fv-canvas-composer">
           <p>Ask for a follow-up</p>
-          <p className="fv-canvas-bar">
+          <p className="fv-bar fv-canvas-bar">
             <Glyph d="M12 5v14M5 12h14" />
             <Glyph
               className="fv-canvas-mark"

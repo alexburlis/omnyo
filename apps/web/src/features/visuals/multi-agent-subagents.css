@@ -6,14 +6,9 @@
 }
 
 .fv-multi-agent-subagents .fv-mu-bar {
-  display: flex;
-  align-items: center;
   gap: 0.6em;
   height: 2.7em;
   padding: 0 1.2em;
-  border-bottom: 1px solid var(--fv-seam);
-  background: var(--fv-chrome);
-  white-space: nowrap;
 }
 
 .fv-multi-agent-subagents .fv-mu-bar b {
@@ -63,15 +58,9 @@
 }
 
 .fv-multi-agent-subagents .fv-mu-thread {
-  display: flex;
-  flex-direction: column;
   gap: 0.55em;
   padding: 1em 1.8em 0;
   font-size: 0.9em;
-}
-
-.fv-multi-agent-subagents .fv-mu-say {
-  color: var(--fv-soft);
 }
 
 .fv-multi-agent-subagents .fv-mu-run {
@@ -161,7 +150,7 @@
 .fv-multi-agent-subagents .fv-mu-ring {
   animation:
     fv-mu-ring var(--mu-loop) var(--fv-swap) infinite both,
-    fv-mu-turn 1.1s linear infinite;
+    fv-spin 1.1s linear infinite;
 }
 
 .fv-multi-agent-subagents .fv-mu-num > .is-two {
@@ -185,7 +174,7 @@
 }
 
 .fv-multi-agent-subagents .is-a .fv-mu-state .is-work {
-  animation-name: fv-mu-work-a;
+  animation-name: fv-mu-two;
 }
 
 .fv-multi-agent-subagents .is-a .fv-mu-state .is-done {
@@ -224,12 +213,6 @@
   100% {
     opacity: 0;
     transform: none;
-  }
-}
-
-@keyframes fv-mu-turn {
-  to {
-    transform: rotate(1turn);
   }
 }
 
@@ -294,18 +277,6 @@
   100% {
     opacity: 0;
     transform: none;
-  }
-}
-
-@keyframes fv-mu-work-a {
-  0%,
-  42% {
-    opacity: 1;
-  }
-
-  45%,
-  100% {
-    opacity: 0;
   }
 }
 
@@ -374,12 +345,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fv-multi-agent-subagents *,
-  .fv-multi-agent-subagents *::before,
-  .fv-multi-agent-subagents *::after {
-    animation: none !important;
-  }
-
   .fv-multi-agent-subagents .fv-mu-ring,
   .fv-multi-agent-subagents .fv-mu-num {
     opacity: 0;

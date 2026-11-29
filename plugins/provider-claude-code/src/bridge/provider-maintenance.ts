@@ -8,11 +8,13 @@ import {
   type ProviderInstallationStatus,
   type ProviderUsageResult,
   providerUsageWindowSchema,
+  experimental_buildHealthResult as buildHealthResult,
+  experimental_buildInstallationRun as buildInstallationRun,
+  experimental_buildInstallationStatus as buildInstallationStatus,
   experimental_commandOutput as commandOutput,
   experimental_compareVersions as compareVersions,
   experimental_downloadedInstallerCommand as downloadedInstallerCommand,
   experimental_formatCommand as formatCommand,
-  experimental_installationVerification as installationVerification,
   experimental_killPortableProcess as killPortableProcess,
   experimental_npmCommand as npmCommand,
   experimental_npmGlobalInstallSource as npmGlobalInstallSource,
@@ -224,7 +226,7 @@ export async function getClaudeProviderInstallationStatus(
       ? claudeInstallerCommand().displayCommand
       : formatCommand(command, ["update"]);
 
-  return {
+  return buildInstallationStatus({
     executableName: command,
     executablePath: resolvedExecutable,
     installed,
@@ -244,7 +246,7 @@ export async function getClaudeProviderInstallationStatus(
           },
     needsUpdate,
     versionUnsupported: false,
-  };
+  });
 }
 
 export async function getClaudeProviderInstallationRun(
@@ -277,11 +279,11 @@ function buildClaudeProviderInstallationRun(
           displayCommand: formatCommand(command, ["update"]),
         };
 
-  return {
-    available: true,
+  return buildInstallationRun({
+    action,
+    status,
     command: execution,
-    verification: installationVerification(status, action),
-  };
+  });
 }
 
 async function claudeAuthStatus(
@@ -359,20 +361,16 @@ function healthResult(
     statusMessage?: string | null;
   } = {},
 ): ProviderHealthResult {
-  return {
-    supported: true,
-    health: {
-      status,
-      statusMessage: args.statusMessage ?? null,
-      accountEmail: args.accountEmail ?? null,
-      planLabel: args.planLabel ?? null,
-      installedVersion: args.installedVersion ?? null,
-      minimumSupportedVersion: null,
-      canInstall: true,
-      canUpdate: status !== "not_installed",
-      loginCommand: "claude auth login",
-    },
-  };
+  return buildHealthResult({
+    status,
+    statusMessage: args.statusMessage ?? null,
+    accountEmail: args.accountEmail ?? null,
+    planLabel: args.planLabel ?? null,
+    installedVersion: args.installedVersion ?? null,
+    canInstall: true,
+    canUpdate: status !== "not_installed",
+    loginCommand: "claude auth login",
+  });
 }
 
 export async function getClaudeProviderHealth(): Promise<ProviderHealthResult> {

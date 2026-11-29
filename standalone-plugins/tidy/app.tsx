@@ -16,7 +16,7 @@ import {
   type PluginComposerThreadRowStatus,
 } from "@omnyo/plugin-sdk/app";
 import type { Caveat, Entry, Queue, rpcContract } from "./server";
-import { Button } from "@/components/ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 import {
   Dialog,
   DialogContent,
@@ -24,9 +24,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Icon } from "@/components/ui/icon";
-import { cn } from "@/lib/utils";
+} from "@omnyo/shared-ui/dialog";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 
 const CHANGED = "tidy-changed";
 

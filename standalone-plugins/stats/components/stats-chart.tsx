@@ -141,7 +141,7 @@ export function StatsChart({
           )}
         </div>
       </div>
-      <div className="stats-chart-canvas">
+      <div className="relative h-[210px]">
         <svg
           role="group"
           aria-label={title}
@@ -199,7 +199,7 @@ export function StatsChart({
                 x2="672"
                 y1={176 - fraction * 140}
                 y2={176 - fraction * 140}
-                className="stats-chart-rule"
+                className="stroke-border stroke-1 [stroke-dasharray:3_5]"
               />
             </g>
           ))}
@@ -244,11 +244,11 @@ export function StatsChart({
             </g>
           )}
         </svg>
-        <div className="stats-chart-axes" aria-hidden="true">
+        <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
           {[0, 0.5, 1].map((fraction) => (
             <span
               key={fraction}
-              className="stats-chart-axis stats-chart-axis-y"
+              className="stats-chart-axis inset-e-[94.318%] w-10 text-end overflow-visible -translate-y-1/2"
               style={{ top: `${((176 - fraction * 140) / 218) * 100}%` }}
             >
               {chart.maximum * fraction >= 1000
@@ -278,7 +278,7 @@ export function StatsChart({
           )}
         </div>
         {!chart.visible.length && !skeleton && (
-          <p className="stats-chart-empty">
+          <p className="absolute inset-x-[10%] top-[42%] text-xs leading-normal text-center text-muted-foreground">
             {selectedMetric === "model"
               ? "No measured model speed samples in this range"
               : metric === "tps"
@@ -299,7 +299,7 @@ export function StatsChart({
       <details onToggle={(event) => setDataOpen(event.currentTarget.open)}>
         <summary>Chart data</summary>
         {dataOpen && (
-          <div className="stats-chart-data" style={{ scrollbarGutter: "stable" }}>
+          <div className="h-[176px] overflow-auto mt-2" style={{ scrollbarGutter: "stable" }}>
             <table>
               <thead>
                 <tr>

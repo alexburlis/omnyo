@@ -1,3 +1,5 @@
+import "./keyboard-prompts.css";
+
 export const label =
   "Prompt Library open over the chat composer after pressing Ctrl+R. Typing csv expot, with a typo, still finds the starred prompt Add CSV export with semicolons for de-DE invoices and two recent CSV export prompts. Enter puts the starred prompt into the composer.";
 
@@ -30,7 +32,7 @@ export function Visual() {
       <p className="fv-keyboard-prompts-agent">
         All 12 German date cases pass. Anything else for feat/csv-export?
       </p>
-      <div className="fv-keyboard-prompts-pop">
+      <div className="fv-pop fv-keyboard-prompts-pop">
         <p className="fv-keyboard-prompts-search">
           <svg viewBox="0 0 16 16" className="fv-keyboard-prompts-lens">
             <circle cx="7" cy="7" r="4.2" />
@@ -66,7 +68,7 @@ export function Visual() {
           </ul>
         </div>
       </div>
-      <div className="fv-keyboard-prompts-composer">
+      <div className="fv-composer fv-keyboard-prompts-composer">
         <span className="fv-keyboard-prompts-draft">
           {STARRED}
           <i />

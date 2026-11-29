@@ -4,8 +4,8 @@ import {
 } from "@omnyo/process-utils";
 import { RequestError } from "@agentclientprotocol/sdk";
 import {
+  createStderrTailCollector,
   experimental_recordProviderChildIo,
-  readBoundedLines,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { connectAcpClient, type AcpClient } from "../client/acp-client.js";
 import {
@@ -14,10 +14,6 @@ import {
   type AcpAgentCapabilities,
 } from "../client/capabilities.js";
 import { z } from "zod";
-
-const STDERR_TAIL_MAX_CHUNKS = 40;
-
-const STDERR_LINE_MAX_BYTES = 64 * 1024;
 
 export interface AcpAgentRequestResponder {
   result(value: unknown): void;
@@ -142,7 +138,7 @@ export function createAcpAgentConnection(
     threadId: options.recordThreadId,
   });
 
-  const stderrChunks: string[] = [];
+  const stderr = createStderrTailCollector(child.stderr);
   let client: AcpClient | undefined;
   let exited = false;
   let stopping = false;
@@ -151,7 +147,7 @@ export function createAcpAgentConnection(
   function stopAgent(gracePeriodMs = 1_000): Promise<void> {
     stopPromise ??= managed.stop({ gracePeriodMs }).then((result) => {
       if (result.treeTermination === "unverified") {
-        stderrChunks.push(
+        stderr.append(
           "ACP agent exited, but descendant cleanup could not be confirmed",
         );
       }
@@ -202,7 +198,7 @@ export function createAcpAgentConnection(
       options.onExit({
         code: null,
         signal: null,
-        stderrTail: [...stderrChunks, detail, ...cleanupDetail].join("\n"),
+        stderrTail: [...stderr.chunks(), detail, ...cleanupDetail].join("\n"),
       });
     };
 
@@ -267,25 +263,6 @@ export function createAcpAgentConnection(
     });
   }
 
-  if (child.stderr) {
-    const pushStderrLine = (line: string): void => {
-      stderrChunks.push(line);
-
-      if (stderrChunks.length > STDERR_TAIL_MAX_CHUNKS) {
-        stderrChunks.shift();
-      }
-    };
-
-    readBoundedLines({
-      input: child.stderr,
-      maxLineBytes: STDERR_LINE_MAX_BYTES,
-      onLine: pushStderrLine,
-      onOverflow: (bytes) => {
-        pushStderrLine(`[stderr line omitted: ${bytes} bytes]`);
-      },
-    });
-  }
-
   child.on("error", (error) => {
     if (exited) {
       return;
@@ -306,7 +283,7 @@ export function createAcpAgentConnection(
     }
 
     exited = true;
-    const stderrTail = stderrChunks.join("\n");
+    const stderrTail = stderr.formatTail();
     rejectAllPending(
       new AcpAgentExitedError(
         `ACP agent "${options.command}" exited (code ${code ?? "null"}, signal ${signal ?? "null"})${
@@ -324,7 +301,7 @@ export function createAcpAgentConnection(
       options.onExit({
         code,
         signal,
-        stderrTail: [...stderrChunks, ...cleanupDetail].join("\n"),
+        stderrTail: [...stderr.chunks(), ...cleanupDetail].join("\n"),
       });
     };
 

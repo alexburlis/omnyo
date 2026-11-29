@@ -1,3 +1,6 @@
+import { FvCheck, FvSendArrow } from "./primitives";
+import "./devices-tech.css";
+
 export const label =
   "A new chat in Omnyo with the machine menu open. macbook, mac-mini and win-3090 are ready, linux-box is not set up for this project, and the pick moves from macbook to win-3090 for a GPU job. Host limits show one chat per processor on each machine, and waiting chats can start on a free machine.";
 
@@ -17,14 +20,6 @@ const LIMITS = [
   },
   { name: "linux-box", facts: "16 processors · Linux x64", limit: 16 },
 ] as const;
-
-function Check() {
-  return (
-    <svg viewBox="0 0 24 24">
-      <path d="m5 12.5 4.5 4.5L19 7.5" />
-    </svg>
-  );
-}
 
 function Laptop() {
   return (
@@ -66,12 +61,12 @@ export function Visual() {
             </span>
             {option.state === "first" ? (
               <span className="dn-check dt-a">
-                <Check />
+                <FvCheck />
               </span>
             ) : null}
             {option.state === "pick" ? (
               <span className="dn-check dt-b">
-                <Check />
+                <FvCheck />
               </span>
             ) : null}
           </p>
@@ -93,9 +88,7 @@ export function Visual() {
           </span>
           <span className="dn-chip">feat/csv-export</span>
           <span className="dn-send">
-            <svg viewBox="0 0 24 24">
-              <path d="M12 19V5m0 0-6 6m6-6 6 6" />
-            </svg>
+            <FvSendArrow />
           </span>
         </p>
       </div>

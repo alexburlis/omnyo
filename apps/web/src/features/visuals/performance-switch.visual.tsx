@@ -1,3 +1,6 @@
+import "./performance-switch.css";
+import { FvCursor } from "./primitives";
+
 export const label =
   "Switching between recently opened chats in Omnyo. The pointer clicks Date parser tests, then Review: Add CSV export, then Add CSV export, and each chat's messages are on screen at once. A gauge marks the measured result: every one of 20 switches took 85 ms or less, against a 100 ms line.";
 
@@ -45,16 +48,17 @@ export function Visual() {
               <span className="fv-dim">{chat.project}</span>
             </p>
           ))}
-          <svg className="fv-psw-cursor" viewBox="0 0 16 20">
-            <path d="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z" />
-          </svg>
+          <FvCursor
+            className="fv-cursor fv-psw-cursor"
+            path="M2 1.5v14.2l3.6-3.4 2.4 5.6 2.5-1.1-2.4-5.5H13z"
+          />
         </div>
       </aside>
       <div className="fv-psw-main">
         {PANES.map((pane, index) => (
           <div key={pane.you} className={`fv-psw-pane is-p${index}`}>
             <p className="fv-psw-title">{CHATS[index]?.title}</p>
-            <p className="fv-psw-you">{pane.you}</p>
+            <p className="fv-you fv-psw-you">{pane.you}</p>
             {pane.agent.map((line) => (
               <p key={line} className="fv-soft">
                 {line}

@@ -142,6 +142,53 @@ interface ClaudeDeltaHarness {
   itemId(providerItemId: string, threadId?: string): string;
 }
 
+export const assistantText = (
+  text: string,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> => ({
+  type: "assistant",
+  message: { role: "assistant", content: [{ type: "text", text }] },
+  session_id: "sess-1",
+  ...extra,
+});
+
+export const toolUse = (
+  id: string,
+  name: string,
+  input: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> => ({
+  type: "assistant",
+  message: {
+    role: "assistant",
+    content: [{ type: "tool_use", id, name, input }],
+  },
+  session_id: "sess-1",
+  ...extra,
+});
+
+export const toolResult = (
+  tool_use_id: string,
+  content: unknown,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> => ({
+  type: "user",
+  message: {
+    role: "user",
+    content: [{ type: "tool_result", tool_use_id, content, ...extra }],
+  },
+  session_id: "sess-1",
+});
+
+export const sdkMsg = (
+  threadId: string,
+  message: Record<string, unknown>,
+): Record<string, unknown> => ({
+  jsonrpc: "2.0",
+  method: "sdk/message",
+  params: { threadId, message },
+});
+
 export function createClaudeDeltaHarness(
   options: { sandboxEnabled?: boolean } = {},
 ): ClaudeDeltaHarness {

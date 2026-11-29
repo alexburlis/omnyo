@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Report, SpeedGroup } from "../contract";
-import { Button } from "./ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 import { compact, label, number, rate } from "./stats-format";
 
 interface StatsSpeedProps {

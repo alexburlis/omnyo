@@ -29,7 +29,7 @@ import { useBoard, useCanvasState, type CanvasState } from "./thread-data";
 import { closeFullScreen, openFullScreen, useFullScreenBoard } from "./fullscreen-state";
 import { CanvasFullScreen } from "./fullscreen";
 import { addModeMention } from "./mode-mention";
-import { useIsCompactViewport } from "../ui/components/ui/hooks/use-compact-viewport";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { projectPath } from "./project-route";
 import type { NodeActions, NodeWorkspace } from "./node";
 import { Outline } from "./outline";
@@ -56,7 +56,7 @@ export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
     return (
       <>
         <div className="cnv-notice">
-          <Icon name="GridView" className="cnv-notice-icon" aria-hidden />
+          <Icon name="GridView" className="w-7 h-7 text-muted-foreground" aria-hidden />
           <h3>Canvas is open full screen</h3>
           <button type="button" className="cnv-button" onClick={closeFullScreen}>
             Back to side panel
@@ -125,7 +125,7 @@ function MovedNotice({ chat, onRefresh }: { chat: string; onRefresh(): void }) {
 
   return (
     <div className="cnv-notice">
-      <Icon name="GridView" className="cnv-notice-icon" aria-hidden />
+      <Icon name="GridView" className="w-7 h-7 text-muted-foreground" aria-hidden />
       <h3>{inProject ? "In project canvas" : "This board moved to another chat"}</h3>
       <p className="cnv-muted">
         {inProject ? (section?.title ?? "Project canvas") : <ThreadTitle threadId={chat} />}
@@ -186,7 +186,7 @@ function Notice({
   if (state === "pending")
     return (
       <div className="cnv-notice">
-        <Icon name="GridView" className="cnv-notice-icon" aria-hidden />
+        <Icon name="GridView" className="w-7 h-7 text-muted-foreground" aria-hidden />
         <h3>Canvas starts with your next message</h3>
         <p className="cnv-muted">Send it and the agent builds the board here.</p>
       </div>
@@ -200,7 +200,7 @@ function Notice({
 
   return (
     <div className="cnv-notice">
-      <Icon name="GridView" className="cnv-notice-icon" aria-hidden />
+      <Icon name="GridView" className="w-7 h-7 text-muted-foreground" aria-hidden />
       <h3>Canvas is off</h3>
       <p className="cnv-muted">
         Turn it on and the agent keeps a board of the work beside this chat.
@@ -689,7 +689,7 @@ export function BoardView({
       aria-label="Canvas tools"
     >
       <div className="cnv-toolbar-changes">
-        {fullScreen ? <span className="cnv-toolbar-title">Canvas</span> : null}
+        {fullScreen ? <span className="font-semibold mr-1.5">Canvas</span> : null}
         {counts.created > 0 ? (
           <button
             type="button"
@@ -726,7 +726,7 @@ export function BoardView({
                 setJustAdded(true);
               }}
             />
-            <span className="cnv-tool-divider" aria-hidden="true" />
+            <span className="flex-none w-px h-4 mx-1 bg-border" aria-hidden="true" />
           </>
         ) : null}
         <button
@@ -768,7 +768,7 @@ export function BoardView({
         >
           <Icon name="ArrowTurnForward" aria-hidden />
         </button>
-        <span className="cnv-tool-divider" aria-hidden="true" />
+        <span className="flex-none w-px h-4 mx-1 bg-border" aria-hidden="true" />
         {workbenchTools.map((tool) => (
           <button
             key={tool.mode}
@@ -786,7 +786,7 @@ export function BoardView({
             <Icon name={tool.icon} aria-hidden />
           </button>
         ))}
-        <span className="cnv-tool-divider" aria-hidden="true" />
+        <span className="flex-none w-px h-4 mx-1 bg-border" aria-hidden="true" />
         {compact ? null : (
           <button
             type="button"
@@ -836,7 +836,10 @@ export function BoardView({
         </div>
       )}
       {editorError || actionError ? (
-        <div className="cnv-toolbar cnv-editor-error" role="alert">
+        <div
+          className="cnv-toolbar m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+          role="alert"
+        >
           {editorError ?? actionError}
           <button
             type="button"

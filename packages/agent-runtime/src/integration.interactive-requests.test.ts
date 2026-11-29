@@ -1041,11 +1041,9 @@ describe("interactive request scenarios", () => {
 
   it.concurrent("respects user-denied Claude outside-workspace Write approvals", async () => {
     const ctx = createTestRuntime("claude-code", {
-      onInteractiveRequest: async (request) => {
-        return {
-          decision: "deny",
-        };
-      },
+      onInteractiveRequest: async () => ({
+        decision: "deny",
+      }),
     });
 
     const outsideDir = mkdtempSync(

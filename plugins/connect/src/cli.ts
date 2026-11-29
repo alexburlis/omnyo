@@ -2,6 +2,7 @@ import {
   PluginCliError,
   cliCommand,
   defineCli,
+  experimental_cliJsonOption,
   type PluginApi,
   type PluginCliResult,
 } from "@omnyo/plugin-sdk";
@@ -44,10 +45,7 @@ const HOST_OPTION = {
   description: "Enrolled host to act on; defaults to the thread's host",
 } as const;
 
-const JSON_OPTION = {
-  type: "boolean",
-  description: "Emit machine-readable JSON",
-} as const;
+const JSON_OPTION = experimental_cliJsonOption;
 
 const PAIR_ERROR_TEXT: Record<string, string> = {
   invalid_code:

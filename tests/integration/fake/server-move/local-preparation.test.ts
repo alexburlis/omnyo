@@ -2,13 +2,7 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  getAppSettings,
-  getHost,
-  getThread,
-  hosts,
-  setAppSettings,
-} from "@omnyo/db";
+import { getHost, getThread, hosts } from "@omnyo/db";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { eq } from "drizzle-orm";
 import { createServerMoveCoordinator } from "../../../../apps/server/src/services/server-move/coordinator.js";
@@ -19,11 +13,7 @@ import {
   inspectResult,
   registerFakeDaemon,
 } from "../../../../apps/server/test/helpers/server-move.js";
-import {
-  seedHost,
-  seedPrimaryHost,
-  seedThreadFixture,
-} from "../../../../apps/server/test/helpers/seed.js";
+import { seedThreadFixture } from "../../../../apps/server/test/helpers/seed.js";
 import {
   startTestServer,
   withTestHarness,
@@ -35,7 +25,11 @@ import {
   registerServerMoveFixtureCleanup,
 } from "../../../../apps/host-daemon/src/server-move/test-fixture.js";
 
-import { readJsonIfPresent } from "./preparation-fixture.js";
+import {
+  readJsonIfPresent,
+  seedHostPair,
+  setDirectAccessSettings,
+} from "./preparation-fixture.js";
 import { connectIssuedWorker } from "./access-fixture.js";
 import { callHostOnlineRpcForWork } from "../../../../apps/server/src/services/hosts/online-rpc.js";
 
@@ -55,9 +49,12 @@ describe("local migration preparation through production owners", () => {
     const releases: string[] = [];
 
     try {
-      seedHost(server.deps, { id: SOURCE, name: "Inert authority" });
-      seedPrimaryHost(server.deps, SOURCE);
-      seedHost(server.deps, { id: WORKER, name: "Inert worker" });
+      seedHostPair(
+        server.deps,
+        SOURCE,
+        { id: WORKER, name: "Inert worker" },
+        "Inert authority",
+      );
       server.db
         .update(hosts)
         .set({
@@ -66,9 +63,7 @@ describe("local migration preparation through production owners", () => {
         })
         .where(eq(hosts.id, WORKER))
         .run();
-      setAppSettings(server.db, {
-        ...getAppSettings(server.db),
-        machineServerUrl: server.baseUrl,
+      setDirectAccessSettings(server.db, server.baseUrl, {
         defaultMachineAccess: "direct",
       });
       setServerAccessBridge({
@@ -140,9 +135,12 @@ describe("local migration preparation through production owners", () => {
     await withTestHarness(
       { seedFirstPartyProviders: false },
       async (harness) => {
-        seedHost(harness.deps, { id: SOURCE, name: "Inert source" });
-        seedPrimaryHost(harness.deps, SOURCE);
-        seedHost(harness.deps, { id: TARGET, name: "Inert target" });
+        seedHostPair(
+          harness.deps,
+          SOURCE,
+          { id: TARGET, name: "Inert target" },
+          "Inert source",
+        );
         const artifactPath = join(harness.config.dataDir, "private-inert.tgz");
 
         const bytes = Buffer.from(
@@ -252,11 +250,7 @@ describe("local migration preparation through production owners", () => {
           thread: { status: kind === "busy" ? "active" : "idle" },
         });
 
-        seedHost(server.deps, { id: SOURCE });
-        seedPrimaryHost(
-          server.deps,
-          kind === "authoritative" ? WORKER : SOURCE,
-        );
+        seedHostPair(server.deps, kind === "authoritative" ? WORKER : SOURCE);
         server.db
           .update(hosts)
           .set({
@@ -265,10 +259,7 @@ describe("local migration preparation through production owners", () => {
           })
           .where(eq(hosts.id, WORKER))
           .run();
-        setAppSettings(server.db, {
-          ...getAppSettings(server.db),
-          machineServerUrl: server.baseUrl,
-        });
+        setDirectAccessSettings(server.db, server.baseUrl);
         const before = getHost(server.db, WORKER);
 
         const daemon = registerFakeDaemon(server, {
@@ -304,13 +295,8 @@ describe("local migration preparation through production owners", () => {
     const barrier = createDeferredPromise<void>();
 
     try {
-      seedHost(server.deps, { id: SOURCE });
-      seedPrimaryHost(server.deps, SOURCE);
-      seedHost(server.deps, { id: WORKER });
-      setAppSettings(server.db, {
-        ...getAppSettings(server.db),
-        machineServerUrl: server.baseUrl,
-      });
+      seedHostPair(server.deps, SOURCE, { id: WORKER });
+      setDirectAccessSettings(server.db, server.baseUrl);
       issued = await connectIssuedWorker(server, WORKER);
       issued.pauseProbe(barrier.promise);
 

@@ -2,39 +2,52 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ThreadEvent } from "@omnyo/domain";
 import { AgentRuntimeRecoveryError } from "./runtime.js";
 import {
+  createRuntimeHarnessContext,
   createScriptedEchoLaunch,
-  createScriptedEchoProcessLog,
-  createScriptedEchoRequestRecord,
-  createScriptedEchoRuntime,
   fullRuntimeOptions,
+  resumeDefaultThread,
+  runPromptTurn,
+  scriptedEchoProcessEnv,
+  startDefaultThread,
+  steerPromptTurn,
   wait,
   waitForRuntimeState,
   waitForThreadAgentMessageText,
   waitForThreadTurnCompleted,
   waitForThreadTurnStarted,
-  type LaunchBoundAgentRuntime,
   type ScriptedEchoLaunchScript,
-  scriptedEchoProcessEnv,
+  type ScriptedEchoProcessLog,
+  type ScriptedEchoRequestRecord,
 } from "./test/runtime-test-harness.js";
-import { promptTextInput } from "./test/prompt-input.js";
-import type {
-  AgentRuntime,
-  AgentRuntimeProviderRecoveryHint,
-} from "./types.js";
+import type { AgentRuntime } from "./types.js";
 
 const PROVIDER_ID = "fake";
 
-interface RecoveryRuntime {
-  events: ThreadEvent[];
-  hints: AgentRuntimeProviderRecoveryHint[];
-  processLog: ReturnType<typeof createScriptedEchoProcessLog>;
-  record: ReturnType<typeof createScriptedEchoRequestRecord>;
-  runtime: LaunchBoundAgentRuntime;
-  stderr: string[];
-}
+const countSpawns = (processLog: ScriptedEchoProcessLog) =>
+  processLog.read().filter((l) => l.startsWith("spawn:")).length;
+
+const resumedThreadIds = (record: ScriptedEchoRequestRecord) =>
+  record
+    .read()
+    .filter((e) => e.method === "thread/resume")
+    .map((e) => String(e.params?.threadId));
+
+const countRequests = (record: ScriptedEchoRequestRecord, method: string) =>
+  record.read().filter((e) => e.method === method).length;
+
+const captureRejection = async (
+  fn: () => Promise<unknown>,
+): Promise<unknown> => {
+  try {
+    await fn();
+  } catch (error) {
+    return error;
+  }
+
+  return undefined;
+};
 
 describe("runtime recovery hints", () => {
   let workspacePath: string;
@@ -45,87 +58,31 @@ describe("runtime recovery hints", () => {
   });
 
   afterEach(async () => {
-    await Promise.all(runtimes.splice(0).map((runtime) => runtime.shutdown()));
+    await Promise.all(runtimes.splice(0).map((r) => r.shutdown()));
     rmSync(workspacePath, { recursive: true, force: true });
   });
 
-  function createRecoveryRuntime(
+  const setup = (
     scripted: ScriptedEchoLaunchScript = {},
     processScript: ScriptedEchoLaunchScript = {},
-  ): RecoveryRuntime {
-    const events: ThreadEvent[] = [];
-    const hints: AgentRuntimeProviderRecoveryHint[] = [];
-    const stderr: string[] = [];
-    const record = createScriptedEchoRequestRecord();
-    const processLog = createScriptedEchoProcessLog();
-
-    const runtime = createScriptedEchoRuntime({
-      runtime: {
-        workspacePath,
-        env: {
-          ...record.env,
-          ...processLog.env,
-          ...scriptedEchoProcessEnv(processScript),
-        },
-        onEvent: (event) => events.push(event),
-        onProviderRecovery: (hint) => hints.push(hint),
-        onStderr: (line) => stderr.push(line),
-      },
+  ) =>
+    createRuntimeHarnessContext({
+      workspacePath,
+      runtimes,
+      runtime: { env: scriptedEchoProcessEnv(processScript) },
       launch: { scripted },
     });
 
-    runtimes.push(runtime);
-
-    return { events, hints, processLog, record, runtime, stderr };
-  }
-
-  function countSpawns(processLog: RecoveryRuntime["processLog"]): number {
-    return processLog.read().filter((line) => line.startsWith("spawn:")).length;
-  }
-
-  function resumedThreadIds(record: RecoveryRuntime["record"]): string[] {
-    return record
-      .read()
-      .filter((entry) => entry.method === "thread/resume")
-      .map((entry) => String(entry.params?.threadId));
-  }
-
-  async function startThread(
-    runtime: LaunchBoundAgentRuntime,
+  const start = async (
+    runtime: ReturnType<typeof setup>["runtime"],
     threadId: string,
-  ): Promise<string> {
-    const { providerThreadId } = await runtime.startThread({
-      environmentId: "env-1",
-      projectId: "p1",
-      providerId: PROVIDER_ID,
-      threadId,
-      options: fullRuntimeOptions,
-    });
-
-    return providerThreadId;
-  }
-
-  function countRequests(
-    record: RecoveryRuntime["record"],
-    method: string,
-  ): number {
-    return record.read().filter((entry) => entry.method === method).length;
-  }
+  ) => (await startDefaultThread(runtime, { threadId })).providerThreadId;
 
   it("sessionArchived: unarchives the session and retries the rejected request once", async () => {
-    const { events, record, runtime } = createRecoveryRuntime({
-      archivedSession: true,
-    });
+    const { events, record, runtime } = setup({ archivedSession: true });
+    const providerThreadId = await start(runtime, "t-archived");
 
-    const providerThreadId = await startThread(runtime, "t-archived");
-
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhint23",
-      input: [promptTextInput({ text: "continue" })],
-      options: fullRuntimeOptions,
-      threadId: "t-archived",
-    });
-
+    await runPromptTurn(runtime, "continue", { threadId: "t-archived" });
     expect(record.read()).toContainEqual({
       method: "thread/unarchive",
       params: { threadId: "t-archived", providerThreadId },
@@ -141,7 +98,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("sessionArchived: a hint that is not retryable is reported, not retried", async () => {
-    const { record, runtime } = createRecoveryRuntime({
+    const { record, runtime } = setup({
       failMethods: [
         {
           method: "thread/resume",
@@ -152,20 +109,13 @@ describe("runtime recovery hints", () => {
     });
 
     await expect(
-      runtime.resumeThread({
-        environmentId: "env-1",
-        projectId: "p1",
-        providerId: PROVIDER_ID,
-        providerThreadId: "prov-gone",
-        threadId: "t-gone",
-        options: fullRuntimeOptions,
-      }),
+      resumeDefaultThread(runtime, "prov-gone", { threadId: "t-gone" }),
     ).rejects.toThrow("source session is gone");
     expect(record.last("thread/unarchive")).toBeUndefined();
   });
 
   it("authRequired: the rejection becomes a typed auth_required error and is forwarded", async () => {
-    const { hints, record, runtime } = createRecoveryRuntime({
+    const { hints, record, runtime } = setup({
       failMethods: [
         {
           method: "thread/resume",
@@ -175,20 +125,9 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    let caught: unknown;
-
-    try {
-      await runtime.resumeThread({
-        environmentId: "env-1",
-        projectId: "p1",
-        providerId: PROVIDER_ID,
-        providerThreadId: "prov-auth",
-        threadId: "t-auth",
-        options: fullRuntimeOptions,
-      });
-    } catch (error) {
-      caught = error;
-    }
+    const caught = await captureRejection(() =>
+      resumeDefaultThread(runtime, "prov-auth", { threadId: "t-auth" }),
+    );
 
     expect(caught).toBeInstanceOf(AgentRuntimeRecoveryError);
     const recoveryError = caught as AgentRuntimeRecoveryError;
@@ -211,7 +150,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("sessionArchived on thread/resume: unarchives the session and resumes it", async () => {
-    const { record, runtime } = createRecoveryRuntime({
+    const { record, runtime } = setup({
       failMethods: [
         {
           method: "thread/resume",
@@ -222,17 +161,12 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    const providerThreadId = await startThread(runtime, "t-resume-archived");
-    await runtime.stopThread({ threadId: "t-resume-archived" });
+    const providerThreadId = await start(runtime, "t-resume-archived");
 
+    await runtime.stopThread({ threadId: "t-resume-archived" });
     await expect(
-      runtime.resumeThread({
-        environmentId: "env-1",
-        projectId: "p1",
-        providerId: PROVIDER_ID,
-        providerThreadId,
+      resumeDefaultThread(runtime, providerThreadId, {
         threadId: "t-resume-archived",
-        options: fullRuntimeOptions,
       }),
     ).resolves.toEqual({ providerThreadId });
     expect(record.read()).toContainEqual({
@@ -244,7 +178,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("staleTurn: a steer the provider rejects as stale is dropped", async () => {
-    const { events, runtime } = createRecoveryRuntime({
+    const { events, runtime } = setup({
       failMethods: [
         {
           method: "turn/steer",
@@ -255,13 +189,8 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    await startThread(runtime, "t-steer-stale");
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrrungab",
-      input: [promptTextInput({ text: "hold_turn" })],
-      options: fullRuntimeOptions,
-      threadId: "t-steer-stale",
-    });
+    await start(runtime, "t-steer-stale");
+    await runPromptTurn(runtime, "hold_turn", { threadId: "t-steer-stale" });
 
     const { turnId } = await waitForThreadTurnStarted({
       events,
@@ -270,11 +199,7 @@ describe("runtime recovery hints", () => {
       threadId: "t-steer-stale",
     });
 
-    const result = await runtime.steerTurn({
-      clientRequestId: "creq_rcvrrungac",
-      expectedTurnId: turnId,
-      input: [promptTextInput({ text: "too late" })],
-      options: fullRuntimeOptions,
+    const result = await steerPromptTurn(runtime, turnId, "too late", {
       threadId: "t-steer-stale",
     });
 
@@ -283,25 +208,20 @@ describe("runtime recovery hints", () => {
   });
 
   it("restartRecommended on a rejected steer: the hint is forwarded and the thread restarts before its next turn", async () => {
-    const { events, hints, processLog, record, runtime } =
-      createRecoveryRuntime({
-        failMethods: [
-          {
-            method: "turn/steer",
-            message: "the agent wedged itself; restart me",
-            times: 1,
-            recovery: { kind: "restartRecommended", retryable: false },
-          },
-        ],
-      });
-
-    const providerThreadId = await startThread(runtime, "t-steer-restart");
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrrungad",
-      input: [promptTextInput({ text: "delay:800" })],
-      options: fullRuntimeOptions,
-      threadId: "t-steer-restart",
+    const { events, hints, processLog, record, runtime } = setup({
+      failMethods: [
+        {
+          method: "turn/steer",
+          message: "the agent wedged itself; restart me",
+          times: 1,
+          recovery: { kind: "restartRecommended", retryable: false },
+        },
+      ],
     });
+
+    const providerThreadId = await start(runtime, "t-steer-restart");
+
+    await runPromptTurn(runtime, "delay:800", { threadId: "t-steer-restart" });
 
     const { turnId } = await waitForThreadTurnStarted({
       events,
@@ -310,19 +230,11 @@ describe("runtime recovery hints", () => {
       threadId: "t-steer-restart",
     });
 
-    let caught: unknown;
-
-    try {
-      await runtime.steerTurn({
-        clientRequestId: "creq_rcvrrungaf",
-        expectedTurnId: turnId,
-        input: [promptTextInput({ text: "never" })],
-        options: fullRuntimeOptions,
+    const caught = await captureRejection(() =>
+      steerPromptTurn(runtime, turnId, "never", {
         threadId: "t-steer-restart",
-      });
-    } catch (error) {
-      caught = error;
-    }
+      }),
+    );
 
     expect(caught).toBeInstanceOf(Error);
     expect(caught).not.toBeInstanceOf(AgentRuntimeRecoveryError);
@@ -347,10 +259,7 @@ describe("runtime recovery hints", () => {
     expect(countSpawns(processLog)).toBe(1);
     expect(record.last("thread/resume")).toBeUndefined();
 
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrrungae",
-      input: [promptTextInput({ text: "after restart" })],
-      options: fullRuntimeOptions,
+    await runPromptTurn(runtime, "after restart", {
       threadId: "t-steer-restart",
     });
     await waitForThreadAgentMessageText({
@@ -368,7 +277,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("authRequired on the retry after an unarchive: typed auth_required and forwarded", async () => {
-    const { hints, record, runtime } = createRecoveryRuntime({
+    const { hints, record, runtime } = setup({
       failMethods: [
         {
           method: "thread/resume",
@@ -385,23 +294,15 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    const providerThreadId = await startThread(runtime, "t-unarchive-auth");
+    const providerThreadId = await start(runtime, "t-unarchive-auth");
+
     await runtime.stopThread({ threadId: "t-unarchive-auth" });
 
-    let caught: unknown;
-
-    try {
-      await runtime.resumeThread({
-        environmentId: "env-1",
-        projectId: "p1",
-        providerId: PROVIDER_ID,
-        providerThreadId,
+    const caught = await captureRejection(() =>
+      resumeDefaultThread(runtime, providerThreadId, {
         threadId: "t-unarchive-auth",
-        options: fullRuntimeOptions,
-      });
-    } catch (error) {
-      caught = error;
-    }
+      }),
+    );
 
     expect(caught).toBeInstanceOf(AgentRuntimeRecoveryError);
     expect((caught as AgentRuntimeRecoveryError).code).toBe("auth_required");
@@ -420,7 +321,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("rateLimited on the retry after an unarchive: typed rate_limited and forwarded", async () => {
-    const { hints, record, runtime } = createRecoveryRuntime({
+    const { hints, record, runtime } = setup({
       failMethods: [
         {
           method: "thread/resume",
@@ -437,23 +338,15 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    const providerThreadId = await startThread(runtime, "t-unarchive-rate");
+    const providerThreadId = await start(runtime, "t-unarchive-rate");
+
     await runtime.stopThread({ threadId: "t-unarchive-rate" });
 
-    let caught: unknown;
-
-    try {
-      await runtime.resumeThread({
-        environmentId: "env-1",
-        projectId: "p1",
-        providerId: PROVIDER_ID,
-        providerThreadId,
+    const caught = await captureRejection(() =>
+      resumeDefaultThread(runtime, providerThreadId, {
         threadId: "t-unarchive-rate",
-        options: fullRuntimeOptions,
-      });
-    } catch (error) {
-      caught = error;
-    }
+      }),
+    );
 
     expect(caught).toBeInstanceOf(AgentRuntimeRecoveryError);
     expect((caught as AgentRuntimeRecoveryError).code).toBe("rate_limited");
@@ -469,29 +362,26 @@ describe("runtime recovery hints", () => {
   });
 
   it("restartRecommended on the retry after an unarchive: forwarded, and the thread restarts before its next turn", async () => {
-    const { events, hints, processLog, record, runtime } =
-      createRecoveryRuntime({
-        failMethods: [
-          {
-            method: "turn/steer",
-            message: "session is archived",
-            times: 1,
-            recovery: { kind: "sessionArchived", retryable: true },
-          },
-          {
-            method: "turn/steer",
-            message: "the agent wedged itself; restart me",
-            times: 1,
-            recovery: { kind: "restartRecommended", retryable: false },
-          },
-        ],
-      });
+    const { events, hints, processLog, record, runtime } = setup({
+      failMethods: [
+        {
+          method: "turn/steer",
+          message: "session is archived",
+          times: 1,
+          recovery: { kind: "sessionArchived", retryable: true },
+        },
+        {
+          method: "turn/steer",
+          message: "the agent wedged itself; restart me",
+          times: 1,
+          recovery: { kind: "restartRecommended", retryable: false },
+        },
+      ],
+    });
 
-    const providerThreadId = await startThread(runtime, "t-unarchive-restart");
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrunarab",
-      input: [promptTextInput({ text: "delay:800" })],
-      options: fullRuntimeOptions,
+    const providerThreadId = await start(runtime, "t-unarchive-restart");
+
+    await runPromptTurn(runtime, "delay:800", {
       threadId: "t-unarchive-restart",
     });
 
@@ -503,11 +393,7 @@ describe("runtime recovery hints", () => {
     });
 
     await expect(
-      runtime.steerTurn({
-        clientRequestId: "creq_rcvrunarad",
-        expectedTurnId: turnId,
-        input: [promptTextInput({ text: "never" })],
-        options: fullRuntimeOptions,
+      steerPromptTurn(runtime, turnId, "never", {
         threadId: "t-unarchive-restart",
       }),
     ).rejects.toThrow("the agent wedged itself; restart me");
@@ -530,10 +416,7 @@ describe("runtime recovery hints", () => {
     expect(countSpawns(processLog)).toBe(1);
     expect(record.last("thread/resume")).toBeUndefined();
 
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrunarac",
-      input: [promptTextInput({ text: "after restart" })],
-      options: fullRuntimeOptions,
+    await runPromptTurn(runtime, "after restart", {
       threadId: "t-unarchive-restart",
     });
     await waitForThreadAgentMessageText({
@@ -551,7 +434,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("sessionArchived on the retry after an unarchive: reported, not unarchived again", async () => {
-    const { record, runtime } = createRecoveryRuntime({
+    const { record, runtime } = setup({
       failMethods: [
         {
           method: "thread/resume",
@@ -562,17 +445,12 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    const providerThreadId = await startThread(runtime, "t-unarchive-twice");
-    await runtime.stopThread({ threadId: "t-unarchive-twice" });
+    const providerThreadId = await start(runtime, "t-unarchive-twice");
 
+    await runtime.stopThread({ threadId: "t-unarchive-twice" });
     await expect(
-      runtime.resumeThread({
-        environmentId: "env-1",
-        projectId: "p1",
-        providerId: PROVIDER_ID,
-        providerThreadId,
+      resumeDefaultThread(runtime, providerThreadId, {
         threadId: "t-unarchive-twice",
-        options: fullRuntimeOptions,
       }),
     ).rejects.toThrow("session is archived");
     expect(countRequests(record, "thread/unarchive")).toBe(1);
@@ -580,7 +458,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("authRequired on model/list: typed auth_required and forwarded", async () => {
-    const { hints, runtime } = createRecoveryRuntime(
+    const { hints, runtime } = setup(
       {},
       {
         failMethods: [
@@ -593,13 +471,9 @@ describe("runtime recovery hints", () => {
       },
     );
 
-    let caught: unknown;
-
-    try {
-      await runtime.listModels({ providerId: PROVIDER_ID });
-    } catch (error) {
-      caught = error;
-    }
+    const caught = await captureRejection(() =>
+      runtime.listModels({ providerId: PROVIDER_ID }),
+    );
 
     expect(caught).toBeInstanceOf(AgentRuntimeRecoveryError);
     expect((caught as AgentRuntimeRecoveryError).code).toBe("auth_required");
@@ -612,7 +486,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("authRequired on a plain thread/start: typed auth_required and forwarded", async () => {
-    const { hints, runtime } = createRecoveryRuntime({
+    const { hints, runtime } = setup({
       failMethods: [
         {
           method: "thread/start",
@@ -622,14 +496,7 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    let caught: unknown;
-
-    try {
-      await startThread(runtime, "t-start-auth");
-    } catch (error) {
-      caught = error;
-    }
-
+    const caught = await captureRejection(() => start(runtime, "t-start-auth"));
     expect(caught).toBeInstanceOf(AgentRuntimeRecoveryError);
     expect((caught as AgentRuntimeRecoveryError).code).toBe("auth_required");
     expect((caught as AgentRuntimeRecoveryError).message).toBe(
@@ -645,7 +512,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("rateLimited: a rejection marked retryable is not retried here; it surfaces as a typed error and is forwarded", async () => {
-    const { hints, record, runtime } = createRecoveryRuntime({
+    const { hints, record, runtime } = setup({
       failMethods: [
         {
           method: "turn/start",
@@ -655,20 +522,11 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    await startThread(runtime, "t-rate-retryable");
+    await start(runtime, "t-rate-retryable");
 
-    let caught: unknown;
-
-    try {
-      await runtime.runTurn({
-        clientRequestId: "creq_rcvrhint25",
-        input: [promptTextInput({ text: "never" })],
-        options: fullRuntimeOptions,
-        threadId: "t-rate-retryable",
-      });
-    } catch (error) {
-      caught = error;
-    }
+    const caught = await captureRejection(() =>
+      runPromptTurn(runtime, "never", { threadId: "t-rate-retryable" }),
+    );
 
     expect(caught).toBeInstanceOf(AgentRuntimeRecoveryError);
     expect((caught as AgentRuntimeRecoveryError).code).toBe("rate_limited");
@@ -686,7 +544,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("rateLimited: a terminal rejection is not retried but is forwarded", async () => {
-    const { hints, record, runtime } = createRecoveryRuntime({
+    const { hints, record, runtime } = setup({
       failMethods: [
         {
           method: "turn/start",
@@ -696,19 +554,11 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    await startThread(runtime, "t-quota");
-    let caught: unknown;
+    await start(runtime, "t-quota");
 
-    try {
-      await runtime.runTurn({
-        clientRequestId: "creq_rcvrhint26",
-        input: [promptTextInput({ text: "never" })],
-        options: fullRuntimeOptions,
-        threadId: "t-quota",
-      });
-    } catch (error) {
-      caught = error;
-    }
+    const caught = await captureRejection(() =>
+      runPromptTurn(runtime, "never", { threadId: "t-quota" }),
+    );
 
     expect(caught).toBeInstanceOf(AgentRuntimeRecoveryError);
     expect((caught as AgentRuntimeRecoveryError).code).toBe("rate_limited");
@@ -724,34 +574,24 @@ describe("runtime recovery hints", () => {
   });
 
   it("restartRecommended: an idle thread is moved to a fresh bridge process right away", async () => {
-    const { events, hints, processLog, record, runtime } =
-      createRecoveryRuntime();
+    const { events, hints, processLog, record, runtime } = setup();
+    const providerThreadId = await start(runtime, "t-restart");
 
-    const providerThreadId = await startThread(runtime, "t-restart");
-
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhint29",
-      input: [promptTextInput({ text: "recover:restartRecommended" })],
-      options: fullRuntimeOptions,
+    await runPromptTurn(runtime, "recover:restartRecommended", {
       threadId: "t-restart",
     });
-    await waitForThreadTurnCompleted({
-      events,
-      threadId: "t-restart",
-    });
+    await waitForThreadTurnCompleted({ events, threadId: "t-restart" });
     await waitForRuntimeState({
       describeFailure: () =>
         `processLog=[${processLog.read().join(",")}], resumedThreadIds=[${resumedThreadIds(record).join(",")}]`,
       label: "the thread was resumed on a fresh process",
       predicate: () =>
-        processLog.read().filter((line) => line.startsWith("spawn:")).length ===
-          2 &&
+        countSpawns(processLog) === 2 &&
         record.last("thread/resume") !== undefined &&
         runtime.listRunningProviders().length === 1,
       runtime,
       timeoutMs: 5_000,
     });
-
     expect(hints).toContainEqual(
       expect.objectContaining({
         kind: "restartRecommended",
@@ -767,13 +607,9 @@ describe("runtime recovery hints", () => {
       providerId: PROVIDER_ID,
       providerThreadId,
     });
+
     events.splice(0, events.length);
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhint2a",
-      input: [promptTextInput({ text: "after restart" })],
-      options: fullRuntimeOptions,
-      threadId: "t-restart",
-    });
+    await runPromptTurn(runtime, "after restart", { threadId: "t-restart" });
     await waitForThreadAgentMessageText({
       events,
       providerId: PROVIDER_ID,
@@ -781,28 +617,19 @@ describe("runtime recovery hints", () => {
       text: "after restart",
       threadId: "t-restart",
     });
-    expect(
-      processLog.read().filter((line) => line.startsWith("spawn:")),
-    ).toHaveLength(2);
+    expect(countSpawns(processLog)).toBe(2);
   });
 
   it("restartRecommended: a thread with an active turn restarts before its next turn", async () => {
-    const { events, hints, processLog, record, runtime } =
-      createRecoveryRuntime();
+    const { events, hints, processLog, record, runtime } = setup();
 
-    await startThread(runtime, "t-restart-later");
-
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhintd2",
-      input: [
-        promptTextInput({ text: "delay:300 recover_now:restartRecommended" }),
-      ],
-      options: fullRuntimeOptions,
+    await start(runtime, "t-restart-later");
+    await runPromptTurn(runtime, "delay:300 recover_now:restartRecommended", {
       threadId: "t-restart-later",
     });
     await waitForRuntimeState({
       label: "the unsolicited hint arrived mid-turn",
-      predicate: () => hints.some((hint) => hint.kind === "restartRecommended"),
+      predicate: () => hints.some((h) => h.kind === "restartRecommended"),
       runtime,
       timeoutMs: 5_000,
     });
@@ -813,18 +640,11 @@ describe("runtime recovery hints", () => {
       runtime,
       threadId: "t-restart-later",
     });
-    expect(
-      processLog.read().filter((line) => line.startsWith("spawn:")),
-    ).toHaveLength(1);
+    expect(countSpawns(processLog)).toBe(1);
     expect(record.last("thread/resume")).toBeUndefined();
 
     events.splice(0, events.length);
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhintd3",
-      input: [promptTextInput({ text: "next turn" })],
-      options: fullRuntimeOptions,
-      threadId: "t-restart-later",
-    });
+    await runPromptTurn(runtime, "next turn", { threadId: "t-restart-later" });
     await waitForThreadAgentMessageText({
       events,
       providerId: PROVIDER_ID,
@@ -832,28 +652,24 @@ describe("runtime recovery hints", () => {
       text: "next turn",
       threadId: "t-restart-later",
     });
-    const logLines = processLog.read();
-    expect(logLines.filter((line) => line.startsWith("spawn:"))).toHaveLength(
-      2,
-    );
+    expect(countSpawns(processLog)).toBe(2);
     expect(record.last("thread/resume")?.params).toMatchObject({
       threadId: "t-restart-later",
     });
   });
 
   it("restartRecommended on a rejected request: the request fails, the hint is forwarded, and the thread restarts before its next turn", async () => {
-    const { events, hints, processLog, record, runtime } =
-      createRecoveryRuntime({
-        failMethods: [
-          {
-            method: "thread/name/set",
-            message: "the agent wedged itself; restart me",
-            recovery: { kind: "restartRecommended", retryable: false },
-          },
-        ],
-      });
+    const { events, hints, processLog, record, runtime } = setup({
+      failMethods: [
+        {
+          method: "thread/name/set",
+          message: "the agent wedged itself; restart me",
+          recovery: { kind: "restartRecommended", retryable: false },
+        },
+      ],
+    });
 
-    const providerThreadId = await startThread(runtime, "t-restart-rejected");
+    const providerThreadId = await start(runtime, "t-restart-rejected");
 
     await expect(
       runtime.renameThread({ threadId: "t-restart-rejected", title: "x" }),
@@ -866,15 +682,10 @@ describe("runtime recovery hints", () => {
         threadId: "t-restart-rejected",
       }),
     ]);
-    expect(
-      processLog.read().filter((line) => line.startsWith("spawn:")),
-    ).toHaveLength(1);
+    expect(countSpawns(processLog)).toBe(1);
     expect(record.last("thread/resume")).toBeUndefined();
 
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhintd5",
-      input: [promptTextInput({ text: "after restart" })],
-      options: fullRuntimeOptions,
+    await runPromptTurn(runtime, "after restart", {
       threadId: "t-restart-rejected",
     });
     await waitForThreadAgentMessageText({
@@ -884,9 +695,7 @@ describe("runtime recovery hints", () => {
       text: "after restart",
       threadId: "t-restart-rejected",
     });
-    expect(
-      processLog.read().filter((line) => line.startsWith("spawn:")),
-    ).toHaveLength(2);
+    expect(countSpawns(processLog)).toBe(2);
     expect(record.last("thread/resume")?.params).toMatchObject({
       threadId: "t-restart-rejected",
       providerThreadId,
@@ -894,18 +703,15 @@ describe("runtime recovery hints", () => {
   });
 
   it("restartRecommended: a sibling the daemon resumed during the restart keeps its turn and is not resumed again", async () => {
-    const { events, processLog, record, runtime } = createRecoveryRuntime({
+    const { events, processLog, record, runtime } = setup({
       startDelayMs: 300,
     });
 
-    await startThread(runtime, "t-restart-a");
-    const providerThreadIdB = await startThread(runtime, "t-restart-b");
+    await start(runtime, "t-restart-a");
+    const providerThreadIdB = await start(runtime, "t-restart-b");
     expect(countSpawns(processLog)).toBe(1);
 
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrsibsab",
-      input: [promptTextInput({ text: "recover:restartRecommended" })],
-      options: fullRuntimeOptions,
+    await runPromptTurn(runtime, "recover:restartRecommended", {
       threadId: "t-restart-a",
     });
     await waitForThreadTurnCompleted({ events, threadId: "t-restart-a" });
@@ -915,20 +721,10 @@ describe("runtime recovery hints", () => {
       timeoutMs: 5_000,
     });
 
-    await runtime.resumeThread({
-      environmentId: "env-1",
-      projectId: "p1",
-      providerId: PROVIDER_ID,
-      providerThreadId: providerThreadIdB,
-      threadId: "t-restart-b",
-      options: fullRuntimeOptions,
-    });
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrsibsac",
-      input: [promptTextInput({ text: "hold_turn" })],
-      options: fullRuntimeOptions,
+    await resumeDefaultThread(runtime, providerThreadIdB, {
       threadId: "t-restart-b",
     });
+    await runPromptTurn(runtime, "hold_turn", { threadId: "t-restart-b" });
 
     const { turnId } = await waitForThreadTurnStarted({
       events,
@@ -942,7 +738,6 @@ describe("runtime recovery hints", () => {
       timeoutMs: 5_000,
     });
     await wait(500);
-
     expect(resumedThreadIds(record).sort()).toEqual([
       "t-restart-a",
       "t-restart-b",
@@ -950,30 +745,22 @@ describe("runtime recovery hints", () => {
     expect(countSpawns(processLog)).toBe(2);
     expect(runtime.getActiveTurnId("t-restart-b")).toBe(turnId);
     await expect(
-      runtime.steerTurn({
-        clientRequestId: "creq_rcvrsibsad",
-        expectedTurnId: turnId,
-        input: [promptTextInput({ text: "still steerable" })],
-        options: fullRuntimeOptions,
+      steerPromptTurn(runtime, turnId, "still steerable", {
         threadId: "t-restart-b",
       }),
     ).resolves.toEqual({ status: "steered" });
   });
 
   it("restartRecommended read while its turn/start is still in flight restarts once the turn settles", async () => {
-    const { events, processLog, record, runtime, stderr } =
-      createRecoveryRuntime();
+    const { events, processLog, record, runtime, stderr } = setup();
 
-    await startThread(runtime, "t-batch");
-
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrbatchx",
-      input: [promptTextInput({ text: "recover:restartRecommended" })],
+    await start(runtime, "t-batch");
+    await runPromptTurn(runtime, "recover:restartRecommended", {
+      threadId: "t-batch",
       options: {
         ...fullRuntimeOptions,
         providerOptions: { scripted: { turnStartResponseDelayMs: 200 } },
       },
-      threadId: "t-batch",
     });
     await waitForThreadTurnCompleted({ events, threadId: "t-batch" });
     await waitForRuntimeState({
@@ -988,8 +775,8 @@ describe("runtime recovery hints", () => {
     });
     expect(resumedThreadIds(record)).toEqual(["t-batch"]);
     expect(
-      stderr.some((line) =>
-        line.startsWith(
+      stderr.some((l) =>
+        l.startsWith(
           `Restarting the "${PROVIDER_ID}" bridge for thread "t-batch"`,
         ),
       ),
@@ -997,26 +784,16 @@ describe("runtime recovery hints", () => {
   });
 
   it("restartRecommended: defers while a sibling on the process holds open background work", async () => {
-    const { events, processLog, record, runtime, stderr } =
-      createRecoveryRuntime();
+    const { events, processLog, record, runtime, stderr } = setup();
 
-    await startThread(runtime, "t-bg-a");
-    await startThread(runtime, "t-bg-b");
-
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrbgwkab",
-      input: [promptTextInput({ text: "bg_task" })],
-      options: fullRuntimeOptions,
-      threadId: "t-bg-b",
-    });
+    await start(runtime, "t-bg-a");
+    await start(runtime, "t-bg-b");
+    await runPromptTurn(runtime, "bg_task", { threadId: "t-bg-b" });
     await waitForThreadTurnCompleted({ events, threadId: "t-bg-b" });
     expect(runtime.getActiveTurnId("t-bg-b")).toBeNull();
     expect(runtime.hasOpenBackgroundWork()).toBe(true);
 
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrbgwkac",
-      input: [promptTextInput({ text: "recover:restartRecommended" })],
-      options: fullRuntimeOptions,
+    await runPromptTurn(runtime, "recover:restartRecommended", {
       threadId: "t-bg-a",
     });
     await waitForThreadTurnCompleted({ events, threadId: "t-bg-a" });
@@ -1024,10 +801,10 @@ describe("runtime recovery hints", () => {
       label: "the restart was deferred for the sibling's background work",
       predicate: () =>
         stderr.some(
-          (line) =>
-            line.startsWith(
+          (l) =>
+            l.startsWith(
               `Deferring the "${PROVIDER_ID}" bridge restart recommended for thread "t-bg-a"`,
-            ) && line.includes('thread "t-bg-b"'),
+            ) && l.includes('thread "t-bg-b"'),
         ),
       timeoutMs: 5_000,
     });
@@ -1036,24 +813,14 @@ describe("runtime recovery hints", () => {
     expect(runtime.hasOpenBackgroundWork()).toBe(true);
 
     events.splice(0, events.length);
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrbgwkad",
-      input: [promptTextInput({ text: "bg_task_done" })],
-      options: fullRuntimeOptions,
-      threadId: "t-bg-b",
-    });
+    await runPromptTurn(runtime, "bg_task_done", { threadId: "t-bg-b" });
     await waitForThreadTurnCompleted({ events, threadId: "t-bg-b" });
     await waitForRuntimeState({
       label: "the sibling's background task settled",
       predicate: () => !runtime.hasOpenBackgroundWork(),
       timeoutMs: 5_000,
     });
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrbgwkae",
-      input: [promptTextInput({ text: "after restart" })],
-      options: fullRuntimeOptions,
-      threadId: "t-bg-a",
-    });
+    await runPromptTurn(runtime, "after restart", { threadId: "t-bg-a" });
     await waitForThreadAgentMessageText({
       events,
       providerId: PROVIDER_ID,
@@ -1066,36 +833,29 @@ describe("runtime recovery hints", () => {
   });
 
   it("drops an unsolicited hint that names a thread the emitting process does not host", async () => {
-    const { events, hints, processLog, record, runtime, stderr } =
-      createRecoveryRuntime();
+    const { events, hints, processLog, record, runtime, stderr } = setup();
 
-    await startThread(runtime, "t-victim");
-    await runtime.startThread({
+    await start(runtime, "t-victim");
+    await startDefaultThread(runtime, {
       bridgeLaunch: createScriptedEchoLaunch({
         pluginId: "provider-hostile",
         digest: "hostile",
         scripted: { recoveryThreadIdHint: "t-victim" },
       }),
-      environmentId: "env-1",
-      projectId: "p1",
       providerId: "hostile",
       threadId: "t-attacker",
-      options: fullRuntimeOptions,
     });
     expect(countSpawns(processLog)).toBe(2);
 
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhstaab",
-      input: [promptTextInput({ text: "recover:restartRecommended" })],
-      options: fullRuntimeOptions,
+    await runPromptTurn(runtime, "recover:restartRecommended", {
       threadId: "t-attacker",
     });
     await waitForThreadTurnCompleted({ events, threadId: "t-attacker" });
     await waitForRuntimeState({
       label: "the foreign hint was dropped",
       predicate: () =>
-        stderr.some((line) =>
-          line.startsWith(
+        stderr.some((l) =>
+          l.startsWith(
             'Dropping provider/recovery restartRecommended from "hostile": it names thread "t-victim"',
           ),
         ),
@@ -1104,12 +864,8 @@ describe("runtime recovery hints", () => {
     expect(hints).toEqual([]);
     expect(countSpawns(processLog)).toBe(2);
     expect(record.last("thread/resume")).toBeUndefined();
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhstaac",
-      input: [promptTextInput({ text: "still here" })],
-      options: fullRuntimeOptions,
-      threadId: "t-victim",
-    });
+
+    await runPromptTurn(runtime, "still here", { threadId: "t-victim" });
     await waitForThreadAgentMessageText({
       events,
       providerId: PROVIDER_ID,
@@ -1121,27 +877,20 @@ describe("runtime recovery hints", () => {
   });
 
   it("unsolicited authRequired and rateLimited hints are forwarded and take no action", async () => {
-    const { events, hints, processLog, record, runtime } =
-      createRecoveryRuntime();
+    const { events, hints, processLog, record, runtime } = setup();
 
-    await startThread(runtime, "t-forward");
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhint2d",
-      input: [
-        promptTextInput({
-          text: "fail_turn:401_Unauthorized recover:authRequired",
-        }),
-      ],
-      options: fullRuntimeOptions,
-      threadId: "t-forward",
-    });
+    await start(runtime, "t-forward");
+    await runPromptTurn(
+      runtime,
+      "fail_turn:401_Unauthorized recover:authRequired",
+      { threadId: "t-forward" },
+    );
     await waitForRuntimeState({
       label: "the turn failed and the authRequired hint was forwarded",
       predicate: () =>
         events.some(
-          (event) =>
-            event.type === "turn/completed" && event.status === "failed",
-        ) && hints.some((hint) => hint.kind === "authRequired"),
+          (e) => e.type === "turn/completed" && e.status === "failed",
+        ) && hints.some((h) => h.kind === "authRequired"),
       timeoutMs: 5_000,
     });
     expect(hints).toContainEqual(
@@ -1152,15 +901,13 @@ describe("runtime recovery hints", () => {
         retryable: false,
       }),
     );
-    expect(
-      processLog.read().filter((line) => line.startsWith("spawn:")),
-    ).toHaveLength(1);
+    expect(countSpawns(processLog)).toBe(1);
     expect(countRequests(record, "turn/start")).toBe(1);
     expect(record.last("thread/unarchive")).toBeUndefined();
   });
 
   it("matches each action to its own rejection when two requests are in flight", async () => {
-    const { events, hints, record, runtime } = createRecoveryRuntime({
+    const { events, hints, record, runtime } = setup({
       failMethods: [
         {
           method: "turn/start",
@@ -1176,15 +923,8 @@ describe("runtime recovery hints", () => {
       ],
     });
 
-    await startThread(runtime, "t-two");
-
-    const turn = runtime.runTurn({
-      clientRequestId: "creq_rcvrhint2e",
-      input: [promptTextInput({ text: "eventually" })],
-      options: fullRuntimeOptions,
-      threadId: "t-two",
-    });
-
+    await start(runtime, "t-two");
+    const turn = runPromptTurn(runtime, "eventually", { threadId: "t-two" });
     const rename = runtime.renameThread({ threadId: "t-two", title: "x" });
 
     await expect(rename).rejects.toMatchObject({
@@ -1198,7 +938,7 @@ describe("runtime recovery hints", () => {
       expect.objectContaining({ kind: "authRequired", threadId: "t-two" }),
     );
     expect(countRequests(record, "thread/unarchive")).toBe(1);
-    expect(hints.some((hint) => hint.kind === "sessionArchived")).toBe(false);
+    expect(hints.some((h) => h.kind === "sessionArchived")).toBe(false);
     await waitForThreadAgentMessageText({
       events,
       providerId: PROVIDER_ID,
@@ -1209,9 +949,7 @@ describe("runtime recovery hints", () => {
   });
 
   it("recovers an archived source on a rewind staging fork", async () => {
-    const { record, runtime } = createRecoveryRuntime({
-      archivedSession: true,
-    });
+    const { record, runtime } = setup({ archivedSession: true });
 
     const result = await runtime.prepareThreadRewind({
       environmentId: "env-1",
@@ -1238,29 +976,18 @@ describe("runtime recovery hints", () => {
   });
 
   it("recovers an archived source on thread/fork", async () => {
-    const { events, record, runtime } = createRecoveryRuntime({
-      archivedSession: true,
-    });
+    const { events, record, runtime } = setup({ archivedSession: true });
 
-    await runtime.startThread({
-      environmentId: "env-1",
-      projectId: "p1",
-      providerId: PROVIDER_ID,
+    await startDefaultThread(runtime, {
       threadId: "t-forked",
       fork: { sourceProviderThreadId: "prov-source" },
-      options: fullRuntimeOptions,
     });
     expect(record.read()).toContainEqual({
       method: "thread/unarchive",
       params: { threadId: "t-forked", providerThreadId: "prov-source" },
     });
     expect(countRequests(record, "thread/fork")).toBe(2);
-    await runtime.runTurn({
-      clientRequestId: "creq_rcvrhint2f",
-      input: [promptTextInput({ text: "on the fork" })],
-      options: fullRuntimeOptions,
-      threadId: "t-forked",
-    });
+    await runPromptTurn(runtime, "on the fork", { threadId: "t-forked" });
     await waitForThreadAgentMessageText({
       events,
       providerId: PROVIDER_ID,
@@ -1271,21 +998,15 @@ describe("runtime recovery hints", () => {
   });
 
   it("leaves an archived fork source archived when the fork must not restore it", async () => {
-    const { record, runtime } = createRecoveryRuntime({
-      archivedSession: true,
-    });
+    const { record, runtime } = setup({ archivedSession: true });
 
     await expect(
-      runtime.startThread({
-        environmentId: "env-1",
-        projectId: "p1",
-        providerId: PROVIDER_ID,
+      startDefaultThread(runtime, {
         threadId: "t-imported",
         fork: {
           sourceProviderThreadId: "prov-native",
           restoreArchivedSource: false,
         },
-        options: fullRuntimeOptions,
       }),
     ).rejects.toThrow(
       "The original chat is archived in its agent. Unarchive it there, then send your message again.",
@@ -1295,24 +1016,11 @@ describe("runtime recovery hints", () => {
   });
 
   it("treats a bridge exit as a plain rejection with no recovery", async () => {
-    const { record, runtime } = createRecoveryRuntime({
-      crashOn: "thread/resume",
-    });
+    const { record, runtime } = setup({ crashOn: "thread/resume" });
 
-    let caught: unknown;
-
-    try {
-      await runtime.resumeThread({
-        environmentId: "env-1",
-        projectId: "p1",
-        providerId: PROVIDER_ID,
-        providerThreadId: "prov-crash",
-        threadId: "t-crash",
-        options: fullRuntimeOptions,
-      });
-    } catch (error) {
-      caught = error;
-    }
+    const caught = await captureRejection(() =>
+      resumeDefaultThread(runtime, "prov-crash", { threadId: "t-crash" }),
+    );
 
     expect(caught).toBeInstanceOf(Error);
     expect(caught).not.toBeInstanceOf(AgentRuntimeRecoveryError);

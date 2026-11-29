@@ -12,13 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import { comparisonMetas, comparisonPath } from "../compare/comparisons";
-import { getFeatureMeta } from "../features/features";
-import { DownloadButton } from "../landing/download";
-import { GitHubButton } from "../landing/github";
-import { BB_URL } from "../landing/site";
-import { useSiteFooterProductLinks } from "../landing/site-chrome";
-import { SWITCH_GUIDES, TOPIC_GUIDES } from "../landing/site-links";
+import { SiteFooter } from "../landing/site-chrome";
 import { startStory } from "./story";
 
 export const at = (start: number, duration = 0.08) =>
@@ -125,92 +119,6 @@ export function Terminal({
   );
 }
 
-const FOOT_FEATURES = [
-  "claude-code-gui",
-  "codex-gui",
-  "parallel-agents",
-  "mobile-remote-control",
-  "usage-tracking",
-  "voice-coding",
-  "open-source",
-] as const;
-
-function Footer() {
-  const productLinks = useSiteFooterProductLinks();
-
-  return (
-    <footer className="foot" data-scene="footer">
-      <div className="foot-top">
-        <div className="foot-brand">
-          <Mark className="foot-mark" />
-          <p className="foot-tag">The unified interface for coding agents.</p>
-          <div className="foot-get">
-            <DownloadButton size="md" />
-            <GitHubButton iconOnly />
-          </div>
-        </div>
-        <nav className="foot-cols" aria-label="Footer">
-          <div>
-            <p className="foot-head">Product</p>
-            {FOOT_FEATURES.map((slug) => getFeatureMeta(slug))
-              .filter((meta) => meta !== undefined)
-              .map((meta) => (
-                <a href={`/features/${meta.slug}`} key={meta.slug}>
-                  {meta.name}
-                </a>
-              ))}
-            {productLinks.map(({ href, label }) => (
-              <a href={href} key={href}>
-                {label}
-              </a>
-            ))}
-          </div>
-          <div>
-            <p className="foot-head">Guides</p>
-            {comparisonMetas().map((comparison) => (
-              <a href={comparisonPath(comparison.slug)} key={comparison.slug}>
-                {comparison.name}
-              </a>
-            ))}
-            {TOPIC_GUIDES.map((guide) => (
-              <a href={`/guides/${guide.slug}`} key={guide.slug}>
-                {guide.label}
-              </a>
-            ))}
-          </div>
-          <div>
-            <p className="foot-head">Switch to Omnyo</p>
-            {SWITCH_GUIDES.map((guide) => (
-              <a href={`/guides/${guide.slug}`} key={guide.slug}>
-                From {guide.label}
-              </a>
-            ))}
-          </div>
-          <div>
-            <p className="foot-head">Legal</p>
-            <a href="/terms">Terms</a>
-            <a href="/privacy">Privacy</a>
-            <a href="/imprint">Imprint</a>
-            <a href="/cookies">Cookies</a>
-            <button type="button" data-cookie-settings>
-              Cookie settings
-            </button>
-          </div>
-        </nav>
-      </div>
-      <p className="foot-word" aria-hidden="true">
-        omnyo
-      </p>
-      <div className="foot-bottom">
-        <span>
-          Built on <a href={BB_URL}>bb</a> (MIT License)
-        </span>
-        <span>© 2026 Omnyo</span>
-      </div>
-    </footer>
-  );
-}
-
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
 const watchReducedMotion = (notify: () => void) => {
@@ -275,7 +183,7 @@ export function KineticShell({
       )}
       {header}
       <main>{children}</main>
-      <Footer />
+      <SiteFooter variant="home" mark={<Mark className="foot-mark" />} />
     </div>
   );
 }

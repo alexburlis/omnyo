@@ -20,10 +20,7 @@
 }
 
 .fv-dev-servers-restart .fv-dev-servers-restart-you {
-  align-self: flex-end;
   padding: 0.5em 1em;
-  border-radius: 1em;
-  background: var(--fv-select);
   white-space: nowrap;
 }
 
@@ -135,12 +132,10 @@
 }
 
 .fv-dev-servers-restart .fv-dev-servers-restart-composer {
-  display: flex;
   align-items: center;
   justify-content: space-between;
   height: 3.2em;
   padding: 0 1em;
-  border: 1px solid var(--fv-hair);
   border-radius: 0 0 1em 1em;
   background: var(--fv-canvas);
 }
@@ -153,7 +148,6 @@
 }
 
 .fv-dev-servers-restart .fv-dev-servers-restart-cursor {
-  position: absolute;
   top: 16.3em;
   left: 34.3em;
   width: 1.5em;
@@ -161,8 +155,6 @@
   fill: #fff;
   stroke: #111;
   stroke-width: 1.1;
-  stroke-linejoin: round;
-  opacity: 0;
 }
 
 @media (prefers-reduced-motion: no-preference) {

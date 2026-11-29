@@ -37,7 +37,7 @@ export function ignoreSecondaryRelease(event: PointerEvent<HTMLDivElement>) {
 
 function Check() {
   return (
-    <span className="ct-view-menu-check">
+    <span className="absolute right-2 flex items-center">
       <ContextMenu.ItemIndicator>
         <Icon name="Check" aria-hidden className="size-3.5" />
       </ContextMenu.ItemIndicator>
@@ -50,7 +50,9 @@ function InboxViewItems() {
 
   return (
     <>
-      <ContextMenu.Label className="ct-view-menu-label">Show in Inbox</ContextMenu.Label>
+      <ContextMenu.Label className="px-2 py-[5px] text-xs font-medium leading-4 text-muted-foreground">
+        Show in Inbox
+      </ContextMenu.Label>
       {sections.order.map((key) => (
         <ContextMenu.CheckboxItem
           key={key}
@@ -64,7 +66,7 @@ function InboxViewItems() {
           <Check />
         </ContextMenu.CheckboxItem>
       ))}
-      <ContextMenu.Separator className="ct-view-menu-separator" />
+      <ContextMenu.Separator className="h-px my-1 -mx-1 bg-muted" />
       <ContextMenu.CheckboxItem
         className="ct-view-menu-item"
         data-view-option="show-empty"
@@ -74,7 +76,7 @@ function InboxViewItems() {
         Show empty sections
         <Check />
       </ContextMenu.CheckboxItem>
-      <ContextMenu.Separator className="ct-view-menu-separator" />
+      <ContextMenu.Separator className="h-px my-1 -mx-1 bg-muted" />
       <ContextMenu.Item
         className="ct-view-menu-item"
         data-view-option="reset"

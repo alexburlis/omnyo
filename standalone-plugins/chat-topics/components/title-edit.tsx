@@ -141,7 +141,12 @@ export function RenameAlert({ edit }: { edit: InlineTitleEdit }) {
   if (edit.isEditing || edit.error === null) return null;
 
   return (
-    <span role="alert" className="ct-row-alert" title={edit.error} aria-label={edit.error}>
+    <span
+      role="alert"
+      className="inline-flex shrink-0 text-destructive"
+      title={edit.error}
+      aria-label={edit.error}
+    >
       <Icon name="AlertCircle" className="size-3.5" />
     </span>
   );

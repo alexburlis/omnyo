@@ -317,6 +317,23 @@ function ComposerRow({
   );
 }
 
+function TimelineEntry({
+  delay,
+  head,
+  children,
+}: {
+  delay: number;
+  head: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <li className="cmp-message" style={{ animationDelay: `${delay}s` }}>
+      <span className="cmp-message-head">{head}</span>
+      <span className="cmp-message-body">{children}</span>
+    </li>
+  );
+}
+
 function FinishedRow({
   thread,
   delay,
@@ -327,17 +344,21 @@ function FinishedRow({
   children: ReactNode;
 }) {
   return (
-    <li className="cmp-message" style={{ animationDelay: `${delay}s` }}>
-      <span className="cmp-message-head">
-        <HugeiconsIcon
-          icon={CheckmarkCircle02Icon}
-          className="cmp-message-ic"
-        />
-        <ThreadPill title={thread} />
-        <span className="cmp-message-label">finished</span>
-      </span>
-      <span className="cmp-message-body">{children}</span>
-    </li>
+    <TimelineEntry
+      delay={delay}
+      head={
+        <>
+          <HugeiconsIcon
+            icon={CheckmarkCircle02Icon}
+            className="cmp-message-ic"
+          />
+          <ThreadPill title={thread} />
+          <span className="cmp-message-label">finished</span>
+        </>
+      }
+    >
+      {children}
+    </TimelineEntry>
   );
 }
 
@@ -353,17 +374,21 @@ function TimelineMessage({
   children: ReactNode;
 }) {
   return (
-    <li className="cmp-message" style={{ animationDelay: `${delay}s` }}>
-      <span className="cmp-message-head">
-        <HugeiconsIcon
-          icon={label === "Sent to" ? SentIcon : BubbleChatIcon}
-          className="cmp-message-ic"
-        />
-        <span className="cmp-message-label">{label}</span>
-        <ThreadPill title={thread} />
-      </span>
-      <span className="cmp-message-body">{children}</span>
-    </li>
+    <TimelineEntry
+      delay={delay}
+      head={
+        <>
+          <HugeiconsIcon
+            icon={label === "Sent to" ? SentIcon : BubbleChatIcon}
+            className="cmp-message-ic"
+          />
+          <span className="cmp-message-label">{label}</span>
+          <ThreadPill title={thread} />
+        </>
+      }
+    >
+      {children}
+    </TimelineEntry>
   );
 }
 

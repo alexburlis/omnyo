@@ -86,20 +86,6 @@
   color: var(--fv-dim);
 }
 
-.fv-glance-details .fv-gd-files {
-  display: flex;
-  gap: 0.4em;
-}
-
-.fv-glance-details .fv-gd-files span {
-  padding: 0.15em 0.55em;
-  border: 1px solid var(--fv-seam);
-  border-radius: 0.45em;
-  font-family: var(--fv-mono);
-  font-size: 0.68em;
-  color: var(--fv-soft);
-}
-
 .fv-glance-details .fv-gd-proof {
   display: flex;
   flex-direction: column;
@@ -235,12 +221,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fv-glance-details *,
-  .fv-glance-details *::before,
-  .fv-glance-details *::after {
-    animation: none !important;
-  }
-
   .fv-glance-details .fv-gd-toggle svg {
     transform: rotate(90deg);
   }

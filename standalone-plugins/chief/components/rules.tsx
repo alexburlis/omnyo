@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRpc } from "@omnyo/plugin-sdk/app";
+import { Button } from "@omnyo/shared-ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@omnyo/shared-ui/dropdown-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { toast } from "sonner";
 import type { DeckView, RuleView, rpcContract } from "../lib/contract.ts";
 import { levelLine, ruleLowerings, ruleText, usageText, type RuleLowering } from "./chief-logic.ts";
-import { Button } from "./ui/button.tsx";
-import { Menu, MenuItem } from "./ui/menu.tsx";
 import { useChiefChanged } from "./use-chief-changed.ts";
 import { errorText, useLoaded } from "./use-loaded.ts";
 
@@ -74,13 +80,32 @@ function RuleRow({ rule, onChanged }: { rule: RuleView; onChanged: () => void })
       </div>
       {lowerings.length === 0 ? null : (
         <div ref={menu}>
-          <Menu label={`Options for the rule about ${rule.cue}`} restoreFocus={choice === null}>
-            {lowerings.map((change) => (
-              <MenuItem key={change} disabled={busy} onSelect={() => setChoice(change)}>
-                {LOWERING_LABEL[change]}
-              </MenuItem>
-            ))}
-          </Menu>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0"
+                aria-label={`Options for the rule about ${rule.cue}`}
+              >
+                <Icon name="MoreHorizontal" className="size-4" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              sideOffset={4}
+              onCloseAutoFocus={(event) => {
+                if (choice !== null) event.preventDefault();
+              }}
+              className="min-w-52"
+            >
+              {lowerings.map((change) => (
+                <DropdownMenuItem key={change} disabled={busy} onSelect={() => setChoice(change)}>
+                  {LOWERING_LABEL[change]}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       )}
       {choice === null ? null : (

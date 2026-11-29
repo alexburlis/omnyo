@@ -79,14 +79,6 @@
   background: var(--accent);
   color: var(--accent-foreground);
 }
-.ct-task-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0 12px 8px;
-  padding: 7px 0 4px;
-  border-radius: var(--radius-md);
-  background: color-mix(in oklab, var(--foreground) 4%, transparent);
-}
 .ct-task-metric {
   min-width: 0;
   padding-inline: 10px;
@@ -211,12 +203,6 @@
   transform: rotate(90deg);
 }
 .ct-task-name strong,
-.ct-task-process-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .ct-task-name strong {
   font-weight: 550;
 }
@@ -268,26 +254,15 @@
 .ct-task-preference input:checked::after {
   transform: translateX(11px);
 }
-.ct-task-overview-compact {
-  position: static;
-  width: 100%;
-  height: min(460px, 75dvh);
-  border: 0;
-  box-shadow: none;
-  animation: none;
-}
-.ct-task-drawer {
-  padding: 0;
-}
 @media (pointer: coarse) {
   .ct-task-chat-title,
   .ct-task-preference {
     min-height: 44px;
   }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ct-task-preference input::after {
-    transition: none;
+
+  .ct-task-toggle {
+    width: 44px;
+    height: 44px;
   }
 }
 @keyframes ct-task-overview-in {
@@ -298,17 +273,6 @@
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ct-task-overview {
-    animation: none;
-  }
-}
-@media (pointer: coarse) {
-  .ct-task-toggle {
-    width: 44px;
-    height: 44px;
   }
 }
 
@@ -323,6 +287,14 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .ct-task-preference input::after {
+    transition: none;
+  }
+
+  .ct-task-overview {
+    animation: none;
+  }
+
   .ct-task-overview[data-state="closed"] {
     animation-duration: 0s;
   }

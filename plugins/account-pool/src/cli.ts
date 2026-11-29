@@ -3,6 +3,9 @@ import {
   PluginCliError,
   cliCommand,
   defineCli,
+  experimental_cliJsonOption,
+  experimental_cliOutput,
+  experimental_withCliError,
   type PluginApi,
   type PluginCliResult,
 } from "@omnyo/plugin-sdk";
@@ -42,11 +45,6 @@ const DESCRIPTION = [
   "When this Omnyo server runs inside another Omnyo server's thread, parent proxy routes its pooled traffic through that parent; isolate neutralises the inherited routing.",
   "Reorder includes every account for the provider and changes the next failover sequence; existing conversations stay pinned.",
 ].join("\n");
-
-const JSON_OPTION = {
-  type: "boolean",
-  description: "Emit machine-readable JSON",
-} as const;
 
 const PROVIDER_OPTION = {
   type: "enum",
@@ -246,22 +244,42 @@ function parseConfigUpdate(
   );
 }
 
-function json(value: object): string {
-  return `${JSON.stringify(value, null, 2)}\n`;
-}
-
-async function attempt(
+function attempt(
   work: () => Promise<PluginCliResult>,
 ): Promise<PluginCliResult> {
-  try {
-    return await work();
-  } catch (error) {
-    if (error instanceof PluginCliError) throw error;
-    throw new PluginCliError(
-      error instanceof Error ? error.message : String(error),
-      { code: "pool_command_failed" },
-    );
-  }
+  return experimental_withCliError(work, { code: "pool_command_failed" });
+}
+
+function cliOut(
+  jsonFlag: boolean | undefined,
+  data: unknown,
+  text: () => string,
+): PluginCliResult {
+  return experimental_cliOutput(data, { json: jsonFlag, text });
+}
+
+function accountIdCommand(
+  summary: string,
+  runAction: (
+    id: string,
+    jsonFlag: boolean | undefined,
+  ) => Promise<PluginCliResult>,
+  options?: { aliases?: readonly string[] },
+) {
+  return cliCommand({
+    summary,
+    ...(options?.aliases ? { aliases: options.aliases } : {}),
+    positionals: [ACCOUNT_ID_POSITIONAL],
+    options: { json: experimental_cliJsonOption },
+    run: (input) =>
+      attempt(async () => {
+        const { id } = accountIdInputSchema.parse({
+          id: input.positionals.id,
+        });
+
+        return runAction(id, input.options.json);
+      }),
+  });
 }
 
 export function registerPoolCli(
@@ -284,21 +302,18 @@ export function registerPoolCli(
 
     const started = await codexLogin.start(target);
 
-    return {
-      exitCode: 0,
-      stdout: asJson
-        ? json({ ok: true, login: started })
-        : `${[
-            "Open this URL to sign in to Codex:",
-            started.verificationUri,
-            "",
-            `Enter this code: ${started.userCode}`,
-            `Session ID: ${started.sessionId}`,
-            "",
-            "After authorizing, wait for the login to be saved with:",
-            `omnyo pool account login-poll --session ${started.sessionId}`,
-          ].join("\n")}\n`,
-    };
+    return cliOut(asJson, { ok: true, login: started }, () =>
+      [
+        "Open this URL to sign in to Codex:",
+        started.verificationUri,
+        "",
+        `Enter this code: ${started.userCode}`,
+        `Session ID: ${started.sessionId}`,
+        "",
+        "After authorizing, wait for the login to be saved with:",
+        `omnyo pool account login-poll --session ${started.sessionId}`,
+      ].join("\n"),
+    );
   }
 
   api.cli.register(
@@ -347,7 +362,7 @@ export function registerPoolCli(
               description:
                 "Failover position; lower numbers run first, ties keep the order added",
             },
-            json: JSON_OPTION,
+            json: experimental_cliJsonOption,
           },
           constraints: [{ kind: "exactly-one", options: ["login", "api-key"] }],
           run: (input) =>
@@ -375,12 +390,11 @@ export function registerPoolCli(
 
               const account = await operations.add(parsed);
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Added ${account.label} (${account.id}).\n`,
-              };
+              return cliOut(
+                input.options.json,
+                { ok: true, account },
+                () => `Added ${account.label} (${account.id}).`,
+              );
             }),
         }),
         "account login": cliCommand({
@@ -390,7 +404,7 @@ export function registerPoolCli(
             "Prints the Codex device step and exits. Finish it with `omnyo pool account login-poll`. Sign in to the same ChatGPT account and workspace.",
           aliases: ["account relogin", "account reauth"],
           positionals: [ACCOUNT_ID_POSITIONAL],
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           run: (input) =>
             attempt(async () => {
               const { id } = accountIdInputSchema.parse({
@@ -418,7 +432,10 @@ export function registerPoolCli(
           summary: "Wait for a Codex device-code login to complete",
           description:
             "Blocks until the Codex authorization finishes, fails, or the invocation is cancelled.",
-          options: { session: SESSION_OPTION, json: JSON_OPTION },
+          options: {
+            session: SESSION_OPTION,
+            json: experimental_cliJsonOption,
+          },
           run: (input, ctx) =>
             attempt(async () => {
               const parsed = codexLoginPollInputSchema.parse({
@@ -452,12 +469,12 @@ export function registerPoolCli(
                   }
 
                   if (result.status === "complete") {
-                    return {
-                      exitCode: 0,
-                      stdout: input.options.json
-                        ? json({ ok: true, account: result.account })
-                        : `Signed in ${result.account.label} (${result.account.id}).\n`,
-                    };
+                    return cliOut(
+                      input.options.json,
+                      { ok: true, account: result.account },
+                      () =>
+                        `Signed in ${result.account.label} (${result.account.id}).`,
+                    );
                   }
 
                   if (result.status === "error") {
@@ -478,96 +495,69 @@ export function registerPoolCli(
           summary: "List pool accounts and observed quota",
           aliases: ["account ls"],
           suggestFor: ["accounts", "list", "ls"],
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           run: (input) =>
             attempt(async () => {
               const accounts = await operations.list();
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ accounts })
-                  : `${formatAccounts(accounts)}\n`,
-              };
+              return cliOut(input.options.json, { accounts }, () =>
+                formatAccounts(accounts),
+              );
             }),
         }),
-        "account remove": cliCommand({
-          summary: "Remove an account and its secret token file",
-          aliases: ["account rm", "account delete"],
-          positionals: [ACCOUNT_ID_POSITIONAL],
-          options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
+        "account remove": accountIdCommand(
+          "Remove an account and its secret token file",
+          async (id, asJson) => {
+            if (!(await operations.remove(id))) {
+              throw new PluginCliError(`Account ${id} does not exist.`, {
+                code: "account_not_found",
               });
+            }
 
-              if (!(await operations.remove(id))) {
-                throw new PluginCliError(`Account ${id} does not exist.`, {
-                  code: "account_not_found",
-                });
-              }
+            return cliOut(
+              asJson,
+              { ok: true, removed: id },
+              () => `Removed ${id}.`,
+            );
+          },
+          { aliases: ["account rm", "account delete"] },
+        ),
+        "account enable": accountIdCommand(
+          "Enable an account",
+          async (id, asJson) => {
+            const account = await operations.enable(id);
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, removed: id })
-                  : `Removed ${id}.\n`,
-              };
-            }),
-        }),
-        "account enable": cliCommand({
-          summary: "Enable an account",
-          positionals: [ACCOUNT_ID_POSITIONAL],
-          options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
+            if (account === null) {
+              throw new PluginCliError(`Account ${id} does not exist.`, {
+                code: "account_not_found",
               });
+            }
 
-              const account = await operations.enable(id);
+            return cliOut(
+              asJson,
+              { ok: true, account },
+              () => `Enabled ${id}.`,
+            );
+          },
+        ),
+        "account disable": accountIdCommand(
+          "Disable an account",
+          async (id, asJson) => {
+            const account = await operations.disable(id);
 
-              if (account === null) {
-                throw new PluginCliError(`Account ${id} does not exist.`, {
-                  code: "account_not_found",
-                });
-              }
-
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Enabled ${id}.\n`,
-              };
-            }),
-        }),
-        "account disable": cliCommand({
-          summary: "Disable an account",
-          positionals: [ACCOUNT_ID_POSITIONAL],
-          options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
+            if (account === null) {
+              throw new PluginCliError(`Account ${id} does not exist.`, {
+                code: "account_not_found",
               });
+            }
 
-              const account = await operations.disable(id);
-
-              if (account === null) {
-                throw new PluginCliError(`Account ${id} does not exist.`, {
-                  code: "account_not_found",
-                });
-              }
-
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Disabled ${id}.\n`,
-              };
-            }),
-        }),
+            return cliOut(
+              asJson,
+              { ok: true, account },
+              () => `Disabled ${id}.`,
+            );
+          },
+        ),
         "account priority": cliCommand({
           summary: "Set an account's position in the failover priority order",
           positionals: [
@@ -578,7 +568,7 @@ export function registerPoolCli(
               required: true,
             },
           ],
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           run: (input) =>
             attempt(async () => {
               const raw = input.positionals.priority;
@@ -606,12 +596,11 @@ export function registerPoolCli(
                 });
               }
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Set ${account.label} priority to ${account.priority}.\n`,
-              };
+              return cliOut(
+                input.options.json,
+                { ok: true, account },
+                () => `Set ${account.label} priority to ${account.priority}.`,
+              );
             }),
         }),
         "account reorder": cliCommand({
@@ -631,7 +620,7 @@ export function registerPoolCli(
               variadic: true,
             },
           ],
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           run: (input) =>
             attempt(async () => {
               const parsed = accountReorderInputSchema.parse({
@@ -641,38 +630,30 @@ export function registerPoolCli(
 
               await operations.reorder(parsed.provider, parsed.accountIds);
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({
-                      ok: true,
-                      provider: parsed.provider,
-                      accountIds: parsed.accountIds,
-                    })
-                  : `Updated ${parsed.provider} account order.\n`,
-              };
+              return cliOut(
+                input.options.json,
+                {
+                  ok: true,
+                  provider: parsed.provider,
+                  accountIds: parsed.accountIds,
+                },
+                () => `Updated ${parsed.provider} account order.`,
+              );
             }),
         }),
-        "account reset-credits": cliCommand({
-          summary: "List this Codex account's reset credits without using one",
-          positionals: [ACCOUNT_ID_POSITIONAL],
-          options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
-              });
+        "account reset-credits": accountIdCommand(
+          "List this Codex account's reset credits without using one",
+          async (id, asJson) => {
+            const result = await hub.codexResetCredits(id);
 
-              const result = await hub.codexResetCredits(id);
-
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json(result)
-                  : `${result.availableCount} resets available for ${id}.\n${result.credits.map((credit) => `${credit.id}\t${credit.status}\t${credit.expiresAt ?? "-"}`).join("\n")}\n`,
-              };
-            }),
-        }),
+            return cliOut(
+              asJson,
+              result,
+              () =>
+                `${result.availableCount} resets available for ${id}.\n${result.credits.map((credit) => `${credit.id}\t${credit.status}\t${credit.expiresAt ?? "-"}`).join("\n")}`,
+            );
+          },
+        ),
         "account reset": cliCommand({
           summary:
             "Use one Codex reset; requires explicit confirmation and an idempotent request UUID",
@@ -680,7 +661,7 @@ export function registerPoolCli(
             "This consumes an existing reset credit. After an uncertain failure, retry the identical account, credit and --request-id. No purchases or checkout.",
           positionals: [ACCOUNT_ID_POSITIONAL],
           options: {
-            json: JSON_OPTION,
+            json: experimental_cliJsonOption,
             confirm: {
               type: "boolean",
               description: "Confirm consumption of one existing reset credit",
@@ -713,57 +694,43 @@ export function registerPoolCli(
 
               const result = await hub.codexRedeemReset(parsed);
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json(result)
-                  : `${result.code}\n${result.usageRefreshError === null ? "" : `${result.usageRefreshError}\n`}`,
-              };
+              return cliOut(
+                input.options.json,
+                result,
+                () =>
+                  `${result.code}${result.usageRefreshError === null ? "" : `\n${result.usageRefreshError}`}`,
+              );
             }),
         }),
-        "account refresh": cliCommand({
-          summary:
-            "Refresh one account's observed usage; retries an errored OAuth login and clears the error on success",
-          positionals: [ACCOUNT_ID_POSITIONAL],
-          options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
+        "account refresh": accountIdCommand(
+          "Refresh one account's observed usage; retries an errored OAuth login and clears the error on success",
+          async (id, asJson) => {
+            const account = await operations.refreshUsage(id);
+
+            if (account === null) {
+              throw new PluginCliError("Account not found.", {
+                code: "account_not_found",
               });
+            }
 
-              const account = await operations.refreshUsage(id);
-
-              if (account === null) {
-                throw new PluginCliError("Account not found.", {
-                  code: "account_not_found",
-                });
-              }
-
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : account.error === null
-                    ? `Refreshed usage for ${id}.\n`
-                    : `Account ${id} is still in error: ${account.error}\n`,
-              };
-            }),
-        }),
+            return cliOut(asJson, { ok: true, account }, () =>
+              account.error === null
+                ? `Refreshed usage for ${id}.`
+                : `Account ${id} is still in error: ${account.error}`,
+            );
+          },
+        ),
         telemetry: cliCommand({
           summary:
             "Report observed account throughput and quota windows over 30 days",
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           run: () =>
-            attempt(async () => ({
-              exitCode: 0,
-              stdout: json(telemetry.report(null)),
-            })),
+            attempt(async () => cliOut(true, telemetry.report(null), () => "")),
         }),
         status: cliCommand({
           summary: "Show hub, machine token, routing, and account status",
           suggestFor: ["info", "hub"],
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           run: (input) =>
             attempt(async () => {
               const [poolStatus, routedThreadsWithoutLocalLogin] =
@@ -777,12 +744,9 @@ export function registerPoolCli(
                 routedThreadsWithoutLocalLogin,
               };
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json(status)
-                  : `${formatStatus(status)}\n`,
-              };
+              return cliOut(input.options.json, status, () =>
+                formatStatus(status),
+              );
             }),
         }),
         routing: cliCommand({
@@ -800,7 +764,7 @@ export function registerPoolCli(
               aliases: ["disable"],
               description: "Disable pooled routing instead of enabling it",
             },
-            json: JSON_OPTION,
+            json: experimental_cliJsonOption,
           },
           run: (input) =>
             attempt(async () => {
@@ -811,31 +775,30 @@ export function registerPoolCli(
 
               await operations.setRouting(parsed.provider, parsed.enabled);
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({
-                      ok: true,
-                      provider: parsed.provider,
-                      enabled: parsed.enabled,
-                    })
-                  : `${parsed.enabled ? "Enabled" : "Disabled"} ${parsed.provider} Account Pooler routing.\n`,
-              };
+              return cliOut(
+                input.options.json,
+                {
+                  ok: true,
+                  provider: parsed.provider,
+                  enabled: parsed.enabled,
+                },
+                () =>
+                  `${parsed.enabled ? "Enabled" : "Disabled"} ${parsed.provider} Account Pooler routing.`,
+              );
             }),
         }),
         config: cliCommand({
           summary: "Show Account Pooler routing configuration",
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           run: (input) =>
             attempt(async () => {
               const current = config.get();
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, config: current })
-                  : `${formatConfig(current)}\n`,
-              };
+              return cliOut(
+                input.options.json,
+                { ok: true, config: current },
+                () => formatConfig(current),
+              );
             }),
         }),
         "config set": cliCommand({
@@ -854,7 +817,7 @@ export function registerPoolCli(
               required: true,
             },
           ],
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           run: (input) =>
             attempt(async () => {
               const next = await config.set(
@@ -864,12 +827,11 @@ export function registerPoolCli(
                 ),
               );
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, config: next })
-                  : `${formatConfig(next)}\n`,
-              };
+              return cliOut(
+                input.options.json,
+                { ok: true, config: next },
+                () => formatConfig(next),
+              );
             }),
         }),
         parent: cliCommand({
@@ -882,7 +844,7 @@ export function registerPoolCli(
                 "proxy routes pooled traffic through the parent; isolate neutralises the inherited routing. Omit to report the detected parent",
             },
           ],
-          options: { json: JSON_OPTION },
+          options: { json: experimental_cliJsonOption },
           run: (input) =>
             attempt(async () => {
               const mode = input.positionals.mode;
@@ -890,23 +852,22 @@ export function registerPoolCli(
               if (mode === undefined) {
                 const status = await operations.status();
 
-                return {
-                  exitCode: 0,
-                  stdout: input.options.json
-                    ? json({ ok: true, parent: status.parent })
-                    : `${formatParent(status.parent)}\n`,
-                };
+                return cliOut(
+                  input.options.json,
+                  { ok: true, parent: status.parent },
+                  () => formatParent(status.parent),
+                );
               }
 
               const parentMode = parentModeSchema.parse(mode);
               const next = await config.set({ parentMode });
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, parentMode: next.parentMode })
-                  : `Set the Account Pooler parent mode to ${next.parentMode}.\n`,
-              };
+              return cliOut(
+                input.options.json,
+                { ok: true, parentMode: next.parentMode },
+                () =>
+                  `Set the Account Pooler parent mode to ${next.parentMode}.`,
+              );
             }),
         }),
         "token rotate": cliCommand({
@@ -923,7 +884,7 @@ export function registerPoolCli(
               description:
                 "Enrolled machine name or host ID from `omnyo pool status`",
             },
-            json: JSON_OPTION,
+            json: experimental_cliJsonOption,
           },
           run: (input) =>
             attempt(async () => {
@@ -933,12 +894,12 @@ export function registerPoolCli(
 
               const token = await operations.rotateToken(machine);
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, token })
-                  : `Rotated the Account Pooler token for ${token.hostName ?? token.hostId}.\n`,
-              };
+              return cliOut(
+                input.options.json,
+                { ok: true, token },
+                () =>
+                  `Rotated the Account Pooler token for ${token.hostName ?? token.hostId}.`,
+              );
             }),
         }),
         bypass: cliCommand({
@@ -956,7 +917,7 @@ export function registerPoolCli(
               aliases: ["disable"],
               description: "Restore pooled routing for the thread",
             },
-            json: JSON_OPTION,
+            json: experimental_cliJsonOption,
           },
           run: (input, ctx) =>
             attempt(async () => {
@@ -986,16 +947,16 @@ export function registerPoolCli(
                 parsed.bypassed,
               );
 
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({
-                      ok: true,
-                      threadId: result.threadId,
-                      bypassed: result.bypassed,
-                    })
-                  : `${result.bypassed ? "Enabled" : "Disabled"} Account Pooler bypass for ${result.threadId}.\n`,
-              };
+              return cliOut(
+                input.options.json,
+                {
+                  ok: true,
+                  threadId: result.threadId,
+                  bypassed: result.bypassed,
+                },
+                () =>
+                  `${result.bypassed ? "Enabled" : "Disabled"} Account Pooler bypass for ${result.threadId}.`,
+              );
             }),
         }),
       },

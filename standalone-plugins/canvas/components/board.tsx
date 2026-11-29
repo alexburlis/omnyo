@@ -66,7 +66,9 @@ export function BoardCanvas({
       initialFit={initialBoardViewport}
       empty={
         board.nodes.length === 0 ? (
-          <div className="cnv-empty">The agent will build the board here.</div>
+          <div className="absolute inset-0 grid place-items-center text-muted-foreground pointer-events-none">
+            The agent will build the board here.
+          </div>
         ) : null
       }
       showMinimap={board.nodes.length > 0}

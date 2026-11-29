@@ -2,7 +2,6 @@ import { canonicalAcpConfigOptionIdV1 } from "../session/legacy-config-option-id
 import {
   isStandaloneBuiltinCompactCommand,
   pendingInteractionResolutionSchema,
-  reasoningEffortsForLevels,
   THREAD_PROVIDER_COMMANDS_STATE_KIND,
   THREAD_SESSION_OPTIONS_STATE_KIND,
   userQuestionPendingInteractionResolutionSchema,
@@ -14,7 +13,6 @@ import type {
   PermissionMode,
   PromptInput,
   PromptMode,
-  ReasoningLevel,
   SessionOptionSelections,
   ThreadSessionOption,
 } from "@omnyo/domain";
@@ -28,7 +26,6 @@ import {
   BRIDGE_NOTIFICATION_METHODS,
   PROVIDER_BRIDGE_PROTOCOL_VERSION,
   THREAD_DELTA_GRAMMAR_V3,
-  THREAD_DELTA_NOTIFICATION_METHOD,
 } from "@omnyo/provider-bridge-protocol";
 import type {
   BridgeExecutionOptions,
@@ -37,51 +34,27 @@ import type {
 } from "@omnyo/provider-bridge-protocol";
 import {
   PROVIDER_TOOL_CALL_CANCELLED_METHOD,
-  BridgeRecoveryError,
-  bridgeRequestEnvelopeSchema,
-  createBridgeIo,
-  createBridgeLineHandler,
-  decodeBridgeJsonRpcResponse,
+  createBridgeRuntime,
   decodeToolCallResponsePayload,
-  experimental_defineProviderBridge,
   mimeTypeFromExtension,
-  runBridgeRequest,
+  type BridgeToolCallContent,
+  type BridgeToolCallImage,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
-import type {
-  BridgeJsonRpcResponse,
-  BridgeToolCallContent,
-  BridgeToolCallImage,
-} from "@omnyo/provider-bridge-protocol/bridge-kit";
-import { execPortableFile } from "@omnyo/process-utils";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import type { AcpMaintenanceDialect } from "@omnyo/provider-bridge-protocol/acp/provider-maintenance";
 import { promises as fs } from "node:fs";
-import { createServer, type Server, type Socket } from "node:net";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   ACP_COMPACTION_COMPLETED_METHOD,
   ACP_COMPACTION_STARTED_METHOD,
-  ACP_DEFAULT_MODEL_ID,
-  ACP_FS_WRITE_METHOD,
   ACP_TURN_COMPLETED_METHOD,
   ACP_TURN_STARTED_METHOD,
   ACP_UPDATE_METHOD,
   ACP_WARNING_METHOD,
   acpBridgeCommandSchema,
   type AcpBridgeCommand,
-  type AcpBridgeNativeReasoning,
-  type AcpBridgePermissionCli,
-  type AcpBridgeReasoningCli,
-  acpBridgeCommandMethodValues,
 } from "../bridge-protocol.js";
 import {
   createAcpDeltaTranslator,
@@ -96,8 +69,6 @@ import {
   type AcpDialect,
 } from "../dialect.js";
 import { isOmnyoBridgeToolPermission } from "./omnyo-bridge-permission.js";
-import type { AcpMaintenanceDialect } from "@omnyo/provider-bridge-protocol/acp/provider-maintenance";
-import { describeAcpSignIn } from "../auth-guidance.js";
 import { planAcpElicitation } from "../elicitation.js";
 import {
   buildAcpPermissionInteractionPayload,
@@ -107,7 +78,6 @@ import {
   buildAcpModelListParams,
   buildAcpModelSelectionParams,
   buildAcpSessionParams,
-  type AcpAgentCommandParam,
   type AcpModelListParams,
   type AcpSessionParams,
   type AcpSkillRoot,
@@ -120,10 +90,8 @@ import {
   getAcpProviderUsage,
 } from "@omnyo/provider-bridge-protocol/acp/provider-maintenance";
 import {
-  type AcpConfigOption,
   acpConfigStateResultSchema,
   acpPromptResultSchema,
-  acpReadTextFileParamsSchema,
   acpRequestPermissionParamsSchema,
   acpSessionForkResultSchema,
   acpSessionNewResultSchema,
@@ -131,16 +99,14 @@ import {
   acpAgentMessageChunkUpdateSchema,
   extractAcpContentText,
   acpUsageUpdateSchema,
-  type AcpConfigStateResult,
+  type AcpConfigOption,
   type AcpSessionModels,
   type AcpUsageUpdate,
   acpStopReasonSchema,
-  acpWriteTextFileParamsSchema,
   type AcpContentBlock,
   type AcpPermissionOption,
 } from "../wire.js";
 import {
-  ACP_CORE_CLIENT_REQUEST_METHODS,
   AcpAgentResponseError,
   createAcpAgentConnection,
   requestAcpInitialize,
@@ -150,18 +116,14 @@ import {
 import { createAntigravityStreamConnection } from "./antigravity-stream-connection.js";
 import {
   ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS,
-  antigravityExecutionModeForPolicy,
-  buildAntigravityModelCatalog,
   buildAntigravityOrchestratorAcpConfigOptions,
   isAntigravityOrchestratorModelId,
   readAntigravityCliOrchestratorDefaults,
   resolveAntigravityOrchestratorLaunchConfig,
-  type AntigravityCatalogSnapshot,
   type ResolvedAntigravityOrchestratorLaunchConfig,
 } from "../antigravity-orchestrator.js";
 import { buildAcpAgentEnv } from "./agent-env.js";
 import type { AcpAgentCapabilities } from "../client/capabilities.js";
-import { ACP_RESOURCE_NOT_FOUND_CODE } from "../client/acp-client.js";
 import {
   createAcpSessionModel,
   type AcpSessionModel,
@@ -178,27 +140,45 @@ import {
   revokeCursorSessionMcpServer,
   type CursorMcpApproval,
 } from "@omnyo/provider-bridge-protocol/acp/cursor-mcp-approval";
+import { splitPrimaryModels } from "./model-catalog.js";
 import {
-  buildAgentModelCatalog,
-  buildAcpNativeReasoningSupport,
-  buildModelCatalogFromConfigOptions,
-  buildModelCatalogFromSessionModels,
-  acpNativeReasoningLevelToValue,
-  findAcpFastConfigOption,
-  findAcpModelConfigOption,
-  findAcpThoughtLevelConfigOption,
-  parseAgentModelLines,
-  splitPrimaryModels,
-  type AcpNativeModelSupport,
-  type AgentModelCatalog,
-} from "./model-catalog.js";
-import {
-  ACP_BRIDGE_MCP_SERVER_NAME,
-  buildAcpMcpServerConfig,
-  dynamicToolBridgeRequestSchema,
   runAcpDynamicToolMcpServer,
   type AcpMcpServerConfig,
 } from "@omnyo/provider-bridge-protocol/acp/tool-proxy-mcp";
+import {
+  authenticateAcpAgent,
+  isAcpAuthRequiredResponse,
+  withAcpAuthRequiredRecovery,
+  withAcpSignInGuidance,
+} from "./auth-recovery.js";
+import {
+  ACP_FS_WRITE_METHOD,
+  handleFsReadTextFile,
+  handleFsWriteTextFile,
+} from "./client-fs.js";
+import { createDynamicToolBridgeManager } from "./dynamic-tool-bridge.js";
+import {
+  ACP_DEFAULT_MODEL,
+  applyConfiguredReasoningToModel,
+  applyConfiguredReasoningToModels,
+  getCachedAntigravityCatalog,
+  loadAgentModelCatalog,
+  loadDeclaredSessionOptions,
+  loadSessionDiscoveredModels,
+  permissionCliArgsForMode,
+  resolveAgentLaunchArgs,
+  selectedModelIdFromSelection,
+} from "./model-discovery.js";
+import {
+  ACP_SESSION_CONFIG_TIMEOUT_MS,
+  acpNativeModelDrifted,
+  antigravityNativeModeDrifted,
+  isLostSessionError,
+  scheduleRebuildIfSessionLost,
+  selectAcpNativeModel,
+  syncAntigravityNativeMode,
+  type AcpNativeConfigState,
+} from "./native-config.js";
 
 interface AcpSessionPolicy {
   permissionMode: PermissionMode;
@@ -216,11 +196,6 @@ interface AcpPendingTurnInput {
   input: PromptInput[];
   requestId: AcpBridgeRequestId | null;
   options: BridgeExecutionOptions;
-}
-
-interface AcpNativeConfigState {
-  configOptions: readonly AcpConfigOption[] | undefined;
-  models: AcpSessionModels | undefined;
 }
 
 type AcpSessionRebuildCause = "cancel-error" | "lost-session";
@@ -282,15 +257,6 @@ const sessionsByOmnyoThreadId = new Map<string, AcpThreadSession>();
 
 const omnyoThreadIdByProviderThreadId = new Map<string, string>();
 
-const pendingRuntimeRequests = new Map<
-  number,
-  (response: BridgeJsonRpcResponse) => void
->();
-
-let runtimeRequestIdCounter = 0;
-
-let dynamicToolBridgePromise: Promise<AcpDynamicToolBridge> | null = null;
-
 const THREAD_STOP_CANCEL_TIMEOUT_MS = 4_000;
 
 const AGENT_TURN_QUIET_MS = 5_000;
@@ -303,90 +269,46 @@ const SESSION_BUSY_MAX_TOTAL_WAIT_MS = 60_000;
 
 const SESSION_BUSY_MAX_RETRIES = 3;
 
-const MAX_DYNAMIC_TOOL_BRIDGE_REQUEST_BYTES = 4 * 1024 * 1024;
-
-const MAX_CANONICAL_SYMLINK_HOPS = 40;
-
 const ACP_SESSION_BUSY_ERROR_CODE = -32003;
-
-const ACP_LOST_SESSION_MESSAGE =
-  /\bsession\b(?:\s+\S+)?\s+not found|\bsession lock unavailable\b/i;
 
 const ACP_SESSION_SETUP_TIMEOUT_MS = 300_000;
 
-const ACP_SESSION_CONFIG_TIMEOUT_MS = 60_000;
+const ACP_CORE_CLIENT_REQUEST_METHODS = [
+  "session/request_permission",
+  "fs/read_text_file",
+  "fs/write_text_file",
+  "elicitation/create",
+] as const;
 
-const ACP_AUTHENTICATE_TIMEOUT_MS = 120_000;
+const bridgeRuntime = createBridgeRuntime({
+  commandSchema: acpBridgeCommandSchema,
+  handleRequest: (request) =>
+    handleRequest(request).catch((error: unknown) => {
+      throw withAcpAuthRequiredRecovery(error);
+    }),
+  onShutdown: (reason) => {
+    if (reason !== "close") return;
+    void stopAllSessions().finally(() => {
+      process.exit(0);
+    });
+  },
+});
 
-interface BridgeNotification {
-  jsonrpc: "2.0";
-  method: string;
-  params: Record<string, unknown>;
-}
-
-interface BridgeRuntimeRequest {
-  jsonrpc: "2.0";
-  id: number;
-  method: string;
-  params: Record<string, unknown>;
-}
-
-const { send, sendResult, sendError } = createBridgeIo<
-  BridgeNotification | BridgeRuntimeRequest
->();
+const { sendResult, sendError, sendNotification } = bridgeRuntime;
 
 type AcpBridgeRequestId = Parameters<typeof sendResult>[0];
-
-function sendNotification(
-  method: string,
-  params: Record<string, unknown>,
-): void {
-  send({ jsonrpc: "2.0", method, params });
-}
 
 function sendRuntimeRequest(
   method: string,
   params: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  signal?.throwIfAborted();
-  runtimeRequestIdCounter += 1;
-  const requestId = runtimeRequestIdCounter;
-  let abort: () => void;
-
-  const responsePromise = new Promise<unknown>(
-    (resolveResponse, rejectResponse) => {
-      abort = () => {
-        pendingRuntimeRequests.delete(requestId);
-        sendNotification(PROVIDER_TOOL_CALL_CANCELLED_METHOD, { requestId });
-        rejectResponse(new Error("ACP dynamic tool call cancelled"));
-      };
-
-      signal?.addEventListener("abort", abort, { once: true });
-      pendingRuntimeRequests.set(requestId, (response) => {
-        if ("error" in response) {
-          rejectResponse(
-            new Error(response.error.message ?? "Runtime request failed"),
-          );
-
-          return;
-        }
-
-        resolveResponse(response.result);
-      });
+  return bridgeRuntime.runtimeRequestBroker.sendRequest(method, params, {
+    signal,
+    onAbort: (requestId) => {
+      sendNotification(PROVIDER_TOOL_CALL_CANCELLED_METHOD, { requestId });
     },
-  );
-
-  send({
-    jsonrpc: "2.0",
-    id: requestId,
-    method,
-    params,
   });
-
-  return responsePromise.finally(() =>
-    signal?.removeEventListener("abort", abort),
-  );
 }
 
 let configuredSkillRoots: AcpSkillRoot[] | null = null;
@@ -395,14 +317,7 @@ function sendThreadDeltas(
   threadId: string,
   deltas: readonly ThreadDelta[],
 ): void {
-  if (deltas.length === 0) {
-    return;
-  }
-
-  sendNotification(THREAD_DELTA_NOTIFICATION_METHOD, {
-    threadId,
-    deltas: [...deltas],
-  });
+  bridgeRuntime.sendThreadDeltas(threadId, deltas);
 }
 
 function rememberGrokContextWindow(
@@ -520,6 +435,7 @@ async function forwardDynamicToolCall(
   const controller = new AbortController();
   session.pendingToolCalls.add(controller);
   session.translator.noteInjectedToolCall(session.appThreadId, args.tool);
+  const combinedSignal = AbortSignal.any([signal, controller.signal]);
 
   try {
     const result = await sendRuntimeRequest(
@@ -532,11 +448,15 @@ async function forwardDynamicToolCall(
         tool: args.tool,
         arguments: args.arguments,
       },
-      AbortSignal.any([signal, controller.signal]),
+      combinedSignal,
     );
 
     return { ok: true, ...decodeToolCallResponsePayload(result) };
   } catch (error) {
+    if (combinedSignal.aborted) {
+      return { ok: false, error: "ACP dynamic tool call cancelled" };
+    }
+
     return {
       ok: false,
       error: error instanceof Error ? error.message : String(error),
@@ -546,1619 +466,11 @@ async function forwardDynamicToolCall(
   }
 }
 
-function dynamicToolTokensMatch(candidate: string, expected: string): boolean {
-  const candidateBytes = Buffer.from(candidate, "utf8");
-  const expectedBytes = Buffer.from(expected, "utf8");
-
-  if (candidateBytes.length !== expectedBytes.length) {
-    return false;
-  }
-
-  return timingSafeEqual(candidateBytes, expectedBytes);
-}
-
-function handleDynamicToolBridgeSocket(
-  bridge: AcpDynamicToolBridge,
-  socket: Socket,
-): void {
-  const controller = new AbortController();
-  socket.once("close", () => controller.abort());
-  let handled = false;
-  let buffer = "";
-  let bufferBytes = 0;
-  socket.setEncoding("utf8");
-  socket.on("error", () => {});
-  socket.on("data", (chunk: string) => {
-    if (handled) return;
-    const newlineIndex = chunk.indexOf("\n");
-
-    if (newlineIndex === -1) {
-      bufferBytes += Buffer.byteLength(chunk, "utf8");
-
-      if (bufferBytes > MAX_DYNAMIC_TOOL_BRIDGE_REQUEST_BYTES) {
-        handled = true;
-        buffer = "";
-        socket.end(
-          `${JSON.stringify({ ok: false, error: "Dynamic tool request too large" })}\n`,
-        );
-
-        return;
-      }
-
-      buffer += chunk;
-
-      return;
-    }
-
-    const tail = chunk.slice(0, newlineIndex);
-    const totalBytes = bufferBytes + Buffer.byteLength(tail, "utf8");
-    handled = true;
-
-    if (totalBytes > MAX_DYNAMIC_TOOL_BRIDGE_REQUEST_BYTES) {
-      buffer = "";
-      socket.end(
-        `${JSON.stringify({ ok: false, error: "Dynamic tool request too large" })}\n`,
-      );
-
-      return;
-    }
-
-    const line = buffer + tail;
-    buffer = "";
-    let parsed: unknown;
-
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      socket.end(`${JSON.stringify({ ok: false, error: "Invalid JSON" })}\n`);
-
-      return;
-    }
-
-    const request = dynamicToolBridgeRequestSchema.safeParse(parsed);
-
-    if (
-      !request.success ||
-      !dynamicToolTokensMatch(request.data.token, bridge.token)
-    ) {
-      socket.end(
-        `${JSON.stringify({ ok: false, error: "Invalid dynamic tool request" })}\n`,
-      );
-
-      return;
-    }
-
-    if (request.data.kind === "initialized") {
-      process.stderr.write(
-        `acp bridge: "${ACP_BRIDGE_MCP_SERVER_NAME}" answered initialize for thread "${request.data.threadId}" (${request.data.toolCount} tools)\n`,
-      );
-      socket.end(`${JSON.stringify({ ok: true, content: "" })}\n`);
-
-      return;
-    }
-
-    void forwardDynamicToolCall(request.data, controller.signal).then(
-      (response) => {
-        if (controller.signal.aborted) return;
-        socket.end(`${JSON.stringify(response)}\n`);
-      },
-    );
-  });
-}
-
-async function ensureDynamicToolBridge(): Promise<AcpDynamicToolBridge> {
-  if (dynamicToolBridgePromise) {
-    return dynamicToolBridgePromise;
-  }
-
-  dynamicToolBridgePromise = new Promise((resolveBridge, rejectBridge) => {
-    const host = "127.0.0.1";
-
-    const server = createServer((socket) => {
-      socket.on("error", () => {});
-      void dynamicToolBridgePromise?.then((bridge) => {
-        handleDynamicToolBridgeSocket(bridge, socket);
-      });
-    });
-
-    server.once("error", rejectBridge);
-    server.listen(0, host, () => {
-      const address = server.address();
-
-      if (!address || typeof address === "string") {
-        rejectBridge(
-          new Error("ACP dynamic tool bridge did not bind a TCP port"),
-        );
-
-        return;
-      }
-
-      resolveBridge({
-        host,
-        port: address.port,
-        server,
-        token: randomBytes(32).toString("hex"),
-      });
-    });
-  });
-
-  return dynamicToolBridgePromise;
-}
-
-async function buildSessionMcpServers(
-  params: AcpSessionParams,
-): Promise<AcpMcpServerConfig[]> {
-  const dynamicTools = params.dynamicTools ?? [];
-
-  if (dynamicTools.length === 0) {
-    return [];
-  }
-
-  const bridge = await ensureDynamicToolBridge();
-
-  const config = buildAcpMcpServerConfig({
-    bridgeArgs: resolveBridgeProcessArgsForMcpServer(),
-    command: process.execPath,
-    dynamicTools,
-    host: bridge.host,
-    port: bridge.port,
-    runtimeEnv: resolveBridgeProcessEnvForMcpServer(),
-    threadId: params.threadId,
-    token: bridge.token,
-  });
-
-  process.stderr.write(
-    `acp bridge: built "${config.name}" session MCP config for thread "${params.threadId}" (${dynamicTools.length} tools)\n`,
-  );
-
-  return [config];
-}
-
-const ACP_DEFAULT_MODEL: AvailableModel = {
-  id: ACP_DEFAULT_MODEL_ID,
-  model: ACP_DEFAULT_MODEL_ID,
-  displayName: "Agent default",
-  description: "Model selection is managed by the connected ACP agent.",
-  reasoningDiscovery: "unknown",
-  supportedReasoningEfforts: [],
-  supportedServiceTiers: [],
-  defaultReasoningEffort: "medium",
-  isDefault: true,
-};
-
-const MODEL_LIST_TIMEOUT_MS = 30_000;
-
-const ACP_NATIVE_REASONING_DISCOVERY_TIMEOUT_MS = 5_000;
-
-const ACP_DISCOVERY_SESSION_RESTORE_TIMEOUT_MS = 10_000;
-
-const AUTH_REQUIRED_MODEL_LIST_ERROR_MESSAGE =
-  "ACP agent is not authenticated.";
-
-function reasoningSupportFromCli(
-  reasoningCli:
-    | Pick<AcpBridgeReasoningCli, "supportedLevels" | "defaultLevel">
-    | undefined,
-):
-  | Pick<AvailableModel, "supportedReasoningEfforts" | "defaultReasoningEffort">
-  | undefined {
-  if (reasoningCli === undefined) {
-    return undefined;
-  }
-
-  const supportedLevels = reasoningCli.supportedLevels;
-
-  const defaultReasoningEffort =
-    reasoningCli.defaultLevel !== undefined &&
-    supportedLevels.includes(reasoningCli.defaultLevel)
-      ? reasoningCli.defaultLevel
-      : supportedLevels.includes("medium")
-        ? "medium"
-        : supportedLevels[0];
-
-  return {
-    supportedReasoningEfforts: reasoningEffortsForLevels(supportedLevels),
-    defaultReasoningEffort,
-  };
-}
-
-function applyReasoningCliToModel(
-  model: AvailableModel,
-  reasoningCli: AcpBridgeReasoningCli | undefined,
-): AvailableModel {
-  const reasoningSupport = reasoningSupportFromCli(reasoningCli);
-
-  return reasoningSupport === undefined
-    ? model
-    : {
-        ...model,
-        ...reasoningSupport,
-        reasoningDiscovery: "known",
-      };
-}
-
-function modelHasNoAdvertisedReasoning(model: AvailableModel): boolean {
-  return (
-    model.reasoningDiscovery !== "known" &&
-    model.supportedReasoningEfforts.length === 0
-  );
-}
-
-function selectedModelIdFromSelection(
-  selection: AcpSessionParams["modelSelection"],
-): string | undefined {
-  if (!selection) {
-    return undefined;
-  }
-
-  return "modelId" in selection ? selection.modelId : selection.model;
-}
-
-function applyNativeReasoningHintToModel(
-  model: AvailableModel,
-  nativeReasoning: AcpBridgeNativeReasoning | undefined,
-): AvailableModel {
-  const reasoningSupport = reasoningSupportFromCli(nativeReasoning);
-
-  return reasoningSupport === undefined || !modelHasNoAdvertisedReasoning(model)
-    ? model
-    : {
-        ...model,
-        ...reasoningSupport,
-        reasoningDiscovery: "known",
-      };
-}
-
-function applyConfiguredReasoningToModel(
-  model: AvailableModel,
-  args: {
-    reasoningCli: AcpBridgeReasoningCli | undefined;
-    nativeReasoning: AcpBridgeNativeReasoning | undefined;
-  },
-): AvailableModel {
-  return args.reasoningCli !== undefined
-    ? applyReasoningCliToModel(model, args.reasoningCli)
-    : applyNativeReasoningHintToModel(model, args.nativeReasoning);
-}
-
-function applyConfiguredReasoningToModels(
-  models: readonly AvailableModel[],
-  args: {
-    reasoningCli: AcpBridgeReasoningCli | undefined;
-    nativeReasoning: AcpBridgeNativeReasoning | undefined;
-  },
-): AvailableModel[] {
-  return models.map((model) => applyConfiguredReasoningToModel(model, args));
-}
-
-function resolveHintReasoningValue(args: {
-  hint: Pick<AcpBridgeReasoningCli, "supportedLevels" | "levelValues">;
-  reasoningLevel: ReasoningLevel;
-}): string | undefined {
-  const override = args.hint.levelValues?.[args.reasoningLevel];
-
-  if (override !== undefined) {
-    return override;
-  }
-
-  return args.hint.supportedLevels.includes(args.reasoningLevel)
-    ? args.reasoningLevel
-    : undefined;
-}
-
-function nativeReasoningToThoughtLevelOption(
-  nativeReasoning: AcpBridgeNativeReasoning | undefined,
-): AcpConfigOption | undefined {
-  if (nativeReasoning === undefined) {
-    return undefined;
-  }
-
-  const options = nativeReasoning.supportedLevels.flatMap((level) => {
-    const value = resolveHintReasoningValue({
-      hint: nativeReasoning,
-      reasoningLevel: level,
-    });
-
-    return value === undefined
-      ? []
-      : [
-          {
-            value,
-            name: value,
-          },
-        ];
-  });
-
-  const currentValue =
-    nativeReasoning.defaultLevel === undefined
-      ? undefined
-      : resolveHintReasoningValue({
-          hint: nativeReasoning,
-          reasoningLevel: nativeReasoning.defaultLevel,
-        });
-
-  return {
-    id: nativeReasoning.configId,
-    category: "thought_level",
-    type: "select",
-    ...(currentValue !== undefined ? { currentValue } : {}),
-    options,
-  };
-}
-
-function permissionCliArgsForMode(
-  permissionCli: AcpBridgePermissionCli | undefined,
-  permissionMode: AcpSessionPolicy["permissionMode"],
-  promptMode?: PromptMode | undefined,
-): string[] {
-  if (permissionCli === undefined || promptMode === "plan") {
-    return [];
-  }
-
-  switch (permissionMode) {
-    case "full":
-      return permissionCli.full ?? [];
-    case "accept-edits":
-    case "auto":
-      return permissionCli.workspaceWrite ?? [];
-  }
-}
-
-function applyPermissionCliArgs(
-  agentArgs: readonly string[],
-  permissionCli: AcpBridgePermissionCli | undefined,
-  permissionMode: AcpSessionPolicy["permissionMode"],
-  promptMode?: PromptMode | undefined,
-): string[] {
-  const permissionArgs = permissionCliArgsForMode(
-    permissionCli,
-    permissionMode,
-    promptMode,
-  );
-
-  if (permissionArgs.length === 0) {
-    return [...agentArgs];
-  }
-
-  const insertAfterArgs = Math.min(
-    permissionCli?.insertAfterArgs ?? 0,
-    agentArgs.length,
-  );
-
-  return [
-    ...agentArgs.slice(0, insertAfterArgs),
-    ...permissionArgs,
-    ...agentArgs.slice(insertAfterArgs),
-  ];
-}
-
-interface AcpDynamicToolBridge {
-  host: string;
-  port: number;
-  server: Server;
-  token: string;
-}
-
-let cachedModelCatalog: { key: string; catalog: AgentModelCatalog } | null =
-  null;
-
-const SESSION_MODEL_DISCOVERY_TTL_MS = 60_000;
-
-interface SessionDiscoveredModelCatalog {
-  models: AvailableModel[];
-  selectedOnlyModels: AvailableModel[];
-}
-
-let cachedSessionDiscoveredModels: {
-  key: string;
-  catalog: SessionDiscoveredModelCatalog;
-  fetchedAt: number;
-} | null = null;
-
-function resolveAcpAuthMethodId(
-  authMethods: readonly { id: string }[],
-  env: Record<string, string | undefined>,
-): string | undefined {
-  const methodIds = new Set(authMethods.map((method) => method.id));
-
-  if (methodIds.size === 0) {
-    return undefined;
-  }
-
-  if (env.XAI_API_KEY && methodIds.has("xai.api_key")) {
-    return "xai.api_key";
-  }
-
-  if (methodIds.has("cached_token")) {
-    return "cached_token";
-  }
-
-  return undefined;
-}
-
-async function authenticateAcpAgent(args: {
-  connection: AcpAgentConnection;
-  env: Record<string, string | undefined>;
-  capabilities: AcpAgentCapabilities;
-}): Promise<void> {
-  const methodId = resolveAcpAuthMethodId(
-    args.capabilities.authMethods,
-    args.env,
-  );
-
-  if (methodId === undefined) {
-    return;
-  }
-
-  try {
-    await args.connection.request({
-      method: "authenticate",
-      params: { methodId, _meta: { headless: true } },
-      resultSchema: z.unknown(),
-      timeoutMs: ACP_AUTHENTICATE_TIMEOUT_MS,
-    });
-  } catch (error) {
-    throw new AcpAuthRequiredError(
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-}
-
-async function loadAgentModelCatalog(
-  listCommand: AcpAgentCommandParam,
-): Promise<AgentModelCatalog | null> {
-  const stdout = await execPortableFile(listCommand.command, listCommand.args, {
-    cwd: listCommand.cwd ?? process.cwd(),
-    env: buildAcpAgentEnv({ envVars: listCommand.envVars }),
-    maxBuffer: 1024 * 1024,
-    timeout: MODEL_LIST_TIMEOUT_MS,
-  }).then(
-    ({ stdout }) => stdout,
-    (error: unknown) => {
-      if (isMissingExecutableError(error)) throw error;
-
-      const output = z
-        .object({ stdout: z.string(), stderr: z.string() })
-        .safeParse(error);
-
-      if (
-        isAuthRequiredModelListError(
-          error,
-          output.success ? output.data.stdout : "",
-          output.success ? output.data.stderr : "",
-        )
-      ) {
-        throw new AcpModelListAuthRequiredError();
-      }
-
-      return null;
-    },
-  );
-
-  const key = JSON.stringify(listCommand);
-
-  if (stdout === null) {
-    process.stderr.write(
-      `acp bridge: model list command "${listCommand.command}" failed\n`,
-    );
-
-    return cachedModelCatalog?.key === key ? cachedModelCatalog.catalog : null;
-  }
-
-  const catalog = buildAgentModelCatalog(parseAgentModelLines(stdout));
-
-  if (!catalog) {
-    process.stderr.write(
-      `acp bridge: model list command "${listCommand.command}" printed no models\n`,
-    );
-
-    return cachedModelCatalog?.key === key ? cachedModelCatalog.catalog : null;
-  }
-
-  cachedModelCatalog = { key, catalog };
-
-  return catalog;
-}
-
-let cachedDeclaredSessionOptions: {
-  key: string;
-  options: ThreadSessionOption[];
-  fetchedAt: number;
-} | null = null;
-
-function declaredSessionOptionsKey(
-  agent: AcpAgentCommandParam,
-  parameterizedModelPicker: boolean,
-  dialectId: string,
-): string {
-  return JSON.stringify({ agent, parameterizedModelPicker, dialectId });
-}
-
-function rememberDeclaredSessionOptions(
-  key: string,
-  sessionSetup: unknown,
-  dialectId: string,
-): void {
-  const model = createAcpSessionModel({ generation: 1 });
-
-  if (isJsonObject(sessionSetup)) {
-    model.applySessionSetup(sessionSetup);
-  }
-
-  cachedDeclaredSessionOptions = {
-    key,
-    options: toThreadSessionOptionsState(model.snapshot().configOptions, {
-      excludeMode: dialectId === "antigravity",
-    }).options,
-    fetchedAt: Date.now(),
-  };
-}
-
-function freshDeclaredSessionOptions(
-  key: string,
-): ThreadSessionOption[] | null {
-  return cachedDeclaredSessionOptions?.key === key &&
-    Date.now() - cachedDeclaredSessionOptions.fetchedAt <
-      SESSION_MODEL_DISCOVERY_TTL_MS
-    ? cachedDeclaredSessionOptions.options
-    : null;
-}
-
-async function loadDeclaredSessionOptions(
-  agent: AcpAgentCommandParam,
-  parameterizedModelPicker: boolean,
-  dialectId: string | undefined,
-): Promise<ThreadSessionOption[]> {
-  const effectiveDialectId = resolveAcpDialect({
-    dialectId,
-    command: agent.command,
-  }).id;
-
-  const key = declaredSessionOptionsKey(
-    agent,
-    parameterizedModelPicker,
-    effectiveDialectId,
-  );
-
-  const cached = freshDeclaredSessionOptions(key);
-
-  if (cached !== null) {
-    return cached;
-  }
-
-  const childEnv = buildAcpAgentEnv({ envVars: agent.envVars });
-
-  const connection = createAcpAgentConnection({
-    command: agent.command,
-    args: agent.args,
-    cwd: agent.cwd ?? process.cwd(),
-    env: childEnv,
-    recordThreadId: null,
-    onResponse: (method, result) => {
-      if (method === "session/new") {
-        rememberDeclaredSessionOptions(key, result, effectiveDialectId);
-      }
-    },
-    onNotification: () => {},
-    onRequest: (_method, _params, responder) => {
-      responder.error(-32601, "ACP option discovery does not support requests");
-    },
-    onExit: () => {},
-  });
-
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-
-  const timeoutReached = new Promise<never>((_, reject) => {
-    timeout = setTimeout(() => {
-      connection.kill();
-      reject(
-        new Error(
-          `ACP option discovery timed out after ${MODEL_LIST_TIMEOUT_MS}ms`,
-        ),
-      );
-    }, MODEL_LIST_TIMEOUT_MS);
-  });
-
-  try {
-    await Promise.race([
-      (async () => {
-        const capabilities = await requestAcpInitialize(connection, {
-          parameterizedModelPicker,
-          fsAccess: false,
-        });
-
-        await authenticateAcpAgent({
-          connection,
-          env: childEnv,
-          capabilities,
-        });
-        await connection.request({
-          method: "session/new",
-          params: { cwd: agent.cwd ?? process.cwd(), mcpServers: [] },
-          resultSchema: z.unknown(),
-        });
-      })(),
-      timeoutReached,
-    ]);
-  } catch (error) {
-    process.stderr.write(
-      `acp bridge: ACP option discovery for "${agent.command}" failed: ${
-        error instanceof Error ? error.message : String(error)
-      }\n`,
-    );
-  } finally {
-    if (timeout !== undefined) {
-      clearTimeout(timeout);
-    }
-
-    await connection.kill();
-  }
-
-  return settleDeclaredSessionOptions(key);
-}
-
-function settleDeclaredSessionOptions(key: string): ThreadSessionOption[] {
-  const discovered = freshDeclaredSessionOptions(key);
-
-  if (discovered !== null) {
-    return discovered;
-  }
-
-  cachedDeclaredSessionOptions = { key, options: [], fetchedAt: Date.now() };
-
-  return [];
-}
-
-let sessionModelDiscoveryQueue = Promise.resolve();
-
-let cachedAntigravityCatalog: AntigravityCatalogSnapshot | null = null;
-
-async function loadSessionDiscoveredModels(
-  agent: AcpAgentCommandParam,
-  parameterizedModelPicker: boolean,
-  selectedModel: string | undefined,
-  dialectId: string | undefined,
-): Promise<SessionDiscoveredModelCatalog | null> {
-  const discovery = sessionModelDiscoveryQueue.then(() =>
-    loadSessionDiscoveredModelsSerial(
-      agent,
-      parameterizedModelPicker,
-      selectedModel,
-      dialectId,
-    ),
-  );
-
-  sessionModelDiscoveryQueue = discovery.then(
-    () => {},
-    () => {},
-  );
-
-  return await discovery;
-}
-
-async function loadSessionDiscoveredModelsSerial(
-  agent: AcpAgentCommandParam,
-  parameterizedModelPicker: boolean,
-  selectedModel: string | undefined,
-  dialectId: string | undefined,
-): Promise<SessionDiscoveredModelCatalog | null> {
-  const effectiveDialectId = resolveAcpDialect({
-    dialectId,
-    command: agent.command,
-  }).id;
-
-  const key = JSON.stringify({
-    agent,
-    parameterizedModelPicker,
-    dialectId: effectiveDialectId,
-  });
-
-  if (
-    (selectedModel === undefined || effectiveDialectId === "antigravity") &&
-    cachedSessionDiscoveredModels?.key === key &&
-    Date.now() - cachedSessionDiscoveredModels.fetchedAt <
-      SESSION_MODEL_DISCOVERY_TTL_MS
-  ) {
-    return cachedSessionDiscoveredModels.catalog;
-  }
-
-  const childEnv = buildAcpAgentEnv({ envVars: agent.envVars });
-
-  const connection = createAcpAgentConnection({
-    command: agent.command,
-    args: agent.args,
-    cwd: agent.cwd ?? process.cwd(),
-    env: childEnv,
-    recordThreadId: null,
-    onResponse: (method, result) => {
-      if (method === "session/new") {
-        rememberDeclaredSessionOptions(
-          declaredSessionOptionsKey(
-            agent,
-            parameterizedModelPicker,
-            effectiveDialectId,
-          ),
-          result,
-          effectiveDialectId,
-        );
-      }
-    },
-    onNotification: () => {},
-    onRequest: (_method, _params, responder) => {
-      responder.error(-32601, "ACP model discovery does not support requests");
-    },
-    onExit: () => {},
-  });
-
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-
-  const timeoutReached = new Promise<never>((_, reject) => {
-    timeout = setTimeout(() => {
-      connection.kill();
-      reject(
-        new Error(
-          `The agent did not answer within ${MODEL_LIST_TIMEOUT_MS / 1000} seconds while Omnyo asked it for its models`,
-        ),
-      );
-    }, MODEL_LIST_TIMEOUT_MS);
-  });
-
-  let discoveredCapabilities: AcpAgentCapabilities | null = null;
-
-  try {
-    const newSession = await Promise.race([
-      (async () => {
-        const capabilities = await requestAcpInitialize(connection, {
-          parameterizedModelPicker,
-          fsAccess: false,
-        });
-
-        discoveredCapabilities = capabilities;
-        await authenticateAcpAgent({
-          connection,
-          env: childEnv,
-          capabilities,
-        });
-
-        return await connection.request({
-          method: "session/new",
-          params: { cwd: agent.cwd ?? process.cwd(), mcpServers: [] },
-          resultSchema: acpSessionNewResultSchema,
-        });
-      })(),
-      timeoutReached,
-    ]);
-
-    if (timeout !== undefined) {
-      clearTimeout(timeout);
-      timeout = undefined;
-    }
-
-    const modelOption = findAcpModelConfigOption(newSession.configOptions);
-
-    if (effectiveDialectId === "antigravity") {
-      const builtAntigravity = buildAntigravityModelCatalog({
-        configOptions: newSession.configOptions,
-        sessionModels: newSession.models,
-        cliDefaults: readAntigravityCliOrchestratorDefaults(childEnv),
-      });
-
-      if (builtAntigravity) {
-        const catalog: SessionDiscoveredModelCatalog = {
-          models: builtAntigravity.models,
-          selectedOnlyModels: builtAntigravity.selectedOnlyModels,
-        };
-
-        cachedAntigravityCatalog = builtAntigravity.snapshot;
-        cachedSessionDiscoveredModels = {
-          key,
-          catalog,
-          fetchedAt: Date.now(),
-        };
-
-        return catalog;
-      }
-    }
-
-    const configOptionModels = buildModelCatalogFromConfigOptions(modelOption);
-    const sessionModels = buildModelCatalogFromSessionModels(newSession.models);
-
-    if (configOptionModels.length === 0 && sessionModels.length === 0) {
-      return null;
-    }
-
-    if (configOptionModels.length === 0) {
-      const catalog: SessionDiscoveredModelCatalog = {
-        models: sessionModels,
-        selectedOnlyModels: [],
-      };
-
-      if (selectedModel === undefined) {
-        cachedSessionDiscoveredModels = {
-          key,
-          catalog,
-          fetchedAt: Date.now(),
-        };
-      }
-
-      return catalog;
-    }
-
-    const reasoningByModel = await discoverAcpNativeModelSupport({
-      connection,
-      sessionId: newSession.sessionId,
-      modelOption,
-      configOptions: newSession.configOptions,
-      selectedModel,
-    });
-
-    const models = buildModelCatalogFromConfigOptions(
-      modelOption,
-      reasoningByModel,
-    );
-
-    const catalog: SessionDiscoveredModelCatalog = {
-      models,
-      selectedOnlyModels: [],
-    };
-
-    if (selectedModel === undefined) {
-      cachedSessionDiscoveredModels = {
-        key,
-        catalog,
-        fetchedAt: Date.now(),
-      };
-    }
-
-    return catalog;
-  } catch (error) {
-    process.stderr.write(
-      `acp bridge: ACP-native model discovery for "${agent.command}" failed: ${
-        error instanceof Error ? error.message : String(error)
-      }\n`,
-    );
-    throw withAcpSignInGuidance(error, {
-      command: agent.command,
-      args: agent.args,
-      capabilities: discoveredCapabilities,
-    });
-  } finally {
-    if (timeout !== undefined) {
-      clearTimeout(timeout);
-    }
-
-    await connection.kill();
-    settleDeclaredSessionOptions(
-      declaredSessionOptionsKey(
-        agent,
-        parameterizedModelPicker,
-        effectiveDialectId,
-      ),
-    );
-  }
-}
-
-function acpNativeModelSupport(
-  configOptions: readonly AcpConfigOption[] | undefined,
-): AcpNativeModelSupport {
-  return {
-    ...buildAcpNativeReasoningSupport(
-      findAcpThoughtLevelConfigOption(configOptions),
-    ),
-    supportedServiceTiers: findAcpFastConfigOption(
-      configOptions,
-    )?.options?.some((option) => option.value === "true")
-      ? [{ id: "fast" }]
-      : [],
-  };
-}
-
-async function discoverAcpNativeModelSupport(args: {
-  connection: AcpAgentConnection;
-  sessionId: string;
-  modelOption: AcpConfigOption | undefined;
-  configOptions: readonly AcpConfigOption[] | undefined;
-  selectedModel: string | undefined;
-}): Promise<ReadonlyMap<string, AcpNativeModelSupport>> {
-  const modelOption = args.modelOption;
-
-  const modelValues = new Set(
-    (modelOption?.options ?? []).map((model) => model.value),
-  );
-
-  const supportByModel = new Map<string, AcpNativeModelSupport>();
-
-  if (modelOption === undefined || modelValues.size === 0) {
-    return supportByModel;
-  }
-
-  const currentValue = modelOption.currentValue;
-
-  if (currentValue !== undefined && modelValues.has(currentValue)) {
-    supportByModel.set(currentValue, acpNativeModelSupport(args.configOptions));
-  }
-
-  const selectedModel = args.selectedModel;
-
-  if (
-    currentValue === undefined ||
-    !modelValues.has(currentValue) ||
-    selectedModel === undefined ||
-    selectedModel === currentValue ||
-    !modelValues.has(selectedModel)
-  ) {
-    return supportByModel;
-  }
-
-  const deadline = Date.now() + ACP_NATIVE_REASONING_DISCOVERY_TIMEOUT_MS;
-
-  try {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const configState: AcpConfigStateResult = await args.connection.request({
-        method: "session/set_config_option",
-        params: {
-          sessionId: args.sessionId,
-          configId: modelOption.id,
-          value: selectedModel,
-        },
-        resultSchema: acpConfigStateResultSchema,
-        timeoutMs: Math.max(1, deadline - Date.now()),
-      });
-
-      if (
-        findAcpModelConfigOption(configState.configOptions)?.currentValue ===
-        selectedModel
-      ) {
-        supportByModel.set(
-          selectedModel,
-          acpNativeModelSupport(configState.configOptions),
-        );
-        break;
-      }
-    }
-  } catch (error) {
-    process.stderr.write(
-      `acp bridge: ACP-native reasoning discovery for model "${selectedModel}" failed: ${
-        error instanceof Error ? error.message : String(error)
-      }\n`,
-    );
-  }
-
-  await restoreAcpDiscoverySessionConfig({
-    connection: args.connection,
-    sessionId: args.sessionId,
-    modelOption,
-    configOptions: args.configOptions,
-  });
-
-  return supportByModel;
-}
-
-async function restoreAcpDiscoverySessionConfig(args: {
-  connection: AcpAgentConnection;
-  sessionId: string;
-  modelOption: AcpConfigOption;
-  configOptions: readonly AcpConfigOption[] | undefined;
-}): Promise<void> {
-  const deadline = Date.now() + ACP_DISCOVERY_SESSION_RESTORE_TIMEOUT_MS;
-
-  const setOption = (configId: string, value: string) =>
-    args.connection.request({
-      method: "session/set_config_option",
-      params: { sessionId: args.sessionId, configId, value },
-      resultSchema: acpConfigStateResultSchema,
-      timeoutMs: Math.max(1, deadline - Date.now()),
-    });
-
-  const startingModel = args.modelOption.currentValue;
-
-  if (startingModel === undefined) {
-    return;
-  }
-
-  const restored = await setOption(args.modelOption.id, startingModel);
-
-  if (
-    findAcpModelConfigOption(restored.configOptions)?.currentValue !==
-    startingModel
-  ) {
-    throw new Error(
-      "The ACP agent did not confirm restoring its model after discovery.",
-    );
-  }
-
-  const failures: unknown[] = [];
-
-  for (const option of args.configOptions ?? []) {
-    const startingValue = option.currentValue;
-
-    const restoredValue = restored.configOptions?.find(
-      (candidate) => candidate.id === option.id,
-    )?.currentValue;
-
-    if (
-      option.id !== args.modelOption.id &&
-      startingValue !== undefined &&
-      restoredValue !== startingValue
-    ) {
-      if (Date.now() >= deadline) {
-        failures.push(
-          new Error("The ACP discovery settings restore timed out."),
-        );
-        break;
-      }
-
-      try {
-        const updated = await setOption(option.id, startingValue);
-
-        if (
-          updated.configOptions?.find((candidate) => candidate.id === option.id)
-            ?.currentValue !== startingValue
-        ) {
-          throw new Error(
-            `The ACP agent did not confirm restoring ${option.id} after discovery.`,
-          );
-        }
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-  }
-
-  if (failures.length > 0) {
-    throw new AggregateError(
-      failures,
-      "The ACP agent could not restore its settings after discovery.",
-    );
-  }
-}
-
-function isMissingExecutableError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    error.code === "ENOENT" &&
-    "syscall" in error &&
-    typeof error.syscall === "string" &&
-    error.syscall.startsWith("spawn")
-  );
-}
-
-class AcpAuthRequiredError extends BridgeRecoveryError {
-  constructor(message: string) {
-    super({
-      code: -32000,
-      message,
-      recovery: { kind: "authRequired", message, retryable: false },
-    });
-    this.name = "AcpAuthRequiredError";
-  }
-}
-
-class AcpModelListAuthRequiredError extends AcpAuthRequiredError {
-  constructor() {
-    super(AUTH_REQUIRED_MODEL_LIST_ERROR_MESSAGE);
-    this.name = "AcpModelListAuthRequiredError";
-  }
-}
-
-function isAcpAuthRequiredText(...texts: readonly string[]): boolean {
-  const text = texts.join("\n");
-
-  return (
-    text.includes("Authentication required") &&
-    (text.includes("agent login") ||
-      text.includes("CURSOR_API_KEY") ||
-      text.includes("CURSOR_AUTH_TOKEN") ||
-      text.includes("auth token") ||
-      text.includes("api key") ||
-      text.includes("login"))
-  );
-}
-
-function isAuthRequiredModelListError(
-  error: unknown,
-  stdout: string,
-  stderr: string,
-): boolean {
-  return isAcpAuthRequiredText(
-    error instanceof Error ? error.message : String(error),
-    stdout,
-    stderr,
-  );
-}
-
-const ACP_AUTH_REQUIRED_ERROR_CODE = -32000;
-
-const ACP_AUTH_REQUIRED_ERROR_MESSAGE = "Authentication required";
-
-function isAcpAuthRequiredResponse(error: unknown): boolean {
-  return (
-    error instanceof AcpAgentResponseError &&
-    error.code === ACP_AUTH_REQUIRED_ERROR_CODE &&
-    error.message.startsWith(ACP_AUTH_REQUIRED_ERROR_MESSAGE)
-  );
-}
-
-function withAcpAuthRequiredRecovery(error: unknown): unknown {
-  if (error instanceof AcpAuthRequiredError) return error;
-
-  if (
-    error instanceof Error &&
-    (isAcpAuthRequiredResponse(error) || isAcpAuthRequiredText(error.message))
-  ) {
-    return new AcpAuthRequiredError(error.message);
-  }
-
-  return error;
-}
-
-function withAcpSignInGuidance(
-  error: unknown,
-  agent: {
-    command: string;
-    args: readonly string[];
-    capabilities: AcpAgentCapabilities | null | undefined;
-  },
-): unknown {
-  const typed = withAcpAuthRequiredRecovery(error);
-
-  if (!(typed instanceof AcpAuthRequiredError)) {
-    return error;
-  }
-
-  const guidance = agent.capabilities
-    ? describeAcpSignIn({
-        command: agent.command,
-        args: agent.args,
-        authMethods: agent.capabilities.authMethods,
-      })
-    : null;
-
-  return guidance === null
-    ? typed
-    : new AcpAuthRequiredError(
-        `${typed.message.replace(/[\s.!?:;]*$/u, "")}. ${guidance}`,
-      );
-}
-
-async function resolveAgentLaunchArgs(
-  params: AcpSessionParams,
-): Promise<{ args: string[]; warning: string | undefined }> {
-  const selection = params.modelSelection;
-
-  const agentArgs = applyPermissionCliArgs(
-    params.agent.args,
-    params.permissionCli,
-    params.permissionMode,
-    params.promptMode,
-  );
-
-  const prefixArgs: string[] = [];
-  let warning: string | undefined;
-
-  if (selection && "selectFlag" in selection) {
-    let resolved: string | undefined;
-
-    const variantReasoningLevel =
-      params.reasoningCli === undefined ? selection.reasoningLevel : undefined;
-
-    if (
-      variantReasoningLevel !== undefined ||
-      selection.serviceTier === "fast"
-    ) {
-      const key = JSON.stringify(selection.listCommand);
-
-      const catalog =
-        cachedModelCatalog?.key === key
-          ? cachedModelCatalog.catalog
-          : await loadAgentModelCatalog(selection.listCommand);
-
-      resolved = catalog?.resolveVariant({
-        model: selection.model,
-        reasoningLevel: variantReasoningLevel,
-        serviceTier: selection.serviceTier,
-      });
-
-      if (resolved === undefined && variantReasoningLevel !== undefined) {
-        warning = `Model "${selection.model}" has no ${variantReasoningLevel} reasoning variant; launching it at its default effort.`;
-      }
-    }
-
-    prefixArgs.push(selection.selectFlag, resolved ?? selection.model);
-  }
-
-  if (
-    params.reasoningCli !== undefined &&
-    params.launchReasoningLevel !== undefined
-  ) {
-    const reasoningValue = resolveHintReasoningValue({
-      hint: params.reasoningCli,
-      reasoningLevel: params.launchReasoningLevel,
-    });
-
-    if (reasoningValue !== undefined) {
-      prefixArgs.push(params.reasoningCli.flag, reasoningValue);
-    } else if (warning === undefined) {
-      warning = `Reasoning level "${params.launchReasoningLevel}" is not supported by this ACP agent's launch flag; launching it at its default effort.`;
-    }
-  }
-
-  return {
-    args: [...prefixArgs, ...agentArgs],
-    warning,
-  };
-}
-
-async function selectAcpNativeModel(args: {
-  session: AcpThreadSession;
-  sessionId: string;
-  modelSelection: AcpSessionParams["modelSelection"];
-  nativeReasoning: AcpBridgeNativeReasoning | undefined;
-}): Promise<void> {
-  const selection = args.modelSelection;
-
-  if (!selection || !("modelId" in selection)) {
-    return;
-  }
-
-  const { session } = args;
-  const { configOptions, models } = session.nativeConfig;
-  const modelOption = findAcpModelConfigOption(configOptions);
-  const availableSessionModels = models?.availableModels ?? [];
-
-  const sessionModelsIncludeSelection = availableSessionModels.some(
-    (model) => model.modelId === selection.modelId,
-  );
-
-  const shouldSetModel =
-    (modelOption && modelOption.currentValue !== selection.modelId) ||
-    (!modelOption &&
-      sessionModelsIncludeSelection &&
-      models?.currentModelId !== selection.modelId);
-
-  if (shouldSetModel) {
-    let configState: AcpConfigStateResult | null = null;
-    let setModel = true;
-
-    if (modelOption) {
-      try {
-        configState = await session.connection.request({
-          method: "session/set_config_option",
-          params: {
-            sessionId: args.sessionId,
-            configId: modelOption.id,
-            value: selection.modelId,
-          },
-          resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
-          timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
-        });
-        setModel = false;
-      } catch (error) {
-        if (isLostSessionError(error)) throw error;
-        setModel = true;
-      }
-    }
-
-    if (setModel) {
-      configState = await session.connection.request({
-        method: "session/set_model",
-        params: { sessionId: args.sessionId, modelId: selection.modelId },
-        resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
-        timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
-      });
-    }
-
-    const current = session.nativeConfig;
-    session.nativeConfig = {
-      configOptions:
-        configState?.configOptions ??
-        withAcpConfigValue(
-          current.configOptions,
-          modelOption?.id,
-          selection.modelId,
-        ),
-      models:
-        configState?.models ??
-        (current.models && {
-          ...current.models,
-          currentModelId: selection.modelId,
-        }),
-    };
-  }
-
-  await selectAcpNativeReasoning({
-    session,
-    sessionId: args.sessionId,
-    modelSelection: selection,
-    nativeReasoning: args.nativeReasoning,
-  });
-  await selectAcpNativeServiceTier({
-    session,
-    sessionId: args.sessionId,
-    modelSelection: selection,
-  });
-}
-
-function withAcpConfigValue(
-  configOptions: readonly AcpConfigOption[] | undefined,
-  configId: string | undefined,
-  value: string,
-): readonly AcpConfigOption[] | undefined {
-  return configOptions?.map((option) =>
-    option.id === configId ? { ...option, currentValue: value } : option,
-  );
-}
-
-function recordAcpConfigValue(
-  session: AcpThreadSession,
-  configState: AcpConfigStateResult | null,
-  configId: string,
-  value: string,
-): void {
-  session.nativeConfig = {
-    ...session.nativeConfig,
-    configOptions:
-      configState?.configOptions ??
-      withAcpConfigValue(session.nativeConfig.configOptions, configId, value),
-  };
-}
-
-function acpNativeModelDrifted(
-  nativeConfig: AcpNativeConfigState,
-  modelSelection: AcpSessionParams["modelSelection"],
-): boolean {
-  if (!modelSelection || !("modelId" in modelSelection)) {
-    return false;
-  }
-
-  const currentModelId =
-    findAcpModelConfigOption(nativeConfig.configOptions)?.currentValue ??
-    nativeConfig.models?.currentModelId;
-
-  return (
-    currentModelId !== undefined && currentModelId !== modelSelection.modelId
-  );
-}
-
-function findAcpModeConfigOption(session: AcpThreadSession):
-  | {
-      id: string;
-      setMethod: "session/set_config_option" | "session/set_mode";
-      currentValue: string;
-      values: string[];
-    }
-  | undefined {
-  const decoded = session.model
-    .snapshot()
-    .configOptions.find(
-      (option) =>
-        option.type === "select" &&
-        (option.category === "mode" || option.id === "mode"),
-    );
-
-  if (decoded?.type === "select") {
-    return {
-      id: decoded.id,
-      setMethod:
-        decoded.setMethod === "session/set_mode"
-          ? "session/set_mode"
-          : "session/set_config_option",
-      currentValue: decoded.currentValue,
-      values: decoded.values.map((entry) => entry.value),
-    };
-  }
-
-  const raw = session.nativeConfig.configOptions?.find(
-    (option) =>
-      option.type === "select" &&
-      (option.category === "mode" || option.id === "mode"),
-  );
-
-  if (!raw || typeof raw.currentValue !== "string") {
-    return undefined;
-  }
-
-  return {
-    id: raw.id,
-    setMethod: "session/set_config_option",
-    currentValue: raw.currentValue,
-    values: (raw.options ?? []).map((entry) => entry.value),
-  };
-}
-
-function antigravityNativeModeDrifted(
-  session: AcpThreadSession,
-  policy: {
-    permissionMode: PermissionMode;
-    promptMode?: PromptMode | undefined;
-  },
-): boolean {
-  if (session.dialect.id !== "antigravity" || session.transportKind !== "acp") {
-    return false;
-  }
-
-  const modeOption = findAcpModeConfigOption(session);
-
-  if (!modeOption) {
-    return false;
-  }
-
-  const target = antigravityExecutionModeForPolicy(policy);
-
-  return (
-    modeOption.currentValue !== target && modeOption.values.includes(target)
-  );
-}
-
-async function syncAntigravityNativeMode(args: {
-  session: AcpThreadSession;
-  sessionId: string;
-  permissionMode: PermissionMode;
-  promptMode?: PromptMode | undefined;
-}): Promise<void> {
-  const { session } = args;
-
-  if (session.dialect.id !== "antigravity" || session.transportKind !== "acp") {
-    return;
-  }
-
-  const modeOption = findAcpModeConfigOption(session);
-
-  if (!modeOption) {
-    return;
-  }
-
-  const target = antigravityExecutionModeForPolicy({
-    permissionMode: args.permissionMode,
-    promptMode: args.promptMode,
-  });
-
-  if (
-    modeOption.currentValue === target ||
-    !modeOption.values.includes(target)
-  ) {
-    return;
-  }
-
-  let configState: AcpConfigStateResult | null = null;
-
-  try {
-    if (modeOption.setMethod === "session/set_mode") {
-      await session.connection.request({
-        method: "session/set_mode",
-        params: { sessionId: args.sessionId, modeId: target },
-        resultSchema: z.unknown(),
-        timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
-      });
-    } else {
-      configState = await session.connection.request({
-        method: "session/set_config_option",
-        params: {
-          sessionId: args.sessionId,
-          configId: modeOption.id,
-          value: target,
-        },
-        resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
-        timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
-      });
-    }
-  } catch (error) {
-    if (isLostSessionError(error)) {
-      scheduleRebuildIfSessionLost(session, error);
-      throw error;
-    }
-
-    emitForSession(session, ACP_WARNING_METHOD, {
-      threadId: session.appThreadId,
-      summary: "Antigravity did not apply permission mode",
-      details: error instanceof Error ? error.message : String(error),
-    });
-
-    return;
-  }
-
-  recordAcpConfigValue(session, configState, modeOption.id, target);
-
-  if (!configState?.configOptions) {
-    publishSessionStateEvents(
-      session,
-      session.model.applyConfigOptionValue(modeOption.id, target),
-    );
-  }
-}
-
-async function selectAcpNativeReasoning(args: {
-  session: AcpThreadSession;
-  sessionId: string;
-  modelSelection: Extract<
-    AcpSessionParams["modelSelection"],
-    { modelId: string }
-  >;
-  nativeReasoning: AcpBridgeNativeReasoning | undefined;
-}): Promise<void> {
-  const reasoningLevel = args.modelSelection.reasoningLevel;
-
-  if (reasoningLevel === undefined) {
-    return;
-  }
-
-  const thoughtLevelOption =
-    findAcpThoughtLevelConfigOption(args.session.nativeConfig.configOptions) ??
-    nativeReasoningToThoughtLevelOption(args.nativeReasoning);
-
-  if (!thoughtLevelOption) {
-    return;
-  }
-
-  const value = acpNativeReasoningLevelToValue(
-    reasoningLevel,
-    thoughtLevelOption,
-  );
-
-  if (value === undefined) {
-    return;
-  }
-
-  let configState: AcpConfigStateResult | null;
-
-  try {
-    configState = await args.session.connection.request({
-      method: "session/set_config_option",
-      params: {
-        sessionId: args.sessionId,
-        configId: thoughtLevelOption.id,
-        value,
-      },
-      resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
-      timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
-    });
-  } catch (error) {
-    if (isLostSessionError(error)) throw error;
-
-    return;
-  }
-
-  recordAcpConfigValue(args.session, configState, thoughtLevelOption.id, value);
-}
-
-async function selectAcpNativeServiceTier(args: {
-  session: AcpThreadSession;
-  sessionId: string;
-  modelSelection: Extract<
-    AcpSessionParams["modelSelection"],
-    { modelId: string }
-  >;
-}): Promise<void> {
-  const serviceTier = args.modelSelection.serviceTier;
-
-  if (serviceTier === undefined) {
-    return;
-  }
-
-  const fastOption = findAcpFastConfigOption(
-    args.session.nativeConfig.configOptions,
-  );
-
-  const value = serviceTier === "fast" ? "true" : "false";
-
-  if (!fastOption?.options?.some((option) => option.value === value)) {
-    return;
-  }
-
-  const configState = await args.session.connection.request({
-    method: "session/set_config_option",
-    params: {
-      sessionId: args.sessionId,
-      configId: fastOption.id,
-      value,
-    },
-    resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
-    timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
-  });
-
-  recordAcpConfigValue(args.session, configState, fastOption.id, value);
-}
+const dynamicToolBridge = createDynamicToolBridgeManager({
+  forwardDynamicToolCall,
+  resolveBridgeProcessArgsForMcpServer,
+  resolveBridgeProcessEnvForMcpServer,
+});
 
 function textWithoutUnknownLeadingSkillCommand(
   session: AcpThreadSession,
@@ -2533,206 +845,6 @@ function handlePermissionRequest(
     });
 }
 
-function isMissingPathError(error: unknown): boolean {
-  const code =
-    error instanceof Error && "code" in error ? error.code : undefined;
-
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
-async function resolveCanonicalPath(
-  targetPath: string,
-): Promise<string | null> {
-  let current = resolve(targetPath);
-  const trailingSegments: string[] = [];
-  let symlinkHops = 0;
-
-  for (;;) {
-    try {
-      const canonical = await fs.realpath(current);
-
-      return trailingSegments.length === 0
-        ? canonical
-        : resolve(canonical, ...trailingSegments.reverse());
-    } catch (error) {
-      if (!isMissingPathError(error)) {
-        return null;
-      }
-
-      try {
-        const stat = await fs.lstat(current);
-
-        if (stat.isSymbolicLink()) {
-          symlinkHops += 1;
-
-          if (symlinkHops > MAX_CANONICAL_SYMLINK_HOPS) {
-            return null;
-          }
-
-          const linkTarget = await fs.readlink(current);
-          current = resolve(dirname(current), linkTarget);
-          continue;
-        }
-      } catch (lstatError) {
-        if (!isMissingPathError(lstatError)) {
-          return null;
-        }
-      }
-
-      const parent = dirname(current);
-
-      if (parent === current) {
-        return trailingSegments.length === 0
-          ? current
-          : resolve(current, ...trailingSegments.reverse());
-      }
-
-      trailingSegments.push(basename(current));
-      current = parent;
-    }
-  }
-}
-
-function isCanonicalPathInsideRoot(
-  canonicalTarget: string,
-  canonicalRoot: string,
-): boolean {
-  const relativePath = relative(canonicalRoot, canonicalTarget);
-
-  return (
-    relativePath === "" ||
-    (relativePath !== ".." &&
-      !relativePath.startsWith(`..${sep}`) &&
-      !isAbsolute(relativePath))
-  );
-}
-
-async function isPathInsideRoots(
-  targetPath: string,
-  roots: string[],
-): Promise<boolean> {
-  const canonicalTarget = await resolveCanonicalPath(targetPath);
-
-  if (canonicalTarget === null) {
-    return false;
-  }
-
-  for (const root of roots) {
-    const canonicalRoot = await resolveCanonicalPath(root);
-
-    if (
-      canonicalRoot !== null &&
-      isCanonicalPathInsideRoot(canonicalTarget, canonicalRoot)
-    ) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function sliceFileContent(
-  content: string,
-  line: number | null | undefined,
-  limit: number | null | undefined,
-): string {
-  if (line == null && limit == null) {
-    return content;
-  }
-
-  const lines = content.split("\n");
-  const startIndex = line == null ? 0 : Math.max(0, line - 1);
-  const endIndex = limit == null ? lines.length : startIndex + limit;
-
-  return lines.slice(startIndex, endIndex).join("\n");
-}
-
-async function handleFsReadTextFile(
-  params: unknown,
-  responder: AcpAgentRequestResponder,
-): Promise<void> {
-  const parsed = acpReadTextFileParamsSchema.safeParse(params);
-
-  if (!parsed.success) {
-    responder.error(-32602, "Invalid fs/read_text_file params");
-
-    return;
-  }
-
-  try {
-    const content = await fs.readFile(parsed.data.path, "utf8");
-    responder.result({
-      content: sliceFileContent(content, parsed.data.line, parsed.data.limit),
-    });
-  } catch (error) {
-    responder.error(
-      -32603,
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-}
-
-async function handleFsWriteTextFile(
-  session: AcpThreadSession,
-  params: unknown,
-  responder: AcpAgentRequestResponder,
-): Promise<void> {
-  const parsed = acpWriteTextFileParamsSchema.safeParse(params);
-
-  if (!parsed.success) {
-    responder.error(-32602, "Invalid fs/write_text_file params");
-
-    return;
-  }
-
-  if (
-    (session.policy.permissionMode !== "full" ||
-      session.policy.promptMode === "plan") &&
-    !(await isPathInsideRoots(
-      parsed.data.path,
-      session.policy.workspaceWriteRoots,
-    ))
-  ) {
-    responder.error(
-      -32000,
-      `File writes outside the workspace are denied by Omnyo's ${
-        session.policy.promptMode === "plan"
-          ? "plan mode"
-          : `${session.policy.permissionMode} permission mode`
-      }: ${parsed.data.path}`,
-    );
-
-    return;
-  }
-
-  try {
-    let oldText: string | undefined;
-
-    try {
-      oldText = await fs.readFile(parsed.data.path, "utf8");
-    } catch {
-      oldText = undefined;
-    }
-
-    await fs.mkdir(dirname(parsed.data.path), { recursive: true });
-    await fs.writeFile(parsed.data.path, parsed.data.content, "utf8");
-
-    emitForSession(session, ACP_FS_WRITE_METHOD, {
-      threadId: session.appThreadId,
-      path: parsed.data.path,
-      kind: oldText === undefined ? "add" : "update",
-      ...(oldText === undefined ? {} : { oldText }),
-      content: parsed.data.content,
-    });
-    responder.result({});
-  } catch (error) {
-    responder.error(
-      -32603,
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-}
-
 function liveSessionForThread(
   appThreadId: string,
 ): AcpThreadSession | undefined {
@@ -2973,7 +1085,7 @@ async function startAgentSessionWhilePending(
     ? resolveAntigravityOrchestratorLaunchConfig({
         modelId: selectedModelId,
         sessionOptions: params.sessionOptions,
-        snapshot: cachedAntigravityCatalog ?? undefined,
+        snapshot: getCachedAntigravityCatalog(),
         cliDefaults: cliOrchestratorDefaults,
       })
     : undefined;
@@ -2992,7 +1104,7 @@ async function startAgentSessionWhilePending(
   const streamConfigOptions = antigravityOrchestratorConfig
     ? buildAntigravityOrchestratorAcpConfigOptions({
         sessionOptions: effectiveConstructionParams.sessionOptions,
-        snapshot: cachedAntigravityCatalog ?? undefined,
+        snapshot: getCachedAntigravityCatalog(),
         cliDefaults: cliOrchestratorDefaults,
       })
     : [];
@@ -3171,7 +1283,7 @@ async function startAgentSessionWhilePending(
 
     const mcpServers = isAntigravityOrchestrator
       ? []
-      : await buildSessionMcpServers(params);
+      : await dynamicToolBridge.buildSessionMcpServers(params);
 
     const mcpServer = mcpServers[0];
 
@@ -3317,6 +1429,8 @@ async function startAgentSessionWhilePending(
           sessionId,
           permissionMode: params.permissionMode,
           promptMode: params.promptMode,
+          emitForSession,
+          publishSessionStateEvents,
         });
       }
 
@@ -3345,6 +1459,8 @@ async function startAgentSessionWhilePending(
           sessionId,
           permissionMode: params.permissionMode,
           promptMode: params.promptMode,
+          emitForSession,
+          publishSessionStateEvents,
         });
       }
 
@@ -3722,7 +1838,7 @@ function publishSessionSnapshot(session: AcpThreadSession): void {
   if (session.dialect.id === "antigravity" && session.transportKind === "acp") {
     const extraConfig = buildAntigravityOrchestratorAcpConfigOptions({
       sessionOptions: session.construction.sessionOptions,
-      snapshot: cachedAntigravityCatalog ?? undefined,
+      snapshot: getCachedAntigravityCatalog(),
       cliDefaults: readAntigravityCliOrchestratorDefaults(
         buildAcpAgentEnv({ envVars: session.construction.envVars }),
       ),
@@ -3942,23 +2058,6 @@ function finishTurn(
     threadId: session.appThreadId,
     stopReason,
   });
-}
-
-function isLostSessionError(error: unknown): boolean {
-  return (
-    error instanceof AcpAgentResponseError &&
-    (error.code === ACP_RESOURCE_NOT_FOUND_CODE ||
-      ACP_LOST_SESSION_MESSAGE.test(error.message))
-  );
-}
-
-function scheduleRebuildIfSessionLost(
-  session: AcpThreadSession,
-  error: unknown,
-): void {
-  if (isLostSessionError(error)) {
-    session.rebuildBeforeNextPrompt ??= "lost-session";
-  }
 }
 
 function isSessionBusyError(error: unknown): boolean {
@@ -4289,7 +2388,7 @@ function reconcileExecutionSettings(
     ? resolveAntigravityOrchestratorLaunchConfig({
         modelId: nextSelectedModelId,
         sessionOptions: construction.sessionOptions,
-        snapshot: cachedAntigravityCatalog ?? undefined,
+        snapshot: getCachedAntigravityCatalog(),
         cliDefaults: readAntigravityCliOrchestratorDefaults(
           buildAcpAgentEnv({ envVars }),
         ),
@@ -4403,6 +2502,8 @@ async function applyNativeExecutionSelection(
     sessionId: session.providerThreadId,
     permissionMode: construction.permissionMode,
     promptMode: construction.promptMode,
+    emitForSession,
+    publishSessionStateEvents,
   });
 
   session.construction = construction;
@@ -4546,7 +2647,16 @@ function handleAgentRequest(
 
       return;
     case "fs/write_text_file":
-      void handleFsWriteTextFile(session, params, responder);
+      void handleFsWriteTextFile({
+        policy: session.policy,
+        params,
+        responder,
+        emitFsWrite: (fsWriteParams) =>
+          emitForSession(session, ACP_FS_WRITE_METHOD, {
+            threadId: session.appThreadId,
+            ...fsWriteParams,
+          }),
+      });
 
       return;
     case "elicitation/create":
@@ -4662,58 +2772,6 @@ function handleAgentNotification(
   }
 
   emitSessionUpdate(session, parsed.data.update, rawUpdate);
-}
-
-type DecodedAcpBridgeRequest =
-  | { kind: "request"; request: AcpBridgeCommand & { id: string | number } }
-  | { kind: "unknown-method"; id: string | number; method: string }
-  | {
-      kind: "invalid-params";
-      id: string | number;
-      method: string;
-      issues: string;
-    }
-  | { kind: "ignored" };
-
-function decodeAcpBridgeJsonRpcRequest(raw: unknown): DecodedAcpBridgeRequest {
-  const envelope = bridgeRequestEnvelopeSchema.safeParse(raw);
-
-  if (!envelope.success) {
-    return { kind: "ignored" };
-  }
-
-  const command = acpBridgeCommandSchema.safeParse({
-    method: envelope.data.method,
-    params: envelope.data.params ?? {},
-  });
-
-  if (command.success) {
-    return {
-      kind: "request",
-      request: { ...command.data, id: envelope.data.id },
-    };
-  }
-
-  if (
-    !(acpBridgeCommandMethodValues as readonly string[]).includes(
-      envelope.data.method,
-    )
-  ) {
-    return {
-      kind: "unknown-method",
-      id: envelope.data.id,
-      method: envelope.data.method,
-    };
-  }
-
-  return {
-    kind: "invalid-params",
-    id: envelope.data.id,
-    method: envelope.data.method,
-    issues: command.error.issues
-      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-      .join("; "),
-  };
 }
 
 async function handleModelList(
@@ -5212,57 +3270,7 @@ async function handleRequest(
   }
 }
 
-function handleParsedMessage(parsed: unknown): void {
-  const response = decodeBridgeJsonRpcResponse(parsed);
-
-  if (response && typeof response.id === "number") {
-    const pending = pendingRuntimeRequests.get(response.id);
-
-    if (pending) {
-      pendingRuntimeRequests.delete(response.id);
-      pending(response);
-
-      return;
-    }
-  }
-
-  const decoded = decodeAcpBridgeJsonRpcRequest(parsed);
-
-  if (decoded.kind === "ignored") {
-    return;
-  }
-
-  if (decoded.kind === "unknown-method") {
-    sendError(
-      decoded.id,
-      BRIDGE_JSON_RPC_ERRORS.METHOD_NOT_FOUND,
-      `Unknown method "${decoded.method}"`,
-    );
-
-    return;
-  }
-
-  if (decoded.kind === "invalid-params") {
-    sendError(
-      decoded.id,
-      BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS,
-      `Invalid params for "${decoded.method}": ${decoded.issues}`,
-    );
-
-    return;
-  }
-
-  runBridgeRequest({
-    request: decoded.request,
-    handleRequest: (request) =>
-      handleRequest(request).catch((error: unknown) => {
-        throw withAcpAuthRequiredRecovery(error);
-      }),
-    sendError,
-  });
-}
-
-export const handleLine = createBridgeLineHandler({ handleParsedMessage });
+export const handleLine = bridgeRuntime.handleLine;
 
 async function stopAllSessions(): Promise<void> {
   await Promise.all(
@@ -5271,30 +3279,11 @@ async function stopAllSessions(): Promise<void> {
     ),
   );
 
-  const dynamicToolBridge = dynamicToolBridgePromise
-    ? await dynamicToolBridgePromise.catch(() => null)
-    : null;
-
-  await new Promise<void>((resolveClose) => {
-    if (!dynamicToolBridge) {
-      resolveClose();
-
-      return;
-    }
-
-    dynamicToolBridge.server.close(() => resolveClose());
-  });
+  await dynamicToolBridge.close();
 }
 
 if (process.argv.includes("--mcp-stdio")) {
   runAcpDynamicToolMcpServer();
 }
 
-export const experimental_providerBridge = experimental_defineProviderBridge({
-  handleLine,
-  onClose: () => {
-    void stopAllSessions().finally(() => {
-      process.exit(0);
-    });
-  },
-});
+export const experimental_providerBridge = bridgeRuntime.providerBridge;

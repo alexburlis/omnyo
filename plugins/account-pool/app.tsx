@@ -31,6 +31,7 @@ import {
   useRpc,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { useCopyFeedback } from "@/components/ui/copy-button";
 import {
   Collapsible,
   CollapsibleContent,
@@ -643,36 +644,29 @@ function QuotaDetail({
 type CopyState = "idle" | "copied" | "manual";
 
 function useCopyToClipboard(text: string, selectFallback: () => void) {
-  const [copyState, setCopyState] = useState<CopyState>("idle");
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-    },
-    [],
-  );
+  const [manual, setManual] = useState(false);
+
+  const { copied, copy } = useCopyFeedback(async (value) => {
+    const ok = await experimental_copyToClipboard({ text: value });
+
+    if (!ok) {
+      selectFallback();
+      setManual(true);
+    } else setManual(false);
+
+    return ok;
+  });
+
   useEffect(() => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-    setCopyState("idle");
+    setManual(false);
   }, [text]);
 
-  const copy = useCallback(() => {
-    void experimental_copyToClipboard({ text }).then((copied) => {
-      if (!copied) {
-        selectFallback();
-        setCopyState("manual");
-
-        return;
-      }
-
-      setCopyState("copied");
-
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setCopyState("idle"), 1500);
-    });
-  }, [text, selectFallback]);
-
-  return { copyState, copy };
+  return {
+    copyState: (copied ? "copied" : manual ? "manual" : "idle") as CopyState,
+    copy: () => {
+      void copy(text);
+    },
+  };
 }
 
 function UserCodeBlock({ userCode }: { userCode: string }) {

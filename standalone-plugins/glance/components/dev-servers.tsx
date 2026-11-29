@@ -9,9 +9,9 @@ import {
   type PluginThreadHeaderActionProps,
 } from "@omnyo/plugin-sdk/app";
 import type { DevServerRow, DevServerShelf, GlanceRpcContract } from "../contract";
-import { Button, buttonClass } from "./ui/button";
-import { StatusList, StatusRow, type StatusTone } from "./ui/status-row";
-import { useCompactViewport } from "./viewport";
+import { Button, buttonVariants } from "@omnyo/shared-ui/button";
+import { StatusList, StatusRow, type StatusTone } from "@omnyo/shared-ui/status-row";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 export const devServersPopupId = "dev-servers";
 
@@ -124,7 +124,7 @@ function ServerRow({
     state === "online" ? (
       <UrlLink
         href={new URL(row.preview.remoteUrl, window.location.href).href}
-        className={buttonClass("soft", "xs")}
+        className={buttonVariants({ variant: "soft", size: "xs" })}
         aria-label={`Open ${endpoint}`}
       >
         Open
@@ -132,6 +132,8 @@ function ServerRow({
       </UrlLink>
     ) : canRestart || state === "starting" ? (
       <Button
+        variant="soft"
+        size="xs"
         disabled={!canRestart}
         aria-busy={state === "starting"}
         aria-label={`Restart ${endpoint}`}
@@ -149,7 +151,7 @@ function ServerRow({
   return (
     <StatusRow
       tone={statusTones[state]}
-      dense={compact}
+      className={compact ? "px-2.5 py-1.5" : undefined}
       title={<span title={row.preview.url}>{endpoint}</span>}
       status={statusLabels[state]}
       meta={[row.preview.hostName, history]}
@@ -339,7 +341,9 @@ export function DevServers({
         >
           <Icon name="AlertCircle" className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{error}</span>
-          <Button onClick={() => void refresh()}>Retry</Button>
+          <Button variant="soft" size="xs" onClick={() => void refresh()}>
+            Retry
+          </Button>
         </div>
       ) : null}
     </section>
@@ -348,7 +352,7 @@ export function DevServers({
 
 export function ComposerDevServers() {
   const composer = useComposer();
-  const compact = useCompactViewport();
+  const compact = useIsCompactViewport();
 
   return !compact && composer.scope.kind === "thread" ? (
     <DevServers key={composer.scope.threadId} threadId={composer.scope.threadId} />

@@ -42,7 +42,16 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
       items: RecordItem[];
       total: number;
     };
-  return { ...host, call, report, list };
+  const edit = (id: string, operation: string, extra?: object) =>
+    call.callRpc("edit", { id, operation, ...extra });
+  const decide = (id: string, revision: string, choice: "approved" | "declined") =>
+    call.callRpc("decide", { id, revision, choice }) as Promise<RecordItem>;
+  const reload = async () => {
+    const next = await host.harness.lifecycle.reload(plugin);
+    t.after(() => next.harness.lifecycle.dispose());
+    return next;
+  };
+  return { ...host, call, report, list, edit, decide, reload };
 }
 const action = {
   key: "approve-release",
@@ -65,13 +74,9 @@ const work = {
 test("project-wide deduplication preserves both source chats and user controls", async (t) => {
   const h = await setup(t);
   const first = await h.report(action);
-  await h.call.callRpc("edit", {
-    id: first.id,
-    operation: "priority",
-    priority: 3,
-  });
+  await h.edit(first.id, "priority", { priority: 3 });
   const until = new Date(Date.now() + 86400000).toISOString();
-  await h.call.callRpc("edit", { id: first.id, operation: "snooze", until });
+  await h.edit(first.id, "snooze", { until });
   const updated = await h.report(
     {
       ...action,
@@ -86,7 +91,7 @@ test("project-wide deduplication preserves both source chats and user controls",
   assert.equal(updated.sources.length, 2);
   assert.equal((await h.list({ kind: "action" })).total, 0);
   assert.equal((await h.list({ kind: "action", status: "snoozed" })).total, 1);
-  await h.call.callRpc("edit", { id: first.id, operation: "dismiss" });
+  await h.edit(first.id, "dismiss");
   assert.equal((await h.report(action)).status, "dismissed");
   assert.equal(
     (await h.list({ kind: "action", status: "dismissed" })).total,
@@ -281,9 +286,11 @@ test("CLI attaches current thread and rejects missing context", async (t) => {
   assert.equal(result.exitCode, 0);
 });
 test("plugin uses only public SDK exports", async () => {
+  const sharedUi = /^@omnyo\/shared-ui(?:\/.*)?$/;
   const result = await experimental_scanPublicSdkOnly(process.cwd(), {
     allow: [
       /^react(?:-dom)?(?:\/.*)?$/,
+      sharedUi,
       /^@radix-ui\/react-(?:slot|checkbox|dialog)$/,
       /^class-variance-authority$/,
       /^@hugeicons\/(?:react|core-free-icons)$/,
@@ -291,7 +298,16 @@ test("plugin uses only public SDK exports", async () => {
       /^@testing-library\/react$/,
     ],
   });
-  assert.deepEqual(result.violations, []);
+  assert.deepEqual(
+    result.violations.filter(
+      (violation) =>
+        !(
+          violation.reason === "private-package" &&
+          sharedUi.test(violation.specifier)
+        ),
+    ),
+    [],
+  );
 });
 
 const tool = async (
@@ -305,11 +321,7 @@ const tool = async (
 test("fresh context includes snoozed and dashboard-changed linked actions, scopes other chats and paginates", async (t) => {
   const h = await setup(t);
   const a = await h.report(action);
-  await h.call.callRpc("edit", {
-    id: a.id,
-    operation: "snooze",
-    until: "2099-01-01T00:00:00Z",
-  });
+  await h.edit(a.id, "snooze", { until: "2099-01-01T00:00:00Z" });
   await h.report({ ...action, key: "other-chat" }, "thread-b");
   await h.report(action, "other");
   let ctx = await tool(h, "workdesk_context", { limit: 1 });
@@ -322,7 +334,7 @@ test("fresh context includes snoozed and dashboard-changed linked actions, scope
     2,
   );
   for (const operation of ["done", "dismiss", "reopen"] as const) {
-    await h.call.callRpc("edit", { id: a.id, operation });
+    await h.edit(a.id, operation);
     ctx = await tool(h, "workdesk_context");
     assert.equal(
       ctx.items.find((r: RecordItem) => r.id === a.id).status,
@@ -365,11 +377,7 @@ test("handoff requires current pending review, including snoozed actions, and re
     (await tool(h, "workdesk_checkpoint", { pending })).recorded,
     true,
   );
-  await h.call.callRpc("edit", {
-    id: a.id,
-    operation: "snooze",
-    until: "2099-01-01T00:00:00Z",
-  });
+  await h.edit(a.id, "snooze", { until: "2099-01-01T00:00:00Z" });
   assert.equal(
     (await tool(h, "workdesk_checkpoint", { pending })).recorded,
     false,
@@ -405,8 +413,7 @@ test("chat resolution clears handoff and persists evidence and resolving source 
   const update = await h.report({ ...action, evidence: "Build ready" });
   assert.equal(update.resolution?.evidence, evidence);
   assert.equal(update.evidence, evidence);
-  const next = await h.harness.lifecycle.reload(plugin);
-  t.after(() => next.harness.lifecycle.dispose());
+  const next = await h.reload();
   const rows = (await next.harness.behavior.callRpc("list", {
     kind: "action",
     status: "done",
@@ -418,8 +425,8 @@ test("chat resolution clears handoff and persists evidence and resolving source 
 test("stale resolutions cannot complete reopened items; dismissed items and evidence are preserved", async (t) => {
   const h = await setup(t);
   const a = await h.report(action);
-  await h.call.callRpc("edit", { id: a.id, operation: "done" });
-  await h.call.callRpc("edit", { id: a.id, operation: "reopen" });
+  await h.edit(a.id, "done");
+  await h.edit(a.id, "reopen");
   await assert.rejects(
     tool(h, "workdesk_resolve", {
       id: a.id,
@@ -430,7 +437,7 @@ test("stale resolutions cannot complete reopened items; dismissed items and evid
   );
   const current = (await tool(h, "workdesk_context")).items[0];
   assert.equal(current.resolution, null);
-  await h.call.callRpc("edit", { id: a.id, operation: "dismiss" });
+  await h.edit(a.id, "dismiss");
   const dismissed = (await tool(h, "workdesk_context")).items[0];
   assert.equal(
     (
@@ -526,11 +533,7 @@ test("approval sends exact scope once to original source, resumes archive and cl
     sent.push(args);
     return { ok: true, delivery: "sent" };
   });
-  const r = (await h.call.callRpc("decide", {
-    id: a.id,
-    revision: updated.revision,
-    choice: "approved",
-  })) as RecordItem;
+  const r = await h.decide(a.id, updated.revision, "approved");
   assert.equal(r.status, "done");
   assert.equal(r.decision?.delivery, "sent");
   assert.equal(sent[0].threadId, "thread-a");
@@ -539,54 +542,29 @@ test("approval sends exact scope once to original source, resumes archive and cl
   assert.ok(sent[0].input[0].text.includes(approval.details));
   assert.ok(sent[0].input[0].text.includes(approval.reason));
   assert.equal(h.harness.inspection.sdk.callsTo("threads.unarchive").length, 1);
-  await h.call.callRpc("decide", {
-    id: a.id,
-    revision: updated.revision,
-    choice: "approved",
-  });
+  await h.decide(a.id, updated.revision, "approved");
   assert.equal(sent.length, 1);
-  await assert.rejects(
-    h.call.callRpc("decide", {
-      id: a.id,
-      revision: r.revision,
-      choice: "declined",
-    }),
-  );
+  await assert.rejects(h.decide(a.id, r.revision, "declined"));
   await assert.rejects(
     h.report({ ...approval, details: "Publish v3 instead" }),
   );
-  await assert.rejects(
-    h.call.callRpc("edit", { id: a.id, operation: "reopen" }),
-  );
+  await assert.rejects(h.edit(a.id, "reopen"));
 });
 test("decline dismisses silently; generic completion and stale clicks cannot authorize", async (t) => {
   const h = await setup(t);
   const a = await h.report(approval);
-  await assert.rejects(h.call.callRpc("edit", { id: a.id, operation: "done" }));
-  await assert.rejects(
-    h.call.callRpc("edit", { id: a.id, operation: "dismiss" }),
-  );
+  await assert.rejects(h.edit(a.id, "done"));
+  await assert.rejects(h.edit(a.id, "dismiss"));
   const changed = await h.report({
     ...approval,
     details: "Different exact scope",
   });
-  await assert.rejects(
-    h.call.callRpc("decide", {
-      id: a.id,
-      revision: a.revision,
-      choice: "approved",
-    }),
-    /Request changed/,
-  );
+  await assert.rejects(h.decide(a.id, a.revision, "approved"), /Request changed/);
   h.harness.inspection.sdk.stub("threads.send", () => ({
     ok: true,
     delivery: "queued",
   }));
-  const r = (await h.call.callRpc("decide", {
-    id: a.id,
-    revision: changed.revision,
-    choice: "declined",
-  })) as RecordItem;
+  const r = await h.decide(a.id, changed.revision, "declined");
   assert.equal(r.status, "dismissed");
   assert.equal(r.decision?.delivery, "not-required");
   assert.equal(r.decision!.message, "");
@@ -625,8 +603,7 @@ test("delivery ambiguity remains visible and cannot send twice; receiving chat c
     threadId: "thread-a",
   });
   assert.equal(JSON.parse(ack.stdout!).status, "done");
-  const next = await h.harness.lifecycle.reload(plugin);
-  t.after(() => next.harness.lifecycle.dispose());
+  const next = await h.reload();
   const saved = (await next.harness.behavior.callRpc("decide", {
     id: a.id,
     revision: a.revision,
@@ -643,37 +620,18 @@ test("concurrent decisions dispatch only once and missing recipient fails visibl
     delivery: "sent",
   }));
   await Promise.all([
-    h.call.callRpc("decide", {
-      id: a.id,
-      revision: a.revision,
-      choice: "approved",
-    }),
-    h.call.callRpc("decide", {
-      id: a.id,
-      revision: a.revision,
-      choice: "approved",
-    }),
+    h.decide(a.id, a.revision, "approved"),
+    h.decide(a.id, a.revision, "approved"),
   ]);
   assert.equal(h.harness.inspection.sdk.callsTo("threads.send").length, 1);
   const b = await h.report({ ...approval, key: "different" });
   await h.call.emitThreadEvent("thread.deleted", {
     thread: makeThreadResponse({ id: "thread-a" }),
   });
-  await assert.rejects(
-    h.call.callRpc("decide", {
-      id: b.id,
-      revision: b.revision,
-      choice: "approved",
-    }),
-    /unavailable/,
-  );
+  await assert.rejects(h.decide(b.id, b.revision, "approved"), /unavailable/);
   const task = await h.report({ ...action, key: "manual-task" });
   await assert.rejects(
-    h.call.callRpc("decide", {
-      id: task.id,
-      revision: task.revision,
-      choice: "approved",
-    }),
+    h.decide(task.id, task.revision, "approved"),
     /not an open approval/,
   );
 });

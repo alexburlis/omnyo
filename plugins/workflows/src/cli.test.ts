@@ -171,3 +171,33 @@ describe("workflows agent-tool boundary schemas", () => {
     await harness.dispose();
   });
 });
+
+describe("workflows CLI boundary options", () => {
+  it.each([
+    [["--help"], 0],
+    [["status"], 1],
+    [["run"], 1],
+    [["unknown-command"], 1],
+  ])("handles workflows CLI %j with exit code %i", async (argv, exitCode) => {
+    const { api, harness } = createFakePluginHost({
+      pluginId: "workflows",
+      agentSkillIds: ["workflows"],
+    });
+
+    await plugin(api);
+
+    const plain = await harness.runCli(argv);
+    const json = await harness.runCli([...argv, "--json"]);
+
+    expect(plain.exitCode).toBe(exitCode);
+    expect(json.exitCode).toBe(exitCode);
+
+    if (exitCode === 0) {
+      expect(plain.stdout).toContain("workflow");
+    } else {
+      expect(plain.stderr.trim().length).toBeGreaterThan(0);
+    }
+
+    await harness.dispose();
+  });
+});

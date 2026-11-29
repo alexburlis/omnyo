@@ -1,11 +1,12 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  createCleanupStack,
   createFakePluginHost,
+  createTempDirTracker,
   makeHostResponse,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
@@ -26,30 +27,23 @@ import {
 
 const DAY = 24 * 60 * 60_000;
 
-const directories: string[] = [];
+const cleanups = createCleanupStack();
+
+const tempDirs = createTempDirTracker("omnyo-storage-plugin-");
 
 afterEach(async () => {
-  await Promise.all(
-    directories
-      .splice(0)
-      .map((dir) => fs.rm(dir, { recursive: true, force: true })),
-  );
+  await cleanups.run();
+  tempDirs.cleanup();
 });
 
 async function directory() {
-  const dir = await fs.realpath(
-    await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-storage-plugin-")),
-  );
-
-  directories.push(dir);
-
-  return dir;
+  return fs.realpath(tempDirs.create());
 }
 
 function createStorageTestHost(
   options: NonNullable<Parameters<typeof createFakePluginHost>[0]>,
 ) {
-  return createFakePluginHost({
+  const host = createFakePluginHost({
     ...options,
     sdk: {
       ...options.sdk,
@@ -63,6 +57,47 @@ function createStorageTestHost(
         ? { entries: [], issues: [], scannedAt: new Date().toISOString() }
         : options.experimental_callHostRpc?.(call),
   });
+
+  cleanups.add(() => host.harness.dispose());
+
+  return host;
+}
+
+function createStorageWorker() {
+  const worker = experimental_createHostEntryHarness(hostEntry);
+  cleanups.add(() => worker.experimental_dispose());
+
+  return worker;
+}
+
+function callWorkerMethod(
+  worker: ReturnType<typeof createStorageWorker>,
+  call: { method: string; input: unknown },
+  homeDir = "/missing-home",
+) {
+  if (call.method === "homeDirectory") return homeDir;
+
+  const contract = hostStorageContract[
+    call.method as keyof typeof hostStorageContract
+  ] as { input: { parse: (input: unknown) => unknown } } | undefined;
+
+  if (!contract) throw new Error("Unexpected host method");
+
+  return worker.experimental_call(
+    call.method as never,
+    contract.input.parse(call.input) as never,
+  );
+}
+
+function readHostState(
+  host: ReturnType<typeof createFakePluginHost>,
+  hostId = "host_test",
+) {
+  return host.harness.callRpcParsed(
+    "host",
+    { hostId },
+    { schema: hostStorageResponseSchema },
+  );
 }
 
 it("queues thread cleanup and bulk maintenance in order and continues after a failure", async () => {
@@ -150,10 +185,7 @@ it("queues thread cleanup and bulk maintenance in order and continues after a fa
     await host.harness.callRpc("scanHost", { hostId: "host_test" });
     await expect
       .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).report?.threadsWithStorageCount,
+        async () => (await readHostState(host)).report?.threadsWithStorageCount,
       )
       .toBe(2);
     const first = host.harness.callRpc("clearThread", { threadId: "thr_one" });
@@ -178,18 +210,17 @@ it("queues thread cleanup and bulk maintenance in order and continues after a fa
       hostId: "host_test",
       kind: "orphans",
     });
-    expect(
-      hostStorageResponseSchema.parse(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      ).maintenance,
-    ).toEqual({ state: "queued", kind: "orphans" });
+    expect((await readHostState(host)).maintenance).toEqual({
+      state: "queued",
+      kind: "orphans",
+    });
     expect(pending.has("thr_two")).toBe(false);
     pending.get("thr_one")!.resolve();
     await first;
     expect(
-      hostStorageResponseSchema
-        .parse(await host.harness.callRpc("host", { hostId: "host_test" }))
-        .report?.largestThreads.map((thread) => thread.threadId),
+      (await readHostState(host)).report?.largestThreads.map(
+        (thread) => thread.threadId,
+      ),
     ).toEqual(["thr_two"]);
     await expect.poll(() => pending.has("thr_two")).toBe(true);
     pending.get("thr_two")!.reject();
@@ -197,32 +228,17 @@ it("queues thread cleanup and bulk maintenance in order and continues after a fa
       .poll(() => host.harness.callRpc("entryCleanup", second))
       .toEqual({ state: "failed", message: "host disconnected" });
     await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).maintenance.state,
-      )
+      .poll(async () => (await readHostState(host)).maintenance.state)
       .toBe("completed");
     hold = false;
     await host.harness.callRpc("clearThread", { threadId: "thr_two" });
-    expect(
-      hostStorageResponseSchema.parse(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      ).report?.threadsWithStorageCount,
-    ).toBe(0);
+    expect((await readHostState(host)).report?.threadsWithStorageCount).toBe(0);
     await host.harness.callRpc("scanHost", { hostId: "host_test" });
     await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).scan.state,
-      )
+      .poll(async () => (await readHostState(host)).scan.state)
       .toBe("idle");
   } finally {
     for (const work of pending.values()) work.resolve();
-    await host.harness.dispose();
   }
 });
 
@@ -301,10 +317,7 @@ it.each([
       },
     });
 
-    const status = async () =>
-      hostStorageResponseSchema.parse(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      );
+    const status = async () => await readHostState(host);
 
     try {
       plugin(host.api);
@@ -424,7 +437,6 @@ it.each([
       expect((await status()).report?.archivedFiles.threadCount).toBe(0);
     } finally {
       gate.pending?.resolve();
-      await host.harness.dispose();
     }
   },
 );
@@ -461,7 +473,7 @@ it.each([false, true])(
       path.join(root, ".omnyo-trash-orphan", "data"),
       Buffer.alloc(32768),
     );
-    const worker = experimental_createHostEntryHarness(hostEntry);
+    const worker = createStorageWorker();
     let active = true;
 
     const host = createStorageTestHost({
@@ -470,36 +482,7 @@ it.each([false, true])(
       experimental_callHostRpc: async (call) => {
         if (call.method === "homeDirectory") return fakeHome;
 
-        if (call.method === "inspectDeveloperEntries")
-          return worker.experimental_call(
-            "inspectDeveloperEntries",
-            hostStorageContract.inspectDeveloperEntries.input.parse(call.input),
-          );
-
-        if (call.method === "measure")
-          return worker.experimental_call(
-            "measure",
-            hostStorageContract.measure.input.parse(call.input),
-          );
-
-        if (call.method === "capacity")
-          return worker.experimental_call(
-            "capacity",
-            hostStorageContract.capacity.input.parse(call.input),
-          );
-
-        if (call.method === "discardLargeFiles")
-          return worker.experimental_call(
-            "discardLargeFiles",
-            hostStorageContract.discardLargeFiles.input.parse(call.input),
-          );
-
-        if (call.method === "discard")
-          return worker.experimental_call(
-            "discard",
-            hostStorageContract.discard.input.parse(call.input),
-          );
-        throw new Error("Unexpected host method");
+        return callWorkerMethod(worker, call);
       },
       sdk: {
         projects: { list: async () => [] },
@@ -537,11 +520,9 @@ it.each([false, true])(
       },
     });
 
-    try {
-      plugin(host.api);
-      expect(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      ).toEqual({
+    plugin(host.api);
+    expect(await host.harness.callRpc("host", { hostId: "host_test" })).toEqual(
+      {
         report: null,
         scan: { state: "idle" },
         largeFileCleanup: { state: "idle" },
@@ -549,103 +530,84 @@ it.each([false, true])(
         maintenance: { state: "idle" },
         maintenanceJobs: [],
         externalWorktreeRemovals: [],
-      });
+      },
+    );
+    await expect(
+      host.harness.callRpc("clearThread", { threadId: "thr_live" }),
+    ).rejects.toThrow("Stop the thread");
+
+    if (detached) {
+      active = false;
       await expect(
         host.harness.callRpc("clearThread", { threadId: "thr_live" }),
-      ).rejects.toThrow("Stop the thread");
-
-      if (detached) {
-        active = false;
-        await expect(
-          host.harness.callRpc("clearThread", { threadId: "thr_live" }),
-        ).rejects.toThrow("Scan the machine");
-        expect((await fs.stat(path.join(root, "thr_live", "data"))).size).toBe(
-          size,
-        );
-        active = true;
-      }
-
-      await host.harness.callRpc("scanHost", { hostId: "host_test" });
-      await expect
-        .poll(
-          async () =>
-            hostStorageResponseSchema.parse(
-              await host.harness.callRpc("host", { hostId: "host_test" }),
-            ).scan.state,
-        )
-        .toBe("idle");
-
-      const scanned = hostStorageResponseSchema.parse(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      );
-
-      expect(scanned.report).toMatchObject({
-        threadsWithStorageCount: 1,
-        orphanCount: 1,
-        hiddenThreads: { activeCount: 0, archivedCount: 1 },
-        largestThreads: [{ threadId: "thr_live", hidden: true }],
-      });
-
-      if (detached) expect(scanned.report!.developerStorage).toBeNull();
-      else {
-        expect(path.normalize(scanned.report!.developerStorage!.path)).toBe(
-          path.join(fakeHome, ".omnyo-dev"),
-        );
-        expect(scanned.report!.developerStorage).toMatchObject({
-          entries: [
-            {
-              name: "checkout-a",
-              sourcePath: path.join(
-                fakeHome,
-                "worktrees",
-                "thr_live-1",
-                "omnyo",
-              ),
-              sourcePathState: "missing",
-              threads: [{ threadId: "thr_live", archived: true }],
-            },
-          ],
-        });
-        expect(
-          scanned.report!.developerStorage!.sizeBytes,
-        ).toBeGreaterThanOrEqual(32768);
-        expect(
-          scanned.report!.developerStorage!.entries[0]!.sizeBytes,
-        ).toBeGreaterThanOrEqual(32768);
-      }
-
-      expect(scanned.report!.orphanBytes).toBeGreaterThanOrEqual(32768);
-      expect(scanned.report!.disk!.totalBytes).toBeGreaterThan(
-        scanned.report!.disk!.freeBytes,
-      );
-      await host.harness.callRpc("removeOrphans", { hostId: "host_test" });
-      await expect
-        .poll(async () =>
-          fs.stat(path.join(root, ".omnyo-trash-orphan")).catch(() => null),
-        )
-        .toBeNull();
+      ).rejects.toThrow("Scan the machine");
       expect((await fs.stat(path.join(root, "thr_live", "data"))).size).toBe(
         size,
       );
-      active = false;
-      await host.harness.callRpc("clearThread", { threadId: "thr_live" });
-      expect(await fs.readdir(path.join(root, "thr_live"))).toEqual([]);
-      expect(
-        hostStorageResponseSchema.parse(
-          await host.harness.callRpc("host", { hostId: "host_test" }),
-        ).report,
-      ).toMatchObject({
-        orphanCount: 0,
-        threadsWithStorageCount: 0,
-        archivedLargeFiles: { threadCount: 0, fileCount: 0, bytes: 0 },
-      });
-      await expect
-        .poll(() => worker.experimental_getRetainedWorkerLeaseCount())
-        .toBe(0);
-    } finally {
-      await host.harness.dispose();
-      await worker.experimental_dispose();
+      active = true;
     }
+
+    await host.harness.callRpc("scanHost", { hostId: "host_test" });
+    await expect
+      .poll(async () => (await readHostState(host)).scan.state)
+      .toBe("idle");
+
+    const scanned = await readHostState(host);
+
+    expect(scanned.report).toMatchObject({
+      threadsWithStorageCount: 1,
+      orphanCount: 1,
+      hiddenThreads: { activeCount: 0, archivedCount: 1 },
+      largestThreads: [{ threadId: "thr_live", hidden: true }],
+    });
+
+    if (detached) expect(scanned.report!.developerStorage).toBeNull();
+    else {
+      expect(path.normalize(scanned.report!.developerStorage!.path)).toBe(
+        path.join(fakeHome, ".omnyo-dev"),
+      );
+      expect(scanned.report!.developerStorage).toMatchObject({
+        entries: [
+          {
+            name: "checkout-a",
+            sourcePath: path.join(fakeHome, "worktrees", "thr_live-1", "omnyo"),
+            sourcePathState: "missing",
+            threads: [{ threadId: "thr_live", archived: true }],
+          },
+        ],
+      });
+      expect(
+        scanned.report!.developerStorage!.sizeBytes,
+      ).toBeGreaterThanOrEqual(32768);
+      expect(
+        scanned.report!.developerStorage!.entries[0]!.sizeBytes,
+      ).toBeGreaterThanOrEqual(32768);
+    }
+
+    expect(scanned.report!.orphanBytes).toBeGreaterThanOrEqual(32768);
+    expect(scanned.report!.disk!.totalBytes).toBeGreaterThan(
+      scanned.report!.disk!.freeBytes,
+    );
+    await host.harness.callRpc("removeOrphans", { hostId: "host_test" });
+    await expect
+      .poll(async () =>
+        fs.stat(path.join(root, ".omnyo-trash-orphan")).catch(() => null),
+      )
+      .toBeNull();
+    expect((await fs.stat(path.join(root, "thr_live", "data"))).size).toBe(
+      size,
+    );
+    active = false;
+    await host.harness.callRpc("clearThread", { threadId: "thr_live" });
+    expect(await fs.readdir(path.join(root, "thr_live"))).toEqual([]);
+    expect((await readHostState(host)).report).toMatchObject({
+      orphanCount: 0,
+      threadsWithStorageCount: 0,
+      archivedLargeFiles: { threadCount: 0, fileCount: 0, bytes: 0 },
+    });
+    await expect
+      .poll(() => worker.experimental_getRetainedWorkerLeaseCount())
+      .toBe(0);
   },
 );
 
@@ -701,7 +663,7 @@ it("reads only the threads a report needs: non-empty storage entries by id and t
   ];
 
   const requestedThreadIds = new Set<string>();
-  const worker = experimental_createHostEntryHarness(hostEntry);
+  const worker = createStorageWorker();
 
   const host = createStorageTestHost({
     pluginId: "storage-retention",
@@ -709,19 +671,7 @@ it("reads only the threads a report needs: non-empty storage entries by id and t
     experimental_callHostRpc: async (call) => {
       if (call.method === "homeDirectory") return "/missing-home";
 
-      if (call.method === "measure")
-        return worker.experimental_call(
-          "measure",
-          hostStorageContract.measure.input.parse(call.input),
-        );
-
-      if (call.method === "capacity")
-        return worker.experimental_call(
-          "capacity",
-          hostStorageContract.capacity.input.parse(call.input),
-        );
-
-      throw new Error("Unexpected host method");
+      return callWorkerMethod(worker, call);
     },
     sdk: {
       projects: { list: async () => [] },
@@ -768,37 +718,32 @@ it("reads only the threads a report needs: non-empty storage entries by id and t
     },
   });
 
-  try {
-    plugin(host.api);
-    await host.harness.callRpc("scanAll", null);
-    await expect
-      .poll(async () => {
-        const report = hostStorageListResponseSchema.parse(
-          await host.harness.callRpc("hosts", null),
-        ).hosts[0]?.report;
+  plugin(host.api);
+  await host.harness.callRpc("scanAll", null);
+  await expect
+    .poll(async () => {
+      const report = hostStorageListResponseSchema.parse(
+        await host.harness.callRpc("hosts", null),
+      ).hosts[0]?.report;
 
-        return (
-          report && {
-            threadsWithStorageCount: report.threadsWithStorageCount,
-            archivedThreadCount: report.archivedThreadCount,
-            orphanCount: report.orphanCount,
-            leftoverWorktrees: report.leftoverWorktrees.map(
-              (worktree) => worktree.environmentId,
-            ),
-          }
-        );
-      })
-      .toEqual({
-        threadsWithStorageCount: 1,
-        archivedThreadCount: 0,
-        orphanCount: 0,
-        leftoverWorktrees: ["env_free"],
-      });
-    expect([...requestedThreadIds]).toEqual(["thr_kept"]);
-  } finally {
-    await host.harness.dispose();
-    await worker.experimental_dispose();
-  }
+      return (
+        report && {
+          threadsWithStorageCount: report.threadsWithStorageCount,
+          archivedThreadCount: report.archivedThreadCount,
+          orphanCount: report.orphanCount,
+          leftoverWorktrees: report.leftoverWorktrees.map(
+            (worktree) => worktree.environmentId,
+          ),
+        }
+      );
+    })
+    .toEqual({
+      threadsWithStorageCount: 1,
+      archivedThreadCount: 0,
+      orphanCount: 0,
+      leftoverWorktrees: ["env_free"],
+    });
+  expect([...requestedThreadIds]).toEqual(["thr_kept"]);
 });
 
 it("rescans only the machine that reconnected when development cleanup is on", async () => {
@@ -851,37 +796,32 @@ it("rescans only the machine that reconnected when development cleanup is on", a
   } satisfies Parameters<typeof createFakePluginHost>[0];
 
   let host = createStorageTestHost(options);
+  plugin(host.api);
 
-  try {
-    plugin(host.api);
+  const saved = await host.harness.behavior.runCli([
+    "retention",
+    "--delete-dev-data-on-checkout-removal",
+    "true",
+    "--save",
+    "--yes",
+  ]);
 
-    const saved = await host.harness.behavior.runCli([
-      "retention",
-      "--delete-dev-data-on-checkout-removal",
-      "true",
-      "--save",
-      "--yes",
-    ]);
+  expect(saved.exitCode).toBe(0);
+  host = await host.harness.lifecycle.reload(plugin);
+  host.harness.behavior.runService("development-storage-recovery");
+  await expect.poll(() => [...scannedHostIds].sort()).toEqual(machineIds);
+  scannedHostIds.length = 0;
 
-    expect(saved.exitCode).toBe(0);
-    host = await host.harness.lifecycle.reload(plugin);
-    host.harness.behavior.runService("development-storage-recovery");
-    await expect.poll(() => [...scannedHostIds].sort()).toEqual(machineIds);
-    scannedHostIds.length = 0;
+  for (const subscription of subscriptions)
+    if (subscription.event === "host:changed")
+      subscription.callback({
+        type: "changed",
+        entity: "host",
+        id: "host_b",
+        changes: ["host-connected"],
+      });
 
-    for (const subscription of subscriptions)
-      if (subscription.event === "host:changed")
-        subscription.callback({
-          type: "changed",
-          entity: "host",
-          id: "host_b",
-          changes: ["host-connected"],
-        });
-
-    await expect.poll(() => scannedHostIds).toEqual(["host_b"]);
-  } finally {
-    await host.harness.dispose();
-  }
+  await expect.poll(() => scannedHostIds).toEqual(["host_b"]);
 });
 
 it("deletes only large files from archived threads on scanned online machines, keeping small files, pinned and live threads", async () => {
@@ -905,7 +845,7 @@ it("deletes only large files from archived threads on scanned online machines, k
     reject: (error: Error) => void;
   } | null = null;
 
-  const worker = experimental_createHostEntryHarness(hostEntry);
+  const worker = createStorageWorker();
 
   const threads = [
     makeThreadResponse({ id: "thr_live", status: "idle" }),
@@ -926,35 +866,13 @@ it("deletes only large files from archived threads on scanned online machines, k
     experimental_callHostRpc: async (call) => {
       if (call.method === "homeDirectory") return "/missing-home";
 
-      if (call.method === "measure")
-        return worker.experimental_call(
-          "measure",
-          hostStorageContract.measure.input.parse(call.input),
-        );
-
-      if (call.method === "capacity")
-        return worker.experimental_call(
-          "capacity",
-          hostStorageContract.capacity.input.parse(call.input),
-        );
-
       if (call.method === "discardLargeFiles") {
         await new Promise<void>((resolve, reject) => {
           pendingCleanup = { resolve, reject };
         });
-
-        return worker.experimental_call(
-          "discardLargeFiles",
-          hostStorageContract.discardLargeFiles.input.parse(call.input),
-        );
       }
 
-      if (call.method === "discard")
-        return worker.experimental_call(
-          "discard",
-          hostStorageContract.discard.input.parse(call.input),
-        );
-      throw new Error("Unexpected host method");
+      return callWorkerMethod(worker, call);
     },
     sdk: {
       projects: { list: async () => [] },
@@ -972,113 +890,75 @@ it("deletes only large files from archived threads on scanned online machines, k
     },
   });
 
-  try {
-    plugin(host.api);
-    await expect(
-      host.harness.callRpc("clearArchivedFiles", { hostId: "host_test" }),
-    ).rejects.toThrow("Scan the machine");
-    await host.harness.callRpc("scanAll", null);
-    await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).report?.archivedLargeFiles,
-      )
-      .toEqual({ threadCount: 1, fileCount: 1, bytes: large });
-    await expect(
-      host.harness.callRpc("startClearLargeFiles", { hostId: null }),
-    ).resolves.toBeNull();
-    await expect.poll(() => pendingCleanup).not.toBeNull();
-    expect(
-      hostStorageResponseSchema.parse(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      ).largeFileCleanup.state,
-    ).toBe("running");
-    await expect(
-      host.harness.callRpc("startClearLargeFiles", { hostId: "host_test" }),
-    ).resolves.toBeNull();
-    pendingCleanup!.reject(new Error("host disconnected"));
-    await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).largeFileCleanup,
-      )
-      .toEqual({ state: "failed", message: "host disconnected" });
-    pendingCleanup = null;
-    await host.harness.callRpc("startClearLargeFiles", { hostId: "host_test" });
-    await expect.poll(() => pendingCleanup).not.toBeNull();
-    pendingCleanup!.resolve();
-    await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).largeFileCleanup,
-      )
-      .toEqual({ state: "completed", clearedFiles: 1, clearedBytes: large });
-    pendingCleanup = null;
-    await host.harness.callRpc("startClearLargeFiles", { hostId: null });
-    expect(pendingCleanup).toBeNull();
-    expect(
-      hostStorageResponseSchema.parse(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      ).largeFileCleanup,
-    ).toEqual({ state: "completed", clearedFiles: 1, clearedBytes: large });
-    expect(
-      await host.harness.callRpc("clearLargeFiles", { hostId: null }),
-    ).toEqual({ clearedFiles: 0, clearedBytes: 0 });
-    expect(await fs.readdir(path.join(root, "thr_old"))).toEqual(["report.md"]);
-    expect(await fs.readdir(path.join(root, "thr_pinned"))).toEqual([
-      "dump.db",
-    ]);
-    expect(await fs.readdir(path.join(root, "thr_small"))).toEqual([
-      "report.md",
-    ]);
-    expect(await fs.readdir(path.join(root, "thr_live"))).toEqual(["dump.db"]);
-    expect(
-      hostStorageResponseSchema.parse(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      ).report,
-    ).toMatchObject({
-      threadsWithStorageCount: 5,
-      archivedThreadCount: 4,
-      archivedLargeFiles: { threadCount: 0, fileCount: 0, bytes: 0 },
-    });
-    expect(
-      await host.harness.callRpc("clearArchivedFiles", { hostId: "host_test" }),
-    ).toMatchObject({ clearedThreads: 2 });
-    await expect
-      .poll(async () => fs.stat(path.join(root, "thr_old")).catch(() => null))
-      .toBeNull();
-    await expect
-      .poll(async () => fs.stat(path.join(root, "thr_small")).catch(() => null))
-      .toBeNull();
+  plugin(host.api);
+  await expect(
+    host.harness.callRpc("clearArchivedFiles", { hostId: "host_test" }),
+  ).rejects.toThrow("Scan the machine");
+  await host.harness.callRpc("scanAll", null);
+  await expect
+    .poll(async () => (await readHostState(host)).report?.archivedLargeFiles)
+    .toEqual({ threadCount: 1, fileCount: 1, bytes: large });
+  await expect(
+    host.harness.callRpc("startClearLargeFiles", { hostId: null }),
+  ).resolves.toBeNull();
+  await expect.poll(() => pendingCleanup).not.toBeNull();
+  expect((await readHostState(host)).largeFileCleanup.state).toBe("running");
+  await expect(
+    host.harness.callRpc("startClearLargeFiles", { hostId: "host_test" }),
+  ).resolves.toBeNull();
+  pendingCleanup!.reject(new Error("host disconnected"));
+  await expect
+    .poll(async () => (await readHostState(host)).largeFileCleanup)
+    .toEqual({ state: "failed", message: "host disconnected" });
+  pendingCleanup = null;
+  await host.harness.callRpc("startClearLargeFiles", { hostId: "host_test" });
+  await expect.poll(() => pendingCleanup).not.toBeNull();
+  pendingCleanup!.resolve();
+  await expect
+    .poll(async () => (await readHostState(host)).largeFileCleanup)
+    .toEqual({ state: "completed", clearedFiles: 1, clearedBytes: large });
+  pendingCleanup = null;
+  await host.harness.callRpc("startClearLargeFiles", { hostId: null });
+  expect(pendingCleanup).toBeNull();
+  expect((await readHostState(host)).largeFileCleanup).toEqual({
+    state: "completed",
+    clearedFiles: 1,
+    clearedBytes: large,
+  });
+  expect(
+    await host.harness.callRpc("clearLargeFiles", { hostId: null }),
+  ).toEqual({ clearedFiles: 0, clearedBytes: 0 });
+  expect(await fs.readdir(path.join(root, "thr_old"))).toEqual(["report.md"]);
+  expect(await fs.readdir(path.join(root, "thr_pinned"))).toEqual(["dump.db"]);
+  expect(await fs.readdir(path.join(root, "thr_small"))).toEqual(["report.md"]);
+  expect(await fs.readdir(path.join(root, "thr_live"))).toEqual(["dump.db"]);
+  expect((await readHostState(host)).report).toMatchObject({
+    threadsWithStorageCount: 5,
+    archivedThreadCount: 4,
+    archivedLargeFiles: { threadCount: 0, fileCount: 0, bytes: 0 },
+  });
+  expect(
+    await host.harness.callRpc("clearArchivedFiles", { hostId: "host_test" }),
+  ).toMatchObject({ clearedThreads: 2 });
+  await expect
+    .poll(async () => fs.stat(path.join(root, "thr_old")).catch(() => null))
+    .toBeNull();
+  await expect
+    .poll(async () => fs.stat(path.join(root, "thr_small")).catch(() => null))
+    .toBeNull();
 
-    for (const name of ["thr_live", "thr_pinned", "thr_running"]) {
-      expect((await fs.stat(path.join(root, name, "dump.db"))).size).toBe(
-        large,
-      );
-    }
-
-    expect(
-      hostStorageResponseSchema.parse(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      ).report,
-    ).toMatchObject({
-      threadsWithStorageCount: 3,
-      archivedFiles: { threadCount: 0, bytes: 0 },
-      archivedLargeFiles: { threadCount: 0, fileCount: 0, bytes: 0 },
-    });
-    await expect
-      .poll(() => worker.experimental_getRetainedWorkerLeaseCount())
-      .toBe(0);
-  } finally {
-    await host.harness.dispose();
-    await worker.experimental_dispose();
+  for (const name of ["thr_live", "thr_pinned", "thr_running"]) {
+    expect((await fs.stat(path.join(root, name, "dump.db"))).size).toBe(large);
   }
+
+  expect((await readHostState(host)).report).toMatchObject({
+    threadsWithStorageCount: 3,
+    archivedFiles: { threadCount: 0, bytes: 0 },
+    archivedLargeFiles: { threadCount: 0, fileCount: 0, bytes: 0 },
+  });
+  await expect
+    .poll(() => worker.experimental_getRetainedWorkerLeaseCount())
+    .toBe(0);
 });
 
 it.runIf(process.platform !== "win32")(
@@ -1100,39 +980,33 @@ it.runIf(process.platform !== "win32")(
 
     for (const name of names)
       await fs.writeFile(path.join(target, name), Buffer.alloc(size, 1));
-    const worker = experimental_createHostEntryHarness(hostEntry);
+    const worker = createStorageWorker();
 
-    try {
-      const result = await worker.experimental_call("discardLargeFiles", {
-        rootPath: root,
-        names: ["thr_test"],
-        minBytes: 16384,
-      });
+    const result = await worker.experimental_call("discardLargeFiles", {
+      rootPath: root,
+      names: ["thr_test"],
+      minBytes: 16384,
+    });
 
-      expect(await fs.readFile(path.join(target, "large"), "utf8")).toBe(
-        "keep",
-      );
-      expect((await fs.stat(path.join(outside, "data"))).size).toBe(size);
-      expect(
-        (await fs.lstat(path.join(target, "file-link"))).isSymbolicLink(),
-      ).toBe(true);
-      expect(await fs.readdir(target)).toEqual([
-        "directory-link",
-        "file-link",
-        "large",
-      ]);
-      expect(result).toEqual({
-        removed: [
-          {
-            name: "thr_test",
-            sizeBytes: size * names.length,
-            count: names.length,
-          },
-        ],
-      });
-    } finally {
-      await worker.experimental_dispose();
-    }
+    expect(await fs.readFile(path.join(target, "large"), "utf8")).toBe("keep");
+    expect((await fs.stat(path.join(outside, "data"))).size).toBe(size);
+    expect(
+      (await fs.lstat(path.join(target, "file-link"))).isSymbolicLink(),
+    ).toBe(true);
+    expect(await fs.readdir(target)).toEqual([
+      "directory-link",
+      "file-link",
+      "large",
+    ]);
+    expect(result).toEqual({
+      removed: [
+        {
+          name: "thr_test",
+          sizeBytes: size * names.length,
+          count: names.length,
+        },
+      ],
+    });
   },
 );
 
@@ -1162,7 +1036,7 @@ it.skipIf(process.platform === "win32")(
 
     const busy = run(path.join(root, "thr_busy", "checkout"));
     const neighbor = run(path.join(root, "thr_neighbor"));
-    const worker = experimental_createHostEntryHarness(hostEntry);
+    const worker = createStorageWorker();
 
     try {
       await expect
@@ -1189,7 +1063,6 @@ it.skipIf(process.platform === "win32")(
     } finally {
       busy.child.kill("SIGKILL");
       neighbor.child.kill("SIGKILL");
-      await worker.experimental_dispose();
     }
   },
 );
@@ -1199,34 +1072,29 @@ it("rejects traversal and symlinks without deleting their targets", async () => 
   const outside = await directory();
   await fs.writeFile(path.join(outside, "keep"), "keep");
   await fs.symlink(outside, path.join(root, "thr_link"));
-  const worker = experimental_createHostEntryHarness(hostEntry);
-
-  try {
-    await expect(
-      worker.experimental_call("discard", {
-        rootPath: root,
-        names: ["../escape"],
-        recreate: false,
-      }),
-    ).rejects.toThrow("Invalid storage entry");
-    await expect(
-      worker.experimental_call("discard", {
-        rootPath: root,
-        names: ["thr_link"],
-        recreate: false,
-      }),
-    ).rejects.toThrow("symbolic link");
-    expect(await fs.readFile(path.join(outside, "keep"), "utf8")).toBe("keep");
-    expect(
-      await worker.experimental_call("discard", {
-        rootPath: root,
-        names: ["thr_gone"],
-        recreate: false,
-      }),
-    ).toEqual({ removed: [] });
-  } finally {
-    await worker.experimental_dispose();
-  }
+  const worker = createStorageWorker();
+  await expect(
+    worker.experimental_call("discard", {
+      rootPath: root,
+      names: ["../escape"],
+      recreate: false,
+    }),
+  ).rejects.toThrow("Invalid storage entry");
+  await expect(
+    worker.experimental_call("discard", {
+      rootPath: root,
+      names: ["thr_link"],
+      recreate: false,
+    }),
+  ).rejects.toThrow("symbolic link");
+  expect(await fs.readFile(path.join(outside, "keep"), "utf8")).toBe("keep");
+  expect(
+    await worker.experimental_call("discard", {
+      rootPath: root,
+      names: ["thr_gone"],
+      recreate: false,
+    }),
+  ).toEqual({ removed: [] });
 });
 
 it("keeps cleanup available during a scan and leaves cleared storage out of its result", async () => {
@@ -1297,10 +1165,7 @@ it("keeps cleanup available during a scan and leaves cleared storage out of its 
     },
   });
 
-  const status = async () =>
-    hostStorageResponseSchema.parse(
-      await host.harness.callRpc("host", { hostId: "host_test" }),
-    );
+  const status = async () => await readHostState(host);
 
   try {
     plugin(host.api);
@@ -1330,7 +1195,6 @@ it("keeps cleanup available during a scan and leaves cleared storage out of its 
     });
   } finally {
     release();
-    await host.harness.dispose();
   }
 });
 
@@ -1374,12 +1238,7 @@ it("fails a scan visibly so it can be retried", async () => {
     plugin(host.api);
     await host.harness.callRpc("scanHost", { hostId: "host_test" });
     await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).scan,
-      )
+      .poll(async () => (await readHostState(host)).scan)
       .toMatchObject({
         state: "failed",
         message: "The machine has not reported its filesystem locations",
@@ -1388,26 +1247,15 @@ it("fails a scan visibly so it can be retried", async () => {
     await host.harness.callRpc("scanHost", { hostId: "host_test" });
     release();
     await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).scan.state,
-      )
+      .poll(async () => (await readHostState(host)).scan.state)
       .toBe("failed");
     fail = false;
     await host.harness.callRpc("scanHost", { hostId: "host_test" });
     await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).scan.state,
-      )
+      .poll(async () => (await readHostState(host)).scan.state)
       .toBe("idle");
   } finally {
     release();
-    await host.harness.dispose();
   }
 });
 
@@ -1527,37 +1375,28 @@ it("counts distinct live managed worktrees for machine projects, including empty
     },
   });
 
-  try {
-    plugin(host.api);
-    await host.harness.callRpc("scanHost", { hostId: "host_test" });
-    await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).report?.projectWorktrees,
-      )
-      .toEqual([
-        {
-          projectId: "proj_work",
-          projectName: "work",
-          worktreeCount: 2,
-          cleanupPendingCount: 1,
-          externalCount: 0,
-          externalBytes: 0,
-        },
-        {
-          projectId: "proj_empty",
-          projectName: "empty",
-          worktreeCount: 0,
-          cleanupPendingCount: 0,
-          externalCount: 0,
-          externalBytes: 0,
-        },
-      ]);
-  } finally {
-    await host.harness.dispose();
-  }
+  plugin(host.api);
+  await host.harness.callRpc("scanHost", { hostId: "host_test" });
+  await expect
+    .poll(async () => (await readHostState(host)).report?.projectWorktrees)
+    .toEqual([
+      {
+        projectId: "proj_work",
+        projectName: "work",
+        worktreeCount: 2,
+        cleanupPendingCount: 1,
+        externalCount: 0,
+        externalBytes: 0,
+      },
+      {
+        projectId: "proj_empty",
+        projectName: "empty",
+        worktreeCount: 0,
+        cleanupPendingCount: 0,
+        externalCount: 0,
+        externalBytes: 0,
+      },
+    ]);
 });
 
 it("shares reviewed Git inventory without measuring external folders again and refuses force", async () => {
@@ -1691,72 +1530,67 @@ it("shares reviewed Git inventory without measuring external folders again and r
   });
 
   const storage = createStorage(host.api, async () => false, access);
-
-  try {
-    await storage.scanHost({ hostId: "host_test" });
-    await expect
-      .poll(
-        async () =>
-          (await storage.host({ hostId: "host_test" })).report
-            ?.externalWorktrees.length,
-      )
-      .toBe(3);
-    expect(measured).not.toEqual(
-      expect.arrayContaining([target, ignored, dirty]),
-    );
-    await expect(
-      storage.removeExternalWorktrees({
-        hostId: "host_test",
-        paths: [target],
-        force: true,
-      }),
-    ).rejects.toThrow("Force removal is no longer supported");
-    await expect(
-      storage.startRemoveExternalWorktree({
-        hostId: "host_test",
-        path: target,
-        force: true,
-      }),
-    ).rejects.toThrow("Force removal is no longer supported");
-    expect(removed).toEqual([]);
-
-    const result = await storage.removeExternalWorktrees({
+  await storage.scanHost({ hostId: "host_test" });
+  await expect
+    .poll(
+      async () =>
+        (await storage.host({ hostId: "host_test" })).report?.externalWorktrees
+          .length,
+    )
+    .toBe(3);
+  expect(measured).not.toEqual(
+    expect.arrayContaining([target, ignored, dirty]),
+  );
+  await expect(
+    storage.removeExternalWorktrees({
       hostId: "host_test",
-      paths: null,
-    });
+      paths: [target],
+      force: true,
+    }),
+  ).rejects.toThrow("Force removal is no longer supported");
+  await expect(
+    storage.startRemoveExternalWorktree({
+      hostId: "host_test",
+      path: target,
+      force: true,
+    }),
+  ).rejects.toThrow("Force removal is no longer supported");
+  expect(removed).toEqual([]);
 
-    expect(result).toEqual({
-      removedCount: 1,
-      removedBytes: 120,
-      skipped: [{ path: dirty, reasons: ["uncommittedChanges"] }],
-      failed: [{ path: ignored, message: "Ignored files present" }],
-    });
-    expect(access.removeFolders).toHaveBeenCalledWith("host_test", [
-      {
-        projectId: "proj_work",
-        projectName: "Work",
-        repo: source,
-        kind: "folder",
-        target,
-        head: "a".repeat(40),
-        base: "main",
-        estimatedBytes: 120,
-      },
-    ]);
-    expect(
-      (
-        await storage.host({ hostId: "host_test" })
-      ).report?.externalWorktrees.map((item) => item.path),
-    ).toEqual([ignored, dirty]);
-    storage.forgetExternalWorktrees("host_test", [ignored]);
-    expect(
-      (
-        await storage.host({ hostId: "host_test" })
-      ).report?.externalWorktrees.map((item) => item.path),
-    ).toEqual([dirty]);
-  } finally {
-    await host.harness.dispose();
-  }
+  const result = await storage.removeExternalWorktrees({
+    hostId: "host_test",
+    paths: null,
+  });
+
+  expect(result).toEqual({
+    removedCount: 1,
+    removedBytes: 120,
+    skipped: [{ path: dirty, reasons: ["uncommittedChanges"] }],
+    failed: [{ path: ignored, message: "Ignored files present" }],
+  });
+  expect(access.removeFolders).toHaveBeenCalledWith("host_test", [
+    {
+      projectId: "proj_work",
+      projectName: "Work",
+      repo: source,
+      kind: "folder",
+      target,
+      head: "a".repeat(40),
+      base: "main",
+      estimatedBytes: 120,
+    },
+  ]);
+  expect(
+    (await storage.host({ hostId: "host_test" })).report?.externalWorktrees.map(
+      (item) => item.path,
+    ),
+  ).toEqual([ignored, dirty]);
+  storage.forgetExternalWorktrees("host_test", [ignored]);
+  expect(
+    (await storage.host({ hostId: "host_test" })).report?.externalWorktrees.map(
+      (item) => item.path,
+    ),
+  ).toEqual([dirty]);
 });
 
 it("keeps legacy storage reports readable and requires a new Git review", async () => {
@@ -1780,56 +1614,51 @@ it("keeps legacy storage reports readable and requires a new Git review", async 
   });
 
   const storage = createStorage(host.api, async () => false, access);
-
-  try {
-    host.api.storage
-      .database()
-      .prepare("INSERT INTO scans (host_id, result_json) VALUES (?, ?)")
-      .run(
-        "host_test",
-        JSON.stringify({
-          scannedAt: 123,
-          disk: { totalBytes: 10000, freeBytes: 5000 },
-          entries: [],
-          worktrees: [],
-          externalWorktrees: [
-            {
-              projectId: "project",
-              repositoryPath: "/repo",
-              path: "/worktree",
-              branch: "feature",
-              locked: false,
-              lastActivityAt: null,
-              sizeBytes: 12,
-            },
-          ],
-        }),
-      );
-    const report = (await storage.host({ hostId: "host_test" })).report;
-    expect(report?.disk).toEqual({ totalBytes: 10000, freeBytes: 5000 });
-    expect(report?.externalWorktrees).toHaveLength(1);
-    await expect(
-      storage.removeExternalWorktrees({ hostId: "host_test", paths: null }),
-    ).resolves.toMatchObject({
-      removedCount: 0,
-      failed: [
-        {
-          path: "/worktree",
-          message: "Rescan the machine before removing this worktree.",
-        },
-      ],
-    });
-    await expect(
-      storage.startRemoveExternalWorktree({
-        hostId: "host_test",
-        path: "/worktree",
-        force: false,
+  host.api.storage
+    .database()
+    .prepare("INSERT INTO scans (host_id, result_json) VALUES (?, ?)")
+    .run(
+      "host_test",
+      JSON.stringify({
+        scannedAt: 123,
+        disk: { totalBytes: 10000, freeBytes: 5000 },
+        entries: [],
+        worktrees: [],
+        externalWorktrees: [
+          {
+            projectId: "project",
+            repositoryPath: "/repo",
+            path: "/worktree",
+            branch: "feature",
+            locked: false,
+            lastActivityAt: null,
+            sizeBytes: 12,
+          },
+        ],
       }),
-    ).rejects.toThrow("Rescan the machine");
-    expect(access.removeFolders).not.toHaveBeenCalled();
-  } finally {
-    await host.harness.dispose();
-  }
+    );
+  const report = (await storage.host({ hostId: "host_test" })).report;
+  expect(report?.disk).toEqual({ totalBytes: 10000, freeBytes: 5000 });
+  expect(report?.externalWorktrees).toHaveLength(1);
+  await expect(
+    storage.removeExternalWorktrees({ hostId: "host_test", paths: null }),
+  ).resolves.toMatchObject({
+    removedCount: 0,
+    failed: [
+      {
+        path: "/worktree",
+        message: "Rescan the machine before removing this worktree.",
+      },
+    ],
+  });
+  await expect(
+    storage.startRemoveExternalWorktree({
+      hostId: "host_test",
+      path: "/worktree",
+      force: false,
+    }),
+  ).rejects.toThrow("Rescan the machine");
+  expect(access.removeFolders).not.toHaveBeenCalled();
 });
 
 it("rechecks external worktree ownership after waiting for storage cleanup", async () => {
@@ -1959,7 +1788,6 @@ it("rechecks external worktree ownership after waiting for storage cleanup", asy
     expect(access.removeFolders).toHaveBeenCalledTimes(1);
   } finally {
     release();
-    await host.harness.dispose();
   }
 });
 
@@ -2022,63 +1850,59 @@ it("recovers developer checkout paths from launch records, runtime records, know
   await fs.mkdir(staleLock);
   await fs.utimes(staleLock, new Date(0), new Date(0));
   await fs.mkdir(path.join(rootPath, "runtime", "daemon.lock.lock"));
-  const worker = experimental_createHostEntryHarness(hostEntry);
+  const worker = createStorageWorker();
 
-  try {
-    const result = await worker.experimental_call("inspectDeveloperEntries", {
+  const result = await worker.experimental_call("inspectDeveloperEntries", {
+    rootPath,
+    names,
+    candidatePaths: [known],
+  });
+
+  expect(result.entries).toEqual([
+    {
+      name: "launch",
+      sourcePath: existing,
+      sourcePathState: "exists",
+      running: false,
+    },
+    {
+      name: "runtime",
+      sourcePath: existing,
+      sourcePathState: "exists",
+      running: true,
+    },
+    {
+      name: managedName,
+      sourcePath: null,
+      sourcePathState: "unknown",
+      running: false,
+    },
+    {
+      name: knownName,
+      sourcePath: known,
+      sourcePathState: "exists",
+      running: false,
+    },
+    {
+      name: "unidentified",
+      sourcePath: null,
+      sourcePathState: "unknown",
+      running: false,
+    },
+    {
+      name: names[5],
+      sourcePath: null,
+      sourcePathState: "unknown",
+      running: false,
+    },
+  ]);
+  await expect(
+    worker.experimental_call("inspectDeveloperEntries", {
       rootPath,
-      names,
-      candidatePaths: [known],
-    });
-
-    expect(result.entries).toEqual([
-      {
-        name: "launch",
-        sourcePath: existing,
-        sourcePathState: "exists",
-        running: false,
-      },
-      {
-        name: "runtime",
-        sourcePath: existing,
-        sourcePathState: "exists",
-        running: true,
-      },
-      {
-        name: managedName,
-        sourcePath: null,
-        sourcePathState: "unknown",
-        running: false,
-      },
-      {
-        name: knownName,
-        sourcePath: known,
-        sourcePathState: "exists",
-        running: false,
-      },
-      {
-        name: "unidentified",
-        sourcePath: null,
-        sourcePathState: "unknown",
-        running: false,
-      },
-      {
-        name: names[5],
-        sourcePath: null,
-        sourcePathState: "unknown",
-        running: false,
-      },
-    ]);
-    await expect(
-      worker.experimental_call("inspectDeveloperEntries", {
-        rootPath,
-        names: ["../checkout"],
-        candidatePaths: [],
-      }),
-    ).rejects.toThrow("Invalid developer storage path");
-  } finally {
-    await worker.experimental_dispose();
-  }
+      names: ["../checkout"],
+      candidatePaths: [],
+    }),
+  ).rejects.toThrow("Invalid developer storage path");
 });
 
 it.skipIf(process.platform === "win32")(
@@ -2110,7 +1934,7 @@ it.skipIf(process.platform === "win32")(
         startedAt: new Date().toISOString(),
       }),
     );
-    const worker = experimental_createHostEntryHarness(hostEntry);
+    const worker = createStorageWorker();
 
     try {
       expect(
@@ -2125,7 +1949,6 @@ it.skipIf(process.platform === "win32")(
       expect(unrelated.signalCode).toBeNull();
     } finally {
       unrelated.kill("SIGKILL");
-      await worker.experimental_dispose();
     }
   },
 );
@@ -2195,7 +2018,7 @@ it.skipIf(process.platform === "win32")(
       }),
     );
     await fs.rm(path.join(fakeHome, "gone"), { recursive: true });
-    const worker = experimental_createHostEntryHarness(hostEntry);
+    const worker = createStorageWorker();
 
     const host = createStorageTestHost({
       pluginId: "storage-retention",
@@ -2207,24 +2030,7 @@ it.skipIf(process.platform === "win32")(
         if (call.method === "capacity")
           return { totalBytes: 10000, freeBytes: 5000 };
 
-        if (call.method === "inspectDeveloperEntries")
-          return worker.experimental_call(
-            "inspectDeveloperEntries",
-            hostStorageContract.inspectDeveloperEntries.input.parse(call.input),
-          );
-
-        if (call.method === "removeDeveloperEntries")
-          return worker.experimental_call(
-            "removeDeveloperEntries",
-            hostStorageContract.removeDeveloperEntries.input.parse(call.input),
-          );
-
-        if (call.method === "measure")
-          return worker.experimental_call(
-            "measure",
-            hostStorageContract.measure.input.parse(call.input),
-          );
-        throw new Error("Unexpected host method");
+        return callWorkerMethod(worker, call);
       },
       sdk: {
         projects: { list: async () => [] },
@@ -2243,17 +2049,10 @@ it.skipIf(process.platform === "win32")(
       plugin(host.api);
       await host.harness.callRpc("scanHost", { hostId: "host_test" });
       await expect
-        .poll(
-          async () =>
-            hostStorageResponseSchema.parse(
-              await host.harness.callRpc("host", { hostId: "host_test" }),
-            ).scan.state,
-        )
+        .poll(async () => (await readHostState(host)).scan.state)
         .toBe("idle");
 
-      const scanned = hostStorageResponseSchema.parse(
-        await host.harness.callRpc("host", { hostId: "host_test" }),
-      ).report!.developerStorage!;
+      const scanned = (await readHostState(host)).report!.developerStorage!;
 
       expect(
         scanned.entries
@@ -2337,8 +2136,7 @@ it.skipIf(process.platform === "win32")(
         ),
       ).toEqual([single("spare"), single("extra"), single("idle")]);
       expect(
-        hostStorageResponseSchema
-          .parse(await host.harness.callRpc("host", { hostId: "host_test" }))
+        (await readHostState(host))
           .report!.developerStorage!.entries.map((entry) => entry.name)
           .sort(),
       ).toEqual(["gone", "kept", "revived", "self"]);
@@ -2366,8 +2164,7 @@ it.skipIf(process.platform === "win32")(
         .poll(async () => (await fs.readdir(rootPath)).sort())
         .toEqual(["kept", "revived", "self"]);
       expect(
-        hostStorageResponseSchema
-          .parse(await host.harness.callRpc("host", { hostId: "host_test" }))
+        (await readHostState(host))
           .report!.developerStorage!.entries.map((entry) => entry.name)
           .sort(),
       ).toEqual(["kept", "revived", "self"]);
@@ -2378,8 +2175,6 @@ it.skipIf(process.platform === "win32")(
       goneServer.child.kill("SIGKILL");
       keptServer.child.kill("SIGKILL");
       busyServer.child.kill("SIGKILL");
-      await host.harness.dispose();
-      await worker.experimental_dispose();
     }
   },
 );
@@ -2401,28 +2196,23 @@ it.skipIf(process.platform === "win32")(
       JSON.stringify({ repoRoot: path.join(fakeHome, "plain", "omnyo") }),
     );
     await fs.symlink(target, path.join(rootPath, "linked"));
-    const worker = experimental_createHostEntryHarness(hostEntry);
-
-    try {
-      expect(
-        await worker.experimental_call("removeDeveloperEntries", {
-          rootPath,
-          names: ["linked", "plain"],
-          candidatePaths: [],
-          mode: { condition: "checkoutMissing" },
-        }),
-      ).toEqual({
-        removed: ["linked", "plain"],
-        running: [],
-        stoppedProcessCount: 0,
-      });
-      await expect
-        .poll(async () => (await fs.readdir(rootPath)).sort())
-        .toEqual([]);
-      expect(await fs.readdir(target)).toEqual(["dev-instance.json"]);
-    } finally {
-      await worker.experimental_dispose();
-    }
+    const worker = createStorageWorker();
+    expect(
+      await worker.experimental_call("removeDeveloperEntries", {
+        rootPath,
+        names: ["linked", "plain"],
+        candidatePaths: [],
+        mode: { condition: "checkoutMissing" },
+      }),
+    ).toEqual({
+      removed: ["linked", "plain"],
+      running: [],
+      stoppedProcessCount: 0,
+    });
+    await expect
+      .poll(async () => (await fs.readdir(rootPath)).sort())
+      .toEqual([]);
+    expect(await fs.readdir(target)).toEqual(["dev-instance.json"]);
   },
 );
 
@@ -2459,7 +2249,7 @@ it("only clears opted-in archives once a day after three hours, retries stopped 
     );
   }
 
-  const worker = experimental_createHostEntryHarness(hostEntry);
+  const worker = createStorageWorker();
   let online = true;
 
   let host = createStorageTestHost({
@@ -2494,97 +2284,91 @@ it("only clears opted-in archives once a day after three hours, retries stopped 
     },
   });
 
-  try {
-    await host.api.storage.kv.set("policy", {
-      archiveAfterDays: null,
-      deleteAfterDays: null,
-    });
-    plugin(host.api);
+  await host.api.storage.kv.set("policy", {
+    archiveAfterDays: null,
+    deleteAfterDays: null,
+  });
+
+  plugin(host.api);
+  await host.harness.behavior.emitThreadEvent("thread.archived", {
+    thread: threads.get("thr_default")!,
+  });
+  expect(await fs.readdir(path.join(root, "thr_default"))).toEqual([
+    "artifact.txt",
+  ]);
+
+  const saved = await host.harness.behavior.runCli([
+    "retention",
+    "--delete-storage-on-archive",
+    "true",
+    "--save",
+    "--yes",
+  ]);
+
+  expect(saved.exitCode).toBe(0);
+
+  for (const id of ["thr_wait", "thr_restore", "thr_pin", "thr_shelved"]) {
+    const thread = threads.get(id)!;
+    thread.status = "active";
     await host.harness.behavior.emitThreadEvent("thread.archived", {
-      thread: threads.get("thr_default")!,
+      thread,
     });
-    expect(await fs.readdir(path.join(root, "thr_default"))).toEqual([
+    expect(await fs.readdir(path.join(root, id))).toEqual(["artifact.txt"]);
+    thread.status = "idle";
+    online = false;
+  }
+
+  threads.get("thr_restore")!.archivedAt = null;
+  await host.harness.behavior.emitThreadEvent("thread.unarchived", {
+    thread: threads.get("thr_restore")!,
+  });
+  threads.get("thr_pin")!.pinnedAt = 2;
+  threads.get("thr_shelved")!.shelvedAt = 2;
+  host = await host.harness.lifecycle.reload(plugin);
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+
+  try {
+    await host.harness.behavior.runSchedule("archive-storage-cleanup");
+    expect(await fs.readdir(path.join(root, "thr_wait"))).toEqual([
       "artifact.txt",
     ]);
-
-    const saved = await host.harness.behavior.runCli([
-      "retention",
-      "--delete-storage-on-archive",
-      "true",
-      "--save",
-      "--yes",
-    ]);
-
-    expect(saved.exitCode).toBe(0);
-
-    for (const id of ["thr_wait", "thr_restore", "thr_pin", "thr_shelved"]) {
-      const thread = threads.get(id)!;
-      thread.status = "active";
-      await host.harness.behavior.emitThreadEvent("thread.archived", {
-        thread,
-      });
-      expect(await fs.readdir(path.join(root, id))).toEqual(["artifact.txt"]);
-      thread.status = "idle";
-      online = false;
-    }
-
-    threads.get("thr_restore")!.archivedAt = null;
-    await host.harness.behavior.emitThreadEvent("thread.unarchived", {
-      thread: threads.get("thr_restore")!,
-    });
-    threads.get("thr_pin")!.pinnedAt = 2;
-    threads.get("thr_shelved")!.shelvedAt = 2;
+    online = true;
+    clock.mockReturnValue(start + DAY - 1);
     host = await host.harness.lifecycle.reload(plugin);
-    const start = Date.now();
-    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    await host.harness.behavior.runSchedule("archive-storage-cleanup");
+    expect(await fs.readdir(path.join(root, "thr_wait"))).toEqual([
+      "artifact.txt",
+    ]);
+    clock.mockReturnValue(start + DAY);
+    await host.harness.behavior.runSchedule("archive-storage-cleanup");
+    expect(await fs.readdir(path.join(root, "thr_wait"))).toEqual([]);
 
-    try {
-      await host.harness.behavior.runSchedule("archive-storage-cleanup");
-      expect(await fs.readdir(path.join(root, "thr_wait"))).toEqual([
-        "artifact.txt",
-      ]);
-      online = true;
-      clock.mockReturnValue(start + DAY - 1);
-      host = await host.harness.lifecycle.reload(plugin);
-      await host.harness.behavior.runSchedule("archive-storage-cleanup");
-      expect(await fs.readdir(path.join(root, "thr_wait"))).toEqual([
-        "artifact.txt",
-      ]);
-      clock.mockReturnValue(start + DAY);
-      await host.harness.behavior.runSchedule("archive-storage-cleanup");
-      expect(await fs.readdir(path.join(root, "thr_wait"))).toEqual([]);
-
-      for (const id of ids.filter((id) => id !== "thr_wait"))
-        expect(await fs.readdir(path.join(root, id))).toEqual(["artifact.txt"]);
-      const recent = threads.get("thr_recent")!;
-      recent.archivedAt = start + 2 * DAY - ARCHIVED_STORAGE_MIN_AGE_MS + 1;
-      await host.harness.behavior.emitThreadEvent("thread.archived", {
-        thread: recent,
-      });
-      clock.mockReturnValue(start + 2 * DAY);
-      await host.harness.behavior.runSchedule("archive-storage-cleanup");
-      expect(await fs.readdir(path.join(root, recent.id))).toEqual([
-        "artifact.txt",
-      ]);
-      clock.mockReturnValue(start + 2 * DAY + 60 * 60_000);
-      await host.harness.behavior.runSchedule("archive-storage-cleanup");
-      expect(await fs.readdir(path.join(root, recent.id))).toEqual([
-        "artifact.txt",
-      ]);
-      clock.mockReturnValue(start + 3 * DAY);
-      await host.harness.behavior.runSchedule("archive-storage-cleanup");
-      expect(await fs.readdir(path.join(root, recent.id))).toEqual([]);
-    } finally {
-      clock.mockRestore();
-    }
-
-    expect(host.harness.inspection.sdk.callsTo("threads.delete")).toHaveLength(
-      0,
-    );
+    for (const id of ids.filter((id) => id !== "thr_wait"))
+      expect(await fs.readdir(path.join(root, id))).toEqual(["artifact.txt"]);
+    const recent = threads.get("thr_recent")!;
+    recent.archivedAt = start + 2 * DAY - ARCHIVED_STORAGE_MIN_AGE_MS + 1;
+    await host.harness.behavior.emitThreadEvent("thread.archived", {
+      thread: recent,
+    });
+    clock.mockReturnValue(start + 2 * DAY);
+    await host.harness.behavior.runSchedule("archive-storage-cleanup");
+    expect(await fs.readdir(path.join(root, recent.id))).toEqual([
+      "artifact.txt",
+    ]);
+    clock.mockReturnValue(start + 2 * DAY + 60 * 60_000);
+    await host.harness.behavior.runSchedule("archive-storage-cleanup");
+    expect(await fs.readdir(path.join(root, recent.id))).toEqual([
+      "artifact.txt",
+    ]);
+    clock.mockReturnValue(start + 3 * DAY);
+    await host.harness.behavior.runSchedule("archive-storage-cleanup");
+    expect(await fs.readdir(path.join(root, recent.id))).toEqual([]);
   } finally {
-    await host.harness.lifecycle.dispose();
-    await worker.experimental_dispose();
+    clock.mockRestore();
   }
+
+  expect(host.harness.inspection.sdk.callsTo("threads.delete")).toHaveLength(0);
 });
 
 it("waits for storage inventory for detached archives and retries failed cleanup at the next daily run", async () => {
@@ -2631,6 +2415,7 @@ it("waits for storage inventory for detached archives and retries failed cleanup
       deleteStorageOnArchive: true,
       deleteDevDataOnCheckoutRemoval: false,
     });
+
     plugin(host.api);
     await host.harness.behavior.emitThreadEvent("thread.archived", { thread });
     expect(host.harness.inspection.sdk.callsTo("threads.get")).toHaveLength(0);
@@ -2669,7 +2454,6 @@ it("waits for storage inventory for detached archives and retries failed cleanup
     expect(discard).toHaveBeenCalledTimes(3);
   } finally {
     clock.mockRestore();
-    await host.harness.lifecycle.dispose();
   }
 });
 
@@ -2707,6 +2491,7 @@ it("stops retrying archive storage cleanup once its thread no longer exists", as
       deleteStorageOnArchive: true,
       deleteDevDataOnCheckoutRemoval: false,
     });
+
     plugin(host.api);
     await host.harness.behavior.emitThreadEvent("thread.archived", { thread });
     exists = false;
@@ -2720,7 +2505,6 @@ it("stops retrying archive storage cleanup once its thread no longer exists", as
     );
   } finally {
     clock.mockRestore();
-    await host.harness.lifecycle.dispose();
   }
 });
 
@@ -2797,7 +2581,7 @@ it("never clears thread storage that holds a workspace an environment still uses
     ]),
   );
 
-  const worker = experimental_createHostEntryHarness(hostEntry);
+  const worker = createStorageWorker();
 
   const host = createStorageTestHost({
     pluginId: "storage-retention",
@@ -2805,30 +2589,7 @@ it("never clears thread storage that holds a workspace an environment still uses
     experimental_callHostRpc: async (call) => {
       if (call.method === "homeDirectory") return "/missing-home";
 
-      if (call.method === "measure")
-        return worker.experimental_call(
-          "measure",
-          hostStorageContract.measure.input.parse(call.input),
-        );
-
-      if (call.method === "capacity")
-        return worker.experimental_call(
-          "capacity",
-          hostStorageContract.capacity.input.parse(call.input),
-        );
-
-      if (call.method === "discardLargeFiles")
-        return worker.experimental_call(
-          "discardLargeFiles",
-          hostStorageContract.discardLargeFiles.input.parse(call.input),
-        );
-
-      if (call.method === "discard")
-        return worker.experimental_call(
-          "discard",
-          hostStorageContract.discard.input.parse(call.input),
-        );
-      throw new Error("Unexpected host method");
+      return callWorkerMethod(worker, call);
     },
     sdk: {
       projects: { list: async () => [] },
@@ -2872,6 +2633,7 @@ it("never clears thread storage that holds a workspace an environment still uses
       deleteStorageOnArchive: true,
       deleteDevDataOnCheckoutRemoval: false,
     });
+
     plugin(host.api);
 
     for (const thread of threads.values())
@@ -2889,17 +2651,10 @@ it("never clears thread storage that holds a workspace an environment still uses
 
     await host.harness.callRpc("scanAll", null);
     await expect
-      .poll(
-        async () =>
-          hostStorageResponseSchema.parse(
-            await host.harness.callRpc("host", { hostId: "host_test" }),
-          ).scan.state,
-      )
+      .poll(async () => (await readHostState(host)).scan.state)
       .toBe("idle");
 
-    const report = hostStorageResponseSchema.parse(
-      await host.harness.callRpc("host", { hostId: "host_test" }),
-    ).report!;
+    const report = (await readHostState(host)).report!;
 
     expect(report.archivedFiles.threadCount).toBe(0);
     expect(report.orphanCount).toBe(1);
@@ -2918,11 +2673,9 @@ it("never clears thread storage that holds a workspace an environment still uses
       "ENOENT",
     );
   } finally {
-    await host.harness.lifecycle.dispose();
     await expect
       .poll(() => worker.experimental_getRetainedWorkerLeaseCount())
       .toBe(0);
-    await worker.experimental_dispose();
   }
 }, 30_000);
 
@@ -2940,42 +2693,38 @@ it("refreshes the storage page only for host changes it shows", async () => {
     },
   });
 
-  try {
-    plugin(host.api);
-    host.harness.behavior.runService("development-storage-recovery");
+  plugin(host.api);
+  host.harness.behavior.runService("development-storage-recovery");
 
-    const emit = (
-      changes: Parameters<
-        Extract<
-          Parameters<PluginApi["sdk"]["subscribe"]>[0],
-          { event: "host:changed" }
-        >["callback"]
-      >[0]["changes"],
-    ) => {
-      for (const subscription of subscriptions)
-        if (subscription.event === "host:changed")
-          subscription.callback({
-            type: "changed",
-            entity: "host",
-            id: "host_test",
-            changes,
-          });
-    };
+  const emit = (
+    changes: Parameters<
+      Extract<
+        Parameters<PluginApi["sdk"]["subscribe"]>[0],
+        { event: "host:changed" }
+      >["callback"]
+    >[0]["changes"],
+  ) => {
+    for (const subscription of subscriptions)
+      if (subscription.event === "host:changed")
+        subscription.callback({
+          type: "changed",
+          entity: "host",
+          id: "host_test",
+          changes,
+        });
+  };
 
-    const refreshes = () =>
-      host.harness.inspection.realtimeSignals.filter(
-        (signal) => signal.channel === "changed",
-      ).length;
+  const refreshes = () =>
+    host.harness.inspection.realtimeSignals.filter(
+      (signal) => signal.channel === "changed",
+    ).length;
 
-    emit(["provider-model-catalog-changed"]);
-    expect(refreshes()).toBe(0);
-    emit(["host-connected"]);
-    expect(refreshes()).toBe(1);
-    emit(["host-disconnected"]);
-    expect(refreshes()).toBe(2);
-  } finally {
-    await host.harness.lifecycle.dispose();
-  }
+  emit(["provider-model-catalog-changed"]);
+  expect(refreshes()).toBe(0);
+  emit(["host-connected"]);
+  expect(refreshes()).toBe(1);
+  emit(["host-disconnected"]);
+  expect(refreshes()).toBe(2);
 });
 
 it("automatically removes missing-checkout data only when enabled and online, retrying failures and keeping existing or unidentified sources", async () => {
@@ -2997,7 +2746,7 @@ it("automatically removes missing-checkout data only when enabled and online, re
       );
   }
 
-  const worker = experimental_createHostEntryHarness(hostEntry);
+  const worker = createStorageWorker();
 
   const subscriptions = new Set<Parameters<PluginApi["sdk"]["subscribe"]>[0]>();
 
@@ -3086,156 +2835,146 @@ it("automatically removes missing-checkout data only when enabled and online, re
     },
   });
 
-  try {
-    plugin(host.api);
-    await host.harness.behavior.runSchedule("development-storage-cleanup");
-    expect(host.harness.inspection.sdk.callsTo("hosts.list")).toHaveLength(0);
+  plugin(host.api);
+  await host.harness.behavior.runSchedule("development-storage-cleanup");
+  expect(host.harness.inspection.sdk.callsTo("hosts.list")).toHaveLength(0);
 
-    const saved = await host.harness.behavior.runCli([
-      "retention",
-      "--delete-dev-data-on-checkout-removal",
-      "true",
-      "--save",
-      "--yes",
-    ]);
+  const saved = await host.harness.behavior.runCli([
+    "retention",
+    "--delete-dev-data-on-checkout-removal",
+    "true",
+    "--save",
+    "--yes",
+  ]);
 
-    expect(saved.exitCode).toBe(0);
-    host = await host.harness.lifecycle.reload(plugin);
-    host.harness.behavior.runService("development-storage-recovery");
-    await host.harness.behavior.runSchedule("development-storage-cleanup");
-    expect(await fs.readdir(root)).toEqual(
-      expect.arrayContaining(["gone", "kept", "unknown"]),
-    );
-    expect(hostCalls).toBe(0);
-    online = true;
+  expect(saved.exitCode).toBe(0);
+  host = await host.harness.lifecycle.reload(plugin);
+  host.harness.behavior.runService("development-storage-recovery");
+  await host.harness.behavior.runSchedule("development-storage-cleanup");
+  expect(await fs.readdir(root)).toEqual(
+    expect.arrayContaining(["gone", "kept", "unknown"]),
+  );
+  expect(hostCalls).toBe(0);
+  online = true;
 
-    for (const subscription of subscriptions)
-      if (subscription.event === "host:changed")
-        subscription.callback({
-          type: "changed",
-          entity: "host",
-          id: "host_test",
-          changes: ["host-connected"],
-        });
-    await expect
-      .poll(() =>
-        host.harness.inspection.logEntries.some((entry) =>
-          entry.message.includes("temporary removal failure"),
-        ),
+  for (const subscription of subscriptions)
+    if (subscription.event === "host:changed")
+      subscription.callback({
+        type: "changed",
+        entity: "host",
+        id: "host_test",
+        changes: ["host-connected"],
+      });
+  await expect
+    .poll(() =>
+      host.harness.inspection.logEntries.some((entry) =>
+        entry.message.includes("temporary removal failure"),
+      ),
+    )
+    .toBe(true);
+  expect(await fs.readFile(path.join(root, "gone", "app.db"), "utf8")).toBe(
+    "development data",
+  );
+  failRemoval = false;
+  await host.harness.behavior.runSchedule("development-storage-cleanup");
+  await removalCompleted;
+  removalCompleted = nextRemoval();
+  expect(
+    (await fs.readdir(root))
+      .filter(
+        (name) =>
+          !name.startsWith(".omnyo-trash-") &&
+          !name.startsWith(".omnyo-trash-"),
       )
-      .toBe(true);
-    expect(await fs.readFile(path.join(root, "gone", "app.db"), "utf8")).toBe(
-      "development data",
+      .sort(),
+  ).toEqual(["kept", "unknown"]);
+
+  const recreateMissing = async () => {
+    await fs.mkdir(path.join(root, "gone"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "gone", "dev-instance.json"),
+      JSON.stringify({ repoRoot: path.join(fakeHome, "missing") }),
     );
-    failRemoval = false;
-    await host.harness.behavior.runSchedule("development-storage-cleanup");
+  };
+
+  const expectCleaned = async () => {
     await removalCompleted;
     removalCompleted = nextRemoval();
-    expect(
-      (await fs.readdir(root))
-        .filter(
-          (name) =>
-            !name.startsWith(".omnyo-trash-") &&
-            !name.startsWith(".omnyo-trash-"),
-        )
-        .sort(),
-    ).toEqual(["kept", "unknown"]);
+    expect((await fs.readdir(root)).includes("gone")).toBe(false);
+  };
 
-    const recreateMissing = async () => {
-      await fs.mkdir(path.join(root, "gone"), { recursive: true });
-      await fs.writeFile(
-        path.join(root, "gone", "dev-instance.json"),
-        JSON.stringify({ repoRoot: path.join(fakeHome, "missing") }),
-      );
-    };
+  await recreateMissing();
+  host = await host.harness.lifecycle.reload(plugin);
+  host.harness.behavior.runService("development-storage-recovery");
+  await expectCleaned();
 
-    const expectCleaned = async () => {
-      await removalCompleted;
-      removalCompleted = nextRemoval();
-      expect((await fs.readdir(root)).includes("gone")).toBe(false);
-    };
-
-    await recreateMissing();
-    host = await host.harness.lifecycle.reload(plugin);
-    host.harness.behavior.runService("development-storage-recovery");
-    await expectCleaned();
-
-    const emitRemoval = () =>
-      host.harness.behavior.emitThreadEvent(
-        "experimental_environment.removed",
-        {
-          removal: {
-            environmentId: "env_gone",
-            hostId: "host_test",
-            path: path.join(fakeHome, "missing"),
-            providerOwnedPath: true,
-            removedAt: Date.now(),
-          },
-        },
-      );
-
-    await recreateMissing();
-    measuredPaths.length = 0;
-    await emitRemoval();
-    await expectCleaned();
-    const developerRoot = root.replaceAll("\\", "/");
-    expect(new Set(measuredPaths)).toEqual(
-      new Set([
-        path.join(fakeHome, ".omnyo-dev").replaceAll("\\", "/"),
-        developerRoot,
-      ]),
-    );
-    let openGate!: () => void;
-    inspectionGate = new Promise<void>((resolve) => {
-      openGate = resolve;
+  const emitRemoval = () =>
+    host.harness.behavior.emitThreadEvent("experimental_environment.removed", {
+      removal: {
+        environmentId: "env_gone",
+        hostId: "host_test",
+        path: path.join(fakeHome, "missing"),
+        providerOwnedPath: true,
+        removedAt: Date.now(),
+      },
     });
-    await host.harness.behavior.callRpc("scanHost", { hostId: "host_test" });
-    await expect
-      .poll(
-        () => measuredPaths.filter((entry) => entry === developerRoot).length,
-      )
-      .toBe(2);
-    await recreateMissing();
-    const removal = emitRemoval();
-    inspectionGate = null;
-    openGate();
-    await removal;
-    await expectCleaned();
-    await recreateMissing();
 
-    for (const subscription of subscriptions)
-      if (subscription.event === "realtime:connection")
-        subscription.callback({
-          state: "connected",
-          reconnected: true,
-          reconnectDelayMs: null,
-        });
-    await expectCleaned();
+  await recreateMissing();
+  measuredPaths.length = 0;
+  await emitRemoval();
+  await expectCleaned();
+  const developerRoot = root.replaceAll("\\", "/");
+  expect(new Set(measuredPaths)).toEqual(
+    new Set([
+      path.join(fakeHome, ".omnyo-dev").replaceAll("\\", "/"),
+      developerRoot,
+    ]),
+  );
+  let openGate!: () => void;
+  inspectionGate = new Promise<void>((resolve) => {
+    openGate = resolve;
+  });
+  await host.harness.behavior.callRpc("scanHost", { hostId: "host_test" });
+  await expect
+    .poll(() => measuredPaths.filter((entry) => entry === developerRoot).length)
+    .toBe(2);
+  await recreateMissing();
+  const removal = emitRemoval();
+  inspectionGate = null;
+  openGate();
+  await removal;
+  await expectCleaned();
+  await recreateMissing();
 
-    for (const name of ["kept", "unknown"])
-      expect(await fs.readFile(path.join(root, name, "app.db"), "utf8")).toBe(
-        "development data",
-      );
-    expect(
-      (
-        await host.harness.behavior.runCli([
-          "retention",
-          "--delete-dev-data-on-checkout-removal",
-          "false",
-          "--save",
-          "--yes",
-        ])
-      ).exitCode,
-    ).toBe(0);
-    await fs.rm(checkout, { recursive: true });
-    await host.harness.behavior.runSchedule("development-storage-cleanup");
-    expect(await fs.readFile(path.join(root, "kept", "app.db"), "utf8")).toBe(
+  for (const subscription of subscriptions)
+    if (subscription.event === "realtime:connection")
+      subscription.callback({
+        state: "connected",
+        reconnected: true,
+        reconnectDelayMs: null,
+      });
+  await expectCleaned();
+
+  for (const name of ["kept", "unknown"])
+    expect(await fs.readFile(path.join(root, name, "app.db"), "utf8")).toBe(
       "development data",
     );
-  } finally {
-    await host.harness.lifecycle.dispose();
-    await worker.experimental_dispose();
-  }
+  expect(
+    (
+      await host.harness.behavior.runCli([
+        "retention",
+        "--delete-dev-data-on-checkout-removal",
+        "false",
+        "--save",
+        "--yes",
+      ])
+    ).exitCode,
+  ).toBe(0);
+  await fs.rm(checkout, { recursive: true });
+  await host.harness.behavior.runSchedule("development-storage-cleanup");
+  expect(await fs.readFile(path.join(root, "kept", "app.db"), "utf8")).toBe(
+    "development data",
+  );
 }, 60_000);
 
 it("imports only the finite original cleanup reason without mutating or replaying old responses", () => {
@@ -3300,41 +3039,36 @@ it.each([
     });
 
     plugin(host.api);
-
-    try {
-      host.api.storage
-        .database()
-        .prepare("INSERT INTO scans (host_id, result_json) VALUES (?, ?)")
-        .run(
-          "host_test",
-          JSON.stringify({
-            scannedAt: Date.now(),
-            entries: [],
-            worktrees: [],
-            externalWorktrees: [
-              {
-                projectId: "project",
-                repositoryPath: "C:\\repo",
-                path: scannedPath,
-                branch: "feature",
-                locked: false,
-                lastActivityAt: null,
-                sizeBytes: 1,
-              },
-            ],
-          }),
-        );
-      expect(
-        await host.harness.callRpc("startRemoveExternalWorktree", {
-          hostId: "host_test",
-          path: scannedPath,
-          force: false,
+    host.api.storage
+      .database()
+      .prepare("INSERT INTO scans (host_id, result_json) VALUES (?, ?)")
+      .run(
+        "host_test",
+        JSON.stringify({
+          scannedAt: Date.now(),
+          entries: [],
+          worktrees: [],
+          externalWorktrees: [
+            {
+              projectId: "project",
+              repositoryPath: "C:\\repo",
+              path: scannedPath,
+              branch: "feature",
+              locked: false,
+              lastActivityAt: null,
+              sizeBytes: 1,
+            },
+          ],
         }),
-      ).toEqual({ state: "skipped", reasons: ["inUseByOmnyo"] });
-      expect(remove).not.toHaveBeenCalled();
-    } finally {
-      await host.harness.lifecycle.dispose();
-    }
+      );
+    expect(
+      await host.harness.callRpc("startRemoveExternalWorktree", {
+        hostId: "host_test",
+        path: scannedPath,
+        force: false,
+      }),
+    ).toEqual({ state: "skipped", reasons: ["inUseByOmnyo"] });
+    expect(remove).not.toHaveBeenCalled();
   },
 );
 
@@ -3380,13 +3114,53 @@ it("refuses to clear storage containing a live Windows workspace with different 
   });
 
   plugin(host.api);
+  await expect(
+    host.harness.callRpc("clearThread", { threadId: "thr_owner" }),
+  ).rejects.toThrow("contains the workspace");
+  expect(worker).not.toHaveBeenCalled();
+});
 
-  try {
-    await expect(
-      host.harness.callRpc("clearThread", { threadId: "thr_owner" }),
-    ).rejects.toThrow("contains the workspace");
-    expect(worker).not.toHaveBeenCalled();
-  } finally {
-    await host.harness.lifecycle.dispose();
-  }
+it("handles storage CLI help, JSON output, and rejects invalid RPC/CLI arguments", async () => {
+  const host = createStorageTestHost({
+    pluginId: "storage-retention",
+    experimental_hostEntry: true,
+    experimental_callHostRpc: async () => [],
+    sdk: {
+      projects: { list: async () => [] },
+      hosts: {
+        list: async () => [
+          makeHostResponse({ id: "host_test", status: "connected" }),
+        ],
+        get: async () =>
+          makeHostResponse({ id: "host_test", status: "connected" }),
+      },
+      environments: { list: async () => [] },
+      threads: { list: async () => [] },
+    },
+  });
+
+  plugin(host.api);
+
+  const help = await host.harness.runCli(["--help"]);
+
+  expect(help.exitCode).toBe(0);
+  expect(help.stdout).toContain("storage");
+
+  const retentionJson = await host.harness.runCli(["retention"]);
+
+  expect(retentionJson.exitCode).toBe(0);
+  expect(JSON.parse(retentionJson.stdout)).toMatchObject({
+    policy: expect.any(Object),
+  });
+
+  const unknownCli = await host.harness.runCli(["nonexistent-command"]);
+
+  expect(unknownCli.exitCode).not.toBe(0);
+
+  await expect(
+    host.harness.callRpc("clearLargeFiles", { hostId: "missing-host" }),
+  ).rejects.toThrow();
+  await expect(
+    host.harness.callRpc("clearArchivedFiles", { hostId: "missing-host" }),
+  ).rejects.toThrow();
 });

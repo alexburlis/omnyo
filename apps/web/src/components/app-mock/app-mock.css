@@ -407,12 +407,6 @@
   left: 25px;
 }
 
-.am.is-overview .am-row--needs {
-  background: color-mix(in oklab, var(--am-attn) 13%, transparent);
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklab, var(--am-attn) 50%, transparent);
-}
-
 .am-row--needs .am-dot {
   animation: am-pulse 1.6s ease-in-out infinite;
   will-change: opacity;

@@ -34,12 +34,6 @@
   height: 16px;
   flex: none;
 }
-.cnv-project-overview-heading {
-  padding-inline: 8px;
-  color: var(--foreground);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
 .cnv-overview-project {
   position: absolute;
 }
@@ -169,10 +163,6 @@
     max-width: 16ch;
   }
 }
-.cnv-project-toolbar-spacer {
-  flex: 1;
-  min-width: 4px;
-}
 .cnv-project-crumb {
   display: inline-flex;
   flex: 0 1 auto;
@@ -190,9 +180,9 @@
   font-size: var(--text-sm);
   cursor: pointer;
 }
-.cnv-project-crumb:hover:not(:disabled) {
-  background: var(--accent);
-  color: var(--foreground);
+.cnv-project-crumb:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .cnv-project-crumb-project,
 .cnv-project-crumb-place {
@@ -211,12 +201,6 @@
   font-weight: 500;
 }
 .cnv-project-crumb-separator,
-.cnv-project-crumb-caret {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  opacity: 0.6;
-}
 .cnv-project-crumb:disabled {
   opacity: 0.5;
   cursor: default;
@@ -239,7 +223,14 @@
   color: var(--muted-foreground);
   cursor: pointer;
 }
-.cnv-project-icon-button:hover {
+:is(
+  .cnv-project-crumb:not(:disabled),
+  .cnv-project-icon-button,
+  .cnv-project-quiet-button,
+  .cnv-project-row-menu > summary,
+  .cnv-project-panel-group > summary,
+  .cnv-project-chat-recipient select
+):hover {
   background: var(--accent);
   color: var(--foreground);
 }
@@ -257,10 +248,6 @@
   font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
-}
-.cnv-project-quiet-button:hover {
-  background: var(--accent);
-  color: var(--foreground);
 }
 .cnv-project-quiet-button[aria-pressed="true"],
 .cnv-project-quiet-button[aria-expanded="true"] {
@@ -347,14 +334,6 @@
 .cnv-project-section-title:hover {
   background: var(--accent);
 }
-.cnv-project-section-question {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted-foreground);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .cnv-project-section > header > .cnv-project-icon-button {
   opacity: 0.7;
 }
@@ -405,14 +384,6 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-.cnv-project-section-error {
-  position: absolute;
-  z-index: 4;
-  padding: 8px;
-  background: var(--card);
-  color: var(--destructive);
-}
-
 .cnv-project-toasts {
   position: absolute;
   top: 12px;
@@ -458,11 +429,6 @@
 }
 .cnv-project-toast:not(:has(button)) {
   padding-right: 14px;
-}
-.cnv-project-toast-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .cnv-project-toast-action {
   display: inline-flex;
@@ -530,16 +496,6 @@
 }
 .cnv-project-panel-head strong {
   font-weight: 600;
-}
-.cnv-project-panel-note {
-  margin: 2px 8px 6px;
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-}
-.cnv-project-panel-empty {
-  margin: 16px 8px;
-  color: var(--muted-foreground);
-  text-align: center;
 }
 .cnv-project-search {
   display: flex;
@@ -613,26 +569,10 @@
   flex: none;
   margin: 0 3px;
 }
-.cnv-project-row-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .cnv-project-row-meta {
   flex: none;
   color: var(--muted-foreground);
   font-size: var(--text-xs);
-}
-.cnv-project-tag {
-  flex: none;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--muted);
-  color: var(--muted-foreground);
-  font-size: var(--text-2xs);
-  line-height: 18px;
 }
 .cnv-project-row-caret {
   flex: none;
@@ -665,10 +605,6 @@
 }
 .cnv-project-row-menu > summary::-webkit-details-marker {
   display: none;
-}
-.cnv-project-row-menu > summary:hover {
-  background: var(--accent);
-  color: var(--foreground);
 }
 .cnv-project-view-row:hover .cnv-project-row-menu > summary,
 .cnv-project-view-row:focus-within .cnv-project-row-menu > summary,
@@ -717,14 +653,6 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.cnv-project-panel-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
-}
 .cnv-project-board-picker {
   display: flex;
   flex-direction: column;
@@ -750,10 +678,6 @@
 }
 .cnv-project-panel-group > summary::-webkit-details-marker {
   display: none;
-}
-.cnv-project-panel-group > summary:hover {
-  background: var(--accent);
-  color: var(--foreground);
 }
 .cnv-project-panel-group > summary > .cnv-project-row-meta {
   margin-left: auto;
@@ -796,11 +720,6 @@
 .cnv-project-menu-item[data-tone="destructive"],
 .cnv-project-menu-item[data-tone="destructive"] > .cnv-project-icon {
   color: var(--destructive-text, var(--destructive));
-}
-.cnv-project-menu-separator {
-  margin: 4px 2px;
-  border: 0;
-  border-top: 1px solid var(--border);
 }
 .cnv-project-section-tools {
   top: 12px;
@@ -862,20 +781,6 @@
   outline: 2px solid var(--ring);
   outline-offset: -1px;
 }
-.cnv-project-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-.cnv-project-form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 4px;
-}
-
 .cnv-project-journal {
   top: 12px;
   right: 12px;
@@ -1037,13 +942,6 @@
   width: min(680px, calc(100% - 32px));
   max-height: max(40%, 240px);
 }
-.cnv-project-chat-context {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 0 2px;
-}
 .cnv-project-chat-target {
   display: inline-flex;
   align-items: center;
@@ -1083,12 +981,6 @@
 }
 .cnv-project-chat-target[data-scope="canvas"] > .cnv-project-icon {
   color: var(--muted-foreground);
-}
-.cnv-project-chat-target-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .cnv-project-chat-recipient {
   position: relative;
@@ -1134,14 +1026,6 @@
   white-space: nowrap;
   cursor: pointer;
   appearance: none;
-}
-.cnv-project-chat-recipient select:hover {
-  background: var(--accent);
-  color: var(--foreground);
-}
-.cnv-project-chat-recipient select:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
 }
 .cnv-project-chat-field {
   display: flex;
@@ -1379,13 +1263,6 @@ button.cnv-project-chat-card {
 .cnv-project-world[hidden] {
   display: none;
 }
-.cnv-project-announcement {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
 .cnv-project-mode {
   display: flex;
   align-items: center;
@@ -1442,11 +1319,6 @@ button.cnv-project-chat-card {
 .cnv-project-outline-head p {
   margin: 2px 0 0;
   color: var(--muted-foreground);
-}
-.cnv-project-outline-note {
-  margin: 40px 0;
-  color: var(--muted-foreground);
-  text-align: center;
 }
 .cnv-project-outline-chats {
   display: flex;

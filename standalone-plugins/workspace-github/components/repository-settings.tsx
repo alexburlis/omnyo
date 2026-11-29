@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime, useRpc, type PluginRpcResult } from "@omnyo/plugin-sdk/app";
 import type { githubRpcContract } from "../server.js";
 import { SyncNotice } from "./sync-notice.js";
-import { Button } from "./ui/button.js";
-import { Input } from "./ui/input.js";
+import { Button } from "@omnyo/shared-ui/button";
+import { Input } from "@omnyo/shared-ui/input";
 
 type Catalog = PluginRpcResult<(typeof githubRpcContract)["repositorySettings"]>;
 

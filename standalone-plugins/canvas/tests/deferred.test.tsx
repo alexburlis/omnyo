@@ -81,6 +81,33 @@ function captureObservers() {
   return observed;
 }
 
+function postFrameHeight(frame: HTMLIFrameElement, height: number) {
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { canvasFrameHeight: height },
+        source: frame.contentWindow,
+      }),
+    );
+  });
+}
+
+function advanceMs(ms: number) {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
+function withFakeTimers(run: () => void) {
+  vi.useFakeTimers();
+
+  try {
+    run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 const cardProps = {
   change: null,
   selected: false,
@@ -92,10 +119,9 @@ const cardProps = {
 } as const;
 
 it("holds a card while its data loads, then measures what it shows after a second", () => {
-  vi.useFakeTimers();
   const observed = captureObservers();
 
-  try {
+  withFakeTimers(() => {
     const { container } = render(
       <NodeCard {...cardProps} node={moduleNode({ kind: "note", html: null })} measureKey={null} />,
     );
@@ -105,21 +131,16 @@ it("holds a card while its data loads, then measures what it shows after a secon
     if (!card) throw new Error("Missing card");
     expect(card.style.height).toBe("333px");
     expect(observed).not.toContain(card);
-    act(() => {
-      vi.advanceTimersByTime(1000);
-    });
+    advanceMs(1000);
     expect(card.style.height).toBe("");
     expect(observed).toContain(card);
-  } finally {
-    vi.useRealTimers();
-  }
+  });
 });
 
 it("keeps a remembered card at its remembered height for as long as its data is loading", () => {
-  vi.useFakeTimers();
   const observed = captureObservers();
 
-  try {
+  withFakeTimers(() => {
     const { container } = render(
       <NodeCard
         {...cardProps}
@@ -132,20 +153,14 @@ it("keeps a remembered card at its remembered height for as long as its data is 
     const card = container.querySelector<HTMLElement>('[data-node-id="module"]');
 
     if (!card) throw new Error("Missing card");
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    advanceMs(1500);
     expect(card.style.height).toBe("333px");
     expect(observed).not.toContain(card);
-  } finally {
-    vi.useRealTimers();
-  }
+  });
 });
 
 it("holds a settled framed card again when its content changes, until the new content settles", () => {
-  vi.useFakeTimers();
-
-  try {
+  withFakeTimers(() => {
     const { container, rerender } = render(
       <NodeCard {...cardProps} node={moduleNode()} measureKey="revision-1" />,
     );
@@ -155,20 +170,8 @@ it("holds a settled framed card again when its content changes, until the new co
 
     if (!card || !(first instanceof HTMLIFrameElement)) throw new Error("Missing card");
 
-    const post = (frame: HTMLIFrameElement, height: number) =>
-      act(() => {
-        window.dispatchEvent(
-          new MessageEvent("message", {
-            data: { canvasFrameHeight: height },
-            source: frame.contentWindow,
-          }),
-        );
-      });
-
-    post(first, 400);
-    act(() => {
-      vi.advanceTimersByTime(130);
-    });
+    postFrameHeight(first, 400);
+    advanceMs(130);
     expect(card.style.height).toBe("");
 
     rerender(
@@ -184,19 +187,13 @@ it("holds a settled framed card again when its content changes, until the new co
     if (!(second instanceof HTMLIFrameElement)) throw new Error("Missing new frame");
     expect(second).not.toBe(first);
     expect(card.style.height).toBe("333px");
-    post(first, 410);
-    act(() => {
-      vi.advanceTimersByTime(130);
-    });
+    postFrameHeight(first, 410);
+    advanceMs(130);
     expect(card.style.height).toBe("333px");
-    post(second, 500);
-    act(() => {
-      vi.advanceTimersByTime(130);
-    });
+    postFrameHeight(second, 500);
+    advanceMs(130);
     expect(card.style.height).toBe("");
-  } finally {
-    vi.useRealTimers();
-  }
+  });
 });
 
 it("holds a video card until its metadata gives it a size", () => {
@@ -275,43 +272,14 @@ it("holds a framed card until its frame settles and measures only the settled ca
     },
   );
 
-  const node: CanvasNode = {
-    id: "module",
-    kind: "html",
-    order: 0,
-    section: "Work",
-    title: "Module",
-    body: null,
-    tone: "neutral",
-    pinned: false,
-    wide: false,
-    href: null,
-    language: null,
-    html: "<p>Module</p>",
-    options: [],
-    recommended: null,
-    progress: null,
-    state: null,
-    assetId: null,
-    position: null,
-    createdRevision: 1,
-    updatedRevision: 1,
-    updatedAt: 0,
-  };
-
   const measured: [string, number, string][] = [];
 
-  try {
+  withFakeTimers(() => {
     const { container } = render(
       <NodeCard
-        node={node}
-        change={null}
-        selected={false}
-        workspace={{ hostId: null, environmentId: null }}
-        actions={{ choose: async () => {} }}
-        estimatedHeight={333}
+        {...cardProps}
+        node={moduleNode()}
         measureKey="revision-1"
-        onSelect={() => {}}
         onMeasure={(id, height, key) => measured.push([id, height, key])}
       />,
     );
@@ -326,32 +294,16 @@ it("holds a framed card until its frame settles and measures only the settled ca
 
     if (!(frame instanceof HTMLIFrameElement)) throw new Error("Missing frame");
 
-    const post = (height: number) =>
-      act(() => {
-        window.dispatchEvent(
-          new MessageEvent("message", {
-            data: { canvasFrameHeight: height },
-            source: frame.contentWindow,
-          }),
-        );
-      });
-
     expect(card.hasAttribute("data-content-deferred")).toBe(false);
-    post(1);
-    act(() => {
-      vi.advanceTimersByTime(100);
-    });
-    post(520);
-    act(() => {
-      vi.advanceTimersByTime(100);
-    });
+    postFrameHeight(frame, 1);
+    advanceMs(100);
+    postFrameHeight(frame, 520);
+    advanceMs(100);
     expect(card.style.height).toBe("333px");
     expect(card.style.overflow).toBe("clip");
     expect(observed.some((entry) => entry.target === card)).toBe(false);
 
-    act(() => {
-      vi.advanceTimersByTime(30);
-    });
+    advanceMs(30);
     expect(card.style.height).toBe("");
     expect(card.style.overflow).toBe("");
 
@@ -373,48 +325,15 @@ it("holds a framed card until its frame settles and measures only the settled ca
       ),
     );
     expect(measured).toEqual([["module", 600, "revision-1"]]);
-  } finally {
-    vi.useRealTimers();
-  }
+  });
 });
 
-it("releases a framed card's hold after its frame loads without ever reporting a height", async () => {
-  vi.useFakeTimers();
-
-  const node: CanvasNode = {
-    id: "silent",
-    kind: "html",
-    order: 0,
-    section: "Work",
-    title: "Silent",
-    body: null,
-    tone: "neutral",
-    pinned: false,
-    wide: false,
-    href: null,
-    language: null,
-    html: "<!--",
-    options: [],
-    recommended: null,
-    progress: null,
-    state: null,
-    assetId: null,
-    position: null,
-    createdRevision: 1,
-    updatedRevision: 1,
-    updatedAt: 0,
-  };
-
-  try {
+it("releases a framed card's hold after its frame loads without ever reporting a height", () => {
+  withFakeTimers(() => {
     const { container } = render(
       <NodeCard
-        node={node}
-        change={null}
-        selected={false}
-        workspace={{ hostId: null, environmentId: null }}
-        actions={{ choose: async () => {} }}
-        estimatedHeight={333}
-        onSelect={() => {}}
+        {...cardProps}
+        node={moduleNode({ id: "silent", title: "Silent", html: "<!--" })}
       />,
     );
 
@@ -425,20 +344,14 @@ it("releases a framed card's hold after its frame loads without ever reporting a
     expect(card.style.height).toBe("333px");
     fireEvent.load(frame);
     expect(card.style.height).toBe("333px");
-    act(() => {
-      vi.advanceTimersByTime(300);
-    });
+    advanceMs(300);
     expect(card.style.height).toBe("");
     expect(card.style.overflow).toBe("");
-  } finally {
-    vi.useRealTimers();
-  }
+  });
 });
 
 it("stops holding a video card after a second when its metadata never arrives", () => {
-  vi.useFakeTimers();
-
-  try {
+  withFakeTimers(() => {
     renderSlot(
       { component: NodeCard },
       {
@@ -453,11 +366,7 @@ it("stops holding a video card after a second when its metadata never arrives", 
 
     if (!card) throw new Error("Missing video card");
     expect(card.style.height).toBe("333px");
-    act(() => {
-      vi.advanceTimersByTime(1000);
-    });
+    advanceMs(1000);
     expect(card.style.height).toBe("");
-  } finally {
-    vi.useRealTimers();
-  }
+  });
 });

@@ -88,15 +88,17 @@ export function ContextEditor({
 
   return (
     <Section title={`Context values (${entries.length})`} defaultOpen={entries.length > 0}>
-      <p className="stm-field-hint">
+      <p className="m-0 text-xs text-muted-foreground">
         Used by conditions, prompts and command arguments. Budgets and counters are runtime-owned.
       </p>
-      {entries.length === 0 ? <p className="stm-text-sm stm-text-muted">None declared.</p> : null}
-      <ul className="stm-list">
+      {entries.length === 0 ? (
+        <p className="m-0 text-sm text-muted-foreground">None declared.</p>
+      ) : null}
+      <ul className="m-0 pl-4 flex flex-col gap-1">
         {entries.map(([key, value]) => (
-          <li key={key} className="stm-row stm-row--tight">
-            <code className="stm-mono">{key}</code>
-            <span className="stm-text-xs stm-text-muted">
+          <li key={key} className="flex flex-wrap items-center gap-1">
+            <code className="font-mono">{key}</code>
+            <span className="text-xs text-muted-foreground">
               {typeOf(value)}
               {value.readOnly === true ? " · read only" : " · writable"} · initial{" "}
               {JSON.stringify(draft.initialContext[key] ?? null)}
@@ -118,9 +120,9 @@ export function ContextEditor({
         </Button>
       ) : null}
       {editable && adding ? (
-        <div className="stm-context-add">
+        <div className="flex flex-wrap items-center gap-1">
           <input
-            className="stm-input stm-mono"
+            className="stm-input font-mono"
             aria-label="Name"
             placeholder="Name, e.g. sourceSha"
             value={name}

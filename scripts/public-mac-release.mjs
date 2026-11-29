@@ -459,6 +459,16 @@ export function buildSteps({ root, outputDirectory, identity, repository }) {
       },
     );
 
+  const recheckSourceAndFeed = (label) =>
+    check(label, async (effects) => {
+      await requirePublicMain(effects, identity.sourceCommit);
+      await requireBridgePublicFeed({
+        effects,
+        repository,
+        version: identity.version,
+      });
+    });
+
   return [
     {
       id: "build-runtime",
@@ -718,16 +728,8 @@ export function buildSteps({ root, outputDirectory, identity, repository }) {
           },
         ),
         verifyDownload(zipName, preparedZip),
-        check(
+        recheckSourceAndFeed(
           "recheck the release source and feed before updating the stable download",
-          async (effects) => {
-            await requirePublicMain(effects, identity.sourceCommit);
-            await requireBridgePublicFeed({
-              effects,
-              repository,
-              version: identity.version,
-            });
-          },
         ),
         check(`copy ${preparedZip} to ${alias}`, (effects) =>
           effects.copyFile(preparedZip, alias),
@@ -745,16 +747,8 @@ export function buildSteps({ root, outputDirectory, identity, repository }) {
           { cwd: root, timeoutMs: 20 * MINUTE },
         ),
         verifyDownload(ALIAS_ASSET_NAME, preparedZip),
-        check(
+        recheckSourceAndFeed(
           "recheck the release source and feed before updating the feed",
-          async (effects) => {
-            await requirePublicMain(effects, identity.sourceCommit);
-            await requireBridgePublicFeed({
-              effects,
-              repository,
-              version: identity.version,
-            });
-          },
         ),
         exec(
           [

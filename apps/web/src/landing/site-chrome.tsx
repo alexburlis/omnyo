@@ -16,7 +16,7 @@ import {
 
 import { guideFooterLinks, guideMenu, type ContentLink } from "./content-links";
 import { DownloadButton } from "./download";
-import { GitHubGlyph } from "./github";
+import { GitHubButton, GitHubGlyph } from "./github";
 import {
   BB_URL,
   GITHUB_URL,
@@ -25,10 +25,13 @@ import {
   TERMS_URL,
   type PublicMacDownload,
 } from "./site";
+import { SWITCH_GUIDES, TOPIC_GUIDES } from "./site-links";
 import { ThemeToggle } from "./theme-toggle";
 
+import { comparisonMetas, comparisonPath } from "../compare/comparisons";
 import { explorePath } from "../explore/catalog";
 import { ExploreNavigation } from "../explore/navigation";
+import { featureGroups, getFeatureMeta } from "../features/features";
 import { workflowGalleryPath } from "../workflow-catalog/catalog";
 import { WorkflowNavigation } from "../workflow-catalog/navigation";
 
@@ -450,6 +453,30 @@ export function SiteNav({
   );
 }
 
+const HOME_FOOT_FEATURES = [
+  "claude-code-gui",
+  "codex-gui",
+  "parallel-agents",
+  "mobile-remote-control",
+  "usage-tracking",
+  "voice-coding",
+  "open-source",
+] as const;
+
+const LEGAL_LINKS: readonly ContentLink[] = [
+  { href: TERMS_URL, label: "Terms" },
+  { href: "/privacy", label: "Privacy" },
+  { href: "/imprint", label: "Imprint" },
+  { href: "/cookies", label: "Cookies" },
+];
+
+const SITE_LEGAL_LINKS: readonly ContentLink[] = [
+  { href: "/privacy", label: "Privacy" },
+  { href: TERMS_URL, label: "Terms" },
+  { href: "/imprint", label: "Imprint" },
+  { href: "/cookies", label: "Cookies" },
+];
+
 function FooterColumn({
   title,
   children,
@@ -469,7 +496,7 @@ function FooterLinks({
   links,
   current,
 }: {
-  links: ContentLink[];
+  links: readonly ContentLink[];
   current: string | undefined;
 }) {
   return links.map((link) => (
@@ -499,8 +526,171 @@ export function useSiteFooterProductLinks() {
   return product;
 }
 
-export function SiteFooter({ current }: { current?: string }) {
+function GuideAndSwitchCols({ headClass }: { headClass: string }) {
+  return (
+    <>
+      <div>
+        <p className={headClass}>Guides</p>
+        {comparisonMetas().map((comparison) => (
+          <a href={comparisonPath(comparison.slug)} key={comparison.slug}>
+            {comparison.name}
+          </a>
+        ))}
+        {TOPIC_GUIDES.map((guide) => (
+          <a href={`/guides/${guide.slug}`} key={guide.slug}>
+            {guide.label}
+          </a>
+        ))}
+      </div>
+      <div>
+        <p className={headClass}>Switch to Omnyo</p>
+        {SWITCH_GUIDES.map((guide) => (
+          <a href={`/guides/${guide.slug}`} key={guide.slug}>
+            From {guide.label}
+          </a>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function LegalColumn({
+  headClass,
+  buttonClass,
+}: {
+  headClass: string;
+  buttonClass?: string;
+}) {
+  return (
+    <div>
+      <p className={headClass}>Legal</p>
+      {LEGAL_LINKS.map((link) => (
+        <a href={link.href} key={link.href}>
+          {link.label}
+        </a>
+      ))}
+      <button type="button" data-cookie-settings className={buttonClass}>
+        Cookie settings
+      </button>
+    </div>
+  );
+}
+
+function FooterBottom({
+  className,
+  showReleases = false,
+  year = "2026",
+}: {
+  className: string;
+  showReleases?: boolean;
+  year?: string | number;
+}) {
+  return (
+    <div className={className}>
+      <span>
+        Built on <a href={BB_URL}>bb</a> (MIT License)
+      </span>
+      {showReleases ? <a href={GITHUB_URL}>Releases</a> : null}
+      <span>© {year} Omnyo</span>
+    </div>
+  );
+}
+
+export function SiteFooter({
+  current,
+  variant = "site",
+  mark,
+}: {
+  current?: string;
+  variant?: "site" | "feature" | "home";
+  mark?: ReactNode;
+}) {
   const product = useSiteFooterProductLinks();
+
+  if (variant === "feature" || variant === "home") {
+    const prefix = variant === "feature" ? "fx-foot" : "foot";
+    const headClass = `${prefix}-head`;
+
+    return (
+      <footer
+        className={prefix}
+        data-scene={variant === "home" ? "footer" : undefined}
+      >
+        <div className={`${prefix}-top`}>
+          <div className={`${prefix}-brand`}>
+            {mark ?? <OmnyoMark className={`${prefix}-mark`} />}
+            <p className={variant === "home" ? "foot-tag" : undefined}>
+              The unified interface for coding agents.
+            </p>
+            {variant === "home" ? (
+              <div className="foot-get">
+                <DownloadButton size="md" />
+                <GitHubButton iconOnly />
+              </div>
+            ) : null}
+          </div>
+          <nav className={`${prefix}-cols`} aria-label="Footer">
+            {variant === "feature" ? (
+              <>
+                <div>
+                  <p className={headClass}>Product</p>
+                  {product.map((link) => (
+                    <a
+                      href={link.href}
+                      key={link.href}
+                      aria-current={current === link.href ? "page" : undefined}
+                    >
+                      {link.label}
+                    </a>
+                  ))}
+                </div>
+                {featureGroups().map((entry) => (
+                  <div key={entry.group}>
+                    <p className={headClass}>{entry.group}</p>
+                    {entry.features.map((feature) => (
+                      <a href={`/features/${feature.slug}`} key={feature.slug}>
+                        {feature.name}
+                      </a>
+                    ))}
+                  </div>
+                ))}
+              </>
+            ) : (
+              <div>
+                <p className={headClass}>Product</p>
+                {HOME_FOOT_FEATURES.map((slug) => getFeatureMeta(slug))
+                  .filter((meta) => meta !== undefined)
+                  .map((meta) => (
+                    <a href={`/features/${meta.slug}`} key={meta.slug}>
+                      {meta.name}
+                    </a>
+                  ))}
+                {product.map(({ href, label }) => (
+                  <a href={href} key={href}>
+                    {label}
+                  </a>
+                ))}
+              </div>
+            )}
+            <GuideAndSwitchCols headClass={headClass} />
+            <LegalColumn
+              headClass={headClass}
+              buttonClass={variant === "feature" ? "fx-foot-button" : undefined}
+            />
+          </nav>
+        </div>
+        {variant === "home" ? (
+          <p className="foot-word" aria-hidden="true">
+            omnyo
+          </p>
+        ) : null}
+        <FooterBottom
+          className={`${prefix}-bottom`}
+          showReleases={variant === "feature"}
+        />
+      </footer>
+    );
+  }
 
   return (
     <footer className="site-footer">
@@ -532,15 +722,7 @@ export function SiteFooter({ current }: { current?: string }) {
             <FooterLinks links={guideFooterLinks()} current={current} />
           </FooterColumn>
           <FooterColumn title="Legal">
-            <FooterLinks
-              links={[
-                { href: "/privacy", label: "Privacy" },
-                { href: TERMS_URL, label: "Terms" },
-                { href: "/imprint", label: "Imprint" },
-                { href: "/cookies", label: "Cookies" },
-              ]}
-              current={current}
-            />
+            <FooterLinks links={SITE_LEGAL_LINKS} current={current} />
             <li>
               <button
                 type="button"
@@ -553,12 +735,10 @@ export function SiteFooter({ current }: { current?: string }) {
           </FooterColumn>
         </div>
       </div>
-      <div className="site-footer-bottom">
-        <span>
-          Built on <a href={BB_URL}>bb</a> (MIT License)
-        </span>
-        <span>© {new Date().getFullYear()} Omnyo</span>
-      </div>
+      <FooterBottom
+        className="site-footer-bottom"
+        year={new Date().getFullYear()}
+      />
     </footer>
   );
 }

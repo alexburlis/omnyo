@@ -1,4 +1,4 @@
-import { Icon } from "./ui/icon";
+import { Icon } from "@omnyo/shared-ui/icon";
 
 export function EmptyState({
   message,

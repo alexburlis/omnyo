@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   defineRpcContract,
+  experimental_guardRpcHandlers,
   type ExperimentalPluginRpcHandlersWithContext,
 } from "@omnyo/plugin-sdk";
 import {
@@ -171,98 +172,80 @@ export function createRpcHandlers(args: {
     return current;
   };
 
-  return {
-    async status(_input, context) {
-      assertClientCaller(context.experimental_caller, "status");
+  return experimental_guardRpcHandlers<typeof connectRpcContract>(
+    {
+      async status() {
+        return tunnel.refreshStatus();
+      },
+      async setRemoteAccess(args) {
+        return remoteAccess.set(args.enabled);
+      },
+      async expose(args) {
+        const host =
+          args.hostId === undefined
+            ? await hostResolver.serverHost()
+            : await hostResolver.byId(args.hostId);
 
-      return tunnel.refreshStatus();
+        return tunnel.expose(args.port, host);
+      },
+      async unexpose(args) {
+        return tunnel.unexpose(
+          args.port,
+          args.hostId ?? (await hostResolver.serverHostId()),
+        );
+      },
+      async unexposeAll(args) {
+        return tunnel.unexposeAll(args.hostId);
+      },
+      async listShares() {
+        return tunnel.listShares();
+      },
+      async listAccountServers() {
+        return rethrowErrorCode(
+          () => hosted.listAccountServers(identity()),
+          (error) => error instanceof ConnectListError,
+        );
+      },
+      async listPairedDevices() {
+        return rethrowErrorCode(
+          () => {
+            identity();
+
+            return hosted.listPairedDevices();
+          },
+          (error) => error instanceof ConnectListError,
+        );
+      },
+      async createDesktopSession() {
+        return rethrowErrorCode(
+          () => {
+            identity();
+
+            return hosted.createDesktopSession();
+          },
+          (error) => error instanceof ConnectListError,
+        );
+      },
+      async createMachineCode() {
+        return rethrowErrorCode(
+          () => {
+            if (tunnel.getIdentity() === null) {
+              throw new MachineCodeError("not_paired");
+            }
+
+            return hosted.createMachineCode(AbortSignal.timeout(10_000));
+          },
+          (error) => error instanceof MachineCodeError,
+        );
+      },
+      async revokeMachine(args) {
+        if (tunnel.getIdentity() === null) throw new Error("not_paired");
+        await hosted.revokeMachine(args.machineId);
+
+        return { ok: true };
+      },
     },
-    async setRemoteAccess(args, context) {
-      assertClientCaller(context.experimental_caller, "setRemoteAccess");
-
-      return remoteAccess.set(args.enabled);
-    },
-    async expose(args, context) {
-      assertClientCaller(context.experimental_caller, "expose");
-
-      const host =
-        args.hostId === undefined
-          ? await hostResolver.serverHost()
-          : await hostResolver.byId(args.hostId);
-
-      return tunnel.expose(args.port, host);
-    },
-    async unexpose(args, context) {
-      assertClientCaller(context.experimental_caller, "unexpose");
-
-      return tunnel.unexpose(
-        args.port,
-        args.hostId ?? (await hostResolver.serverHostId()),
-      );
-    },
-    async unexposeAll(args, context) {
-      assertClientCaller(context.experimental_caller, "unexposeAll");
-
-      return tunnel.unexposeAll(args.hostId);
-    },
-    async listShares(_input, context) {
-      assertClientCaller(context.experimental_caller, "listShares");
-
-      return tunnel.listShares();
-    },
-    async listAccountServers(_input, context) {
-      assertClientCaller(context.experimental_caller, "listAccountServers");
-
-      return rethrowErrorCode(
-        () => hosted.listAccountServers(identity()),
-        (error) => error instanceof ConnectListError,
-      );
-    },
-    async listPairedDevices(_input, context) {
-      assertClientCaller(context.experimental_caller, "listPairedDevices");
-
-      return rethrowErrorCode(
-        () => {
-          identity();
-
-          return hosted.listPairedDevices();
-        },
-        (error) => error instanceof ConnectListError,
-      );
-    },
-    async createDesktopSession(_input, context) {
-      assertClientCaller(context.experimental_caller, "createDesktopSession");
-
-      return rethrowErrorCode(
-        () => {
-          identity();
-
-          return hosted.createDesktopSession();
-        },
-        (error) => error instanceof ConnectListError,
-      );
-    },
-    async createMachineCode(_input, context) {
-      assertClientCaller(context.experimental_caller, "createMachineCode");
-
-      return rethrowErrorCode(
-        () => {
-          if (tunnel.getIdentity() === null) {
-            throw new MachineCodeError("not_paired");
-          }
-
-          return hosted.createMachineCode(AbortSignal.timeout(10_000));
-        },
-        (error) => error instanceof MachineCodeError,
-      );
-    },
-    async revokeMachine(args, context) {
-      assertClientCaller(context.experimental_caller, "revokeMachine");
-
-      if (tunnel.getIdentity() === null) throw new Error("not_paired");
-      await hosted.revokeMachine(args.machineId);
-
-      return { ok: true };
-    },
-  };
+    (method, context) =>
+      assertClientCaller(context.experimental_caller, method),
+  );
 }

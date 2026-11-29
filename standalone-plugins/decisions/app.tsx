@@ -8,7 +8,7 @@ import {
   experimental_ThreadAttention as ThreadAttention,
 } from "@omnyo/plugin-sdk/app";
 import type { DecisionGroup, rpcContract } from "./server";
-import { Button } from "@/components/ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 
 const CHANGED = "decisions-changed";
 

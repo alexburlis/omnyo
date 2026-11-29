@@ -1,3 +1,5 @@
+import "./chat-import-cli.css";
+
 export const label =
   "A terminal running omnyo chat-import scan, which lists five recent chats with their status, age, project and title, then omnyo chat-import run, which imports the three ready chats.";
 
@@ -51,7 +53,7 @@ export function Visual() {
   return (
     <div className="fv fv-chat-import-cli" aria-hidden="true">
       <div className="fv-ci-term">
-        <p className="fv-ci-bar">
+        <p className="fv-bar fv-ci-bar">
           <i />
           <i />
           <i />

@@ -11,10 +11,42 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
+  createCleanupStack,
   createFakePluginHost,
+  createTempDirTracker,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const cleanups = createCleanupStack();
+
+const tempDirs = createTempDirTracker("omnyo-tasks-cli-");
+
+afterEach(async () => {
+  await cleanups.run();
+  tempDirs.cleanup();
+});
+
+async function createCliHost(
+  options: Omit<
+    NonNullable<Parameters<typeof createFakePluginHost>[0]>,
+    "pluginId"
+  > = {},
+) {
+  const host = createFakePluginHost({ pluginId: "tasks", ...options });
+  cleanups.add(() => host.harness.dispose());
+  await plugin(host.api);
+
+  return host;
+}
+
+async function cliJson<T = Record<string, any>>(
+  harness: ReturnType<typeof createFakePluginHost>["harness"],
+  argv: string[],
+  ctx?: Parameters<typeof harness.runCli>[1],
+): Promise<T> {
+  return JSON.parse(stdout(await harness.runCli(argv, ctx))) as T;
+}
 
 import { createStore } from "../api";
 import plugin from "../server";
@@ -92,8 +124,7 @@ function stdout(result: {
 
 describe("omnyo tasks CLI", () => {
   it("lists seed-demo in help while retaining the explicit confirmation guard", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
 
     expect(stdout(await harness.runCli(["--help"]))).toContain(
       "omnyo tasks seed-demo          Create sample folders, projects, labels, tasks, and comments",
@@ -105,8 +136,6 @@ describe("omnyo tasks CLI", () => {
     expect(stdout(await harness.runCli(["seed-demo", "--help"]))).toContain(
       "--yes",
     );
-
-    await harness.dispose();
   });
 
   it("runs create, list, show, update, and comment through case-insensitive key addressing", async () => {
@@ -241,9 +270,11 @@ describe("omnyo tasks CLI", () => {
       },
     });
 
-    const updatedShow = JSON.parse(
-      stdout(await harness.runCli(["show", createPayload.task.id, "--json"])),
-    );
+    const updatedShow = await cliJson(harness, [
+      "show",
+      createPayload.task.id,
+      "--json",
+    ]);
 
     expect(updatedShow.comments).toEqual(
       expect.arrayContaining([
@@ -285,13 +316,10 @@ describe("omnyo tasks CLI", () => {
     expect(agentRow).toContain("agent");
     expect(agentRow).toContain("CLI provider worker");
     expect(agentRow).toContain("Codex");
-
-    await harness.dispose();
   });
 
   it("moves a task to another project and still resolves its old key", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
 
     for (const [name, prefix] of [
       ["Operations", "OPS"],
@@ -316,29 +344,16 @@ describe("omnyo tasks CLI", () => {
     expect(
       stdout(await harness.runCli(["move", "ops-1", "--project", "home"])),
     ).toBe("Moved OPS-1 to HOME-1  Wander");
+    expect(await cliJson(harness, ["show", "OPS-1", "--json"])).toMatchObject({
+      task: { key: "HOME-1" },
+    });
     expect(
-      JSON.parse(stdout(await harness.runCli(["show", "OPS-1", "--json"]))),
-    ).toMatchObject({ task: { key: "HOME-1" } });
-    expect(
-      JSON.parse(
-        stdout(
-          await harness.runCli([
-            "move",
-            "OPS-1",
-            "--project",
-            "HOME",
-            "--json",
-          ]),
-        ),
-      ),
+      await cliJson(harness, ["move", "OPS-1", "--project", "HOME", "--json"]),
     ).toMatchObject({ task: { key: "HOME-1" }, previousKey: "HOME-1" });
-
-    await harness.dispose();
   });
 
   it("assigns and promotes task parents by key or ID with stable JSON output", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
 
     stdout(
       await harness.runCli([
@@ -351,43 +366,35 @@ describe("omnyo tasks CLI", () => {
       ]),
     );
 
-    const parent = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "create",
-          "--project",
-          "HIER",
-          "--title",
-          "Parent",
-          "--json",
-        ]),
-      ),
+    const parent = (
+      await cliJson(harness, [
+        "create",
+        "--project",
+        "HIER",
+        "--title",
+        "Parent",
+        "--json",
+      ])
     ).task;
 
-    const child = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "create",
-          "--project",
-          "HIER",
-          "--title",
-          "Child",
-          "--json",
-        ]),
-      ),
+    const child = (
+      await cliJson(harness, [
+        "create",
+        "--project",
+        "HIER",
+        "--title",
+        "Child",
+        "--json",
+      ])
     ).task;
 
-    const assignedByKey = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "update",
-          child.key,
-          "--parent",
-          parent.key.toLowerCase(),
-          "--json",
-        ]),
-      ),
-    );
+    const assignedByKey = await cliJson(harness, [
+      "update",
+      child.key,
+      "--parent",
+      parent.key.toLowerCase(),
+      "--json",
+    ]);
 
     expect(assignedByKey).toEqual({
       task: expect.objectContaining({
@@ -396,11 +403,12 @@ describe("omnyo tasks CLI", () => {
       }),
     });
 
-    const promoted = JSON.parse(
-      stdout(
-        await harness.runCli(["update", child.id, "--no-parent", "--json"]),
-      ),
-    );
+    const promoted = await cliJson(harness, [
+      "update",
+      child.id,
+      "--no-parent",
+      "--json",
+    ]);
 
     expect(promoted).toEqual({
       task: expect.objectContaining({
@@ -409,17 +417,13 @@ describe("omnyo tasks CLI", () => {
       }),
     });
 
-    const assignedById = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "update",
-          child.key,
-          "--parent",
-          parent.id,
-          "--json",
-        ]),
-      ),
-    );
+    const assignedById = await cliJson(harness, [
+      "update",
+      child.key,
+      "--parent",
+      parent.id,
+      "--json",
+    ]);
 
     expect(assignedById).toEqual({
       task: expect.objectContaining({
@@ -427,13 +431,10 @@ describe("omnyo tasks CLI", () => {
         parentTaskId: parent.id,
       }),
     });
-
-    await harness.dispose();
   });
 
   it("rejects conflicting or invalid parent updates without mutation", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
 
     for (const project of [
       { name: "Relationships", prefix: "REL" },
@@ -525,9 +526,7 @@ describe("omnyo tasks CLI", () => {
       stderr: "A task with sub-tasks cannot itself become a sub-task\n",
     });
 
-    const unchanged = JSON.parse(
-      stdout(await harness.runCli(["show", "REL-3", "--json"])),
-    );
+    const unchanged = await cliJson(harness, ["show", "REL-3", "--json"]);
 
     expect(unchanged.task).toMatchObject({
       key: "REL-3",
@@ -539,13 +538,10 @@ describe("omnyo tasks CLI", () => {
         parentTaskId: unchanged.task.id,
       }),
     ]);
-
-    await harness.dispose();
   });
 
   it("sorts list output by priority or due date and rejects unknown sorts", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
 
     stdout(
       await harness.runCli([
@@ -586,35 +582,27 @@ describe("omnyo tasks CLI", () => {
       );
     }
 
-    const byPriority = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "list",
-          "--project",
-          "SRT",
-          "--sort",
-          "priority",
-          "--json",
-        ]),
-      ),
-    );
+    const byPriority = await cliJson(harness, [
+      "list",
+      "--project",
+      "SRT",
+      "--sort",
+      "priority",
+      "--json",
+    ]);
 
     expect(
       byPriority.tasks.map((task: { title: string }) => task.title),
     ).toEqual(["Urgent undated", "High soon", "High later", "No priority"]);
 
-    const byDue = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "list",
-          "--project",
-          "SRT",
-          "--sort",
-          "due",
-          "--json",
-        ]),
-      ),
-    );
+    const byDue = await cliJson(harness, [
+      "list",
+      "--project",
+      "SRT",
+      "--sort",
+      "due",
+      "--json",
+    ]);
 
     expect(byDue.tasks.map((task: { title: string }) => task.title)).toEqual([
       "High soon",
@@ -623,20 +611,16 @@ describe("omnyo tasks CLI", () => {
       "No priority",
     ]);
 
-    const commaFiltered = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "list",
-          "--project",
-          "SRT",
-          "--priority",
-          "high,urgent",
-          "--status",
-          "backlog",
-          "--json",
-        ]),
-      ),
-    );
+    const commaFiltered = await cliJson(harness, [
+      "list",
+      "--project",
+      "SRT",
+      "--priority",
+      "high,urgent",
+      "--status",
+      "backlog",
+      "--json",
+    ]);
 
     expect(
       commaFiltered.tasks.map((task: { title: string }) => task.title).sort(),
@@ -647,13 +631,10 @@ describe("omnyo tasks CLI", () => {
     expect(invalid.stderr).toContain(
       "invalid value 'sideways' for --sort. Expected one of: manual, priority, due",
     );
-
-    await harness.dispose();
   });
 
   it("traverses a project whose former single JSON response exceeds 64 KiB", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
     const store = createStore(api);
 
     const project = store.tasks.createProject({
@@ -738,13 +719,10 @@ describe("omnyo tasks CLI", () => {
     expect(invalidLimit.stderr).toContain(
       "invalid value '501' for --limit. Expected an integer between 1 and 500",
     );
-
-    await harness.dispose();
   });
 
   it("defaults create and list to the tracker project linked to CLI project context", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
     const context = { projectId: "proj_linked" };
 
     stdout(
@@ -760,13 +738,12 @@ describe("omnyo tasks CLI", () => {
       ]),
     );
 
-    const task = JSON.parse(
-      stdout(
-        await harness.runCli(
-          ["create", "--title", "Uses project context", "--json"],
-          context,
-        ),
-      ),
+    const task = (
+      await cliJson(
+        harness,
+        ["create", "--title", "Uses project context", "--json"],
+        context,
+      )
     ).task;
 
     expect(task).toMatchObject({
@@ -774,9 +751,7 @@ describe("omnyo tasks CLI", () => {
       title: "Uses project context",
     });
 
-    const listed = JSON.parse(
-      stdout(await harness.runCli(["list", "--json"], context)),
-    );
+    const listed = await cliJson(harness, ["list", "--json"], context);
 
     expect(listed.tasks).toEqual([
       expect.objectContaining({ id: task.id, agentsWorking: 0 }),
@@ -792,13 +767,10 @@ describe("omnyo tasks CLI", () => {
       stderr:
         "no tracker project is linked to Omnyo project proj_missing; pass --project or link one with omnyo tasks project update\n",
     });
-
-    await harness.dispose();
   });
 
   it("returns single-line friendly errors for invalid statuses and unknown keys", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",
@@ -849,13 +821,10 @@ describe("omnyo tasks CLI", () => {
       stdout: "",
       stderr: "task not found: ERR-404\n",
     });
-
-    await harness.dispose();
   });
 
   it("validates combined project and folder updates before mutating", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",
@@ -882,9 +851,7 @@ describe("omnyo tasks CLI", () => {
 
     expect(invalidProjectUpdate).toMatchObject({ exitCode: 1, stdout: "" });
     expect(
-      JSON.parse(
-        stdout(await harness.runCli(["project", "show", "ATOM", "--json"])),
-      ).project,
+      (await cliJson(harness, ["project", "show", "ATOM", "--json"])).project,
     ).toMatchObject({ prefix: "ATOM", linkedAppProjectId: null });
 
     await expect(
@@ -902,9 +869,7 @@ describe("omnyo tasks CLI", () => {
       stderr: "folder not found: Missing parent\n",
     });
 
-    const folders = JSON.parse(
-      stdout(await harness.runCli(["folder", "list", "--json"])),
-    ).folders;
+    const { folders } = await cliJson(harness, ["folder", "list", "--json"]);
 
     expect(folders).toEqual([
       expect.objectContaining({
@@ -912,67 +877,50 @@ describe("omnyo tasks CLI", () => {
         parentFolderId: null,
       }),
     ]);
-
-    await harness.dispose();
   });
 
   it("deletes a folder by name or id and unfiles its projects and subfolders", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
 
-    const parent = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "folder",
-          "create",
-          "--name",
-          "Parent",
-          "--json",
-        ]),
-      ),
+    const parent = (
+      await cliJson(harness, ["folder", "create", "--name", "Parent", "--json"])
     ).folder;
 
-    const child = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "folder",
-          "create",
-          "--name",
-          "Child",
-          "--parent",
-          "Parent",
-          "--json",
-        ]),
-      ),
+    const child = (
+      await cliJson(harness, [
+        "folder",
+        "create",
+        "--name",
+        "Child",
+        "--parent",
+        "Parent",
+        "--json",
+      ])
     ).folder;
 
-    const project = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "project",
-          "create",
-          "--name",
-          "Filed project",
-          "--prefix",
-          "FILED",
-          "--folder",
-          "Parent",
-          "--json",
-        ]),
-      ),
+    const project = (
+      await cliJson(harness, [
+        "project",
+        "create",
+        "--name",
+        "Filed project",
+        "--prefix",
+        "FILED",
+        "--folder",
+        "Parent",
+        "--json",
+      ])
     ).project;
 
-    const task = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "create",
-          "--project",
-          "FILED",
-          "--title",
-          "Survives folder delete",
-          "--json",
-        ]),
-      ),
+    const task = (
+      await cliJson(harness, [
+        "create",
+        "--project",
+        "FILED",
+        "--title",
+        "Survives folder delete",
+        "--json",
+      ])
     ).task;
 
     await expect(
@@ -987,9 +935,12 @@ describe("omnyo tasks CLI", () => {
       stdout: "",
     });
 
-    const deleted = JSON.parse(
-      stdout(await harness.runCli(["folder", "delete", "parent", "--json"])),
-    );
+    const deleted = await cliJson(harness, [
+      "folder",
+      "delete",
+      "parent",
+      "--json",
+    ]);
 
     expect(deleted).toMatchObject({
       deleted: true,
@@ -999,19 +950,15 @@ describe("omnyo tasks CLI", () => {
     });
 
     expect(
-      JSON.parse(stdout(await harness.runCli(["folder", "list", "--json"])))
-        .folders,
+      (await cliJson(harness, ["folder", "list", "--json"])).folders,
     ).toEqual([
       expect.objectContaining({ id: child.id, parentFolderId: null }),
     ]);
     expect(
-      JSON.parse(
-        stdout(await harness.runCli(["project", "show", "FILED", "--json"])),
-      ).project,
+      (await cliJson(harness, ["project", "show", "FILED", "--json"])).project,
     ).toMatchObject({ id: project.id, folderId: null });
     expect(
-      JSON.parse(stdout(await harness.runCli(["show", task.key, "--json"])))
-        .task,
+      (await cliJson(harness, ["show", task.key, "--json"])).task,
     ).toMatchObject({ id: task.id });
 
     expect(stdout(await harness.runCli(["folder", "delete", child.id]))).toBe(
@@ -1023,8 +970,6 @@ describe("omnyo tasks CLI", () => {
       exitCode: 1,
       stderr: `folder not found: ${child.id}\n`,
     });
-
-    await harness.dispose();
   });
 
   it("fails folder delete when another client removed the folder first", async () => {
@@ -1070,8 +1015,6 @@ describe("omnyo tasks CLI", () => {
     });
     expect(asJson.stderr).toContain("folder not found: Racing");
     expect(store.tasks.getFolder(folder.id)).toBeUndefined();
-
-    await harness.dispose();
   });
 
   it("creates, updates, lists, and deletes delegation presets", async () => {
@@ -1089,34 +1032,32 @@ describe("omnyo tasks CLI", () => {
 
     await plugin(api);
 
-    const created = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "preset",
-          "create",
-          "--name",
-          "CLI worker",
-          "--provider",
-          "codex",
-          "--model",
-          "gpt-5.6-sol",
-          "--reasoning",
-          "high",
-          "--service-tier",
-          "none",
-          "--permission",
-          "accept-edits",
-          "--environment",
-          "worktree",
-          "--base-branch",
-          "main",
-          "--machine",
-          "Sawyer Air",
-          "--instructions",
-          "Start with the failing test.",
-          "--json",
-        ]),
-      ),
+    const created = (
+      await cliJson(harness, [
+        "preset",
+        "create",
+        "--name",
+        "CLI worker",
+        "--provider",
+        "codex",
+        "--model",
+        "gpt-5.6-sol",
+        "--reasoning",
+        "high",
+        "--service-tier",
+        "none",
+        "--permission",
+        "accept-edits",
+        "--environment",
+        "worktree",
+        "--base-branch",
+        "main",
+        "--machine",
+        "Sawyer Air",
+        "--instructions",
+        "Start with the failing test.",
+        "--json",
+      ])
     ).preset;
 
     expect(created).toMatchObject({
@@ -1141,22 +1082,20 @@ describe("omnyo tasks CLI", () => {
     expect(shown).toContain("Machine       host_air");
     expect(shown).toContain("Service tier  none");
 
-    const updated = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "preset",
-          "update",
-          "CLI worker",
-          "--reasoning",
-          "ultra",
-          "--clear-service-tier",
-          "--name",
-          "CLI reviewer",
-          "--environment",
-          "project-default",
-          "--json",
-        ]),
-      ),
+    const updated = (
+      await cliJson(harness, [
+        "preset",
+        "update",
+        "CLI worker",
+        "--reasoning",
+        "ultra",
+        "--clear-service-tier",
+        "--name",
+        "CLI reviewer",
+        "--environment",
+        "project-default",
+        "--json",
+      ])
     ).preset;
 
     expect(updated).toMatchObject({
@@ -1175,28 +1114,20 @@ describe("omnyo tasks CLI", () => {
     expect(listTable).toContain("MACHINE");
     expect(listTable).toContain("SERVICE TIER");
 
-    const listed = JSON.parse(
-      stdout(await harness.runCli(["preset", "list", "--json"])),
-    ).presets;
+    const listed = (await cliJson(harness, ["preset", "list", "--json"]))
+      .presets;
 
     expect(listed).toEqual([
       expect.objectContaining({ id: created.id, name: "CLI reviewer" }),
     ]);
 
     expect(
-      JSON.parse(
-        stdout(
-          await harness.runCli(["preset", "delete", "CLI reviewer", "--json"]),
-        ),
-      ),
+      await cliJson(harness, ["preset", "delete", "CLI reviewer", "--json"]),
     ).toMatchObject({ deleted: true, preset: { id: created.id } });
-
-    await harness.dispose();
   });
 
   it("reports friendly preset target validation errors", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
 
     const required = [
       "preset",
@@ -1235,8 +1166,6 @@ describe("omnyo tasks CLI", () => {
       exitCode: 1,
       stderr: "--machine requires --environment worktree\n",
     });
-
-    await harness.dispose();
   });
 
   it("self-attaches through OMNYO_THREAD_ID and lists the live thread status", async () => {
@@ -1281,16 +1210,14 @@ describe("omnyo tasks CLI", () => {
 
     try {
       expect(
-        JSON.parse(stdout(await harness.runCli(["attach", "ATT-1", "--json"]))),
+        await cliJson(harness, ["attach", "ATT-1", "--json"]),
       ).toMatchObject({ task: { key: "ATT-1" }, threadId: "thr_cli_self" });
     } finally {
       if (previousThreadId === undefined) delete process.env.OMNYO_THREAD_ID;
       else process.env.OMNYO_THREAD_ID = previousThreadId;
     }
 
-    const threads = JSON.parse(
-      stdout(await harness.runCli(["threads", "ATT-1", "--json"])),
-    );
+    const threads = await cliJson(harness, ["threads", "ATT-1", "--json"]);
 
     expect(threads.taskThreads).toEqual([
       expect.objectContaining({
@@ -1308,22 +1235,21 @@ describe("omnyo tasks CLI", () => {
       body: "Prior reply from another agent.",
     });
 
-    const notified = JSON.parse(
-      stdout(
-        await harness.runCli(
-          [
-            "comment",
-            "ATT-1",
-            "--body",
-            "Include the new edge case.",
-            "--author",
-            "Custom CLI agent",
-            "--notify",
-            "--json",
-          ],
-          { threadId: "thr_cli_sender", projectId: "proj_omnyo" },
-        ),
-      ),
+    const notified = (
+      await cliJson(
+        harness,
+        [
+          "comment",
+          "ATT-1",
+          "--body",
+          "Include the new edge case.",
+          "--author",
+          "Custom CLI agent",
+          "--notify",
+          "--json",
+        ],
+        { threadId: "thr_cli_sender", projectId: "proj_omnyo" },
+      )
     ).comment;
 
     expect(notified).toMatchObject({
@@ -1348,8 +1274,6 @@ describe("omnyo tasks CLI", () => {
         }),
       ],
     ]);
-
-    await harness.dispose();
   });
 
   it("detaches a thread with `omnyo tasks detach` and lists live threads first", async () => {
@@ -1394,9 +1318,7 @@ describe("omnyo tasks CLI", () => {
       await harness.runCli(["attach", "DET-1", "--thread", "thr_live_worker"]),
     );
 
-    const listed = JSON.parse(
-      stdout(await harness.runCli(["threads", "DET-1", "--json"])),
-    );
+    const listed = await cliJson(harness, ["threads", "DET-1", "--json"]);
 
     expect(
       listed.taskThreads.map((thread: { threadId: string }) => thread.threadId),
@@ -1424,7 +1346,7 @@ describe("omnyo tasks CLI", () => {
 
     try {
       expect(
-        JSON.parse(stdout(await harness.runCli(["detach", "DET-1", "--json"]))),
+        await cliJson(harness, ["detach", "DET-1", "--json"]),
       ).toMatchObject({ task: { key: "DET-1" }, threadId: "thr_live_worker" });
       delete process.env.OMNYO_THREAD_ID;
       await expect(harness.runCli(["detach", "DET-1"])).resolves.toMatchObject({
@@ -1437,11 +1359,8 @@ describe("omnyo tasks CLI", () => {
     }
 
     expect(
-      JSON.parse(stdout(await harness.runCli(["threads", "DET-1", "--json"])))
-        .taskThreads,
+      (await cliJson(harness, ["threads", "DET-1", "--json"])).taskThreads,
     ).toEqual([]);
-
-    await harness.dispose();
   });
 
   it("creates a task with --attach files after validating every source path", async () => {
@@ -1504,27 +1423,21 @@ describe("omnyo tasks CLI", () => {
       expect(oversized.stderr).toContain("exceeds the 25 MB limit");
 
       expect(
-        JSON.parse(
-          stdout(await harness.runCli(["list", "--project", "att", "--json"])),
-        ).tasks,
+        (await cliJson(harness, ["list", "--project", "att", "--json"])).tasks,
       ).toEqual([]);
 
-      const created = JSON.parse(
-        stdout(
-          await harness.runCli([
-            "create",
-            "--project",
-            "att",
-            "--title",
-            "Starts with files",
-            "--attach",
-            notesPath,
-            "--attach",
-            pngPath,
-            "--json",
-          ]),
-        ),
-      );
+      const created = await cliJson(harness, [
+        "create",
+        "--project",
+        "att",
+        "--title",
+        "Starts with files",
+        "--attach",
+        notesPath,
+        "--attach",
+        pngPath,
+        "--json",
+      ]);
 
       expect(created.task).toMatchObject({ key: "ATT-1" });
       expect(created.failedAttachments).toEqual([]);
@@ -1557,7 +1470,6 @@ describe("omnyo tasks CLI", () => {
       expect(await readFile(outputPath, "utf8")).toBe("attach me at create\n");
     } finally {
       await rm(directory, { recursive: true, force: true });
-      await harness.dispose();
     }
   });
 
@@ -1617,9 +1529,12 @@ describe("omnyo tasks CLI", () => {
         { path: boomPath, error: "simulated blob write failure" },
       ]);
 
-      const listed = JSON.parse(
-        stdout(await harness.runCli(["attachment", "list", "MIX-1", "--json"])),
-      );
+      const listed = await cliJson(harness, [
+        "attachment",
+        "list",
+        "MIX-1",
+        "--json",
+      ]);
 
       expect(listed.attachments).toHaveLength(2);
 
@@ -1646,7 +1561,6 @@ describe("omnyo tasks CLI", () => {
       );
     } finally {
       await rm(directory, { recursive: true, force: true });
-      await harness.dispose();
     }
   });
 
@@ -1738,9 +1652,7 @@ describe("omnyo tasks CLI", () => {
     expect(shown).toContain("https://github.com/acme/omnyo/pull/12");
     expect(shown).not.toContain("PR lookup unavailable");
 
-    const payload = JSON.parse(
-      stdout(await harness.runCli(["show", "PRS-1", "--json"])),
-    );
+    const payload = await cliJson(harness, ["show", "PRS-1", "--json"]);
 
     expect(payload.pullRequests).toEqual([
       {
@@ -1753,8 +1665,6 @@ describe("omnyo tasks CLI", () => {
       },
     ]);
     expect(payload.pullRequestUnavailableThreadIds).toEqual([]);
-
-    await harness.dispose();
   });
 
   it("flags threads whose PR lookup failed in show output", async () => {
@@ -1805,8 +1715,6 @@ describe("omnyo tasks CLI", () => {
 
     const shown = stdout(await harness.runCli(["show", "PRS-1"]));
     expect(shown).toContain("PR lookup unavailable for: thr_down_0000");
-
-    await harness.dispose();
   });
 
   it("adds and downloads an attachment with an exact file round-trip", async () => {
@@ -1848,19 +1756,17 @@ describe("omnyo tasks CLI", () => {
         ]),
       );
 
-      const attachment = JSON.parse(
-        stdout(
-          await harness.runCli([
-            "attachment",
-            "add",
-            "FILE-1",
-            "--file",
-            inputPath,
-            "--name",
-            "renamed.txt",
-            "--json",
-          ]),
-        ),
+      const attachment = (
+        await cliJson(harness, [
+          "attachment",
+          "add",
+          "FILE-1",
+          "--file",
+          inputPath,
+          "--name",
+          "renamed.txt",
+          "--json",
+        ])
       ).attachment;
 
       expect(attachment).toMatchObject({
@@ -1872,17 +1778,15 @@ describe("omnyo tasks CLI", () => {
 
       const signalsBeforePng = harness.realtimeSignals.length;
 
-      const pngAttachment = JSON.parse(
-        stdout(
-          await harness.runCli([
-            "attachment",
-            "add",
-            "FILE-1",
-            "--file",
-            pngPath,
-            "--json",
-          ]),
-        ),
+      const pngAttachment = (
+        await cliJson(harness, [
+          "attachment",
+          "add",
+          "FILE-1",
+          "--file",
+          pngPath,
+          "--json",
+        ])
       ).attachment;
 
       expect(pngAttachment).toMatchObject({
@@ -1925,11 +1829,12 @@ describe("omnyo tasks CLI", () => {
         signalsBeforeReferencedRemove,
       );
 
-      const listed = JSON.parse(
-        stdout(
-          await harness.runCli(["attachment", "list", "FILE-1", "--json"]),
-        ),
-      );
+      const listed = await cliJson(harness, [
+        "attachment",
+        "list",
+        "FILE-1",
+        "--json",
+      ]);
 
       expect(listed.attachments).toEqual(
         expect.arrayContaining([
@@ -1938,29 +1843,25 @@ describe("omnyo tasks CLI", () => {
         ]),
       );
 
-      const comment = JSON.parse(
-        stdout(
-          await harness.runCli([
-            "comment",
-            "FILE-1",
-            "--body",
-            "Attach the source to this comment.",
-            "--json",
-          ]),
-        ),
+      const comment = (
+        await cliJson(harness, [
+          "comment",
+          "FILE-1",
+          "--body",
+          "Attach the source to this comment.",
+          "--json",
+        ])
       ).comment;
 
-      const commentAttachment = JSON.parse(
-        stdout(
-          await harness.runCli([
-            "attachment",
-            "add",
-            comment.id,
-            "--file",
-            inputPath,
-            "--json",
-          ]),
-        ),
+      const commentAttachment = (
+        await cliJson(harness, [
+          "attachment",
+          "add",
+          comment.id,
+          "--file",
+          inputPath,
+          "--json",
+        ])
       ).attachment;
 
       expect(commentAttachment).toMatchObject({
@@ -1968,11 +1869,12 @@ describe("omnyo tasks CLI", () => {
         commentId: comment.id,
       });
 
-      const listedWithCommentAttachment = JSON.parse(
-        stdout(
-          await harness.runCli(["attachment", "list", "FILE-1", "--json"]),
-        ),
-      );
+      const listedWithCommentAttachment = await cliJson(harness, [
+        "attachment",
+        "list",
+        "FILE-1",
+        "--json",
+      ]);
 
       expect(listedWithCommentAttachment.attachments).toEqual(
         expect.arrayContaining([
@@ -1994,27 +1896,24 @@ describe("omnyo tasks CLI", () => {
         "attachment bytes from CLI\n",
       );
 
-      const removed = JSON.parse(
-        stdout(
-          await harness.runCli([
-            "attachment",
-            "remove",
-            attachment.id,
-            "--json",
-          ]),
-        ),
-      );
+      const removed = await cliJson(harness, [
+        "attachment",
+        "remove",
+        attachment.id,
+        "--json",
+      ]);
 
       expect(removed).toMatchObject({
         deleted: true,
         attachment: { id: attachment.id },
       });
 
-      const afterRemove = JSON.parse(
-        stdout(
-          await harness.runCli(["attachment", "list", "FILE-1", "--json"]),
-        ),
-      );
+      const afterRemove = await cliJson(harness, [
+        "attachment",
+        "list",
+        "FILE-1",
+        "--json",
+      ]);
 
       expect(
         afterRemove.attachments.map((entry: { id: string }) => entry.id),
@@ -2029,32 +1928,29 @@ describe("omnyo tasks CLI", () => {
       expect(removeMissing.exitCode).toBe(1);
       expect(removeMissing.stderr).toContain("attachment not found");
 
-      const removedReferenced = JSON.parse(
-        stdout(
-          await harness.runCli([
-            "attachment",
-            "remove",
-            pngAttachment.id,
-            "--remove-references",
-            "--json",
-          ]),
-        ),
-      );
+      const removedReferenced = await cliJson(harness, [
+        "attachment",
+        "remove",
+        pngAttachment.id,
+        "--remove-references",
+        "--json",
+      ]);
 
       expect(removedReferenced).toMatchObject({
         deleted: true,
         attachment: { id: pngAttachment.id },
       });
 
-      const shownAfterReferencedRemove = JSON.parse(
-        stdout(await harness.runCli(["show", "FILE-1", "--json"])),
-      );
+      const shownAfterReferencedRemove = await cliJson(harness, [
+        "show",
+        "FILE-1",
+        "--json",
+      ]);
 
       expect(shownAfterReferencedRemove.task.description).not.toContain(
         pngAttachment.id,
       );
     } finally {
-      await harness.dispose();
       await rm(directory, { recursive: true, force: true });
     }
   });
@@ -2131,24 +2027,21 @@ describe("omnyo tasks CLI", () => {
       ]),
     );
 
-    const created = JSON.parse(
-      stdout(
-        await harness.runCli(
-          [
-            "create",
-            "--project",
-            "REM",
-            "--title",
-            "Remote files",
-            "--description-file",
-            "notes.md",
-            "--attach",
-            "shot.png",
-            "--json",
-          ],
-          threadCtx,
-        ),
-      ),
+    const created = await cliJson(
+      harness,
+      [
+        "create",
+        "--project",
+        "REM",
+        "--title",
+        "Remote files",
+        "--description-file",
+        "notes.md",
+        "--attach",
+        "shot.png",
+        "--json",
+      ],
+      threadCtx,
     );
 
     expect(created.task).toMatchObject({
@@ -2205,13 +2098,10 @@ describe("omnyo tasks CLI", () => {
       hostId: "machine-remote",
       path: join(remoteDir, "notes.md"),
     });
-
-    await harness.dispose();
   });
 
   it("returns a friendly dispatch error when the task project is not linked", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",
@@ -2272,13 +2162,10 @@ describe("omnyo tasks CLI", () => {
       'Task project "Unlinked CLI" is not linked to an Omnyo project\n',
     );
     expect(harness.sdk.callsTo("threads.spawn")).toEqual([]);
-
-    await harness.dispose();
   });
 
   it("prints help at every level and never runs a command for it", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
 
     const top = await harness.runCli(["--help"]);
     expect(top).toMatchObject({ exitCode: 0, stderr: "" });
@@ -2328,16 +2215,12 @@ describe("omnyo tasks CLI", () => {
     expect(unknownSubcommand.stderr).toContain("unknown command: preset bogus");
 
     expect(
-      JSON.parse(stdout(await harness.runCli(["preset", "list", "--json"])))
-        .presets,
+      (await cliJson(harness, ["preset", "list", "--json"])).presets,
     ).toEqual([]);
-
-    await harness.dispose();
   });
 
   it("rejects unknown flags and stray arguments instead of ignoring them", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",
@@ -2369,21 +2252,16 @@ describe("omnyo tasks CLI", () => {
     expect(strayTitle.stderr).toContain(
       "the task title belongs in --title <title>.",
     );
-    expect(
-      JSON.parse(stdout(await harness.runCli(["list", "--json"]))).tasks,
-    ).toEqual([]);
+    expect((await cliJson(harness, ["list", "--json"])).tasks).toEqual([]);
 
     const unknownCommand = await harness.runCli(["lst"]);
     expect(unknownCommand.exitCode).toBe(1);
     expect(unknownCommand.stderr).toContain("unknown command 'lst'");
     expect(unknownCommand.stderr).toContain("Did you mean list?");
-
-    await harness.dispose();
   });
 
   it("reports every missing required value at once, in JSON when asked", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
 
     const missing = await harness.runCli(["preset", "create"]);
     expect(missing).toMatchObject({ exitCode: 1, stdout: "" });
@@ -2411,13 +2289,10 @@ describe("omnyo tasks CLI", () => {
       "Usage:\n  omnyo tasks attach <key-or-id>",
     );
     expect(missingKey.stderr).not.toContain("omnyo tasks project create");
-
-    await harness.dispose();
   });
 
   it("answers `omnyo tasks get` and points --project at tracker projects", async () => {
-    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
-    await plugin(api);
+    const { api, harness } = await createCliHost();
     stdout(
       await harness.runCli([
         "project",
@@ -2431,22 +2306,19 @@ describe("omnyo tasks CLI", () => {
       ]),
     );
 
-    const task = JSON.parse(
-      stdout(
-        await harness.runCli([
-          "create",
-          "--project",
-          "LINK",
-          "--title",
-          "Addressed by key",
-          "--json",
-        ]),
-      ),
+    const task = (
+      await cliJson(harness, [
+        "create",
+        "--project",
+        "LINK",
+        "--title",
+        "Addressed by key",
+        "--json",
+      ])
     ).task;
 
     expect(
-      JSON.parse(stdout(await harness.runCli(["get", "link-1", "--json"])))
-        .task,
+      (await cliJson(harness, ["get", "link-1", "--json"])).task,
     ).toMatchObject({ id: task.id, key: "LINK-1" });
 
     const unknownOmnyoProject = await harness.runCli([
@@ -2487,7 +2359,26 @@ describe("omnyo tasks CLI", () => {
       "missing required option --project",
     );
     expect(missingProject.stderr).toContain("re-run with --project LINK");
+  });
 
-    await harness.dispose();
+  it.each([
+    ["get"],
+    ["create", "--project", "TASK", "--title", ""],
+    ["update", "--status", "not-a-status"],
+    ["delete"],
+    ["project", "create", "--name", ""],
+    ["project", "delete"],
+    ["folder", "delete"],
+    ["label", "create", "--project", "TASK"],
+    ["comment", "add"],
+  ])("rejects invalid CLI invocation: %j", async (...argv) => {
+    const { harness } = await createCliHost();
+    const plain = await harness.runCli(argv);
+    const asJson = await harness.runCli([...argv, "--json"]);
+
+    expect(plain.exitCode).toBe(1);
+    expect(plain.stderr.trim().length).toBeGreaterThan(0);
+    expect(asJson.exitCode).toBe(1);
+    expect(JSON.parse(asJson.stdout)).toMatchObject({ ok: false });
   });
 });

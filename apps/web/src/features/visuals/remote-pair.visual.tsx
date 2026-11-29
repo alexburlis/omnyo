@@ -1,3 +1,6 @@
+import "./remote-pair.css";
+import { FvCheckCircle } from "./primitives";
+
 export const label =
   "Pairing a phone with Omnyo connect: Settings → Mobile on the computer shows a QR code and the one-time pairing code K7QP-3M9X, counting down from 10 minutes. On the iPhone, the code is typed in, Pair is pressed and the phone shows Paired with Omnyo connect, with the server saved.";
 
@@ -102,10 +105,7 @@ export function Visual() {
             </span>
           </div>
           <div className="fv-remote-pair-done">
-            <svg viewBox="0 0 16 16">
-              <circle cx="8" cy="8" r="6.2" />
-              <path d="m5.4 8.2 1.8 1.8 3.5-3.7" />
-            </svg>
+            <FvCheckCircle />
             <b>Paired with Omnyo connect</b>
             <p className="fv-remote-pair-server">
               <span>studio-mac</span>

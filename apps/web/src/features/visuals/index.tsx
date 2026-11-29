@@ -1,5 +1,5 @@
 import "../../components/app-mock/app-mock.css";
-import "./styles.css";
+import "./kit.css";
 
 import {
   lazy,
@@ -28,8 +28,6 @@ const VISUALS = new Map(
     }),
   ]),
 );
-
-export const visualIds = () => [...VISUALS.keys()];
 
 const DEMOS = new Map([
   [

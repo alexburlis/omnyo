@@ -3,21 +3,12 @@ import {
   acpPermissionCliSchema as acpBridgePermissionCliSchema,
   acpReasoningCliSchema as acpBridgeReasoningCliSchema,
 } from "@omnyo/domain";
+import { modelListParamsSchema as canonicalModelListParamsSchema } from "@omnyo/provider-bridge-protocol";
 import {
-  initializeParamsSchema,
-  providerInstallationRunParamsSchema,
-  providerInstallationStatusParamsSchema,
-  providerMaintenanceParamsSchema,
-  modelListParamsSchema as canonicalModelListParamsSchema,
-  skillsConfigureParamsSchema,
-  threadDiscardParamsSchema as canonicalThreadDiscardParamsSchema,
-  threadForkParamsSchema as canonicalThreadForkParamsSchema,
-  threadResumeParamsSchema as canonicalThreadResumeParamsSchema,
-  threadStartParamsSchema as canonicalThreadStartParamsSchema,
-  threadStopParamsSchema as canonicalThreadStopParamsSchema,
-  turnStartParamsSchema as canonicalTurnStartParamsSchema,
-  turnSteerParamsSchema as canonicalTurnSteerParamsSchema,
-} from "@omnyo/provider-bridge-protocol";
+  createStandardBridgeCommandSchema,
+  STANDARD_BRIDGE_COMMAND_PARAMS,
+  type BridgeCommandDiscriminatedUnion,
+} from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { z } from "zod";
 import { acpSessionUpdateSchema, acpStopReasonSchema } from "./wire.js";
 
@@ -37,70 +28,36 @@ const acpModelListParamsSchema = canonicalModelListParamsSchema.extend({
   providerOptions: z.record(z.string(), z.unknown()).optional(),
 });
 
-export const acpBridgeCommandSchema = z.discriminatedUnion("method", [
-  z.object({
-    method: z.literal("initialize"),
-    params: initializeParamsSchema,
-  }),
-  z.object({
-    method: z.literal("model/list"),
-    params: acpModelListParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/health"),
-    params: providerMaintenanceParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/usage"),
-    params: providerMaintenanceParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/installation/status"),
-    params: providerInstallationStatusParamsSchema,
-  }),
-  z.object({
-    method: z.literal("provider/installation/run"),
-    params: providerInstallationRunParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/start"),
-    params: canonicalThreadStartParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/resume"),
-    params: canonicalThreadResumeParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/fork"),
-    params: canonicalThreadForkParamsSchema,
-  }),
-  z.object({
-    method: z.literal("turn/start"),
-    params: canonicalTurnStartParamsSchema,
-  }),
-  z.object({
-    method: z.literal("turn/steer"),
-    params: canonicalTurnSteerParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/stop"),
-    params: canonicalThreadStopParamsSchema,
-  }),
-  z.object({
-    method: z.literal("thread/discard"),
-    params: canonicalThreadDiscardParamsSchema,
-  }),
-  z.object({
-    method: z.literal("skills/configure"),
-    params: skillsConfigureParamsSchema,
-  }),
-]);
+const ACP_BRIDGE_COMMAND_METHODS = [
+  "initialize",
+  "model/list",
+  "provider/health",
+  "provider/usage",
+  "provider/installation/status",
+  "provider/installation/run",
+  "thread/start",
+  "thread/resume",
+  "thread/fork",
+  "turn/start",
+  "turn/steer",
+  "thread/stop",
+  "thread/discard",
+  "skills/configure",
+] as const;
 
-export const acpBridgeCommandMethodValues = acpBridgeCommandSchema.options.map(
-  (option) => option.shape.method.value,
-);
+export type AcpBridgeCommand = {
+  [M in (typeof ACP_BRIDGE_COMMAND_METHODS)[number]]: {
+    method: M;
+    params: M extends "model/list"
+      ? z.infer<typeof acpModelListParamsSchema>
+      : z.infer<(typeof STANDARD_BRIDGE_COMMAND_PARAMS)[M]>;
+  };
+}[(typeof ACP_BRIDGE_COMMAND_METHODS)[number]];
 
-export type AcpBridgeCommand = z.infer<typeof acpBridgeCommandSchema>;
+export const acpBridgeCommandSchema = createStandardBridgeCommandSchema(
+  ACP_BRIDGE_COMMAND_METHODS,
+  { "model/list": acpModelListParamsSchema },
+) as BridgeCommandDiscriminatedUnion<AcpBridgeCommand>;
 
 export const ACP_TURN_STARTED_METHOD = "acp/turn/started";
 

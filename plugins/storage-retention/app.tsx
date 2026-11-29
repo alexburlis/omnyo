@@ -563,7 +563,31 @@ function StoragePage({
     if (hostId && !jumpToWorktrees) jump("storage-machine-heading");
   }, [hostId, jump, jumpToWorktrees, ready]);
 
-  async function perform<T>(
+  async function executeTrackedAction(
+    id: string,
+    feedback: ActionFeedback,
+    work: () => Promise<string | CleanupCompletion | null>,
+  ) {
+    if (pendingActions.current.has(id)) return;
+    setPendingAction(id, true);
+
+    try {
+      const description = await work();
+
+      if (description !== null && !feedback.background)
+        notifySuccess(feedback.completed, description || feedback.description);
+      await refresh();
+    } catch (error) {
+      toast.error(feedback.failed, {
+        id,
+        description: `${feedback.description} · ${message(error)}`,
+      });
+    } finally {
+      setPendingAction(id, false);
+    }
+  }
+
+  function perform<T>(
     work: () => Promise<T>,
     feedback: ActionFeedback = {
       id: `scan:${hostId ?? "all"}`,
@@ -577,28 +601,11 @@ function StoragePage({
     },
     success?: (result: T) => string | CleanupCompletion,
   ) {
-    const id = feedback.id ?? `scan:${hostId ?? "all"}`;
-
-    if (pendingActions.current.has(id)) return;
-    setPendingAction(id, true);
-
-    try {
-      const result = await work();
-
-      if (!feedback.background)
-        notifySuccess(
-          feedback.completed,
-          success?.(result) || feedback.description,
-        );
-      await refresh();
-    } catch (error) {
-      toast.error(feedback.failed, {
-        id,
-        description: `${feedback.description} · ${message(error)}`,
-      });
-    } finally {
-      setPendingAction(id, false);
-    }
+    return executeTrackedAction(
+      feedback.id ?? `scan:${hostId ?? "all"}`,
+      feedback,
+      async () => success?.(await work()) || feedback.description,
+    );
   }
 
   async function runEntryCleanup(input: EntryCleanupInput) {
@@ -656,30 +663,12 @@ function StoragePage({
     }
   }
 
-  async function runRowAction(
+  function runRowAction(
     key: string,
     feedback: ActionFeedback,
     work: () => Promise<string | CleanupCompletion | null>,
   ) {
-    const id = feedback.id ?? key;
-
-    if (pendingActions.current.has(id)) return;
-    setPendingAction(id, true);
-
-    try {
-      const description = await work();
-
-      if (description !== null && !feedback.background)
-        notifySuccess(feedback.completed, description || feedback.description);
-      await refresh();
-    } catch (error) {
-      toast.error(feedback.failed, {
-        id,
-        description: `${feedback.description} · ${message(error)}`,
-      });
-    } finally {
-      setPendingAction(id, false);
-    }
+    return executeTrackedAction(feedback.id ?? key, feedback, work);
   }
 
   const retentionOn =

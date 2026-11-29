@@ -285,9 +285,14 @@ export function SourcePanel({
           Add source
         </button>
       </div>
-      <p className="cnv-source-meta">Connect a source, then add metrics, charts or tables.</p>
+      <p className="text-muted-foreground text-xs font-normal">
+        Connect a source, then add metrics, charts or tables.
+      </p>
       {error || localError ? (
-        <p role="alert" className="cnv-editor-error">
+        <p
+          role="alert"
+          className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+        >
           {localError ?? error}
         </p>
       ) : null}
@@ -310,8 +315,8 @@ export function SourcePanel({
         ))}
       </div>
       {state ? (
-        <div className="cnv-source-status">
-          <p className="cnv-source-meta">
+        <div className="grid gap-3">
+          <p className="text-muted-foreground text-xs font-normal">
             Last successful refresh: {sourceTime(state.source.lastSuccessAt)}
             <br />
             {state.source.definition.intervalSeconds
@@ -320,7 +325,10 @@ export function SourcePanel({
             {state.source.definition.paused ? " · paused" : ""}
           </p>
           {state.source.error ? (
-            <p role="status" className="cnv-editor-error">
+            <p
+              role="status"
+              className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
+            >
               {state.source.error}
               {state.dataset ? " Last successful data is retained." : ""}
             </p>
@@ -349,7 +357,10 @@ export function SourcePanel({
             </button>
           </div>
           {values ? (
-            <pre className="cnv-source-dataset" tabIndex={0}>
+            <pre
+              className="max-h-[300px] m-0 p-2.5 overflow-auto border border-border rounded-[calc(var(--radius,8px)-2px)] bg-surface-recessed font-mono text-[11px] leading-normal whitespace-pre-wrap [overflow-wrap:anywhere]"
+              tabIndex={0}
+            >
               {JSON.stringify(state.dataset, null, 2)}
             </pre>
           ) : null}
@@ -411,7 +422,7 @@ export function SourcePanel({
           </select>
         </label>
         {replacing === null ? null : (
-          <div role="alert" className="cnv-editor-notice">
+          <div role="alert" className="m-0 text-[var(--warning-text)] text-xs leading-normal">
             <p>Replace your edited definition with the {providerNames[replacing]} example?</p>
             <div className="cnv-editor-actions">
               <button type="button" onClick={() => start(replacing)}>
@@ -445,7 +456,7 @@ export function SourcePanel({
             />
           </label>
         ) : null}
-        <p className="cnv-source-meta">
+        <p className="text-muted-foreground text-xs font-normal">
           Private credentials are managed in Canvas plugin settings.
         </p>
         <button type="button" disabled={busy} onClick={() => void perform(save)}>

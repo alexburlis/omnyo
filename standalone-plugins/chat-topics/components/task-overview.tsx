@@ -88,7 +88,7 @@ function ChatTasks({
         tasks.map((task) => (
           <div className="ct-task-process" key={task.pid}>
             <span
-              className="ct-task-process-name"
+              className="min-w-0 truncate"
               title={`${processName(task.name)} · PID ${task.pid}`}
             >
               {processName(task.name)} <small>{task.pid}</small>
@@ -183,7 +183,11 @@ export function TaskOverview({
           <Icon name="X" aria-hidden className="size-4" />
         </button>
       </header>
-      <div className="ct-task-metrics" role="group" aria-label="Machine usage">
+      <div
+        className="grid grid-cols-3 mx-3 mb-2 pt-[7px] pb-1 rounded-md bg-[color-mix(in_oklab,var(--foreground)_4%,transparent)]"
+        role="group"
+        aria-label="Machine usage"
+      >
         <Metric
           label="CPU"
           value={percent(system?.cpuPercent)}

@@ -221,9 +221,25 @@ async function lockDatabase(path: string) {
   };
 }
 
+async function assertRetiredFirstTurn(test: Awaited<ReturnType<typeof fixture>>) {
+  assert.equal((await test.configure()).tools.length, 0);
+  assert.equal((await test.tool()).applied, false);
+  assert.equal(test.requests.length, 0);
+}
+
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.harness.dispose();
 });
+
+async function emitIdle(
+  test: Awaited<ReturnType<typeof fixture>>,
+  host: FakePluginHost = test.host,
+) {
+  return host.harness.emitThreadEvent("thread.idle", {
+    thread: { ...test.current(), status: "idle" },
+    lastAssistantText: null,
+  });
+}
 
 describe("first-turn naming", () => {
   it("marks the first eligible dispatch before offering its naming tool", async () => {
@@ -292,15 +308,10 @@ describe("first-turn naming", () => {
     const unlock = await lockDatabase(test.host.api.storage.database().name);
 
     try {
-      const event = await test.host.harness.emitThreadEvent("thread.idle", {
-        thread: { ...test.current(), status: "idle" },
-        lastAssistantText: null,
-      });
+      const event = await emitIdle(test);
 
       assert.deepEqual(event.errors, []);
-      assert.equal((await test.configure()).tools.length, 0);
-      assert.equal((await test.tool()).applied, false);
-      assert.equal(test.requests.length, 0);
+      await assertRetiredFirstTurn(test);
     } finally {
       await unlock();
     }
@@ -326,11 +337,7 @@ describe("first-turn naming", () => {
       await test.dispatch({ thread: { status: "error" } }, reloaded);
       assert.equal((await test.configure(reloaded)).tools.length, 1);
 
-      if (ending === "idle")
-        await reloaded.harness.emitThreadEvent("thread.idle", {
-          thread: { ...test.current(), status: "idle" },
-          lastAssistantText: null,
-        });
+      if (ending === "idle") await emitIdle(test, reloaded);
       else
         await reloaded.harness.emitThreadEvent("thread.deleted", {
           thread: { ...test.current(), deletedAt: 3000 },
@@ -395,9 +402,7 @@ describe("first-turn naming", () => {
     await test.dispatch();
     assert.equal((await test.configure()).tools.length, 1);
     await test.dispatch({ thread: { status: "idle" } });
-    assert.equal((await test.configure()).tools.length, 0);
-    assert.equal((await test.tool()).applied, false);
-    assert.equal(test.requests.length, 0);
+    await assertRetiredFirstTurn(test);
   });
 
   it("keeps naming when Continue replays a first turn whose workspace setup failed", async () => {
@@ -418,10 +423,7 @@ describe("first-turn naming", () => {
       if (earlier === "agent") await test.dispatch({ initiator: "agent" });
       else {
         await test.dispatch();
-        await test.host.harness.emitThreadEvent("thread.idle", {
-          thread: { ...test.current(), status: "idle" },
-          lastAssistantText: null,
-        });
+        await emitIdle(test);
       }
 
       await test.dispatch({ thread: { status: "error" } });
@@ -446,17 +448,12 @@ describe("first-turn naming", () => {
     await test.setTag("build");
     const before = test.storedTag();
 
-    const event = await test.host.harness.emitThreadEvent("thread.idle", {
-      thread: { ...test.current(), status: "idle" },
-      lastAssistantText: null,
-    });
+    const event = await emitIdle(test);
 
     assert.deepEqual(event.errors, []);
-    assert.equal((await test.configure()).tools.length, 0);
-    assert.equal((await test.tool()).applied, false);
+    await assertRetiredFirstTurn(test);
     assert.deepEqual(test.storedTag(), before);
     assert.equal(test.current().title, null);
-    assert.equal(test.requests.length, 0);
   });
 
   it("writes the context chat through the conditional API and stores its first-turn tag", async () => {

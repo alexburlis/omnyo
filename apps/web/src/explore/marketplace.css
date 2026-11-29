@@ -1059,8 +1059,7 @@ a.mk-tile:hover {
   overflow-wrap: anywhere;
 }
 
-.mk-facet small,
-.mk-facet-count {
+.mk-facet small {
   font: 12px var(--mono);
   color: var(--mk-faint);
 }
