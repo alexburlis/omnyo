@@ -7,6 +7,7 @@ import {
   blurActiveKeyboardInputBeforeOverlayClose,
   blurActiveKeyboardInputWithin,
   getOverlayTriggerClassName,
+  isLastInputKeyboard,
   preventOverlayTriggerSelection,
 } from "./overlay-trigger.js";
 import { useIsCompactViewport } from "./hooks/use-compact-viewport.js";
@@ -368,6 +369,126 @@ export function useResponsiveDrawerRealization({
     isContentRealized: enabled && isContentRealized,
     realizeContent,
   };
+}
+
+export function handleDesktopOverlayCloseAutoFocus(
+  event: Event,
+  onCloseAutoFocus?: (event: Event) => void,
+): void {
+  const focusTaken =
+    document.activeElement !== null && document.activeElement !== document.body;
+
+  if (!isLastInputKeyboard() || focusTaken) {
+    event.preventDefault();
+  }
+
+  onCloseAutoFocus?.(event);
+}
+
+export function createResponsiveOverlayRoot<
+  T extends {
+    children?: React.ReactNode;
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    defaultOpen?: boolean;
+  },
+>(
+  PrimitiveRoot: React.ComponentType<T>,
+  Context: React.Context<ResponsiveOverlayContextValue>,
+) {
+  return function ResponsiveRoot({
+    children,
+    open: controlledOpen,
+    onOpenChange: controlledOnChange,
+    defaultOpen,
+    ...props
+  }: T) {
+    const ctx = useResponsiveRoot(
+      controlledOpen,
+      controlledOnChange,
+      defaultOpen,
+    );
+
+    if (ctx.isCompactViewport) {
+      return <Context.Provider value={ctx}>{children}</Context.Provider>;
+    }
+
+    return (
+      <PrimitiveRoot
+        {...({
+          ...props,
+          open: ctx.open,
+          onOpenChange: ctx.onOpenChange,
+        } as T)}
+      >
+        <Context.Provider value={ctx}>{children}</Context.Provider>
+      </PrimitiveRoot>
+    );
+  };
+}
+
+export function createResponsiveOverlayTrigger(
+  PrimitiveTrigger: React.ComponentType<
+    React.ButtonHTMLAttributes<HTMLButtonElement> &
+      React.RefAttributes<HTMLButtonElement> & { asChild?: boolean }
+  >,
+  useOverlay: () => ResponsiveOverlayContextValue,
+  haspopup: "menu" | "dialog",
+  displayName: string,
+) {
+  const Trigger = React.forwardRef<
+    HTMLButtonElement,
+    React.ComponentPropsWithoutRef<typeof PrimitiveTrigger>
+  >(({ asChild, children, className, onMouseDown, ...props }, ref) => {
+    const { isCompactViewport, open, onOpenChange } = useOverlay();
+
+    if (isCompactViewport) {
+      return (
+        <MobileTrigger
+          ref={ref}
+          asChild={asChild}
+          open={open}
+          onOpenChange={onOpenChange}
+          haspopup={haspopup}
+          className={className}
+          {...props}
+        >
+          {children}
+        </MobileTrigger>
+      );
+    }
+
+    return (
+      <PrimitiveTrigger
+        ref={ref}
+        asChild={asChild}
+        className={getOverlayTriggerClassName(className)}
+        onMouseDown={(event) => {
+          if (!open) {
+            blurActiveKeyboardInputBeforeOverlayOpen();
+          }
+
+          preventOverlayTriggerSelection(event);
+          onMouseDown?.(event);
+        }}
+        {...props}
+      >
+        {children}
+      </PrimitiveTrigger>
+    );
+  });
+
+  Trigger.displayName = displayName;
+
+  return Trigger;
+}
+
+export function createSimpleOverlayContext() {
+  return React.createContext<ResponsiveOverlayContextValue>({
+    isCompactViewport: false,
+    open: false,
+    onOpenChange: () => {},
+  });
 }
 
 export function ResponsiveDrawerShell({

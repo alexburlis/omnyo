@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "use-document-visibility",
+  "type": "registry:hook",
+  "title": "use-document-visibility",
+  "description": "Omnyo hook \"use-document-visibility\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "files": [
+    {
+      "path": "registry/components/ui/hooks/use-document-visibility.ts",
+      "content": "import { useSyncExternalStore } from \"react\";\n\nfunction subscribeDocumentVisibility(onChange: () => void): () => void {\n  document.addEventListener(\"visibilitychange\", onChange);\n\n  return () => document.removeEventListener(\"visibilitychange\", onChange);\n}\n\nfunction readDocumentVisible(): boolean {\n  return document.visibilityState !== \"hidden\";\n}\n\nexport function useDocumentVisibility(): boolean {\n  return useSyncExternalStore(\n    subscribeDocumentVisibility,\n    readDocumentVisible,\n    () => true,\n  );\n}\n",
+      "type": "registry:hook",
+      "target": "components/ui/hooks/use-document-visibility.ts"
+    }
+  ]
+}

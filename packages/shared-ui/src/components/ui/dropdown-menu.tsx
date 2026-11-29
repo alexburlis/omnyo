@@ -5,19 +5,14 @@ import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
-  type ResponsiveOverlayContextValue,
   COMPACT_SHEET_CONTENT_STYLE,
-  useResponsiveRoot,
-  MobileTrigger,
+  createResponsiveOverlayRoot,
+  createResponsiveOverlayTrigger,
+  createSimpleOverlayContext,
+  handleDesktopOverlayCloseAutoFocus,
   ResponsiveDrawerShell,
   stripRadixContentProps,
 } from "./responsive-overlay.js";
-import {
-  blurActiveKeyboardInputBeforeOverlayOpen,
-  getOverlayTriggerClassName,
-  isLastInputKeyboard,
-  preventOverlayTriggerSelection,
-} from "./overlay-trigger.js";
 import {
   MENU_ITEM_LAST_HOVERED_CLASS,
   MenuHoverProvider,
@@ -39,93 +34,23 @@ const MENU_ITEM_DESTRUCTIVE_STATE_CLASS =
 const MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS =
   "text-destructive focus:bg-destructive/15 focus:text-destructive active:bg-destructive/20 active:text-destructive";
 
-const ResponsiveMenuContext =
-  React.createContext<ResponsiveOverlayContextValue>({
-    isCompactViewport: false,
-    open: false,
-    onOpenChange: () => {},
-  });
+const ResponsiveMenuContext = createSimpleOverlayContext();
 
 function useResponsiveMenu() {
   return React.useContext(ResponsiveMenuContext);
 }
 
-function DropdownMenu({
-  children,
-  open: controlledOpen,
-  onOpenChange: controlledOnChange,
-  defaultOpen,
-  ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  const ctx = useResponsiveRoot(
-    controlledOpen,
-    controlledOnChange,
-    defaultOpen,
-  );
+const DropdownMenu = createResponsiveOverlayRoot(
+  DropdownMenuPrimitive.Root,
+  ResponsiveMenuContext,
+);
 
-  if (ctx.isCompactViewport) {
-    return (
-      <ResponsiveMenuContext.Provider value={ctx}>
-        {children}
-      </ResponsiveMenuContext.Provider>
-    );
-  }
-
-  return (
-    <DropdownMenuPrimitive.Root
-      open={ctx.open}
-      onOpenChange={ctx.onOpenChange}
-      {...props}
-    >
-      <ResponsiveMenuContext.Provider value={ctx}>
-        {children}
-      </ResponsiveMenuContext.Provider>
-    </DropdownMenuPrimitive.Root>
-  );
-}
-
-const DropdownMenuTrigger = React.forwardRef<
-  HTMLButtonElement,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Trigger>
->(({ asChild, children, className, ...props }, ref) => {
-  const { isCompactViewport, open, onOpenChange } = useResponsiveMenu();
-
-  if (isCompactViewport) {
-    return (
-      <MobileTrigger
-        ref={ref}
-        asChild={asChild}
-        open={open}
-        onOpenChange={onOpenChange}
-        haspopup="menu"
-        className={className}
-        {...props}
-      >
-        {children}
-      </MobileTrigger>
-    );
-  }
-
-  return (
-    <DropdownMenuPrimitive.Trigger
-      ref={ref}
-      asChild={asChild}
-      className={getOverlayTriggerClassName(className)}
-      onMouseDown={(event) => {
-        if (!open) {
-          blurActiveKeyboardInputBeforeOverlayOpen();
-        }
-
-        preventOverlayTriggerSelection(event);
-      }}
-      {...props}
-    >
-      {children}
-    </DropdownMenuPrimitive.Trigger>
-  );
-});
-
-DropdownMenuTrigger.displayName = "DropdownMenuTrigger";
+const DropdownMenuTrigger = createResponsiveOverlayTrigger(
+  DropdownMenuPrimitive.Trigger,
+  useResponsiveMenu,
+  "menu",
+  "DropdownMenuTrigger",
+);
 
 const DropdownMenuContent = React.forwardRef<
   HTMLDivElement,
@@ -180,17 +105,9 @@ const DropdownMenuContent = React.forwardRef<
           ref={ref}
           {...scopeProps}
           sideOffset={sideOffset}
-          onCloseAutoFocus={(event) => {
-            const focusTaken =
-              document.activeElement !== null &&
-              document.activeElement !== document.body;
-
-            if (!isLastInputKeyboard() || focusTaken) {
-              event.preventDefault();
-            }
-
-            onCloseAutoFocus?.(event);
-          }}
+          onCloseAutoFocus={(event) =>
+            handleDesktopOverlayCloseAutoFocus(event, onCloseAutoFocus)
+          }
           className={cn(
             "z-50 min-w-28 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md origin-(--radix-dropdown-menu-content-transform-origin)",
             FLOATING_MENU_MOTION,

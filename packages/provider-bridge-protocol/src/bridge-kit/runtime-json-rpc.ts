@@ -495,10 +495,16 @@ export interface BridgeRuntimeRequestMessage {
   params: Record<string, unknown>;
 }
 
+export interface BridgeRuntimeRequestOptions {
+  signal?: AbortSignal;
+  onAbort?: (requestId: number) => void;
+}
+
 export interface BridgeRuntimeRequestBroker {
   sendRequest(
     method: string,
     params: Record<string, unknown>,
+    options?: BridgeRuntimeRequestOptions,
   ): Promise<unknown>;
   handleResponse(response: BridgeJsonRpcResponse): boolean;
   rejectAll(error: Error): void;
@@ -512,6 +518,7 @@ export function createBridgeRuntimeRequestBroker(args: {
     {
       resolve: (value: unknown) => void;
       reject: (error: Error) => void;
+      cleanup?: () => void;
     }
   >();
 
@@ -521,12 +528,46 @@ export function createBridgeRuntimeRequestBroker(args: {
     sendRequest(
       method: string,
       params: Record<string, unknown>,
+      options?: BridgeRuntimeRequestOptions,
     ): Promise<unknown> {
+      const signal = options?.signal;
+
+      if (signal?.aborted) {
+        return Promise.reject(
+          signal.reason instanceof Error
+            ? signal.reason
+            : new Error("Request aborted"),
+        );
+      }
+
       requestIdCounter += 1;
       const requestId = requestIdCounter;
 
       const responsePromise = new Promise<unknown>((resolve, reject) => {
-        pending.set(requestId, { resolve, reject });
+        let onAbortListener: (() => void) | undefined;
+
+        const cleanup = () => {
+          if (signal && onAbortListener) {
+            signal.removeEventListener("abort", onAbortListener);
+          }
+        };
+
+        if (signal) {
+          onAbortListener = () => {
+            if (!pending.delete(requestId)) return;
+            cleanup();
+            options?.onAbort?.(requestId);
+            reject(
+              signal.reason instanceof Error
+                ? signal.reason
+                : new Error("Request aborted"),
+            );
+          };
+
+          signal.addEventListener("abort", onAbortListener, { once: true });
+        }
+
+        pending.set(requestId, { resolve, reject, cleanup });
       });
 
       args.send({ jsonrpc: "2.0", id: requestId, method, params });
@@ -545,6 +586,7 @@ export function createBridgeRuntimeRequestBroker(args: {
       }
 
       pending.delete(response.id);
+      entry.cleanup?.();
 
       if ("error" in response) {
         entry.reject(
@@ -560,6 +602,7 @@ export function createBridgeRuntimeRequestBroker(args: {
     },
     rejectAll(error: Error): void {
       for (const entry of pending.values()) {
+        entry.cleanup?.();
         entry.reject(error);
       }
 

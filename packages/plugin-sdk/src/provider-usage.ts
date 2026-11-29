@@ -2,6 +2,61 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { defineRpcContract } from "./rpc-contract.js";
 import { z } from "zod";
 
+const telemetryNullableNumberSchema = z.number().nullable();
+
+export const experimental_telemetryReportSchema = z.object({
+  from: z.number(),
+  to: z.number(),
+  collectionErrors: z.number(),
+  truncated: z.boolean(),
+  rows: z.array(
+    z.object({
+      accountId: z.string(),
+      model: z.string(),
+      requestedTier: z.string(),
+      servedTier: z.string().nullable(),
+      effort: z.string().nullable(),
+      requests: z.number(),
+      completed: z.number(),
+      failed: z.number(),
+      unmeasured: z.number(),
+      inputTokens: z.number(),
+      cachedInputTokens: z.number(),
+      outputTokens: z.number(),
+      reasoningTokens: z.number(),
+      medianTps: telemetryNullableNumberSchema,
+      medianFirstEventMs: telemetryNullableNumberSchema,
+    }),
+  ),
+  windows: z.array(
+    z.object({
+      model: z.string().nullable(),
+      requestedTier: z.string().nullable(),
+      servedTier: z.string().nullable(),
+      effort: z.string().nullable(),
+      outputTokens: telemetryNullableNumberSchema,
+      accountId: z.string(),
+      slot: z.string(),
+      windowMinutes: telemetryNullableNumberSchema,
+      resetAt: telemetryNullableNumberSchema,
+      from: z.number(),
+      to: z.number(),
+      deltaPercent: telemetryNullableNumberSchema,
+      attribution: z.enum([
+        "observed-account",
+        "mixed",
+        "reset",
+        "unattributed",
+      ]),
+      requests: z.number(),
+    }),
+  ),
+});
+
+export type ExperimentalTelemetryReport = z.infer<
+  typeof experimental_telemetryReportSchema
+>;
+
 const usagePlanSchema = z.object({
   id: z.string().min(1),
   multiplier: z.number().int().positive().nullable(),

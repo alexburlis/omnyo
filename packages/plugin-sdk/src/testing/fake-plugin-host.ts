@@ -430,6 +430,15 @@ export interface FakePluginBehaviorDrivers {
       signal?: AbortSignal;
     },
   ): Promise<unknown>;
+  callRpcParsed<T = unknown>(
+    method: string,
+    input?: unknown,
+    options?: {
+      experimental_caller?: ExperimentalPluginRpcCaller;
+      signal?: AbortSignal;
+      schema?: { parse(value: unknown): T };
+    },
+  ): Promise<T>;
   /**
    * Invoke the plugin's CLI command with host semantics: the result's
    * exitCode must be a number, stdout/stderr default to "", and a throwing
@@ -439,6 +448,10 @@ export interface FakePluginBehaviorDrivers {
     argv: string[],
     ctx?: PluginCliContext,
   ): Promise<PluginCliExecutionResult>;
+  runCliJson<T = unknown>(
+    argv: string[],
+    ctx?: PluginCliContext,
+  ): Promise<{ result: PluginCliExecutionResult; json: T }>;
   /**
    * Dispatch a request to a registered `api.http` route (exact method+path
    * match, like the host's V1 router) through a real Hono context. Auth
@@ -2139,6 +2152,12 @@ function createFakePluginHostInternal(
       return normalizeRpcJsonResult(validatedOutput, throwRpcError);
     },
 
+    async callRpcParsed(method, input, options) {
+      const value = await this.callRpc(method, input, options);
+
+      return options?.schema ? options.schema.parse(value) : (value as never);
+    },
+
     async runCli(argv, ctx = {}) {
       const registration = cliRecord.registration;
 
@@ -2173,6 +2192,19 @@ function createFakePluginHostInternal(
           argv.includes("--json"),
         );
       }
+    },
+
+    async runCliJson(argv, ctx = {}) {
+      const fullArgv = argv.includes("--json") ? argv : [...argv, "--json"];
+      const result = await this.runCli(fullArgv, ctx);
+
+      if (result.stdout.trim().length === 0) {
+        throw new Error(
+          `cli "${fullArgv.join(" ")}" produced empty stdout (exitCode ${result.exitCode}, stderr: ${result.stderr})`,
+        );
+      }
+
+      return { result, json: JSON.parse(result.stdout) as never };
     },
 
     async fetchHttp(method, path, init) {

@@ -4,108 +4,33 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import {
-  type ResponsiveOverlayContextValue,
   COMPACT_SHEET_CONTENT_STYLE,
-  useResponsiveRoot,
-  MobileTrigger,
+  createResponsiveOverlayRoot,
+  createResponsiveOverlayTrigger,
+  createSimpleOverlayContext,
   ResponsiveDrawerShell,
   stripRadixContentProps,
 } from "./responsive-overlay.js";
-import {
-  blurActiveKeyboardInputBeforeOverlayOpen,
-  getOverlayTriggerClassName,
-  preventOverlayTriggerSelection,
-} from "./overlay-trigger.js";
 import { usePointerCoarse } from "./hooks/use-pointer-coarse.js";
 import { FLOATING_POPOVER_MOTION } from "./motion.js";
 
-const ResponsivePopoverContext =
-  React.createContext<ResponsiveOverlayContextValue>({
-    isCompactViewport: false,
-    open: false,
-    onOpenChange: () => {},
-  });
+const ResponsivePopoverContext = createSimpleOverlayContext();
 
 function useResponsivePopover() {
   return React.useContext(ResponsivePopoverContext);
 }
 
-function Popover({
-  children,
-  open: controlledOpen,
-  onOpenChange: controlledOnChange,
-  defaultOpen,
-  ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  const ctx = useResponsiveRoot(
-    controlledOpen,
-    controlledOnChange,
-    defaultOpen,
-  );
+const Popover = createResponsiveOverlayRoot(
+  PopoverPrimitive.Root,
+  ResponsivePopoverContext,
+);
 
-  if (ctx.isCompactViewport) {
-    return (
-      <ResponsivePopoverContext.Provider value={ctx}>
-        {children}
-      </ResponsivePopoverContext.Provider>
-    );
-  }
-
-  return (
-    <PopoverPrimitive.Root
-      open={ctx.open}
-      onOpenChange={ctx.onOpenChange}
-      {...props}
-    >
-      <ResponsivePopoverContext.Provider value={ctx}>
-        {children}
-      </ResponsivePopoverContext.Provider>
-    </PopoverPrimitive.Root>
-  );
-}
-
-const PopoverTrigger = React.forwardRef<
-  HTMLButtonElement,
-  React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Trigger>
->(({ asChild, children, className, ...props }, ref) => {
-  const { isCompactViewport, open, onOpenChange } = useResponsivePopover();
-
-  if (isCompactViewport) {
-    return (
-      <MobileTrigger
-        ref={ref}
-        asChild={asChild}
-        open={open}
-        onOpenChange={onOpenChange}
-        haspopup="dialog"
-        className={className}
-        {...props}
-      >
-        {children}
-      </MobileTrigger>
-    );
-  }
-
-  return (
-    <PopoverPrimitive.Trigger
-      ref={ref}
-      asChild={asChild}
-      className={getOverlayTriggerClassName(className)}
-      onMouseDown={(event) => {
-        if (!open) {
-          blurActiveKeyboardInputBeforeOverlayOpen();
-        }
-
-        preventOverlayTriggerSelection(event);
-      }}
-      {...props}
-    >
-      {children}
-    </PopoverPrimitive.Trigger>
-  );
-});
-
-PopoverTrigger.displayName = "PopoverTrigger";
+const PopoverTrigger = createResponsiveOverlayTrigger(
+  PopoverPrimitive.Trigger,
+  useResponsivePopover,
+  "dialog",
+  "PopoverTrigger",
+);
 
 const PopoverContent = React.forwardRef<
   HTMLDivElement,

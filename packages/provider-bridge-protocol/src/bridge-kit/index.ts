@@ -4,6 +4,10 @@ export * from "./bounded-line-reader.js";
 
 export * from "./bridge-harness.js";
 
+export * from "./bridge-runtime.js";
+
+export * from "./managed-child-connection.js";
+
 export * from "./bridge-recorder.js";
 
 export * from "./bridge-runtime-env.js";

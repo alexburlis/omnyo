@@ -62,6 +62,7 @@ export function SectionHeader({
 
 export function CollapsibleSectionHeader({
   title,
+  leading,
   count,
   countLabel,
   description,
@@ -72,6 +73,7 @@ export function CollapsibleSectionHeader({
   className,
 }: {
   title: string;
+  leading?: ReactNode;
   count?: number;
   countLabel?: string;
   description?: string;
@@ -103,6 +105,7 @@ export function CollapsibleSectionHeader({
             open && "rotate-90",
           )}
         />
+        {leading}
         <span className={SECTION_TITLE_CLASS}>{title}</span>
         {count === undefined ? null : (
           <SectionCount count={count} label={countLabel} />
@@ -122,6 +125,7 @@ export function CollapsibleSectionHeader({
 
 export function CollapsibleSection({
   title,
+  leading,
   count,
   countLabel,
   description,
@@ -134,6 +138,7 @@ export function CollapsibleSection({
   contentClassName,
 }: {
   title: string;
+  leading?: ReactNode;
   count?: number;
   countLabel?: string;
   description?: string;
@@ -151,6 +156,7 @@ export function CollapsibleSection({
     <section aria-label={title} className={cn("min-w-0", className)}>
       <CollapsibleSectionHeader
         title={title}
+        leading={leading}
         count={count}
         countLabel={countLabel}
         description={description}

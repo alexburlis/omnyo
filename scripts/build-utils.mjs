@@ -56,9 +56,15 @@ async function removeFileAndMap(outfile) {
   ]);
 }
 
-export async function copyDirectory({ from, to }) {
+export async function copyDirectory({ from, to, excludeSuffixes = [] }) {
   await rm(to, { force: true, recursive: true });
-  await cp(from, to, { recursive: true });
+  await cp(from, to, {
+    recursive: true,
+    filter:
+      excludeSuffixes.length === 0
+        ? undefined
+        : (src) => !excludeSuffixes.some((suffix) => src.endsWith(suffix)),
+  });
 }
 
 export function splitOutputOptions(outfile) {

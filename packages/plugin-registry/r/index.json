@@ -98,6 +98,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "copy-button",
+      "type": "registry:ui"
+    },
+    {
       "name": "delayed-loading",
       "type": "registry:ui"
     },
@@ -404,6 +408,10 @@
     {
       "name": "use-dialog-state",
       "type": "registry:ui"
+    },
+    {
+      "name": "use-document-visibility",
+      "type": "registry:hook"
     },
     {
       "name": "use-drag-click-suppression",

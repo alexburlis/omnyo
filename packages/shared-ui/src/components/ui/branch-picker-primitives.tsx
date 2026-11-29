@@ -1,6 +1,8 @@
-import type { ReactNode, RefObject } from "react";
+import { type ReactNode, type RefObject } from "react";
 import { cn } from "../../lib/utils";
+import { Button } from "./button";
 import {
+  COARSE_POINTER_COMPACT_ICON_SIZE_CLASS,
   COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
   COARSE_POINTER_ICON_SIZE_SHRINK_CLASS,
 } from "./coarse-pointer-sizing";
@@ -8,9 +10,18 @@ import { Icon, type IconName } from "./icon";
 import { Input } from "./input";
 import {
   MENU_ITEM_LAST_HOVERED_CLASS,
+  MenuHoverProvider,
   useMenuItemHover,
 } from "./menu-item-hover";
 import { LIST_HOVER_TRANSITION } from "./motion";
+import {
+  OPTION_BASE_CLASS_NAME,
+  OPTION_INTERACTIVE_CLASS_NAME,
+  OPTION_MUTED_CLASS_NAME,
+  OPTION_TRIGGER_CONTENT_CLASS_NAME,
+} from "./option-display";
+import { blurActiveKeyboardInputWithin } from "./overlay-trigger";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
 const BRANCH_PICKER_ROW_CLASS_NAME =
   "flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-[0.3125rem] text-left text-xs outline-none hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:text-foreground";
@@ -166,5 +177,134 @@ export function BranchPickerSearch({
         />
       </div>
     </div>
+  );
+}
+
+export function BranchPickerPopover({
+  open,
+  onOpenChange,
+  disabled = false,
+  triggerAriaLabel,
+  triggerTitle,
+  triggerIcon = "GitMerge",
+  triggerPrefix,
+  triggerValue,
+  mobileTitle,
+  contentClassName,
+  inputRef,
+  query,
+  onQueryChange,
+  enterSelection,
+  onEnterSelection,
+  searchAriaLabel,
+  searchPlaceholder,
+  scrollRef,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  disabled?: boolean;
+  triggerAriaLabel: string;
+  triggerTitle: string;
+  triggerIcon?: IconName;
+  triggerPrefix?: string | null;
+  triggerValue: string;
+  mobileTitle: string;
+  contentClassName?: string;
+  inputRef: RefObject<HTMLInputElement | null>;
+  query: string;
+  onQueryChange: (query: string) => void;
+  enterSelection: string | undefined;
+  onEnterSelection: (selection: string) => void;
+  searchAriaLabel?: string;
+  searchPlaceholder?: string;
+  scrollRef?: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+}) {
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      blurActiveKeyboardInputWithin(inputRef.current);
+    }
+
+    onOpenChange(nextOpen);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild disabled={disabled}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={disabled}
+          aria-label={triggerAriaLabel}
+          role="combobox"
+          aria-expanded={open}
+          className={cn(
+            LIST_HOVER_TRANSITION,
+            OPTION_BASE_CLASS_NAME,
+            OPTION_INTERACTIVE_CLASS_NAME,
+            OPTION_MUTED_CLASS_NAME,
+          )}
+        >
+          <span
+            className={OPTION_TRIGGER_CONTENT_CLASS_NAME}
+            title={triggerTitle}
+          >
+            <Icon
+              name={triggerIcon}
+              className={COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS}
+            />
+            <span className="flex min-w-0 items-baseline gap-1 truncate">
+              {triggerPrefix ? (
+                <span
+                  data-promptbox-hide-compact=""
+                  className="shrink-0 text-muted-foreground"
+                >
+                  {triggerPrefix}
+                </span>
+              ) : null}
+              <span className="min-w-0 truncate font-medium text-foreground">
+                {triggerValue}
+              </span>
+            </span>
+          </span>
+          <Icon
+            name="ChevronDown"
+            className={cn(
+              "shrink-0 text-muted-foreground",
+              COARSE_POINTER_COMPACT_ICON_SIZE_CLASS,
+            )}
+          />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={6}
+        collisionPadding={16}
+        mobileTitle={mobileTitle}
+        autoFocusRef={inputRef}
+        className={cn(BRANCH_PICKER_CONTENT_CLASS_NAME, contentClassName)}
+      >
+        <MenuHoverProvider>
+          <BranchPickerSearch
+            inputRef={inputRef}
+            query={query}
+            enterSelection={enterSelection}
+            onEnterSelection={onEnterSelection}
+            onQueryChange={onQueryChange}
+            ariaLabel={searchAriaLabel}
+            placeholder={searchPlaceholder}
+          />
+          <div
+            ref={scrollRef}
+            className="min-h-0 max-h-[60vh] overflow-y-auto overscroll-contain px-1 pb-1 pt-0 md:h-80"
+            onWheel={(event) => event.stopPropagation()}
+          >
+            {children}
+          </div>
+        </MenuHoverProvider>
+      </PopoverContent>
+    </Popover>
   );
 }

@@ -15,6 +15,21 @@ type QueueEntry = PluginThreadEventPayloads["message.queued"]["entry"];
 
 type TurnFailedEvent = PluginThreadEventPayloads["turn.failed"];
 
+type ThreadIdleEvent = PluginThreadEventPayloads["thread.idle"];
+
+type ProjectResponse = MessageDispatchHookContext["project"];
+
+type EnvironmentResponse = NonNullable<
+  MessageDispatchHookContext["environment"]
+>;
+
+type PendingInteraction =
+  PluginThreadEventPayloads["interaction.pending"]["interaction"];
+
+type AttentionQuestion = Awaited<
+  ReturnType<PluginApi["sdk"]["experimental_attention"]["history"]>
+>["questions"][number];
+
 type PluginAgentConfigurationContextOverrides = {
   pluginMetadata?: PluginAgentConfigurationContext["pluginMetadata"];
   thread?: Partial<PluginAgentConfigurationContext["thread"]>;
@@ -379,5 +394,149 @@ export function makeTurnFailedEvent(
     rateLimits: null,
     attemptNumber: 1,
     ...overrides,
+  };
+}
+
+/** Deterministic `Project` fixture derived from the host SDK contract. */
+export function makeProjectResponse(
+  overrides: Partial<ProjectResponse> = {},
+): ProjectResponse {
+  return {
+    id: "project-1",
+    kind: "standard",
+    name: "Test project",
+    gitRemoteUrl: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...overrides,
+  };
+}
+
+/** Deterministic `Environment` fixture derived from the host SDK contract. */
+export function makeEnvironmentResponse(
+  overrides: Partial<EnvironmentResponse> = {},
+): EnvironmentResponse {
+  return {
+    id: "environment-1",
+    name: null,
+    projectId: "project-1",
+    hostId: "host-1",
+    path: "/tmp/test",
+    isGitRepo: true,
+    isWorktree: false,
+    branchName: "main",
+    baseBranch: null,
+    defaultBranch: "main",
+    mergeBaseBranch: null,
+    environmentProviderId: null,
+    environmentProviderSelection: null,
+    environmentProviderInstanceKey: null,
+    lifecycle: { phase: "active", retireAt: null, teardown: null },
+    hostLifecycle: "active",
+    managed: false,
+    workspaceProvisionType: null,
+    status: "ready",
+    createdAt: 0,
+    updatedAt: 0,
+    ...overrides,
+  };
+}
+
+/** Deterministic `thread.idle` event fixture. */
+export function makeThreadIdleEvent(
+  overrides: Partial<ThreadIdleEvent> & {
+    thread?: Partial<ThreadResponse>;
+  } = {},
+): ThreadIdleEvent {
+  const { thread, ...rest } = overrides;
+
+  return {
+    thread: makeThreadResponse({ status: "idle", ...thread }),
+    lastAssistantText: null,
+    ...rest,
+  };
+}
+
+/** Deterministic provider `user_question` pending interaction fixture. */
+export function makePendingInteraction(
+  overrides: Partial<PendingInteraction> & { prompt?: string } = {},
+): PendingInteraction {
+  const { prompt = "Proceed?", ...rest } = overrides;
+  const threadId = rest.threadId ?? "thread-1";
+
+  return {
+    id: `interaction-${threadId}`,
+    threadId,
+    status: "pending",
+    statusReason: null,
+    createdAt: 1,
+    expiresAt: null,
+    resolvedAt: null,
+    turnId: `turn-${threadId}`,
+    providerId: "codex",
+    providerThreadId: `provider-${threadId}`,
+    providerRequestId: `request-${threadId}`,
+    origin: {
+      kind: "provider",
+      providerId: "codex",
+      providerThreadId: `provider-${threadId}`,
+      providerRequestId: `request-${threadId}`,
+    },
+    payload: {
+      kind: "user_question",
+      questions: [
+        {
+          id: "question-1",
+          prompt,
+          multiSelect: false,
+          allowFreeText: true,
+        },
+      ],
+    },
+    resolution: null,
+    ...rest,
+  } as PendingInteraction;
+}
+
+/** Deterministic native `AttentionQuestion` fixture. */
+export function makeAttentionQuestion(
+  overrides: Partial<AttentionQuestion> & {
+    prompt?: string;
+    mode?: AttentionQuestion["question"]["mode"];
+  } = {},
+): AttentionQuestion {
+  const {
+    prompt = "Proceed?",
+    mode = "optional",
+    question,
+    ...rest
+  } = overrides;
+
+  const threadId = rest.threadId ?? "thread-1";
+
+  return {
+    id: `question-${threadId}`,
+    threadId,
+    revision: 1,
+    question: {
+      key: null,
+      prompt,
+      context: null,
+      shortLabel: "Choice",
+      mode,
+      multiSelect: false,
+      allowFreeText: true,
+      additiveNotes: true,
+      delegable: false,
+      options: [],
+      ...question,
+    },
+    state: "open",
+    answer: null,
+    queuedMessageId: null,
+    answeredBy: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...rest,
   };
 }

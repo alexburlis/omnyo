@@ -74,6 +74,11 @@
       "types": "./src/components/ui/context-menu.tsx",
       "default": "./src/components/ui/context-menu.tsx"
     },
+    "./copy-button": {
+      "source": "./src/components/ui/copy-button.tsx",
+      "types": "./src/components/ui/copy-button.tsx",
+      "default": "./src/components/ui/copy-button.tsx"
+    },
     "./dialog": {
       "source": "./src/components/ui/dialog.tsx",
       "types": "./src/components/ui/dialog.tsx",
@@ -298,6 +303,11 @@
       "source": "./src/components/ui/hooks/use-compact-viewport.tsx",
       "types": "./src/components/ui/hooks/use-compact-viewport.tsx",
       "default": "./src/components/ui/hooks/use-compact-viewport.tsx"
+    },
+    "./hooks/use-document-visibility": {
+      "source": "./src/components/ui/hooks/use-document-visibility.ts",
+      "types": "./src/components/ui/hooks/use-document-visibility.ts",
+      "default": "./src/components/ui/hooks/use-document-visibility.ts"
     },
     "./hooks/use-minute-now": {
       "source": "./src/components/ui/hooks/use-minute-now.ts",

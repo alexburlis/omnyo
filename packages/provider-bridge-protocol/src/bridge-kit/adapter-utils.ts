@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type {
+  ProviderErrorCategory,
   ThreadEventItem,
   ThreadEventTokenUsageBreakdown,
 } from "@omnyo/domain";
@@ -515,5 +516,109 @@ export function addTokenUsage(
     outputTokens: total.outputTokens + last.outputTokens,
     reasoningOutputTokens:
       total.reasoningOutputTokens + last.reasoningOutputTokens,
+  };
+}
+
+export function extractHttpStatusCode(message: string): number | null {
+  const match = message.match(
+    /\b(?:HTTP(?:\/[\d.]+)?\s+|status(?:\s+code)?[=:\s]+)([45]\d{2})\b|(?:^|:\s*)([45]\d{2})(?=[\s:]|$)/i,
+  );
+
+  return match ? Number(match[1] ?? match[2]) : null;
+}
+
+export function classifyHttpErrorCategory(
+  httpStatusCode: number,
+  options: { treat408AsConnectionFailed?: boolean } = {},
+): ProviderErrorCategory {
+  if (httpStatusCode === 402) return "billing";
+
+  if (httpStatusCode === 401 || httpStatusCode === 403) return "unauthorized";
+
+  if (httpStatusCode === 429) return "rate-limit";
+
+  if (httpStatusCode === 529) return "overloaded";
+
+  if (options.treat408AsConnectionFailed && httpStatusCode === 408) {
+    return "connection-failed";
+  }
+
+  if (httpStatusCode >= 400 && httpStatusCode < 500) return "bad-request";
+
+  if (httpStatusCode >= 500 && httpStatusCode < 600) return "internal";
+
+  return "unknown";
+}
+
+export function canonicalEnvKey(
+  envVars: Readonly<Record<string, string>> | undefined,
+): string {
+  if (!envVars) return "";
+
+  const entries = Object.entries(envVars).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+
+  return JSON.stringify(entries);
+}
+
+export interface TtlAsyncCache<T> {
+  getOrLoad: (
+    key: string,
+    loader: () => Promise<T>,
+    options?: { forceRefresh?: boolean; shouldCache?: (value: T) => boolean },
+  ) => Promise<T>;
+  clear: (key?: string) => void;
+}
+
+export function createTtlAsyncCache<T>(args: {
+  ttlMs: number;
+  now?: () => number;
+}): TtlAsyncCache<T> {
+  const now = args.now ?? Date.now;
+  const cached = new Map<string, { value: T; expiresAt: number }>();
+  const inFlight = new Map<string, Promise<T>>();
+
+  return {
+    async getOrLoad(key, loader, options = {}) {
+      if (!options.forceRefresh) {
+        const hit = cached.get(key);
+
+        if (hit && hit.expiresAt > now()) {
+          return hit.value;
+        }
+      }
+
+      const existing = inFlight.get(key);
+
+      if (existing) {
+        return existing;
+      }
+
+      const promise = (async () => {
+        try {
+          const value = await loader();
+
+          if (options.shouldCache?.(value) ?? true) {
+            cached.set(key, { value, expiresAt: now() + args.ttlMs });
+          }
+
+          return value;
+        } finally {
+          inFlight.delete(key);
+        }
+      })();
+
+      inFlight.set(key, promise);
+
+      return promise;
+    },
+    clear(key?: string) {
+      if (key === undefined) {
+        cached.clear();
+      } else {
+        cached.delete(key);
+      }
+    },
   };
 }

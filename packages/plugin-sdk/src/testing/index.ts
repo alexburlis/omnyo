@@ -39,13 +39,29 @@ export {
 } from "./fake-sdk.js";
 
 export {
+  makeAttentionQuestion,
+  makeEnvironmentResponse,
   makeHostResponse,
   makeMessageDispatchHookContext,
+  makePendingInteraction,
   makePluginAgentConfigurationContext,
+  makeProjectResponse,
   makeQueueEntry,
+  makeThreadIdleEvent,
   makeThreadResponse,
   makeTurnFailedEvent,
 } from "./fixtures.js";
+
+export {
+  createCleanupStack,
+  createDeferred,
+  createMemoryKv,
+  createTempDirTracker,
+  withStubbedStorage,
+  type CleanupStack,
+  type Deferred,
+  type TempDirTracker,
+} from "./helpers.js";
 
 export {
   scanPublicSdkOnly as experimental_scanPublicSdkOnly,

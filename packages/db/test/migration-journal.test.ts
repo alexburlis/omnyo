@@ -40,6 +40,8 @@ interface MigrationSnapshot {
   prevId: string;
 }
 
+const SNAPSHOT_RETENTION_START_IDX = 178;
+
 function snapshotPathFor(idx: number): string {
   return resolve(
     __dirname,
@@ -145,24 +147,34 @@ describe("migration journal integrity", () => {
     expect(violations).toEqual([]);
   });
 
-  it("has a matching snapshot file for every journal entry", () => {
+  it("has a matching snapshot file for every retained journal entry", () => {
     const { entries } = readJournal();
 
     const missing = entries
+      .filter((entry) => entry.idx >= SNAPSHOT_RETENTION_START_IDX)
       .filter((entry) => !fs.existsSync(snapshotPathFor(entry.idx)))
       .map((entry) => entry.tag);
 
     expect(missing).toEqual([]);
   });
 
-  it("has an unbroken snapshot prevId chain in journal order", () => {
-    const entries = [...readJournal().entries].sort((a, b) => a.idx - b.idx);
+  it("has an unbroken snapshot prevId chain across retained snapshots", () => {
+    const entries = [...readJournal().entries]
+      .filter((entry) => entry.idx >= SNAPSHOT_RETENTION_START_IDX)
+      .sort((a, b) => a.idx - b.idx);
 
     const violations: string[] = [];
+    const seenPrevIds = new Set<string>();
     let previousSnapshotId: string | null = null;
 
     for (const entry of entries) {
       const snapshot = readSnapshot(entry.idx);
+
+      if (seenPrevIds.has(snapshot.prevId)) {
+        violations.push(`${entry.tag} duplicates prevId=${snapshot.prevId}`);
+      }
+
+      seenPrevIds.add(snapshot.prevId);
 
       if (
         previousSnapshotId !== null &&

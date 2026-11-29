@@ -1,0 +1,19 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "copy-button",
+  "type": "registry:ui",
+  "title": "copy-button",
+  "description": "Omnyo ui \"copy-button\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "registryDependencies": [
+    "@omnyo/button",
+    "@omnyo/utils"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/copy-button.tsx",
+      "content": "import { useCallback, useEffect, useRef, useState } from \"react\";\nimport { Button, type ButtonProps } from \"./button\";\nimport { cn } from \"../../lib/utils\";\n\nexport function useCopyFeedback(\n  copyText: (text: string) => Promise<boolean> | boolean,\n  resetMs = 1500,\n) {\n  const [copied, setCopied] = useState(false);\n  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);\n\n  useEffect(\n    () => () => {\n      if (timerRef.current !== null) clearTimeout(timerRef.current);\n    },\n    [],\n  );\n\n  const copy = useCallback(\n    async (text: string) => {\n      const written = await copyText(text);\n\n      if (!written) return false;\n      setCopied(true);\n\n      if (timerRef.current !== null) clearTimeout(timerRef.current);\n      timerRef.current = setTimeout(() => setCopied(false), resetMs);\n\n      return true;\n    },\n    [copyText, resetMs],\n  );\n\n  return { copied, copy };\n}\n\nexport function CopyActionButton({\n  text,\n  label,\n  onCopyText,\n  idleLabel = \"Copy\",\n  copiedLabel = \"Copied\",\n  variant = \"ghost\",\n  size = \"sm\",\n  className,\n}: {\n  text: string;\n  label: string;\n  onCopyText: (text: string) => Promise<boolean> | boolean;\n  idleLabel?: string;\n  copiedLabel?: string;\n  variant?: ButtonProps[\"variant\"];\n  size?: ButtonProps[\"size\"];\n  className?: string;\n}) {\n  const { copied, copy } = useCopyFeedback(onCopyText);\n\n  return (\n    <Button\n      type=\"button\"\n      variant={variant}\n      size={size}\n      className={cn(\"text-muted-foreground\", className)}\n      onClick={() => void copy(text)}\n      aria-label={label}\n    >\n      {copied ? copiedLabel : idleLabel}\n    </Button>\n  );\n}\n",
+      "type": "registry:ui",
+      "target": "components/ui/copy-button.tsx"
+    }
+  ]
+}

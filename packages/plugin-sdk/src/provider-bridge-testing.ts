@@ -61,7 +61,10 @@ export {
   captureBridgeJsonRpcOutput as experimental_captureBridgeJsonRpcOutput,
   createBridgeDeltaEventCollector as experimental_createBridgeDeltaEventCollector,
   createBridgeJsonRpcTestHarness as experimental_createBridgeJsonRpcTestHarness,
+  createBridgeSessionTestHarness as experimental_createBridgeSessionTestHarness,
+  createDeltaTranslationTestHarness as experimental_createDeltaTranslationTestHarness,
   describeCalibrationEvents as experimental_describeCalibrationEvents,
+  executionOptionsPreset as experimental_executionOptionsPreset,
   normalizeCalibrationEvents as experimental_normalizeCalibrationEvents,
 } from "@omnyo/provider-bridge-protocol/testing";
 
@@ -72,8 +75,10 @@ export type {
   BridgeJsonRpcObject,
   BridgeJsonRpcOutputMessage,
   BridgeJsonRpcTestHarness,
+  BridgeSessionTestHarness,
   CapturedBridgeJsonRpcOutput,
   CapturedBridgeNotification,
+  ExecutionOptionsPreset,
   NormalizeCalibrationEventsOptions,
 } from "@omnyo/provider-bridge-protocol/testing";
 

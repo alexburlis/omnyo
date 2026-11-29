@@ -245,14 +245,30 @@ export {
   withoutBridgeRuntimeEnv,
   ProviderRequestDecodeError,
   ProviderResponseEncodeError,
+  STANDARD_BRIDGE_COMMAND_PARAMS as experimental_STANDARD_BRIDGE_COMMAND_PARAMS,
+  buildHealthResult as experimental_buildHealthResult,
+  buildInstallationRun as experimental_buildInstallationRun,
+  buildInstallationStatus as experimental_buildInstallationStatus,
+  canonicalEnvKey as experimental_canonicalEnvKey,
+  classifyHttpErrorCategory as experimental_classifyHttpErrorCategory,
+  createBridgeRuntime as experimental_createBridgeRuntime,
+  createDeltaVisibilityHelpers as experimental_createDeltaVisibilityHelpers,
+  createStandardBridgeCommandSchema as experimental_createStandardBridgeCommandSchema,
+  createStderrTailCollector as experimental_createStderrTailCollector,
+  createStdioJsonRpcConnection as experimental_createStdioJsonRpcConnection,
+  createTtlAsyncCache as experimental_createTtlAsyncCache,
+  extractHttpStatusCode as experimental_extractHttpStatusCode,
+  firstOutputLine as experimental_firstOutputLine,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 
 export type {
   BoundedLineReaderArgs,
   BridgeCommandDiscriminatedUnion,
   BridgeJsonRpcResponse,
+  BridgeRuntime,
   BridgeRuntimeRequestBroker,
   BridgeRuntimeRequestMessage,
+  BridgeRuntimeRequestOptions,
   DecodedBridgeCommandRequest,
   FilterBridgeChildEnvOverridesOptions,
   NpmGlobalPackageProbe,
@@ -268,6 +284,11 @@ export type {
   ProviderRawEventDescription,
   ProviderRuntimeEvent,
   ProviderVisibilityMetadata,
+  StandardBridgeMethod,
+  StderrTailCollector,
+  StderrTailCollectorOptions,
+  StdioJsonRpcConnection,
+  TtlAsyncCache,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 
 /**
@@ -282,7 +303,13 @@ export { sanitizeInheritedChildProcessEnv } from "@omnyo/process-utils";
  * PATH and PATHEXT, runs npm `.cmd` shims, and opens no console window. Use it
  * in place of `node:child_process` `spawn` for a provider executable.
  */
-export { spawnPortableProcess as experimental_spawnPortableProcess } from "@omnyo/process-utils";
+export {
+  createProcessStop as experimental_createProcessStop,
+  isClosedProcessStdinError as experimental_isClosedProcessStdinError,
+  spawnManagedProcess as experimental_spawnManagedProcess,
+  spawnPortableProcess as experimental_spawnPortableProcess,
+  type ManagedProcess,
+} from "@omnyo/process-utils";
 
 /**
  * Ends a child started with `experimental_spawnPortableProcess`. On Windows it

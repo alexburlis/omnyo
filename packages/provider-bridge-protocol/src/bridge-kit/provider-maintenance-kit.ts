@@ -10,7 +10,11 @@ import semverCompare from "semver/functions/compare.js";
 import semverValid from "semver/functions/valid.js";
 import { z } from "zod";
 import type {
+  ProviderHealth,
+  ProviderHealthResult,
+  ProviderInstallationAction,
   ProviderInstallationCommand,
+  ProviderInstallationRunResult,
   ProviderInstallationSource,
   ProviderInstallationStatus,
   ProviderInstallationVerification,
@@ -199,7 +203,7 @@ export async function probeNpmGlobalPackage(
   };
 }
 
-function firstLine(value: string | null): string | null {
+export function firstOutputLine(value: string | null): string | null {
   return (
     value
       ?.split(/\r?\n/u)
@@ -207,6 +211,8 @@ function firstLine(value: string | null): string | null {
       .find(Boolean) ?? null
   );
 }
+
+const firstLine = firstOutputLine;
 
 function npmGlobalPackageVersion(
   value: string | null,
@@ -318,4 +324,67 @@ export function clampPercent(value: number): number {
     100,
     Math.max(0, Math.round(Number.isFinite(value) ? value : 0)),
   );
+}
+
+export function buildHealthResult(
+  health: Partial<ProviderHealth> & { status: ProviderHealth["status"] },
+): ProviderHealthResult {
+  return {
+    supported: true,
+    health: {
+      statusMessage: null,
+      accountEmail: null,
+      planLabel: null,
+      installedVersion: null,
+      minimumSupportedVersion: null,
+      canInstall: false,
+      canUpdate: false,
+      loginCommand: null,
+      ...health,
+    },
+  };
+}
+
+export function buildInstallationStatus(args: {
+  executableName: string;
+  executablePath: string | null;
+  installed: boolean;
+  installSource: ProviderInstallationSource;
+  currentVersion: string | null;
+  latestVersion: string | null;
+  minimumSupportedVersion: string | null;
+  npmPackageName: string | null;
+  npmGlobalPackageVersion: string | null;
+  installAction: ProviderInstallationAction | null;
+  needsUpdate: boolean;
+  versionUnsupported: boolean;
+}): ProviderInstallationStatus {
+  return {
+    executableName: args.executableName,
+    executablePath: args.executablePath,
+    installed: args.installed,
+    installSource: args.installSource,
+    currentVersion: args.currentVersion,
+    latestVersion: args.latestVersion,
+    minimumSupportedVersion: args.minimumSupportedVersion,
+    npmPackageName: args.npmPackageName,
+    npmGlobalPackageVersion: args.npmGlobalPackageVersion,
+    installAction: args.installAction,
+    needsUpdate: args.needsUpdate,
+    versionUnsupported: args.versionUnsupported,
+  };
+}
+
+export function buildInstallationRun(args: {
+  action: "install" | "update";
+  status: ProviderInstallationStatus;
+  command: ProviderInstallationCommand;
+  verification?: ProviderInstallationVerification;
+}): ProviderInstallationRunResult {
+  return {
+    available: true,
+    command: args.command,
+    verification:
+      args.verification ?? installationVerification(args.status, args.action),
+  };
 }

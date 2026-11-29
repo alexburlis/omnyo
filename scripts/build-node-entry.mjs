@@ -11,25 +11,25 @@ if (!entryPointArg || !outfileArg) {
   );
 }
 
-function parseExternalPatterns(args) {
-  const external = [];
+function parseFlagValues(args, flag) {
+  const values = [];
 
   for (let index = 0; index < args.length; index += 1) {
-    if (args[index] !== "--external") {
+    if (args[index] !== flag) {
       continue;
     }
 
-    const pattern = args[index + 1];
+    const value = args[index + 1];
 
-    if (!pattern) {
-      throw new Error("--external requires <pattern>");
+    if (!value) {
+      throw new Error(`${flag} requires an argument`);
     }
 
-    external.push(pattern);
+    values.push(value);
     index += 1;
   }
 
-  return external;
+  return values;
 }
 
 function parseCopyDirectories(args) {
@@ -60,12 +60,14 @@ function parseCopyDirectories(args) {
 await buildNodeEsmEntry({
   cleanDist: flags.includes("--clean-dist"),
   entryPoint: path.resolve(packageRoot, entryPointArg),
-  external: parseExternalPatterns(flags),
+  external: parseFlagValues(flags, "--external"),
   outfile: path.resolve(packageRoot, outfileArg),
   packageRoot,
   splitting: flags.includes("--split"),
 });
 
+const excludeSuffixes = parseFlagValues(flags, "--exclude-suffix");
+
 for (const copyArgs of parseCopyDirectories(flags)) {
-  await copyDirectory(copyArgs);
+  await copyDirectory({ ...copyArgs, excludeSuffixes });
 }

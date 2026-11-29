@@ -34,3 +34,16 @@ export type {
 export type * from "./machine-bootstrap.js";
 
 export { pluginPackageJsonSchema as experimental_pluginPackageJsonSchemaV1 } from "@omnyo/domain";
+
+export {
+  experimental_ALL_THREAD_EVENT_TYPES,
+  experimental_cliJsonOption,
+  experimental_cliOutput,
+  experimental_displayWidth,
+  experimental_errorMessage,
+  experimental_guardRpcHandlers,
+  experimental_isRecord,
+  experimental_requirePluginCaller,
+  experimental_truncateToWidth,
+  experimental_withCliError,
+} from "./plugin-helpers.js";
