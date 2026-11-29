@@ -196,7 +196,7 @@ describe("ProjectRail", () => {
     renderRail();
 
     expect(tiles().map((button) => button.getAttribute("aria-label"))).toEqual([
-      "omnyo-private, 1 failed, 1 needs you, 1 running",
+      "omnyo, 1 failed, 1 needs you, 1 running",
       "web, 2 failed, 3 running",
       "ops, 2 running",
       "empty",
@@ -213,18 +213,18 @@ describe("ProjectRail", () => {
 
     expect(
       screen.getByRole("button", {
-        name: "Show Attention in omnyo-private: 1 needs you",
+        name: "Show Attention in omnyo: 1 needs you",
       }),
     ).toBeTruthy();
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Show Attention in omnyo-private: 1 failed",
+        name: "Show Attention in omnyo: 1 failed",
       }),
     );
 
     const list = await screen.findByRole("dialog", {
-      name: "Attention in omnyo-private",
+      name: "Attention in omnyo",
     });
 
     expect(
@@ -590,7 +590,7 @@ describe("ProjectRail", () => {
     expect(
       tile("proj_omnyo").querySelector("[data-rail-tile-monogram]")
         ?.textContent,
-    ).toBe("op");
+    ).toBe("om");
 
     vi.useFakeTimers();
     fireEvent.error(image);
@@ -763,7 +763,7 @@ describe("ProjectRail arrangement", () => {
     fireEvent.contextMenu(tile("proj_omnyo"));
 
     const menu = await screen.findByRole("menu", {
-      name: "omnyo-private options",
+      name: "omnyo options",
     });
 
     expect(

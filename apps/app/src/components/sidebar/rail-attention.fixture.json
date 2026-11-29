@@ -3,7 +3,7 @@
   "projects": [
     {
       "id": "proj_omnyo",
-      "name": "omnyo-private",
+      "name": "omnyo",
       "isPersonal": false
     },
     {

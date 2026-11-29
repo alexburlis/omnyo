@@ -25,7 +25,7 @@ import {
 } from "../../plugin-sdk/scripts/private-artifact.mjs";
 
 async function fixture(run) {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-private-sdk-"));
+  const root = await mkdtemp(join(tmpdir(), "omnyo-sdk-artifact-"));
   const source = join(root, "source");
   const bytes = Buffer.from("actual-packed-sdk-fixture");
   const sha256 = createHash("sha256").update(bytes).digest("hex");

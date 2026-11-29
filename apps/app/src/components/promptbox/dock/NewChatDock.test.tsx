@@ -54,7 +54,7 @@ vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
     data: {
       personalProject: { id: "personal" },
       projects: [
-        { id: "proj_omnyoprivate", name: "omnyo-private" },
+        { id: "proj_omnyo", name: "omnyo" },
         { id: "proj_stratoclash", name: "Stratoclash" },
       ],
     },
@@ -77,7 +77,7 @@ const RTX3090 = NEW_CHAT_HOST_IDS.rtx3090;
 
 const DAY_MS = 86_400_000;
 
-const omnyoPrivate = newChatProjectNamed("omnyo-private");
+const omnyoProject = newChatProjectNamed("omnyo");
 
 const stratoclash = newChatProjectNamed("Stratoclash");
 
@@ -97,7 +97,7 @@ const launcherEnvironment: ReuseThreadOption = {
 };
 
 function renderDock({
-  project = omnyoPrivate,
+  project = omnyoProject,
   projectless = false,
   where = {
     machine: { kind: "host", hostId: MAC },
@@ -106,7 +106,7 @@ function renderDock({
   select = vi.fn(async (selection: ExperimentalComposerSelection) => selection),
   worktreeOptions = [],
 }: {
-  project?: typeof omnyoPrivate;
+  project?: typeof omnyoProject;
   projectless?: boolean;
   where?: NewChatWhere;
   select?: (
@@ -121,11 +121,11 @@ function renderDock({
     dock: {
       where,
       defaultThreadMachineId: MAC,
-      rankedProjectIds: [omnyoPrivate.id, stratoclash.id],
+      rankedProjectIds: [omnyoProject.id, stratoclash.id],
       select,
     },
     project: {
-      projects: [omnyoPrivate, stratoclash].map(({ id, name }) => ({
+      projects: [omnyoProject, stratoclash].map(({ id, name }) => ({
         id,
         name,
       })),
@@ -381,11 +381,11 @@ describe("NewChatStageDock", () => {
     ).toBeNull();
     expect(
       shelf
-        .querySelector('[data-project-face="proj_omnyoprivate"]')
+        .querySelector('[data-project-face="proj_omnyo"]')
         ?.getAttribute("data-variant"),
     ).toBe("tile");
 
-    const selected = screen.getByRole("button", { name: "omnyo-private" });
+    const selected = screen.getByRole("button", { name: "omnyo" });
 
     expect(selected.getAttribute("aria-pressed")).toBe("true");
     expect(selected.className).not.toContain("bg-state-active");

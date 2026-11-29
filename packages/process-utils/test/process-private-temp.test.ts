@@ -106,7 +106,7 @@ async function realProducer(
       `import { createPluginProcessTempAllocation } from ${JSON.stringify(source)};
     import { spawn } from 'node:child_process';
     import { once } from 'node:events';
-    const allocation = await createPluginProcessTempAllocation(${JSON.stringify({ ...options, pluginId: "private-fixture", prefix: "omnyo-private-test", origin: "provider-bridge", owner: "self" })});
+    const allocation = await createPluginProcessTempAllocation(${JSON.stringify({ ...options, pluginId: "private-fixture", prefix: "omnyo-temp-test", origin: "provider-bridge", owner: "self" })});
     let descendantPid = null;
     if (${descendant}) {
       const consumer = spawn(process.execPath, ['-e', ${JSON.stringify(descendantSource)}], { cwd: allocation.tempDir, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -314,7 +314,7 @@ it("holds an unknown owner and cleans a fresh unstarted allocation locally", asy
   const allocation = await createPluginProcessTempAllocation({
     ...options,
     pluginId: "host-fixture",
-    prefix: "omnyo-private-test",
+    prefix: "omnyo-temp-test",
     origin: "host-worker",
     owner: "child",
   });
@@ -336,7 +336,7 @@ it("keeps recovering when a producer closes its journal during the scan", async 
       createPluginProcessTempAllocation({
         ...options,
         pluginId: "host-fixture",
-        prefix: "omnyo-private-test",
+        prefix: "omnyo-temp-test",
         origin: "host-worker",
         owner: "child",
       }),
@@ -380,7 +380,7 @@ it.skipIf(process.platform === "win32")(
     import { createPluginProcessTempAllocation } from ${JSON.stringify(source)};
     import { writeFileSync } from 'node:fs';
     import { join } from 'node:path';
-    const allocation = await createPluginProcessTempAllocation(${JSON.stringify({ ...options, pluginId: "explicit-exit-fixture", prefix: "omnyo-private-test", origin: "provider-bridge", owner: "self" })});
+    const allocation = await createPluginProcessTempAllocation(${JSON.stringify({ ...options, pluginId: "explicit-exit-fixture", prefix: "omnyo-temp-test", origin: "provider-bridge", owner: "self" })});
     writeFileSync(join(allocation.tempDir, 'keeper'), 'pending recovery');
     process.stdout.write(JSON.stringify(allocation));
     process.exit(0);
@@ -407,7 +407,7 @@ it("keeps child-owned output until real child close and records automatic closeo
   const allocation = await createPluginProcessTempAllocation({
     ...options,
     pluginId: "host-fixture",
-    prefix: "omnyo-private-test",
+    prefix: "omnyo-temp-test",
     origin: "host-worker",
     owner: "child",
   });
@@ -435,7 +435,7 @@ it("observes a child that exits during asynchronous owner binding", async () => 
   const allocation = await createPluginProcessTempAllocation({
     ...options,
     pluginId: "fast-host-fixture",
-    prefix: "omnyo-private-test",
+    prefix: "omnyo-temp-test",
     origin: "host-worker",
     owner: "child",
   });
@@ -461,7 +461,7 @@ it.skipIf(process.platform === "win32")(
     const allocation = await createPluginProcessTempAllocation({
       ...options,
       pluginId: "consumer-host-fixture",
-      prefix: "omnyo-private-test",
+      prefix: "omnyo-temp-test",
       origin: "host-worker",
       owner: "child",
     });

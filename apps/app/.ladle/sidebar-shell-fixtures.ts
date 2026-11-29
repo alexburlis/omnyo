@@ -137,10 +137,10 @@ const ICON_GLYPHS = {
 
 const SHELL_PROJECT_SPECS: readonly ShellProjectSpec[] = [
   {
-    id: "proj_omnyo_private",
-    name: "omnyo-private",
+    id: "proj_omnyo",
+    name: "omnyo",
     hostId: HOST_IDS.local,
-    root: "/Users/michael/Projects/omnyo-private",
+    root: "/Users/michael/Projects/omnyo",
     icon: {
       path: "apps/app/public/app-icon.png",
       svg: iconSvg("#18181b", ICON_GLYPHS.ring),
@@ -558,7 +558,7 @@ export const SHELL_STORY_PROJECT_IDS: readonly string[] = [
   PERSONAL_PROJECT_ID,
 ];
 
-export const SHELL_STORY_SCOPED_PROJECT_ID = "proj_omnyo_private";
+export const SHELL_STORY_SCOPED_PROJECT_ID = "proj_omnyo";
 
 export const SHELL_STORY_OPEN_THREAD_ID = "thr_op_topics";
 

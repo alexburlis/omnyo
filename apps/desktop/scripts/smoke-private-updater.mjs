@@ -47,7 +47,7 @@ assert.notEqual(sourceApp, "/Applications/Omnyo.app");
 
 assert.ok(sourceApp.endsWith("/Omnyo.app"));
 
-const scratch = await mkdtemp(join(tmpdir(), "omnyo-private-updater-native-"));
+const scratch = await mkdtemp(join(tmpdir(), "omnyo-updater-native-"));
 
 const fixtureId =
   "dev.omnyo.private.updater-fixture." +
@@ -161,7 +161,7 @@ async function fixture(version) {
   await writeFile(
     join(contents, "Resources", "app", "package.json"),
     JSON.stringify({
-      name: "omnyo-private-updater-fixture",
+      name: "omnyo-updater-fixture",
       version: version + "+private.2",
       main: "main.cjs",
     }),
@@ -438,7 +438,7 @@ try {
     );
   } else {
     const next = await fixture("0.46.2");
-    const archive = join(scratch, "Omnyo-Private-0.46.2-arm64.zip");
+    const archive = join(scratch, "Omnyo-0.46.2-arm64.zip");
     run("/usr/bin/ditto", [
       "-c",
       "-k",
@@ -461,9 +461,9 @@ try {
       if (pathname === "/latest-mac.yml") {
         response.setHeader("content-type", "application/yaml");
         response.end(
-          `version: 0.46.2\nreleaseDate: '2026-10-13T00:00:00.000Z'\nfiles:\n  - url: Omnyo-Private-0.46.2-arm64.zip\n    sha512: '${scenario === "digest-rejection" ? Buffer.alloc(64).toString("base64") : archiveDigest}'\n    size: ${archiveSize}\nomnyoPrivate:\n  appId: ${fixtureId}\n  teamId: Z7T4C33A35\n  runtimeVersion: 0.46.2+private.2\n  protocolVersion: 234\n`,
+          `version: 0.46.2\nreleaseDate: '2026-10-13T00:00:00.000Z'\nfiles:\n  - url: Omnyo-0.46.2-arm64.zip\n    sha512: '${scenario === "digest-rejection" ? Buffer.alloc(64).toString("base64") : archiveDigest}'\n    size: ${archiveSize}\nomnyoPrivate:\n  appId: ${fixtureId}\n  teamId: Z7T4C33A35\n  runtimeVersion: 0.46.2+private.2\n  protocolVersion: 234\n`,
         );
-      } else if (pathname === "/Omnyo-Private-0.46.2-arm64.zip") {
+      } else if (pathname === "/Omnyo-0.46.2-arm64.zip") {
         response.setHeader("content-length", archiveSize);
         createReadStream(archive).pipe(response);
       } else {

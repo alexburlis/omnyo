@@ -401,7 +401,7 @@ describe("describeMachineSwitch", () => {
   it("stays quiet when the default machine has the project", () => {
     expect(
       describeMachineSwitch({
-        projectName: "omnyo-private",
+        projectName: "omnyo",
         defaultHost: macPro,
         resolvedHostId: RTX3090,
         hostsWithProject: [macPro, rtx3090],

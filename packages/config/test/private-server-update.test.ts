@@ -10,7 +10,7 @@ import {
 const dataDirs: string[] = [];
 
 async function createDataDir(): Promise<string> {
-  const dataDir = await mkdtemp(join(tmpdir(), "omnyo-private-server-update-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "omnyo-server-update-"));
   dataDirs.push(dataDir);
 
   return dataDir;

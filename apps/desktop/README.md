@@ -166,9 +166,10 @@ pnpm exec turbo run desktop:build:win --filter=@omnyo/desktop
 pnpm exec turbo run smoke:packaged --filter=@omnyo/desktop
 ```
 
-`desktop:build:win` writes `release/omnyo-private-<version>-x64.exe`, a one-click per-user
-NSIS installer that installs to `%LOCALAPPDATA%\Programs\omnyo-private` (`omnyo-private-nightly` on
-the nightly channel; the private release bootstrap installs to `Programs\Omnyo`) without elevation, plus `latest.yml` for electron-updater.
+`desktop:build:win` writes the channel's configured `<artifactName>` NSIS installer under
+`release/`, a one-click per-user installer that installs to
+`%LOCALAPPDATA%\Programs\<windowsInstallName>` (the release bootstrap installs to
+`Programs\Omnyo`) without elevation, plus `latest.yml` for electron-updater.
 Without a signing certificate the installer is unsigned, so Windows SmartScreen
 warns before running it. electron-builder signs it when `WIN_CSC_LINK` (a
 base64 `.pfx`) and `WIN_CSC_KEY_PASSWORD` are set; the release workflows pass
@@ -206,7 +207,7 @@ Linux users whose window manager supplies all window controls can remove the
 native Electron title bar with `--no-window-frame`:
 
 ```bash
-./omnyo-private-<version>-x86_64.AppImage --no-window-frame
+./<appimage-file> --no-window-frame
 ```
 
 The native frame remains the default. Changing this startup option requires a
@@ -216,7 +217,7 @@ Linux users can opt into a transparent Electron window with
 `--transparent-window`:
 
 ```bash
-./omnyo-private-<version>-x86_64.AppImage --transparent-window
+./<appimage-file> --transparent-window
 ```
 
 The window remains opaque by default. Transparency also requires a compositor
@@ -323,10 +324,10 @@ The nightly desktop is a separate installation:
 
 - product name: `Omnyo Nightly`
 - bundle identifier: `dev.omnyo.private.nightly`
-- Linux binary name: `omnyo-private-nightly`, so it never shadows the stable
-  `omnyo-private` binary on PATH
+- Linux binary name: a nightly `linuxExecutableName`, so it never shadows the stable
+  binary on PATH
 - app/update release: `desktop-nightly`
-- Windows install directory: `%LOCALAPPDATA%\Programs\omnyo-private-nightly`
+- Windows install directory: `%LOCALAPPDATA%\Programs\<windowsInstallName>` (distinct from stable)
 - update metadata: `nightly-mac.yml`, `nightly-linux.yml`, and `nightly.yml`
   (Windows)
 - icon: `assets/icon-nightly.icns` and `assets/icon-nightly.png`

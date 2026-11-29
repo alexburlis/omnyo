@@ -20,7 +20,7 @@ import {
 const hosts = makeNewChatHosts();
 
 function machinesFor({
-  projectName = "omnyo-private",
+  projectName = "omnyo",
   machineHosts = hosts,
   projectless = false,
   canRequestSetup = true,

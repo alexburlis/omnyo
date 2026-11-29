@@ -546,7 +546,7 @@ describe("railRoots", () => {
 describe("railAttentionLabel", () => {
   it("reads the name and the non-zero counts", () => {
     expect(
-      railAttentionLabel("omnyo-private", {
+      railAttentionLabel("omnyo", {
         failed: 1,
         needs: 2,
         running: 3,
@@ -554,7 +554,7 @@ describe("railAttentionLabel", () => {
         unread: 0,
         hasRunningWork: true,
       }),
-    ).toBe("omnyo-private, 1 failed, 2 need you, 3 running");
+    ).toBe("omnyo, 1 failed, 2 need you, 3 running");
     expect(
       railAttentionLabel("web", {
         failed: 0,

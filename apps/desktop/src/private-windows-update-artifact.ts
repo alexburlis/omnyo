@@ -218,9 +218,7 @@ export async function inspectDownloadedPrivateWindowsUpdate(args: {
   expectedProtocolVersion: number;
   verifyAuthenticodeSignature?: (filePath: string) => Promise<void>;
 }): Promise<PrivateUpdateArtifact> {
-  const scratch = await mkdtemp(
-    join(tmpdir(), "omnyo-private-windows-update-"),
-  );
+  const scratch = await mkdtemp(join(tmpdir(), "omnyo-windows-update-"));
 
   try {
     const expected = args.release.files[0];

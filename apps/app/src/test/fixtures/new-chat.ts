@@ -91,7 +91,7 @@ function newChatProject(
 
 export const NEW_CHAT_PROJECTS: readonly NewChatFixtureProject[] = [
   newChatProject("gameslike"),
-  newChatProject("omnyo-private"),
+  newChatProject("omnyo"),
   newChatProject("ops-prod"),
   newChatProject("paraspeech"),
   newChatProject("glassyui.com"),

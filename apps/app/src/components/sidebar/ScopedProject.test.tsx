@@ -17,7 +17,7 @@ const navigation: SidebarBootstrapResponse = makeSidebarBootstrapResponse({
   projects: [
     makeProjectWithThreadsResponse({
       id: "proj_app",
-      name: "omnyo-private",
+      name: "omnyo",
       threads: [
         makeThreadListEntry({
           id: "thr_root",
@@ -56,7 +56,7 @@ describe("scoped project title", () => {
     renderScoped({ kind: "project", projectId: "proj_app" });
 
     expect(screen.getByTestId("window-title-project").textContent).toBe(
-      "omnyo-private",
+      "omnyo",
     );
   });
 

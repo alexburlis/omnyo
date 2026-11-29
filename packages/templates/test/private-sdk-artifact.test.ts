@@ -21,7 +21,7 @@ import {
 const roots: string[] = [];
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-private-sdk-"));
+  const root = await mkdtemp(join(tmpdir(), "omnyo-sdk-artifact-"));
   roots.push(root);
   const directory = join(root, "dist", "plugin-sdk");
   await mkdir(directory, { recursive: true });

@@ -35,7 +35,7 @@ describe("private builtin migration before plugin activation", () => {
   beforeEach(async () => {
     db = createConnection(":memory:");
     migrate(db);
-    workDir = await mkdtemp(join(tmpdir(), "omnyo-private-migration-"));
+    workDir = await mkdtemp(join(tmpdir(), "omnyo-builtin-migration-"));
     vi.stubGlobal("__privateBuiltinLoads", []);
 
     for (const id of names.flatMap((name) => [name, `omnyo--${name}`])) {

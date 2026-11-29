@@ -29,7 +29,7 @@ function recordingLogger() {
 
 it("serves only approved immutable feed bytes over actual HTTP", async () => {
   const dataDir = await realpath(
-    await mkdtemp(join(tmpdir(), "omnyo-private-feed-http-")),
+    await mkdtemp(join(tmpdir(), "omnyo-update-feed-http-")),
   );
 
   const root = join(dataDir, "private-updates", "latest");
@@ -37,7 +37,7 @@ it("serves only approved immutable feed bytes over actual HTTP", async () => {
   const directory = join(root, sourceCommit, "macos");
   await mkdir(directory, { recursive: true });
   const bytes = Buffer.alloc(1500000, 37);
-  const name = "omnyo-private-0.46.3-arm64.zip";
+  const name = "omnyo-0.46.3-arm64.zip";
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   await writeFile(join(directory, name), bytes);
 
@@ -110,7 +110,7 @@ it("serves only approved immutable feed bytes over actual HTTP", async () => {
 
 it("serves an untagged 1.x feed and refuses a malformed version", async () => {
   const dataDir = await realpath(
-    await mkdtemp(join(tmpdir(), "omnyo-private-feed-untagged-")),
+    await mkdtemp(join(tmpdir(), "omnyo-update-feed-untagged-")),
   );
 
   const root = join(dataDir, "private-updates", "latest");
@@ -118,7 +118,7 @@ it("serves an untagged 1.x feed and refuses a malformed version", async () => {
   const directory = join(root, sourceCommit, "windows");
   await mkdir(directory, { recursive: true });
   const bytes = Buffer.from("synthetic untagged NSIS bytes");
-  const name = "Omnyo-Private-1.0.1-x64.exe";
+  const name = "Omnyo-1.0.1-x64.exe";
   await writeFile(join(directory, name), bytes);
 
   const manifest = {
@@ -171,7 +171,7 @@ it("serves an untagged 1.x feed and refuses a malformed version", async () => {
 
 it("refuses symlinked manifests and artifact paths over HTTP", async () => {
   const dataDir = await realpath(
-    await mkdtemp(join(tmpdir(), "omnyo-private-feed-symlink-")),
+    await mkdtemp(join(tmpdir(), "omnyo-update-feed-symlink-")),
   );
 
   const root = join(dataDir, "private-updates", "latest");

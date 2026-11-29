@@ -55,7 +55,7 @@ describe("parseIncomingLink", () => {
     ).toEqual({ kind: "foreign" });
     expect(
       parseIncomingLink(
-        "exp+omnyo-private://expo-development-client/?url=http://127.0.0.1:8082",
+        "exp+omnyo-dev://expo-development-client/?url=http://127.0.0.1:8082",
       ),
     ).toEqual({ kind: "foreign" });
     expect(parseIncomingLink("omnyox://threads")).toEqual({ kind: "foreign" });

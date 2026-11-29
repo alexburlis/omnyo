@@ -376,7 +376,7 @@ describe("useProjectIcon", () => {
 
 describe("project monograms", () => {
   it("uses two initials for multi-word names and two letters otherwise", () => {
-    expect(projectMonogram("omnyo-private")).toBe("op");
+    expect(projectMonogram("omnyo-app")).toBe("oa");
     expect(projectMonogram("Glassy UI")).toBe("GU");
     expect(projectMonogram("axiom")).toBe("ax");
     expect(projectMonogram("  ")).toBe("?");

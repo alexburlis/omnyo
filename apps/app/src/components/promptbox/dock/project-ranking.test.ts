@@ -32,19 +32,19 @@ describe("rankLauncherProjects", () => {
       rankLauncherProjects(
         [
           project("gameslike", [chat(1)]),
-          project("omnyo-private", [chat(1), chat(2), chat(3)]),
+          project("omnyo", [chat(1), chat(2), chat(3)]),
           project("paraspeech", [chat(5), chat(6)]),
         ],
         NOW,
       ),
-    ).toEqual(["omnyo-private", "paraspeech", "gameslike"]);
+    ).toEqual(["omnyo", "paraspeech", "gameslike"]);
   });
 
   it("counts only top-level chats from the window, dated by their last message or else their creation", () => {
     expect(
       rankLauncherProjects(
         [
-          project("omnyo-private", [
+          project("omnyo", [
             { ...chat(1), parentThreadId: "thr_parent" },
             { ...chat(1), parentThreadId: "thr_parent" },
             chat(15),
@@ -61,7 +61,7 @@ describe("rankLauncherProjects", () => {
         ],
         NOW,
       ),
-    ).toEqual(["sledge", "Stratoclash", "omnyo-private"]);
+    ).toEqual(["sledge", "Stratoclash", "omnyo"]);
   });
 
   it("breaks a tie by the most recent chat, then by sidebar order", () => {
@@ -85,13 +85,13 @@ describe("rankLauncherProjects", () => {
           project("prim", [chat(20)]),
           project("Stratoclash", [chat(2)]),
           project("live-cargo"),
-          project("omnyo-private", [chat(1)]),
+          project("omnyo", [chat(1)]),
           project("codewert-landing"),
         ],
         NOW,
       ),
     ).toEqual([
-      "omnyo-private",
+      "omnyo",
       "Stratoclash",
       "ops-prod",
       "prim",
@@ -103,7 +103,7 @@ describe("rankLauncherProjects", () => {
 
 describe("dockCells", () => {
   const ranked = [
-    "omnyo-private",
+    "omnyo",
     "paraspeech",
     "sledge",
     "gameslike",
@@ -114,14 +114,14 @@ describe("dockCells", () => {
 
   it("shows the first five ranked projects, with nothing extra on More while the pick has a cell", () => {
     expect(dockCells(ranked, "sledge")).toEqual({
-      cells: ["omnyo-private", "paraspeech", "sledge", "gameslike", "glassyui"],
+      cells: ["omnyo", "paraspeech", "sledge", "gameslike", "glassyui"],
       moreShows: null,
     });
   });
 
   it("keeps the five cells and shows a pick beyond them on More", () => {
     expect(dockCells(ranked, "Stratoclash")).toEqual({
-      cells: ["omnyo-private", "paraspeech", "sledge", "gameslike", "glassyui"],
+      cells: ["omnyo", "paraspeech", "sledge", "gameslike", "glassyui"],
       moreShows: { kind: "project", projectId: "Stratoclash" },
     });
   });
@@ -131,8 +131,8 @@ describe("dockCells", () => {
   });
 
   it("shows one cell per project when there are fewer than five", () => {
-    expect(dockCells(["omnyo-private", "prim"], "prim")).toEqual({
-      cells: ["omnyo-private", "prim"],
+    expect(dockCells(["omnyo", "prim"], "prim")).toEqual({
+      cells: ["omnyo", "prim"],
       moreShows: null,
     });
   });

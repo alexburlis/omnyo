@@ -87,7 +87,7 @@ async function stopFixture(child: ChildProcess): Promise<void> {
 }
 
 async function journey(options: { refusal?: string; mismatch?: string } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-private-update-owner-"));
+  const root = await mkdtemp(join(tmpdir(), "omnyo-update-owner-"));
   const script = join(root, "launcher.cjs");
   const logPath = join(root, "requests.jsonl");
   const controlPath = join(root, "control.json");

@@ -400,7 +400,7 @@ export function Project() {
         projectId: SHELL_STORY_SCOPED_PROJECT_ID,
         threadId: SHELL_STORY_OPEN_THREAD_ID,
       })}
-      note="Project scope on an open chat: the list shows only omnyo-private. Sub-chats follow the bundled list's own collapse preference; Chat Topics starts them collapsed in the installed app."
+      note="Project scope on an open chat: the list shows only omnyo. Sub-chats follow the bundled list's own collapse preference; Chat Topics starts them collapsed in the installed app."
     />
   );
 }

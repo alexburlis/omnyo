@@ -25,7 +25,7 @@ const digest = Buffer.alloc(64, 1).toString("base64");
 const release = {
   version: "0.46.2",
   releaseDate: "2026-10-13T00:00:00.000Z",
-  files: [{ url: "Omnyo-Private-0.46.2-arm64.zip", sha512: digest, size: 128 }],
+  files: [{ url: "Omnyo-0.46.2-arm64.zip", sha512: digest, size: 128 }],
   omnyoPrivate: {
     appId: "dev.omnyo.private",
     teamId: "Z7T4C33A35",
@@ -36,7 +36,7 @@ const release = {
 
 const windowsRelease = {
   ...release,
-  files: [{ ...release.files[0], url: "omnyo-private-0.46.2-x64.exe" }],
+  files: [{ ...release.files[0], url: "omnyo-0.46.2-x64.exe" }],
   omnyoPrivate: {
     ...release.omnyoPrivate,
     appId: "dev.omnyo.private",
@@ -57,7 +57,7 @@ describe("private desktop feed configuration", () => {
   ] as const)(
     "defaults only absent configuration to the private %s %s feed",
     async (platform, channel) => {
-      const root = await mkdtemp(join(tmpdir(), "omnyo-private-config-test-"));
+      const root = await mkdtemp(join(tmpdir(), "omnyo-update-config-test-"));
 
       try {
         expect(await readPrivateUpdateConfig(root, platform, channel)).toEqual({
@@ -232,9 +232,7 @@ describe("private numeric release and artifact contract", () => {
         {
           ...release,
           version,
-          files: [
-            { ...release.files[0], url: `Omnyo-Private-${version}-arm64.zip` },
-          ],
+          files: [{ ...release.files[0], url: `Omnyo-${version}-arm64.zip` }],
           omnyoPrivate: { ...release.omnyoPrivate, runtimeVersion },
         },
         baseUrl,

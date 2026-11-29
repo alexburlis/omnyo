@@ -28,7 +28,7 @@ const update: UpdateInfo & {
     protocolVersion: number;
   };
 } = {
-  path: "Omnyo-Private-0.46.2-arm64.zip",
+  path: "Omnyo-0.46.2-arm64.zip",
   sha512: "A".repeat(86) + "==",
   omnyoPrivate: {
     appId: "dev.omnyo.private",
@@ -38,7 +38,7 @@ const update: UpdateInfo & {
   },
   files: [
     {
-      url: "Omnyo-Private-0.46.2-arm64.zip",
+      url: "Omnyo-0.46.2-arm64.zip",
       sha512: "A".repeat(86) + "==",
       size: 128,
     },

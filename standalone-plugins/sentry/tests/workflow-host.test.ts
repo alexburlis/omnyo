@@ -288,7 +288,7 @@ describe("Sentry workflow host effects", () => {
     ).toThrow();
   });
 
-  it.each(["fixture/omnyo", "fixture/omnyo-private"])(
+  it.each(["fixture/omnyo", "other-owner/omnyo"])(
     "never starts a release while planning or waiting for %s",
     async (repository) => {
       const f = await fixture(undefined, repository);

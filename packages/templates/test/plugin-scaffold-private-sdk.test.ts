@@ -27,7 +27,7 @@ let artifact: PrivateSdkArtifact;
 const sdkBytes = Buffer.from("selected private SDK transport fixture");
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "omnyo-private-scaffold-"));
+  root = await mkdtemp(join(tmpdir(), "omnyo-scaffold-sdk-"));
   const directory = join(root, "sdk");
   await mkdir(directory);
   const sha256 = createHash("sha256").update(sdkBytes).digest("hex");

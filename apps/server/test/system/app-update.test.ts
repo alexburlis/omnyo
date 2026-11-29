@@ -503,7 +503,7 @@ describe("private coordinator updates", () => {
     deliveryApproved = true,
     approvedVersion = "0.46.20+private.1",
   ): Promise<string> {
-    const dataDir = await mkdtemp(join(tmpdir(), "omnyo-private-update-"));
+    const dataDir = await mkdtemp(join(tmpdir(), "omnyo-app-update-"));
     dataDirs.push(dataDir);
     const path = formatPrivateServerUpdateManifestPath(dataDir);
     await mkdir(dirname(path), { recursive: true });

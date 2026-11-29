@@ -293,7 +293,7 @@ export async function inspectDownloadedPrivateUpdate(args: {
       contents + "Resources/app.asar.unpacked/node_modules/omnyo-app/";
 
     gate = "bundle identity";
-    scratch = await mkdtemp(join(tmpdir(), "omnyo-private-update-metadata-"));
+    scratch = await mkdtemp(join(tmpdir(), "omnyo-update-metadata-"));
     const infoEntry = entries.get(infoPath);
 
     if (!infoEntry) throw new Error();

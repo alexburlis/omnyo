@@ -16,7 +16,7 @@ describe("private updater packaged cache metadata", () => {
   ] satisfies { appId: string; platform: "darwin" | "win32" }[])(
     "writes exact $appId cache ownership and replaces identical metadata idempotently",
     async ({ appId, platform }) => {
-      const root = await mkdtemp(join(tmpdir(), "omnyo-private-cache-test-"));
+      const root = await mkdtemp(join(tmpdir(), "omnyo-update-cache-test-"));
 
       try {
         await writePrivateUpdateCacheMetadata(root, appId, platform);
@@ -41,9 +41,7 @@ describe("private updater packaged cache metadata", () => {
   ] satisfies { appId: string; platform: "darwin" | "win32" }[])(
     "refuses $appId for $platform before changing cache files",
     async ({ appId, platform }) => {
-      const root = await mkdtemp(
-        join(tmpdir(), "omnyo-private-cache-refusal-"),
-      );
+      const root = await mkdtemp(join(tmpdir(), "omnyo-update-cache-refusal-"));
 
       try {
         await writeFile(join(root, "keeper"), "unknown bytes");
@@ -63,7 +61,7 @@ describe("private updater packaged cache metadata", () => {
   );
 
   it("keeps a stable staging ZIP intact when nightly resolves another digest through the real updater cache owner", async () => {
-    const root = await mkdtemp(join(tmpdir(), "omnyo-private-channel-cache-"));
+    const root = await mkdtemp(join(tmpdir(), "omnyo-channel-cache-"));
 
     try {
       const stableResources = join(root, "stable");

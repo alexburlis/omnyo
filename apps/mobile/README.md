@@ -521,8 +521,8 @@ iOS keeps its existing APNs registration behavior.
   RPC method and `omnyo push-notifications list` return only the last six token
   characters in `tokenSuffix`. A token can receive pushes but cannot read
   server data.
-- Private Omnyo iOS: the private build binds the Expo project
-  `@burlismanagement/omnyo-private` (`easProjectId` in
+- Private Omnyo iOS: the private build binds the configured Expo project
+  (`easProjectId` and `slug` in
   `plugins/ios-identity-handoff/identity-binding-v1.js`). Its iOS credentials
   hold the team APNs key for `com.omnyohq.app`. `with-private-ios` signs
   `aps-environment` `production` with the `Omnyo AppStore Push` profile.
