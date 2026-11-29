@@ -2,6 +2,7 @@ import type {
   SystemExecutionOptionsQuery,
   SystemExecutionOptionsResponse,
 } from "@omnyo/server-contract";
+import type { SdkResponseLike } from "../response.js";
 import type { OmnyoSdkTransport } from "../transport.js";
 
 export interface CreateSdkAreaArgs {
@@ -53,9 +54,9 @@ export function omitUndefined<T extends Record<string, unknown>>(
   return result;
 }
 
-export async function readOk(
+export async function readOk<TResponse extends SdkResponseLike>(
   transport: OmnyoSdkTransport,
-  responsePromise: Promise<Response>,
+  responsePromise: Promise<TResponse>,
 ): Promise<{ ok: true }> {
   await transport.readVoid(responsePromise);
 
