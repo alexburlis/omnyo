@@ -466,49 +466,9 @@ Read the installed declarations for exact current signatures.
 - `experimental_threadIndicatorCases` — shared `{ name, state, expected }`
   contract cases for core, SDK and replacement-list status tests; pair them
   with `experimental_threadIndicators.resolve(state)` from the app entrypoint
-- `makeHostResponse`
-- `makeEnvironmentResponse`
-- `makeProjectResponse`
-- `makePendingInteraction`
-- `makeAttentionQuestion`
-- `makeMessageDispatchHookContext`
-- `makePluginAgentConfigurationContext`
-- `makeQueueEntry`
-- `makeThreadIdleEvent`
-- `makeThreadResponse`
-- `makeTurnFailedEvent`
-- `createCleanupStack`
-- `createDeferred`
-- `createMemoryKv`
-- `createTempDirTracker`
-- `withStubbedStorage`
-- `CleanupStack`
-- `Deferred`
-- `TempDirTracker`
-- `CreateFakePluginHostOptions`
-- `FakeAgentToolRecord`
-- `FakeCliRecord`
-- `FakeErrorReport`
-- `FakeHttpRouteRecord`
-- `FakeLogEntry`
-- `FakeLogLevel`
-- `FakeMentionProviderRecord`
-- `FakePluginBehaviorDrivers`
-- `ExperimentalFakeHostRpcCall`
-- `FakePluginHarness`
-- `FakePluginHost`
-- `FakePluginInspectionState`
-- `FakePluginLifecycleControls`
-- `FakePluginRegistrations`
-- `FakeRealtimeSignal`
-- `FakeScheduleRecord`
-- `FakeSdkCall`
-- `FakeSdkHarness`
-- `FakeSdkOverrides`
-- `FakeServiceRecord`
-- `PublicSdkOnlyScan`
-- `PublicSdkOnlyScanOptions`
-- `PublicSdkOnlyViolation`
+- Fixtures: `makeHostResponse`, `makeEnvironmentResponse`, `makeProjectResponse`, `makePendingInteraction`, `makeAttentionQuestion`, `makeMessageDispatchHookContext`, `makePluginAgentConfigurationContext`, `makeQueueEntry`, `makeThreadIdleEvent`, `makeThreadResponse`, `makeTurnFailedEvent`
+- Helpers: `createCleanupStack`, `createDeferred`, `createMemoryKv`, `createTempDirTracker`, `withStubbedStorage`, `CleanupStack`, `Deferred`, `TempDirTracker`
+- Fake & scan types: `CreateFakePluginHostOptions`, `FakeAgentToolRecord`, `FakeCliRecord`, `FakeErrorReport`, `FakeHttpRouteRecord`, `FakeLogEntry`, `FakeLogLevel`, `FakeMentionProviderRecord`, `FakePluginBehaviorDrivers`, `ExperimentalFakeHostRpcCall`, `FakePluginHarness`, `FakePluginHost`, `FakePluginInspectionState`, `FakePluginLifecycleControls`, `FakePluginRegistrations`, `FakeRealtimeSignal`, `FakeScheduleRecord`, `FakeSdkCall`, `FakeSdkHarness`, `FakeSdkOverrides`, `FakeServiceRecord`, `PublicSdkOnlyScan`, `PublicSdkOnlyScanOptions`, `PublicSdkOnlyViolation`
 
 ## `@omnyo/plugin-sdk/testing/host`
 

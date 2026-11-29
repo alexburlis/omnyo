@@ -72,6 +72,13 @@ export default function plugin() {
       }),
     );
 
+    const secretVaultUrl = pathToFileURL(
+      resolve(
+        import.meta.dirname,
+        "../../../src/services/secret-storage/index.ts",
+      ),
+    ).href;
+
     const runtimeUrl = pathToFileURL(
       resolve(
         import.meta.dirname,
@@ -93,7 +100,7 @@ export default function plugin() {
     const script = `
 import pino from "pino";
 import { createConnection, migrate, upsertInstalledPlugin } from "@omnyo/db";
-import { openSecretVault } from "../../../src/services/secret-storage/index.js";
+import { openSecretVault } from ${JSON.stringify(secretVaultUrl)};
 import { createPluginService } from ${JSON.stringify(runtimeUrl)};
 import { createAiServiceRegistry } from ${JSON.stringify(aiRegistryUrl)};
 import { createNoopTelemetryService } from ${JSON.stringify(telemetryUrl)};
@@ -199,6 +206,13 @@ export default function plugin(api: PluginApi) {
 `,
     );
 
+    const secretVaultUrl = pathToFileURL(
+      resolve(
+        import.meta.dirname,
+        "../../../src/services/secret-storage/index.ts",
+      ),
+    ).href;
+
     const serviceUrl = pathToFileURL(
       resolve(
         import.meta.dirname,
@@ -220,7 +234,7 @@ export default function plugin(api: PluginApi) {
     const script = `
 import pino from "pino";
 import { createConnection, migrate } from "@omnyo/db";
-import { openSecretVault } from "../../../src/services/secret-storage/index.js";
+import { openSecretVault } from ${JSON.stringify(secretVaultUrl)};
 import { createPluginService } from ${JSON.stringify(serviceUrl)};
 import { createAiServiceRegistry } from ${JSON.stringify(aiRegistryUrl)};
 import { createNoopTelemetryService } from ${JSON.stringify(telemetryUrl)};
@@ -330,6 +344,13 @@ process.stdout.write(JSON.stringify(result));
 `,
     );
 
+    const secretVaultUrl = pathToFileURL(
+      resolve(
+        import.meta.dirname,
+        "../../../src/services/secret-storage/index.ts",
+      ),
+    ).href;
+
     const serviceUrl = pathToFileURL(
       resolve(
         import.meta.dirname,
@@ -353,7 +374,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import pino from "pino";
 import { createConnection, migrate } from "@omnyo/db";
-import { openSecretVault } from "../../../src/services/secret-storage/index.js";
+import { openSecretVault } from ${JSON.stringify(secretVaultUrl)};
 import { createPluginService } from ${JSON.stringify(serviceUrl)};
 import { createAiServiceRegistry } from ${JSON.stringify(aiRegistryUrl)};
 import { createNoopTelemetryService } from ${JSON.stringify(telemetryUrl)};
