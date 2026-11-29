@@ -9,6 +9,7 @@ import {
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { formatAcpModelDisplayName } from "./gemini-model-names.js";
 import type { AcpConfigOption, AcpSessionModels } from "./wire.js";
 
 export const ANTIGRAVITY_ORCHESTRATOR_MODEL_ID = "antigravity-orchestrator";
@@ -121,7 +122,7 @@ const KNOWN_ANTIGRAVITY_FALLBACK_MODELS: readonly KnownAntigravityModelSpec[] =
     },
     {
       id: "gpt-oss-120b-medium",
-      displayName: "GPT-OSS 120B (Medium)",
+      displayName: "GPT-OSS 120B",
       efforts: ["medium"],
     },
   ];
@@ -166,6 +167,7 @@ export interface AntigravityCatalogSnapshot {
 
 export interface AntigravityBuiltCatalog {
   models: AvailableModel[];
+  selectedOnlyModels: AvailableModel[];
   orchestratorOptions: ThreadSessionOption[];
   snapshot: AntigravityCatalogSnapshot;
 }
@@ -545,6 +547,30 @@ function buildOrchestratorOptionsFromCatalog(args: {
   };
 }
 
+function stripRedundantEffortSuffix(
+  displayName: string,
+  efforts: readonly ReasoningLevel[],
+): string {
+  if (efforts.length === 0) {
+    return displayName;
+  }
+
+  const parenMatch = /^(.+?)\s*\(([^()]+)\)$/u.exec(displayName);
+
+  if (!parenMatch) {
+    return displayName;
+  }
+
+  const parsedEffort =
+    PARSED_EFFORT_BY_LABEL[parenMatch[2]!.trim().toLowerCase()];
+
+  if (parsedEffort === undefined || !efforts.includes(parsedEffort)) {
+    return displayName;
+  }
+
+  return parenMatch[1]!.trim();
+}
+
 export function buildAntigravityModelCatalog(args: {
   configOptions?: readonly AcpConfigOption[] | undefined;
   sessionModels?: AcpSessionModels | undefined;
@@ -577,6 +603,7 @@ export function buildAntigravityModelCatalog(args: {
   const variantEffortsByModel = new Map<string, Set<ReasoningLevel>>();
   const variantLabelsByModel = new Map<string, Map<ReasoningLevel, string>>();
   const displayNameByModel = new Map<string, string>();
+  const orchestratorDisplayNameBySlug = new Map<string, string>();
   const orderedModelIds: string[] = [];
   const orchestratorSlugs: string[] = [];
 
@@ -584,6 +611,14 @@ export function buildAntigravityModelCatalog(args: {
     if (isAntigravityOrchestratorModelId(option.value)) {
       if (!orchestratorSlugs.includes(option.value)) {
         orchestratorSlugs.push(option.value);
+      }
+
+      if (
+        option.name !== undefined &&
+        option.name.trim() !== "" &&
+        !orchestratorDisplayNameBySlug.has(option.value)
+      ) {
+        orchestratorDisplayNameBySlug.set(option.value, option.name.trim());
       }
 
       continue;
@@ -607,6 +642,14 @@ export function buildAntigravityModelCatalog(args: {
     if (isAntigravityOrchestratorModelId(variant.modelId)) {
       if (!orchestratorSlugs.includes(variant.modelId)) {
         orchestratorSlugs.push(variant.modelId);
+      }
+
+      if (
+        variant.name !== undefined &&
+        variant.name.trim() !== "" &&
+        !orchestratorDisplayNameBySlug.has(variant.modelId)
+      ) {
+        orchestratorDisplayNameBySlug.set(variant.modelId, variant.name.trim());
       }
 
       continue;
@@ -648,6 +691,52 @@ export function buildAntigravityModelCatalog(args: {
   const models: AvailableModel[] = [];
   let orchestratorInsertionIndex = -1;
 
+  const setLabelLookupIfAbsent = (key: string, modelId: string): void => {
+    const normalized = key.toLowerCase();
+
+    if (!labelLookup.has(normalized)) {
+      labelLookup.set(normalized, { modelId, effort: undefined });
+    }
+  };
+
+  const appendRegularModel = (baseId: string): void => {
+    const rawDisplayName = displayNameByModel.get(baseId) ?? baseId;
+    const formatted = formatAcpModelDisplayName(baseId, rawDisplayName);
+
+    const efforts = [...(variantEffortsByModel.get(baseId) ?? [])].sort(
+      compareReasoningLevels,
+    );
+
+    const displayName = stripRedundantEffortSuffix(formatted, efforts);
+    const variantLabels = variantLabelsByModel.get(baseId) ?? new Map();
+
+    setLabelLookupIfAbsent(baseId, baseId);
+    setLabelLookupIfAbsent(displayName, baseId);
+
+    if (rawDisplayName !== displayName) {
+      setLabelLookupIfAbsent(rawDisplayName, baseId);
+    }
+
+    modelsById.set(baseId, {
+      id: baseId,
+      displayName,
+      efforts,
+      variantLabels,
+    });
+
+    models.push({
+      id: baseId,
+      model: baseId,
+      displayName,
+      description: "",
+      reasoningDiscovery: efforts.length > 0 ? "known" : "unknown",
+      supportedReasoningEfforts: reasoningEffortsForLevels(efforts),
+      supportedServiceTiers: [],
+      defaultReasoningEffort: defaultEffortForSupported(efforts),
+      isDefault: baseId === currentBaseId,
+    });
+  };
+
   for (const option of configValues) {
     if (isAntigravityOrchestratorModelId(option.value)) {
       if (orchestratorInsertionIndex === -1) {
@@ -657,42 +746,7 @@ export function buildAntigravityModelCatalog(args: {
       continue;
     }
 
-    const baseId = option.value;
-    const displayName = displayNameByModel.get(baseId) ?? baseId;
-
-    const efforts = [...(variantEffortsByModel.get(baseId) ?? [])].sort(
-      compareReasoningLevels,
-    );
-
-    const variantLabels = variantLabelsByModel.get(baseId) ?? new Map();
-
-    labelLookup.set(baseId.toLowerCase(), {
-      modelId: baseId,
-      effort: undefined,
-    });
-    labelLookup.set(displayName.toLowerCase(), {
-      modelId: baseId,
-      effort: undefined,
-    });
-
-    modelsById.set(baseId, {
-      id: baseId,
-      displayName,
-      efforts,
-      variantLabels,
-    });
-
-    models.push({
-      id: baseId,
-      model: baseId,
-      displayName,
-      description: "",
-      reasoningDiscovery: efforts.length > 0 ? "known" : "unknown",
-      supportedReasoningEfforts: reasoningEffortsForLevels(efforts),
-      supportedServiceTiers: [],
-      defaultReasoningEffort: defaultEffortForSupported(efforts),
-      isDefault: baseId === currentBaseId,
-    });
+    appendRegularModel(option.value);
   }
 
   for (const baseId of orderedModelIds) {
@@ -700,44 +754,11 @@ export function buildAntigravityModelCatalog(args: {
       continue;
     }
 
-    const displayName = displayNameByModel.get(baseId) ?? baseId;
-
-    const efforts = [...(variantEffortsByModel.get(baseId) ?? [])].sort(
-      compareReasoningLevels,
-    );
-
-    const variantLabels = variantLabelsByModel.get(baseId) ?? new Map();
-
-    labelLookup.set(baseId.toLowerCase(), {
-      modelId: baseId,
-      effort: undefined,
-    });
-    labelLookup.set(displayName.toLowerCase(), {
-      modelId: baseId,
-      effort: undefined,
-    });
-
-    modelsById.set(baseId, {
-      id: baseId,
-      displayName,
-      efforts,
-      variantLabels,
-    });
-
-    models.push({
-      id: baseId,
-      model: baseId,
-      displayName,
-      description: "",
-      reasoningDiscovery: efforts.length > 0 ? "known" : "unknown",
-      supportedReasoningEfforts: reasoningEffortsForLevels(efforts),
-      supportedServiceTiers: [],
-      defaultReasoningEffort: defaultEffortForSupported(efforts),
-      isDefault: baseId === currentBaseId,
-    });
+    appendRegularModel(baseId);
   }
 
   let orchestratorOptions: ThreadSessionOption[] = [];
+  const selectedOnlyModels: AvailableModel[] = [];
 
   if (orchestratorSlugs.length > 0) {
     const builtOptions = buildOrchestratorOptionsFromCatalog({
@@ -748,17 +769,19 @@ export function buildAntigravityModelCatalog(args: {
 
     orchestratorOptions = builtOptions.options;
 
+    const orchestratorDescription =
+      "Pairs independent Planner and Executor models with separate thinking efforts.";
+
     const orchestratorModel: AvailableModel = {
       id: ANTIGRAVITY_ORCHESTRATOR_MODEL_ID,
       model: ANTIGRAVITY_ORCHESTRATOR_MODEL_ID,
       displayName: "Orchestrator",
-      description:
-        "Pairs independent Planner and Executor models with separate thinking efforts.",
+      description: orchestratorDescription,
       reasoningDiscovery: "known",
       supportedReasoningEfforts: [],
       supportedServiceTiers: [],
       defaultReasoningEffort: "high",
-      isDefault: false,
+      isDefault: isAntigravityOrchestratorModelId(currentBaseId),
       sessionOptions: orchestratorOptions,
     };
 
@@ -770,10 +793,33 @@ export function buildAntigravityModelCatalog(args: {
     } else {
       models.push(orchestratorModel);
     }
+
+    for (const slug of orchestratorSlugs) {
+      if (slug === ANTIGRAVITY_ORCHESTRATOR_MODEL_ID) {
+        continue;
+      }
+
+      selectedOnlyModels.push({
+        id: slug,
+        model: slug,
+        displayName: formatAcpModelDisplayName(
+          slug,
+          orchestratorDisplayNameBySlug.get(slug),
+        ),
+        description: orchestratorDescription,
+        reasoningDiscovery: "known",
+        supportedReasoningEfforts: [],
+        supportedServiceTiers: [],
+        defaultReasoningEffort: "high",
+        isDefault: false,
+        sessionOptions: orchestratorOptions,
+      });
+    }
   }
 
   return {
     models,
+    selectedOnlyModels,
     orchestratorOptions,
     snapshot: {
       modelsById,

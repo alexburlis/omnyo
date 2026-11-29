@@ -337,7 +337,127 @@ export function resolvePermissionModeSelection({
   return permissionModes[0] ?? "auto";
 }
 
+const GEMINI_ORCHESTRATOR_PREFIX = "gemini-pro-orchestrator-";
+
+const AUTO_GEMINI_PREFIX = "auto-gemini-";
+
+const GEMINI_MODEL_PREFIX = "gemini-";
+
+const GEMINI_TRAILING_QUALIFIERS = new Set(["preview", "exp", "latest"]);
+
+const GEMINI_DATED_QUALIFIERS = new Set(["preview", "exp"]);
+
+function formatGeminiSlugToken(token: string): string {
+  if (/^\d+(?:\.\d+)*$/u.test(token)) {
+    return token;
+  }
+
+  if (/^[a-z]+$/iu.test(token)) {
+    return token.charAt(0).toUpperCase() + token.slice(1).toLowerCase();
+  }
+
+  return token;
+}
+
+function formatGeminiRestTokens(tokens: readonly string[]): string | null {
+  if (tokens.length === 0 || tokens.some((token) => token.length === 0)) {
+    return null;
+  }
+
+  const lastToken = tokens.at(-1)!;
+
+  if (
+    tokens.length >= 2 &&
+    GEMINI_TRAILING_QUALIFIERS.has(lastToken.toLowerCase())
+  ) {
+    const base = tokens.slice(0, -1).map(formatGeminiSlugToken).join(" ");
+
+    return `Gemini ${base} (${formatGeminiSlugToken(lastToken)})`;
+  }
+
+  for (let index = 1; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+
+    if (!GEMINI_DATED_QUALIFIERS.has(token.toLowerCase())) {
+      continue;
+    }
+
+    const tail = tokens.slice(index + 1);
+
+    if (
+      tail.length >= 1 &&
+      tail.length <= 3 &&
+      tail.every((part) => /^\d+$/u.test(part))
+    ) {
+      const base = tokens.slice(0, index).map(formatGeminiSlugToken).join(" ");
+
+      return `Gemini ${base} (${formatGeminiSlugToken(token)} ${tail.join("-")})`;
+    }
+  }
+
+  return `Gemini ${tokens.map(formatGeminiSlugToken).join(" ")}`;
+}
+
+function formatGeminiModelLabel(value: string): string | null {
+  const trimmed = value.trim();
+
+  if (trimmed === "" || /\s/u.test(trimmed) || trimmed.includes("/")) {
+    return null;
+  }
+
+  const lower = trimmed.toLowerCase();
+
+  if (
+    lower === "antigravity-orchestrator" ||
+    lower === "gemini-pro-orchestrator"
+  ) {
+    return "Orchestrator";
+  }
+
+  if (lower.startsWith(GEMINI_ORCHESTRATOR_PREFIX)) {
+    const variantTokens = trimmed
+      .slice(GEMINI_ORCHESTRATOR_PREFIX.length)
+      .split("-");
+
+    if (
+      variantTokens.length === 0 ||
+      variantTokens.some((token) => token.length === 0)
+    ) {
+      return null;
+    }
+
+    return `Orchestrator (${variantTokens.map(formatGeminiSlugToken).join(" ")})`;
+  }
+
+  if (lower.startsWith(AUTO_GEMINI_PREFIX)) {
+    const restTokens = trimmed.slice(AUTO_GEMINI_PREFIX.length).split("-");
+
+    if (
+      restTokens.length === 0 ||
+      restTokens.some((token) => token.length === 0)
+    ) {
+      return null;
+    }
+
+    return `Auto (Gemini ${restTokens.map(formatGeminiSlugToken).join(" ")})`;
+  }
+
+  if (lower.startsWith(GEMINI_MODEL_PREFIX)) {
+    return formatGeminiRestTokens(
+      trimmed.slice(GEMINI_MODEL_PREFIX.length).split("-"),
+    );
+  }
+
+  return null;
+}
+
 export function formatModelLabel(value: string): string {
+  const geminiLabel = formatGeminiModelLabel(value);
+
+  if (geminiLabel !== null) {
+    return geminiLabel;
+  }
+
   return value
     .split("-")
     .map((part) => {

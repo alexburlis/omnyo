@@ -79,6 +79,7 @@ import {
   type ModelSpeed,
 } from "./ModelSpeedControl";
 import { useResetPickerScroll } from "./useResetPickerScroll";
+import { formatModelLabel } from "@/hooks/thread-creation-options/selection-state";
 import { formatModelLoadErrorText } from "./model-load-error-message";
 import {
   useAppCommandContext,
@@ -446,7 +447,12 @@ export function ModelReasoningPicker({
   );
 
   const ProviderIcon = selectedProvider?.icon;
-  const selectedModelOption = modelOptions.find((m) => m.value === modelValue);
+
+  const selectedModelOption =
+    modelOptions.find((m) => m.value === modelValue) ??
+    moreModelOptions.find((m) => m.value === modelValue) ??
+    catalogModelOptions.find((m) => m.value === modelValue);
+
   const systemConfig = useSystemConfig();
 
   const serviceTiersAllowed = allowsFastServiceTier(
@@ -460,9 +466,11 @@ export function ModelReasoningPicker({
 
   const selectedModelLabel =
     selectedModelOption?.label ??
-    (systemConfig.data?.generalSettings.streamerMode !== false && modelValue
-      ? "Selected model"
-      : modelValue);
+    (modelValue
+      ? systemConfig.data?.generalSettings.streamerMode !== false
+        ? "Selected model"
+        : formatModelLabel(modelValue)
+      : "");
 
   const hasSelectedModel = selectedModelLabel.trim().length > 0;
   const selectedProviderLabel = selectedProvider?.label ?? selectedProviderId;

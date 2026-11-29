@@ -100,6 +100,7 @@ describe("antigravity orchestrator catalog and settings", () => {
     ).toEqual(["low", "medium", "high"]);
 
     const gptOss = built!.models.find((m) => m.id === "gpt-oss-120b-medium");
+    expect(gptOss?.displayName).toBe("GPT-OSS 120B");
     expect(
       gptOss?.supportedReasoningEfforts.map((e) => e.reasoningEffort),
     ).toEqual(["medium"]);
@@ -109,12 +110,132 @@ describe("antigravity orchestrator catalog and settings", () => {
     );
 
     expect(orchestrator?.displayName).toBe("Orchestrator");
+    expect(orchestrator?.isDefault).toBe(false);
     expect(orchestrator?.supportedReasoningEfforts).toEqual([]);
     expect(orchestrator?.sessionOptions?.map((o) => [o.id, o.value])).toEqual([
       [ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID, "gemini-4-neon"],
       [ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID, "xhigh"],
       [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID, "gemini-4-hydrogen"],
       [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID, "high"],
+    ]);
+
+    expect(
+      built!.selectedOnlyModels.map((m) => ({
+        id: m.id,
+        model: m.model,
+        displayName: m.displayName,
+        reasoningDiscovery: m.reasoningDiscovery,
+        supportedReasoningEfforts: m.supportedReasoningEfforts,
+        isDefault: m.isDefault,
+        optionIds: m.sessionOptions?.map((o) => o.id),
+      })),
+    ).toEqual([
+      {
+        id: "gemini-pro-orchestrator-neon",
+        model: "gemini-pro-orchestrator-neon",
+        displayName: "Orchestrator (Neon)",
+        reasoningDiscovery: "known",
+        supportedReasoningEfforts: [],
+        isDefault: false,
+        optionIds: [
+          ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID,
+          ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID,
+          ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID,
+          ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID,
+        ],
+      },
+      {
+        id: "gemini-pro-orchestrator",
+        model: "gemini-pro-orchestrator",
+        displayName: "Orchestrator (Carbon)",
+        reasoningDiscovery: "known",
+        supportedReasoningEfforts: [],
+        isDefault: false,
+        optionIds: [
+          ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID,
+          ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID,
+          ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID,
+          ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID,
+        ],
+      },
+      {
+        id: "gemini-pro-orchestrator-argon",
+        model: "gemini-pro-orchestrator-argon",
+        displayName: "Orchestrator (Argon)",
+        reasoningDiscovery: "known",
+        supportedReasoningEfforts: [],
+        isDefault: false,
+        optionIds: [
+          ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID,
+          ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID,
+          ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID,
+          ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID,
+        ],
+      },
+    ]);
+  });
+
+  it("marks unified orchestrator as default when a legacy orchestrator is current and keeps gpt-oss variant labels for settingsJson", () => {
+    const built = buildAntigravityModelCatalog({
+      configOptions: [
+        {
+          ...SAMPLE_CONFIG_OPTIONS[0]!,
+          currentValue: "gemini-pro-orchestrator-neon",
+        },
+      ],
+      sessionModels: SAMPLE_SESSION_MODELS,
+    })!;
+
+    expect(
+      built.models.find((m) => m.id === ANTIGRAVITY_ORCHESTRATOR_MODEL_ID)
+        ?.isDefault,
+    ).toBe(true);
+
+    const resolvedGptOss = resolveAntigravityOrchestratorLaunchConfig({
+      modelId: ANTIGRAVITY_ORCHESTRATOR_MODEL_ID,
+      snapshot: built.snapshot,
+      sessionOptions: {
+        [ANTIGRAVITY_ORCHESTRATOR_PLANNER_OPTION_ID]: "gpt-oss-120b-medium",
+        [ANTIGRAVITY_ORCHESTRATOR_PLANNER_EFFORT_OPTION_ID]: "medium",
+        [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_OPTION_ID]: "gpt-oss-120b-medium",
+        [ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_EFFORT_OPTION_ID]: "medium",
+      },
+    });
+
+    expect(resolvedGptOss.plannerLabel).toBe("GPT-OSS 120B (Medium)");
+    expect(JSON.parse(resolvedGptOss.settingsJson)).toEqual({
+      orchestrator: {
+        planner: "GPT-OSS 120B (Medium)",
+        executor: "GPT-OSS 120B (Medium)",
+      },
+    });
+  });
+
+  it("prettifies raw Gemini and orchestrator slugs when ACP omits human names", () => {
+    const built = buildAntigravityModelCatalog({
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: "gemini-4-neon",
+          options: [
+            { value: "gemini-4-neon" },
+            { value: "gemini-pro-orchestrator-neon" },
+            { value: "gemini-pro-orchestrator" },
+          ],
+        },
+      ],
+    })!;
+
+    expect(built.models.map((m) => [m.id, m.displayName])).toEqual([
+      ["gemini-4-neon", "Gemini 4 Neon"],
+      [ANTIGRAVITY_ORCHESTRATOR_MODEL_ID, "Orchestrator"],
+    ]);
+    expect(built.selectedOnlyModels.map((m) => [m.id, m.displayName])).toEqual([
+      ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
+      ["gemini-pro-orchestrator", "Orchestrator"],
     ]);
   });
 

@@ -5,6 +5,7 @@ import type {
   ServiceTier,
 } from "@omnyo/domain";
 import type { AcpConfigOption, AcpSessionModels } from "../wire.js";
+import { formatAcpModelDisplayName } from "../gemini-model-names.js";
 
 interface RawAgentModel {
   id: string;
@@ -222,7 +223,7 @@ export function buildModelCatalogFromConfigOptions(
     return {
       id: option.value,
       model: option.value,
-      displayName: option.name ?? option.value,
+      displayName: formatAcpModelDisplayName(option.value, option.name),
       description: readOptionDescription(option) ?? "",
       reasoningDiscovery: reasoning.reasoningDiscovery,
       supportedReasoningEfforts: reasoning.supportedReasoningEfforts,
@@ -260,7 +261,7 @@ export function buildModelCatalogFromSessionModels(
     return {
       id: model.modelId,
       model: model.modelId,
-      displayName: model.name ?? model.modelId,
+      displayName: formatAcpModelDisplayName(model.modelId, model.name),
       description: model.description ?? "",
       reasoningDiscovery: "unknown",
       supportedReasoningEfforts: [],

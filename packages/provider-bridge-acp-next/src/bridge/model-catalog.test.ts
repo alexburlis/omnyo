@@ -5,6 +5,7 @@ import {
   buildAgentModelCatalog,
   buildAcpNativeReasoningSupport,
   buildModelCatalogFromConfigOptions,
+  buildModelCatalogFromSessionModels,
   acpNativeReasoningLevelToValue,
   findAcpModelConfigOption,
   findAcpThoughtLevelConfigOption,
@@ -609,6 +610,40 @@ describe("acp configOptions model catalog", () => {
         options: [],
       }),
     ).toEqual([]);
+  });
+
+  it("prettifies raw Gemini slugs in configOptions and sessionModels when human names are absent", () => {
+    const fromConfig = buildModelCatalogFromConfigOptions({
+      id: "model",
+      category: "model",
+      type: "select",
+      options: [
+        { value: "gemini-2.5-pro" },
+        { value: "gemini-3-pro-preview", name: "gemini-3-pro-preview" },
+        { value: "auto-gemini-3" },
+      ],
+    });
+
+    expect(fromConfig.map((m) => [m.id, m.displayName])).toEqual([
+      ["gemini-2.5-pro", "Gemini 2.5 Pro"],
+      ["gemini-3-pro-preview", "Gemini 3 Pro (Preview)"],
+      ["auto-gemini-3", "Auto (Gemini 3)"],
+    ]);
+
+    const fromSession = buildModelCatalogFromSessionModels({
+      currentModelId: "gemini-2.5-pro",
+      availableModels: [
+        { modelId: "gemini-2.5-pro" },
+        { modelId: "gemini-3-pro-preview", name: "gemini-3-pro-preview" },
+        { modelId: "auto-gemini-3" },
+      ],
+    });
+
+    expect(fromSession.map((m) => [m.id, m.displayName])).toEqual([
+      ["gemini-2.5-pro", "Gemini 2.5 Pro"],
+      ["gemini-3-pro-preview", "Gemini 3 Pro (Preview)"],
+      ["auto-gemini-3", "Auto (Gemini 3)"],
+    ]);
   });
 });
 

@@ -4027,4 +4027,33 @@ describe("ModelReasoningPicker service tiers and options", () => {
     expect(onModelChange).toHaveBeenCalledTimes(1);
     expect(onSelectionChange).not.toHaveBeenCalled();
   });
+
+  it("formats an unlisted Gemini orchestrator model id when streamer mode is off", () => {
+    renderPicker({
+      modelValue: "gemini-pro-orchestrator-neon",
+      modelOptions: [],
+      streamerMode: false,
+    });
+
+    const trigger = getTrigger();
+    expect(trigger.textContent).toContain("Orchestrator");
+    expect(trigger.textContent).toContain("Neon");
+    expect(trigger.textContent).not.toContain("gemini-pro-orchestrator-neon");
+  });
+
+  it("uses the label from moreModelOptions when the active model is in moreModelOptions", () => {
+    renderPicker({
+      modelValue: "gemini-pro-orchestrator-neon",
+      modelOptions: [modelRow("gemini-4-neon", "Gemini 4 Neon")],
+      moreModelOptions: [
+        modelRow("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+      ],
+      streamerMode: false,
+    });
+
+    const trigger = getTrigger();
+    expect(trigger.textContent).toContain("Orchestrator");
+    expect(trigger.textContent).toContain("Neon");
+    expect(trigger.textContent).not.toContain("gemini-pro-orchestrator-neon");
+  });
 });

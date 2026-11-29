@@ -936,9 +936,14 @@ let cachedModelCatalog: { key: string; catalog: AgentModelCatalog } | null =
 
 const SESSION_MODEL_DISCOVERY_TTL_MS = 60_000;
 
+interface SessionDiscoveredModelCatalog {
+  models: AvailableModel[];
+  selectedOnlyModels: AvailableModel[];
+}
+
 let cachedSessionDiscoveredModels: {
   key: string;
-  models: AvailableModel[];
+  catalog: SessionDiscoveredModelCatalog;
   fetchedAt: number;
 } | null = null;
 
@@ -1191,7 +1196,7 @@ async function loadSessionDiscoveredModels(
   parameterizedModelPicker: boolean,
   selectedModel: string | undefined,
   dialectId: string | undefined,
-): Promise<AvailableModel[] | null> {
+): Promise<SessionDiscoveredModelCatalog | null> {
   const discovery = sessionModelDiscoveryQueue.then(() =>
     loadSessionDiscoveredModelsSerial(
       agent,
@@ -1214,7 +1219,7 @@ async function loadSessionDiscoveredModelsSerial(
   parameterizedModelPicker: boolean,
   selectedModel: string | undefined,
   dialectId: string | undefined,
-): Promise<AvailableModel[] | null> {
+): Promise<SessionDiscoveredModelCatalog | null> {
   const effectiveDialectId = resolveAcpDialect({
     dialectId,
     command: agent.command,
@@ -1232,7 +1237,7 @@ async function loadSessionDiscoveredModelsSerial(
     Date.now() - cachedSessionDiscoveredModels.fetchedAt <
       SESSION_MODEL_DISCOVERY_TTL_MS
   ) {
-    return cachedSessionDiscoveredModels.models;
+    return cachedSessionDiscoveredModels.catalog;
   }
 
   const childEnv = buildAcpAgentEnv({ envVars: agent.envVars });
@@ -1312,14 +1317,19 @@ async function loadSessionDiscoveredModelsSerial(
       });
 
       if (builtAntigravity) {
+        const catalog: SessionDiscoveredModelCatalog = {
+          models: builtAntigravity.models,
+          selectedOnlyModels: builtAntigravity.selectedOnlyModels,
+        };
+
         cachedAntigravityCatalog = builtAntigravity.snapshot;
         cachedSessionDiscoveredModels = {
           key,
-          models: builtAntigravity.models,
+          catalog,
           fetchedAt: Date.now(),
         };
 
-        return builtAntigravity.models;
+        return catalog;
       }
     }
 
@@ -1331,15 +1341,20 @@ async function loadSessionDiscoveredModelsSerial(
     }
 
     if (configOptionModels.length === 0) {
+      const catalog: SessionDiscoveredModelCatalog = {
+        models: sessionModels,
+        selectedOnlyModels: [],
+      };
+
       if (selectedModel === undefined) {
         cachedSessionDiscoveredModels = {
           key,
-          models: sessionModels,
+          catalog,
           fetchedAt: Date.now(),
         };
       }
 
-      return sessionModels;
+      return catalog;
     }
 
     const reasoningByModel = await discoverAcpNativeModelSupport({
@@ -1355,11 +1370,20 @@ async function loadSessionDiscoveredModelsSerial(
       reasoningByModel,
     );
 
+    const catalog: SessionDiscoveredModelCatalog = {
+      models,
+      selectedOnlyModels: [],
+    };
+
     if (selectedModel === undefined) {
-      cachedSessionDiscoveredModels = { key, models, fetchedAt: Date.now() };
+      cachedSessionDiscoveredModels = {
+        key,
+        catalog,
+        fetchedAt: Date.now(),
+      };
     }
 
-    return models;
+    return catalog;
   } catch (error) {
     process.stderr.write(
       `acp bridge: ACP-native model discovery for "${agent.command}" failed: ${
@@ -4496,20 +4520,43 @@ async function handleModelList(
     });
   }
 
-  async function sendModels(models: readonly AvailableModel[]): Promise<void> {
-    sendResult(
-      id,
-      splitPrimaryModels(
-        withDeclaredOptions(
-          applyConfiguredReasoningToModels(models, {
-            reasoningCli: params.reasoningCli,
-            nativeReasoning: params.nativeReasoning,
-          }),
-          await declaredOptions(),
-        ),
-        params.primaryModels,
+  async function sendModels(
+    models: readonly AvailableModel[],
+    extraSelectedOnlyModels: readonly AvailableModel[] = [],
+  ): Promise<void> {
+    const declared = await declaredOptions();
+
+    const split = splitPrimaryModels(
+      withDeclaredOptions(
+        applyConfiguredReasoningToModels(models, {
+          reasoningCli: params.reasoningCli,
+          nativeReasoning: params.nativeReasoning,
+        }),
+        declared,
       ),
+      params.primaryModels,
     );
+
+    const seenIds = new Set([
+      ...split.models.map((model) => model.id),
+      ...split.selectedOnlyModels.map((model) => model.id),
+    ]);
+
+    const extra = withDeclaredOptions(
+      applyConfiguredReasoningToModels(
+        extraSelectedOnlyModels.filter((model) => !seenIds.has(model.id)),
+        {
+          reasoningCli: params.reasoningCli,
+          nativeReasoning: params.nativeReasoning,
+        },
+      ),
+      declared,
+    );
+
+    sendResult(id, {
+      models: split.models,
+      selectedOnlyModels: [...split.selectedOnlyModels, ...extra],
+    });
   }
 
   const catalog = params.listCommand
@@ -4542,7 +4589,10 @@ async function handleModelList(
     : null;
 
   if (sessionDiscoveredModels) {
-    await sendModels(sessionDiscoveredModels);
+    await sendModels(
+      sessionDiscoveredModels.models,
+      sessionDiscoveredModels.selectedOnlyModels,
+    );
 
     return;
   }
