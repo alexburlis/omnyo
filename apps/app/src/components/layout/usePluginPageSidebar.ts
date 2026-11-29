@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { matchPath, useLocation } from "react-router-dom";
-import { NEEDS_YOU_PANEL, PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
+import { PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
 
 export function usePluginPageSidebar(
   appOpen: boolean,
@@ -11,9 +11,7 @@ export function usePluginPageSidebar(
   const panel = matchPath(PLUGIN_PANEL_ROUTE_PATH, pathname);
 
   const keepsSidebar =
-    (panel?.params.pluginId === "canvas" && panel.params.panelPath === "p") ||
-    (panel?.params.pluginId === NEEDS_YOU_PANEL.pluginId &&
-      panel.params.panelPath === NEEDS_YOU_PANEL.path);
+    panel?.params.pluginId === "canvas" && panel.params.panelPath === "p";
 
   const pluginPagePath = panel && !keepsSidebar ? pathname : null;
 

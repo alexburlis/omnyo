@@ -10,7 +10,8 @@ temporary connection failures, host connection loss, host daemon restarts and
 confirmed HTTP 5xx internal errors retry with
 exponential backoff, up to five total attempts. A model still at capacity after
 those attempts retries every 15 minutes until the `maximumWait` setting runs
-out. The default is `No limit`; an explicit 6-hour or 24-hour cap is preserved.
+out. The default is `No limit`; an explicit 6-hour or 24-hour cap is preserved,
+and automatic retries always stop after 10 total attempts across all providers.
 Authentication, billing, policy and rejected requests stay paused. A structured subscription-window limit with
 a reset time queues recovery after the window opens. Core continues accepted
 input or re-sends input the provider never accepted; retries preserve the selected

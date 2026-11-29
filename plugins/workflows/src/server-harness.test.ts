@@ -110,6 +110,44 @@ describe("workflows plugin", () => {
     ).toMatchObject({ ok: true });
   });
 
+  it("omits workflow tools, skills, and instructions on acp-antigravity threads", async () => {
+    const { api, harness } = createFakePluginHost({
+      pluginId: "workflows",
+      agentSkillIds: ["workflows"],
+    });
+
+    hosts.push(harness);
+    await plugin(api);
+
+    const antigravity = await harness.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({
+        provider: {
+          id: "acp-antigravity",
+          model: "gemini-4-neon",
+          capabilities: { supportsNativeUserQuestion: true },
+        },
+      }),
+    );
+
+    expect(antigravity).toEqual({ tools: [], skills: [], instructions: null });
+
+    const codex = await harness.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({
+        provider: {
+          id: "codex",
+          model: "gpt-5.4",
+          capabilities: { supportsNativeUserQuestion: false },
+        },
+      }),
+    );
+
+    expect(codex.tools.map((tool) => tool.name)).toEqual([
+      "omnyo_workflow_run",
+    ]);
+    expect(codex.skills).toEqual(["workflows"]);
+    expect(codex.instructions).toContain("omnyo_workflow_run");
+  });
+
   it(
     "runs a structured workflow asynchronously and notifies its origin",
     async () => {

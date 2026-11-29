@@ -26,7 +26,7 @@ const SECTIONS = [
     id: "waiting",
     title: "Waiting",
     description: "Comes back by itself",
-    rows: ["Chief release version", "Distill new rules"],
+    rows: ["Release version", "Check build status"],
   },
   {
     id: "ready",

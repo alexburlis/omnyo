@@ -5,7 +5,6 @@ import {
   customAcpAgentDefinition,
   formatCustomAcpProviderId,
   parseCustomAcpAgents,
-  type CustomAcpAgent,
 } from "./agents.js";
 import { acpProviderDeclaration } from "./declaration.js";
 import { KNOWN_ACP_AGENTS, RESERVED_ACP_PROVIDER_IDS } from "./known-agents.js";
@@ -405,6 +404,8 @@ describe("acpProviderDeclaration", () => {
     expect(antigravity.maintenance?.usage).toBe(false);
     expect(antigravity.maintenance?.installation).toBe(true);
     expect(antigravity.capabilities.supportsManualCompaction).toBe(true);
+    expect(antigravity.capabilities.supportsNativeUserQuestion).toBe(true);
+    expect(cursor.capabilities.supportsNativeUserQuestion).toBe(false);
     expect(antigravity.capabilities.fork).toBe("none");
     expect(antigravity.capabilities.permissionModes).toEqual([
       "accept-edits",
@@ -426,7 +427,10 @@ describe("acpProviderDeclaration", () => {
         command: "agy",
         args: ["acp"],
         env: {},
-        permissionCli: { full: ["--dangerously-skip-permissions"] },
+        permissionCli: {
+          full: ["--dangerously-skip-permissions"],
+          insertAfterArgs: 1,
+        },
         nativeReasoning: {
           configId: "thought_level",
           supportedLevels: ["low", "medium", "high", "xhigh"],

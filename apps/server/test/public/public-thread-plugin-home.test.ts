@@ -18,7 +18,7 @@ import { readJson } from "../helpers/json.js";
 import { seedThread, seedThreadFixture } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
-const PLUGIN = "chief";
+const PLUGIN = "triage";
 
 async function create(
   harness: TestAppHarness,
@@ -56,7 +56,7 @@ describe("idle plugin home chats", () => {
           idle: true,
           pluginHome: true,
           pinned: true,
-          title: "Chief",
+          title: "Triage",
           environment: { type: "reuse", environmentId: environment.id },
         },
         { [INBOX_CALLER_PLUGIN_HEADER]: PLUGIN },

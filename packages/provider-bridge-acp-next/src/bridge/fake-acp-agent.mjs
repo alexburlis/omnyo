@@ -98,6 +98,10 @@ const ignoreCancel = flag("FAKE_ACP_IGNORE_CANCEL");
 
 const resumeSession = flag("FAKE_ACP_RESUME_SESSION");
 
+const antigravitySystemPromptAppend = flag(
+  "FAKE_ACP_ANTIGRAVITY_SYSTEM_PROMPT_APPEND",
+);
+
 let sessionBusyPromptsLeft = Number(str("FAKE_ACP_SESSION_BUSY_PROMPTS", "0"));
 
 const UNPROMPTED_DELAY_MS = 150;
@@ -959,6 +963,16 @@ async function handleMessage(message) {
                 sessionCapabilities: {
                   ...(forkSession ? { fork: {} } : {}),
                   ...(resumeSession ? { resume: {} } : {}),
+                },
+              }
+            : {}),
+          ...(antigravitySystemPromptAppend
+            ? {
+                _meta: {
+                  antigravity: {
+                    tier: true,
+                    systemPrompt: { append: true },
+                  },
                 },
               }
             : {}),

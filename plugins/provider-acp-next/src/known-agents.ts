@@ -209,6 +209,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     dialect: "antigravity",
     providerInstallation: true,
     supportsManualCompaction: true,
+    supportsNativeUserQuestion: true,
     fork: "none",
     permissionModes: ["accept-edits", "auto", "full"],
     composerActions: ["plan"],
@@ -221,6 +222,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
       env: {},
       permissionCli: {
         full: ["--dangerously-skip-permissions"],
+        insertAfterArgs: 1,
       },
       nativeReasoning: {
         configId: "thought_level",

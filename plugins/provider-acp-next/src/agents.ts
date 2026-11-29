@@ -30,6 +30,7 @@ export interface AcpAgentDefinition {
   installUrl?: string;
   iconTint?: { light: string; dark: string };
   supportsManualCompaction?: boolean;
+  supportsNativeUserQuestion?: boolean;
   fork?: "none" | "tip";
   permissionModes?: PluginProviderCapabilities["permissionModes"];
   composerActions?: PluginProviderDeclaration["composerActions"];

@@ -20,6 +20,7 @@ import {
   ACP_CLIENT_PROTOCOL_VERSION,
   AcpUnsupportedProtocolVersionError,
   readAcpAgentCapabilities,
+  supportsAntigravitySystemPromptAppend,
 } from "./capabilities.js";
 
 const FAKE_AGENT_PATH = fileURLToPath(
@@ -667,5 +668,39 @@ describe("against the fake agent process", () => {
       client.request("session/new", { cwd: process.cwd(), mcpServers: [] }),
     ).resolves.toMatchObject({ sessionId: expect.any(String) });
     client.close();
+  });
+
+  it("detects Antigravity systemPrompt.append capability from agentCapabilities._meta", () => {
+    const supported = readAcpAgentCapabilities({
+      protocolVersion: ACP_CLIENT_PROTOCOL_VERSION,
+      agentCapabilities: {
+        _meta: {
+          antigravity: {
+            tier: true,
+            systemPrompt: { append: true },
+          },
+        },
+      },
+    });
+
+    const falseFlag = readAcpAgentCapabilities({
+      protocolVersion: ACP_CLIENT_PROTOCOL_VERSION,
+      agentCapabilities: {
+        _meta: {
+          antigravity: {
+            systemPrompt: { append: false },
+          },
+        },
+      },
+    });
+
+    const missingMeta = readAcpAgentCapabilities({
+      protocolVersion: ACP_CLIENT_PROTOCOL_VERSION,
+      agentCapabilities: {},
+    });
+
+    expect(supportsAntigravitySystemPromptAppend(supported)).toBe(true);
+    expect(supportsAntigravitySystemPromptAppend(falseFlag)).toBe(false);
+    expect(supportsAntigravitySystemPromptAppend(missingMeta)).toBe(false);
   });
 });

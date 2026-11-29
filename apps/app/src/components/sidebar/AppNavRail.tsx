@@ -44,13 +44,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import {
-  useCloseMobileSidebar,
-  useIsSidebarFramed,
-  useSidebar,
-} from "@/components/ui/sidebar.js";
-import { useNeedsYouRoute } from "@/components/plugin/PluginSidebarEntry";
-import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
+import { useIsSidebarFramed, useSidebar } from "@/components/ui/sidebar.js";
 import { useRouteState } from "@/hooks/useRouteState";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import {
@@ -453,15 +447,7 @@ export function AppNavRail({
   const location = useLocation();
   const navigate = useNavigate();
   const { isThreadView } = useRouteState();
-  const needsYouRoute = useNeedsYouRoute();
-  const pluginFrontendsSettled = usePluginFrontendsSettled();
 
-  const [pendingInbox, setPendingInbox] = useState<{
-    locationKey: string;
-    fallbackPath: string;
-  } | null>(null);
-
-  const closeOnMobile = useCloseMobileSidebar();
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const isFramed = useIsSidebarFramed();
   const isCompactViewport = useIsCompactViewport();
@@ -509,40 +495,7 @@ export function AppNavRail({
 
   const isThreadListShowing = isCompactViewport || isSidebarOpen;
 
-  useEffect(() => {
-    if (pendingInbox === null) return;
-
-    if (
-      pendingInbox.locationKey !== location.key ||
-      sidebarScope.kind !== "inbox"
-    ) {
-      setPendingInbox(null);
-
-      return;
-    }
-
-    if (needsYouRoute === null && !pluginFrontendsSettled) return;
-
-    setPendingInbox(null);
-    const path = needsYouRoute ?? pendingInbox.fallbackPath;
-
-    if (path === currentRoutePath) return;
-
-    if (needsYouRoute !== null) closeOnMobile();
-    void navigate(path, { state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE });
-  }, [
-    closeOnMobile,
-    currentRoutePath,
-    location.key,
-    navigate,
-    needsYouRoute,
-    pendingInbox,
-    pluginFrontendsSettled,
-    sidebarScope.kind,
-  ]);
-
   const selectScope = (scope: SidebarScope) => {
-    setPendingInbox(null);
     setSidebarScope(scope);
 
     if (!isThreadListShowing) setSidebarOpen(true);
@@ -551,29 +504,11 @@ export function AppNavRail({
       ? { path: currentRoutePath, isThread: isThreadView }
       : home.current;
 
-    if (
-      scope.kind === "inbox" &&
-      !previous.isThread &&
-      needsYouRoute === null &&
-      !pluginFrontendsSettled
-    ) {
-      setPendingInbox({
-        locationKey: location.key,
-        fallbackPath: previous.path,
-      });
+    if (previous.path === currentRoutePath) return;
 
-      return;
-    }
-
-    const openNeedsYou =
-      scope.kind === "inbox" && !previous.isThread && needsYouRoute !== null;
-
-    const path = openNeedsYou ? needsYouRoute : previous.path;
-
-    if (path === currentRoutePath) return;
-
-    if (openNeedsYou) closeOnMobile();
-    void navigate(path, { state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE });
+    void navigate(previous.path, {
+      state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
+    });
   };
 
   useIndexedAppCommandHandlers(RAIL_JUMP_APP_COMMAND_IDS, (index) => {

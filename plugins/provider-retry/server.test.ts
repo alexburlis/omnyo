@@ -14,6 +14,7 @@ import plugin from "./server.js";
 import {
   DEFAULT_MAXIMUM_WAIT_MS,
   MAX_RETRY_ATTEMPTS,
+  MAX_TOTAL_RETRY_ATTEMPTS,
   OVERLOAD_RETRY_BASE_MS,
   OVERLOAD_SLOW_RETRY_INTERVAL_MS,
   OVERLOAD_SLOW_RETRY_JITTER_MS,
@@ -440,7 +441,7 @@ describe("provider retry policy", () => {
     ).toEqual({ kind: "decline", reason: "attempts-exhausted" });
   });
 
-  it("keeps retrying a model at capacity every 15 minutes until the maximum wait", () => {
+  it("caps overload retries at MAX_TOTAL_RETRY_ATTEMPTS while honoring shorter maximum wait caps", () => {
     const evalOverload = (attemptNumber: number, random = 0) =>
       decide({
         failure: overloadedFailure({ attemptNumber }),
@@ -462,14 +463,58 @@ describe("provider retry policy", () => {
     expect(jittered.sendAt).toBeLessThan(
       NOW_MS + OVERLOAD_SLOW_RETRY_INTERVAL_MS + OVERLOAD_SLOW_RETRY_JITTER_MS,
     );
-    expect(evalOverload(MAX_RETRY_ATTEMPTS + 23).kind).toBe("retry");
-    expect(evalOverload(MAX_RETRY_ATTEMPTS + 24)).toEqual({
+    expect(evalOverload(MAX_TOTAL_RETRY_ATTEMPTS - 1).kind).toBe("retry");
+    expect(evalOverload(MAX_TOTAL_RETRY_ATTEMPTS)).toEqual({
       kind: "decline",
       reason: "attempts-exhausted",
     });
     expect(
-      decide({ failure: overloadedFailure({ attemptNumber: 500 }) }).kind,
+      decide({
+        failure: overloadedFailure({ attemptNumber: MAX_TOTAL_RETRY_ATTEMPTS }),
+      }),
+    ).toEqual({
+      kind: "decline",
+      reason: "attempts-exhausted",
+    });
+
+    const shortWaitMs = 30 * 60 * 1_000;
+    expect(slowOverloadRetryLimit(shortWaitMs)).toBe(2);
+    expect(
+      decide({
+        failure: overloadedFailure({ attemptNumber: MAX_RETRY_ATTEMPTS + 1 }),
+        maximumWaitMs: shortWaitMs,
+      }).kind,
     ).toBe("retry");
+    expect(
+      decide({
+        failure: overloadedFailure({ attemptNumber: MAX_RETRY_ATTEMPTS + 2 }),
+        maximumWaitMs: shortWaitMs,
+      }),
+    ).toEqual({
+      kind: "decline",
+      reason: "attempts-exhausted",
+    });
+  });
+
+  it("enforces MAX_TOTAL_RETRY_ATTEMPTS across direct and pooled rate-limit paths", () => {
+    const exhausted = failure({ attemptNumber: MAX_TOTAL_RETRY_ATTEMPTS });
+
+    expect(decide({ failure: exhausted })).toEqual({
+      kind: "decline",
+      reason: "attempts-exhausted",
+    });
+
+    for (const availability of [
+      { kind: "ready" as const },
+      { kind: "blocked" as const, retryAt: RESET_AT_MS },
+      { kind: "unavailable" as const, reason: "reset-unknown" as const },
+      { kind: "lookup-failed" as const },
+    ]) {
+      expect(decide({ failure: exhausted, availability })).toEqual({
+        kind: "decline",
+        reason: "attempts-exhausted",
+      });
+    }
   });
 });
 
@@ -812,7 +857,7 @@ describe("provider retry plugin", () => {
 
     await host.harness.behavior.emitThreadEvent(
       "turn.failed",
-      overloadedFailure({ attemptNumber: MAX_RETRY_ATTEMPTS + 24 }),
+      overloadedFailure({ attemptNumber: MAX_TOTAL_RETRY_ATTEMPTS }),
     );
     expect(host.retries).toHaveLength(1);
     expect(

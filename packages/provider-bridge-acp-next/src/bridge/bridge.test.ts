@@ -2734,4 +2734,144 @@ describe("acp bridge", () => {
     expect(usageResponse.error).toBeUndefined();
     expect(usageResponse.result).toEqual({ supported: false });
   }, 20_000);
+
+  it("sends instructions via _meta.antigravity.systemPrompt.append on session/new and session/resume instead of prepending to the first prompt", async () => {
+    const startLog = join(env.workspaceDir, "agy-meta-start.log");
+
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+      instructions: "  Keep edits minimal.  ",
+      permissionMode: "full",
+      agent: {
+        command: process.execPath,
+        args: [FAKE_AGENT_PATH, "acp"],
+      },
+      permissionCli: {
+        full: ["--dangerously-skip-permissions"],
+        insertAfterArgs: 2,
+      },
+      envVars: {
+        FAKE_ACP_MODEL_CONFIG: "1",
+        FAKE_ACP_AGENT_VERSION: "1.5.20",
+        FAKE_ACP_ANTIGRAVITY_SYSTEM_PROMPT_APPEND: "1",
+        FAKE_ACP_REQUEST_LOG: startLog,
+      },
+    });
+
+    await env.completeTurnWith(
+      providerThreadId,
+      "echo-argv",
+      executionOptions({ permissionMode: "full" }),
+    );
+
+    const startRequests = loggedAcpRequests(startLog);
+    const sessionNew = startRequests.find((r) => r.method === "session/new");
+
+    const firstPrompt = startRequests.find(
+      (r) => r.method === "session/prompt",
+    );
+
+    expect(sessionNew?.params).toMatchObject({
+      _meta: {
+        antigravity: {
+          systemPrompt: {
+            append: "Keep edits minimal.",
+          },
+        },
+      },
+    });
+    expect(firstPrompt?.params).toMatchObject({
+      prompt: [{ type: "text", text: "echo-argv" }],
+    });
+
+    const argv = (env.agentMessageTexts().at(-1) ?? "")
+      .replace(/^argv:/u, "")
+      .split(" ");
+
+    const acpIndex = argv.indexOf("acp");
+    const skipIndex = argv.indexOf("--dangerously-skip-permissions");
+    expect(acpIndex).toBeGreaterThan(-1);
+    expect(skipIndex).toBe(acpIndex + 1);
+
+    await env.stopThread(providerThreadId);
+
+    const resumeLog = join(env.workspaceDir, "agy-meta-resume.log");
+
+    const resumeRes = await env.rawRequest("thread/resume", {
+      threadId: "thr_agy_meta_resume",
+      providerThreadId,
+      cwd: env.workspaceDir,
+      instructionMode: "append",
+      options: executionOptions({
+        instructions: "Resume instructions",
+        providerOptions: launchProviderOptions({
+          dialectId: "antigravity",
+          envVars: {
+            FAKE_ACP_MODEL_CONFIG: "1",
+            FAKE_ACP_AGENT_VERSION: "1.5.20",
+            FAKE_ACP_ANTIGRAVITY_SYSTEM_PROMPT_APPEND: "1",
+            FAKE_ACP_RESUME_SESSION: "1",
+            FAKE_ACP_REQUEST_LOG: resumeLog,
+          },
+        }),
+      }),
+    });
+
+    expect(resumeRes.error).toBeUndefined();
+
+    const resumeRequests = loggedAcpRequests(resumeLog);
+
+    const sessionResume = resumeRequests.find(
+      (r) => r.method === "session/resume",
+    );
+
+    expect(sessionResume?.params).toMatchObject({
+      _meta: {
+        antigravity: {
+          systemPrompt: {
+            append: "Resume instructions",
+          },
+        },
+      },
+    });
+
+    await env.rawRequest("thread/stop", {
+      threadId: "thr_agy_meta_resume",
+      providerThreadId,
+      intent: "release",
+      activeTurnId: null,
+    });
+
+    const fallbackLog = join(env.workspaceDir, "acp-fallback-start.log");
+
+    const fallback = await env.startThread({
+      instructions: "Fallback instructions",
+      envVars: {
+        FAKE_ACP_REQUEST_LOG: fallbackLog,
+      },
+    });
+
+    await env.completeTurnWith(fallback.providerThreadId, "hello");
+
+    const fallbackRequests = loggedAcpRequests(fallbackLog);
+
+    const fallbackNew = fallbackRequests.find(
+      (r) => r.method === "session/new",
+    );
+
+    const fallbackPrompt = fallbackRequests.find(
+      (r) => r.method === "session/prompt",
+    );
+
+    expect(fallbackNew?.params?._meta).toBeUndefined();
+    expect(fallbackPrompt?.params).toMatchObject({
+      prompt: [
+        {
+          type: "text",
+          text: "<system_instructions>\nFallback instructions\n</system_instructions>",
+        },
+        { type: "text", text: "hello" },
+      ],
+    });
+  }, 20_000);
 });

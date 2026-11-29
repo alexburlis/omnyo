@@ -3,10 +3,10 @@ Keep threads moving when a provider is overloaded or your subscription window is
 ## What you get
 
 - Automatic retry after a provider overload, with a short delay that doubles on each attempt.
-- A retry every 15 minutes while the model stays at capacity, until the maximum automatic wait runs out.
+- A retry every 15 minutes while the model stays at capacity, until the maximum automatic wait or the 10-attempt limit is reached.
 - Automatic retry after a subscription limit, timed to the reset the provider reports.
 - A queued message card on the thread that you can send now or cancel.
-- Four quick retries for transient connections, followed by slow availability checks for exhausted accounts and models at capacity.
+- Four quick retries for transient connections, followed by slow availability checks for exhausted accounts and models at capacity, capped at 10 total attempts across all providers.
 
 ## How it works
 
@@ -14,7 +14,7 @@ The plugin reacts to each failed turn. It retries overload errors, subscription-
 
 ## Settings
 
-- `Maximum automatic wait` (6 hours, 24 hours, or no limit; default no limit): skip a retry when the reset is farther away than this, and stop the 15-minute capacity retries after about this long.
+- `Maximum automatic wait` (6 hours, 24 hours, or no limit; default no limit): skip a retry when the reset is farther away than this, and stop the 15-minute capacity retries after about this long. Regardless of this setting, automatic retries stop after 10 total attempts across all providers.
 
 ## CLI
 

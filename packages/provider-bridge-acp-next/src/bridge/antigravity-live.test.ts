@@ -30,6 +30,7 @@ const ANTIGRAVITY_LAUNCH_SPEC = {
   env: {},
   permissionCli: {
     full: ["--dangerously-skip-permissions"],
+    insertAfterArgs: 1,
   },
   nativeReasoning: {
     configId: "thought_level",

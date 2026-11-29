@@ -33,7 +33,7 @@ describe("Marketplace storefront", () => {
     ).toEqual({});
     expect(
       filterMarketplaceItems(marketplaceItems, { source: "omnyo" }),
-    ).toHaveLength(18);
+    ).toHaveLength(17);
     expect(
       filterMarketplaceItems(marketplaceItems, {
         source: "github",

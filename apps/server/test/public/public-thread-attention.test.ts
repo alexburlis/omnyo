@@ -815,7 +815,7 @@ describe("child chat questions", () => {
   );
 });
 
-const CHIEF = { [INBOX_CALLER_PLUGIN_HEADER]: "chief" };
+const TRIAGE = { [INBOX_CALLER_PLUGIN_HEADER]: "triage" };
 
 const delegation = {
   ruleId: "rule_layout",
@@ -907,7 +907,7 @@ describe("delegated answers", () => {
           answer: { selected: ["a"] },
           delegation,
         },
-        CHIEF,
+        TRIAGE,
       );
 
       expect(delegated.status, JSON.stringify(delegated.body)).toBe(200);
@@ -978,10 +978,10 @@ describe("delegated answers", () => {
           answer: { selected: ["a"] },
           delegation,
         },
-        CHIEF,
+        TRIAGE,
       );
 
-      const plugin = { kind: "plugin", pluginId: "chief", ...delegation };
+      const plugin = { kind: "plugin", pluginId: "triage", ...delegation };
 
       expect(answered.status, JSON.stringify(answered.body)).toBe(200);
       expect(
@@ -998,11 +998,11 @@ describe("delegated answers", () => {
         systemMessageKind: "external-message",
         systemMessageSubject: {
           kind: "message-source",
-          source: { kind: "plugin", pluginId: "chief" },
+          source: { kind: "plugin", pluginId: "triage" },
         },
       });
       expect(JSON.stringify(request.input)).toContain(
-        "by the chief plugin under its rule rule_layout",
+        "by the triage plugin under its rule rule_layout",
       );
       expect(JSON.stringify(request.input)).toContain(
         "does not authorize any effect that needs the owner's approval",
@@ -1029,7 +1029,7 @@ describe("delegated answers", () => {
           answer: { selected: ["a"] },
           delegation,
         },
-        CHIEF,
+        TRIAGE,
       );
 
       expect(refused).toMatchObject({
@@ -1060,7 +1060,7 @@ describe("delegated answers", () => {
           })),
           delegation,
         },
-        CHIEF,
+        TRIAGE,
       );
 
       expect(refused).toMatchObject({
@@ -1093,7 +1093,7 @@ describe("delegated answers", () => {
         answer: { selected: ["a"] },
       };
 
-      expect(await command(harness, thread.id, answer, CHIEF)).toMatchObject({
+      expect(await command(harness, thread.id, answer, TRIAGE)).toMatchObject({
         status: 400,
         body: { code: "invalid_request" },
       });
@@ -1126,7 +1126,7 @@ describe("delegated answers", () => {
           [INBOX_CALLER_THREAD_HEADER]: other.id,
         }),
       ).toMatchObject({ status: 403, body: { code: "owner_only" } });
-      expect(await command(harness, thread.id, update, CHIEF)).toMatchObject({
+      expect(await command(harness, thread.id, update, TRIAGE)).toMatchObject({
         status: 403,
         body: { code: "owner_only" },
       });
@@ -1160,7 +1160,7 @@ describe("delegated answers", () => {
             harness,
             thread.id,
             { action, id: unmarked.id, revision: unmarked.revision },
-            CHIEF,
+            TRIAGE,
           ),
         ).toMatchObject({ status: 403, body: { code: "owner_only" } });
         expect(
@@ -1169,7 +1169,7 @@ describe("delegated answers", () => {
               harness,
               thread.id,
               { action, id: marked.id, revision: marked.revision },
-              CHIEF,
+              TRIAGE,
             )
           ).status,
         ).toBe(200);

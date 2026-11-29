@@ -131,6 +131,20 @@ function decodeImplementation(value: unknown): AcpAgentImplementation | null {
   return implementation;
 }
 
+export function supportsAntigravitySystemPromptAppend(
+  capabilities: AcpAgentCapabilities,
+): boolean {
+  const antigravity = capabilities.meta["antigravity"];
+
+  if (!isJsonObject(antigravity)) {
+    return false;
+  }
+
+  const systemPrompt = antigravity["systemPrompt"];
+
+  return isJsonObject(systemPrompt) && systemPrompt["append"] === true;
+}
+
 export function readAcpAgentCapabilities(
   initializeResult: unknown,
 ): AcpAgentCapabilities {

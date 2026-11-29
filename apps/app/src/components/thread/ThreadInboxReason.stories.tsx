@@ -134,7 +134,7 @@ const now = Date.now();
 const releaseWaits: InboxWaitView[] = [
   wait({
     id: "release",
-    forText: "Chief release version and updater offer",
+    forText: "Release version and updater offer",
     conditions: [
       {
         key: "chat:thr_story_release",
@@ -147,15 +147,14 @@ const releaseWaits: InboxWaitView[] = [
   wait({
     id: "distill",
     kind: "check",
-    forText:
-      "Loop: Run omnyo chief distill, then summarize any new Rule? proposals",
+    forText: "Loop: Run nightly CI check, then summarize any new failures",
     nextCheckAt: now + 40 * MINUTE,
     checkCount: 3,
     conditions: [
       {
         key: "check",
         kind: "check",
-        label: "omnyo chief distill",
+        label: "nightly CI check",
         met: false,
       },
     ],
@@ -186,13 +185,13 @@ export function Overview() {
           inboxEntry={entry({
             reason: {
               kind: "wait",
-              text: "Chief release version and updater offer",
+              text: "Release version and updater offer",
               threadId: THREAD_ID,
             },
             waiting: {
               group: "comes-back",
               kind: "check",
-              reason: "Chief release version and updater offer",
+              reason: "Release version and updater offer",
               waitId: "release",
               returnAt: now + 3 * 60 * MINUTE,
               checkAt: now + 40 * MINUTE,

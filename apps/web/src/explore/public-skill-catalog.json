@@ -335,29 +335,6 @@
     "summary": "Design durable recurring workflows with finite actions, explicit transitions, correlated events, and safe recovery from uncertain outcomes."
   },
   {
-    "slug": "fastloop-verification",
-    "title": "FastLoop Verification",
-    "category": "Testing & security",
-    "publisher": "Omnyo",
-    "license": "MIT",
-    "keywords": [
-      "specify",
-      "compatible",
-      "portable",
-      "manual",
-      "path",
-      "evaluate",
-      "available",
-      "runtime",
-      "public"
-    ],
-    "source": "omnyo",
-    "sourceUrl": "https://omnyohq.com/skills/omnyo/fastloop-verification/1.0.0/SKILL.md",
-    "revision": "1.0.0",
-    "sha256": "a91d592a544bf8a13f388289b0745d9f25d1d8b032844f2ffc77f26c82d608fe",
-    "summary": "Specify browser checks and evaluate FastLoop verification evidence, with a portable manual path when no compatible public runtime is available."
-  },
-  {
     "slug": "feature-map-testing",
     "title": "Feature Map Testing",
     "category": "Testing & security",

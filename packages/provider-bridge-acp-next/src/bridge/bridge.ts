@@ -111,7 +111,10 @@ import {
   type AcpAgentRequestResponder,
 } from "./agent-connection.js";
 import { buildAcpAgentEnv } from "./agent-env.js";
-import type { AcpAgentCapabilities } from "../client/capabilities.js";
+import {
+  supportsAntigravitySystemPromptAppend,
+  type AcpAgentCapabilities,
+} from "../client/capabilities.js";
 import {
   createAcpSessionModel,
   type AcpSessionModel,
@@ -961,6 +964,25 @@ async function startAgentSession(
   }
 }
 
+function buildSessionSetupMeta(
+  instructions: string | undefined,
+  capabilities: AcpAgentCapabilities,
+): Record<string, unknown> | undefined {
+  const trimmed = instructions?.trim();
+
+  if (!trimmed || !supportsAntigravitySystemPromptAppend(capabilities)) {
+    return undefined;
+  }
+
+  return {
+    antigravity: {
+      systemPrompt: {
+        append: trimmed,
+      },
+    },
+  };
+}
+
 function sessionReleasedDuringConstruction(appThreadId: string): Error {
   return new Error(
     `ACP session for thread "${appThreadId}" was released during construction`,
@@ -1144,6 +1166,16 @@ async function startAgentSessionWhilePending(
       env: childEnv,
       capabilities,
     });
+
+    const sessionSetupMeta = buildSessionSetupMeta(
+      params.instructions,
+      capabilities,
+    );
+
+    if (sessionSetupMeta !== undefined) {
+      session.pendingInstructions = undefined;
+    }
+
     session.supportsImageInput = capabilities.prompt.image;
     const supportsLoadSession = capabilities.session.load;
     const supportsFork = capabilities.session.fork;
@@ -1188,6 +1220,9 @@ async function startAgentSessionWhilePending(
           sessionId: request.sourceProviderThreadId,
           cwd: params.cwd,
           mcpServers,
+          ...(sessionSetupMeta === undefined
+            ? {}
+            : { _meta: sessionSetupMeta }),
         },
         resultSchema: acpSessionForkResultSchema,
         timeoutMs: ACP_SESSION_SETUP_TIMEOUT_MS,
@@ -1227,6 +1262,9 @@ async function startAgentSessionWhilePending(
               sessionId: request.resumeProviderThreadId,
               cwd: params.cwd,
               mcpServers,
+              ...(sessionSetupMeta === undefined
+                ? {}
+                : { _meta: sessionSetupMeta }),
             },
             resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
             timeoutMs: ACP_SESSION_SETUP_TIMEOUT_MS,
@@ -1272,7 +1310,13 @@ async function startAgentSessionWhilePending(
 
       const newSession = await connection.request({
         method: "session/new",
-        params: { cwd: params.cwd, mcpServers },
+        params: {
+          cwd: params.cwd,
+          mcpServers,
+          ...(sessionSetupMeta === undefined
+            ? {}
+            : { _meta: sessionSetupMeta }),
+        },
         resultSchema: acpSessionNewResultSchema,
         timeoutMs: ACP_SESSION_SETUP_TIMEOUT_MS,
       });

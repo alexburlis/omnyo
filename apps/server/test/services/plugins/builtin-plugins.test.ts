@@ -847,8 +847,8 @@ describe("builtin plugin reconciliation", () => {
     ]);
   });
 
-  it("includes Chief and Chat Topics disabled when their companion bundles are present", async () => {
-    const names = ["chief", "chat-topics"];
+  it("includes Chat Topics disabled when its companion bundle is present", async () => {
+    const names = ["chat-topics"];
 
     const { sourceModuleDir } = await writePackagedBuiltinSource(
       workDir,

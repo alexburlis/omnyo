@@ -8,8 +8,6 @@ import {
   experimental_useSidebarThreadSplit,
   experimental_useAppNavigate,
   experimental_useProjectSidebarItems,
-  UrlLink,
-  useSdk,
   useSidebarThreadDraft,
   useSidebarThreadShortcut,
 } from "@omnyo/plugin-sdk/app";
@@ -495,50 +493,6 @@ function ViewToggle({ view, onChange }: { view: ViewMode; onChange: (view: ViewM
         Inbox
       </button>
     </div>
-  );
-}
-
-const CHIEF_PLUGIN_ID = "chief";
-
-function SwipeThrough() {
-  const sdk = useSdk();
-  const [running, setRunning] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-
-    const check = () => {
-      sdk.plugins.list().then(
-        ({ plugins }) => {
-          if (live)
-            setRunning(
-              plugins.some(
-                (plugin) => plugin.id === CHIEF_PLUGIN_ID && plugin.status === "running",
-              ),
-            );
-        },
-        () => {
-          if (live) setRunning(false);
-        },
-      );
-    };
-
-    check();
-    window.addEventListener("focus", check);
-
-    return () => {
-      live = false;
-      window.removeEventListener("focus", check);
-    };
-  }, [sdk]);
-
-  if (!running) return null;
-
-  return (
-    <UrlLink href={`/plugins/${CHIEF_PLUGIN_ID}/home`} className="ct-toggle-button">
-      <Icon name="Layers" aria-hidden className="size-3.5" />
-      Swipe through
-    </UrlLink>
   );
 }
 
@@ -1083,7 +1037,6 @@ function ChatList(props: PluginThreadListProps) {
           {showToolbar ? (
             <div ref={toolbarRef} className="ct-toolbar">
               {scope === null ? <ViewToggle view={view} onChange={changeView} /> : null}
-              {scope === null && view === "inbox" ? <SwipeThrough /> : null}
             </div>
           ) : null}
           {tagState.failed ? (

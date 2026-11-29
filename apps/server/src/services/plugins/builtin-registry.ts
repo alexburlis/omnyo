@@ -268,7 +268,6 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
 
 const DISABLED_BY_DEFAULT_PLUGIN_IDS: ReadonlySet<string> = new Set([
   "chat-topics",
-  "chief",
 ]);
 
 export function isBundledPluginEnabledByDefault(

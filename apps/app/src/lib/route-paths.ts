@@ -85,8 +85,6 @@ export const SKILLS_PANEL = {
   path: "browse",
 } as const;
 
-export const NEEDS_YOU_PANEL = { pluginId: "chief", path: "home" } as const;
-
 export function getPluginPanelRoutePluginId(pathname: string): string | null {
   return matchPath(PLUGIN_PANEL_ROUTE_PATH, pathname)?.params.pluginId ?? null;
 }

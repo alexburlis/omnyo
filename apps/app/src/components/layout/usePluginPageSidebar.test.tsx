@@ -15,7 +15,6 @@ const routes = [
   "/plugins/canvas/p",
   "/plugins/canvas/p/project/h",
   "/plugins/canvas/p/project/s/section",
-  "/plugins/chief/home",
 ];
 
 function SidebarState({ initiallyOpen }: { initiallyOpen: boolean }) {
@@ -82,7 +81,7 @@ describe("plugin page sidebar", () => {
   });
 
   it.each([true, false])(
-    "keeps the %s chat sidebar preference on Canvas and Needs you routes",
+    "keeps the %s chat sidebar preference on Canvas routes",
     (initiallyOpen) => {
       render(
         <MemoryRouter>

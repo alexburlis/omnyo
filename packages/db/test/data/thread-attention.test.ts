@@ -1083,7 +1083,7 @@ describe("question answerer", () => {
 
       const plugin = {
         kind: "plugin",
-        pluginId: "chief",
+        pluginId: "triage",
         ruleId: "rule_layout",
         reason: "The owner always picks the compact layout",
       };

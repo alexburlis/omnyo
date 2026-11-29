@@ -21,7 +21,7 @@ function Page() {
 
 const panel = {
   id: "home",
-  title: "Chief",
+  title: "Triage",
   icon: "Diamond",
   path: "home",
   component: Page,
@@ -40,7 +40,7 @@ function register(
       sidebarEntries: [
         {
           id,
-          title: "Chief",
+          title: "Triage",
           icon: "Diamond",
           panel: "home",
           tooltip: "What your chats need from you, across all projects",
@@ -51,12 +51,12 @@ function register(
   );
 }
 
-function renderEntry(path = "/", scope: "inbox" | "project" = "inbox") {
+function renderEntry(path = "/") {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <TooltipProvider>
         <SidebarProvider framed={false}>
-          <PluginSidebarEntry scope={scope} />
+          <PluginSidebarEntry />
         </SidebarProvider>
       </TooltipProvider>
     </MemoryRouter>,
@@ -71,28 +71,9 @@ afterEach(() => {
 });
 
 describe("PluginSidebarEntry", () => {
-  it("places Chief's Needs you entry under Inbox and keeps it out of project sidebars", () => {
-    register("chief", undefined, [panel], "chief");
-    const inbox = renderEntry();
-
-    expect(
-      screen
-        .getByRole("group", { name: "Inbox" })
-        .querySelector("a")
-        ?.getAttribute("href"),
-    ).toBe("/plugins/chief/home");
-
-    inbox.unmount();
-    renderEntry("/", "project");
-
-    expect(screen.queryByRole("group", { name: "Inbox" })).toBeNull();
-    expect(screen.queryByTestId("sidebar-entry")).toBeNull();
-  });
-
-  it("allows another plugin's sidebar entry in project scope", () => {
-    register("chief", undefined, [panel], "chief");
+  it("renders a plugin's sidebar entry", () => {
     register("example");
-    renderEntry("/", "project");
+    renderEntry();
 
     expect(screen.getByTestId("sidebar-entry").getAttribute("href")).toBe(
       "/plugins/example/home",
@@ -100,18 +81,18 @@ describe("PluginSidebarEntry", () => {
   });
 
   it("renders the label without a dot while idle or loading", () => {
-    register("chief", () => null);
+    register("example", () => null);
     renderEntry();
 
     const row = screen.getByTestId("sidebar-entry");
 
-    expect(row.textContent).toBe("Chief");
-    expect(row.getAttribute("href")).toBe("/plugins/chief/home");
+    expect(row.textContent).toBe("Triage");
+    expect(row.getAttribute("href")).toBe("/plugins/example/home");
     expect(screen.queryByTestId("sidebar-entry-dot")).toBeNull();
   });
 
   it("shows a toned dot and never a number", () => {
-    register("chief", () => ({
+    register("example", () => ({
       dot: "failed",
       tooltip: "3 to decide",
       state: null,
@@ -128,20 +109,22 @@ describe("PluginSidebarEntry", () => {
   });
 
   it("shows Paused before the dot and an error mark instead of it", () => {
-    register("chief", () => ({
+    register("example", () => ({
       dot: "attention",
       tooltip: null,
       state: "paused",
     }));
     renderEntry();
-    expect(screen.getByTestId("sidebar-entry").textContent).toBe("ChiefPaused");
+    expect(screen.getByTestId("sidebar-entry").textContent).toBe(
+      "TriagePaused",
+    );
     expect(screen.getByTestId("sidebar-entry-dot")).toBeTruthy();
   });
 
   it("keeps the row with an error mark when the status hook throws", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    register("chief", () => {
+    register("example", () => {
       throw new Error("boom");
     });
     renderEntry();
@@ -153,15 +136,15 @@ describe("PluginSidebarEntry", () => {
   });
 
   it("marks the row current while its page is open", () => {
-    register("chief");
-    renderEntry("/plugins/chief/home");
+    register("example");
+    renderEntry("/plugins/example/home");
     expect(
       screen.getByTestId("sidebar-entry").getAttribute("aria-current"),
     ).toBe("page");
   });
 
   it("ignores an entry whose panel is not registered by the same plugin", () => {
-    register("chief", undefined, []);
+    register("example", undefined, []);
     renderEntry();
     expect(screen.queryByTestId("sidebar-entry")).toBeNull();
   });
@@ -172,10 +155,10 @@ describe("createSidebarNavigationRows", () => {
     const rows = createSidebarNavigationRows([
       {
         chrome: {
-          pluginId: "chief",
+          pluginId: "example",
           id: "home",
           path: "home",
-          title: "Chief",
+          title: "Triage",
           icon: "Diamond",
           sidebarEntry: true,
         },

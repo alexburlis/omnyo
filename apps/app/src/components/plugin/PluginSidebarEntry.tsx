@@ -15,11 +15,7 @@ import {
   type ExperimentalSidebarEntrySlot,
   type PluginNavPanelSlot,
 } from "@/lib/plugin-slots";
-import { getPluginPanelRoutePath, NEEDS_YOU_PANEL } from "@/lib/route-paths";
-import {
-  useSidebarScope,
-  type SidebarScope,
-} from "@/components/sidebar/sidebarScope";
+import { getPluginPanelRoutePath } from "@/lib/route-paths";
 import { PluginIcon } from "./PluginIcon";
 import { PluginSlotMount } from "./PluginSlotMount";
 
@@ -29,22 +25,11 @@ const IDLE_STATUS: ExperimentalSidebarEntryStatus = {
   state: null,
 };
 
-function isInboxEntry(entry: ExperimentalSidebarEntrySlot): boolean {
-  return (
-    entry.pluginId === NEEDS_YOU_PANEL.pluginId &&
-    entry.id === NEEDS_YOU_PANEL.pluginId &&
-    entry.panel === NEEDS_YOU_PANEL.path
-  );
-}
-
 export function resolveSidebarEntry(
   sidebarEntries: readonly ExperimentalSidebarEntrySlot[],
   navPanels: readonly PluginNavPanelSlot[],
-  scope: SidebarScope["kind"],
 ): { entry: ExperimentalSidebarEntrySlot; panel: PluginNavPanelSlot } | null {
   for (const entry of sidebarEntries) {
-    if (scope !== "inbox" && isInboxEntry(entry)) continue;
-
     const panel = navPanels.find(
       (candidate) =>
         candidate.pluginId === entry.pluginId && candidate.id === entry.panel,
@@ -54,23 +39,6 @@ export function resolveSidebarEntry(
   }
 
   return null;
-}
-
-export function useNeedsYouRoute(): string | null {
-  const { sidebarEntries, navPanels } = usePluginSlots();
-
-  const match = resolveSidebarEntry(
-    sidebarEntries.filter(isInboxEntry),
-    navPanels,
-    "inbox",
-  );
-
-  return match
-    ? getPluginPanelRoutePath({
-        pluginId: match.panel.pluginId,
-        path: match.panel.path,
-      })
-    : null;
 }
 
 function SidebarEntryRow({
@@ -166,17 +134,12 @@ function SidebarEntryStatusRow({
   return <SidebarEntryRow entry={entry} to={to} status={status} />;
 }
 
-function ResolvedPluginSidebarEntry({
-  scope,
-}: {
-  scope: SidebarScope["kind"];
-}) {
+export const PluginSidebarEntry = memo(function PluginSidebarEntry() {
   const { sidebarEntries, navPanels } = usePluginSlots();
-  const resolved = resolveSidebarEntry(sidebarEntries, navPanels, scope);
+  const resolved = resolveSidebarEntry(sidebarEntries, navPanels);
 
   if (resolved === null) return null;
   const { entry, panel } = resolved;
-  const inInbox = isInboxEntry(entry);
 
   const to = getPluginPanelRoutePath({
     pluginId: panel.pluginId,
@@ -184,16 +147,7 @@ function ResolvedPluginSidebarEntry({
   });
 
   return (
-    <div
-      className="px-2 pb-1"
-      role={inInbox ? "group" : undefined}
-      aria-label={inInbox ? "Inbox" : undefined}
-    >
-      {inInbox ? (
-        <div className="px-2 pb-1 text-xs font-medium text-sidebar-foreground/70">
-          Inbox
-        </div>
-      ) : null}
+    <div className="px-2 pb-1">
       <PluginSlotMount
         key={`${entry.pluginId}/${entry.id}/${entry.generation}`}
         pluginId={entry.pluginId}
@@ -215,22 +169,4 @@ function ResolvedPluginSidebarEntry({
       </PluginSlotMount>
     </div>
   );
-}
-
-function ScopedPluginSidebarEntry() {
-  const sidebarScope = useSidebarScope();
-
-  return <ResolvedPluginSidebarEntry scope={sidebarScope.kind} />;
-}
-
-export const PluginSidebarEntry = memo(function PluginSidebarEntry({
-  scope,
-}: {
-  scope?: SidebarScope["kind"];
-} = {}) {
-  if (scope === undefined) {
-    return <ScopedPluginSidebarEntry />;
-  }
-
-  return <ResolvedPluginSidebarEntry scope={scope} />;
 });

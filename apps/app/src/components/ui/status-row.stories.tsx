@@ -72,7 +72,7 @@ export function Overview() {
         <StatusList label="Waits">
           <StatusRow
             tone="pending"
-            title="Chief release version and updater offer"
+            title="Release version and updater offer"
             status="Waiting for a chat"
             detail="Comes back here when that chat reports a result."
             actions={
@@ -83,7 +83,7 @@ export function Overview() {
           />
           <StatusRow
             tone="neutral"
-            title="Run omnyo chief distill, then summarize any new rule"
+            title="Run nightly CI check, then summarize any new failures"
             status="Repeats"
             meta={["every 30 min", "next at 14:30"]}
             actions={

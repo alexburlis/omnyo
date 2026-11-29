@@ -1173,17 +1173,6 @@
       ],
       "outputs": [".vitest-report/**"]
     },
-    "omnyo-plugin-chief#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-chief#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "outputs": [".vitest-report/**"]
-    },
     "omnyo-plugin-chime-local#typecheck": {
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
@@ -1328,17 +1317,6 @@
       "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
     },
     "omnyo-plugin-environment-temporary-copy#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "outputs": [".vitest-report/**"]
-    },
-    "omnyo-plugin-fastloop#typecheck": {
-      "dependsOn": ["@omnyo/plugin-sdk#build:types", "topo"]
-    },
-    "omnyo-plugin-fastloop#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",

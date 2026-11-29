@@ -11,6 +11,8 @@ export const OVERLOAD_RETRY_BASE_MS = 5_000;
 
 export const MAX_RETRY_ATTEMPTS = 5;
 
+export const MAX_TOTAL_RETRY_ATTEMPTS = 10;
+
 export const OVERLOAD_SLOW_RETRY_INTERVAL_MS = 15 * 60 * 1_000;
 
 export const OVERLOAD_SLOW_RETRY_JITTER_MS = 60_000;
@@ -175,6 +177,10 @@ function decideOverloadRetry(input: RetryPolicyInput): RetryDecision {
 
 export function decideRetry(input: RetryPolicyInput): RetryDecision {
   const { failure } = input;
+
+  if (failure.attemptNumber >= MAX_TOTAL_RETRY_ATTEMPTS) {
+    return { kind: "decline", reason: "attempts-exhausted" };
+  }
 
   if (failure.errorInfo?.category === "overloaded")
     return decideOverloadRetry(input);

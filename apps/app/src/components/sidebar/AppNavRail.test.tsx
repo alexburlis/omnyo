@@ -56,7 +56,6 @@ import {
   getPluginPanelRoutePath,
   getThreadRoutePath,
   isPluginsRoutePath,
-  NEEDS_YOU_PANEL,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
 import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/plugins";
@@ -214,8 +213,6 @@ const PROJECT_TILES = ["One", "Empty", "Personal", "Add project"];
 
 const CANVAS_PATH = getPluginPanelRoutePath({ pluginId: "canvas", path: "p" });
 
-const NEEDS_YOU_PATH = getPluginPanelRoutePath(NEEDS_YOU_PANEL);
-
 function registerCanvas() {
   setPluginSlotRegistrations(
     "canvas",
@@ -227,32 +224,6 @@ function registerCanvas() {
           icon: "GridView",
           path: "p",
           component: () => null,
-        },
-      ],
-    }),
-  );
-}
-
-function registerNeedsYou() {
-  setPluginSlotRegistrations(
-    NEEDS_YOU_PANEL.pluginId,
-    registrationSet({
-      navPanels: [
-        {
-          id: NEEDS_YOU_PANEL.path,
-          title: "Needs you",
-          icon: "Circle",
-          path: NEEDS_YOU_PANEL.path,
-          component: () => null,
-        },
-      ],
-      sidebarEntries: [
-        {
-          id: NEEDS_YOU_PANEL.pluginId,
-          title: "Needs you",
-          icon: "Circle",
-          panel: NEEDS_YOU_PANEL.path,
-          tooltip: "Needs you",
         },
       ],
     }),
@@ -484,117 +455,6 @@ describe("AppNavRail", () => {
     fireEvent.click(railButton("Canvas"));
     expect(pathname()).toBe(CANVAS_PATH);
     expect(currentRailLabels()).toContain("Canvas");
-  });
-
-  it.each(["/", SETTINGS_ROUTE_PATH])(
-    "opens Needs you from Inbox when %s has no chat to restore",
-    (path) => {
-      registerNeedsYou();
-      renderRail(path);
-
-      fireEvent.click(railButton("Inbox"));
-      expect(pathname()).toBe(NEEDS_YOU_PATH);
-      expect(threadListShowing()).toBe("true");
-    },
-  );
-
-  it.each(["/", SETTINGS_ROUTE_PATH])(
-    "honors the first Inbox click from %s after delayed registration",
-    (path) => {
-      resetPluginFrontendBootStateForTest();
-      renderRail(path);
-
-      fireEvent.click(railButton("Inbox"));
-      act(() => registerNeedsYou());
-
-      expect(pathname()).toBe(NEEDS_YOU_PATH);
-    },
-  );
-
-  it.each([THREAD_PATH, DOCS_PATH, SETTINGS_ROUTE_PATH, "/"])(
-    "cancels pending Inbox navigation after navigating to %s",
-    (path) => {
-      resetPluginFrontendBootStateForTest();
-      renderRail("/");
-      fireEvent.click(railButton("Inbox"));
-
-      act(() => {
-        void mocks.navigate(path);
-      });
-      act(() => registerNeedsYou());
-
-      expect(pathname()).toBe(path);
-    },
-  );
-
-  it("cancels pending Inbox navigation when another scope is selected", () => {
-    resetPluginFrontendBootStateForTest();
-    renderRail("/");
-    fireEvent.click(railButton("Inbox"));
-    fireEvent.click(railButton("Empty"));
-    act(() => registerNeedsYou());
-
-    expect(pathname()).toBe("/");
-    expect(pressedRailLabels()).toEqual(["Empty"]);
-  });
-
-  it("settles pending Inbox navigation without a disabled or unavailable panel", () => {
-    resetPluginFrontendBootStateForTest();
-    renderRail(SETTINGS_ROUTE_PATH);
-    fireEvent.click(railButton("Inbox"));
-    act(() => markPluginFrontendsSettled());
-
-    expect(pathname()).toBe("/");
-    act(() => registerNeedsYou());
-    expect(pathname()).toBe("/");
-  });
-
-  it("does not open a late Inbox panel without an explicit selection", () => {
-    resetPluginFrontendBootStateForTest();
-    renderRail("/");
-    act(() => registerNeedsYou());
-    expect(pathname()).toBe("/");
-  });
-
-  it("closes the compact sidebar when pending Inbox navigation resolves", () => {
-    resetPluginFrontendBootStateForTest();
-    vi.useFakeTimers();
-    renderRail("/", { isCompactViewport: true, useLayout: true });
-    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    act(() => vi.advanceTimersByTime(MOTION_DURATION_MS.drawer));
-    fireEvent.click(railButton("Inbox"));
-    expect(threadListShowing()).toBe("true");
-    act(() => registerNeedsYou());
-    act(() => vi.advanceTimersByTime(MOTION_DURATION_MS.drawer));
-
-    expect(pathname()).toBe(NEEDS_YOU_PATH);
-    expect(threadListShowing()).toBe("false");
-  });
-
-  it("restores an existing chat immediately while Inbox registration is pending", () => {
-    resetPluginFrontendBootStateForTest();
-    renderRail(THREAD_PATH);
-    fireEvent.click(railButton("Settings"));
-    fireEvent.click(railButton("Inbox"));
-    expect(pathname()).toBe(THREAD_PATH);
-
-    act(() => registerNeedsYou());
-    expect(pathname()).toBe(THREAD_PATH);
-  });
-
-  it("uses the open chat and restores it from Canvas when Needs you is available", () => {
-    registerCanvas();
-    registerNeedsYou();
-    renderRail(THREAD_PATH);
-
-    fireEvent.click(railButton("Inbox"));
-    expect(pathname()).toBe(THREAD_PATH);
-
-    fireEvent.click(railButton("Canvas"));
-    expect(pathname()).toBe(CANVAS_PATH);
-
-    fireEvent.click(railButton("Inbox"));
-    expect(pathname()).toBe(THREAD_PATH);
   });
 
   it("jumps through Inbox and rendered projects using the same scope action", () => {

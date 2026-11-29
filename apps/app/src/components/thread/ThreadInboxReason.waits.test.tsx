@@ -152,8 +152,8 @@ afterEach(() => {
 
 describe("ThreadInboxReason compact waits", () => {
   it("renders each chat and loop wait once with one trailing cancel action", async () => {
-    const chief = chatWait("chief", "Chief release result", [
-      { key: "chat:thr_chief", kind: "chat", label: "Chief", met: false },
+    const release = chatWait("release", "Release build result", [
+      { key: "chat:thr_release", kind: "chat", label: "Release", met: false },
     ]);
 
     const panel = chatWait("panel", "Question panel result", [
@@ -171,22 +171,22 @@ describe("ThreadInboxReason compact waits", () => {
       nextCheckAt: 1800000000000,
     };
 
-    mocks.waits.mockResolvedValue({ waits: [chief, panel, loop, chief] });
+    mocks.waits.mockResolvedValue({ waits: [release, panel, loop, release] });
     show(
       entry({
         state: "waiting",
         recap: null,
-        reason: { kind: "wait", text: chief.forText, threadId: "root" },
+        reason: { kind: "wait", text: release.forText, threadId: "root" },
       }),
     );
 
-    await screen.findByRole("link", { name: "Chief" });
+    await screen.findByRole("link", { name: "Release" });
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
     expect(
       screen.getAllByRole("button", { name: /^Cancel wait:/u }),
     ).toHaveLength(3);
 
-    for (const wait of [chief, panel, loop]) {
+    for (const wait of [release, panel, loop]) {
       expect(screen.getAllByText(wait.forText)).toHaveLength(1);
 
       const cancel = screen.getAllByRole("button", {

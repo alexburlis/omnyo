@@ -246,6 +246,10 @@ export default async function plugin(api: PluginApi) {
       };
     }
 
+    if (context.provider.id === "acp-antigravity") {
+      return { tools: [], skills: [] };
+    }
+
     return {
       tools: ["omnyo_workflow_run"],
       skills: ["workflows"],
