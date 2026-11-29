@@ -1026,4 +1026,108 @@ describe("ThreadTimelineRows message directive subscription", () => {
       expect(console.warn as Mock).toHaveBeenCalled();
     },
   );
+
+  it("mounts square-bracket status-table and file-card directives alongside surrounding prose", () => {
+    function CaptureDirective(props: PluginMessageDirectiveProps) {
+      return (
+        <div
+          data-testid="captured-directive"
+          data-columns={props.attributes.columns ?? ""}
+          data-rows={props.attributes.rows ?? ""}
+          data-path={props.attributes.path ?? ""}
+          data-title={props.attributes.title ?? ""}
+          data-summary={props.attributes.summary ?? ""}
+        />
+      );
+    }
+
+    const registry = buildMessageDirectiveRegistry([
+      slot({
+        id: "status-table",
+        pluginId: "inline-ui",
+        component: CaptureDirective,
+      }),
+      slot({
+        id: "file-card",
+        pluginId: "inline-ui",
+        component: CaptureDirective,
+      }),
+    ]);
+
+    const content = [
+      "boundary gap).",
+      '::status-table[columns="Check | State | Target | Purpose" rows="ETA + Stage C | live | 02:34:00 UTC | Verify final yields, thread health, restoration, then advance to 1,800/hr; Expiry fallback | live | 04:09:43 UTC | Terminal cleanup check if ETA does not settle"]',
+      "",
+      "Artifacts Updated",
+      '::file-card[path="/Users/developer/projects/acme/acme-worker/docs/plans/price-backfill.md" title="Backfill Plan Record" summary="Updated with Ramp 1 root cause, abe99d9 deploy, and Ramp 2 metrics"]',
+      "",
+      '::file-card[path="/Users/developer/.omnyo/thread-storage/thr_fixture_1/backfill-progress-receipt.json" title="Ramp 2 Progress Receipt" summary="Paired scraper + website ledger snapshot at 11+ completed calls"]',
+    ].join("\n");
+
+    render(
+      <MarkdownPreview
+        content={content}
+        messageDirectives={{
+          registry,
+          message: MESSAGE,
+          openWorkspaceFile: null,
+          openThreadPanel: null,
+        }}
+      />,
+    );
+
+    const mounts = screen.getAllByTestId("captured-directive");
+    expect(mounts).toHaveLength(3);
+    expect(mounts[0]?.getAttribute("data-columns")).toBe(
+      "Check | State | Target | Purpose",
+    );
+    expect(mounts[0]?.getAttribute("data-rows")).toBe(
+      "ETA + Stage C | live | 02:34:00 UTC | Verify final yields, thread health, restoration, then advance to 1,800/hr; Expiry fallback | live | 04:09:43 UTC | Terminal cleanup check if ETA does not settle",
+    );
+    expect(mounts[1]?.getAttribute("data-path")).toBe(
+      "/Users/developer/projects/acme/acme-worker/docs/plans/price-backfill.md",
+    );
+    expect(mounts[1]?.getAttribute("data-title")).toBe("Backfill Plan Record");
+    expect(mounts[1]?.getAttribute("data-summary")).toBe(
+      "Updated with Ramp 1 root cause, abe99d9 deploy, and Ramp 2 metrics",
+    );
+    expect(mounts[2]?.getAttribute("data-path")).toBe(
+      "/Users/developer/.omnyo/thread-storage/thr_fixture_1/backfill-progress-receipt.json",
+    );
+    expect(mounts[2]?.getAttribute("data-title")).toBe(
+      "Ramp 2 Progress Receipt",
+    );
+    expect(mounts[2]?.getAttribute("data-summary")).toBe(
+      "Paired scraper + website ledger snapshot at 11+ completed calls",
+    );
+    expect(screen.getByText("boundary gap).")).toBeTruthy();
+    expect(screen.getByText("Artifacts Updated")).toBeTruthy();
+  });
+
+  it.each([
+    String.raw`\::inline-vis[file="demo.html"]`,
+    ':::inline-vis[file="demo.html"]',
+    '*::inline-vis[file="demo.html"]*',
+    '[::inline-vis[file="demo.html"]](https://example.com)',
+    '`::inline-vis[file="demo.html"]`',
+    '::inline-vis[file="demo.html"',
+  ])("keeps literal bracket directive syntax inactive: %s", (content) => {
+    const registry = buildMessageDirectiveRegistry([
+      slot({ id: "inline-vis", pluginId: "demo", component: InlineVis }),
+    ]);
+
+    render(
+      <MarkdownPreview
+        content={content}
+        messageDirectives={{
+          registry,
+          message: MESSAGE,
+          openWorkspaceFile: null,
+          openThreadPanel: null,
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId("inline-vis")).toBeNull();
+  });
 });

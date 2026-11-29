@@ -1451,6 +1451,58 @@ try {
     },
   );
 
+  await page.getByLabel("Fixture case", { exact: true }).selectOption("status-rows-four-col");
+  await check(
+    "four-column bracket status-table with rows renders all columns without overflow",
+    async () => {
+      const section = page.locator('[data-native-case="status-rows-four-col"]');
+
+      await expect(section.getByRole("columnheader")).toHaveText([
+        "Check",
+        "State",
+        "Target",
+        "Purpose",
+      ]);
+      const rows = section.locator("tbody tr");
+      await expect(rows).toHaveCount(2);
+      await expect(rows.nth(0).getByRole("rowheader")).toHaveText("ETA + Stage C");
+      await expect(rows.nth(0).getByRole("cell")).toHaveText([
+        "live",
+        "02:34:00 UTC",
+        "Verify final yields, thread health, restoration, then advance to 1,800/hr",
+      ]);
+      await expect(rows.nth(1).getByRole("rowheader")).toHaveText("Expiry fallback");
+      await expect(rows.nth(1).getByRole("cell")).toHaveText([
+        "live",
+        "04:09:43 UTC",
+        "Terminal cleanup check if ETA does not settle",
+      ]);
+      await expect(section.locator(".omnyo-inline-fallback, [role=note]")).toHaveCount(0);
+      await noOverflow();
+      await page.setViewportSize({ width: 360, height: 1000 });
+      await noOverflow();
+      await page.setViewportSize({ width: 900, height: 1000 });
+    },
+  );
+
+  await page.getByLabel("Fixture case", { exact: true }).selectOption("file-bracket-summary");
+  await check("bracket file-card recovers path, title, and summary as meta", async () => {
+    const section = page.locator('[data-native-case="file-bracket-summary"]');
+    const link = section.getByTestId("omnyo-file-link");
+
+    await expect(link).toHaveText("Ramp 2 Progress Receipt");
+    expect(JSON.parse((await link.getAttribute("data-target")) ?? "null")).toEqual({
+      kind: "host",
+      hostId: "fixture-machine",
+      path: "/fixture/storage/steam-ramp2-progress-receipt.json",
+    });
+    await expect(section.locator(".omnyo-inline-file__meta")).toHaveText(
+      "Paired scraper + website ledger snapshot at 11+ completed calls",
+    );
+    await expect(section.locator(".omnyo-inline-fallback, [role=note]")).toHaveCount(0);
+    await noOverflow();
+  });
+
   await page.getByLabel("Fixture case", { exact: true }).selectOption("steps-detail-long");
   await check("a paragraph-length step detail renders in full under its own step", async () => {
     const section = page.locator('[data-native-case="steps-detail-long"]');

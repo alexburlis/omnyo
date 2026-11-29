@@ -5,6 +5,7 @@ import {
   metricRowProblem,
   progressProblem,
   readTone,
+  resolveDirectiveAttributes,
   type Tone,
 } from "./block-fields";
 import { ReadableFallback } from "./invalid";
@@ -34,15 +35,16 @@ function CalloutGlyph({ tone }: { tone: Tone }) {
 }
 
 export function MetricRow(props: PluginMessageDirectiveProps) {
-  const problem = metricRowProblem(props.attributes);
-  const labels = props.attributes.labels?.trim().split("|");
-  const values = props.attributes.values?.trim().split("|");
-  const details = props.attributes.details?.split("|");
+  const attributes = resolveDirectiveAttributes("metric-row", props.attributes, props.source);
+  const problem = metricRowProblem(attributes);
+  const labels = attributes.labels?.trim().split("|");
+  const values = attributes.values?.trim().split("|");
+  const details = attributes.details?.split("|");
 
   if (problem !== null || !labels || !values) {
     return (
       <ReadableFallback
-        attributes={props.attributes}
+        attributes={attributes}
         reason={problem ?? "metrics need labels and values"}
         source={props.source}
       />
@@ -65,15 +67,16 @@ export function MetricRow(props: PluginMessageDirectiveProps) {
 }
 
 export function Callout(props: PluginMessageDirectiveProps) {
-  const problem = calloutProblem(props.attributes);
-  const content = props.attributes.text?.trim();
-  const title = props.attributes.title?.trim();
-  const accent = readTone(props.attributes.tone, "info");
+  const attributes = resolveDirectiveAttributes("callout", props.attributes, props.source);
+  const problem = calloutProblem(attributes);
+  const content = attributes.text?.trim();
+  const title = attributes.title?.trim();
+  const accent = readTone(attributes.tone, "info");
 
   if (problem !== null || (!content && !title)) {
     return (
       <ReadableFallback
-        attributes={props.attributes}
+        attributes={attributes}
         reason={problem ?? "it has no text"}
         source={props.source}
       />
@@ -92,14 +95,15 @@ export function Callout(props: PluginMessageDirectiveProps) {
 }
 
 export function InlineBadge(props: PluginMessageDirectiveProps) {
-  const problem = badgeProblem(props.attributes);
-  const content = props.attributes.text?.trim();
-  const accent = readTone(props.attributes.tone, "info");
+  const attributes = resolveDirectiveAttributes("inline-badge", props.attributes, props.source);
+  const problem = badgeProblem(attributes);
+  const content = attributes.text?.trim();
+  const accent = readTone(attributes.tone, "info");
 
   if (problem !== null || !content) {
     return (
       <ReadableFallback
-        attributes={props.attributes}
+        attributes={attributes}
         reason={problem ?? "it has no text"}
         source={props.source}
       />
@@ -115,18 +119,19 @@ export function InlineBadge(props: PluginMessageDirectiveProps) {
 }
 
 export function Progress(props: PluginMessageDirectiveProps) {
-  const problem = progressProblem(props.attributes);
-  const label = props.attributes.label?.trim();
-  const rawValue = props.attributes.value ?? "";
-  const rawMax = props.attributes.max ?? "100";
+  const attributes = resolveDirectiveAttributes("progress", props.attributes, props.source);
+  const problem = progressProblem(attributes);
+  const label = attributes.label?.trim();
+  const rawValue = attributes.value ?? "";
+  const rawMax = attributes.max ?? "100";
   const value = Number(rawValue);
   const maximum = Number(rawMax);
-  const note = props.attributes.note?.trim();
+  const note = attributes.note?.trim();
 
   if (problem !== null || !label) {
     return (
       <ReadableFallback
-        attributes={props.attributes}
+        attributes={attributes}
         reason={problem ?? "it needs a label"}
         source={props.source}
       />

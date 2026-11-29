@@ -1,6 +1,6 @@
 import type { DirectiveAttributes } from "./block-fields";
 
-const rowFields = new Set(["labels", "values", "details", "refs", "states"]);
+const rowFields = new Set(["labels", "values", "details", "refs", "states", "rows"]);
 
 const headingFields = new Set(["title", "label", "text"]);
 
@@ -20,9 +20,28 @@ function rowsOf(attributes: DirectiveAttributes): string[][] {
   const columns = [labels, values, pieces(attributes.details, "|"), pieces(attributes.refs, "|")];
   const count = Math.max(...columns.map((column) => column.length));
 
-  return Array.from({ length: count }, (_, row) =>
+  const columnRows = Array.from({ length: count }, (_, row) =>
     columns.flatMap((column) => (column[row] ? [column[row]] : [])),
   ).filter((cells) => cells.length > 0);
+
+  if (columnRows.length > 0 || !attributes.rows?.trim()) return columnRows;
+
+  const separator = attributes.rows.includes("\n") ? /\r?\n/u : ";";
+  const result: string[][] = [];
+
+  for (const segment of attributes.rows.split(separator)) {
+    const cells: string[] = [];
+
+    for (const cell of segment.split("|")) {
+      const trimmed = cell.trim();
+
+      if (trimmed.length > 0) cells.push(trimmed);
+    }
+
+    if (cells.length > 0) result.push(cells);
+  }
+
+  return result;
 }
 
 export function ReadableFallback({

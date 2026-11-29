@@ -12,6 +12,10 @@
   font-size: 14px;
   font-weight: 600;
 }
+.omnyo-inline-status__scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
 .omnyo-inline-status__table {
   width: 100%;
   font-size: inherit !important;
@@ -53,6 +57,7 @@
 .omnyo-inline-status__table thead th.omnyo-inline-status__detail-head {
   width: auto;
   padding-inline-start: 12px !important;
+  padding-inline-end: 0 !important;
   color: var(--muted-foreground);
   white-space: normal;
   overflow-wrap: break-word;

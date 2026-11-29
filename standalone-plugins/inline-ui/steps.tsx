@@ -1,4 +1,5 @@
 import type { PluginMessageDirectiveProps } from "@omnyo/plugin-sdk/app";
+import { resolveDirectiveAttributes } from "./block-fields";
 import { ReadableFallback } from "./invalid";
 import { containsMarkup } from "./record-fields";
 import "./steps.css";
@@ -63,7 +64,7 @@ function stepsProblem(attributes: PluginMessageDirectiveProps["attributes"]): st
 }
 
 export function OrderedSteps(props: PluginMessageDirectiveProps) {
-  const { attributes } = props;
+  const attributes = resolveDirectiveAttributes("ordered-steps", props.attributes, props.source);
   const label = attributes.label ?? "Steps";
   const labels = stepLabels(attributes);
   const details = attributes.details?.split("|");

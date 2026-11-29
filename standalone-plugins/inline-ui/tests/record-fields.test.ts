@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseRecordFence } from "../record-fields.ts";
+import { parseFileCard, parseRecordFence, parseStatusTable } from "../record-fields.ts";
 
 const pickingValue =
   'Inbox shows 83 chats, omnyo-core shows 11, acme-app shows "No chats yet" + New chat, Personal starts with sub-chats collapsed';
@@ -311,4 +311,159 @@ test("row-by-row labels stay invalid unless every repeated cell matches", () => 
 
     assert.equal(result.ok ? "" : result.reason, "each row needs exactly one value");
   }
+});
+
+test("parseStatusTable parses 4-column rows-oriented bracket directives", () => {
+  const result = parseStatusTable({
+    columns: "Check | State | Target | Purpose",
+    rows: "ETA + Stage C | live | 02:34:00 UTC | Verify final yields, thread health, restoration, then advance to 1,800/hr; Expiry fallback | live | 04:09:43 UTC | Terminal cleanup check if ETA does not settle",
+  });
+
+  assert.equal(result.ok, true, result.ok ? "" : result.reason);
+
+  if (!result.ok) return;
+
+  assert.equal(result.model.columnCount, 4);
+  assert.deepEqual(result.model.columns, ["Check", "State", "Target", "Purpose"]);
+  assert.deepEqual(result.model.rows, [
+    {
+      label: "ETA + Stage C",
+      value: "live",
+      tone: undefined,
+      extraCells: [
+        "02:34:00 UTC",
+        "Verify final yields, thread health, restoration, then advance to 1,800/hr",
+      ],
+    },
+    {
+      label: "Expiry fallback",
+      value: "live",
+      tone: undefined,
+      extraCells: ["04:09:43 UTC", "Terminal cleanup check if ETA does not settle"],
+    },
+  ]);
+});
+
+test("parseStatusTable handles 2-column, 3-column, semicolons inside cells, emoji tones, and explicit tones", () => {
+  const twoCol = parseStatusTable({
+    columns: "Item | Status",
+    rows: "Build | ✅ Passed; Tests | ⚠️ 1 skipped;",
+  });
+
+  assert.deepEqual(twoCol.ok ? twoCol.attributes : null, {
+    columns: "Item|Status",
+    labels: "Build|Tests",
+    values: "Passed|1 skipped",
+    tones: "positive|warning",
+  });
+
+  const threeColWithSemicolon = parseStatusTable({
+    columns: "Check | State | Purpose",
+    rows: "Stage A | live | First; second part; Stage B | done | All clear",
+    tones: "info|positive",
+  });
+
+  assert.equal(
+    threeColWithSemicolon.ok,
+    true,
+    threeColWithSemicolon.ok ? "" : threeColWithSemicolon.reason,
+  );
+
+  if (threeColWithSemicolon.ok) {
+    assert.deepEqual(threeColWithSemicolon.model.rows, [
+      {
+        label: "Stage A",
+        value: "live",
+        tone: "info",
+        extraCells: ["First; second part"],
+      },
+      {
+        label: "Stage B",
+        value: "done",
+        tone: "positive",
+        extraCells: ["All clear"],
+      },
+    ]);
+  }
+});
+
+test("parseStatusTable rejects invalid rows-oriented tables", () => {
+  for (const [attributes, expectedReason] of [
+    [{ rows: "Only one cell" }, /labels and values/u],
+    [{ rows: "   ;  " }, /no rows/u],
+    [{ rows: "A | <b>bold</b>" }, /markup/u],
+    [{ rows: "A | B\u0000" }, /markup/u],
+    [{ rows: "1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9" }, /at most 8 columns/u],
+  ] as const) {
+    const result = parseStatusTable(attributes);
+
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.reason, expectedReason);
+  }
+});
+
+test("parseFileCard aliases summary, description, and subtitle to meta while letting explicit meta win", () => {
+  assert.deepEqual(
+    parseFileCard({
+      path: "/Users/developer/projects/acme/acme-worker/docs/plans/price-backfill.md",
+      title: "Backfill Plan Record",
+      summary: "Updated with Ramp 1 root cause, abe99d9 deploy, and Ramp 2 metrics",
+    }),
+    {
+      ok: true,
+      attributes: {
+        href: "/Users/developer/projects/acme/acme-worker/docs/plans/price-backfill.md",
+        title: "Backfill Plan Record",
+        meta: "Updated with Ramp 1 root cause, abe99d9 deploy, and Ramp 2 metrics",
+      },
+    },
+  );
+
+  const fromDescription = parseFileCard({
+    href: "/a.md",
+    title: "A",
+    description: "From description",
+  });
+
+  assert.equal(fromDescription.ok ? fromDescription.attributes.meta : null, "From description");
+
+  const metaWins = parseFileCard({
+    href: "/a.md",
+    title: "A",
+    meta: "Explicit meta",
+    summary: "Ignored summary",
+  });
+
+  assert.equal(metaWins.ok ? metaWins.attributes.meta : null, "Explicit meta");
+
+  const badSummary = parseFileCard({
+    href: "/a.md",
+    title: "A",
+    summary: "Bad <b>markup</b>",
+  });
+
+  assert.equal(badSummary.ok, false);
+});
+
+test("parseRecordFence accepts bracketed status-table and file-card fences", () => {
+  const tableFence = parseRecordFence(
+    "status-table",
+    '::status-table[columns="Check | State | Target | Purpose" rows="ETA + Stage C | live | 02:34:00 UTC | Verify final yields"]',
+  );
+
+  assert.equal(tableFence.ok, true, tableFence.ok ? "" : tableFence.reason);
+
+  const cardFence = parseRecordFence(
+    "file-card",
+    '::file-card[path="/Users/me/receipt.json" title="Ramp 2 Progress Receipt" summary="Paired snapshot"]',
+  );
+
+  assert.deepEqual(cardFence, {
+    ok: true,
+    attributes: {
+      href: "/Users/me/receipt.json",
+      title: "Ramp 2 Progress Receipt",
+      meta: "Paired snapshot",
+    },
+  });
 });

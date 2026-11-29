@@ -1,9 +1,28 @@
-import type { DirectiveAttributes } from "./block-fields.ts";
+import { parseDirectiveAttributeBody, type DirectiveAttributes } from "./block-fields.ts";
 
 export type RecordAttributes = DirectiveAttributes;
 
 export type FenceParseResult =
   | { ok: true; attributes: RecordAttributes }
+  | { ok: false; reason: string; attributes: RecordAttributes | null };
+
+export interface StatusTableRow {
+  label: string;
+  value: string;
+  tone: string | undefined;
+  extraCells: readonly string[];
+}
+
+export interface StatusTableModel {
+  label: string | undefined;
+  note: string | undefined;
+  columns: readonly string[] | undefined;
+  rows: readonly StatusTableRow[];
+  columnCount: number;
+}
+
+export type StatusTableParseResult =
+  | { ok: true; attributes: RecordAttributes; model: StatusTableModel }
   | { ok: false; reason: string; attributes: RecordAttributes | null };
 
 export const recordFenceLanguages = ["status-table", "file-card"] as const;
@@ -154,13 +173,227 @@ function tolerateStatusTable(attributes: RecordAttributes): RecordAttributes {
   return Object.fromEntries(table);
 }
 
-export function readStatusTable(attributes: RecordAttributes): FenceParseResult {
+function splitRowCells(segment: string): string[] {
+  const trimmed = segment.trim();
+
+  if (trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).split("|");
+  }
+
+  return segment.split("|");
+}
+
+function parseRowsField(rowsValue: string, expectedColumnCount: number | null): string[][] {
+  const multiline = rowsValue.includes("\n");
+  const rawSegments = multiline ? rowsValue.split(/\r?\n/u) : rowsValue.split(";");
+  const segments: string[] = [];
+
+  for (const segment of rawSegments) {
+    if (segment.trim().length > 0) segments.push(segment);
+  }
+
+  const parsedRows: string[][] = [];
+
+  for (const segment of segments) {
+    const cells = splitRowCells(segment);
+    const previous = parsedRows.at(-1);
+
+    const shouldMerge =
+      !multiline &&
+      previous !== undefined &&
+      (cells.length === 1 ||
+        (expectedColumnCount !== null &&
+          previous.length < expectedColumnCount &&
+          previous.length + cells.length - 1 <= expectedColumnCount));
+
+    if (shouldMerge && previous !== undefined) {
+      previous[previous.length - 1] = `${previous[previous.length - 1]};${cells[0] ?? ""}`;
+      previous.push(...cells.slice(1));
+      continue;
+    }
+
+    parsedRows.push([...cells]);
+  }
+
+  return parsedRows.map((row) => row.map((cell) => cell.trim()));
+}
+
+function parseRowOrientedStatusTable(attributes: RecordAttributes): StatusTableParseResult {
+  const { label, note, rows: rowsValue } = attributes;
+
+  if (label !== undefined && !filled(label, 120)) {
+    return { ok: false, reason: "the label is empty or too long", attributes };
+  }
+
+  if (note !== undefined && !plainText(note, 400)) {
+    return { ok: false, reason: "the note is too long or contains markup", attributes };
+  }
+
+  const rawColumns = attributes.columns?.split("|").map((column) => column.trim());
+
+  const expectedColumnCount =
+    rawColumns !== undefined && rawColumns.length >= 2 && rawColumns.length <= 8
+      ? rawColumns.length
+      : null;
+
+  const rawRows = parseRowsField(rowsValue ?? "", expectedColumnCount);
+
+  if (rawRows.length === 0) {
+    return { ok: false, reason: "the table has no rows", attributes };
+  }
+
+  if (rawRows.length > 60) {
+    return { ok: false, reason: "a status table has at most 60 rows", attributes };
+  }
+
+  const width = Math.max(...rawRows.map((row) => row.length));
+
+  if (width < 2) {
+    return { ok: false, reason: "rows need labels and values", attributes };
+  }
+
+  if (width > 8) {
+    return { ok: false, reason: "a status table has at most 8 columns", attributes };
+  }
+
+  const columns = rawColumns !== undefined && rawColumns.length === width ? rawColumns : undefined;
+
+  if (columns !== undefined) {
+    const columnProblem = listProblem("Column", columns, 60, false);
+
+    if (columnProblem) return { ok: false, reason: columnProblem, attributes };
+  }
+
+  const paddedRows = rawRows.map((row) =>
+    row.length >= width ? row : [...row, ...Array<string>(width - row.length).fill("")],
+  );
+
+  if (paddedRows.every((row) => row.every((cell) => cell.length === 0))) {
+    return { ok: false, reason: "every row is empty", attributes };
+  }
+
+  const explicitTones = attributes.tones?.split("|").map((tone) => tone.trim());
+
+  const hasExplicitTones =
+    explicitTones !== undefined && explicitTones.length === paddedRows.length;
+
+  const splitValues = paddedRows.map((row) => splitTone(row[1] ?? ""));
+
+  const hasSplitTones = !hasExplicitTones && splitValues.some(([, tone]) => tone !== "neutral");
+
+  const rowLabels = paddedRows.map((row) => row[0] ?? "");
+  const rowValues = splitValues.map(([value]) => value);
+
+  const rowProblem =
+    listProblem("Row", rowLabels, 160, false) ?? listProblem("Value", rowValues, 1200, false);
+
+  if (rowProblem) return { ok: false, reason: rowProblem, attributes };
+
+  for (let colIndex = 2; colIndex < width; colIndex += 1) {
+    const extraProblem = listProblem(
+      "Detail",
+      paddedRows.map((row) => row[colIndex] ?? ""),
+      500,
+      false,
+    );
+
+    if (extraProblem) return { ok: false, reason: extraProblem, attributes };
+  }
+
+  const tones = hasExplicitTones
+    ? explicitTones
+    : hasSplitTones
+      ? splitValues.map(([, tone]) => tone)
+      : undefined;
+
+  const normalized: Record<string, string> = {};
+
+  if (label !== undefined) normalized.label = label;
+
+  if (columns !== undefined) normalized.columns = columns.join("|");
+
+  if (width <= 3) {
+    normalized.labels = rowLabels.join("|");
+    normalized.values = rowValues.join("|");
+
+    if (width === 3) {
+      normalized.details = paddedRows.map((row) => row[2] ?? "").join("|");
+    }
+  } else if (rowsValue !== undefined) {
+    normalized.rows = rowsValue;
+  }
+
+  if (tones !== undefined) normalized.tones = tones.join("|");
+
+  if (note !== undefined) normalized.note = note;
+
+  const rows: StatusTableRow[] = paddedRows.map((row, index) => ({
+    label: rowLabels[index] ?? "",
+    value: rowValues[index] ?? "",
+    tone: tones?.[index],
+    extraCells: row.slice(2),
+  }));
+
+  return {
+    ok: true,
+    attributes: normalized,
+    model: {
+      label: label?.trim() || undefined,
+      note: note?.trim() || undefined,
+      columns,
+      rows,
+      columnCount: width,
+    },
+  };
+}
+
+export function parseStatusTable(attributes: RecordAttributes): StatusTableParseResult {
+  if (
+    attributes.labels === undefined &&
+    attributes.values === undefined &&
+    attributes.rows !== undefined
+  ) {
+    return parseRowOrientedStatusTable(attributes);
+  }
+
   const table = tolerateStatusTable(rowsFromReadingOrder(attributes));
   const problem = statusTableProblem(table);
 
-  return problem
-    ? { ok: false, reason: problem, attributes: table }
-    : { ok: true, attributes: table };
+  if (problem) return { ok: false, reason: problem, attributes: table };
+
+  const labels = table.labels?.split("|") ?? [];
+  const values = table.values?.split("|") ?? [];
+  const tones = table.tones?.split("|");
+  const details = table.details?.split("|");
+  const columns = table.columns?.split("|").map((column) => column.trim());
+  const columnCount = columns?.length === 3 ? 3 : 2;
+
+  const rows: StatusTableRow[] = labels.map((rowLabel, index) => ({
+    label: rowLabel.trim(),
+    value: (values[index] ?? "").trim(),
+    tone: tones?.[index],
+    extraCells: details !== undefined ? [(details[index] ?? "").trim()] : [],
+  }));
+
+  return {
+    ok: true,
+    attributes: table,
+    model: {
+      label: table.label?.trim() || undefined,
+      note: table.note?.trim() || undefined,
+      columns,
+      rows,
+      columnCount,
+    },
+  };
+}
+
+export function readStatusTable(attributes: RecordAttributes): FenceParseResult {
+  const parsed = parseStatusTable(attributes);
+
+  return parsed.ok
+    ? { ok: true, attributes: parsed.attributes }
+    : { ok: false, reason: parsed.reason, attributes: parsed.attributes };
 }
 
 function fileName(href: string): string {
@@ -204,7 +437,7 @@ function fileCardProblem(attributes: RecordAttributes): string | null {
     return "the path or link is not a file path or web address";
   }
 
-  if (meta !== undefined && !plainText(meta, 200))
+  if (meta !== undefined && !plainText(meta, 400))
     return "the meta line is too long or contains markup";
 
   if (!fileKinds.has(kind)) return `unknown kind "${kind}"`;
@@ -213,12 +446,16 @@ function fileCardProblem(attributes: RecordAttributes): string | null {
 }
 
 export function parseFileCard(attributes: RecordAttributes): FenceParseResult {
-  const { path, ...canonical } = attributes;
+  const { path, summary, description, subtitle, ...canonical } = attributes;
+  const entries = Object.entries(canonical);
 
-  const normalized = tolerateFileCard(
-    path !== undefined && !canonical.href?.trim() ? { ...canonical, href: path } : canonical,
-  );
+  if (path !== undefined && !canonical.href?.trim()) entries.push(["href", path]);
 
+  const aliasMeta = summary ?? description ?? subtitle;
+
+  if (aliasMeta !== undefined && !canonical.meta?.trim()) entries.push(["meta", aliasMeta]);
+
+  const normalized = tolerateFileCard(Object.fromEntries(entries));
   const problem = fileCardProblem(normalized);
 
   return problem
@@ -226,24 +463,7 @@ export function parseFileCard(attributes: RecordAttributes): FenceParseResult {
     : { ok: true, attributes: normalized };
 }
 
-const directiveLine = /^::([a-z][a-z-]*)\{(.*)\}$/u;
-
-const attributePair = /\s*([A-Za-z][\w-]*)="([^"]*)"\s*/uy;
-
-function parseDirectiveAttributes(body: string): Record<string, string> | null {
-  const attributes: Record<string, string> = {};
-
-  attributePair.lastIndex = 0;
-
-  while (attributePair.lastIndex < body.length) {
-    const match = attributePair.exec(body);
-
-    if (!match) return null;
-    attributes[match[1]] = match[2];
-  }
-
-  return attributes;
-}
+const directiveLine = /^::([a-z][a-z-]*)(?:\{(.*)\}|\[(.*)\])$/u;
 
 const fieldLine = /^([A-Za-z][\w-]*)\s*:\s*(.*)$/u;
 
@@ -353,7 +573,9 @@ function parseFenceAttributes(language: RecordFenceLanguage, code: string): Fenc
     if (!match) return rejected(`expected one ::${language}{…} line`);
 
     if (match[1] !== language) return rejected(`found ::${match[1]} inside a ${language} block`);
-    const attributes = parseDirectiveAttributes(match[2]);
+    const isBracket = match[2] === undefined;
+    const body = match[2] ?? match[3] ?? "";
+    const attributes = parseDirectiveAttributeBody(body, isBracket);
 
     return attributes
       ? { ok: true, attributes }

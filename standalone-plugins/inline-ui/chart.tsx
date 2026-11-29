@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import type { PluginMessageDirectiveProps } from "@omnyo/plugin-sdk/app";
-import type { Tone } from "./block-fields";
+import { resolveDirectiveAttributes, type Tone } from "./block-fields";
 import { parseMiniChart } from "./chart-model";
 import type { MiniChartData, MiniChartPoint } from "./chart-model";
 import { ReadableFallback } from "./invalid";
@@ -447,10 +447,15 @@ function ChartView({ data }: { data: MiniChartData }) {
 
 /** SDK directive entry point. Input that cannot be charted stays readable as text. */
 export function MiniChart({ attributes, source }: PluginMessageDirectiveProps) {
-  const parsed = useMemo(() => parseMiniChart(attributes), [attributes]);
+  const resolved = useMemo(
+    () => resolveDirectiveAttributes("mini-chart", attributes, source),
+    [attributes, source],
+  );
+
+  const parsed = useMemo(() => parseMiniChart(resolved), [resolved]);
 
   if (!parsed.ok) {
-    return <ReadableFallback attributes={attributes} reason={parsed.reason} source={source} />;
+    return <ReadableFallback attributes={resolved} reason={parsed.reason} source={source} />;
   }
 
   return <ChartView data={parsed.data} />;

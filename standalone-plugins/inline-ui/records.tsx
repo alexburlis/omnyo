@@ -7,86 +7,84 @@ import {
   type ExperimentalFileLocation,
   type PluginMessageDirectiveProps,
 } from "@omnyo/plugin-sdk/app";
-import { readTone } from "./block-fields";
+import { readTone, resolveDirectiveAttributes } from "./block-fields";
 import { ReadableFallback } from "./invalid";
-import { parseFileCard, readStatusTable, webAddress } from "./record-fields";
+import { parseFileCard, parseStatusTable, webAddress } from "./record-fields";
 import "./records.css";
 import { PlanAction } from "./plan-action";
 
 const wrapLength = 24;
 
 export function StatusTable(props: PluginMessageDirectiveProps) {
-  const table = readStatusTable(props.attributes);
-  const labels = table.ok ? table.attributes.labels?.split("|") : undefined;
-  const values = table.ok ? table.attributes.values?.split("|") : undefined;
+  const resolvedAttributes = resolveDirectiveAttributes(
+    "status-table",
+    props.attributes,
+    props.source,
+  );
 
-  if (!table.ok || !labels || !values) {
+  const table = parseStatusTable(resolvedAttributes);
+
+  if (!table.ok) {
     return (
-      <ReadableFallback
-        attributes={table.attributes}
-        reason={table.ok ? "rows need labels and values" : table.reason}
-        source={props.source}
-      />
+      <ReadableFallback attributes={table.attributes} reason={table.reason} source={props.source} />
     );
   }
 
-  const { attributes } = table;
-  const label = attributes.label;
-  const columns = attributes.columns?.split("|");
-  const tones = attributes.tones?.split("|");
-  const details = attributes.details?.split("|");
-  const note = attributes.note;
-  const detailColumn = columns?.length === 3;
+  const { model } = table;
+  const { label, note, columns, rows, columnCount } = model;
+  const extraColumnCount = Math.max(0, columnCount - 2);
+  const hasExtraColumns = extraColumnCount > 0;
 
   return (
     <figure className="omnyo-inline-status">
-      {label ? (
-        <figcaption className="omnyo-inline-status__title">{label.trim()}</figcaption>
-      ) : null}
-      <table className="omnyo-inline-status__table">
-        {columns ? (
-          <thead>
-            <tr>
-              <th scope="col">{columns[0].trim()}</th>
-              <th
-                scope="col"
-                data-wrap={columns[1].trim().length > wrapLength ? "true" : undefined}
-              >
-                {columns[1].trim()}
-              </th>
-              {detailColumn ? (
-                <th scope="col" className="omnyo-inline-status__detail-head">
-                  {columns[2].trim()}
+      {label ? <figcaption className="omnyo-inline-status__title">{label}</figcaption> : null}
+      <div className="omnyo-inline-status__scroll">
+        <table className="omnyo-inline-status__table">
+          {columns ? (
+            <thead>
+              <tr>
+                <th scope="col">{columns[0]}</th>
+                <th scope="col" data-wrap={columns[1].length > wrapLength ? "true" : undefined}>
+                  {columns[1]}
                 </th>
-              ) : null}
-            </tr>
-          </thead>
-        ) : null}
-        <tbody>
-          {labels.map((rowLabel, index) => (
-            <tr key={index}>
-              <th scope="row">
-                <span className="omnyo-inline-status__label">{rowLabel.trim()}</span>
-                {!detailColumn && details?.[index]?.trim() ? (
-                  <span className="omnyo-inline-status__detail">{details[index].trim()}</span>
-                ) : null}
-              </th>
-              <td
-                data-tone={readTone(tones?.[index])}
-                data-wrap={values[index].trim().length > wrapLength ? "true" : undefined}
-              >
-                <span className="omnyo-inline-status__value">{values[index].trim()}</span>
-              </td>
-              {detailColumn ? (
-                <td className="omnyo-inline-status__detail-cell">{details?.[index]?.trim()}</td>
-              ) : null}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {note?.trim() ? (
-        <figcaption className="omnyo-inline-status__note">{note.trim()}</figcaption>
-      ) : null}
+                {hasExtraColumns
+                  ? columns.slice(2).map((header, index) => (
+                      <th key={index} scope="col" className="omnyo-inline-status__detail-head">
+                        {header}
+                      </th>
+                    ))
+                  : null}
+              </tr>
+            </thead>
+          ) : null}
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
+                <th scope="row">
+                  <span className="omnyo-inline-status__label">{row.label}</span>
+                  {!hasExtraColumns && row.extraCells[0]?.trim() ? (
+                    <span className="omnyo-inline-status__detail">{row.extraCells[0].trim()}</span>
+                  ) : null}
+                </th>
+                <td
+                  data-tone={readTone(row.tone)}
+                  data-wrap={row.value.length > wrapLength ? "true" : undefined}
+                >
+                  <span className="omnyo-inline-status__value">{row.value}</span>
+                </td>
+                {hasExtraColumns
+                  ? Array.from({ length: extraColumnCount }, (_, colIndex) => (
+                      <td key={colIndex} className="omnyo-inline-status__detail-cell">
+                        {row.extraCells[colIndex] ?? ""}
+                      </td>
+                    ))
+                  : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {note ? <figcaption className="omnyo-inline-status__note">{note}</figcaption> : null}
     </figure>
   );
 }
@@ -277,7 +275,13 @@ function LocalFileCard({
 }
 
 export function FileCard(props: PluginMessageDirectiveProps) {
-  const parsed = parseFileCard(props.attributes);
+  const resolvedAttributes = resolveDirectiveAttributes(
+    "file-card",
+    props.attributes,
+    props.source,
+  );
+
+  const parsed = parseFileCard(resolvedAttributes);
 
   if (!parsed.ok) {
     return (

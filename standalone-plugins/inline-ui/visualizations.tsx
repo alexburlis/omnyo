@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { Alert, AlertDescription, AlertTitle, Skeleton, cn } from "./preview-ui";
+import { resolveDirectiveAttributes } from "./block-fields";
 import {
   experimental_Icon as Icon,
   type PluginAppSetup,
@@ -757,18 +758,23 @@ export const registerVisualizations: PluginAppSetup = (app) => {
   const previewCache: PreviewCache = new Map();
   app.slots.messageDirective({
     id: "inline-vis",
-    component: (props) => (
-      <InlineVisDirective
-        key={JSON.stringify([
-          props.message.threadId,
-          props.message.id,
-          props.attributes.source ?? "workspace",
-          props.attributes.file?.trim() ?? "",
-        ])}
-        {...props}
-        previewCache={previewCache}
-      />
-    ),
+    component: (props) => {
+      const attributes = resolveDirectiveAttributes("inline-vis", props.attributes, props.source);
+
+      return (
+        <InlineVisDirective
+          key={JSON.stringify([
+            props.message.threadId,
+            props.message.id,
+            attributes.source ?? "workspace",
+            attributes.file?.trim() ?? "",
+          ])}
+          {...props}
+          attributes={attributes}
+          previewCache={previewCache}
+        />
+      );
+    },
   });
   app.slots.experimental_codeFenceRenderer({
     id: "inline-vis",

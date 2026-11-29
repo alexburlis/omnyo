@@ -719,6 +719,12 @@ const cases = {
     component: StatusTable,
     attributes: { labels: "First", values: "One\u0000" },
   },
+  "status-rows-four-col": {
+    component: StatusTable,
+    attributes: {},
+    source:
+      '::status-table[columns="Check | State | Target | Purpose" rows="ETA + Stage C | live | 02:34:00 UTC | Verify final yields, thread health, restoration, then advance to 1,800/hr; Expiry fallback | live | 04:09:43 UTC | Terminal cleanup check if ETA does not settle"]',
+  },
   "file-escaped": {
     component: FileCard,
     attributes: {
@@ -746,6 +752,12 @@ const cases = {
       meta: "Window notes updated",
       path: "/fixture/storage/COMMANDER-TEST-GUIDE.md",
     },
+  },
+  "file-bracket-summary": {
+    component: FileCard,
+    attributes: {},
+    source:
+      '::file-card[path="/fixture/storage/steam-ramp2-progress-receipt.json" title="Ramp 2 Progress Receipt" summary="Paired scraper + website ledger snapshot at 11+ completed calls"]',
   },
   "file-path-conflict": {
     component: FileCard,
@@ -907,10 +919,11 @@ function sourceFor(name: string, attributes: Record<string, string>): string {
 function directiveProps(
   name: string,
   attributes: Record<string, string>,
+  source?: string,
 ): PluginMessageDirectiveProps {
   return {
     attributes,
-    source: sourceFor(name, attributes),
+    source: source ?? sourceFor(name, attributes),
     message: {
       id: "fixture-message",
       threadId: "fixture-thread",
@@ -934,6 +947,7 @@ function App() {
   }, [theme]);
   const selected = Object.entries(cases).find(([name]) => name === fixture)?.[1];
   const SelectedComponent = selected?.component;
+  const selectedSource = selected && "source" in selected ? selected.source : undefined;
 
   return (
     <main>
@@ -1058,13 +1072,15 @@ function App() {
           {SelectedComponent && selected ? (
             <section
               data-native-case={fixture}
-              data-directive-source={sourceFor(directiveNameFor(fixture), selected.attributes)}
+              data-directive-source={
+                selectedSource ?? sourceFor(directiveNameFor(fixture), selected.attributes)
+              }
               aria-label="Selected boundary case"
             >
               <h3>Boundary case: {fixture}</h3>
               <SelectedComponent
                 key={fixture}
-                {...directiveProps(directiveNameFor(fixture), selected.attributes)}
+                {...directiveProps(directiveNameFor(fixture), selected.attributes, selectedSource)}
               />
             </section>
           ) : null}

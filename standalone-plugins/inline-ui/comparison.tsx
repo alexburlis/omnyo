@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { PluginMessageDirectiveProps } from "@omnyo/plugin-sdk/app";
+import { resolveDirectiveAttributes } from "./block-fields";
 import { ReadableFallback } from "./invalid";
 import { containsMarkup } from "./record-fields";
 import "./comparison.css";
@@ -284,10 +285,15 @@ function ComparisonView({ data }: { data: ComparisonData }) {
 
 /** Input that cannot be drawn as bars stays readable as text. */
 export function ComparisonBars({ attributes, source }: PluginMessageDirectiveProps) {
-  const parsed = useMemo(() => parseComparison(attributes), [attributes]);
+  const resolved = useMemo(
+    () => resolveDirectiveAttributes("comparison-bars", attributes, source),
+    [attributes, source],
+  );
+
+  const parsed = useMemo(() => parseComparison(resolved), [resolved]);
 
   if (!parsed.ok) {
-    return <ReadableFallback attributes={attributes} reason={parsed.reason} source={source} />;
+    return <ReadableFallback attributes={resolved} reason={parsed.reason} source={source} />;
   }
 
   return <ComparisonView data={parsed.data} />;
