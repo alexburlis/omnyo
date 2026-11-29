@@ -9,38 +9,28 @@ import type {
 import {
   collectLogPayloads,
   readlineMocks,
+  runCliCase,
   runCommand,
   setupCommandOutputTestEnvironment,
   stubServerApi,
 } from "../helpers/command-output-harness.js";
-import type { CommandRegistrar } from "../helpers/command-output-harness.js";
+import type {
+  ApiStubHandler,
+  CommandRegistrar,
+} from "../helpers/command-output-harness.js";
+import * as fixtures from "../helpers/command-output-fixtures.js";
 import { registerServerCommands } from "../../commands/server.js";
 
 const sleepMock = vi.hoisted(() => vi.fn(async () => undefined));
 
 vi.mock("node:timers/promises", () => ({ setTimeout: sleepMock }));
 
-const desktop: Host = {
+const desktop: Host = fixtures.makeHost({
   id: "host-desktop",
   name: "desktop",
-  type: "persistent",
-  status: "connected",
-  machineProviderId: "manual",
-  lifecycle: {
-    phase: "active",
-    suspendedAt: null,
-    message: null,
-    pendingLog: "",
-    teardown: null,
-  },
-  maxPermissionMode: "full",
-  availability: "available",
   lastSeenAt: 1_700_000_000_000,
-  lastRejectedProtocolVersion: null,
-  runtimeVersion: null,
-  createdAt: 1,
   updatedAt: 2,
-};
+});
 
 function check(
   overrides: Partial<ServerMoveCheckResponse> = {},
@@ -73,6 +63,14 @@ function check(
 }
 
 type StepStatuses = Partial<Record<ServerMoveStep["id"], ServerMoveStep>>;
+
+function step(
+  id: ServerMoveStep["id"],
+  status: ServerMoveStep["status"],
+  message: string | null = null,
+): ServerMoveStep {
+  return { id, status, message };
+}
 
 function moveStatus(
   state: ServerMoveStatus["state"],
@@ -108,14 +106,6 @@ function moveStatus(
   };
 }
 
-function step(
-  id: ServerMoveStep["id"],
-  status: ServerMoveStep["status"],
-  message: string | null = null,
-): ServerMoveStep {
-  return { id, status, message };
-}
-
 function recovering(): ServerMoveStatus {
   return moveStatus(
     "recovery_required",
@@ -149,6 +139,16 @@ const RECOVERY_GUIDANCE = [
   "If this server stops, run omnyo server unlock on this computer.",
 ];
 
+const finishedLastMove = {
+  moveId: "move-1",
+  fromHostId: "host-laptop",
+  fromHostName: "laptop",
+  toHostId: desktop.id,
+  toHostName: desktop.name,
+  completedAt: 1_700_000_100_000,
+  oldCopyDeletedAt: null,
+};
+
 function statusResponse(
   move: ServerMoveStatus | null,
   lastMove: ServerMoveStatusResponse["lastMove"] = null,
@@ -163,6 +163,15 @@ function errorResponse(status: number, body: object): Response {
   });
 }
 
+function moveApi(overrides: Record<string, ApiStubHandler | unknown> = {}) {
+  return {
+    "v1.hosts.$get": vi.fn(async () => [desktop]),
+    "v1.server.move.check.$post": vi.fn(async () => check()),
+    "v1.server.move.$post": vi.fn(async () => moveStatus("preparing")),
+    ...overrides,
+  };
+}
+
 describe("omnyo server move", () => {
   setupCommandOutputTestEnvironment();
 
@@ -172,25 +181,32 @@ describe("omnyo server move", () => {
       () => "http://server",
     );
 
-  it("--check prints the checklist grouped by severity and exits 0 when the move can go ahead", async () => {
-    const checkMove = vi.fn(async () => check());
-    const startMove = vi.fn();
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": checkMove,
-      "v1.server.move.$post": startMove,
+  const runMove = (
+    args: string[],
+    api: Record<string, ApiStubHandler | unknown> = {},
+  ) =>
+    runCliCase({
+      args: ["server", "move", ...args],
+      register,
+      api: moveApi(api),
     });
 
-    await runCommand(
-      ["server", "move", "--to", "desktop", "--check"],
-      register,
+  it("--check prints the checklist grouped by severity and exits 0 when the move can go ahead", async () => {
+    const startMove = vi.fn();
+
+    const { payloads, errors, spies } = await runMove(
+      ["--to", "desktop", "--check"],
+      { "v1.server.move.$post": startMove },
     );
 
-    expect(checkMove).toHaveBeenCalledWith({
+    expect(errors()).toEqual([]);
+    expect(spies["v1.hosts.$get"]).toHaveBeenCalledOnce();
+    expect(spies["v1.server.move.check.$post"]).toHaveBeenCalledWith({
       json: { targetHostId: desktop.id, serverUrl: null },
     });
     expect(startMove).not.toHaveBeenCalled();
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(readlineMocks.question).not.toHaveBeenCalled();
+    expect(payloads()).toEqual([
       "Moving the Omnyo server to desktop (Omnyo connect)",
       "Target data directory: /home/me/.omnyo-machines/laptop",
       "",
@@ -206,27 +222,27 @@ describe("omnyo server move", () => {
   });
 
   it("--check exits nonzero when a blocker prevents the move", async () => {
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () =>
-        check({
-          canMove: false,
-          items: [
-            {
-              id: "offline",
-              severity: "blocker",
-              title: "desktop is offline",
-              detail: null,
-            },
-          ],
-        }),
-      ),
-    });
+    stubServerApi(
+      moveApi({
+        "v1.server.move.check.$post": vi.fn(async () =>
+          check({
+            canMove: false,
+            items: [
+              {
+                id: "offline",
+                severity: "blocker",
+                title: "desktop is offline",
+                detail: null,
+              },
+            ],
+          }),
+        ),
+      }),
+    );
 
     await expect(
       runCommand(["server", "move", "--to", "desktop", "--check"], register),
     ).rejects.toThrow("process.exit:1");
-
     expect(collectLogPayloads(vi.mocked(console.log))).toContain(
       "  - desktop is offline",
     );
@@ -237,10 +253,10 @@ describe("omnyo server move", () => {
 
   it("--check --json prints the check response and keeps the blocked exit code", async () => {
     const response = check({ canMove: false });
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => response),
-    });
+
+    stubServerApi(
+      moveApi({ "v1.server.move.check.$post": vi.fn(async () => response) }),
+    );
 
     await expect(
       runCommand(
@@ -254,48 +270,45 @@ describe("omnyo server move", () => {
     expect(JSON.parse(payloads[0]!)).toEqual(response);
   });
 
-  it("asks for --address when a direct-address server has none, without starting", async () => {
+  it.each([
+    {
+      name: "asks for --address when a direct-address server has none, without starting",
+      checkOverrides: {
+        mode: "direct" as const,
+        requiresServerUrl: true,
+        canMove: false,
+      },
+      expectedError:
+        "Error: This Omnyo server uses a direct address, so the new server needs one too. Re-run with --address <url>: the URL every machine and app will use to reach Omnyo on desktop, such as a Tailscale Serve URL.",
+    },
+    {
+      name: "refuses to replace existing server data on the target without --archive-existing-data",
+      checkOverrides: {
+        existingTargetServerData: {
+          path: "/home/me/.omnyo",
+          sizeBytes: 5 * 1024 * 1024,
+        },
+      },
+      expectedError:
+        "Error: desktop already has Omnyo server data at /home/me/.omnyo (5.0 MB). Re-run with --archive-existing-data to move it aside to a .before-move-<date> directory; it is never merged.",
+    },
+  ])("$name", async ({ checkOverrides, expectedError }) => {
     const startMove = vi.fn();
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () =>
-        check({ mode: "direct", requiresServerUrl: true, canMove: false }),
-      ),
-      "v1.server.move.$post": startMove,
-    });
+
+    stubServerApi(
+      moveApi({
+        "v1.server.move.check.$post": vi.fn(async () => check(checkOverrides)),
+        "v1.server.move.$post": startMove,
+      }),
+    );
 
     await expect(
       runCommand(["server", "move", "--to", "desktop", "--yes"], register),
     ).rejects.toThrow("process.exit:1");
-
     expect(startMove).not.toHaveBeenCalled();
+    expect(readlineMocks.question).not.toHaveBeenCalled();
     expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
-      "Error: This Omnyo server uses a direct address, so the new server needs one too. Re-run with --address <url>: the URL every machine and app will use to reach Omnyo on desktop, such as a Tailscale Serve URL.",
-    ]);
-  });
-
-  it("refuses to replace existing server data on the target without --archive-existing-data", async () => {
-    const startMove = vi.fn();
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () =>
-        check({
-          existingTargetServerData: {
-            path: "/home/me/.omnyo",
-            sizeBytes: 5 * 1024 * 1024,
-          },
-        }),
-      ),
-      "v1.server.move.$post": startMove,
-    });
-
-    await expect(
-      runCommand(["server", "move", "--to", "desktop", "--yes"], register),
-    ).rejects.toThrow("process.exit:1");
-
-    expect(startMove).not.toHaveBeenCalled();
-    expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
-      "Error: desktop already has Omnyo server data at /home/me/.omnyo (5.0 MB). Re-run with --archive-existing-data to move it aside to a .before-move-<date> directory; it is never merged.",
+      expectedError,
     ]);
   });
 
@@ -305,52 +318,27 @@ describe("omnyo server move", () => {
       serverUrl: "https://desk.ts.net",
     };
 
-    const startMove = vi.fn(async () =>
-      moveStatus(
-        "preparing",
-        { "stop-work": step("stop-work", "running") },
-        direct,
-      ),
-    );
+    const transferSteps = {
+      "stop-work": step("stop-work", "done"),
+      "update-target": step("update-target", "skipped"),
+      export: step("export", "done"),
+      transfer: step("transfer", "running", "Sent 212 MB of 480 MB"),
+    };
 
     const getStatus = vi
       .fn()
       .mockResolvedValueOnce(
-        statusResponse(
-          moveStatus(
-            "preparing",
-            {
-              "stop-work": step("stop-work", "done"),
-              "update-target": step("update-target", "skipped"),
-              export: step("export", "done"),
-              transfer: step("transfer", "running", "Sent 212 MB of 480 MB"),
-            },
-            direct,
-          ),
-        ),
+        statusResponse(moveStatus("preparing", transferSteps, direct)),
       )
       .mockResolvedValueOnce(
-        statusResponse(
-          moveStatus(
-            "preparing",
-            {
-              "stop-work": step("stop-work", "done"),
-              "update-target": step("update-target", "skipped"),
-              export: step("export", "done"),
-              transfer: step("transfer", "running", "Sent 212 MB of 480 MB"),
-            },
-            direct,
-          ),
-        ),
+        statusResponse(moveStatus("preparing", transferSteps, direct)),
       )
       .mockResolvedValueOnce(
         statusResponse(
           moveStatus(
             "completed",
             {
-              "stop-work": step("stop-work", "done"),
-              "update-target": step("update-target", "skipped"),
-              export: step("export", "done"),
+              ...transferSteps,
               transfer: step("transfer", "done"),
               "start-target": step("start-target", "done"),
               "verify-address": step("verify-address", "done"),
@@ -361,38 +349,43 @@ describe("omnyo server move", () => {
         ),
       );
 
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () =>
-        check({
-          mode: "direct",
-          requiresServerUrl: true,
-          serverUrl: direct.serverUrl,
-          existingTargetServerData: { path: "/home/me/.omnyo", sizeBytes: 10 },
-        }),
-      ),
-      "v1.server.move.$post": startMove,
-      "v1.server.move.$get": getStatus,
-    });
     readlineMocks.question.mockResolvedValue("y");
 
-    await runCommand(
+    const { payloads, spies } = await runMove(
       [
-        "server",
-        "move",
         "--to",
         "desktop",
         "--address",
         " https://desk.ts.net ",
         "--archive-existing-data",
       ],
-      register,
+      {
+        "v1.server.move.check.$post": vi.fn(async () =>
+          check({
+            mode: "direct",
+            requiresServerUrl: true,
+            serverUrl: direct.serverUrl,
+            existingTargetServerData: {
+              path: "/home/me/.omnyo",
+              sizeBytes: 10,
+            },
+          }),
+        ),
+        "v1.server.move.$post": vi.fn(async () =>
+          moveStatus(
+            "preparing",
+            { "stop-work": step("stop-work", "running") },
+            direct,
+          ),
+        ),
+        "v1.server.move.$get": getStatus,
+      },
     );
 
     expect(readlineMocks.question).toHaveBeenCalledWith(
       "Stop all running work and move the Omnyo server to desktop? [y/N] ",
     );
-    expect(startMove).toHaveBeenCalledWith({
+    expect(spies["v1.server.move.$post"]).toHaveBeenCalledWith({
       json: {
         targetHostId: desktop.id,
         serverUrl: "https://desk.ts.net",
@@ -415,32 +408,26 @@ describe("omnyo server move", () => {
       "[done] Check that machines can reach the new address",
       "[done] Switch machines over",
     ]);
-    expect(collectLogPayloads(vi.mocked(console.log)).at(-1)).toBe(
+    expect(payloads().at(-1)).toBe(
       "The server moved to desktop: https://desk.ts.net",
     );
   });
 
   it("does not start when the confirmation is declined", async () => {
     const startMove = vi.fn();
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": startMove,
-    });
     readlineMocks.question.mockResolvedValue("n");
 
-    await runCommand(["server", "move", "--to", "desktop"], register);
+    const { errors } = await runMove(["--to", "desktop"], {
+      "v1.server.move.$post": startMove,
+    });
 
+    expect(errors()).toEqual([]);
     expect(startMove).not.toHaveBeenCalled();
   });
 
   it("refuses to start without --yes outside an interactive terminal", async () => {
     const startMove = vi.fn();
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": startMove,
-    });
+    stubServerApi(moveApi({ "v1.server.move.$post": startMove }));
     Object.defineProperty(process.stdin, "isTTY", {
       value: false,
       configurable: true,
@@ -449,7 +436,6 @@ describe("omnyo server move", () => {
     await expect(
       runCommand(["server", "move", "--to", "desktop"], register),
     ).rejects.toThrow("process.exit:1");
-
     expect(startMove).not.toHaveBeenCalled();
     expect(readlineMocks.question).not.toHaveBeenCalled();
   });
@@ -471,22 +457,14 @@ describe("omnyo server move", () => {
         }),
       );
 
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": vi.fn(async () => moveStatus("preparing")),
-      "v1.server.move.$get": getStatus,
-    });
-
-    await runCommand(
-      ["server", "move", "--to", "desktop", "--yes", "--json"],
-      register,
+    const { json, payloads } = await runMove(
+      ["--to", "desktop", "--yes", "--json"],
+      { "v1.server.move.$get": getStatus },
     );
 
     expect(getStatus).toHaveBeenCalledTimes(2);
-    const payloads = collectLogPayloads(vi.mocked(console.log));
-    expect(payloads).toHaveLength(1);
-    expect(JSON.parse(payloads[0]!)).toEqual(switching);
+    expect(payloads()).toHaveLength(1);
+    expect(json()).toEqual(switching);
   });
 
   it("recognizes the new server answering at the same connect URL with the finished move", async () => {
@@ -497,149 +475,113 @@ describe("omnyo server move", () => {
           moveStatus("switching", { switch: step("switch", "running") }),
         ),
       )
-      .mockResolvedValueOnce(
-        statusResponse(null, {
-          moveId: "move-1",
-          fromHostId: "host-laptop",
-          fromHostName: "laptop",
-          toHostId: desktop.id,
-          toHostName: desktop.name,
-          completedAt: 1_700_000_100_000,
-          oldCopyDeletedAt: null,
-        }),
-      );
+      .mockResolvedValueOnce(statusResponse(null, finishedLastMove));
 
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": vi.fn(async () => moveStatus("preparing")),
+    const { payloads, spies } = await runMove(["--to", "desktop", "--yes"], {
       "v1.server.move.$get": getStatus,
     });
 
-    await runCommand(["server", "move", "--to", "desktop", "--yes"], register);
-
-    expect(collectLogPayloads(vi.mocked(console.log)).at(-1)).toBe(
+    expect(spies["v1.server.move.$post"]).toHaveBeenCalledOnce();
+    expect(payloads().at(-1)).toBe(
       "The server moved to desktop: https://me.example.test",
     );
   });
 
   it("follows the moved responder's 410 as a completed move", async () => {
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": vi.fn(async () => moveStatus("preparing")),
-      "v1.server.move.$get": vi.fn(async () =>
-        errorResponse(410, {
-          code: "server_moved",
-          message: "This Omnyo server moved to desktop",
-          details: {
-            serverUrl: "https://me.example.test",
-            toHostName: "desktop",
-            movedAt: 1_700_000_100_000,
+    const { payloads, errors, spies } = await runMove(
+      ["--to", "desktop", "--yes"],
+      {
+        "v1.server.move.$get": vi.fn(async () =>
+          errorResponse(410, {
+            code: "server_moved",
+            message: "This Omnyo server moved to desktop",
+            details: {
+              serverUrl: "https://me.example.test",
+              toHostName: "desktop",
+              movedAt: 1_700_000_100_000,
+            },
+          }),
+        ),
+      },
+    );
+
+    expect(errors()).toEqual([]);
+    expect(spies["v1.server.move.$post"]).toHaveBeenCalledOnce();
+    expect(payloads().at(-1)).toBe(
+      "The server moved to desktop: https://me.example.test",
+    );
+  });
+
+  it.each([
+    {
+      name: "exits nonzero with the failing step when the move fails",
+      status: statusResponse(
+        moveStatus(
+          "failed",
+          {
+            "stop-work": step("stop-work", "done"),
+            transfer: step("transfer", "failed", "Download digest mismatch"),
           },
-        }),
-      ),
-    });
-
-    await runCommand(["server", "move", "--to", "desktop", "--yes"], register);
-
-    expect(collectLogPayloads(vi.mocked(console.log)).at(-1)).toBe(
-      "The server moved to desktop: https://me.example.test",
-    );
-  });
-
-  it("exits nonzero with the failing step when the move fails", async () => {
-    const failed = moveStatus(
-      "failed",
-      {
-        "stop-work": step("stop-work", "done"),
-        transfer: step("transfer", "failed", "Download digest mismatch"),
-      },
-      {
-        error: { step: "transfer", message: "Download digest mismatch" },
-        finishedAt: 1_700_000_100_000,
-      },
-    );
-
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": vi.fn(async () => moveStatus("preparing")),
-      "v1.server.move.$get": vi.fn(async () => statusResponse(failed)),
-    });
-
-    await expect(
-      runCommand(["server", "move", "--to", "desktop", "--yes"], register),
-    ).rejects.toThrow("process.exit:1");
-
-    expect(collectLogPayloads(vi.mocked(console.error)).at(-1)).toBe(
-      'Error: The server move failed at "Send data to desktop": Download digest mismatch',
-    );
-    expect(collectLogPayloads(vi.mocked(console.log))).not.toContain(
-      "The server moved to desktop: https://me.example.test",
-    );
-  });
-
-  it("exits nonzero when the move is cancelled elsewhere", async () => {
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": vi.fn(async () => moveStatus("preparing")),
-      "v1.server.move.$get": vi.fn(async () =>
-        statusResponse(
-          moveStatus(
-            "cancelled",
-            {},
-            { error: { step: "export", message: "The move was cancelled" } },
-          ),
+          {
+            error: { step: "transfer", message: "Download digest mismatch" },
+            finishedAt: 1_700_000_100_000,
+          },
         ),
       ),
-    });
+      exitCode: 1,
+      expectedError:
+        'Error: The server move failed at "Send data to desktop": Download digest mismatch',
+      checkRecovery: false,
+    },
+    {
+      name: "exits nonzero when the move is cancelled elsewhere",
+      status: statusResponse(
+        moveStatus(
+          "cancelled",
+          {},
+          { error: { step: "export", message: "The move was cancelled" } },
+        ),
+      ),
+      exitCode: 1,
+      expectedError: "Error: The server move was cancelled.",
+      checkRecovery: false,
+    },
+    {
+      name: "exits 2 with the recovery exits when the switch is not confirmed",
+      status: statusResponse(recovering()),
+      exitCode: 2,
+      expectedError:
+        "Error: The move to desktop wasn't confirmed and needs recovery.",
+      checkRecovery: true,
+    },
+    {
+      name: "fails when the server forgets the move before the switch",
+      status: statusResponse(null),
+      exitCode: 1,
+      expectedError:
+        "Error: The Omnyo server no longer reports this move. A server restart before the switch abandons the move and keeps the server where it was.",
+      checkRecovery: false,
+    },
+  ])("$name", async ({ status, exitCode, expectedError, checkRecovery }) => {
+    stubServerApi(
+      moveApi({ "v1.server.move.$get": vi.fn(async () => status) }),
+    );
 
     await expect(
       runCommand(["server", "move", "--to", "desktop", "--yes"], register),
-    ).rejects.toThrow("process.exit:1");
-
+    ).rejects.toThrow(`process.exit:${exitCode}`);
     expect(collectLogPayloads(vi.mocked(console.error)).at(-1)).toBe(
-      "Error: The server move was cancelled.",
+      expectedError,
     );
-  });
 
-  it("exits 2 with the recovery exits when the switch is not confirmed", async () => {
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": vi.fn(async () => moveStatus("preparing")),
-      "v1.server.move.$get": vi.fn(async () => statusResponse(recovering())),
-    });
-
-    await expect(
-      runCommand(["server", "move", "--to", "desktop", "--yes"], register),
-    ).rejects.toThrow("process.exit:2");
-
-    expect(collectLogPayloads(vi.mocked(console.log)).slice(-4)).toEqual(
-      RECOVERY_GUIDANCE,
+    const logs = collectLogPayloads(vi.mocked(console.log));
+    expect(logs).not.toContain(
+      "The server moved to desktop: https://me.example.test",
     );
-    expect(collectLogPayloads(vi.mocked(console.error)).at(-1)).toBe(
-      "Error: The move to desktop wasn't confirmed and needs recovery.",
-    );
-  });
 
-  it("fails when the server forgets the move before the switch", async () => {
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": vi.fn(async () => moveStatus("preparing")),
-      "v1.server.move.$get": vi.fn(async () => statusResponse(null)),
-    });
-
-    await expect(
-      runCommand(["server", "move", "--to", "desktop", "--yes"], register),
-    ).rejects.toThrow("process.exit:1");
-
-    expect(collectLogPayloads(vi.mocked(console.error)).at(-1)).toBe(
-      "Error: The Omnyo server no longer reports this move. A server restart before the switch abandons the move and keeps the server where it was.",
-    );
+    if (checkRecovery) {
+      expect(logs.slice(-4)).toEqual(RECOVERY_GUIDANCE);
+    }
   });
 
   it("retries transient status failures before the switch, then gives up", async () => {
@@ -647,17 +589,11 @@ describe("omnyo server move", () => {
       throw new Error("socket hang up");
     });
 
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": vi.fn(async () => moveStatus("preparing")),
-      "v1.server.move.$get": getStatus,
-    });
+    stubServerApi(moveApi({ "v1.server.move.$get": getStatus }));
 
     await expect(
       runCommand(["server", "move", "--to", "desktop", "--yes"], register),
     ).rejects.toThrow("process.exit:1");
-
     expect(getStatus).toHaveBeenCalledTimes(5);
     expect(collectLogPayloads(vi.mocked(console.error)).at(-1)).toBe(
       "Error: Lost contact with the Omnyo server before the switch (socket hang up). Run omnyo server move status once it answers again.",
@@ -665,31 +601,30 @@ describe("omnyo server move", () => {
   });
 
   it("prints the blockers the server returns when the start is refused", async () => {
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => [desktop]),
-      "v1.server.move.check.$post": vi.fn(async () => check()),
-      "v1.server.move.$post": vi.fn(async () =>
-        errorResponse(400, {
-          code: "server_move_blocked",
-          message: "desktop went offline",
-          details: {
-            items: [
-              {
-                id: "offline",
-                severity: "blocker",
-                title: "desktop went offline",
-                detail: null,
-              },
-            ],
-          },
-        }),
-      ),
-    });
+    stubServerApi(
+      moveApi({
+        "v1.server.move.$post": vi.fn(async () =>
+          errorResponse(400, {
+            code: "server_move_blocked",
+            message: "desktop went offline",
+            details: {
+              items: [
+                {
+                  id: "offline",
+                  severity: "blocker",
+                  title: "desktop went offline",
+                  detail: null,
+                },
+              ],
+            },
+          }),
+        ),
+      }),
+    );
 
     await expect(
       runCommand(["server", "move", "--to", "desktop", "--yes"], register),
     ).rejects.toThrow("process.exit:1");
-
     expect(collectLogPayloads(vi.mocked(console.log))).toContain(
       "  - desktop went offline",
     );
@@ -699,17 +634,19 @@ describe("omnyo server move", () => {
     "prints the server's experiment message and exits nonzero while server move is off (%j)",
     async (extraArgs) => {
       const startMove = vi.fn();
-      stubServerApi({
-        "v1.hosts.$get": vi.fn(async () => [desktop]),
-        "v1.server.move.check.$post": vi.fn(async () =>
-          errorResponse(403, {
-            code: "server_move_experiment_disabled",
-            message:
-              "Moving the server is off. Run omnyo settings experiment serverMove true, then try again.",
-          }),
-        ),
-        "v1.server.move.$post": startMove,
-      });
+
+      stubServerApi(
+        moveApi({
+          "v1.server.move.check.$post": vi.fn(async () =>
+            errorResponse(403, {
+              code: "server_move_experiment_disabled",
+              message:
+                "Moving the server is off. Run omnyo settings experiment serverMove true, then try again.",
+            }),
+          ),
+          "v1.server.move.$post": startMove,
+        }),
+      );
 
       await expect(
         runCommand(
@@ -717,7 +654,6 @@ describe("omnyo server move", () => {
           register,
         ),
       ).rejects.toThrow("process.exit:1");
-
       expect(startMove).not.toHaveBeenCalled();
 
       const message =
@@ -745,7 +681,6 @@ describe("omnyo server move", () => {
     await expect(runCommand(["server", "move"], register)).rejects.toThrow(
       "process.exit:1",
     );
-
     expect(checkMove).not.toHaveBeenCalled();
   });
 });
@@ -759,59 +694,59 @@ describe("omnyo server move status and cancel", () => {
       () => "http://server",
     );
 
-  it("status prints every step of the move in progress", async () => {
-    stubServerApi({
-      "v1.server.move.$get": vi.fn(async () =>
-        statusResponse(
-          moveStatus("preparing", {
-            "stop-work": step("stop-work", "done"),
-            export: step("export", "running", "Snapshotting app.db"),
-          }),
-        ),
-      ),
+  const runMoveSubcommand = (
+    args: string[],
+    status: ServerMoveStatusResponse,
+    api: Record<string, ApiStubHandler | unknown> = {},
+  ) =>
+    runCliCase({
+      args: ["server", "move", ...args],
+      register,
+      api: { "v1.server.move.$get": vi.fn(async () => status), ...api },
     });
 
-    await runCommand(["server", "move", "status"], register);
-
-    const payloads = collectLogPayloads(vi.mocked(console.log));
-    expect(payloads[0]).toBe("Moving the Omnyo server to desktop (preparing)");
-    expect(payloads).toContain("  done     Stop running work");
-    expect(payloads).toContain(
-      "  running  Export server data: Snapshotting app.db",
+  it("status prints every step of the move in progress", async () => {
+    const { payloads, errors } = await runMoveSubcommand(
+      ["status"],
+      statusResponse(
+        moveStatus("preparing", {
+          "stop-work": step("stop-work", "done"),
+          export: step("export", "running", "Snapshotting app.db"),
+        }),
+      ),
     );
-    expect(payloads).toContain("  pending  Switch machines over");
-    expect(payloads.at(-1)).toBe("Cancel it with omnyo server move cancel.");
+
+    const out = payloads();
+    expect(errors()).toEqual([]);
+    expect(out[0]).toBe("Moving the Omnyo server to desktop (preparing)");
+    expect(out).toContain("  done     Stop running work");
+    expect(out).toContain("  running  Export server data: Snapshotting app.db");
+    expect(out).toContain("  pending  Switch machines over");
+    expect(out.at(-1)).toBe("Cancel it with omnyo server move cancel.");
   });
 
   it("status --json passes the subcommand's own flag through to JSON output", async () => {
     const response = statusResponse(null);
-    stubServerApi({ "v1.server.move.$get": vi.fn(async () => response) });
 
-    await runCommand(["server", "move", "status", "--json"], register);
-
-    expect(JSON.parse(collectLogPayloads(vi.mocked(console.log))[0]!)).toEqual(
+    const { json, payloads, errors } = await runMoveSubcommand(
+      ["status", "--json"],
       response,
     );
+
+    expect(errors()).toEqual([]);
+    expect(payloads()).toHaveLength(1);
+    expect(json()).toEqual(response);
   });
 
   it("status reports the last completed move when none is in progress", async () => {
-    stubServerApi({
-      "v1.server.move.$get": vi.fn(async () =>
-        statusResponse(null, {
-          moveId: "move-1",
-          fromHostId: "host-laptop",
-          fromHostName: "laptop",
-          toHostId: desktop.id,
-          toHostName: desktop.name,
-          completedAt: 1_700_000_100_000,
-          oldCopyDeletedAt: null,
-        }),
-      ),
-    });
+    const { payloads, errors } = await runMoveSubcommand(
+      ["status"],
+      statusResponse(null, finishedLastMove),
+    );
 
-    await runCommand(["server", "move", "status"], register);
-
-    expect(collectLogPayloads(vi.mocked(console.log))[0]).toMatch(
+    expect(errors()).toEqual([]);
+    expect(payloads()).toHaveLength(1);
+    expect(payloads()[0]).toMatch(
       /^No server move in progress\. The server last moved from laptop to desktop on /u,
     );
   });
@@ -852,40 +787,52 @@ describe("omnyo server move status and cancel", () => {
     expect(JSON.parse(payloads[0]!)).toEqual(response);
   });
 
-  it("cancel reports the cancelled move", async () => {
-    const cancel = vi.fn(async () =>
-      moveStatus(
-        "cancelled",
-        {},
-        { error: { step: "export", message: "The move was cancelled" } },
-      ),
-    );
+  it.each([
+    {
+      name: "cancel reports the cancelled move",
+      args: ["cancel"],
+      status: statusResponse(moveStatus("preparing")),
+      cancelStep: "export" as const,
+      cancelMessage: "The move was cancelled",
+      expectedOutput:
+        "Cancelled the server move to desktop. The server stays where it is.",
+    },
+    {
+      name: "cancel --yes abandons a move that needs recovery",
+      args: ["cancel", "--yes"],
+      status: statusResponse(recovering()),
+      cancelStep: "switch" as const,
+      cancelMessage:
+        "The move was abandoned before desktop confirmed it took over",
+      expectedOutput:
+        "Abandoned the server move to desktop. The server stays on this computer.",
+    },
+  ])(
+    "$name",
+    async ({ args, status, cancelStep, cancelMessage, expectedOutput }) => {
+      const { payloads, spies } = await runMoveSubcommand(args, status, {
+        "v1.server.move.cancel.$post": vi.fn(async () =>
+          moveStatus(
+            "cancelled",
+            {},
+            { error: { step: cancelStep, message: cancelMessage } },
+          ),
+        ),
+      });
 
-    stubServerApi({
-      "v1.server.move.$get": vi.fn(async () =>
-        statusResponse(moveStatus("preparing")),
-      ),
-      "v1.server.move.cancel.$post": cancel,
-    });
-
-    await runCommand(["server", "move", "cancel"], register);
-
-    expect(cancel).toHaveBeenCalledOnce();
-    expect(readlineMocks.question).not.toHaveBeenCalled();
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
-      "Cancelled the server move to desktop. The server stays where it is.",
-    ]);
-  });
+      expect(spies["v1.server.move.cancel.$post"]).toHaveBeenCalledOnce();
+      expect(readlineMocks.question).not.toHaveBeenCalled();
+      expect(payloads()).toEqual([expectedOutput]);
+    },
+  );
 
   it("cancel warns and asks before abandoning a move that needs recovery", async () => {
     const cancel = vi.fn();
-    stubServerApi({
-      "v1.server.move.$get": vi.fn(async () => statusResponse(recovering())),
-      "v1.server.move.cancel.$post": cancel,
-    });
     readlineMocks.question.mockResolvedValue("n");
 
-    await runCommand(["server", "move", "cancel"], register);
+    await runMoveSubcommand(["cancel"], statusResponse(recovering()), {
+      "v1.server.move.cancel.$post": cancel,
+    });
 
     expect(cancel).not.toHaveBeenCalled();
     expect(readlineMocks.question).toHaveBeenCalledWith(
@@ -894,35 +841,6 @@ describe("omnyo server move status and cancel", () => {
     expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
       "The move to desktop wasn't confirmed. Abandoning rolls back the switch and keeps the server on this computer.",
       "If desktop already took over, two servers will run with the same data and Omnyo connect credential. Stop the server on desktop first.",
-    ]);
-  });
-
-  it("cancel --yes abandons a move that needs recovery", async () => {
-    const cancel = vi.fn(async () =>
-      moveStatus(
-        "cancelled",
-        {},
-        {
-          error: {
-            step: "switch",
-            message:
-              "The move was abandoned before desktop confirmed it took over",
-          },
-        },
-      ),
-    );
-
-    stubServerApi({
-      "v1.server.move.$get": vi.fn(async () => statusResponse(recovering())),
-      "v1.server.move.cancel.$post": cancel,
-    });
-
-    await runCommand(["server", "move", "cancel", "--yes"], register);
-
-    expect(cancel).toHaveBeenCalledOnce();
-    expect(readlineMocks.question).not.toHaveBeenCalled();
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
-      "Abandoned the server move to desktop. The server stays on this computer.",
     ]);
   });
 
@@ -942,7 +860,6 @@ describe("omnyo server move status and cancel", () => {
     await expect(
       runCommand(["server", "move", "cancel", "--json"], register),
     ).rejects.toThrow("process.exit:1");
-
     expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
       "Error: HTTP 409: The move can't be cancelled after the switch starts",
     ]);

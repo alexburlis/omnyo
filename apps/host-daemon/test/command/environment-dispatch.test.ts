@@ -61,7 +61,7 @@ describe("environment command dispatch", () => {
     const markerPath = `${sourcePath}/setup-marker`;
     await fs.writeFile(
       `${sourcePath}/.omnyo-env-setup.sh`,
-      `printf '%s' \"$SETUP_VALUE\" > '${markerPath}'\n`,
+      `printf '%s' "$SETUP_VALUE" > '${markerPath}'\n`,
     );
     const emittedEvents: EventSinkInput[] = [];
 

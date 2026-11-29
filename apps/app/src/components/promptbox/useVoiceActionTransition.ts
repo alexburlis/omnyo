@@ -203,9 +203,6 @@ export function useVoiceActionTransition(voice: PromptVoiceConfig | undefined) {
   }, [exitVoiceAction]);
 
   return {
-    isVoiceStarting,
-    isVoiceRecording,
-    isVoiceProcessing,
     showVoiceActionGroup,
     renderedVoiceActionState,
     isVoiceActionPresent,

@@ -53,11 +53,12 @@ import { textInput } from "../helpers/prompt-input.js";
 import {
   seedEnvironment,
   seedEvent,
-  seedHostSession,
   seedHost,
+  seedHostSession,
   seedSession,
   seedProjectWithSource,
   seedThread,
+  seedThreadFixture,
 } from "../helpers/seed.js";
 import { installFakeEnvironmentProvider } from "../helpers/environment-provider.js";
 import { withTestHarness } from "../helpers/test-app.js";
@@ -165,25 +166,10 @@ describe("thread provisioning recovery", () => {
 
   it("marks workspace-ready thread starts interrupted instead of reissuing RPC after restart", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-thread-start-recovery",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/thread-start-recovery",
-        status: "ready",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        status: "starting",
+      const { environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-thread-start-recovery" },
+        environment: { path: "/tmp/thread-start-recovery", status: "ready" },
+        thread: { status: "starting" },
       });
 
       appendThreadProvisioningEvent(harness.deps, {
@@ -216,25 +202,13 @@ describe("thread provisioning recovery", () => {
 
   it("does not fail a live start when provisioning advances again after dispatch", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-live-thread-start-recovery",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/live-thread-start-recovery",
-        status: "ready",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        status: "starting",
+      const { environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-live-thread-start-recovery" },
+        environment: {
+          path: "/tmp/live-thread-start-recovery",
+          status: "ready",
+        },
+        thread: { status: "starting" },
       });
 
       const requestedContext = createThreadStartup({
@@ -314,25 +288,13 @@ describe("thread provisioning recovery", () => {
 
   it("does not fail an already active thread when provisioning is advanced again", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-late-provisioning-advance",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/late-provisioning-advance",
-        status: "ready",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        status: "active",
+      const { environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-late-provisioning-advance" },
+        environment: {
+          path: "/tmp/late-provisioning-advance",
+          status: "ready",
+        },
+        thread: { status: "active" },
       });
 
       appendThreadProvisioningEvent(harness.deps, {
@@ -360,25 +322,13 @@ describe("thread provisioning recovery", () => {
 
   it("does not fail a thread start that settled before the first turn started event", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-settled-start-before-turn",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/settled-start-before-turn",
-        status: "ready",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        status: "starting",
+      const { environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-settled-start-before-turn" },
+        environment: {
+          path: "/tmp/settled-start-before-turn",
+          status: "ready",
+        },
+        thread: { status: "starting" },
       });
 
       const requestedContext = createThreadStartup({
@@ -453,29 +403,17 @@ describe("thread provisioning recovery", () => {
 
   it("starts an errored pre-start thread when retry happens after the environment is ready", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-ready-retry-after-lost-provision",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/ready-retry-after-lost-provision",
-        status: "ready",
-        environmentProviderId: "personal-workspace",
-        environmentProviderPluginId:
-          "omnyo-plugin-environment-personal-workspace",
-        isGitRepo: false,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        status: "error",
+      const { environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-ready-retry-after-lost-provision" },
+        environment: {
+          path: "/tmp/ready-retry-after-lost-provision",
+          status: "ready",
+          environmentProviderId: "personal-workspace",
+          environmentProviderPluginId:
+            "omnyo-plugin-environment-personal-workspace",
+          isGitRepo: false,
+        },
+        thread: { status: "error" },
       });
 
       seedEvent(harness.deps, {
@@ -661,25 +599,13 @@ it.each(["metadata", "workspace"])(
   "recovers %s preparation from the thread after losing process state",
   async (stage) => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-durable-start",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/durable-start",
-        status: stage === "workspace" ? "provisioning" : "ready",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        status: "starting",
+      const { environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-durable-start" },
+        environment: {
+          path: "/tmp/durable-start",
+          status: stage === "workspace" ? "provisioning" : "ready",
+        },
+        thread: { status: "starting" },
       });
 
       const requested = requestThreadProvision(harness.deps, {
@@ -831,29 +757,19 @@ it("rejects an older startup checkpoint after a new attempt has been persisted",
 
 it("retries failed setup on the same environment without reallocating its workspace", async () => {
   await withTestHarness(async (harness) => {
-    const { host } = seedHostSession(harness.deps);
-
-    const { project } = seedProjectWithSource(harness.deps, {
-      hostId: host.id,
-    });
-
-    const environment = seedEnvironment(harness.deps, {
-      hostId: host.id,
-      projectId: project.id,
-      path: "/tmp/retry-existing-setup",
-      status: "error",
-      environmentProviderId: "git-worktree",
-      environmentProviderSelection: {
-        machine: { type: "existing", hostId: host.id },
-        inputs: {},
+    const { host, environment, thread } = seedThreadFixture(harness, {
+      environment: {
+        path: "/tmp/retry-existing-setup",
+        status: "error",
+        environmentProviderId: "git-worktree",
       },
+      thread: { status: "error" },
     });
 
-    const thread = seedThread(harness.deps, {
-      projectId: project.id,
-      environmentId: environment.id,
-      status: "error",
-    });
+    environment.environmentProviderSelection = {
+      machine: { type: "existing", hostId: host.id },
+      inputs: {},
+    };
 
     expect(
       await dispatchTurnDuringReprovision({
@@ -901,23 +817,12 @@ it.each(["success", "failure"])(
   "preserves cancellation after attachment when setup later reports %s",
   async (outcome) => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/cancel-attached-setup",
-        status: "provisioning",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        status: "starting",
+      const { environment, thread } = seedThreadFixture(harness, {
+        environment: {
+          path: "/tmp/cancel-attached-setup",
+          status: "provisioning",
+        },
+        thread: { status: "starting" },
       });
 
       requestThreadProvision(harness.deps, {
@@ -1034,25 +939,10 @@ it("waits for the host to reconnect before recovering workspace setup", async ()
 
 it("resumes workspace setup when the same daemon reconnects", async () => {
   await withTestHarness(async (harness) => {
-    const { host, session } = seedHostSession(harness.deps, {
-      id: "host-provision-reconnect",
-    });
-
-    const { project } = seedProjectWithSource(harness.deps, {
-      hostId: host.id,
-    });
-
-    const environment = seedEnvironment(harness.deps, {
-      hostId: host.id,
-      projectId: project.id,
-      path: "/tmp/provision-reconnect",
-      status: "provisioning",
-    });
-
-    const thread = seedThread(harness.deps, {
-      projectId: project.id,
-      environmentId: environment.id,
-      status: "starting",
+    const { host, session, environment, thread } = seedThreadFixture(harness, {
+      session: { id: "host-provision-reconnect" },
+      environment: { path: "/tmp/provision-reconnect", status: "provisioning" },
+      thread: { status: "starting" },
     });
 
     requestThreadProvision(harness.deps, {
@@ -1123,25 +1013,13 @@ it("resumes workspace setup when the same daemon reconnects", async () => {
 
 it("keeps workspace setup waiting while the host stays disconnected", async () => {
   await withTestHarness(async (harness) => {
-    const { host, session } = seedHostSession(harness.deps, {
-      id: "host-provision-disconnect-grace",
-    });
-
-    const { project } = seedProjectWithSource(harness.deps, {
-      hostId: host.id,
-    });
-
-    const environment = seedEnvironment(harness.deps, {
-      hostId: host.id,
-      projectId: project.id,
-      path: "/tmp/provision-disconnect-grace",
-      status: "provisioning",
-    });
-
-    const thread = seedThread(harness.deps, {
-      projectId: project.id,
-      environmentId: environment.id,
-      status: "starting",
+    const { session, environment, thread } = seedThreadFixture(harness, {
+      session: { id: "host-provision-disconnect-grace" },
+      environment: {
+        path: "/tmp/provision-disconnect-grace",
+        status: "provisioning",
+      },
+      thread: { status: "starting" },
     });
 
     requestThreadProvision(harness.deps, {

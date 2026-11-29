@@ -201,22 +201,11 @@ describe("browser page scripts", () => {
   });
 
   it("routes evaluation to the requested world and rejects malformed results", async () => {
-    const manager = createDesktopBrowserViewManager({
-      pagePreloadPath: "/app/dist/browser-page-preload.cjs",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      managerArgs: { pagePreloadPath: "/app/dist/browser-page-preload.cjs" },
       webContentsId: 91,
     });
 
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://example.com/",
-    });
-    const view = requireFakeView(0);
     expect(view.options.webPreferences.preload).toBe(
       "/app/dist/browser-page-preload.cjs",
     );
@@ -269,22 +258,10 @@ describe("browser page scripts", () => {
   });
 
   it("forwards only well-formed guest messages to the owning host window", () => {
-    const manager = createDesktopBrowserViewManager({
-      pagePreloadPath: "/app/dist/browser-page-preload.cjs",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { hostWindow, view } = createAttachedFixture({
+      managerArgs: { pagePreloadPath: "/app/dist/browser-page-preload.cjs" },
       webContentsId: 92,
     });
-
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://example.com/",
-    });
-    const view = requireFakeView(0);
 
     view.webContents.emitIpc(OMNYO_DESKTOP_BROWSER_GUEST_MESSAGE_CHANNEL, {
       channel: "agent-annotations",
@@ -349,28 +326,61 @@ describe("browser page scripts", () => {
   });
 });
 
+function createAttachedFixture(
+  options: {
+    bounds?: { x: number; y: number; width: number; height: number };
+    contentBounds?: { width: number; height: number };
+    managerArgs?: Partial<CreateDesktopBrowserViewManagerArgs>;
+    tabId?: string;
+    threadId?: string;
+    url?: string;
+    visible?: boolean;
+    webContentsId?: number;
+  } = {},
+) {
+  const manager = createDesktopBrowserViewManager({
+    partition: "persist:test",
+    ...options.managerArgs,
+  });
+
+  const hostWindow = new FakeHostWindow({
+    contentBounds: options.contentBounds ?? { width: 700, height: 450 },
+    webContentsId: options.webContentsId ?? 91,
+  });
+
+  if (options.visible !== undefined || options.bounds !== undefined) {
+    manager.attach({
+      hostWindow,
+      request: {
+        threadId: options.threadId ?? "thread-1",
+        tabId: options.tabId ?? "browser:a",
+        url: options.url ?? "https://example.com",
+        bounds: options.bounds ?? { x: 100, y: 50, width: 500, height: 350 },
+        visible: options.visible ?? true,
+      },
+    });
+  } else {
+    attachBrowserTab({
+      manager,
+      hostWindow,
+      ...(options.threadId === undefined ? {} : { threadId: options.threadId }),
+      tabId: options.tabId ?? "browser:a",
+      url: options.url ?? "https://example.com/",
+    });
+  }
+
+  return { manager, hostWindow, view: requireFakeView(0) };
+}
+
 function createRendererRecoveryFixture(
   webContentsId: number,
   threadId = "thread-1",
 ) {
-  const manager = createDesktopBrowserViewManager({
-    partition: "persist:test",
-  });
-
-  const hostWindow = new FakeHostWindow({
-    contentBounds: { width: 700, height: 450 },
+  return createAttachedFixture({
+    threadId,
+    url: "https://example.com/original",
     webContentsId,
   });
-
-  attachBrowserTab({
-    manager,
-    hostWindow,
-    threadId,
-    tabId: "browser:a",
-    url: "https://example.com/original",
-  });
-
-  return { manager, hostWindow, view: requireFakeView(0) };
 }
 
 function openTabPushesOf(hostWindow: FakeHostWindow): string[] {
@@ -966,24 +976,12 @@ describe("DesktopBrowserCdpAdapter", () => {
     vi.useFakeTimers();
     const focusHostWebContents = vi.fn();
 
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-      focusHostWebContents,
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      managerArgs: { focusHostWebContents },
+      threadId: "thread-1",
+      url: "https://example.com",
       webContentsId: 92,
     });
-
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      threadId: "thread-1",
-      tabId: "browser:a",
-      url: "https://example.com",
-    });
-    const view = requireFakeView(0);
 
     const page = createDesktopBrowserCdpAdapter({
       manager,
@@ -1041,27 +1039,16 @@ describe("DesktopBrowserCdpAdapter", () => {
     vi.useFakeTimers();
     const focusHostWebContents = vi.fn();
 
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-      focusHostWebContents,
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      managerArgs: { focusHostWebContents },
+      url: "https://example.com",
       webContentsId: 92,
     });
 
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://example.com",
-    });
     manager.setVisible({
       hostWindow,
       request: { tabId: "browser:a", visible: false },
     });
-    const view = requireFakeView(0);
 
     try {
       view.webContents.nativelyFocused = true;
@@ -1080,23 +1067,21 @@ describe("DesktopBrowserCdpAdapter", () => {
 
 describe("DesktopBrowserViewManager", () => {
   it("pauses media inside nested open shadow roots when hidden", async () => {
-    const hostWindow = new FakeHostWindow({
-      webContentsId: 1,
-      contentBounds: { width: 1000, height: 800 },
-    });
-
-    const manager = createDesktopBrowserViewManager();
-    attachBrowserTab({
-      hostWindow,
+    const {
       manager,
+      hostWindow,
+      view: { webContents: contents },
+    } = createAttachedFixture({
+      contentBounds: { width: 1000, height: 800 },
       tabId: "browser:shadow-media",
       url: "https://example.com/video",
+      webContentsId: 1,
     });
+
     manager.setVisible({
       hostWindow,
       request: { tabId: "browser:shadow-media", visible: false },
     });
-    const contents = requireFakeView(0).webContents;
 
     const code =
       contents.mainFrame.framesInSubtree[0]?.executeJavaScript.mock.calls.at(
@@ -2071,27 +2056,19 @@ describe("DesktopBrowserViewManager", () => {
   it("hard reloads the focused page for its reload shortcuts without reloading the host", () => {
     const dispatchAppCommand = vi.fn();
 
-    const manager = createDesktopBrowserViewManager({
-      dispatchAppCommand,
-      partition: "persist:test",
-      resolveAppCommand: (input) =>
-        input.key === "r" && input.metaKey && !input.shiftKey
-          ? "browser.reload"
-          : null,
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const {
+      view: { webContents },
+    } = createAttachedFixture({
+      managerArgs: {
+        dispatchAppCommand,
+        resolveAppCommand: (input) =>
+          input.key === "r" && input.metaKey && !input.shiftKey
+            ? "browser.reload"
+            : null,
+      },
+      url: "https://example.com",
       webContentsId: 50,
     });
-
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://example.com",
-    });
-    const webContents = requireFakeView(0).webContents;
 
     expect(webContents.emitBeforeInput({ key: "r", meta: true })).toBe(true);
     expect(
@@ -2103,22 +2080,14 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("hard reloads the visible tab whose host chrome has focus", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
-      webContentsId: 50,
-    });
-
-    attachBrowserTab({
+    const {
       manager,
       hostWindow,
-      tabId: "browser:a",
+      view: { webContents },
+    } = createAttachedFixture({
       url: "https://example.com",
+      webContentsId: 50,
     });
-    const webContents = requireFakeView(0).webContents;
 
     expect(manager.reloadHostFocusedTab(hostWindow)).toBe(false);
 
@@ -2152,25 +2121,17 @@ describe("DesktopBrowserViewManager", () => {
           : null,
     );
 
-    const manager = createDesktopBrowserViewManager({
-      dispatchAppCommand,
-      focusHostWebContents,
-      partition: "persist:test",
-      resolveAppCommand,
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const {
+      view: { webContents },
+    } = createAttachedFixture({
+      managerArgs: {
+        dispatchAppCommand,
+        focusHostWebContents,
+        resolveAppCommand,
+      },
+      url: "https://example.com",
       webContentsId: 50,
     });
-
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://example.com",
-    });
-    const webContents = requireFakeView(0).webContents;
 
     expect(webContents.emitBeforeInput({ key: "l", meta: true })).toBe(true);
     expect(focusHostWebContents).toHaveBeenCalledWith(50);
@@ -2200,26 +2161,18 @@ describe("DesktopBrowserViewManager", () => {
       const dispatchAppCommand = vi.fn();
       const focusHostWebContents = vi.fn();
 
-      const manager = createDesktopBrowserViewManager({
-        dispatchAppCommand,
-        focusHostWebContents,
-        partition: "persist:test",
-        resolveAppCommand: (input) =>
-          input.key === "f" && input.metaKey ? command : null,
-      });
-
-      const hostWindow = new FakeHostWindow({
-        contentBounds: { width: 700, height: 450 },
+      const {
+        view: { webContents },
+      } = createAttachedFixture({
+        managerArgs: {
+          dispatchAppCommand,
+          focusHostWebContents,
+          resolveAppCommand: (input) =>
+            input.key === "f" && input.metaKey ? command : null,
+        },
+        url: "https://example.com",
         webContentsId: 51,
       });
-
-      attachBrowserTab({
-        manager,
-        hostWindow,
-        tabId: "browser:a",
-        url: "https://example.com",
-      });
-      const webContents = requireFakeView(0).webContents;
 
       expect(webContents.emitBeforeInput({ key: "f", meta: true })).toBe(true);
       expect(focusHostWebContents).toHaveBeenCalledWith(51);
@@ -2237,49 +2190,41 @@ describe("DesktopBrowserViewManager", () => {
       const dispatchAppCommand = vi.fn();
       const focusHostWebContents = vi.fn();
 
-      const manager = createDesktopBrowserViewManager({
-        dispatchAppCommand,
-        focusHostWebContents,
-        partition: "persist:test",
-        resolveAppCommand: (input, hostWebContentsId) =>
-          resolveDesktopBrowserAppCommand({
-            input,
-            platform: "darwin",
-            splitNavigationEnabled:
-              splitNavigationEnabled && hostWebContentsId === 51,
-            keybindings: [
-              {
-                command,
-                desktopOnly: false,
-                shortcut: {
-                  key: "ArrowRight",
-                  mod: true,
-                  control: true,
-                  meta: false,
-                  alt: false,
-                  shift: false,
+      const {
+        view: { webContents },
+      } = createAttachedFixture({
+        managerArgs: {
+          dispatchAppCommand,
+          focusHostWebContents,
+          resolveAppCommand: (input, hostWebContentsId) =>
+            resolveDesktopBrowserAppCommand({
+              input,
+              platform: "darwin",
+              splitNavigationEnabled:
+                splitNavigationEnabled && hostWebContentsId === 51,
+              keybindings: [
+                {
+                  command,
+                  desktopOnly: false,
+                  shortcut: {
+                    key: "ArrowRight",
+                    mod: true,
+                    control: true,
+                    meta: false,
+                    alt: false,
+                    shift: false,
+                  },
+                  when: {
+                    all: ["mainSurface", "splitActive"],
+                    none: ["modalOpen"],
+                  },
                 },
-                when: {
-                  all: ["mainSurface", "splitActive"],
-                  none: ["modalOpen"],
-                },
-              },
-            ],
-          }),
-      });
-
-      const hostWindow = new FakeHostWindow({
-        contentBounds: { width: 700, height: 450 },
+              ],
+            }),
+        },
+        url: "https://example.com",
         webContentsId: 51,
       });
-
-      attachBrowserTab({
-        manager,
-        hostWindow,
-        tabId: "browser:a",
-        url: "https://example.com",
-      });
-      const webContents = requireFakeView(0).webContents;
 
       expect(
         webContents.emitBeforeInput({
@@ -2319,22 +2264,14 @@ describe("DesktopBrowserViewManager", () => {
   );
 
   it("drives webContents find-in-page and relays results to the host renderer", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
-      webContentsId: 52,
-    });
-
-    attachBrowserTab({
+    const {
       manager,
       hostWindow,
-      tabId: "browser:a",
+      view: { webContents },
+    } = createAttachedFixture({
       url: "https://example.com",
+      webContentsId: 52,
     });
-    const webContents = requireFakeView(0).webContents;
 
     manager.findInPage({
       hostWindow,
@@ -2385,22 +2322,14 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("relays only results of the latest find request and none after stop", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
-      webContentsId: 53,
-    });
-
-    attachBrowserTab({
+    const {
       manager,
       hostWindow,
-      tabId: "browser:a",
+      view: { webContents },
+    } = createAttachedFixture({
       url: "https://example.com",
+      webContentsId: 53,
     });
-    const webContents = requireFakeView(0).webContents;
 
     const findRequest = {
       tabId: "browser:a",
@@ -2476,22 +2405,10 @@ describe("DesktopBrowserViewManager", () => {
   ])(
     "surfaces $name as an in-panel tab with its source tab id, never a native window",
     ({ tabUrl, popupUrl, details }) => {
-      const manager = createDesktopBrowserViewManager({
-        partition: "persist:test",
-      });
-
-      const hostWindow = new FakeHostWindow({
-        contentBounds: { width: 700, height: 450 },
+      const { hostWindow, view } = createAttachedFixture({
+        url: tabUrl,
         webContentsId: 58,
       });
-
-      attachBrowserTab({
-        manager,
-        hostWindow,
-        tabId: "browser:a",
-        url: tabUrl,
-      });
-      const view = requireFakeView(0);
 
       expect(
         view.webContents.emitWindowOpen(popupUrl, {
@@ -2508,22 +2425,10 @@ describe("DesktopBrowserViewManager", () => {
   );
 
   it("opens popup dispositions in a hardened native window", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      url: "https://www.notion.so/",
       webContentsId: 62,
     });
-
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://www.notion.so/",
-    });
-    const view = requireFakeView(0);
 
     const decision = view.webContents.emitWindowOpen(
       "https://accounts.google.com/o/oauth2/auth",
@@ -2607,22 +2512,7 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("loads the URL itself when Electron supplies no child webContents", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
-      webContentsId: 66,
-    });
-
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://example.com/",
-    });
-    const view = requireFakeView(0);
+    const { view } = createAttachedFixture({ webContentsId: 66 });
 
     const decision = view.webContents.emitWindowOpen(
       "https://example.com/docs",
@@ -2642,22 +2532,7 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("supports blank-first OAuth navigation with secure remote URLs", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
-      webContentsId: 64,
-    });
-
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://example.com/",
-    });
-    const view = requireFakeView(0);
+    const { view } = createAttachedFixture({ webContentsId: 64 });
 
     const decision = view.webContents.emitWindowOpen("about:blank", {
       disposition: "new-window",
@@ -2701,22 +2576,7 @@ describe("DesktopBrowserViewManager", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-03T12:00:00Z"));
 
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
-      webContentsId: 65,
-    });
-
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://example.com/",
-    });
-    const view = requireFakeView(0);
+    const { manager, view } = createAttachedFixture({ webContentsId: 65 });
 
     const openPopup = (): FakeWindowOpenDecision => {
       const decision = view.webContents.emitWindowOpen(
@@ -2749,32 +2609,13 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("snapshots then hides visible views on resize, revealing them clamped to the shrunken window", async () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      url: "",
+      visible: true,
       webContentsId: 41,
     });
 
-    manager.attach({
-      hostWindow,
-      request: {
-        threadId: "thread-1",
-        tabId: "browser:a",
-        url: "",
-        bounds: { x: 100, y: 50, width: 500, height: 350 },
-        visible: true,
-      },
-    });
-
-    const view = electronMock.fakeViews[0];
     expect(view).toBeDefined();
-
-    if (view === undefined) {
-      throw new Error("Expected the browser view to be created.");
-    }
 
     expect(view.boundsCalls[0]).toEqual({
       x: 100,
@@ -2824,32 +2665,13 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("drops a capture that resolves after the resize burst already ended", async () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      url: "",
+      visible: true,
       webContentsId: 46,
     });
 
-    manager.attach({
-      hostWindow,
-      request: {
-        threadId: "thread-1",
-        tabId: "browser:a",
-        url: "",
-        bounds: { x: 100, y: 50, width: 500, height: 350 },
-        visible: true,
-      },
-    });
-
-    const view = electronMock.fakeViews[0];
     expect(view).toBeDefined();
-
-    if (view === undefined) {
-      throw new Error("Expected the browser view to be created.");
-    }
 
     manager.beginWindowResize(hostWindow);
     manager.endWindowResize(hostWindow);
@@ -2864,32 +2686,13 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("applies renderer pushes that land mid-resize on the reveal", async () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      url: "",
+      visible: true,
       webContentsId: 44,
     });
 
-    manager.attach({
-      hostWindow,
-      request: {
-        threadId: "thread-1",
-        tabId: "browser:a",
-        url: "",
-        bounds: { x: 100, y: 50, width: 500, height: 350 },
-        visible: true,
-      },
-    });
-
-    const view = electronMock.fakeViews[0];
     expect(view).toBeDefined();
-
-    if (view === undefined) {
-      throw new Error("Expected the browser view to be created.");
-    }
 
     manager.beginWindowResize(hostWindow);
     await settlePendingCaptures(view);
@@ -2913,32 +2716,13 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("defers renderer visibility changes made during a resize burst to the reveal", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      url: "",
+      visible: false,
       webContentsId: 45,
     });
 
-    manager.attach({
-      hostWindow,
-      request: {
-        threadId: "thread-1",
-        tabId: "browser:a",
-        url: "",
-        bounds: { x: 100, y: 50, width: 500, height: 350 },
-        visible: false,
-      },
-    });
-
-    const view = electronMock.fakeViews[0];
     expect(view).toBeDefined();
-
-    if (view === undefined) {
-      throw new Error("Expected the browser view to be created.");
-    }
 
     manager.beginWindowResize(hostWindow);
     manager.setVisible({
@@ -2952,32 +2736,13 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("keeps hidden views hidden and untouched across a resize burst", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      url: "",
+      visible: false,
       webContentsId: 42,
     });
 
-    manager.attach({
-      hostWindow,
-      request: {
-        threadId: "thread-1",
-        tabId: "browser:a",
-        url: "",
-        bounds: { x: 100, y: 50, width: 500, height: 350 },
-        visible: false,
-      },
-    });
-
-    const view = electronMock.fakeViews[0];
     expect(view).toBeDefined();
-
-    if (view === undefined) {
-      throw new Error("Expected the browser view to be created.");
-    }
 
     manager.beginWindowResize(hostWindow);
     hostWindow.contentBounds = { width: 400, height: 300 };
@@ -3124,27 +2889,12 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("focuses on a real hidden → visible setVisible transition only once", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      url: "",
+      visible: false,
       webContentsId: 72,
     });
 
-    manager.attach({
-      hostWindow,
-      request: {
-        threadId: "thread-1",
-        tabId: "browser:a",
-        url: "",
-        bounds: { x: 100, y: 50, width: 500, height: 350 },
-        visible: false,
-      },
-    });
-
-    const view = requireFakeView(0);
     expect(view.webContents.focusCalls).toBe(0);
 
     manager.setVisible({
@@ -3161,27 +2911,12 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("re-focuses after a hide → show cycle", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
+    const { manager, hostWindow, view } = createAttachedFixture({
+      url: "",
+      visible: true,
       webContentsId: 73,
     });
 
-    manager.attach({
-      hostWindow,
-      request: {
-        threadId: "thread-1",
-        tabId: "browser:a",
-        url: "",
-        bounds: { x: 100, y: 50, width: 500, height: 350 },
-        visible: true,
-      },
-    });
-
-    const view = requireFakeView(0);
     expect(view.webContents.focusCalls).toBe(1);
 
     manager.setVisible({
@@ -3242,26 +2977,18 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("shows a browser beside a focused non-browser pane without stealing focus", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
+    const {
+      manager,
+      hostWindow,
+      view: browserView,
+    } = createAttachedFixture({
+      bounds: { x: 450, y: 0, width: 450, height: 600 },
       contentBounds: { width: 900, height: 600 },
+      tabId: "browser:sibling",
+      url: "https://example.com/browser",
+      visible: false,
       webContentsId: 82,
     });
-
-    manager.attach({
-      hostWindow,
-      request: {
-        threadId: "thread-1",
-        tabId: "browser:sibling",
-        url: "https://example.com/browser",
-        bounds: { x: 450, y: 0, width: 450, height: 600 },
-        visible: false,
-      },
-    });
-    const browserView = requireFakeView(0);
 
     manager.setVisibleWithoutFocus({
       hostWindow,
@@ -3367,21 +3094,7 @@ describe("DesktopBrowserViewManager", () => {
   });
 
   it("allows clipboard-sanitized-write but denies clipboard-read and device permissions", () => {
-    const manager = createDesktopBrowserViewManager({
-      partition: "persist:test",
-    });
-
-    const hostWindow = new FakeHostWindow({
-      contentBounds: { width: 700, height: 450 },
-      webContentsId: 74,
-    });
-
-    attachBrowserTab({
-      manager,
-      hostWindow,
-      tabId: "browser:a",
-      url: "https://example.com/",
-    });
+    createAttachedFixture({ webContentsId: 74 });
 
     const fakeSession = electronMock.fakeSessions.at(-1);
     expect(fakeSession).toBeDefined();

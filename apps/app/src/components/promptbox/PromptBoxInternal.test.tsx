@@ -8,8 +8,19 @@ import { buildMessageClipboardHtml } from "../../lib/message-clipboard";
 
 import { MOTION_DURATION_MS, MOTION_EASE } from "@omnyo/shared-ui/motion";
 import { renderWithProviders } from "@/test/renderWithProviders";
-import { createVoiceConfigMock } from "@/test/mocks/composer";
-import { stubMatchMedia } from "@/test/mocks/browser-apis";
+import {
+  createCommandMention,
+  createCommandSuggestion,
+  createComposerHostMock,
+  createVoiceConfigMock,
+} from "@/test/mocks/composer";
+import {
+  withFakeTimers,
+  withIPadOSWebKit,
+  withNavigatorIdentity,
+  withPointerCoarse,
+  withStubbedMatchMedia,
+} from "@/test/mocks/browser-apis";
 import { focusPaneComposer } from "@/lib/pane-composer-focus";
 import {
   AttachmentOpenerContext,
@@ -39,7 +50,6 @@ import {
   act,
   cleanup,
   fireEvent,
-  render as renderWithoutProviders,
   screen,
   waitFor,
   within,
@@ -52,7 +62,10 @@ import {
   EMPTY_ORDERED_MENTION_SUGGESTIONS,
   emptyPromptDraftState,
   promptInputToDraft,
+  type PromptDraftAttachment,
   type PromptDraftState,
+  type PromptMentionSuggestion,
+  type ProviderCommandSuggestion,
 } from "@omnyo/client-core";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import { getComposerInputLock, useComposer } from "@/lib/plugin-sdk-hooks";
@@ -88,7 +101,6 @@ import {
   suppressPromptEditorAnchorActivation,
   type PromptBoxAction,
   type PromptBoxHandle,
-  type PromptVoiceConfig,
   type TypeaheadConfig,
 } from "./PromptBoxInternal";
 import { recordUploadedAttachmentSource } from "./usePendingAttachmentUploads";
@@ -97,15 +109,10 @@ import {
   serializedTextForPromptMentionResource,
 } from "./mentions/prompt-mention-clipboard";
 import { orderPromptMentionSuggestions } from "@/hooks/promptMentionCandidates";
-import type {
-  PromptDraftAttachment,
-  PromptMentionSuggestion,
-  ProviderCommandSuggestion,
-} from "@omnyo/client-core";
 
 const render = (
-  ui: Parameters<typeof renderWithoutProviders>[0],
-  options?: Parameters<typeof renderWithoutProviders>[1],
+  ui: Parameters<typeof renderWithProviders>[0],
+  options?: Parameters<typeof renderWithProviders>[1],
 ) => renderWithProviders(ui, { tooltip: true, ...options });
 
 type PromptBoxProps = ComponentProps<typeof PromptBoxInternal>;
@@ -674,67 +681,41 @@ function pasteClipboard({
   });
 }
 
-function mockPointerCoarse(matches: boolean): () => void {
-  return stubMatchMedia(() => matches);
+const TOUCH_POINTER = {
+  button: 0,
+  pointerType: "touch",
+  pointerId: 1,
+  isPrimary: true,
+  clientX: 20,
+  clientY: 20,
+};
+
+function requireElement<T extends Element>(selector: string): T {
+  const el = document.querySelector<T>(selector);
+
+  if (!el) throw new Error(`Missing element: ${selector}`);
+
+  return el;
 }
 
-function mockNavigatorIdentity({
-  userAgent,
-  vendor,
-  platform,
-  maxTouchPoints,
-}: Pick<
-  Navigator,
-  "userAgent" | "vendor" | "platform" | "maxTouchPoints"
->): () => void {
-  const userAgentMock = vi
-    .spyOn(navigator, "userAgent", "get")
-    .mockReturnValue(userAgent);
-
-  const vendorMock = vi
-    .spyOn(navigator, "vendor", "get")
-    .mockReturnValue(vendor);
-
-  const platformMock = vi
-    .spyOn(navigator, "platform", "get")
-    .mockReturnValue(platform);
-
-  const maxTouchPointsDescriptor = Object.getOwnPropertyDescriptor(
-    navigator,
-    "maxTouchPoints",
+function nextAnimationFrame() {
+  return act(
+    () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
-
-  Object.defineProperty(navigator, "maxTouchPoints", {
-    configurable: true,
-    value: maxTouchPoints,
-  });
-
-  return () => {
-    if (maxTouchPointsDescriptor) {
-      Object.defineProperty(
-        navigator,
-        "maxTouchPoints",
-        maxTouchPointsDescriptor,
-      );
-    } else {
-      Reflect.deleteProperty(navigator, "maxTouchPoints");
-    }
-
-    platformMock.mockRestore();
-    vendorMock.mockRestore();
-    userAgentMock.mockRestore();
-  };
 }
 
-function mockIPadOSWebKit(): () => void {
-  return mockNavigatorIdentity({
-    userAgent:
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) " +
-      "AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
-    vendor: "Apple Computer, Inc.",
-    platform: "MacIntel",
-    maxTouchPoints: 5,
-  });
+function mockSquareRect(el: Element, size = 40) {
+  return vi
+    .spyOn(el, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 0, size, size));
+}
+
+function tapTouch(el: Element, coords: Partial<typeof TOUCH_POINTER> = {}) {
+  const pointer = { ...TOUCH_POINTER, ...coords };
+  fireEvent.pointerDown(el, pointer);
+  fireEvent.pointerUp(el, pointer);
+  fireEvent.click(el, { detail: 1 });
 }
 
 afterEach(async () => {
@@ -773,49 +754,44 @@ describe("suppressPromptEditorAnchorActivation", () => {
     outside.remove();
   });
 
-  it("cancels anchor clicks inside the prompt editor", () => {
-    const anchor = document.createElement("a");
-    anchor.href = "https://example.com";
-    anchor.textContent = "https://example.com";
+  it.each([
+    {
+      label: "cancels anchor clicks",
+      tag: "a",
+      text: "https://example.com",
+      eventName: "click" as const,
+      expectedSuppressed: true,
+    },
+    {
+      label: "cancels auxiliary anchor clicks",
+      tag: "a",
+      text: "https://example.com",
+      eventName: "auxclick" as const,
+      expectedSuppressed: true,
+    },
+    {
+      label: "does not cancel ordinary prompt editor clicks",
+      tag: "span",
+      text: "plain prompt text",
+      eventName: "click" as const,
+      expectedSuppressed: false,
+    },
+  ])(
+    "$label inside the prompt editor",
+    ({ tag, text, eventName, expectedSuppressed }) => {
+      const target = document.createElement(tag);
 
-    const result = dispatchThroughEditorTarget({
-      eventName: "click",
-      target: anchor,
-    });
+      if (target instanceof HTMLAnchorElement) {
+        target.href = text;
+      }
 
-    expect(result.suppressed).toBe(true);
-    expect(result.event.defaultPrevented).toBe(true);
-    expect(result.defaultAllowed).toBe(false);
-  });
-
-  it("cancels auxiliary anchor clicks inside the prompt editor", () => {
-    const anchor = document.createElement("a");
-    anchor.href = "https://example.com";
-    anchor.textContent = "https://example.com";
-
-    const result = dispatchThroughEditorTarget({
-      eventName: "auxclick",
-      target: anchor,
-    });
-
-    expect(result.suppressed).toBe(true);
-    expect(result.event.defaultPrevented).toBe(true);
-    expect(result.defaultAllowed).toBe(false);
-  });
-
-  it("does not cancel ordinary prompt editor clicks", () => {
-    const span = document.createElement("span");
-    span.textContent = "plain prompt text";
-
-    const result = dispatchThroughEditorTarget({
-      eventName: "click",
-      target: span,
-    });
-
-    expect(result.suppressed).toBe(false);
-    expect(result.event.defaultPrevented).toBe(false);
-    expect(result.defaultAllowed).toBe(true);
-  });
+      target.textContent = text;
+      const result = dispatchThroughEditorTarget({ eventName, target });
+      expect(result.suppressed).toBe(expectedSuppressed);
+      expect(result.event.defaultPrevented).toBe(expectedSuppressed);
+      expect(result.defaultAllowed).toBe(!expectedSuppressed);
+    },
+  );
 });
 
 describe("PromptBoxInternal composer popups", () => {
@@ -1468,16 +1444,12 @@ describe("PromptBoxInternal controlled value sync", () => {
   });
 
   it("unregisters the previous composer when the prompt box switches drafts", () => {
-    const draft = emptyPromptDraftState();
-
-    const host = (queuedMessageId: string): PluginComposerHost => ({
-      scope: { kind: "queued-message", threadId: "thread-1", queuedMessageId },
-      textEffectKey: `queued-message:${queuedMessageId}`,
-      getCurrent: () => draft,
-      subscribeDraft: () => () => {},
-      setDraft: vi.fn(),
-      focus: vi.fn(),
-    });
+    const host = (queuedMessageId: string) =>
+      createComposerHostMock({
+        kind: "queued-message",
+        threadId: "thread-1",
+        queuedMessageId,
+      });
 
     const props = createPromptBoxProps({ value: "" });
 
@@ -1519,18 +1491,11 @@ describe("PromptBoxInternal controlled value sync", () => {
       text: "Unchanged draft",
     };
 
-    const host = (queuedMessageId: string): PluginComposerHost => ({
-      scope: {
-        kind: "queued-message",
-        threadId: "thread-1",
-        queuedMessageId,
-      },
-      textEffectKey: `queued-message:${queuedMessageId}`,
-      getCurrent: () => draft,
-      subscribeDraft: () => () => {},
-      setDraft: vi.fn(),
-      focus: vi.fn(),
-    });
+    const host = (queuedMessageId: string) =>
+      createComposerHostMock(
+        { kind: "queued-message", threadId: "thread-1", queuedMessageId },
+        { getCurrent: () => draft },
+      );
 
     const props = createPromptBoxProps({ value: draft.text });
 
@@ -1659,51 +1624,63 @@ describe("PromptBoxInternal controlled value sync", () => {
     },
   );
 
-  it("honors early focusEnd requests once the editor is ready", async () => {
-    const restoreMatchMedia = mockPointerCoarse(false);
-
-    try {
+  it("honors early focusEnd requests once the editor is ready", () =>
+    withPointerCoarse(false, async () => {
       render(<PromptBoxFocusOnMountHarness />);
-
       await waitForPromptFocus();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
-  it("skips passive autofocus on coarse pointers", async () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("skips passive autofocus on coarse pointers", () =>
+    withPointerCoarse(true, async () => {
       renderBox();
-
       await waitFor(() =>
         expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
       );
       expect(document.activeElement).not.toBe(getPromptEditorElement());
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
   it.each([
     { keyboard: true, keepsRowFocus: true },
     { keyboard: false, keepsRowFocus: false },
   ])(
     "keeps a keyboard-focused sidebar chat focused when composer autofocus starts (keyboard: $keyboard)",
-    async ({ keyboard, keepsRowFocus }) => {
-      const restoreMatchMedia = mockPointerCoarse(false);
-      const row = document.createElement("a");
-      row.href = "#";
-      row.setAttribute("data-sidebar-thread-id", "thr_next");
-      const matches = row.matches.bind(row);
-      Object.defineProperty(row, "matches", {
-        value: (selector: string) =>
-          selector.includes(":focus-visible")
-            ? keyboard && matches(selector.replace(":focus-visible", ""))
-            : matches(selector),
-      });
-      document.body.append(row);
+    ({ keyboard, keepsRowFocus }) =>
+      withPointerCoarse(false, async () => {
+        const row = document.createElement("a");
+        row.href = "#";
+        row.setAttribute("data-sidebar-thread-id", "thr_next");
+        const matches = row.matches.bind(row);
+        Object.defineProperty(row, "matches", {
+          value: (selector: string) =>
+            selector.includes(":focus-visible")
+              ? keyboard && matches(selector.replace(":focus-visible", ""))
+              : matches(selector),
+        });
+        document.body.append(row);
+
+        try {
+          const props = createPromptBoxProps({ autoFocus: false });
+          const view = render(<PromptBoxInternal {...props} />);
+          await waitFor(() =>
+            expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
+          );
+          row.focus();
+          view.rerender(<PromptBoxInternal {...props} autoFocus />);
+          await nextAnimationFrame();
+          expect(document.activeElement === row).toBe(keepsRowFocus);
+        } finally {
+          row.remove();
+        }
+      }),
+  );
+
+  it("preserves an active sidebar rename when composer autofocus starts", () =>
+    withPointerCoarse(false, async () => {
+      const rename = document.createElement("span");
+      rename.setAttribute("data-sidebar-rename-editor", "");
+      const input = document.createElement("input");
+      rename.append(input);
+      document.body.append(rename);
 
       try {
         const props = createPromptBoxProps({ autoFocus: false });
@@ -1711,116 +1688,65 @@ describe("PromptBoxInternal controlled value sync", () => {
         await waitFor(() =>
           expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
         );
-        row.focus();
+        input.focus();
         view.rerender(<PromptBoxInternal {...props} autoFocus />);
-        await act(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() => resolve()),
-            ),
-        );
-        expect(document.activeElement === row).toBe(keepsRowFocus);
+        await nextAnimationFrame();
+        expect(document.activeElement).toBe(input);
       } finally {
-        row.remove();
-        restoreMatchMedia();
+        rename.remove();
       }
-    },
-  );
-
-  it("preserves an active sidebar rename when composer autofocus starts", async () => {
-    const restoreMatchMedia = mockPointerCoarse(false);
-    const rename = document.createElement("span");
-    rename.setAttribute("data-sidebar-rename-editor", "");
-    const input = document.createElement("input");
-    rename.append(input);
-    document.body.append(rename);
-
-    try {
-      const props = createPromptBoxProps({ autoFocus: false });
-      const view = render(<PromptBoxInternal {...props} />);
-      await waitFor(() =>
-        expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
-      );
-      input.focus();
-      view.rerender(<PromptBoxInternal {...props} autoFocus />);
-      await act(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => resolve()),
-          ),
-      );
-      expect(document.activeElement).toBe(input);
-    } finally {
-      rename.remove();
-      restoreMatchMedia();
-    }
-  });
+    }));
 
   it.each([
     { elsewhereFocused: true, takesFocus: false },
     { elsewhereFocused: false, takesFocus: true },
   ])(
     "yields autofocus to focus held elsewhere only when asked (elsewhere focused: $elsewhereFocused)",
-    async ({ elsewhereFocused, takesFocus }) => {
-      const restoreMatchMedia = mockPointerCoarse(false);
-      const launcherEditor = document.createElement("textarea");
-      document.body.append(launcherEditor);
-      const yieldsExistingFocus = vi.fn(() => true);
+    ({ elsewhereFocused, takesFocus }) =>
+      withPointerCoarse(false, async () => {
+        const launcherEditor = document.createElement("textarea");
+        document.body.append(launcherEditor);
+        const yieldsExistingFocus = vi.fn(() => true);
 
-      try {
-        const props = createPromptBoxProps({
-          autoFocus: false,
-          yieldsExistingFocus,
-        });
+        try {
+          const props = createPromptBoxProps({
+            autoFocus: false,
+            yieldsExistingFocus,
+          });
 
-        const view = render(<PromptBoxInternal {...props} />);
-        await waitFor(() =>
-          expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
-        );
+          const view = render(<PromptBoxInternal {...props} />);
+          await waitFor(() =>
+            expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
+          );
 
-        if (elsewhereFocused) launcherEditor.focus();
-        view.rerender(<PromptBoxInternal {...props} autoFocus />);
-        await act(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() => resolve()),
-            ),
-        );
+          if (elsewhereFocused) launcherEditor.focus();
+          view.rerender(<PromptBoxInternal {...props} autoFocus />);
+          await nextAnimationFrame();
 
-        expect(yieldsExistingFocus).toHaveBeenCalledOnce();
-        expect(document.activeElement === getPromptEditorElement()).toBe(
-          takesFocus,
-        );
-        expect(document.activeElement === launcherEditor).toBe(!takesFocus);
-      } finally {
-        launcherEditor.remove();
-        restoreMatchMedia();
-      }
-    },
+          expect(yieldsExistingFocus).toHaveBeenCalledOnce();
+          expect(document.activeElement === getPromptEditorElement()).toBe(
+            takesFocus,
+          );
+          expect(document.activeElement === launcherEditor).toBe(!takesFocus);
+        } finally {
+          launcherEditor.remove();
+        }
+      }),
   );
 
-  it("releases passive editor focus when autofocus becomes blocked", async () => {
-    const restoreMatchMedia = mockPointerCoarse(false);
-
-    try {
+  it("releases passive editor focus when autofocus becomes blocked", () =>
+    withPointerCoarse(false, async () => {
       const baseProps = createPromptBoxProps();
       const view = render(<PromptBoxInternal {...baseProps} />);
-
       await waitForPromptFocus();
       view.rerender(<PromptBoxInternal {...baseProps} autoFocus={false} />);
-
       await waitFor(() =>
         expect(document.activeElement).not.toBe(getPromptEditorElement()),
       );
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
-  it("does not honor focus-end requests on coarse pointers", async () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("does not honor focus-end requests on coarse pointers", () =>
+    withPointerCoarse(true, async () => {
       const promptBoxRef = createRef<PromptBoxHandle>();
 
       const baseProps = createPromptBoxProps({
@@ -1829,7 +1755,6 @@ describe("PromptBoxInternal controlled value sync", () => {
       });
 
       const view = render(<PromptBoxInternal {...baseProps} />);
-
       await waitFor(() => expect(promptBoxRef.current).not.toBeNull());
       const outsideTarget = document.createElement("button");
       document.body.append(outsideTarget);
@@ -1837,18 +1762,12 @@ describe("PromptBoxInternal controlled value sync", () => {
 
       view.rerender(<PromptBoxInternal {...baseProps} focusEndKey={1} />);
       promptBoxRef.current?.focusEnd();
-
       expect(document.activeElement).toBe(outsideTarget);
       outsideTarget.remove();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
-  it("inserts text without reopening the editor on coarse pointers", async () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("inserts text without reopening the editor on coarse pointers", () =>
+    withPointerCoarse(true, async () => {
       const onChange = vi.fn();
       const promptBoxRef = createRef<PromptBoxHandle>();
       renderBox({ onChange, promptBoxRef });
@@ -1859,19 +1778,13 @@ describe("PromptBoxInternal controlled value sync", () => {
       outsideTarget.focus();
 
       act(() => promptBoxRef.current?.insertTextAtCursor("transcript"));
-
       expect(onChange).toHaveBeenLastCalledWith("transcript", []);
       expect(document.activeElement).toBe(outsideTarget);
       outsideTarget.remove();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
-  it("blurs the editor before starting voice input on coarse pointers", async () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("blurs the editor before starting voice input on coarse pointers", () =>
+    withPointerCoarse(true, async () => {
       const start = vi.fn();
       const promptBoxRef = createRef<PromptBoxHandle>();
       renderBox({
@@ -1887,18 +1800,12 @@ describe("PromptBoxInternal controlled value sync", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Start voice input" }),
       );
-
       expect(start).toHaveBeenCalledOnce();
       expect(document.activeElement).not.toBe(editor);
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
-  it("refocuses when the history reset key changes on fine pointers", async () => {
-    const restoreMatchMedia = mockPointerCoarse(false);
-
-    try {
+  it("refocuses when the history reset key changes on fine pointers", () =>
+    withPointerCoarse(false, async () => {
       const view = render(
         <PromptBoxHistoryAutoFocusHarness historyResetKey={0} />,
       );
@@ -1911,19 +1818,12 @@ describe("PromptBoxInternal controlled value sync", () => {
 
       outsideTarget.focus();
       expect(document.activeElement).toBe(outsideTarget);
-
       view.rerender(<PromptBoxHistoryAutoFocusHarness historyResetKey={1} />);
-
       await waitForPromptFocus();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
-  it("refocuses after another layout effect steals focus", async () => {
-    const restoreMatchMedia = mockPointerCoarse(false);
-
-    try {
+  it("refocuses after another layout effect steals focus", () =>
+    withPointerCoarse(false, async () => {
       const view = render(
         <PromptBoxHistoryAutoFocusAfterLayoutStealHarness
           historyResetKey={0}
@@ -1931,23 +1831,16 @@ describe("PromptBoxInternal controlled value sync", () => {
       );
 
       await waitForPromptFocus();
-
       view.rerender(
         <PromptBoxHistoryAutoFocusAfterLayoutStealHarness
           historyResetKey={1}
         />,
       );
-
       await waitForPromptFocus();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
-  it("does not refocus for history reset key changes on coarse pointers", async () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("does not refocus for history reset key changes on coarse pointers", () =>
+    withPointerCoarse(true, async () => {
       const view = render(
         <PromptBoxHistoryAutoFocusHarness historyResetKey={0} />,
       );
@@ -1962,14 +1855,9 @@ describe("PromptBoxInternal controlled value sync", () => {
 
       outsideTarget.focus();
       expect(document.activeElement).toBe(outsideTarget);
-
       view.rerender(<PromptBoxHistoryAutoFocusHarness historyResetKey={1} />);
-
       expect(document.activeElement).toBe(outsideTarget);
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
   it("keeps cycling history past entries with attachments and mentions", async () => {
     const newest = promptInputToDraft([
@@ -2109,15 +1997,10 @@ describe("PromptBoxInternal submit shortcuts", () => {
     });
   });
 
-  it("continues to submit unmodified Enter on a fine-pointer device", () => {
-    const restoreMatchMedia = mockPointerCoarse(false);
-
-    try {
+  it("continues to submit unmodified Enter on a fine-pointer device", () =>
+    withPointerCoarse(false, () => {
       const onSubmit = vi.fn();
-      renderBox({
-        value: "Run this",
-        onSubmit,
-      });
+      renderBox({ value: "Run this", onSubmit });
 
       const wasNotCanceled = fireEvent.keyDown(getPromptEditorElement(), {
         key: "Enter",
@@ -2125,144 +2008,90 @@ describe("PromptBoxInternal submit shortcuts", () => {
 
       expect(wasNotCanceled).toBe(false);
       expect(onSubmit).toHaveBeenCalledOnce();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
-  it("submits a Magic Keyboard Enter on coarse-pointer iPadOS WebKit", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-    const restoreNavigator = mockIPadOSWebKit();
+  it("submits a Magic Keyboard Enter on coarse-pointer iPadOS WebKit", () =>
+    withPointerCoarse(true, () =>
+      withIPadOSWebKit(() => {
+        const onChange = vi.fn();
+        const onSubmit = vi.fn();
+        renderBox({
+          value: "Run this",
+          onChange,
+          onSubmit,
+          blurOnPointerSubmit: true,
+        });
 
-    try {
-      const onChange = vi.fn();
-      const onSubmit = vi.fn();
-      renderBox({
-        value: "Run this",
-        onChange,
-        onSubmit,
-        blurOnPointerSubmit: true,
-      });
+        const editor = getPromptEditorElement();
+        act(() => editor.focus());
 
-      const editor = getPromptEditorElement();
-      act(() => editor.focus());
+        const wasNotCanceled = fireEvent.keyDown(editor, {
+          key: "Enter",
+          code: "Enter",
+        });
 
-      const wasNotCanceled = fireEvent.keyDown(editor, {
-        key: "Enter",
-        code: "Enter",
-      });
+        expect(wasNotCanceled).toBe(false);
+        expect(editor.getAttribute("enterkeyhint")).toBe("enter");
+        expect(onSubmit).toHaveBeenCalledOnce();
+        expect(onChange).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(editor);
+      }),
+    ));
 
-      expect(wasNotCanceled).toBe(false);
-      expect(editor.getAttribute("enterkeyhint")).toBe("enter");
-      expect(onSubmit).toHaveBeenCalledOnce();
-      expect(onChange).not.toHaveBeenCalled();
-      expect(document.activeElement).toBe(editor);
-    } finally {
-      restoreNavigator();
-      restoreMatchMedia();
-    }
-  });
+  it.each([
+    {
+      label: "an Android coarse pointer",
+      identity: {
+        userAgent:
+          "Mozilla/5.0 (Linux; Android 15; Pixel Tablet) " +
+          "AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36",
+        vendor: "Google Inc.",
+        platform: "Linux armv8l",
+        maxTouchPoints: 5,
+      },
+      shiftKey: false,
+    },
+    {
+      label: "a non-iPad coarse-pointer hybrid",
+      identity: {
+        userAgent:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+          "AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36",
+        vendor: "Google Inc.",
+        platform: "Win32",
+        maxTouchPoints: 10,
+      },
+      shiftKey: false,
+    },
+    {
+      label: "coarse-pointer iPadOS WebKit with Shift+Enter",
+      identity: null,
+      shiftKey: true,
+    },
+  ])("keeps code=Enter as a newline on $label", ({ identity, shiftKey }) =>
+    withPointerCoarse(true, () => {
+      const run = async () => {
+        const onChange = vi.fn();
+        const onSubmit = vi.fn();
+        renderBox({ value: "First line", onChange, onSubmit });
 
-  it("keeps software code=Enter as a newline on an Android coarse pointer", async () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
+        fireEvent.keyDown(getPromptEditorElement(), {
+          key: "Enter",
+          code: "Enter",
+          shiftKey,
+        });
 
-    const restoreNavigator = mockNavigatorIdentity({
-      userAgent:
-        "Mozilla/5.0 (Linux; Android 15; Pixel Tablet) " +
-        "AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36",
-      vendor: "Google Inc.",
-      platform: "Linux armv8l",
-      maxTouchPoints: 5,
-    });
+        expect(onSubmit).not.toHaveBeenCalled();
+        await waitFor(() =>
+          expect(onChange).toHaveBeenLastCalledWith("First line\n", []),
+        );
+      };
 
-    try {
-      const onChange = vi.fn();
-      const onSubmit = vi.fn();
-      renderBox({
-        value: "First line",
-        onChange,
-        onSubmit,
-      });
-
-      fireEvent.keyDown(getPromptEditorElement(), {
-        key: "Enter",
-        code: "Enter",
-      });
-
-      expect(onSubmit).not.toHaveBeenCalled();
-      await waitFor(() =>
-        expect(onChange).toHaveBeenLastCalledWith("First line\n", []),
-      );
-    } finally {
-      restoreNavigator();
-      restoreMatchMedia();
-    }
-  });
-
-  it("does not intercept code=Enter on a non-iPad coarse-pointer hybrid", async () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    const restoreNavigator = mockNavigatorIdentity({
-      userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
-        "AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36",
-      vendor: "Google Inc.",
-      platform: "Win32",
-      maxTouchPoints: 10,
-    });
-
-    try {
-      const onChange = vi.fn();
-      const onSubmit = vi.fn();
-      renderBox({
-        value: "First line",
-        onChange,
-        onSubmit,
-      });
-
-      fireEvent.keyDown(getPromptEditorElement(), {
-        key: "Enter",
-        code: "Enter",
-      });
-
-      expect(onSubmit).not.toHaveBeenCalled();
-      await waitFor(() =>
-        expect(onChange).toHaveBeenLastCalledWith("First line\n", []),
-      );
-    } finally {
-      restoreNavigator();
-      restoreMatchMedia();
-    }
-  });
-
-  it("keeps Magic Keyboard Shift+Enter as a newline on coarse-pointer iPadOS WebKit", async () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-    const restoreNavigator = mockIPadOSWebKit();
-
-    try {
-      const onChange = vi.fn();
-      const onSubmit = vi.fn();
-      renderBox({
-        value: "First line",
-        onChange,
-        onSubmit,
-      });
-
-      fireEvent.keyDown(getPromptEditorElement(), {
-        key: "Enter",
-        code: "Enter",
-        shiftKey: true,
-      });
-
-      expect(onSubmit).not.toHaveBeenCalled();
-      await waitFor(() =>
-        expect(onChange).toHaveBeenLastCalledWith("First line\n", []),
-      );
-    } finally {
-      restoreNavigator();
-      restoreMatchMedia();
-    }
-  });
+      return identity
+        ? withNavigatorIdentity(identity, run)
+        : withIPadOSWebKit(run);
+    }),
+  );
 
   describe.each([false, true])(
     "swapped submit actions: %s",
@@ -2325,53 +2154,46 @@ describe("PromptBoxInternal submit shortcuts", () => {
     { swapSubmitActions: true, touch: false },
   ])(
     "offers alternate send actions and existing draft/scheduling registrations (Enter steers: $swapSubmitActions, touch: $touch)",
-    ({ swapSubmitActions, touch: isTouch }) => {
-      const restoreMatchMedia = mockPointerCoarse(isTouch);
-      vi.useFakeTimers();
+    ({ swapSubmitActions, touch: isTouch }) =>
+      withPointerCoarse(isTouch, () =>
+        withFakeTimers(() => {
+          const onSubmit = vi.fn();
+          const onModifierSubmit = vi.fn();
+          const schedule = vi.fn();
+          const saveDraft = vi.fn();
+          setPluginSlotRegistrations(
+            "scheduled-send",
+            pluginRegistrationSet([
+              {
+                id: "send-later",
+                plusMenu: [
+                  { id: "other", label: "Other action", run: vi.fn() },
+                ],
+                sendMenu: [
+                  { id: "send-later", label: "Send later", run: schedule },
+                ],
+              },
+            ]),
+          );
+          setPluginSlotRegistrations(
+            "drafts",
+            pluginRegistrationSet([
+              {
+                id: "drafts",
+                sendMenu: [
+                  { id: "drafts", label: "Save draft", run: saveDraft },
+                ],
+              },
+            ]),
+          );
+          const draft = { ...emptyPromptDraftState(), text: "Follow up" };
 
-      try {
-        const onSubmit = vi.fn();
-        const onModifierSubmit = vi.fn();
-        const schedule = vi.fn();
-        const saveDraft = vi.fn();
-        setPluginSlotRegistrations(
-          "scheduled-send",
-          pluginRegistrationSet([
-            {
-              id: "send-later",
-              plusMenu: [{ id: "other", label: "Other action", run: vi.fn() }],
-              sendMenu: [
-                {
-                  id: "send-later",
-                  label: "Send later",
-                  run: schedule,
-                },
-              ],
-            },
-          ]),
-        );
-        setPluginSlotRegistrations(
-          "drafts",
-          pluginRegistrationSet([
-            {
-              id: "drafts",
-              sendMenu: [{ id: "drafts", label: "Save draft", run: saveDraft }],
-            },
-          ]),
-        );
-        const draft = { ...emptyPromptDraftState(), text: "Follow up" };
+          const host = createComposerHostMock(
+            { kind: "thread", threadId: "thread-1" },
+            { textEffectKey: "send-menu-test", getCurrent: () => draft },
+          );
 
-        const host: PluginComposerHost = {
-          scope: { kind: "thread", threadId: "thread-1" },
-          textEffectKey: "send-menu-test",
-          getCurrent: () => draft,
-          subscribeDraft: () => () => {},
-          setDraft: vi.fn(),
-          focus: vi.fn(),
-        };
-
-        const renderComposer = (value: string, disabled = false) => (
-          <MemoryRouter>
+          const renderComposer = (value: string, disabled = false) => (
             <PluginComposerHostProvider value={host}>
               <PromptBoxInternal
                 {...createPromptBoxProps({
@@ -2387,166 +2209,142 @@ describe("PromptBoxInternal submit shortcuts", () => {
                 })}
               />
             </PluginComposerHostProvider>
-          </MemoryRouter>
-        );
+          );
 
-        const { rerender } = render(renderComposer("Follow up"));
+          const { rerender } = render(renderComposer("Follow up"), {
+            router: true,
+          });
 
-        const touch = {
-          button: 0,
-          pointerType: "touch",
-          pointerId: 1,
-          isPrimary: true,
-          clientX: 20,
-          clientY: 20,
-        };
+          const openMenu = () => {
+            if (!isTouch) {
+              fireEvent.pointerDown(
+                screen.getByRole("button", { name: "Send options" }),
+                { button: 0, ctrlKey: false, pointerType: "mouse" },
+              );
 
-        const openMenu = () => {
-          if (!isTouch) {
-            fireEvent.pointerDown(
-              screen.getByRole("button", { name: "Send options" }),
-              { button: 0, ctrlKey: false, pointerType: "mouse" },
-            );
+              return;
+            }
 
-            return;
+            const submit = screen.getByRole("button", {
+              name: "Submit (Enter)",
+            });
+
+            mockSquareRect(submit);
+            fireEvent.pointerDown(submit, TOUCH_POINTER);
+            act(() => vi.advanceTimersByTime(700));
+            act(() => vi.advanceTimersByTime(500));
+            fireEvent.pointerUp(submit, TOUCH_POINTER);
+            fireEvent.click(submit, { detail: 1 });
+          };
+
+          openMenu();
+          expect(onSubmit).not.toHaveBeenCalled();
+          expect(onModifierSubmit).not.toHaveBeenCalled();
+          expect(
+            screen.getAllByRole("menuitem").map((item) => item.textContent),
+          ).toEqual([
+            swapSubmitActions ? "Queue" : "Steer",
+            "Save draft",
+            "Send later",
+          ]);
+
+          const alternateAction = screen.getByRole("menuitem", {
+            name: swapSubmitActions ? "Queue" : "Steer",
+          });
+
+          expect(
+            alternateAction.querySelector(
+              `[data-icon="${swapSubmitActions ? "ListEnd" : "CornerDownRight"}"]`,
+            ),
+          ).not.toBeNull();
+          expect(getPromptEditorElement().textContent).toBe("Follow up");
+          fireEvent.click(alternateAction);
+          expect(onSubmit).toHaveBeenCalledTimes(swapSubmitActions ? 1 : 0);
+          expect(onModifierSubmit).toHaveBeenCalledTimes(
+            swapSubmitActions ? 0 : 1,
+          );
+
+          openMenu();
+          fireEvent.click(screen.getByRole("menuitem", { name: "Save draft" }));
+          expect(saveDraft).toHaveBeenCalledOnce();
+          expect(saveDraft.mock.calls[0]?.[0].composer.draft.text).toBe(
+            "Follow up",
+          );
+
+          openMenu();
+          fireEvent.click(screen.getByRole("menuitem", { name: "Send later" }));
+          expect(schedule).toHaveBeenCalledOnce();
+          expect(schedule.mock.calls[0]?.[0].composer.draft.text).toBe(
+            "Follow up",
+          );
+          expect(onSubmit).toHaveBeenCalledTimes(swapSubmitActions ? 1 : 0);
+          expect(onModifierSubmit).toHaveBeenCalledTimes(
+            swapSubmitActions ? 0 : 1,
+          );
+
+          openMenu();
+          rerender(renderComposer(""));
+          act(() => vi.advanceTimersByTime(500));
+          expect(screen.queryByRole("menuitem")).toBeNull();
+          expect(
+            screen
+              .getByRole("button", { name: "Submit (Enter)" })
+              .hasAttribute("disabled"),
+          ).toBe(true);
+          expect(
+            screen.queryByRole("button", { name: "Send options" }),
+          ).toBeNull();
+
+          if (isTouch) {
+            openMenu();
+            expect(screen.queryByRole("menuitem")).toBeNull();
           }
 
-          const submit = screen.getByRole("button", { name: "Submit (Enter)" });
-          vi.spyOn(submit, "getBoundingClientRect").mockReturnValue(
-            new DOMRect(0, 0, 40, 40),
-          );
-          fireEvent.pointerDown(submit, touch);
-          act(() => vi.advanceTimersByTime(700));
-          act(() => vi.advanceTimersByTime(500));
-          fireEvent.pointerUp(submit, touch);
-          fireEvent.click(submit, { detail: 1 });
-        };
-
-        openMenu();
-        expect(onSubmit).not.toHaveBeenCalled();
-        expect(onModifierSubmit).not.toHaveBeenCalled();
-        expect(
-          screen.getAllByRole("menuitem").map((item) => item.textContent),
-        ).toEqual([
-          swapSubmitActions ? "Queue" : "Steer",
-          "Save draft",
-          "Send later",
-        ]);
-
-        const alternateAction = screen.getByRole("menuitem", {
-          name: swapSubmitActions ? "Queue" : "Steer",
-        });
-
-        expect(
-          alternateAction.querySelector(
-            `[data-icon="${swapSubmitActions ? "ListEnd" : "CornerDownRight"}"]`,
-          ),
-        ).not.toBeNull();
-        expect(getPromptEditorElement().textContent).toBe("Follow up");
-        fireEvent.click(alternateAction);
-        expect(onSubmit).toHaveBeenCalledTimes(swapSubmitActions ? 1 : 0);
-        expect(onModifierSubmit).toHaveBeenCalledTimes(
-          swapSubmitActions ? 0 : 1,
-        );
-
-        openMenu();
-        fireEvent.click(screen.getByRole("menuitem", { name: "Save draft" }));
-        expect(saveDraft).toHaveBeenCalledOnce();
-        expect(saveDraft.mock.calls[0]?.[0].composer.draft.text).toBe(
-          "Follow up",
-        );
-
-        openMenu();
-        fireEvent.click(screen.getByRole("menuitem", { name: "Send later" }));
-        expect(schedule).toHaveBeenCalledOnce();
-        expect(schedule.mock.calls[0]?.[0].composer.draft.text).toBe(
-          "Follow up",
-        );
-        expect(onSubmit).toHaveBeenCalledTimes(swapSubmitActions ? 1 : 0);
-        expect(onModifierSubmit).toHaveBeenCalledTimes(
-          swapSubmitActions ? 0 : 1,
-        );
-
-        openMenu();
-        rerender(renderComposer(""));
-        act(() => vi.advanceTimersByTime(500));
-        expect(screen.queryByRole("menuitem")).toBeNull();
-        expect(
-          screen
-            .getByRole("button", { name: "Submit (Enter)" })
-            .hasAttribute("disabled"),
-        ).toBe(true);
-        expect(
-          screen.queryByRole("button", { name: "Send options" }),
-        ).toBeNull();
-
-        if (isTouch) {
+          rerender(renderComposer("Follow up", true));
           openMenu();
           expect(screen.queryByRole("menuitem")).toBeNull();
-        }
 
-        rerender(renderComposer("Follow up", true));
-        openMenu();
-        expect(screen.queryByRole("menuitem")).toBeNull();
-
-        rerender(renderComposer("Follow up"));
-        expect(screen.queryByRole("menuitem")).toBeNull();
-        openMenu();
-        expect(screen.getAllByRole("menuitem")).toHaveLength(3);
-      } finally {
-        vi.useRealTimers();
-        restoreMatchMedia();
-      }
-    },
+          rerender(renderComposer("Follow up"));
+          expect(screen.queryByRole("menuitem")).toBeNull();
+          openMenu();
+          expect(screen.getAllByRole("menuitem")).toHaveLength(3);
+        }),
+      ),
   );
 
   it.each([false, true])(
     "keeps save shortcuts without advertising steering in an editor (touch: %s)",
-    (isTouch) => {
-      const restoreMatchMedia = mockPointerCoarse(isTouch);
-      vi.useFakeTimers();
-
-      try {
-        const save = vi.fn();
-        renderBox({
-          value: "Edit the queued message",
-          onSubmit: save,
-          submission: { onModifierSubmit: save },
-          compact: { isCompact: true, placeholder: "Edit message" },
-        });
-        expect(
-          screen.queryByRole("button", { name: "Send options" }),
-        ).toBeNull();
-        const submit = screen.getByRole("button", { name: "Submit (Enter)" });
-        vi.spyOn(submit, "getBoundingClientRect").mockReturnValue(
-          new DOMRect(0, 0, 40, 40),
-        );
-        fireEvent.pointerDown(submit, {
-          button: 0,
-          pointerType: "touch",
-          pointerId: 1,
-          isPrimary: true,
-          clientX: 20,
-          clientY: 20,
-        });
-        act(() => vi.advanceTimersByTime(700));
-        act(() => vi.advanceTimersByTime(500));
-        expect(screen.queryByRole("menuitem")).toBeNull();
-        expect(save).not.toHaveBeenCalled();
-
-        if (!isTouch) {
-          fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
-          fireEvent.keyDown(getPromptEditorElement(), {
-            key: "Enter",
-            metaKey: true,
+    (isTouch) =>
+      withPointerCoarse(isTouch, () =>
+        withFakeTimers(() => {
+          const save = vi.fn();
+          renderBox({
+            value: "Edit the queued message",
+            onSubmit: save,
+            submission: { onModifierSubmit: save },
+            compact: { isCompact: true, placeholder: "Edit message" },
           });
-          expect(save).toHaveBeenCalledTimes(2);
-        }
-      } finally {
-        vi.useRealTimers();
-        restoreMatchMedia();
-      }
-    },
+          expect(
+            screen.queryByRole("button", { name: "Send options" }),
+          ).toBeNull();
+          const submit = screen.getByRole("button", { name: "Submit (Enter)" });
+          mockSquareRect(submit);
+          fireEvent.pointerDown(submit, TOUCH_POINTER);
+          act(() => vi.advanceTimersByTime(700));
+          act(() => vi.advanceTimersByTime(500));
+          expect(screen.queryByRole("menuitem")).toBeNull();
+          expect(save).not.toHaveBeenCalled();
+
+          if (!isTouch) {
+            fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
+            fireEvent.keyDown(getPromptEditorElement(), {
+              key: "Enter",
+              metaKey: true,
+            });
+            expect(save).toHaveBeenCalledTimes(2);
+          }
+        }),
+      ),
   );
 
   it("blocks both swapped actions while disabled", () => {
@@ -2569,36 +2367,31 @@ describe("PromptBoxInternal submit shortcuts", () => {
     expect(onModifierSubmit).not.toHaveBeenCalled();
   });
 
-  it("routes Magic Keyboard Command+Enter to modifier submit on coarse-pointer iPadOS WebKit", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-    const restoreNavigator = mockIPadOSWebKit();
+  it("routes Magic Keyboard Command+Enter to modifier submit on coarse-pointer iPadOS WebKit", () =>
+    withPointerCoarse(true, () =>
+      withIPadOSWebKit(() => {
+        const onModifierSubmit = vi.fn();
+        const onSubmit = vi.fn();
+        renderBox({
+          value: "Follow up",
+          onSubmit,
+          submission: { onModifierSubmit },
+          blurOnPointerSubmit: true,
+        });
 
-    try {
-      const onModifierSubmit = vi.fn();
-      const onSubmit = vi.fn();
-      renderBox({
-        value: "Follow up",
-        onSubmit,
-        submission: { onModifierSubmit },
-        blurOnPointerSubmit: true,
-      });
+        const editor = getPromptEditorElement();
+        act(() => editor.focus());
+        fireEvent.keyDown(editor, {
+          key: "Enter",
+          code: "Enter",
+          metaKey: true,
+        });
 
-      const editor = getPromptEditorElement();
-      act(() => editor.focus());
-      fireEvent.keyDown(editor, {
-        key: "Enter",
-        code: "Enter",
-        metaKey: true,
-      });
-
-      expect(onModifierSubmit).toHaveBeenCalledOnce();
-      expect(onSubmit).not.toHaveBeenCalled();
-      expect(document.activeElement).toBe(editor);
-    } finally {
-      restoreNavigator();
-      restoreMatchMedia();
-    }
-  });
+        expect(onModifierSubmit).toHaveBeenCalledOnce();
+        expect(onSubmit).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(editor);
+      }),
+    ));
 
   it("routes Control+Enter to modifier submit and labels the shortcut for the platform", () => {
     const platformMock = vi
@@ -2648,82 +2441,47 @@ describe("PromptBoxInternal submit shortcuts", () => {
     }
   });
 
-  it("does not submit a hardware Enter that is committing IME composition", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-    const restoreNavigator = mockIPadOSWebKit();
-
-    try {
-      const onSubmit = vi.fn();
-      renderBox({
-        value: "Composing",
-        onSubmit,
-      });
-
-      fireEvent.keyDown(getPromptEditorElement(), {
-        key: "Enter",
-        code: "Enter",
-        isComposing: true,
-      });
-
-      expect(onSubmit).not.toHaveBeenCalled();
-    } finally {
-      restoreNavigator();
-      restoreMatchMedia();
-    }
-  });
-
-  it("does not submit the Enter keydown immediately following compositionend", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-    const restoreNavigator = mockIPadOSWebKit();
-
-    try {
-      const onSubmit = vi.fn();
-      renderBox({
-        value: "Composed candidate",
-        onSubmit,
-      });
-
-      const editor = getPromptEditorElement();
-      fireEvent.compositionStart(editor, { data: "候補" });
-      fireEvent.compositionEnd(editor, { data: "候補" });
-      fireEvent.keyDown(editor, {
-        key: "Enter",
-        code: "Enter",
-        keyCode: 13,
-      });
-
-      expect(onSubmit).not.toHaveBeenCalled();
-    } finally {
-      restoreNavigator();
-      restoreMatchMedia();
-    }
-  });
-
-  it("still submits a hardware Enter after a compositionend outside a composition", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-    const restoreNavigator = mockIPadOSWebKit();
-
-    try {
-      const onSubmit = vi.fn();
-      renderBox({
-        value: "Run this",
-        onSubmit,
-      });
-
-      const editor = getPromptEditorElement();
-      fireEvent.compositionEnd(editor, { data: "候補" });
-      fireEvent.keyDown(editor, {
-        key: "Enter",
-        code: "Enter",
-        keyCode: 13,
-      });
-
-      expect(onSubmit).toHaveBeenCalledOnce();
-    } finally {
-      restoreNavigator();
-      restoreMatchMedia();
-    }
-  });
+  it.each([
+    {
+      label: "a hardware Enter that is committing IME composition",
+      value: "Composing",
+      beforeKeyDown: () => {},
+      keyInit: { key: "Enter", code: "Enter", isComposing: true },
+      expectedCalls: 0,
+    },
+    {
+      label: "the Enter keydown immediately following compositionend",
+      value: "Composed candidate",
+      beforeKeyDown: (editor: HTMLElement) => {
+        fireEvent.compositionStart(editor, { data: "候補" });
+        fireEvent.compositionEnd(editor, { data: "候補" });
+      },
+      keyInit: { key: "Enter", code: "Enter", keyCode: 13 },
+      expectedCalls: 0,
+    },
+    {
+      label: "still submits after a compositionend outside a composition",
+      value: "Run this",
+      beforeKeyDown: (editor: HTMLElement) => {
+        fireEvent.compositionEnd(editor, { data: "候補" });
+      },
+      keyInit: { key: "Enter", code: "Enter", keyCode: 13 },
+      expectedCalls: 1,
+    },
+  ])(
+    "handles IME composition for $label",
+    ({ value, beforeKeyDown, keyInit, expectedCalls }) =>
+      withPointerCoarse(true, () =>
+        withIPadOSWebKit(() => {
+          const onSubmit = vi.fn();
+          renderBox({ value, onSubmit });
+          const editor = getPromptEditorElement();
+          beforeKeyDown(editor);
+          fireEvent.keyDown(editor, keyInit);
+          expect(onSubmit).toHaveBeenCalledTimes(expectedCalls);
+        }),
+      ),
+  );
 });
 
 describe("PromptBoxInternal escape", () => {
@@ -2929,33 +2687,25 @@ describe("PromptBoxInternal plugin composer actions", () => {
       ]),
     );
 
-    const draft = emptyPromptDraftState();
-
-    const host: PluginComposerHost = {
-      scope: { kind: "thread", threadId: "crashing-action-thread" },
-      textEffectKey: "crashing-action-composer",
-      getCurrent: () => draft,
-      subscribeDraft: () => () => {},
-      setDraft: vi.fn(),
-      focus: vi.fn(),
-    };
+    const host = createComposerHostMock(
+      { kind: "thread", threadId: "crashing-action-thread" },
+      { textEffectKey: "crashing-action-composer" },
+    );
 
     function Harness() {
       const textEffects = useComposerTextEffects(host.textEffectKey);
 
       return (
-        <MemoryRouter>
-          <PluginComposerHostProvider value={host}>
-            <PromptBoxInternal
-              {...createPromptBoxProps({ value: "Native draft" })}
-              textEffects={textEffects}
-            />
-          </PluginComposerHostProvider>
-        </MemoryRouter>
+        <PluginComposerHostProvider value={host}>
+          <PromptBoxInternal
+            {...createPromptBoxProps({ value: "Native draft" })}
+            textEffects={textEffects}
+          />
+        </PluginComposerHostProvider>
       );
     }
 
-    render(<Harness />);
+    render(<Harness />, { router: true });
 
     expect(
       screen.getByRole("button", { name: "Still available" }),
@@ -3020,25 +2770,19 @@ describe("PromptBoxInternal plugin composer actions", () => {
         },
       ]),
     );
-    const draft = emptyPromptDraftState();
 
-    const host: PluginComposerHost = {
-      scope: { kind: "thread", threadId: "thread-1" },
-      textEffectKey: "promptbox-lock-test",
-      getCurrent: () => draft,
-      subscribeDraft: () => () => {},
-      setDraft: vi.fn(),
-      focus: vi.fn(),
-    };
+    const host = createComposerHostMock(
+      { kind: "thread", threadId: "thread-1" },
+      { textEffectKey: "promptbox-lock-test" },
+    );
 
     render(
-      <MemoryRouter>
-        <PluginComposerHostProvider value={host}>
-          <PromptBoxInternal
-            {...createPromptBoxProps({ value: "Thread draft" })}
-          />
-        </PluginComposerHostProvider>
-      </MemoryRouter>,
+      <PluginComposerHostProvider value={host}>
+        <PromptBoxInternal
+          {...createPromptBoxProps({ value: "Thread draft" })}
+        />
+      </PluginComposerHostProvider>,
+      { router: true },
     );
     const editor = getPromptEditorElement();
     expect(editor.getAttribute("contenteditable")).toBe("true");
@@ -3114,27 +2858,22 @@ describe("PromptBoxInternal plugin composer actions", () => {
         },
       ]),
     );
-    const draft = emptyPromptDraftState();
 
-    const host = (threadId: string): PluginComposerHost => ({
-      scope: { kind: "thread", threadId },
-      textEffectKey: `scope-action:${threadId}`,
-      getCurrent: () => draft,
-      subscribeDraft: () => () => {},
-      setDraft: vi.fn(),
-      focus: vi.fn(),
-    });
+    const host = (threadId: string) =>
+      createComposerHostMock(
+        { kind: "thread", threadId },
+        { textEffectKey: `scope-action:${threadId}` },
+      );
 
     const firstHost = host("one");
     const secondHost = host("two");
     const props = createPromptBoxProps({ value: "Scoped draft" });
 
     const rendered = render(
-      <MemoryRouter>
-        <PluginComposerHostProvider value={firstHost}>
-          <PromptBoxInternal {...props} />
-        </PluginComposerHostProvider>
-      </MemoryRouter>,
+      <PluginComposerHostProvider value={firstHost}>
+        <PromptBoxInternal {...props} />
+      </PluginComposerHostProvider>,
+      { router: true },
     );
 
     expect(mounted).toHaveBeenCalledTimes(1);
@@ -3142,11 +2881,9 @@ describe("PromptBoxInternal plugin composer actions", () => {
     expect(getComposerTextEffects(firstHost.textEffectKey)).toHaveLength(1);
 
     rendered.rerender(
-      <MemoryRouter>
-        <PluginComposerHostProvider value={secondHost}>
-          <PromptBoxInternal {...props} />
-        </PluginComposerHostProvider>
-      </MemoryRouter>,
+      <PluginComposerHostProvider value={secondHost}>
+        <PromptBoxInternal {...props} />
+      </PluginComposerHostProvider>,
     );
     expect(cleaned).toHaveBeenCalledTimes(1);
     expect(mounted).toHaveBeenCalledTimes(2);
@@ -3225,10 +2962,8 @@ describe("PromptBoxInternal compact layout", () => {
     expect(document.querySelector("[data-promptbox-attachments]")).toBeNull();
   });
 
-  it("shows attachment upload progress on the submit button", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("shows attachment upload progress on the submit button", () =>
+    withPointerCoarse(true, () => {
       renderBox({
         attachments: { isAttaching: true },
         compact: {
@@ -3247,10 +2982,7 @@ describe("PromptBoxInternal compact layout", () => {
       expect(
         screen.getByRole("button", { name: "Start voice input" }),
       ).toBeTruthy();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
   it("publishes the container-compact placeholder for CSS", () => {
     const baseProps = createPromptBoxProps();
@@ -3262,11 +2994,7 @@ describe("PromptBoxInternal compact layout", () => {
       />,
     );
 
-    const form = document.querySelector("[data-promptbox]");
-
-    if (!(form instanceof HTMLFormElement)) {
-      throw new Error("Prompt box form was not rendered");
-    }
+    const form = requireElement<HTMLFormElement>("[data-promptbox]");
 
     expect(
       form.style.getPropertyValue("--promptbox-container-compact-placeholder"),
@@ -3295,11 +3023,7 @@ describe("PromptBoxInternal compact layout", () => {
       const promptBoxRef = createRef<PromptBoxHandle>();
       const baseProps = createPromptBoxProps({ promptBoxRef });
       const view = render(<PromptBoxInternal {...baseProps} {...before} />);
-      const form = document.querySelector("[data-promptbox]");
-
-      if (!(form instanceof HTMLFormElement)) {
-        throw new Error("Prompt box form was not rendered");
-      }
+      const form = requireElement<HTMLFormElement>("[data-promptbox]");
 
       vi.spyOn(form, "getBoundingClientRect")
         .mockReturnValueOnce(new DOMRect(0, 0, 320, 48))
@@ -3329,11 +3053,7 @@ describe("PromptBoxInternal compact layout", () => {
       <PromptBoxInternal {...baseProps} heightAnimationKey="compact" />,
     );
 
-    const form = document.querySelector("[data-promptbox]");
-
-    if (!(form instanceof HTMLFormElement)) {
-      throw new Error("Prompt box form was not rendered");
-    }
+    const form = requireElement<HTMLFormElement>("[data-promptbox]");
 
     vi.spyOn(form, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 0, 320, 144),
@@ -3349,17 +3069,6 @@ describe("PromptBoxInternal compact layout", () => {
   });
 
   it("keeps the one-line editor, voice input, and submit action", () => {
-    const voice: PromptVoiceConfig = {
-      state: "idle",
-      microphoneWarning: null,
-      isSupported: true,
-      stream: null,
-      start: vi.fn(),
-      stop: vi.fn(),
-      send: vi.fn(),
-      cancel: vi.fn(),
-    };
-
     renderBox({
       value:
         "A compact follow-up that is much wider than the available mobile space\nA hidden second line",
@@ -3370,7 +3079,7 @@ describe("PromptBoxInternal compact layout", () => {
         placeholder: "Ask a follow-up",
       },
       promptActions,
-      voice,
+      voice: voiceConfig(),
     });
 
     const form = document.querySelector("[data-promptbox]");
@@ -3388,18 +3097,13 @@ describe("PromptBoxInternal compact layout", () => {
     expect(getPromptEditorElement().getAttribute("data-placeholder")).toBe(
       "Ask a follow-up",
     );
-
-    const compactContent = document.querySelector(
-      "[data-promptbox-compact-content]",
-    );
-
-    expect(compactContent).toBeTruthy();
+    expect(
+      document.querySelector("[data-promptbox-compact-content]"),
+    ).toBeTruthy();
   });
 
-  it("uses voice as the primary action for an empty coarse-pointer prompt", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("uses voice as the primary action for an empty coarse-pointer prompt", () =>
+    withPointerCoarse(true, () => {
       const start = vi.fn();
       renderBox({
         compact: {
@@ -3429,19 +3133,13 @@ describe("PromptBoxInternal compact layout", () => {
         }),
       ).toBe(false);
       fireEvent.click(voiceButton);
-
       expect(start).toHaveBeenCalledOnce();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
   it.each([false, true])(
     "keeps voice input available beside stop while running (compact: %s)",
-    (isCompact) => {
-      const restoreMatchMedia = mockPointerCoarse(true);
-
-      try {
+    (isCompact) =>
+      withPointerCoarse(true, () => {
         const start = vi.fn();
         const onStop = vi.fn();
         renderBox({
@@ -3470,18 +3168,13 @@ describe("PromptBoxInternal compact layout", () => {
         });
         fireEvent.click(stopButton, { detail: 1 });
         expect(onStop).toHaveBeenCalledOnce();
-      } finally {
-        restoreMatchMedia();
-      }
-    },
+      }),
   );
 
   it.each([false, true])(
     "dictates into a compact draft without submitting (running: %s)",
-    (isRunning) => {
-      const restoreMatchMedia = mockPointerCoarse(true);
-
-      try {
+    (isRunning) =>
+      withPointerCoarse(true, () => {
         const start = vi.fn();
         const onSubmit = vi.fn();
         renderBox({
@@ -3509,18 +3202,12 @@ describe("PromptBoxInternal compact layout", () => {
         expect(getPromptEditorElement().textContent).toBe(
           "Please also check the mobile layout.",
         );
-      } finally {
-        restoreMatchMedia();
-      }
-    },
+      }),
   );
 
-  it("does not start voice input from the trailing click of a touch submit", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("does not start voice input from the trailing click of a touch submit", () =>
+    withPointerCoarse(true, () => {
       const start = vi.fn();
-
       const voice = voiceConfig({ start });
       const onSubmit = vi.fn();
 
@@ -3532,21 +3219,10 @@ describe("PromptBoxInternal compact layout", () => {
       });
 
       const submit = screen.getByRole("button", { name: "Submit (Enter)" });
-      vi.spyOn(submit, "getBoundingClientRect").mockReturnValue(
-        new DOMRect(0, 0, 40, 40),
-      );
+      mockSquareRect(submit);
 
-      const touch = {
-        button: 0,
-        pointerType: "touch",
-        pointerId: 1,
-        isPrimary: true,
-        clientX: 20,
-        clientY: 20,
-      };
-
-      fireEvent.pointerDown(submit, touch);
-      fireEvent.pointerUp(submit, touch);
+      fireEvent.pointerDown(submit, TOUCH_POINTER);
+      fireEvent.pointerUp(submit, TOUCH_POINTER);
       expect(onSubmit).toHaveBeenCalledOnce();
 
       rerenderBox(view, {
@@ -3561,22 +3237,15 @@ describe("PromptBoxInternal compact layout", () => {
       });
 
       expect(replacement).not.toBe(submit);
-
       fireEvent.click(replacement, { detail: 1 });
-
       expect(start).not.toHaveBeenCalled();
       expect(onSubmit).toHaveBeenCalledOnce();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
   it.each([false, true])(
     "does not stop from the trailing click of a touch submit (already running: %s)",
-    (isRunning) => {
-      const restoreMatchMedia = mockPointerCoarse(true);
-
-      try {
+    (isRunning) =>
+      withPointerCoarse(true, () => {
         const onSubmit = vi.fn();
         const onStop = vi.fn();
 
@@ -3589,21 +3258,10 @@ describe("PromptBoxInternal compact layout", () => {
 
         const { rerender } = render(<PromptBoxInternal {...props} />);
         const submit = screen.getByRole("button", { name: "Submit (Enter)" });
-        vi.spyOn(submit, "getBoundingClientRect").mockReturnValue(
-          new DOMRect(0, 0, 40, 40),
-        );
+        mockSquareRect(submit);
 
-        const touch = {
-          button: 0,
-          pointerType: "touch",
-          pointerId: 1,
-          isPrimary: true,
-          clientX: 20,
-          clientY: 20,
-        };
-
-        fireEvent.pointerDown(submit, touch);
-        fireEvent.pointerUp(submit, touch);
+        fireEvent.pointerDown(submit, TOUCH_POINTER);
+        fireEvent.pointerUp(submit, TOUCH_POINTER);
         expect(onSubmit).toHaveBeenCalledOnce();
 
         rerender(
@@ -3619,14 +3277,9 @@ describe("PromptBoxInternal compact layout", () => {
         expect(onStop).not.toHaveBeenCalled();
         expect(onSubmit).toHaveBeenCalledOnce();
 
-        fireEvent.pointerDown(stop, touch);
-        fireEvent.pointerUp(stop, touch);
-        fireEvent.click(stop, { detail: 1 });
+        tapTouch(stop);
         expect(onStop).toHaveBeenCalledOnce();
-      } finally {
-        restoreMatchMedia();
-      }
-    },
+      }),
   );
 
   it.each(["mouse", "touch", "keyboard"])(
@@ -3648,64 +3301,28 @@ describe("PromptBoxInternal compact layout", () => {
     },
   );
 
-  it("starts voice input once for a deliberate touch tap on the voice action", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
+  it.each(["touch", "keyboard"] as const)(
+    "starts voice input for %s activation",
+    (mode) =>
+      withPointerCoarse(true, () => {
+        const start = vi.fn();
+        renderBox({
+          compact: { isCompact: true, placeholder: "Ask a follow-up" },
+          voice: voiceConfig({ state: "idle", start }),
+        });
 
-    try {
-      const start = vi.fn();
-      renderBox({
-        compact: { isCompact: true, placeholder: "Ask a follow-up" },
-        voice: voiceConfig({ state: "idle", start }),
-      });
+        const voiceButton = screen.getByRole("button", {
+          name: "Start voice input",
+        });
 
-      const voiceButton = screen.getByRole("button", {
-        name: "Start voice input",
-      });
+        if (mode === "touch") tapTouch(voiceButton);
+        else fireEvent.click(voiceButton, { detail: 0 });
+        expect(start).toHaveBeenCalledOnce();
+      }),
+  );
 
-      const touch = {
-        button: 0,
-        pointerType: "touch",
-        pointerId: 1,
-        isPrimary: true,
-      };
-
-      fireEvent.pointerDown(voiceButton, touch);
-      fireEvent.pointerUp(voiceButton, touch);
-      fireEvent.click(voiceButton, { detail: 1 });
-
-      expect(start).toHaveBeenCalledOnce();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
-
-  it("starts voice input for keyboard activation without a pointer gesture", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
-      const start = vi.fn();
-      renderBox({
-        compact: { isCompact: true, placeholder: "Ask a follow-up" },
-        voice: voiceConfig({ state: "idle", start }),
-      });
-
-      fireEvent.click(
-        screen.getByRole("button", { name: "Start voice input" }),
-        {
-          detail: 0,
-        },
-      );
-
-      expect(start).toHaveBeenCalledOnce();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
-
-  it("keeps an unfocused compact submit stable on coarse pointers", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("keeps an unfocused compact submit stable on coarse pointers", () =>
+    withPointerCoarse(true, () => {
       const onSubmit = vi.fn();
       renderBox({
         value: "Transcript ready to send",
@@ -3726,15 +3343,10 @@ describe("PromptBoxInternal compact layout", () => {
       ).toBe(false);
       fireEvent.click(submit, { detail: 1 });
       expect(onSubmit).toHaveBeenCalledOnce();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
-  it("sends before dismissing the keyboard when a touch synthesizes mousedown", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-
-    try {
+  it("sends before dismissing the keyboard when a touch synthesizes mousedown", () =>
+    withPointerCoarse(true, () => {
       const onSubmit = vi.fn(() => {
         expect(document.activeElement).toBe(getPromptEditorElement());
       });
@@ -3760,10 +3372,7 @@ describe("PromptBoxInternal compact layout", () => {
 
       expect(onSubmit).toHaveBeenCalledOnce();
       expect(document.activeElement).not.toBe(editor);
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
   it("submits on touch release without waiting for or duplicating the click", () => {
     const onSubmit = vi.fn();
@@ -3775,23 +3384,12 @@ describe("PromptBoxInternal compact layout", () => {
     const editor = getPromptEditorElement();
     act(() => editor.focus());
     const submit = screen.getByRole("button", { name: "Submit (Enter)" });
-    vi.spyOn(submit, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(0, 0, 40, 40),
-    );
+    mockSquareRect(submit);
 
-    const touch = {
-      button: 0,
-      pointerType: "touch",
-      pointerId: 1,
-      isPrimary: true,
-      clientX: 20,
-      clientY: 20,
-    };
-
-    fireEvent.pointerDown(submit, touch);
+    fireEvent.pointerDown(submit, TOUCH_POINTER);
     expect(onSubmit).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(editor);
-    fireEvent.pointerUp(submit, touch);
+    fireEvent.pointerUp(submit, TOUCH_POINTER);
     expect(onSubmit).toHaveBeenCalledOnce();
     expect(document.activeElement).not.toBe(editor);
     fireEvent.click(submit, { detail: 1 });
@@ -3799,60 +3397,48 @@ describe("PromptBoxInternal compact layout", () => {
 
     fireEvent.click(submit, { detail: 0 });
     expect(onSubmit).toHaveBeenCalledTimes(2);
-    fireEvent.pointerDown(submit, touch);
-    fireEvent.pointerUp(submit, touch);
+    fireEvent.pointerDown(submit, TOUCH_POINTER);
+    fireEvent.pointerUp(submit, TOUCH_POINTER);
     expect(onSubmit).toHaveBeenCalledTimes(3);
   });
 
-  it("does not open context usage when a submit touch's click lands on the donut", () => {
-    const restoreMatchMedia = mockPointerCoarse(true);
-    const onSubmit = vi.fn();
+  it("does not open context usage when a submit touch's click lands on the donut", () =>
+    withPointerCoarse(true, () => {
+      const onSubmit = vi.fn();
 
-    function Harness() {
-      const [value, setValue] = useState("Send this follow-up");
+      function Harness() {
+        const [value, setValue] = useState("Send this follow-up");
 
-      return (
-        <CompactViewportOverrideProvider isCompactViewport>
-          <PromptBoxInternal
-            {...createPromptBoxProps({
-              value,
-              blurOnPointerSubmit: true,
-              onSubmit: () => {
-                onSubmit();
-                setValue("");
-              },
-            })}
-          />
-          <ThreadContextWindowIndicator
-            usage={{
-              usedTokens: 1000,
-              modelContextWindow: 10000,
-              estimated: false,
-            }}
-          />
-        </CompactViewportOverrideProvider>
-      );
-    }
+        return (
+          <CompactViewportOverrideProvider isCompactViewport>
+            <PromptBoxInternal
+              {...createPromptBoxProps({
+                value,
+                blurOnPointerSubmit: true,
+                onSubmit: () => {
+                  onSubmit();
+                  setValue("");
+                },
+              })}
+            />
+            <ThreadContextWindowIndicator
+              usage={{
+                usedTokens: 1000,
+                modelContextWindow: 10000,
+                estimated: false,
+              }}
+            />
+          </CompactViewportOverrideProvider>
+        );
+      }
 
-    try {
       render(<Harness />);
       act(() => getPromptEditorElement().focus());
       const submit = screen.getByRole("button", { name: "Submit (Enter)" });
-      vi.spyOn(submit, "getBoundingClientRect").mockReturnValue(
-        new DOMRect(0, 0, 40, 40),
-      );
+      mockSquareRect(submit);
 
-      const touch = {
-        button: 0,
-        pointerType: "touch",
-        pointerId: 1,
-        isPrimary: true,
-        clientX: 20,
-        clientY: 20,
-      };
-
-      fireEvent.pointerDown(submit, touch);
-      fireEvent.pointerUp(submit, touch);
+      fireEvent.pointerDown(submit, TOUCH_POINTER);
+      fireEvent.pointerUp(submit, TOUCH_POINTER);
       expect(onSubmit).toHaveBeenCalledOnce();
       expect(document.activeElement).not.toBe(getPromptEditorElement());
 
@@ -3866,14 +3452,9 @@ describe("PromptBoxInternal compact layout", () => {
       ).toBeNull();
       expect(donut.getAttribute("aria-expanded")).toBe("false");
 
-      fireEvent.pointerDown(donut, touch);
-      fireEvent.pointerUp(donut, touch);
-      fireEvent.click(donut, { detail: 1 });
+      tapTouch(donut);
       expect(donut.getAttribute("aria-expanded")).toBe("true");
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+    }));
 
   it.each(["cancel", "drag", "outside"])(
     "does not send after a touch %s",
@@ -3881,19 +3462,8 @@ describe("PromptBoxInternal compact layout", () => {
       const onSubmit = vi.fn();
       renderBox({ value: "Keep this draft", onSubmit });
       const submit = screen.getByRole("button", { name: "Submit (Enter)" });
-      vi.spyOn(submit, "getBoundingClientRect").mockReturnValue(
-        new DOMRect(0, 0, 40, 40),
-      );
-
-      const touch = {
-        button: 0,
-        pointerType: "touch",
-        pointerId: 1,
-        isPrimary: true,
-        clientX: 38,
-        clientY: 20,
-      };
-
+      mockSquareRect(submit);
+      const touch = { ...TOUCH_POINTER, clientX: 38 };
       fireEvent.pointerDown(submit, touch);
 
       if (gesture === "cancel") fireEvent.pointerCancel(submit, touch);
@@ -4043,21 +3613,10 @@ describe("PromptBoxInternal compact layout", () => {
   it("keeps the existing prompt content when voice recording activates", () => {
     const onChange = vi.fn();
 
-    const voice = {
-      state: "idle" as const,
-      microphoneWarning: null,
-      isSupported: true,
-      stream: null,
-      start: vi.fn(),
-      stop: vi.fn(),
-      send: vi.fn(),
-      cancel: vi.fn(),
-    };
-
     const view = renderBox({
       value: "Keep this prompt visible while I dictate",
       onChange,
-      voice,
+      voice: voiceConfig(),
     });
 
     const editor = getPromptEditorElement();
@@ -4066,7 +3625,7 @@ describe("PromptBoxInternal compact layout", () => {
     rerenderBox(view, {
       value: "Keep this prompt visible while I dictate",
       onChange,
-      voice: { ...voice, state: "recording" },
+      voice: voiceConfig({ state: "recording" }),
     });
 
     expect(getPromptEditorElement()).toBe(editor);
@@ -4086,16 +3645,7 @@ describe("PromptBoxInternal compact layout", () => {
       renderBox({
         value: "Keep this prompt unchanged",
         onChange,
-        voice: {
-          state,
-          microphoneWarning: null,
-          isSupported: true,
-          stream: null,
-          start: vi.fn(),
-          stop: vi.fn(),
-          send: vi.fn(),
-          cancel: vi.fn(),
-        },
+        voice: voiceConfig({ state }),
       });
 
       const editor = getPromptEditorElement();
@@ -4287,17 +3837,7 @@ describe("PromptBoxInternal compact layout", () => {
       });
 
     try {
-      const idleVoice: PromptVoiceConfig = {
-        state: "idle",
-        microphoneWarning: null,
-        isSupported: true,
-        stream: null,
-        start: vi.fn(),
-        stop: vi.fn(),
-        send: vi.fn(),
-        cancel: vi.fn(),
-      };
-
+      const idleVoice = voiceConfig();
       const view = renderBox({ voice: idleVoice });
 
       rerenderBox(view, {
@@ -4326,10 +3866,8 @@ describe("PromptBoxInternal compact layout", () => {
     }
   });
 
-  it("finishes the voice exit transition before a ready transcript can be inserted", async () => {
-    vi.useFakeTimers();
-
-    try {
+  it("finishes the voice exit transition before a ready transcript can be inserted", () =>
+    withFakeTimers(async () => {
       const promptBoxRef = createRef<PromptBoxHandle>();
       renderBox({
         promptBoxRef,
@@ -4375,28 +3913,12 @@ describe("PromptBoxInternal compact layout", () => {
         await transition;
       });
       expect(transitionFinished).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    }));
 
-  it("cancels immediately while retaining the voice bar for its exit transition", async () => {
-    vi.useFakeTimers();
-
-    try {
+  it("cancels immediately while retaining the voice bar for its exit transition", () =>
+    withFakeTimers(async () => {
       const cancel = vi.fn();
-
-      const recordingVoice: PromptVoiceConfig = {
-        state: "recording",
-        microphoneWarning: null,
-        isSupported: true,
-        stream: null,
-        start: vi.fn(),
-        stop: vi.fn(),
-        send: vi.fn(),
-        cancel,
-      };
-
+      const recordingVoice = voiceConfig({ state: "recording", cancel });
       const view = renderBox({ voice: recordingVoice });
 
       fireEvent.click(screen.getByRole("button", { name: "Cancel recording" }));
@@ -4433,10 +3955,7 @@ describe("PromptBoxInternal compact layout", () => {
       expect(
         document.querySelector("[data-promptbox-voice-controls]"),
       ).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    }));
 
   it("does not delay transcript insertion while the document is hidden", async () => {
     const originalVisibilityState = Object.getOwnPropertyDescriptor(
@@ -4472,25 +3991,21 @@ describe("PromptBoxInternal compact layout", () => {
     }
   });
 
-  it("does not delay transcript insertion for reduced motion", async () => {
-    const restoreMatchMedia = stubMatchMedia(
+  it("does not delay transcript insertion for reduced motion", () =>
+    withStubbedMatchMedia(
       (query) => query === "(prefers-reduced-motion: reduce)",
-    );
+      async () => {
+        const promptBoxRef = createRef<PromptBoxHandle>();
+        renderBox({
+          promptBoxRef,
+          voice: voiceConfig({ state: "transcribing" }),
+        });
 
-    try {
-      const promptBoxRef = createRef<PromptBoxHandle>();
-      renderBox({
-        promptBoxRef,
-        voice: voiceConfig({ state: "transcribing" }),
-      });
-
-      await expect(
-        promptBoxRef.current?.playVoiceCompletionTransition(),
-      ).resolves.toBeUndefined();
-    } finally {
-      restoreMatchMedia();
-    }
-  });
+        await expect(
+          promptBoxRef.current?.playVoiceCompletionTransition(),
+        ).resolves.toBeUndefined();
+      },
+    ));
 
   it("keeps prompt actions in the full mobile layout", () => {
     renderBox({
@@ -4815,10 +4330,8 @@ describe("PromptBoxInternal mention triggers", () => {
     expect(screen.queryByRole("button", { name: /Fix login bug/u })).toBeNull();
   });
 
-  it("dismisses a coarse-pointer occurrence from a 44px close target", async () => {
-    const restorePointer = mockPointerCoarse(true);
-
-    try {
+  it("dismisses a coarse-pointer occurrence from a 44px close target", () =>
+    withPointerCoarse(true, async () => {
       const { onMentionQueryChange } = renderPromptBox("@fix", {
         mentionSuggestions: [githubIssueSuggestion],
       });
@@ -4840,41 +4353,37 @@ describe("PromptBoxInternal mention triggers", () => {
       );
       expect(getPromptEditorElement().textContent).toBe("@fix");
       expect(onMentionQueryChange).toHaveBeenLastCalledWith(null, null);
-    } finally {
-      restorePointer();
-    }
-  });
+    }));
 
-  it("reopens after a touch-dismissed occurrence is removed and retyped", async () => {
-    const restorePointer = mockPointerCoarse(true);
-    const promptBoxRef = createRef<PromptBoxHandle>();
+  it("reopens after a touch-dismissed occurrence is removed and retyped", () =>
+    withPointerCoarse(true, async () => {
+      const promptBoxRef = createRef<PromptBoxHandle>();
 
-    function RetriggerHarness() {
-      const [value, setValue] = useState("@fix");
+      function RetriggerHarness() {
+        const [value, setValue] = useState("@fix");
 
-      return (
-        <>
-          <button type="button" onClick={() => setValue("")}>
-            Remove occurrence
-          </button>
-          <button type="button" onClick={() => setValue("@fix")}>
-            Retype occurrence
-          </button>
-          <PromptBoxInternal
-            {...createPromptBoxProps({
-              value,
-              onChange: (nextValue) => setValue(nextValue),
-              typeahead: buildTypeaheadConfig({
-                mentionSuggestions: [githubIssueSuggestion],
-              }),
-            })}
-            promptBoxRef={promptBoxRef}
-          />
-        </>
-      );
-    }
+        return (
+          <>
+            <button type="button" onClick={() => setValue("")}>
+              Remove occurrence
+            </button>
+            <button type="button" onClick={() => setValue("@fix")}>
+              Retype occurrence
+            </button>
+            <PromptBoxInternal
+              {...createPromptBoxProps({
+                value,
+                onChange: (nextValue) => setValue(nextValue),
+                typeahead: buildTypeaheadConfig({
+                  mentionSuggestions: [githubIssueSuggestion],
+                }),
+              })}
+              promptBoxRef={promptBoxRef}
+            />
+          </>
+        );
+      }
 
-    try {
       render(<RetriggerHarness />);
       await screen.findByRole("button", { name: /Fix login bug/u });
       fireEvent.click(
@@ -4892,10 +4401,7 @@ describe("PromptBoxInternal mention triggers", () => {
       );
 
       await screen.findByRole("button", { name: /Fix login bug/u });
-    } finally {
-      restorePointer();
-    }
-  });
+    }));
 
   it("reports the queued editor typeahead's open state and measured height", async () => {
     const layouts: Array<{ height: number; isOpen: boolean }> = [];
@@ -6281,19 +5787,7 @@ describe("PromptBoxInternal prompt actions", () => {
       expect(document.querySelector('[data-icon="Target"]')).not.toBeNull(),
     );
     expect(latestChange(changes)?.mentions).toEqual([
-      {
-        start: 0,
-        end: "/goal".length,
-        resource: {
-          kind: "command",
-          trigger: "/",
-          name: "goal",
-          source: "command",
-          origin: "user",
-          label: "goal",
-          argumentHint: null,
-        },
-      },
+      createCommandMention("goal"),
     ]);
   });
 
@@ -6325,19 +5819,7 @@ describe("PromptBoxInternal prompt actions", () => {
 
     await waitFor(() => expect(latestValue(changes)).toBe("/plan fix @omnyo"));
     expect(latestChange(changes)?.mentions).toEqual([
-      {
-        start: 0,
-        end: "/plan".length,
-        resource: {
-          kind: "command",
-          trigger: "/",
-          name: "plan",
-          source: "command",
-          origin: "user",
-          label: "plan",
-          argumentHint: null,
-        },
-      },
+      createCommandMention("plan"),
       {
         start: "/plan fix ".length,
         end: "/plan fix @omnyo".length,
@@ -6382,47 +5864,14 @@ describe("PromptBoxInternal prompt actions", () => {
 
     await waitFor(() => expect(latestValue(changes)).toBe(text));
     expect(latestChange(changes)?.mentions).toEqual([
-      {
-        start: 0,
-        end: "/plan".length,
-        resource: {
-          kind: "command",
-          trigger: "/",
-          name: "plan",
-          source: "command",
-          origin: "user",
-          label: "plan",
-          argumentHint: null,
-        },
-      },
-      {
-        start: "/plan inspect first\n".length,
-        end: "/plan inspect first\n/goal".length,
-        resource: {
-          kind: "command",
-          trigger: "/",
-          name: "goal",
-          source: "command",
-          origin: "user",
-          label: "goal",
-          argumentHint: null,
-        },
-      },
+      createCommandMention("plan"),
+      createCommandMention("goal", { start: "/plan inspect first\n".length }),
     ]);
   });
 
   it("selects a slash typeahead command as a command pill", async () => {
     const { changes, promptBoxRef } = renderPromptBox("/re", {
-      commandSuggestions: [
-        {
-          kind: "command",
-          name: "review",
-          source: "command",
-          origin: "user",
-          description: null,
-          argumentHint: null,
-        },
-      ],
+      commandSuggestions: [createCommandSuggestion("review")],
     });
 
     await focusPromptEnd(promptBoxRef);
@@ -6430,19 +5879,7 @@ describe("PromptBoxInternal prompt actions", () => {
 
     await waitFor(() => expect(latestValue(changes)).toBe("/review "));
     expect(latestChange(changes)?.mentions).toEqual([
-      {
-        start: 0,
-        end: "/review".length,
-        resource: {
-          kind: "command",
-          trigger: "/",
-          name: "review",
-          source: "command",
-          origin: "user",
-          label: "review",
-          argumentHint: null,
-        },
-      },
+      createCommandMention("review"),
     ]);
   });
 
@@ -6463,41 +5900,21 @@ describe("PromptBoxInternal prompt actions", () => {
 
     await waitFor(() => expect(latestValue(changes)).toBe("/goal clean up"));
     expect(latestChange(changes)?.mentions).toEqual([
-      {
-        start: 0,
-        end: "/goal".length,
-        resource: {
-          kind: "command",
-          trigger: "/",
-          name: "goal",
-          source: "command",
-          origin: "user",
-          label: "goal",
-          argumentHint: null,
-        },
-      },
+      createCommandMention("goal"),
     ]);
   });
 });
 
 describe("PromptBoxInternal command typeahead submit", () => {
-  const compactSuggestion: ProviderCommandSuggestion = {
-    kind: "command",
-    name: "compact",
-    source: "command",
+  const compactSuggestion = createCommandSuggestion("compact", {
     origin: "builtin",
     description: "Compact context",
-    argumentHint: null,
-  };
+  });
 
-  const userSkillSuggestion: ProviderCommandSuggestion = {
-    kind: "command",
-    name: "review",
+  const userSkillSuggestion = createCommandSuggestion("review", {
     source: "skill",
-    origin: "user",
     description: "Review a PR",
-    argumentHint: null,
-  };
+  });
 
   function renderCommandPromptBox(suggestion: ProviderCommandSuggestion) {
     const onSubmit = vi.fn();
@@ -6513,35 +5930,20 @@ describe("PromptBoxInternal command typeahead submit", () => {
 
       return (
         <PromptBoxInternal
-          value={value}
-          mentionRanges={mentionRanges}
-          onChange={(nextValue, nextMentions) => {
-            changes.push({ mentions: nextMentions, value: nextValue });
-            setValue(nextValue);
-            setMentionRanges(nextMentions);
-          }}
-          onSubmit={onSubmit}
-          typeahead={{
-            mention: {
-              results: EMPTY_ORDERED_MENTION_SUGGESTIONS,
-              isLoading: false,
-              isRefreshing: false,
-              isError: false,
-              onQueryChange: () => {},
+          {...createPromptBoxProps({
+            value,
+            mentionRanges,
+            onChange: (nextValue, nextMentions) => {
+              changes.push({ mentions: nextMentions, value: nextValue });
+              setValue(nextValue);
+              setMentionRanges(nextMentions);
             },
-            command: {
-              triggers: ["/"],
-              suggestions: [suggestion],
-              isLoading: false,
-              isError: false,
-              hasMore: false,
-              isLoadingMore: false,
-              loadMore: () => {},
-              onQueryChange: () => {},
-            },
-          }}
-          mentionMenuPlacement="bottom"
-          promptBoxRef={promptBoxRef}
+            onSubmit,
+            typeahead: buildTypeaheadConfig({
+              commandSuggestions: [suggestion],
+            }),
+            promptBoxRef,
+          })}
         />
       );
     }
@@ -6577,19 +5979,7 @@ describe("PromptBoxInternal command typeahead submit", () => {
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(latestChange(changes)?.mentions).toEqual([
-      {
-        start: 0,
-        end: "/compact".length,
-        resource: {
-          kind: "command",
-          trigger: "/",
-          name: "compact",
-          source: "command",
-          origin: "builtin",
-          label: "compact",
-          argumentHint: null,
-        },
-      },
+      createCommandMention("compact", { origin: "builtin" }),
     ]);
   });
 
@@ -6650,46 +6040,11 @@ describe("PromptBoxInternal command typeahead navigation", () => {
   it("uses the rendered section order for Arrow keys and Enter", async () => {
     const { changes, promptBoxRef } = renderPromptBox("/", {
       commandSuggestions: [
-        {
-          kind: "command",
-          name: "plan",
-          source: "command",
-          origin: "user",
-          description: null,
-          argumentHint: null,
-        },
-        {
-          kind: "command",
-          name: "review",
-          source: "skill",
-          origin: "user",
-          description: null,
-          argumentHint: null,
-        },
-        {
-          kind: "command",
-          name: "compact",
-          source: "command",
-          origin: "builtin",
-          description: null,
-          argumentHint: null,
-        },
-        {
-          kind: "command",
-          name: "interview",
-          source: "command",
-          origin: "user",
-          description: null,
-          argumentHint: null,
-        },
-        {
-          kind: "command",
-          name: "deploy",
-          source: "command",
-          origin: "project",
-          description: null,
-          argumentHint: null,
-        },
+        createCommandSuggestion("plan"),
+        createCommandSuggestion("review", { source: "skill" }),
+        createCommandSuggestion("compact", { origin: "builtin" }),
+        createCommandSuggestion("interview"),
+        createCommandSuggestion("deploy", { origin: "project" }),
       ],
     });
 
@@ -6735,46 +6090,11 @@ describe("PromptBoxInternal command typeahead navigation", () => {
   it("hoists an exactly-named user command above the skills section", async () => {
     const { changes, promptBoxRef } = renderPromptBox("/plan", {
       commandSuggestions: [
-        {
-          kind: "command",
-          name: "plugin:plan",
-          source: "skill",
-          origin: "user",
-          description: null,
-          argumentHint: null,
-        },
-        {
-          kind: "command",
-          name: "planner",
-          source: "skill",
-          origin: "user",
-          description: null,
-          argumentHint: null,
-        },
-        {
-          kind: "command",
-          name: "planning-doc",
-          source: "skill",
-          origin: "user",
-          description: null,
-          argumentHint: null,
-        },
-        {
-          kind: "command",
-          name: "plan",
-          source: "command",
-          origin: "user",
-          description: null,
-          argumentHint: null,
-        },
-        {
-          kind: "command",
-          name: "plan-b",
-          source: "command",
-          origin: "user",
-          description: null,
-          argumentHint: null,
-        },
+        createCommandSuggestion("plugin:plan", { source: "skill" }),
+        createCommandSuggestion("planner", { source: "skill" }),
+        createCommandSuggestion("planning-doc", { source: "skill" }),
+        createCommandSuggestion("plan"),
+        createCommandSuggestion("plan-b"),
       ],
     });
 
@@ -6829,44 +6149,38 @@ describe("voice recording escape", () => {
     return event;
   }
 
-  it("cancels the recording on Escape and consumes the event before the composer's dismiss", () => {
-    const cancel = vi.fn();
-    renderBox({ voice: voiceConfig({ state: "recording", cancel }) });
+  it.each([
+    { state: "recording" as const, expectedCanceled: true, checkDismiss: true },
+    {
+      state: "transcribing" as const,
+      expectedCanceled: true,
+      checkDismiss: false,
+    },
+    { state: "idle" as const, expectedCanceled: false, checkDismiss: false },
+  ])(
+    "handles Escape while voice state is $state",
+    ({ state, expectedCanceled, checkDismiss }) => {
+      const cancel = vi.fn();
+      renderBox({ voice: voiceConfig({ state, cancel }) });
+      const dismiss = vi.fn();
 
-    const dismiss = vi.fn();
+      const onWindowEscape = (event: Event) => {
+        if ((event as KeyboardEvent).key === "Escape") dismiss();
+      };
 
-    const onWindowEscape = (event: Event) => {
-      if ((event as KeyboardEvent).key === "Escape") dismiss();
-    };
+      if (checkDismiss) window.addEventListener("keydown", onWindowEscape);
+      const event = pressEscape();
 
-    window.addEventListener("keydown", onWindowEscape);
-    const event = pressEscape();
-    window.removeEventListener("keydown", onWindowEscape);
+      if (checkDismiss) window.removeEventListener("keydown", onWindowEscape);
 
-    expect(cancel).toHaveBeenCalledTimes(1);
-    expect(event.defaultPrevented).toBe(true);
-    expect(dismiss).not.toHaveBeenCalled();
-  });
+      expect(event.defaultPrevented).toBe(expectedCanceled);
+      expect(cancel).toHaveBeenCalledTimes(expectedCanceled ? 1 : 0);
 
-  it("cancels on Escape while transcribing too", () => {
-    const cancel = vi.fn();
-    renderBox({
-      voice: voiceConfig({ state: "transcribing", cancel }),
-    });
-
-    expect(pressEscape().defaultPrevented).toBe(true);
-    expect(cancel).toHaveBeenCalledTimes(1);
-  });
-
-  it("leaves Escape alone when not recording", () => {
-    const cancel = vi.fn();
-    renderBox({
-      voice: voiceConfig({ state: "idle", cancel }),
-    });
-
-    expect(pressEscape().defaultPrevented).toBe(false);
-    expect(cancel).not.toHaveBeenCalled();
-  });
+      if (checkDismiss) {
+        expect(dismiss).not.toHaveBeenCalled();
+      }
+    },
+  );
 });
 
 describe("thread URL clipboard paste", () => {

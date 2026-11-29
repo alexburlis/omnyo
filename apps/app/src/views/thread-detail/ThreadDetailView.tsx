@@ -401,19 +401,6 @@ type ThreadDetailViewProps =
   | ThreadDetailViewPageProps
   | ThreadDetailViewPaneProps;
 
-interface BuildMarkdownPreviewLinkRoutingArgs {
-  baseDir: string | undefined;
-  onOpenLink: ThreadTimelineLinkHandler;
-  onOpenLocalFileLink: ThreadTimelineLocalFileLinkHandler;
-  rootPath: string | null | undefined;
-}
-
-interface ResolveHostFilePreviewLinkRootPathArgs {
-  baseDir: string | undefined;
-  threadStorageRootPath: string | null;
-  workspaceRootPath: string | null;
-}
-
 function buildHostConnectionNotice(
   thread: ThreadWithRuntime,
   hostName: string | null,
@@ -425,31 +412,23 @@ function buildHostConnectionNotice(
   return { label: `${hostName ?? "Host"} disconnected` };
 }
 
-function buildMarkdownPreviewLinkRouting({
-  baseDir,
-  onOpenLink,
-  onOpenLocalFileLink,
-  rootPath,
-}: BuildMarkdownPreviewLinkRoutingArgs): MarkdownLinkRouting {
+function buildMarkdownPreviewLinkRouting(
+  rootPath: string | null | undefined,
+  baseDir: string | undefined,
+  onOpenLink: ThreadTimelineLinkHandler,
+  onOpenLocalFileLink: ThreadTimelineLocalFileLinkHandler,
+): MarkdownLinkRouting {
   if (rootPath === null || rootPath === undefined) {
-    return {
-      onOpenLink,
-    };
+    return { onOpenLink };
   }
 
   const localFileRouting: MarkdownLocalFileLinkRouting = {
-    absoluteLinks: {
-      kind: "contained",
-      rootPath,
-    },
+    absoluteLinks: { kind: "contained", rootPath },
     onOpenLink: onOpenLocalFileLink,
   };
 
   if (baseDir !== undefined) {
-    localFileRouting.relativeLinks = {
-      baseDir,
-      rootPath,
-    };
+    localFileRouting.relativeLinks = { baseDir, rootPath };
   }
 
   return {
@@ -462,33 +441,22 @@ function buildOpenTargetMenuItemLabel(target: WorkspaceOpenTarget): string {
   return `Open in ${target.label}`;
 }
 
-function resolveHostFilePreviewLinkRootPath({
-  baseDir,
-  threadStorageRootPath,
-  workspaceRootPath,
-}: ResolveHostFilePreviewLinkRootPathArgs): string | null {
+function resolveHostFilePreviewLinkRootPath(
+  baseDir: string | undefined,
+  workspaceRootPath: string | null,
+  threadStorageRootPath: string | null,
+): string | null {
   if (baseDir === undefined) {
     return null;
   }
 
-  if (
-    workspaceRootPath !== null &&
-    isAbsoluteFilePathWithinRoot({
-      candidatePath: baseDir,
-      rootPath: workspaceRootPath,
-    })
-  ) {
-    return workspaceRootPath;
-  }
-
-  if (
-    threadStorageRootPath !== null &&
-    isAbsoluteFilePathWithinRoot({
-      candidatePath: baseDir,
-      rootPath: threadStorageRootPath,
-    })
-  ) {
-    return threadStorageRootPath;
+  for (const rootPath of [workspaceRootPath, threadStorageRootPath]) {
+    if (
+      rootPath !== null &&
+      isAbsoluteFilePathWithinRoot({ candidatePath: baseDir, rootPath })
+    ) {
+      return rootPath;
+    }
   }
 
   return null;
@@ -2479,6 +2447,34 @@ function ThreadDetailViewInternal(
         hasWorkspaceOpenTargets: directoryOpenTargets.length > 0,
       });
 
+  const openWorkspaceDirectoryInTarget = useCallback(
+    async (targetId: string) => {
+      if (!workspaceOpenPath || !preferredDirectoryTarget) return;
+
+      if (targetId === preferredDirectoryTarget.id) {
+        await openPathInPreferredDirectoryTarget({
+          lineNumber: null,
+          path: workspaceOpenPath,
+        });
+
+        return;
+      }
+
+      await openPathInDirectoryTarget({
+        lineNumber: null,
+        path: workspaceOpenPath,
+        rememberTarget: true,
+        targetId,
+      });
+    },
+    [
+      openPathInDirectoryTarget,
+      openPathInPreferredDirectoryTarget,
+      preferredDirectoryTarget,
+      workspaceOpenPath,
+    ],
+  );
+
   useAppCommandHandler("workspace.openPreferred", () => {
     if (!isFocused) return false;
 
@@ -2818,23 +2814,9 @@ function ThreadDetailViewInternal(
                 })),
               },
               run: async ({ value }) => {
-                if (value === undefined) return;
-
-                if (value === preferredDirectoryTarget.id) {
-                  await openPathInPreferredDirectoryTarget({
-                    lineNumber: null,
-                    path: workspaceOpenPath,
-                  });
-
-                  return;
+                if (value !== undefined) {
+                  await openWorkspaceDirectoryInTarget(value);
                 }
-
-                await openPathInDirectoryTarget({
-                  lineNumber: null,
-                  path: workspaceOpenPath,
-                  rememberTarget: true,
-                  targetId: value,
-                });
               },
             },
           },
@@ -2853,20 +2835,10 @@ function ThreadDetailViewInternal(
       <ThreadWorkspaceOpenButton
         preferredTarget={preferredDirectoryTarget}
         targets={directoryOpenTargets}
-        onOpenPreferredTarget={async () => {
-          await openPathInPreferredDirectoryTarget({
-            lineNumber: null,
-            path: workspaceOpenPath,
-          });
-        }}
-        onOpenTarget={async (targetId) => {
-          await openPathInDirectoryTarget({
-            lineNumber: null,
-            path: workspaceOpenPath,
-            rememberTarget: true,
-            targetId,
-          });
-        }}
+        onOpenPreferredTarget={() =>
+          openWorkspaceDirectoryInTarget(preferredDirectoryTarget.id)
+        }
+        onOpenTarget={openWorkspaceDirectoryInTarget}
       />
     ) : undefined;
 
@@ -3117,14 +3089,12 @@ function ThreadDetailViewInternal(
                 environmentId={fileTab.environmentId}
                 isPanelOpen={isSecondaryPanelOpen}
                 lineRange={fileTab.lineRange}
-                markdownLinkRouting={buildMarkdownPreviewLinkRouting({
-                  baseDir: copyPath
-                    ? getAbsoluteDirname({ path: copyPath })
-                    : undefined,
-                  onOpenLink: handleOpenTimelineLink,
-                  onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
-                  rootPath: workspacePreviewRootPath,
-                })}
+                markdownLinkRouting={buildMarkdownPreviewLinkRouting(
+                  workspacePreviewRootPath,
+                  copyPath ? getAbsoluteDirname({ path: copyPath }) : undefined,
+                  handleOpenTimelineLink,
+                  handleOpenTimelineLocalFileLink,
+                )}
                 onOpenInEditor={handleOpenFileInEditor}
                 onSelectionAddToChat={handleSelectionAddToChat}
                 source={fileTab.source}
@@ -3145,16 +3115,16 @@ function ThreadDetailViewInternal(
                 environmentId={fileTab.environmentId}
                 isPanelOpen={isSecondaryPanelOpen}
                 lineRange={fileTab.lineRange}
-                markdownLinkRouting={buildMarkdownPreviewLinkRouting({
-                  baseDir,
-                  onOpenLink: handleOpenTimelineLink,
-                  onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
-                  rootPath: resolveHostFilePreviewLinkRootPath({
+                markdownLinkRouting={buildMarkdownPreviewLinkRouting(
+                  resolveHostFilePreviewLinkRootPath(
                     baseDir,
+                    workspacePreviewRootPath,
                     threadStorageRootPath,
-                    workspaceRootPath: workspacePreviewRootPath,
-                  }),
-                })}
+                  ),
+                  baseDir,
+                  handleOpenTimelineLink,
+                  handleOpenTimelineLocalFileLink,
+                )}
                 onOpenInEditor={handleOpenHostFileInEditor}
                 onSelectionAddToChat={handleSelectionAddToChat}
                 threadId={thread.id}
@@ -3175,14 +3145,12 @@ function ThreadDetailViewInternal(
                 copyPath={copyPath}
                 isPanelOpen={isSecondaryPanelOpen}
                 lineRange={fileTab.lineRange}
-                markdownLinkRouting={buildMarkdownPreviewLinkRouting({
-                  baseDir: copyPath
-                    ? getAbsoluteDirname({ path: copyPath })
-                    : undefined,
-                  onOpenLink: handleOpenTimelineLink,
-                  onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
-                  rootPath: threadStorageRootPath,
-                })}
+                markdownLinkRouting={buildMarkdownPreviewLinkRouting(
+                  threadStorageRootPath,
+                  copyPath ? getAbsoluteDirname({ path: copyPath }) : undefined,
+                  handleOpenTimelineLink,
+                  handleOpenTimelineLocalFileLink,
+                )}
                 onOpenInEditor={handleOpenStorageFileInEditor}
                 onSelectionAddToChat={handleSelectionAddToChat}
                 threadId={thread.id}

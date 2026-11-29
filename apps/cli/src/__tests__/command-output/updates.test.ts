@@ -3,11 +3,12 @@ import type { Host } from "@omnyo/domain";
 import {
   collectLogPayloads,
   readlineMocks,
+  runCliCase,
   runCommand,
   setupCommandOutputTestEnvironment,
   stubServerApi,
+  type CommandRegistrar,
 } from "../helpers/command-output-harness.js";
-import type { CommandRegistrar } from "../helpers/command-output-harness.js";
 import {
   makeAppUpdateStatus as appUpdateStatus,
   makeHost,
@@ -42,34 +43,33 @@ describe("omnyo updates command output", () => {
   const register: CommandRegistrar = (program) =>
     registerUpdatesCommands(program, () => "http://server");
 
+  const run = (args: string[], api: Parameters<typeof runCliCase>[0]["api"]) =>
+    runCliCase({ args, register, api });
+
   it("reports a failed startup update even when the installed version is current", async () => {
     const statuses = providerStatus({ codexNeedsUpdate: false });
     const failure = "Automatic CLI update failed. Check the installed version.";
     statuses.codex = { ...statuses.codex!, startupUpdateError: failure };
-    stubServerApi({
-      "v1.system.version.$get": vi.fn(async () => version),
-      "v1.hosts.$get": vi.fn(async () => [hosts[0]]),
-      "v1.hosts.:id.provider-clis.status.$get": vi.fn(async () => statuses),
+
+    const { payloads } = await run(["updates", "status"], {
+      "v1.system.version.$get": version,
+      "v1.hosts.$get": [hosts[0]],
+      "v1.hosts.:id.provider-clis.status.$get": statuses,
     });
 
-    await runCommand(["updates", "status"], register);
-
-    const output = collectLogPayloads(vi.mocked(console.log)).join("\n");
-    expect(output).toContain(failure);
+    expect(payloads().join("\n")).toContain(failure);
   });
 
   it("omnyo updates renders omnyo-app and per-machine provider rows", async () => {
-    stubServerApi({
-      "v1.system.version.$get": vi.fn(async () => version),
-      "v1.hosts.$get": vi.fn(async () => hosts),
-      "v1.hosts.:id.provider-clis.status.$get": vi.fn(async () =>
-        providerStatus({ codexNeedsUpdate: true }),
-      ),
+    const { payloads } = await run(["updates"], {
+      "v1.system.version.$get": version,
+      "v1.hosts.$get": hosts,
+      "v1.hosts.:id.provider-clis.status.$get": providerStatus({
+        codexNeedsUpdate: true,
+      }),
     });
 
-    await runCommand(["updates"], register);
-
-    const output = collectLogPayloads(vi.mocked(console.log)).join("\n");
+    const output = payloads().join("\n");
     expect(output).toContain("omnyo-app");
     expect(output).toContain("0.0.32 -> 0.0.33");
     expect(output).toContain("Update available (run: npx omnyo-app@latest)");
@@ -84,18 +84,18 @@ describe("omnyo updates command output", () => {
   it.each(["source", "npm"] as const)(
     "reports unknown freshness for an unmanaged %s install",
     async (installKind) => {
-      stubServerApi({
-        "v1.system.version.$get": vi.fn(async () => ({
+      const { payloads } = await run(["updates"], {
+        "v1.system.version.$get": {
           ...version,
           installKind,
           currentCommit: installKind === "source" ? "a".repeat(40) : null,
           latestVersion: null,
           updateAvailable: false,
-        })),
-        "v1.hosts.$get": vi.fn(async () => []),
+        },
+        "v1.hosts.$get": [],
       });
-      await runCommand(["updates"], register);
-      const output = collectLogPayloads(vi.mocked(console.log)).join("\n");
+
+      const output = payloads().join("\n");
       expect(output).toContain("Latest unknown");
       expect(output).not.toContain("Up to date");
       expect(output).not.toContain("npx omnyo-app@latest");
@@ -109,17 +109,17 @@ describe("omnyo updates command output", () => {
 
   it("omnyo updates --json prints the aggregate", async () => {
     const status = providerStatus({ codexNeedsUpdate: false });
-    stubServerApi({
-      "v1.system.version.$get": vi.fn(async () => version),
-      "v1.hosts.$get": vi.fn(async () => hosts),
-      "v1.hosts.:id.provider-clis.status.$get": vi.fn(async () => status),
+
+    const { json } = await run(["updates", "--json"], {
+      "v1.system.version.$get": version,
+      "v1.hosts.$get": hosts,
+      "v1.hosts.:id.provider-clis.status.$get": status,
     });
 
-    await runCommand(["updates", "--json"], register);
-
-    const payload = JSON.parse(
-      String(vi.mocked(console.log).mock.calls[0]?.[0]),
-    );
+    const payload = json() as {
+      app: unknown;
+      machines: Array<{ providerStatus: unknown }>;
+    };
 
     expect(payload.app).toEqual(version);
     expect(payload.machines).toHaveLength(2);
@@ -128,21 +128,19 @@ describe("omnyo updates command output", () => {
   });
 
   it("omnyo updates reports private release ownership without claiming freshness", async () => {
-    stubServerApi({
-      "v1.system.version.$get": vi.fn(async () => ({
+    const { payloads } = await run(["updates"], {
+      "v1.system.version.$get": {
         ...version,
         currentVersion: "0.46.3+private.1",
         source: "private",
         latestVersion: null,
         updateAvailable: false,
         upgradeCommand: "Use the verified private release installer",
-      })),
-      "v1.hosts.$get": vi.fn(async () => []),
+      },
+      "v1.hosts.$get": [],
     });
 
-    await runCommand(["updates"], register);
-
-    const output = collectLogPayloads(vi.mocked(console.log)).join("\n");
+    const output = payloads().join("\n");
     expect(output).toContain("0.46.3+private.1");
     expect(output).toContain(
       "Private release (Use the verified private release installer)",
@@ -153,8 +151,12 @@ describe("omnyo updates command output", () => {
   });
 
   it("omnyo updates apply runs each available provider update", async () => {
-    const install = vi.fn(
-      async () =>
+    const { payloads, spies } = await run(["updates", "apply"], {
+      "v1.hosts.$get": hosts,
+      "v1.hosts.:id.provider-clis.status.$get": providerStatus({
+        codexNeedsUpdate: true,
+      }),
+      "v1.hosts.:id.provider-clis.install.$post": () =>
         new Response(
           [
             JSON.stringify({
@@ -173,33 +175,28 @@ describe("omnyo updates command output", () => {
           ].join("\n"),
           { status: 200 },
         ),
-    );
-
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => hosts),
-      "v1.hosts.:id.provider-clis.status.$get": vi.fn(async () =>
-        providerStatus({ codexNeedsUpdate: true }),
-      ),
-      "v1.hosts.:id.provider-clis.install.$post": install,
     });
 
-    await runCommand(["updates", "apply"], register);
-
+    const install = spies["v1.hosts.:id.provider-clis.install.$post"];
     expect(install).toHaveBeenCalledOnce();
     expect(install).toHaveBeenCalledWith(
       expect.objectContaining({
         json: expect.objectContaining({ confirmInterruptingThreads: false }),
       }),
     );
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(payloads()).toEqual([
       "Codex on workstation: running update…",
       "Codex on workstation: done",
     ]);
   });
 
   it("omnyo updates apply --yes pauses chats explicitly and streams progress", async () => {
-    const install = vi.fn(
-      async () =>
+    const { payloads, spies } = await run(["updates", "apply", "--yes"], {
+      "v1.hosts.$get": hosts,
+      "v1.hosts.:id.provider-clis.status.$get": providerStatus({
+        codexNeedsUpdate: true,
+      }),
+      "v1.hosts.:id.provider-clis.install.$post": () =>
         new Response(
           [
             JSON.stringify({
@@ -217,35 +214,28 @@ describe("omnyo updates command output", () => {
             }),
           ].join("\n"),
         ),
-    );
-
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => hosts),
-      "v1.hosts.:id.provider-clis.status.$get": vi.fn(async () =>
-        providerStatus({ codexNeedsUpdate: true }),
-      ),
-      "v1.hosts.:id.provider-clis.install.$post": install,
     });
-    await runCommand(["updates", "apply", "--yes"], register);
+
+    const install = spies["v1.hosts.:id.provider-clis.install.$post"];
     expect(install).toHaveBeenCalledOnce();
     expect(install).toHaveBeenCalledWith(
       expect.objectContaining({
         json: expect.objectContaining({ confirmInterruptingThreads: true }),
       }),
     );
-    expect(collectLogPayloads(vi.mocked(console.log))).toContain(
+    expect(payloads()).toContain(
       "Codex on workstation: Pausing chats on this machine.",
     );
   });
 
   it("omnyo updates apply --json returns an installer error code and fails the command", async () => {
-    stubServerApi({
-      "v1.hosts.$get": vi.fn(async () => hosts),
-      "v1.hosts.:id.provider-clis.status.$get": vi.fn(async () =>
-        providerStatus({ codexNeedsUpdate: true }),
-      ),
-      "v1.hosts.:id.provider-clis.install.$post": vi.fn(
-        async () =>
+    await expect(
+      run(["updates", "apply", "--yes", "--json"], {
+        "v1.hosts.$get": hosts,
+        "v1.hosts.:id.provider-clis.status.$get": providerStatus({
+          codexNeedsUpdate: true,
+        }),
+        "v1.hosts.:id.provider-clis.install.$post": () =>
           new Response(
             JSON.stringify({
               type: "error",
@@ -254,10 +244,7 @@ describe("omnyo updates command output", () => {
               message: "Close the terminal, then retry.",
             }),
           ),
-      ),
-    });
-    await expect(
-      runCommand(["updates", "apply", "--yes", "--json"], register),
+      }),
     ).rejects.toThrow("process.exit:1");
 
     const payload = JSON.parse(
@@ -371,22 +358,26 @@ describe("omnyo updates app command output", () => {
   const register: CommandRegistrar = (program) =>
     registerUpdatesCommands(program, () => "http://server");
 
+  const run = (args: string[], api: Parameters<typeof runCliCase>[0]["api"]) =>
+    runCliCase({ args, register, api });
+
   it("omnyo updates app shows the available version and how to apply it", async () => {
-    const getStatus = vi.fn(async () => appUpdateStatus());
-    stubServerApi({ "v1.system.app-update.$get": getStatus });
+    const { payloads, spies } = await run(["updates", "app"], {
+      "v1.system.app-update.$get": appUpdateStatus(),
+    });
 
-    await runCommand(["updates", "app"], register);
-
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(payloads()).toEqual([
       "omnyo-app 0.0.32 -> 0.0.33",
       "Run omnyo updates app apply to update and restart Omnyo.",
     ]);
-    expect(getStatus).toHaveBeenCalledWith({ query: { force: "true" } });
+    expect(spies["v1.system.app-update.$get"]).toHaveBeenCalledWith({
+      query: { force: "true" },
+    });
   });
 
   it("omnyo updates app does not call a failed check up to date", async () => {
-    stubServerApi({
-      "v1.system.app-update.$get": vi.fn(async () => ({
+    const { payloads } = await run(["updates", "app"], {
+      "v1.system.app-update.$get": {
         activity: { phase: "idle" },
         available: null,
         blocked: {
@@ -399,38 +390,34 @@ describe("omnyo updates app command output", () => {
         newTurnsPausedForUpdate: false,
         runningThreadCount: 0,
         support: { kind: "supported", mode: "npm" },
-      })),
+      },
     });
-    await runCommand(["updates", "app"], register);
-    const output = collectLogPayloads(vi.mocked(console.log)).join("\n");
+
+    const output = payloads().join("\n");
     expect(output).toContain("Couldn't check for a newer Omnyo release.");
     expect(output).not.toContain("up to date");
   });
 
   it("omnyo updates app lists incoming commits and blockers for a source checkout", async () => {
-    stubServerApi({
-      "v1.system.app-update.$get": vi.fn(async () =>
-        appUpdateStatus({
-          available: {
-            channel: "main",
-            commit: "b".repeat(40),
-            commitCount: 12,
-            subjects: ["Fix bug", "Add feature"],
-            version: "0.0.32",
-          },
-          blocked: {
-            message: "The working tree has uncommitted changes.",
-            reason: "uncommitted-changes",
-          },
-          current: { commit: "a".repeat(40), version: "0.0.32" },
-          support: { kind: "supported", mode: "source" },
-        }),
-      ),
+    const { payloads } = await run(["updates", "app"], {
+      "v1.system.app-update.$get": appUpdateStatus({
+        available: {
+          channel: "main",
+          commit: "b".repeat(40),
+          commitCount: 12,
+          subjects: ["Fix bug", "Add feature"],
+          version: "0.0.32",
+        },
+        blocked: {
+          message: "The working tree has uncommitted changes.",
+          reason: "uncommitted-changes",
+        },
+        current: { commit: "a".repeat(40), version: "0.0.32" },
+        support: { kind: "supported", mode: "source" },
+      }),
     });
 
-    await runCommand(["updates", "app"], register);
-
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(payloads()).toEqual([
       `omnyo-app source checkout ${"a".repeat(10)} -> ${"b".repeat(10)} (+12 commits)`,
       "  Fix bug",
       "  Add feature",
@@ -468,22 +455,20 @@ describe("omnyo updates app command output", () => {
       }),
     ];
 
-    const apply = vi.fn(async () => statuses[1]);
-    stubServerApi({
-      "v1.system.app-update.$get": vi.fn(async () => statuses.shift()),
-      "v1.system.app-update.apply.$post": apply,
-    });
     readlineMocks.question.mockResolvedValue("y");
 
-    await runCommand(["updates", "app", "apply"], register);
+    const { payloads, spies } = await run(["updates", "app", "apply"], {
+      "v1.system.app-update.$get": () => statuses.shift(),
+      "v1.system.app-update.apply.$post": () => statuses[1],
+    });
 
     expect(readlineMocks.question).toHaveBeenCalledWith(
       expect.stringContaining("2 threads are running"),
     );
-    expect(apply).toHaveBeenCalledWith({
+    expect(spies["v1.system.app-update.apply.$post"]).toHaveBeenCalledWith({
       json: { confirmInterruptingThreads: true },
     });
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(payloads()).toEqual([
       "Updating Omnyo to 0.0.33",
       "Downloading omnyo-app 0.0.33…",
       "Updated Omnyo to 0.0.33.",
@@ -510,20 +495,16 @@ describe("omnyo updates app command output", () => {
         appUpdateStatus({ lastResult: cancelled }),
       ];
 
-      stubServerApi({
-        "v1.system.app-update.$get": vi.fn(async () => statuses.shift()),
-        "v1.system.app-update.apply.$post": vi.fn(async () =>
-          appUpdateStatus(),
-        ),
-      });
-
-      await runCommand(
+      const { payloads } = await run(
         ["updates", "app", "apply", ...(json ? ["--json"] : [])],
-        register,
+        {
+          "v1.system.app-update.$get": () => statuses.shift(),
+          "v1.system.app-update.apply.$post": appUpdateStatus(),
+        },
       );
 
       expect(process.exitCode ?? 0).toBe(0);
-      const output = collectLogPayloads(vi.mocked(console.log));
+      const output = payloads();
 
       if (json) {
         expect(JSON.parse(output.at(-1) ?? "").lastResult).toEqual(cancelled);
@@ -750,64 +731,50 @@ describe("omnyo updates app command output", () => {
   });
 
   it("omnyo updates app cancel stops an update that is waiting to restart", async () => {
-    const cancel = vi.fn(async () => appUpdateStatus(privateUpdate));
-    stubServerApi({
-      "v1.system.app-update.$get": vi.fn(async () =>
-        appUpdateStatus({ ...privateUpdate, activity: draining }),
-      ),
-      "v1.system.app-update.cancel.$post": cancel,
+    const { payloads, spies } = await run(["updates", "app", "cancel"], {
+      "v1.system.app-update.$get": appUpdateStatus({
+        ...privateUpdate,
+        activity: draining,
+      }),
+      "v1.system.app-update.cancel.$post": appUpdateStatus(privateUpdate),
     });
 
-    await runCommand(["updates", "app", "cancel"], register);
-
-    expect(cancel).toHaveBeenCalled();
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(spies["v1.system.app-update.cancel.$post"]).toHaveBeenCalled();
+    expect(payloads()).toEqual([
       "Cancelled the Omnyo update. Waiting messages send now.",
     ]);
   });
 
   it("omnyo updates app cancel stops an idle-only update waiting for idle", async () => {
-    const cancel = vi.fn(async () => appUpdateStatus(privateUpdate));
-    stubServerApi({
-      "v1.system.app-update.$get": vi.fn(async () =>
-        appUpdateStatus({
-          ...privateUpdate,
-          activity: {
-            code: null,
-            output: [],
-            phase: "preparing",
-            startedAt: "2026-11-27T14:26:27.312Z",
-            step: "Waiting for idle",
-            targetVersion: "0.46.20+private.1",
-          },
-          installsWhenIdle: true,
-        }),
-      ),
-      "v1.system.app-update.cancel.$post": cancel,
+    const { payloads, spies } = await run(["updates", "app", "cancel"], {
+      "v1.system.app-update.$get": appUpdateStatus({
+        ...privateUpdate,
+        activity: {
+          code: null,
+          output: [],
+          phase: "preparing",
+          startedAt: "2026-11-27T14:26:27.312Z",
+          step: "Waiting for idle",
+          targetVersion: "0.46.20+private.1",
+        },
+        installsWhenIdle: true,
+      }),
+      "v1.system.app-update.cancel.$post": appUpdateStatus(privateUpdate),
     });
 
-    await runCommand(["updates", "app", "cancel"], register);
-
-    expect(cancel).toHaveBeenCalled();
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(spies["v1.system.app-update.cancel.$post"]).toHaveBeenCalled();
+    expect(payloads()).toEqual([
       "Cancelled the Omnyo update. Waiting messages send now.",
     ]);
   });
 
   it("omnyo updates app cancel reports when no update is waiting", async () => {
-    const cancel = vi.fn(async () => appUpdateStatus(privateUpdate));
-    stubServerApi({
-      "v1.system.app-update.$get": vi.fn(async () =>
-        appUpdateStatus(privateUpdate),
-      ),
-      "v1.system.app-update.cancel.$post": cancel,
+    const { payloads, spies } = await run(["updates", "app", "cancel"], {
+      "v1.system.app-update.$get": appUpdateStatus(privateUpdate),
+      "v1.system.app-update.cancel.$post": appUpdateStatus(privateUpdate),
     });
 
-    await runCommand(["updates", "app", "cancel"], register);
-
-    expect(cancel).not.toHaveBeenCalled();
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
-      "No Omnyo update is waiting to restart.",
-    ]);
+    expect(spies["v1.system.app-update.cancel.$post"]).not.toHaveBeenCalled();
+    expect(payloads()).toEqual(["No Omnyo update is waiting to restart."]);
   });
 });

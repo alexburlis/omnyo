@@ -28,7 +28,7 @@ function applicationNames(names: readonly (string | undefined)[]): string[] {
 
           return [normalized, normalized.replace(/ browser$/, "")];
         })
-        .filter((name) => name.length > 0 && !/[\/\\\u0000-\u001f]/.test(name)),
+        .filter((name) => name.length > 0 && !/[/\\\u0000-\u001f]/.test(name)),
     ),
   ];
 }

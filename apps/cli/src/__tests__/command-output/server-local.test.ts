@@ -226,6 +226,41 @@ const register: CommandRegistrar = (program) =>
     () => "http://server",
   );
 
+const runServer = (...args: string[]) =>
+  runCommand(["server", ...args], register);
+
+const stdoutPayloads = () => collectLogPayloads(vi.mocked(console.log));
+
+const stderrPayloads = () => collectLogPayloads(vi.mocked(console.error));
+
+const stdoutJson = () => JSON.parse(stdoutPayloads()[0]!);
+
+async function makeLockDir(
+  overrides?: Partial<ServerMovedFile> | false,
+): Promise<string> {
+  const dataDir = await makeTempDir("omnyo-cli-server-lock-");
+
+  if (overrides !== false) {
+    await writeLegacyMovedMarkerV1(dataDir, movedLock(overrides));
+  }
+
+  return dataDir;
+}
+
+async function makeHoldDir(withHold = true): Promise<string> {
+  const dataDir = await makeTempDir("omnyo-cli-server-hold-");
+
+  if (withHold) {
+    await writeServerConnectHoldFile(dataDir, {
+      version: 1 as const,
+      reason: "manual-import" as const,
+      createdAt: 1_700_000_000_000,
+    });
+  }
+
+  return dataDir;
+}
+
 let plainArchive: string;
 
 beforeAll(async () => {
@@ -267,10 +302,7 @@ describe("Omnyo server import", () => {
     const dataDir = join(parent, "omnyo-data");
     vi.spyOn(Date, "now").mockReturnValue(1_700_000_500_000);
 
-    await runCommand(
-      ["server", "import", plainArchive, "--data-dir", dataDir, "--yes"],
-      register,
-    );
+    await runServer("import", plainArchive, "--data-dir", dataDir, "--yes");
 
     expect(await readFile(join(dataDir, "app.db"), "utf8")).toBe(
       "sqlite database",
@@ -310,7 +342,7 @@ describe("Omnyo server import", () => {
       createdAt: 1_700_000_500_000,
     });
     expect(await readdir(parent)).toEqual(["omnyo-data"]);
-    const output = collectLogPayloads(vi.mocked(console.log));
+    const output = stdoutPayloads();
     expect(output[0]).toBe(
       `Imported the Omnyo server into ${dataDir} (5 files from /home/old/.omnyo, exported by Omnyo 0.50.0).`,
     );
@@ -324,23 +356,17 @@ describe("Omnyo server import", () => {
   it("prints the import result as JSON", async () => {
     const dataDir = join(await makeDataDirParent(), "omnyo-data");
 
-    await runCommand(
-      [
-        "server",
-        "import",
-        plainArchive,
-        "--data-dir",
-        dataDir,
-        "--yes",
-        "--json",
-      ],
-      register,
+    await runServer(
+      "import",
+      plainArchive,
+      "--data-dir",
+      dataDir,
+      "--yes",
+      "--json",
     );
 
     expect(await readFile(join(dataDir, "auth-secret"), "utf8")).toBe("secret");
-    expect(
-      JSON.parse(collectLogPayloads(vi.mocked(console.log))[0]!),
-    ).toMatchObject({
+    expect(stdoutJson()).toMatchObject({
       dataDir,
       appVersion: "0.50.0",
       sourceServerHostId: "host-old-server",
@@ -352,13 +378,10 @@ describe("Omnyo server import", () => {
     await writeDataFile(dataDir, "bb.db", "existing server");
 
     await expect(
-      runCommand(
-        ["server", "import", plainArchive, "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("import", plainArchive, "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogPayloads(vi.mocked(console.error))[0]).toBe(
+    expect(stderrPayloads()[0]).toBe(
       "Error: Existing database requires the stopped-owner Omnyo migration before startup",
     );
     expect(await readFile(join(dataDir, "bb.db"), "utf8")).toBe(
@@ -383,13 +406,10 @@ describe("Omnyo server import", () => {
     );
 
     await expect(
-      runCommand(
-        ["server", "import", plainArchive, "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("import", plainArchive, "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogPayloads(vi.mocked(console.error))[0]).toBe(
+    expect(stderrPayloads()[0]).toBe(
       "Error: Stop the existing runtime owner before identity adoption",
     );
     await expect(stat(join(dataDir, "app.db"))).rejects.toThrow();
@@ -410,10 +430,7 @@ describe("Omnyo server import", () => {
       }),
     );
 
-    await runCommand(
-      ["server", "import", plainArchive, "--data-dir", dataDir, "--yes"],
-      register,
-    );
+    await runServer("import", plainArchive, "--data-dir", dataDir, "--yes");
 
     expect(await readServerImportFile(dataDir)).not.toBeNull();
   });
@@ -423,10 +440,7 @@ describe("Omnyo server import", () => {
     const dataDir = join(parent, "omnyo-data");
     readlineMocks.question.mockResolvedValue("n");
 
-    await runCommand(
-      ["server", "import", plainArchive, "--data-dir", dataDir],
-      register,
-    );
+    await runServer("import", plainArchive, "--data-dir", dataDir);
 
     expect(readlineMocks.question).toHaveBeenCalledWith(
       `Import the Omnyo server from ${plainArchive} into ${dataDir}? [y/N] `,
@@ -440,13 +454,10 @@ describe("Omnyo server import", () => {
     const dataDir = join(parent, "omnyo-data");
 
     await expect(
-      runCommand(
-        ["server", "import", newerArchive, "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("import", newerArchive, "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
+    expect(stderrPayloads()).toEqual([
       "Error: This export came from Omnyo 0.51.0; install that version or newer before importing.",
     ]);
     expect(await readdir(parent)).toEqual([]);
@@ -458,13 +469,10 @@ describe("Omnyo server import", () => {
     const dataDir = join(parent, "omnyo-data");
 
     await expect(
-      runCommand(
-        ["server", "import", offArchive, "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("import", offArchive, "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
+    expect(stderrPayloads()).toEqual([
       'Error: This export came from a server with the "Server move" experiment off. Run omnyo settings experiment serverMove true on that server, then export again.',
     ]);
     expect(await readdir(parent)).toEqual([]);
@@ -504,10 +512,7 @@ describe("Omnyo server import", () => {
       }),
     );
 
-    await runCommand(
-      ["server", "import", plainArchive, "--data-dir", dataDir, "--yes"],
-      register,
-    );
+    await runServer("import", plainArchive, "--data-dir", dataDir, "--yes");
 
     expect(await readFile(join(dataDir, "app.db"), "utf8")).toBe(
       "sqlite database",
@@ -535,7 +540,7 @@ describe("Omnyo server import", () => {
       kind: "manual",
       importedEntries: expect.arrayContaining(["app.db", "config.json"]),
     });
-    expect(collectLogPayloads(vi.mocked(console.log))[0]).toBe(
+    expect(stdoutPayloads()[0]).toBe(
       `Rolled back an interrupted import in ${dataDir}.`,
     );
   });
@@ -574,13 +579,10 @@ describe("Omnyo server import", () => {
     });
 
     await expect(
-      runCommand(
-        ["server", "import", plainArchive, "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("import", plainArchive, "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogPayloads(vi.mocked(console.error))[0]).toBe(
+    expect(stderrPayloads()[0]).toBe(
       "Error: Existing database requires the stopped-owner Omnyo migration before startup",
     );
     expect(await readFile(join(dataDir, "bb.db"), "utf8")).toBe(
@@ -607,10 +609,7 @@ describe("Omnyo server import", () => {
       JSON.stringify({ config: { OMNYO_APP_URL: "https://desktop.ts.net" } }),
     );
 
-    await runCommand(
-      ["server", "import", plainArchive, "--data-dir", dataDir, "--yes"],
-      register,
-    );
+    await runServer("import", plainArchive, "--data-dir", dataDir, "--yes");
 
     expect(await readServerImportFile(dataDir)).not.toBeNull();
     expect(await readdir(dataDir)).not.toContain("server-import-backup");
@@ -634,13 +633,10 @@ describe("Omnyo server import", () => {
     const dataDir = join(parent, "omnyo-data");
 
     await expect(
-      runCommand(
-        ["server", "import", hostileArchive, "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("import", hostileArchive, "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
+    expect(stderrPayloads()).toEqual([
       `Error: Refusing to import ${hostileArchive}: Archive entry "host-id" is not a server-owned path. Nothing was imported.`,
     ]);
     expect(await readdir(parent)).toEqual([]);
@@ -681,8 +677,7 @@ describe("Omnyo server unlock", () => {
   }
 
   it("refuses while the new server still answers its health check", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
+    const dataDir = await makeLockDir();
 
     const configPath = await writeDataFile(
       dataDir,
@@ -695,17 +690,14 @@ describe("Omnyo server unlock", () => {
     );
 
     await expect(
-      runCommand(
-        ["server", "unlock", "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("unlock", "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledWith(
       "https://me.example.test/health",
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
+    expect(stderrPayloads()).toEqual([
       "Error: The server at https://me.example.test is running. Unlocking now would run two servers with the same data and Omnyo connect credential. Stop it first, or pass --force.",
     ]);
     expect(await readServerMovedFile(dataDir)).not.toBeNull();
@@ -715,16 +707,12 @@ describe("Omnyo server unlock", () => {
   });
 
   it("--force unlocks without probing the new server", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
+    const dataDir = await makeLockDir();
     vi.mocked(globalThis.fetch).mockResolvedValue(
       healthResponse(200, { ok: true }),
     );
 
-    await runCommand(
-      ["server", "unlock", "--data-dir", dataDir, "--yes", "--force"],
-      register,
-    );
+    await runServer("unlock", "--data-dir", dataDir, "--yes", "--force");
 
     expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled();
     expect(await readServerMovedFile(dataDir)).toBeNull();
@@ -771,14 +759,10 @@ describe("Omnyo server unlock", () => {
         ),
     ],
   ])("unlocks when %s", async (_label, respond) => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
+    const dataDir = await makeLockDir();
     vi.mocked(globalThis.fetch).mockImplementation(respond);
 
-    await runCommand(
-      ["server", "unlock", "--data-dir", dataDir, "--yes"],
-      register,
-    );
+    await runServer("unlock", "--data-dir", dataDir, "--yes");
 
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledOnce();
     expect(await readServerMovedFile(dataDir)).toBeNull();
@@ -794,8 +778,7 @@ describe("Omnyo server unlock", () => {
     dataDir: string;
     configPath: string;
   }> {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock({ mode: "connect" }));
+    const dataDir = await makeLockDir({ mode: "connect" });
 
     const configPath = await writeDataFile(
       dataDir,
@@ -813,10 +796,7 @@ describe("Omnyo server unlock", () => {
     );
 
     await expect(
-      runCommand(
-        ["server", "unlock", "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("unlock", "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledOnce();
@@ -827,7 +807,7 @@ describe("Omnyo server unlock", () => {
         signal: expect.any(AbortSignal),
       }),
     );
-    expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
+    expect(stderrPayloads()).toEqual([
       "Error: The server at https://me.example.test is running. Unlocking now would run two servers with the same data and Omnyo connect credential. Stop it first, or pass --force.",
     ]);
     expect(await readServerMovedFile(dataDir)).not.toBeNull();
@@ -867,10 +847,7 @@ describe("Omnyo server unlock", () => {
       const { dataDir, configPath } = await writeConnectLockWithGrant();
       vi.mocked(globalThis.fetch).mockImplementation(respond);
 
-      await runCommand(
-        ["server", "unlock", "--data-dir", dataDir, "--yes"],
-        register,
-      );
+      await runServer("unlock", "--data-dir", dataDir, "--yes");
 
       expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledWith(
         "https://me.example.test/api/v1/system/version",
@@ -881,9 +858,7 @@ describe("Omnyo server unlock", () => {
         config: { OMNYO_LOG_LEVEL: "debug" },
       });
       expect(
-        collectLogPayloads(vi.mocked(console.error)).filter((line) =>
-          line.startsWith("Couldn't confirm"),
-        ),
+        stderrPayloads().filter((line) => line.startsWith("Couldn't confirm")),
       ).toEqual([]);
     },
   );
@@ -896,28 +871,22 @@ describe("Omnyo server unlock", () => {
         new Response("Omnyo connect: machine not authorized\n", { status }),
       );
 
-      await runCommand(
-        ["server", "unlock", "--data-dir", dataDir, "--yes"],
-        register,
-      );
+      await runServer("unlock", "--data-dir", dataDir, "--yes");
 
       expect(await readServerMovedFile(dataDir)).toBeNull();
-      expect(collectLogPayloads(vi.mocked(console.error))[0]).toBe(
+      expect(stderrPayloads()[0]).toBe(
         `Couldn't confirm whether the server at https://me.example.test is running (HTTP ${String(status)}). Make sure it is stopped before this old copy starts.`,
       );
     },
   );
 
   it("probes /health without headers for a direct-mode copy even when config.json has headers", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(
-      dataDir,
-      movedLock({
-        mode: "direct",
-        serverUrl: "https://desk.ts.net/",
-        connectHandle: null,
-      }),
-    );
+    const dataDir = await makeLockDir({
+      mode: "direct",
+      serverUrl: "https://desk.ts.net/",
+      connectHandle: null,
+    });
+
     await writeDataFile(
       dataDir,
       "config.json",
@@ -928,10 +897,7 @@ describe("Omnyo server unlock", () => {
     );
 
     await expect(
-      runCommand(
-        ["server", "unlock", "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("unlock", "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledWith(
@@ -941,16 +907,15 @@ describe("Omnyo server unlock", () => {
   });
 
   it("warns, confirms, and removes the lock", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
+    const dataDir = await makeLockDir();
     await writeDataFile(dataDir, "app.db", "old server");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
     readlineMocks.question.mockResolvedValue("yes");
 
-    await runCommand(["server", "unlock", "--data-dir", dataDir], register);
+    await runServer("unlock", "--data-dir", dataDir);
 
     expect(await readServerMovedFile(dataDir)).toBeNull();
     expect(await readFile(join(dataDir, "app.db"), "utf8")).toBe("old server");
-    const warnings = collectLogPayloads(vi.mocked(console.error));
+    const warnings = stderrPayloads();
     expect(warnings[0]).toMatch(
       /^This Omnyo server moved to desktop \(https:\/\/me\.example\.test\) on /u,
     );
@@ -958,62 +923,53 @@ describe("Omnyo server unlock", () => {
       "Unlocking starts this old copy again. Everything since the move is lost here: threads, settings, and plugin data changed on desktop stay there.",
       "Stop the Omnyo server on desktop first. Two servers holding the same Omnyo connect credential take each other's tunnel.",
     ]);
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(stdoutPayloads()).toEqual([
       `Unlocked ${dataDir}. Omnyo on this computer starts the old server again within a few seconds; if Omnyo isn't running, start it with omnyo-app --data-dir ${dataDir}.`,
     ]);
   });
 
   it("keeps the lock when the confirmation is declined", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
+    const dataDir = await makeLockDir();
     readlineMocks.question.mockResolvedValue("n");
 
-    await runCommand(["server", "unlock", "--data-dir", dataDir], register);
+    await runServer("unlock", "--data-dir", dataDir);
 
     expect(await readServerMovedFile(dataDir)).not.toBeNull();
   });
 
   it("refuses without --yes outside an interactive terminal", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
+    const dataDir = await makeLockDir();
     Object.defineProperty(process.stdout, "isTTY", {
       value: false,
       configurable: true,
     });
 
-    await expect(
-      runCommand(["server", "unlock", "--data-dir", dataDir], register),
-    ).rejects.toThrow("process.exit:1");
+    await expect(runServer("unlock", "--data-dir", dataDir)).rejects.toThrow(
+      "process.exit:1",
+    );
 
     expect(await readServerMovedFile(dataDir)).not.toBeNull();
   });
 
   it("refuses to unlock an old copy that was already deleted", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock({ oldCopyEntries: [] }));
+    const dataDir = await makeLockDir({ oldCopyEntries: [] });
 
     await expect(
-      runCommand(
-        ["server", "unlock", "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("unlock", "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
+    expect(stderrPayloads()).toEqual([
       `Error: The old server copy in ${dataDir} was deleted, so there is nothing to unlock. Unlocking would start an empty Omnyo server.`,
     ]);
     expect(await readServerMovedFile(dataDir)).not.toBeNull();
   });
 
   it("reports an unlocked data directory without failing", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
+    const dataDir = await makeLockDir(false);
 
-    await runCommand(
-      ["server", "unlock", "--data-dir", dataDir, "--json"],
-      register,
-    );
+    await runServer("unlock", "--data-dir", dataDir, "--json");
 
-    expect(JSON.parse(collectLogPayloads(vi.mocked(console.log))[0]!)).toEqual({
+    expect(stdoutJson()).toEqual({
       dataDir,
       unlocked: false,
       removedConfigKeys: [],
@@ -1021,8 +977,7 @@ describe("Omnyo server unlock", () => {
   });
 
   it("drops the new server's address and credentials from config.json and keeps everything else", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
+    const dataDir = await makeLockDir();
 
     const configPath = await writeDataFile(
       dataDir,
@@ -1043,10 +998,7 @@ describe("Omnyo server unlock", () => {
 
     await chmod(configPath, 0o644);
 
-    await runCommand(
-      ["server", "unlock", "--data-dir", dataDir, "--yes", "--json"],
-      register,
-    );
+    await runServer("unlock", "--data-dir", dataDir, "--yes", "--json");
 
     expect(await readServerMovedFile(dataDir)).toBeNull();
     expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
@@ -1063,7 +1015,7 @@ describe("Omnyo server unlock", () => {
     }
 
     expect(await readdir(dataDir)).toEqual(["config.json"]);
-    expect(JSON.parse(collectLogPayloads(vi.mocked(console.log))[0]!)).toEqual({
+    expect(stdoutJson()).toEqual({
       dataDir,
       unlocked: true,
       removedConfigKeys: [
@@ -1076,8 +1028,7 @@ describe("Omnyo server unlock", () => {
   });
 
   it("keeps the lock and config untouched when config.json is not a valid omnyo-app config", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
+    const dataDir = await makeLockDir();
 
     const invalid = JSON.stringify({
       serverUrl: "https://me.example.test",
@@ -1087,13 +1038,10 @@ describe("Omnyo server unlock", () => {
     const configPath = await writeDataFile(dataDir, "config.json", invalid);
 
     await expect(
-      runCommand(
-        ["server", "unlock", "--data-dir", dataDir, "--yes"],
-        register,
-      ),
+      runServer("unlock", "--data-dir", dataDir, "--yes"),
     ).rejects.toThrow("process.exit:1");
 
-    expect(collectLogPayloads(vi.mocked(console.error)).at(-1)).toMatch(
+    expect(stderrPayloads().at(-1)).toMatch(
       new RegExp(
         `^Error: ${configPath.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")} is not a valid omnyo-app config\\. Fix it, then unlock again\\.`,
         "u",
@@ -1104,26 +1052,21 @@ describe("Omnyo server unlock", () => {
   });
 
   it("unlocks without creating config.json when there is none", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
+    const dataDir = await makeLockDir();
 
-    await runCommand(
-      ["server", "unlock", "--data-dir", dataDir, "--yes"],
-      register,
-    );
+    await runServer("unlock", "--data-dir", dataDir, "--yes");
 
     expect(await readdir(dataDir)).toEqual([]);
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(stdoutPayloads()).toEqual([
       `Unlocked ${dataDir}. Omnyo on this computer starts the old server again within a few seconds; if Omnyo isn't running, start it with omnyo-app --data-dir ${dataDir}.`,
     ]);
   });
 
   it("uses OMNYO_DATA_DIR when --data-dir is omitted", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-lock-");
-    await writeLegacyMovedMarkerV1(dataDir, movedLock());
+    const dataDir = await makeLockDir();
     vi.stubEnv("OMNYO_DATA_DIR", dataDir);
 
-    await runCommand(["server", "unlock", "--yes"], register);
+    await runServer("unlock", "--yes");
 
     expect(await readServerMovedFile(dataDir)).toBeNull();
   });
@@ -1132,79 +1075,54 @@ describe("Omnyo server unlock", () => {
 describe("Omnyo server allow-connect", () => {
   setupCommandOutputTestEnvironment();
 
-  function hold() {
-    return {
-      version: 1 as const,
-      reason: "manual-import" as const,
-      createdAt: 1_700_000_000_000,
-    };
-  }
-
   it("warns, confirms, and removes the Omnyo connect hold", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-hold-");
+    const dataDir = await makeHoldDir();
     await writeDataFile(dataDir, "app.db", "imported server");
-    await writeServerConnectHoldFile(dataDir, hold());
     readlineMocks.question.mockResolvedValue("yes");
 
-    await runCommand(
-      ["server", "allow-connect", "--data-dir", dataDir],
-      register,
-    );
+    await runServer("allow-connect", "--data-dir", dataDir);
 
     expect(await readServerConnectHoldFile(dataDir)).toBeNull();
     expect(await readFile(join(dataDir, "app.db"), "utf8")).toBe(
       "imported server",
     );
-    expect(collectLogPayloads(vi.mocked(console.error))).toEqual([
+    expect(stderrPayloads()).toEqual([
       "Stop the original Omnyo server first. Two servers holding the same Omnyo account credential take each other's tunnel and spend the same hosted quota.",
     ]);
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(stdoutPayloads()).toEqual([
       `Removed the Omnyo connect hold from ${dataDir}. Omnyo account and Omnyo connect start the next time this server starts; restart Omnyo if it's already running.`,
     ]);
   });
 
   it("keeps the hold when the confirmation is declined", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-hold-");
-    await writeServerConnectHoldFile(dataDir, hold());
+    const dataDir = await makeHoldDir();
     readlineMocks.question.mockResolvedValue("n");
 
-    await runCommand(
-      ["server", "allow-connect", "--data-dir", dataDir],
-      register,
-    );
+    await runServer("allow-connect", "--data-dir", dataDir);
 
-    expect(await readServerConnectHoldFile(dataDir)).toEqual(hold());
-  });
-
-  it("removes the hold with --yes and reports it as JSON", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-hold-");
-    await writeServerConnectHoldFile(dataDir, hold());
-
-    await runCommand(
-      ["server", "allow-connect", "--data-dir", dataDir, "--yes", "--json"],
-      register,
-    );
-
-    expect(await readServerConnectHoldFile(dataDir)).toBeNull();
-    expect(JSON.parse(collectLogPayloads(vi.mocked(console.log))[0]!)).toEqual({
-      dataDir,
-      connectHoldRemoved: true,
+    expect(await readServerConnectHoldFile(dataDir)).toEqual({
+      version: 1,
+      reason: "manual-import",
+      createdAt: 1_700_000_000_000,
     });
   });
 
+  it("removes the hold with --yes and reports it as JSON", async () => {
+    const dataDir = await makeHoldDir();
+
+    await runServer("allow-connect", "--data-dir", dataDir, "--yes", "--json");
+
+    expect(await readServerConnectHoldFile(dataDir)).toBeNull();
+    expect(stdoutJson()).toEqual({ dataDir, connectHoldRemoved: true });
+  });
+
   it("reports a data directory without a hold", async () => {
-    const dataDir = await makeTempDir("omnyo-cli-server-hold-");
+    const dataDir = await makeHoldDir(false);
 
-    await runCommand(
-      ["server", "allow-connect", "--data-dir", dataDir],
-      register,
-    );
-    await runCommand(
-      ["server", "allow-connect", "--data-dir", dataDir, "--json"],
-      register,
-    );
+    await runServer("allow-connect", "--data-dir", dataDir);
+    await runServer("allow-connect", "--data-dir", dataDir, "--json");
 
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(stdoutPayloads()).toEqual([
       `${dataDir} has no Omnyo connect hold.`,
       JSON.stringify({ dataDir, connectHoldRemoved: false }, null, 2),
     ]);
@@ -1248,10 +1166,7 @@ describe("Omnyo server delete-old-copy", () => {
     );
     readlineMocks.question.mockResolvedValue("y");
 
-    await runCommand(
-      ["server", "delete-old-copy", "--data-dir", dataDir],
-      register,
-    );
+    await runServer("delete-old-copy", "--data-dir", dataDir);
 
     expect(readlineMocks.question).toHaveBeenCalledWith(
       `Delete the old Omnyo server copy in ${dataDir} (5 entries)? The server now runs on desktop; this cannot be undone. [y/N] `,
@@ -1271,7 +1186,7 @@ describe("Omnyo server delete-old-copy", () => {
     expect(await readServerMovedFile(dataDir)).toEqual(
       movedLock({ oldCopyEntries: [] }),
     );
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(stdoutPayloads()).toEqual([
       `Deleted the old Omnyo server copy from ${dataDir} (3 entries). This computer keeps running as a regular machine.`,
     ]);
   });
@@ -1280,15 +1195,12 @@ describe("Omnyo server delete-old-copy", () => {
     const dataDir = await makeTempDir("omnyo-cli-server-old-copy-");
     await writeDataFile(dataDir, "app.db", "this machine's server");
 
-    await runCommand(
-      ["server", "delete-old-copy", "--data-dir", dataDir, "--yes"],
-      register,
-    );
+    await runServer("delete-old-copy", "--data-dir", dataDir, "--yes");
 
     expect(await readFile(join(dataDir, "app.db"), "utf8")).toBe(
       "this machine's server",
     );
-    expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+    expect(stdoutPayloads()).toEqual([
       `No old server copy here: ${dataDir} is not locked by a server move.`,
     ]);
   });
@@ -1297,13 +1209,10 @@ describe("Omnyo server delete-old-copy", () => {
     const dataDir = await makeTempDir("omnyo-cli-server-old-copy-");
     await writeLegacyMovedMarkerV1(dataDir, movedLock({ oldCopyEntries: [] }));
 
-    await runCommand(
-      ["server", "delete-old-copy", "--data-dir", dataDir, "--json"],
-      register,
-    );
+    await runServer("delete-old-copy", "--data-dir", dataDir, "--json");
 
     expect(readlineMocks.question).not.toHaveBeenCalled();
-    expect(JSON.parse(collectLogPayloads(vi.mocked(console.log))[0]!)).toEqual({
+    expect(stdoutJson()).toEqual({
       dataDir,
       deleted: false,
       deletedEntries: [],
@@ -1317,10 +1226,7 @@ describe("Omnyo server delete-old-copy", () => {
     await writeLegacyMovedMarkerV1(dataDir, movedLock());
     readlineMocks.question.mockResolvedValue("n");
 
-    await runCommand(
-      ["server", "delete-old-copy", "--data-dir", dataDir],
-      register,
-    );
+    await runServer("delete-old-copy", "--data-dir", dataDir);
 
     expect(await readFile(join(dataDir, "app.db"), "utf8")).toBe("old server");
     expect((await readServerMovedFile(dataDir))?.oldCopyEntries).toEqual(

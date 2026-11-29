@@ -167,37 +167,78 @@ function rect({ top, bottom }: { top: number; bottom: number }) {
 
 function renderQueuedMessages(
   queuedMessages: readonly ThreadQueuedMessage[],
-  attachedToComposer = true,
+  options:
+    | boolean
+    | Partial<
+        Pick<QueuedMessagesListProps, "resolveMentionLink" | "onExpandedChange">
+      > = true,
 ) {
+  const props =
+    typeof options === "boolean" ? { attachedToComposer: options } : options;
+
   return render(
-    <QueuedMessagesList
-      attachedToComposer={attachedToComposer}
-      queuedMessages={queuedMessages}
-    />,
+    <QueuedMessagesList queuedMessages={queuedMessages} {...props} />,
   );
 }
 
-function renderQueuedMessagesWithOptions(
-  queuedMessages: readonly ThreadQueuedMessage[],
-  options: Pick<Parameters<typeof QueuedMessagesList>[0], "resolveMentionLink">,
-) {
-  return render(
-    <QueuedMessagesList
-      queuedMessages={queuedMessages}
-      resolveMentionLink={options.resolveMentionLink}
-    />,
-  );
-}
+const queueSurface = (container: ParentNode) =>
+  container.querySelector<HTMLElement>('section[aria-label="Queued messages"]');
 
-function renderQueuedMessagesWithExpandedSpy(
-  queuedMessages: readonly ThreadQueuedMessage[],
-  onExpandedChange: QueuedMessagesListProps["onExpandedChange"],
-) {
-  return render(
-    <QueuedMessagesList
-      queuedMessages={queuedMessages}
-      onExpandedChange={onExpandedChange}
-    />,
+const queueMode = (container: ParentNode) =>
+  container
+    .querySelector("[data-queued-messages-mode]")
+    ?.getAttribute("data-queued-messages-mode");
+
+const queueCount = (container: ParentNode) =>
+  container.querySelector<HTMLElement>("[data-queued-messages-count]");
+
+const queueRow = (container: ParentNode, id: string) =>
+  container.querySelector<HTMLElement>(`[data-queued-message-id="${id}"]`);
+
+const toggleQueueButton = () =>
+  screen.getByRole("button", { name: /(?:Toggle|Show).*queued messages/ });
+
+function installQueueFooterLayoutMock({
+  viewportHeight,
+  containerHeight,
+  scrollHeight,
+  getExtraRect,
+}: {
+  viewportHeight: number;
+  containerHeight: number;
+  scrollHeight?: number;
+  getExtraRect?: (element: HTMLElement) => DOMRect | null;
+}) {
+  const viewport = document.createElement("div");
+  Object.defineProperty(viewport, "clientHeight", { value: viewportHeight });
+  bottomAnchorMocks.scrollElement = viewport;
+
+  const nativeGetBoundingClientRect =
+    HTMLElement.prototype.getBoundingClientRect;
+
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.hasAttribute("data-queue-test-footer")) {
+        return new DOMRect(0, 0, 600, containerHeight);
+      }
+
+      if (this.getAttribute("aria-label") === "Queued messages") {
+        return new DOMRect(0, 0, 600, 240);
+      }
+
+      const extra = getExtraRect?.(this);
+
+      if (extra !== undefined && extra !== null) return extra;
+
+      if (
+        scrollHeight !== undefined &&
+        this.hasAttribute("data-queued-messages-scroll")
+      ) {
+        return new DOMRect(0, 32, 600, scrollHeight);
+      }
+
+      return nativeGetBoundingClientRect.call(this);
+    },
   );
 }
 
@@ -265,11 +306,7 @@ describe("QueuedMessagesList", () => {
       ]);
 
       expandQueue();
-      expect(
-        container.querySelector<HTMLElement>(
-          'section[aria-label="Queued messages"]',
-        )?.style.height,
-      ).toBe("");
+      expect(queueSurface(container)?.style.height).toBe("");
     },
   );
 
@@ -279,9 +316,7 @@ describe("QueuedMessagesList", () => {
       false,
     );
 
-    const surface = container.querySelector<HTMLElement>(
-      'section[aria-label="Queued messages"]',
-    );
+    const surface = queueSurface(container);
 
     expect(surface?.classList.contains("mb-0")).toBe(true);
     expect(surface?.classList.contains("-mb-5")).toBe(false);
@@ -290,55 +325,42 @@ describe("QueuedMessagesList", () => {
   });
 
   it("shows a count summary while collapsed and expands every queued row", () => {
-    const { container, getByRole, queryByText } = renderQueuedMessages([
+    const { container, queryByText } = renderQueuedMessages([
       makeQueuedMessage("q_one", "First queued message"),
       makeQueuedMessage("q_two", "Second queued message"),
     ]);
 
-    const header = container.querySelector<HTMLElement>(
-      "[data-queued-messages-mode]",
-    );
-
-    const surface = container.querySelector<HTMLElement>(
-      'section[aria-label="Queued messages"]',
-    );
-
-    const toggle = getByRole("button", {
-      name: /(?:Toggle|Show).*queued messages/,
-    });
-
-    const row = (id: string) =>
-      container.querySelector<HTMLElement>(`[data-queued-message-id="${id}"]`);
-
-    const count = () =>
-      container.querySelector<HTMLElement>("[data-queued-messages-count]");
+    const surface = queueSurface(container);
+    const toggle = toggleQueueButton();
 
     expect(queryByText("Queue")).toBeNull();
-    expect(header?.getAttribute("data-queued-messages-mode")).toBe("collapsed");
+    expect(queueMode(container)).toBe("collapsed");
     expect(surface?.style.height).toBe("61px");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.querySelector('[data-icon="ChevronDown"]')).not.toBeNull();
-    expect(count()?.textContent).toBe("2");
-    expect(row("q_one")?.closest("[hidden]")).not.toBeNull();
-    expect(row("q_two")?.hasAttribute("inert")).toBe(true);
-    expect(row("q_two")?.getAttribute("aria-hidden")).toBe("true");
+    expect(queueCount(container)?.textContent).toBe("2");
+    expect(queueRow(container, "q_one")?.closest("[hidden]")).not.toBeNull();
+    expect(queueRow(container, "q_two")?.hasAttribute("inert")).toBe(true);
+    expect(queueRow(container, "q_two")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
     expect(
       screen.queryByRole("button", { name: "Send queued message 1 now" }),
     ).toBeNull();
 
     toggle.focus();
     fireEvent.click(toggle);
-    expect(header?.getAttribute("data-queued-messages-mode")).toBe("drawer");
+    expect(queueMode(container)).toBe("drawer");
     expect(surface?.style.height).toBe("81px");
     expect(
       toggle.querySelector('[data-icon="ChevronDown"]')?.getAttribute("class"),
     ).toContain("rotate-180");
-    expect(count()?.textContent).toBe("2");
-    expect(row("q_two")?.hasAttribute("inert")).toBe(false);
+    expect(queueCount(container)?.textContent).toBe("2");
+    expect(queueRow(container, "q_two")?.hasAttribute("inert")).toBe(false);
     expect(document.activeElement).toBe(toggle);
 
     fireEvent.click(toggle);
-    expect(header?.getAttribute("data-queued-messages-mode")).toBe("collapsed");
+    expect(queueMode(container)).toBe("collapsed");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(surface?.style.height).toBe("61px");
     expect(document.activeElement).toBe(toggle);
@@ -352,12 +374,8 @@ describe("QueuedMessagesList", () => {
     expect(
       queryByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
     ).toBeNull();
-    expect(container.querySelector("[data-queued-messages-count]")).toBeNull();
-    expect(
-      container.querySelector<HTMLElement>(
-        'section[aria-label="Queued messages"]',
-      )?.style.height,
-    ).toBe("");
+    expect(queueCount(container)).toBeNull();
+    expect(queueSurface(container)?.style.height).toBe("");
     expect(
       container.querySelector("[data-queued-message-position]")?.textContent,
     ).toBe("1");
@@ -373,9 +391,7 @@ describe("QueuedMessagesList", () => {
 
     expandQueue();
 
-    const plainHeight = plain.container.querySelector<HTMLElement>(
-      'section[aria-label="Queued messages"]',
-    )?.style.height;
+    const plainHeight = queueSurface(plain.container)?.style.height;
 
     cleanup();
 
@@ -393,39 +409,27 @@ describe("QueuedMessagesList", () => {
 
     expandQueue();
 
-    const waitingHeight = waiting.container.querySelector<HTMLElement>(
-      'section[aria-label="Queued messages"]',
-    )?.style.height;
+    const waitingHeight = queueSurface(waiting.container)?.style.height;
 
     expect(plainHeight).toBe("");
     expect(waitingHeight).toBe("");
   });
 
   it("toggles an overflowing queue with the same disclosure as a fitted queue", () => {
-    const { container, getByRole } = renderQueuedMessages(
+    const { container } = renderQueuedMessages(
       Array.from({ length: 5 }, (_, index) =>
         makeQueuedMessage(`q_${index}`, `Queued message ${index + 1}`),
       ),
     );
 
-    const header = container.querySelector<HTMLElement>(
-      "[data-queued-messages-mode]",
-    );
+    const surface = queueSurface(container);
 
-    const surface = container.querySelector<HTMLElement>(
-      'section[aria-label="Queued messages"]',
-    );
-
-    expect(header?.getAttribute("data-queued-messages-mode")).toBe("collapsed");
-    fireEvent.click(
-      getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
-    );
-    expect(header?.getAttribute("data-queued-messages-mode")).toBe("drawer");
+    expect(queueMode(container)).toBe("collapsed");
+    fireEvent.click(toggleQueueButton());
+    expect(queueMode(container)).toBe("drawer");
     expect(surface?.style.height).toBe("163px");
-    fireEvent.click(
-      getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
-    );
-    expect(header?.getAttribute("data-queued-messages-mode")).toBe("collapsed");
+    fireEvent.click(toggleQueueButton());
+    expect(queueMode(container)).toBe("collapsed");
     expect(surface?.style.height).toBe("61px");
   });
 
@@ -437,17 +441,11 @@ describe("QueuedMessagesList", () => {
       <QueuedMessagesList queuedMessages={[firstMessage, secondMessage]} />,
     );
 
-    expect(
-      container
-        .querySelector("[data-queued-messages-mode]")
-        ?.getAttribute("data-queued-messages-mode"),
-    ).toBe("collapsed");
-
-    const count = () =>
-      container.querySelector<HTMLElement>("[data-queued-messages-count]");
-
-    expect(count()?.textContent).toBe("2");
-    expect(count()?.classList.contains("omnyo-count-flash")).toBe(false);
+    expect(queueMode(container)).toBe("collapsed");
+    expect(queueCount(container)?.textContent).toBe("2");
+    expect(queueCount(container)?.classList.contains("omnyo-count-flash")).toBe(
+      false,
+    );
 
     const thirdMessage = makeQueuedMessage("q_three", "Third queued message");
     rerender(
@@ -456,29 +454,23 @@ describe("QueuedMessagesList", () => {
       />,
     );
 
-    expect(
-      container
-        .querySelector("[data-queued-messages-mode]")
-        ?.getAttribute("data-queued-messages-mode"),
-    ).toBe("collapsed");
-    expect(
-      container.querySelector<HTMLElement>(
-        'section[aria-label="Queued messages"]',
-      )?.style.height,
-    ).toBe("61px");
-    expect(count()?.classList.contains("omnyo-count-flash")).toBe(true);
+    expect(queueMode(container)).toBe("collapsed");
+    expect(queueSurface(container)?.style.height).toBe("61px");
+    expect(queueCount(container)?.classList.contains("omnyo-count-flash")).toBe(
+      true,
+    );
 
     const previousCount = container.querySelector<HTMLElement>(
       "[data-queued-messages-previous-count]",
     );
 
     expect(previousCount?.textContent).toBe("2");
-    expect(count()?.lastElementChild?.textContent).toBe("3");
+    expect(queueCount(container)?.lastElementChild?.textContent).toBe("3");
 
     rerender(
       <QueuedMessagesList queuedMessages={[secondMessage, thirdMessage]} />,
     );
-    expect(count()?.textContent).toBe("2");
+    expect(queueCount(container)?.textContent).toBe("2");
     expect(
       container.querySelector("[data-queued-messages-previous-count]"),
     ).toBeNull();
@@ -504,22 +496,19 @@ describe("QueuedMessagesList", () => {
     );
 
     try {
-      const card = () =>
-        container.querySelector<HTMLElement>(
-          'section[aria-label="Queued messages"]',
-        );
-
       const { container, rerender } = render(
         <QueuedMessagesList queuedMessages={[]} />,
       );
 
-      expect(card()).toBeNull();
+      expect(queueSurface(container)).toBeNull();
 
       const message = makeQueuedMessage("q_arrives", "Arrives later");
       rerender(<QueuedMessagesList queuedMessages={[message]} />);
 
-      expect(card()?.classList.contains("omnyo-queue-card-enter")).toBe(true);
-      expect(card()?.style.height).toBe("");
+      expect(
+        queueSurface(container)?.classList.contains("omnyo-queue-card-enter"),
+      ).toBe(true);
+      expect(queueSurface(container)?.style.height).toBe("");
 
       rerender(<QueuedMessagesList queuedMessages={[]} />);
 
@@ -528,13 +517,13 @@ describe("QueuedMessagesList", () => {
         expect.any(Array),
         expect.objectContaining({ easing: "linear(0, 1)" }),
       );
-      expect(card()?.textContent).toContain("Arrives later");
+      expect(queueSurface(container)?.textContent).toContain("Arrives later");
 
       await act(async () => {
         finishExit();
       });
 
-      expect(card()).toBeNull();
+      expect(queueSurface(container)).toBeNull();
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, "animate");
       document.documentElement.style.removeProperty("--motion-ease-smooth");
@@ -549,9 +538,7 @@ describe("QueuedMessagesList", () => {
     );
 
     expect(
-      container
-        .querySelector('section[aria-label="Queued messages"]')
-        ?.classList.contains("omnyo-queue-card-enter"),
+      queueSurface(container)?.classList.contains("omnyo-queue-card-enter"),
     ).toBe(false);
   });
 
@@ -740,30 +727,21 @@ describe("QueuedMessagesList", () => {
   it("reports each open and close to its owner", () => {
     const onExpandedChange = vi.fn();
 
-    const { container, getByRole } = renderQueuedMessagesWithExpandedSpy(
+    const { container } = renderQueuedMessages(
       [
         makeQueuedMessage("q_one", "First queued message"),
         makeQueuedMessage("q_two", "Second queued message"),
       ],
-      onExpandedChange,
+      { onExpandedChange },
     );
 
-    const mode = () =>
-      container
-        .querySelector("[data-queued-messages-mode]")
-        ?.getAttribute("data-queued-messages-mode");
-
-    fireEvent.click(
-      getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
-    );
+    fireEvent.click(toggleQueueButton());
     expect(onExpandedChange).toHaveBeenLastCalledWith(true);
-    expect(mode()).toBe("drawer");
+    expect(queueMode(container)).toBe("drawer");
 
-    fireEvent.click(
-      getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
-    );
+    fireEvent.click(toggleQueueButton());
     expect(onExpandedChange).toHaveBeenLastCalledWith(false);
-    expect(mode()).toBe("collapsed");
+    expect(queueMode(container)).toBe("collapsed");
   });
 
   it("uses labeled inline icon actions with tooltips", async () => {
@@ -1081,26 +1059,10 @@ describe("QueuedMessagesList", () => {
   });
 
   it("fits edit mode above the real composer at constrained heights and restores the drawer", async () => {
-    const viewport = document.createElement("div");
-    Object.defineProperty(viewport, "clientHeight", { value: 320 });
-    bottomAnchorMocks.scrollElement = viewport;
-
-    const nativeGetBoundingClientRect =
-      HTMLElement.prototype.getBoundingClientRect;
-
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      function (this: HTMLElement) {
-        if (this.hasAttribute("data-queue-test-footer")) {
-          return new DOMRect(0, 0, 600, 420);
-        }
-
-        if (this.getAttribute("aria-label") === "Queued messages") {
-          return new DOMRect(0, 0, 600, 240);
-        }
-
-        return nativeGetBoundingClientRect.call(this);
-      },
-    );
+    installQueueFooterLayoutMock({
+      viewportHeight: 320,
+      containerHeight: 420,
+    });
 
     const queuedMessages = [
       makeQueuedMessage("q_one", "First queued message"),
@@ -1131,10 +1093,7 @@ describe("QueuedMessagesList", () => {
 
     const { container, rerender } = render(renderSurface(true));
 
-    const surface = container.querySelector<HTMLElement>(
-      'section[aria-label="Queued messages"]',
-    );
-
+    const surface = queueSurface(container);
     const composer = container.querySelector("[data-test-bottom-composer]");
 
     await waitFor(() => expect(surface?.style.height).toBe("140px"));
@@ -1146,53 +1105,33 @@ describe("QueuedMessagesList", () => {
 
     await waitFor(() => {
       expect(surface?.style.height).toBe("81px");
-      expect(
-        container
-          .querySelector("[data-queued-messages-mode]")
-          ?.getAttribute("data-queued-messages-mode"),
-      ).toBe("drawer");
+      expect(queueMode(container)).toBe("drawer");
     });
   });
 
   it("grows edit mode to fit the measured editor and its immediate neighbors", async () => {
-    const viewport = document.createElement("div");
-    Object.defineProperty(viewport, "clientHeight", { value: 500 });
-    bottomAnchorMocks.scrollElement = viewport;
-
-    const nativeGetBoundingClientRect =
-      HTMLElement.prototype.getBoundingClientRect;
-
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      function (this: HTMLElement) {
-        if (this.hasAttribute("data-queue-test-footer")) {
-          return new DOMRect(0, 0, 600, 340);
-        }
-
-        if (this.getAttribute("aria-label") === "Queued messages") {
-          return new DOMRect(0, 0, 600, 240);
-        }
-
-        if (this.hasAttribute("data-queued-messages-scroll")) {
-          return new DOMRect(0, 32, 600, 180);
-        }
-
-        if (this.hasAttribute("data-queued-message-inline-editor")) {
+    installQueueFooterLayoutMock({
+      viewportHeight: 500,
+      containerHeight: 340,
+      scrollHeight: 180,
+      getExtraRect(element) {
+        if (element.hasAttribute("data-queued-message-inline-editor")) {
           return new DOMRect(0, 112, 600, 130);
         }
 
-        if (this.hasAttribute("data-queued-message-row")) {
-          if (this.textContent?.includes("Previous queued message")) {
+        if (element.hasAttribute("data-queued-message-row")) {
+          if (element.textContent?.includes("Previous queued message")) {
             return new DOMRect(0, 32, 600, 80);
           }
 
-          if (this.textContent?.includes("Following queued message")) {
+          if (element.textContent?.includes("Following queued message")) {
             return new DOMRect(0, 242, 600, 90);
           }
         }
 
-        return nativeGetBoundingClientRect.call(this);
+        return null;
       },
-    );
+    });
 
     const queuedMessages = [
       makeQueuedMessage("q_previous", "Previous queued message"),
@@ -1217,60 +1156,44 @@ describe("QueuedMessagesList", () => {
       </div>,
     );
 
-    const surface = container.querySelector<HTMLElement>(
-      'section[aria-label="Queued messages"]',
+    await waitFor(() =>
+      expect(queueSurface(container)?.style.height).toBe("360px"),
     );
-
-    await waitFor(() => expect(surface?.style.height).toBe("360px"));
   });
 
   it("realigns both neighbors as the edit surface finishes growing", async () => {
     const resizeObserver = installControlledResizeObserver();
-
-    const viewport = document.createElement("div");
-    Object.defineProperty(viewport, "clientHeight", { value: 500 });
-    bottomAnchorMocks.scrollElement = viewport;
-
     let queueViewportBottom = 180;
 
-    const nativeGetBoundingClientRect =
-      HTMLElement.prototype.getBoundingClientRect;
-
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      function (this: HTMLElement) {
-        if (this.hasAttribute("data-queue-test-footer")) {
-          return new DOMRect(0, 0, 600, 340);
-        }
-
-        if (this.getAttribute("aria-label") === "Queued messages") {
-          return new DOMRect(0, 0, 600, 240);
-        }
-
-        if (this.hasAttribute("data-queued-messages-scroll")) {
+    installQueueFooterLayoutMock({
+      viewportHeight: 500,
+      containerHeight: 340,
+      getExtraRect(element) {
+        if (element.hasAttribute("data-queued-messages-scroll")) {
           return new DOMRect(0, 32, 600, queueViewportBottom - 32);
         }
 
         const queueScrollTop =
-          this.closest<HTMLElement>("[data-queued-messages-scroll]")
+          element.closest<HTMLElement>("[data-queued-messages-scroll]")
             ?.scrollTop ?? 0;
 
-        if (this.hasAttribute("data-queued-message-inline-editor")) {
+        if (element.hasAttribute("data-queued-message-inline-editor")) {
           return new DOMRect(0, 132 - queueScrollTop, 600, 180);
         }
 
-        if (this.hasAttribute("data-queued-message-row")) {
-          if (this.textContent?.includes("Previous queued message")) {
+        if (element.hasAttribute("data-queued-message-row")) {
+          if (element.textContent?.includes("Previous queued message")) {
             return new DOMRect(0, 92 - queueScrollTop, 600, 40);
           }
 
-          if (this.textContent?.includes("Following queued message")) {
+          if (element.textContent?.includes("Following queued message")) {
             return new DOMRect(0, 312 - queueScrollTop, 600, 30);
           }
         }
 
-        return nativeGetBoundingClientRect.call(this);
+        return null;
       },
-    );
+    });
 
     const queuedMessages = [
       makeQueuedMessage("q_previous", "Previous queued message"),
@@ -1336,46 +1259,25 @@ describe("QueuedMessagesList", () => {
   ])(
     "reserves and scroll-aligns a $label queued editor in a constrained drawer",
     async ({ editorTop, expectedScrollTop, messages, neighborTop }) => {
-      const viewport = document.createElement("div");
-      Object.defineProperty(viewport, "clientHeight", { value: 500 });
-      bottomAnchorMocks.scrollElement = viewport;
-
-      const nativeGetBoundingClientRect =
-        HTMLElement.prototype.getBoundingClientRect;
-
-      vi.spyOn(
-        HTMLElement.prototype,
-        "getBoundingClientRect",
-      ).mockImplementation(function (this: HTMLElement) {
-        if (this.hasAttribute("data-queue-test-footer")) {
-          return new DOMRect(0, 0, 600, 340);
-        }
-
-        if (this.getAttribute("aria-label") === "Queued messages") {
-          return new DOMRect(0, 0, 600, 240);
-        }
-
-        if (this.hasAttribute("data-queued-messages-scroll")) {
-          return new DOMRect(0, 32, 600, 180);
-        }
-
-        if (this.hasAttribute("data-queued-message-inline-editor")) {
+      installQueueFooterLayoutMock({
+        viewportHeight: 500,
+        containerHeight: 340,
+        scrollHeight: 180,
+        getExtraRect(element) {
           const scrollTop =
-            this.closest<HTMLElement>("[data-queued-messages-scroll]")
+            element.closest<HTMLElement>("[data-queued-messages-scroll]")
               ?.scrollTop ?? 0;
 
-          return new DOMRect(0, editorTop - scrollTop, 600, 278);
-        }
+          if (element.hasAttribute("data-queued-message-inline-editor")) {
+            return new DOMRect(0, editorTop - scrollTop, 600, 278);
+          }
 
-        if (this.getAttribute("data-queued-message-id") === "q_neighbor") {
-          const scrollTop =
-            this.closest<HTMLElement>("[data-queued-messages-scroll]")
-              ?.scrollTop ?? 0;
+          if (element.getAttribute("data-queued-message-id") === "q_neighbor") {
+            return new DOMRect(0, neighborTop - scrollTop, 600, 80);
+          }
 
-          return new DOMRect(0, neighborTop - scrollTop, 600, 80);
-        }
-
-        return nativeGetBoundingClientRect.call(this);
+          return null;
+        },
       });
 
       const { container } = render(
@@ -1608,7 +1510,7 @@ describe("QueuedMessagesList", () => {
     const threadStart = text.indexOf(threadToken);
     const openPath = vi.fn();
 
-    const { container, getByText } = renderQueuedMessagesWithOptions(
+    const { container, getByText } = renderQueuedMessages(
       [
         {
           ...makeQueuedMessage("q_mentions", text),

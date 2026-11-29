@@ -81,6 +81,7 @@ import {
   requestJson,
   requestRaw,
   withTestHarness,
+  type TestAppHarness,
 } from "../helpers/test-app.js";
 
 const queuedMessageIdResponseSchema = z.object({
@@ -103,6 +104,358 @@ const clientTurnRequestedDataSchema = z.object({
 });
 
 type TimelineTurnRow = Extract<TimelineRow, { kind: "turn" }>;
+
+type TestHarness = TestAppHarness;
+
+function createTurnEventSeeder(
+  harness: TestHarness,
+  context: {
+    environmentId: string;
+    providerThreadId?: string;
+    threadId: string;
+  },
+) {
+  const providerThreadId = context.providerThreadId ?? "provider-thread-1";
+  let nextSequence = 1;
+
+  const takeSequence = (sequence?: number): number => {
+    if (sequence !== undefined) {
+      nextSequence = Math.max(nextSequence, sequence + 1);
+
+      return sequence;
+    }
+
+    const current = nextSequence;
+    nextSequence += 1;
+
+    return current;
+  };
+
+  const emit = (args: {
+    data: Parameters<typeof seedEvent>[1]["data"];
+    providerThreadId?: string | null;
+    scope: ReturnType<typeof threadScope> | ReturnType<typeof turnScope>;
+    sequence?: number;
+    type: Parameters<typeof seedEvent>[1]["type"];
+  }) => {
+    seedEvent(harness.deps, {
+      threadId: context.threadId,
+      environmentId: context.environmentId,
+      providerThreadId: args.providerThreadId ?? null,
+      scope: args.scope,
+      sequence: takeSequence(args.sequence),
+      type: args.type,
+      data: args.data,
+    } as Parameters<typeof seedEvent>[1]);
+  };
+
+  return {
+    turnRequest(args: {
+      execution?: {
+        model?: string;
+        permissionMode?: "full" | "workspace-write";
+        reasoningLevel?: string;
+        serviceTier?: string;
+      };
+      input?: Array<
+        | { text: string; type: "text" }
+        | { name: string; path: string; sizeBytes: number; type: "localFile" }
+      >;
+      requestId: number;
+      sequence?: number;
+      source?: "spawn" | "tell";
+      target?: "thread-start" | "new-turn";
+      text?: string;
+    }) {
+      const exec = args.execution ?? {};
+
+      const method =
+        args.target === "thread-start" ? "thread/start" : "turn/start";
+
+      emit({
+        sequence: args.sequence,
+        type: "client/turn/requested",
+        scope: threadScope(),
+        data: {
+          direction: "outbound",
+          requestId: encodeClientTurnRequestIdNumber({ value: args.requestId }),
+          input: args.input ?? [{ type: "text", text: args.text ?? "" }],
+          target: { kind: args.target ?? "new-turn" },
+          execution: {
+            model: exec.model ?? "gpt-5",
+            reasoningLevel: exec.reasoningLevel ?? "medium",
+            permissionMode: exec.permissionMode ?? "full",
+            serviceTier: exec.serviceTier ?? "default",
+            source: "client/turn/requested",
+          },
+          initiator: "user",
+          senderThreadId: null,
+          request: { method, params: {} },
+          source: args.source ?? "tell",
+        },
+      });
+    },
+    turnStarted(turnId: string, sequence?: number) {
+      emit({
+        providerThreadId,
+        scope: turnScope(turnId),
+        sequence,
+        type: "turn/started",
+        data: {},
+      });
+    },
+    turnCompleted(turnId: string, sequence?: number) {
+      emit({
+        providerThreadId,
+        scope: turnScope(turnId),
+        sequence,
+        type: "turn/completed",
+        data: { status: "completed" },
+      });
+    },
+    turnAccepted(turnId: string, requestId: number, sequence?: number) {
+      emit({
+        providerThreadId,
+        scope: turnScope(turnId),
+        sequence,
+        type: "turn/input/accepted",
+        data: {
+          clientRequestId: encodeClientTurnRequestIdNumber({
+            value: requestId,
+          }),
+        },
+      });
+    },
+    agentMessage(
+      turnId: string,
+      id: string,
+      text: string,
+      options?: { parentToolCallId?: string; sequence?: number },
+    ) {
+      emit({
+        providerThreadId,
+        scope: turnScope(turnId),
+        sequence: options?.sequence,
+        type: "item/completed",
+        data: {
+          item: {
+            type: "agentMessage",
+            id,
+            text,
+            ...(options?.parentToolCallId === undefined
+              ? {}
+              : { parentToolCallId: options.parentToolCallId }),
+          },
+        },
+      });
+    },
+    toolCall(
+      turnId: string,
+      id: string,
+      options?: {
+        arguments?: Record<string, unknown>;
+        result?: string;
+        sequence?: number;
+        status?: "completed" | "pending";
+        tool?: string;
+        type?: "item/completed" | "item/started";
+      },
+    ) {
+      emit({
+        providerThreadId,
+        scope: turnScope(turnId),
+        sequence: options?.sequence,
+        type: options?.type ?? "item/completed",
+        data: {
+          item: {
+            type: "toolCall",
+            id,
+            tool: options?.tool ?? "exec_command",
+            ...(options?.arguments === undefined
+              ? {}
+              : { arguments: options.arguments }),
+            ...(options?.result === undefined
+              ? {}
+              : { result: options.result }),
+            status: options?.status ?? "completed",
+          },
+        },
+      });
+    },
+    completedMessageTurn(args: {
+      replyText?: string;
+      requestId: number;
+      sequence?: number;
+      text: string;
+      turnId: string;
+    }) {
+      this.turnRequest({
+        requestId: args.requestId,
+        sequence: args.sequence,
+        text: args.text,
+      });
+      this.turnStarted(
+        args.turnId,
+        args.sequence === undefined ? undefined : args.sequence + 1,
+      );
+      this.agentMessage(
+        args.turnId,
+        `${args.turnId}-assistant`,
+        args.replyText ?? `${args.text} — answered.`,
+        {
+          sequence: args.sequence === undefined ? undefined : args.sequence + 2,
+        },
+      );
+      this.turnCompleted(
+        args.turnId,
+        args.sequence === undefined ? undefined : args.sequence + 3,
+      );
+    },
+    emit,
+  };
+}
+
+function seedThreeQueuedMessages(harness: TestHarness, threadId: string) {
+  return [
+    seedQueuedMessage(harness.deps, {
+      threadId,
+      content: textInput("First queued message"),
+    }),
+    seedQueuedMessage(harness.deps, {
+      threadId,
+      content: textInput("Second queued message"),
+    }),
+    seedQueuedMessage(harness.deps, {
+      threadId,
+      content: textInput("Third queued message"),
+    }),
+  ] as const;
+}
+
+function installPersonalWorkspaceProvider(hostId: string, path: string) {
+  installFakeEnvironmentProvider({
+    id: "personal-workspace",
+    pluginId: "omnyo-plugin-environment-personal-workspace",
+    displayName: "Personal workspace",
+    requires: {
+      projectCheckout: false,
+      gitCheckout: false,
+      gitRemote: false,
+      projectless: false,
+    },
+    decide: () => ({
+      action: "ready",
+      environment: { type: "host", hostId, path },
+    }),
+  });
+}
+
+function seedReprovisionErrorThread(
+  harness: TestHarness,
+  args: { path: string; withPersonalWorkspace?: boolean },
+) {
+  const { host, session } = seedHostSession(harness.deps);
+  const { project } = seedProjectWithSource(harness.deps, { hostId: host.id });
+
+  const environment = seedEnvironment(harness.deps, {
+    hostId: host.id,
+    projectId: project.id,
+    path: args.path,
+    status: "error",
+    ...(args.withPersonalWorkspace
+      ? {
+          environmentProviderId: "personal-workspace",
+          environmentProviderPluginId:
+            "omnyo-plugin-environment-personal-workspace",
+          isGitRepo: false,
+        }
+      : {}),
+  });
+
+  const thread = seedThread(harness.deps, {
+    projectId: project.id,
+    environmentId: environment.id,
+  });
+
+  return { environment, host, project, session, thread };
+}
+
+function seedThreadStorageFixture(
+  harness: TestHarness,
+  environmentOverrides?: Parameters<typeof seedEnvironment>[1] extends infer E
+    ? Omit<E, "hostId" | "projectId">
+    : never,
+  threadOverrides?: Omit<
+    Parameters<typeof seedThread>[1],
+    "projectId" | "environmentId"
+  >,
+) {
+  const { host } = seedHostSession(harness.deps);
+
+  const { project } = seedProjectWithSource(harness.deps, {
+    hostId: host.id,
+    path: "/tmp/project-source",
+  });
+
+  const environment = seedEnvironment(harness.deps, {
+    hostId: host.id,
+    projectId: project.id,
+    path: "/tmp/project-source",
+    ...environmentOverrides,
+  });
+
+  const thread = seedThread(harness.deps, {
+    projectId: project.id,
+    environmentId: environment.id,
+    ...threadOverrides,
+  });
+
+  return {
+    environment,
+    host,
+    project,
+    thread,
+    threadStoragePath: `/tmp/omnyo-host-data/${host.id}/thread-storage/${thread.id}`,
+  };
+}
+
+function listTurnRequestEvents(harness: TestHarness, threadId: string) {
+  return harness.db
+    .select({ data: events.data })
+    .from(events)
+    .where(
+      and(
+        eq(events.threadId, threadId),
+        eq(events.type, "client/turn/requested"),
+      ),
+    )
+    .orderBy(events.sequence)
+    .all();
+}
+
+function findTurnRow(
+  timeline: z.infer<typeof threadTimelineResponseSchema>,
+  turnId?: string,
+): TimelineTurnRow {
+  const turnRow = timeline.rows.find(
+    (row): row is TimelineTurnRow =>
+      row.kind === "turn" && (turnId === undefined || row.turnId === turnId),
+  );
+
+  if (!turnRow) {
+    throw new Error(`Expected turn row${turnId ? ` (${turnId})` : ""}`);
+  }
+
+  return turnRow;
+}
+
+function turnSummaryDetailsUrl(
+  threadId: string,
+  row: { turnId: string | null; sourceSeqStart: number; sourceSeqEnd: number },
+  extraQuery = "",
+) {
+  return `/api/v1/threads/${threadId}/timeline/turn-summary-details?turnId=${row.turnId ?? ""}&sourceSeqStart=${row.sourceSeqStart}&sourceSeqEnd=${row.sourceSeqEnd}${extraQuery}`;
+}
 
 describe("public thread data routes", () => {
   it("conditionally names an untitled thread through the SDK and preserves ordinary updates", async () => {
@@ -715,45 +1068,20 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      const eventBase = {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
         providerThreadId: "provider-thread-retried",
-        scope: turnScope("turn-retried"),
-      };
+        threadId: thread.id,
+      });
 
-      seedEvent(harness.deps, {
-        ...eventBase,
-        sequence: 1,
-        type: "turn/started",
-        data: {},
-      });
-      seedEvent(harness.deps, {
-        ...eventBase,
-        sequence: 2,
-        type: "turn/started",
-        data: {},
-      });
-      seedEvent(harness.deps, {
-        ...eventBase,
+      seeder.turnStarted("turn-retried", 1);
+      seeder.turnStarted("turn-retried", 2);
+      seeder.toolCall("turn-retried", "tool-call-retried", {
+        result: "ok",
         sequence: 3,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "tool-call-retried",
-            tool: "read",
-            status: "completed",
-            result: "ok",
-          },
-        },
+        tool: "read",
       });
-      seedEvent(harness.deps, {
-        ...eventBase,
-        sequence: 4,
-        type: "turn/completed",
-        data: { status: "completed" },
-      });
+      seeder.turnCompleted("turn-retried", 4);
 
       const response = await harness.app.request(
         `/api/v1/threads/${thread.id}/timeline`,
@@ -775,88 +1103,26 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      const seedMessageTurn = (args: {
-        requestId: number;
-        startSequence: number;
-        text: string;
-        turnId: string;
-      }) => {
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          sequence: args.startSequence,
-          type: "client/turn/requested",
-          scope: threadScope(),
-          data: {
-            direction: "outbound",
-            requestId: encodeClientTurnRequestIdNumber({
-              value: args.requestId,
-            }),
-            input: [{ type: "text", text: args.text }],
-            target: { kind: "new-turn" },
-            execution: {
-              model: "gpt-5",
-              reasoningLevel: "medium",
-              permissionMode: "full",
-              serviceTier: "default",
-              source: "client/turn/requested",
-            },
-            initiator: "user",
-            senderThreadId: null,
-            request: { method: "turn/start", params: {} },
-            source: "tell",
-          },
-        });
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          providerThreadId: "provider-thread-1",
-          scope: turnScope(args.turnId),
-          sequence: args.startSequence + 1,
-          type: "turn/started",
-          data: {},
-        });
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          providerThreadId: "provider-thread-1",
-          scope: turnScope(args.turnId),
-          sequence: args.startSequence + 2,
-          type: "item/completed",
-          data: {
-            item: {
-              type: "agentMessage",
-              id: `${args.turnId}-assistant`,
-              text: `${args.text} — answered.`,
-            },
-          },
-        });
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          providerThreadId: "provider-thread-1",
-          scope: turnScope(args.turnId),
-          sequence: args.startSequence + 3,
-          type: "turn/completed",
-          data: { status: "completed" },
-        });
-      };
+      const seeder = createTurnEventSeeder(harness, {
+        environmentId: environment.id,
+        threadId: thread.id,
+      });
 
-      seedMessageTurn({
+      seeder.completedMessageTurn({
         requestId: 101,
-        startSequence: 1,
+        sequence: 1,
         text: "First question",
         turnId: "turn-1",
       });
-      seedMessageTurn({
+      seeder.completedMessageTurn({
         requestId: 102,
-        startSequence: 5,
+        sequence: 5,
         text: "Second question",
         turnId: "turn-2",
       });
-      seedMessageTurn({
+      seeder.completedMessageTurn({
         requestId: 103,
-        startSequence: 9,
+        sequence: 9,
         text: "Third question",
         turnId: "turn-3",
       });
@@ -949,9 +1215,13 @@ describe("public thread data routes", () => {
   it("reuses the conversation outline across timeline-only events", async () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
+        threadId: thread.id,
+      });
+
+      seeder.emit({
         sequence: 1,
         type: "system/manager/user_message",
         scope: threadScope(),
@@ -1002,22 +1272,19 @@ describe("public thread data routes", () => {
       const countFullOutlineQueries = () =>
         outlineReads.filter((read) => read.starts.includes(0)).length;
 
-      const firstResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/conversation-outline`,
-      );
+      const fetchOutline = () =>
+        requestJson(
+          harness.app,
+          `/api/v1/threads/${thread.id}/conversation-outline`,
+          threadConversationOutlineResponseSchema,
+        );
 
-      expect(firstResponse.status).toBe(200);
-
-      const first = threadConversationOutlineResponseSchema.parse(
-        await readJson(firstResponse),
-      );
-
-      expect(first.maxSeq).toBe(1);
+      const first = await fetchOutline();
+      expect(first.status).toBe(200);
+      expect(first.data.maxSeq).toBe(1);
       expect(countFullOutlineQueries()).toBe(1);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
+      seeder.emit({
         providerThreadId: "provider-thread-1",
         sequence: 2,
         type: "item/completed",
@@ -1036,43 +1303,25 @@ describe("public thread data routes", () => {
         },
       });
 
-      const cachedResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/conversation-outline`,
-      );
-
-      expect(cachedResponse.status).toBe(200);
-
-      const cached = threadConversationOutlineResponseSchema.parse(
-        await readJson(cachedResponse),
-      );
-
-      expect(cached).toEqual({ items: first.items, maxSeq: 2 });
+      const cached = await fetchOutline();
+      expect(cached.status).toBe(200);
+      expect(cached.data).toEqual({ items: first.data.items, maxSeq: 2 });
       expect(countFullOutlineQueries()).toBe(1);
       expect(outlineReads.slice(1)).toEqual([
         { starts: [2, 2, 2], ends: [3, 3, 3], rowCount: 0 },
       ]);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
+      seeder.emit({
         sequence: 3,
         type: "system/manager/user_message",
         scope: threadScope(),
         data: { text: "New visible response" },
       });
 
-      const changedResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/conversation-outline`,
-      );
-
-      expect(changedResponse.status).toBe(200);
-
-      const changed = threadConversationOutlineResponseSchema.parse(
-        await readJson(changedResponse),
-      );
-
-      expect(changed.maxSeq).toBe(3);
-      expect(changed.items.map((item) => item.preview)).toEqual([
+      const changed = await fetchOutline();
+      expect(changed.status).toBe(200);
+      expect(changed.data.maxSeq).toBe(3);
+      expect(changed.data.items.map((item) => item.preview)).toEqual([
         "Visible response",
         "New visible response",
       ]);
@@ -1093,27 +1342,17 @@ describe("public thread data routes", () => {
           oldMaxSequence: 3,
         }),
       );
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
+      seeder.emit({
         sequence: 3,
         type: "system/manager/user_message",
         scope: threadScope(),
         data: { text: "Replacement response" },
       });
 
-      const rewrittenResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/conversation-outline`,
-      );
-
-      expect(rewrittenResponse.status).toBe(200);
-
-      const rewritten = threadConversationOutlineResponseSchema.parse(
-        await readJson(rewrittenResponse),
-      );
-
-      expect(rewritten.maxSeq).toBe(3);
-      expect(rewritten.items.map((item) => item.preview)).toEqual([
+      const rewritten = await fetchOutline();
+      expect(rewritten.status).toBe(200);
+      expect(rewritten.data.maxSeq).toBe(3);
+      expect(rewritten.data.items.map((item) => item.preview)).toEqual([
         "Visible response",
         "Replacement response",
       ]);
@@ -1125,37 +1364,23 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
+        threadId: thread.id,
+      });
+
+      seeder.turnRequest({
+        requestId: 501,
         sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 501 }),
-          input: [
-            { type: "text", text: "" },
-            {
-              type: "localFile",
-              path: "/tmp/secret-attachment-project/report.pdf",
-              name: "report.pdf",
-              sizeBytes: 12,
-            },
-          ],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "gpt-5",
-            reasoningLevel: "medium",
-            permissionMode: "full",
-            serviceTier: "default",
-            source: "client/turn/requested",
+        input: [
+          { type: "text", text: "" },
+          {
+            type: "localFile",
+            path: "/tmp/secret-attachment-project/report.pdf",
+            name: "report.pdf",
+            sizeBytes: 12,
           },
-          initiator: "user",
-          senderThreadId: null,
-          request: { method: "turn/start", params: {} },
-          source: "tell",
-        },
+        ],
       });
 
       const response = await harness.app.request(
@@ -1410,58 +1635,15 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 1,
-        type: "turn/started",
-        data: {},
-      });
-      seedEvent(harness.deps, {
         threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 2,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "tool-1",
-            tool: "exec_command",
-            arguments: { cmd: "pnpm test" },
-            status: "completed",
-          },
-        },
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 3,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "assistant-1",
-            text: "Done.",
-          },
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 4,
-        type: "turn/completed",
-        data: {
-          status: "completed",
-        },
-      });
+
+      seeder.turnStarted("turn-1");
+      seeder.toolCall("turn-1", "tool-1", { arguments: { cmd: "pnpm test" } });
+      seeder.agentMessage("turn-1", "assistant-1", "Done.");
+      seeder.turnCompleted("turn-1");
 
       const timelineResponse = await harness.app.request(
         `/api/v1/threads/${thread.id}/timeline`,
@@ -1473,20 +1655,12 @@ describe("public thread data routes", () => {
         await readJson(timelineResponse),
       );
 
-      const turnRow = timeline.rows.find(
-        (row): row is TimelineTurnRow => row.kind === "turn",
-      );
-
+      const turnRow = findTurnRow(timeline);
       expect(turnRow).toBeDefined();
-
-      if (!turnRow) {
-        throw new Error("Expected a turn row");
-      }
-
       expect(turnRow.children).toBeNull();
 
       const toolDetailsResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=${turnRow.turnId}&sourceSeqStart=${turnRow.sourceSeqStart}&sourceSeqEnd=${turnRow.sourceSeqEnd}`,
+        turnSummaryDetailsUrl(thread.id, turnRow),
       );
 
       expect(toolDetailsResponse.status).toBe(200);
@@ -1510,6 +1684,11 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
+      const seeder = createTurnEventSeeder(harness, {
+        environmentId: environment.id,
+        threadId: thread.id,
+      });
+
       const taskData = (
         status: "pending" | "completed",
         taskStatus: "running" | "completed",
@@ -1527,56 +1706,18 @@ describe("public thread data routes", () => {
         },
       });
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
+      seeder.turnStarted("turn-1");
+      seeder.emit({
         providerThreadId: "provider-thread-1",
         scope: turnScope("turn-1"),
-        sequence: 1,
-        type: "turn/started",
-        data: {},
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 2,
         type: "item/started",
         data: taskData("pending", "running"),
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 3,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "assistant-1",
-            text: "Workflow launched.",
-          },
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 4,
-        type: "turn/completed",
-        data: {
-          status: "completed",
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
+      seeder.agentMessage("turn-1", "assistant-1", "Workflow launched.");
+      seeder.turnCompleted("turn-1");
+      seeder.emit({
         providerThreadId: "provider-thread-1",
         scope: threadScope(),
-        sequence: 5,
         type: "item/backgroundTask/completed",
         data: taskData("completed", "completed"),
       });
@@ -1591,18 +1732,11 @@ describe("public thread data routes", () => {
         await readJson(timelineResponse),
       );
 
-      const turnRow = timeline.rows.find(
-        (row): row is TimelineTurnRow => row.kind === "turn",
-      );
-
+      const turnRow = findTurnRow(timeline);
       expect(turnRow).toBeDefined();
 
-      if (!turnRow) {
-        throw new Error("Expected a turn row");
-      }
-
       const detailsResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=${turnRow.turnId}&sourceSeqStart=${turnRow.sourceSeqStart}&sourceSeqEnd=${turnRow.sourceSeqEnd}`,
+        turnSummaryDetailsUrl(thread.id, turnRow),
       );
 
       expect(detailsResponse.status).toBe(200);
@@ -1639,53 +1773,33 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      const base = {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
+        threadId: thread.id,
+      });
+
+      seeder.turnStarted("turn-1", 1);
+      seeder.emit({
         providerThreadId: "provider-thread-1",
         scope: turnScope("turn-1"),
-      };
-
-      seedEvent(harness.deps, {
-        ...base,
-        sequence: 1,
-        type: "turn/started",
-        data: {},
-      });
-      seedEvent(harness.deps, {
-        ...base,
         sequence: 2,
         type: "item/started",
         data: {
           item: { type: "reasoning", id: "orphan", summary: [], content: [] },
         },
       });
-      seedEvent(harness.deps, {
-        ...base,
+      seeder.emit({
+        providerThreadId: "provider-thread-1",
+        scope: turnScope("turn-1"),
         sequence: 3,
         type: "item/reasoning/textDelta",
         data: { itemId: "orphan", delta: "Thinking" },
       });
-      seedEvent(harness.deps, {
-        ...base,
+      seeder.agentMessage("turn-1", "intermediate", "Checking.", {
         sequence: 4,
-        type: "item/completed",
-        data: {
-          item: { type: "agentMessage", id: "intermediate", text: "Checking." },
-        },
       });
-      seedEvent(harness.deps, {
-        ...base,
-        sequence: 5,
-        type: "item/completed",
-        data: { item: { type: "agentMessage", id: "final", text: "Done." } },
-      });
-      seedEvent(harness.deps, {
-        ...base,
-        sequence: 6,
-        type: "turn/completed",
-        data: { status: "completed" },
-      });
+      seeder.agentMessage("turn-1", "final", "Done.", { sequence: 5 });
+      seeder.turnCompleted("turn-1", 6);
 
       const timelineResponse = await harness.app.request(
         `/api/v1/threads/${thread.id}/timeline`,
@@ -1697,19 +1811,15 @@ describe("public thread data routes", () => {
         await readJson(timelineResponse),
       );
 
-      const turnRow = timeline.rows.find(
-        (row): row is TimelineTurnRow => row.kind === "turn",
-      );
+      const turnRow = findTurnRow(timeline);
 
       expect(turnRow).toMatchObject({
         sourceSeqStart: 2,
         sourceSeqEnd: 6,
       });
 
-      if (!turnRow) throw new Error("Expected a turn row");
-
       const detailsResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=${turnRow.turnId}&sourceSeqStart=${turnRow.sourceSeqStart}&sourceSeqEnd=${turnRow.sourceSeqEnd}`,
+        turnSummaryDetailsUrl(thread.id, turnRow),
       );
 
       expect(detailsResponse.status).toBe(200);
@@ -1735,25 +1845,9 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      const requestData = (requestId: number, text: string) => ({
-        direction: "outbound" as const,
-        requestId: encodeClientTurnRequestIdNumber({ value: requestId }),
-        input: [{ type: "text" as const, text }],
-        target: { kind: "new-turn" as const },
-        execution: {
-          model: "gpt-5",
-          reasoningLevel: "medium",
-          permissionMode: "full" as const,
-          serviceTier: "default",
-          source: "client/turn/requested" as const,
-        },
-        initiator: "user" as const,
-        senderThreadId: null,
-        request: {
-          method: "turn/start" as const,
-          params: {},
-        },
-        source: "tell" as const,
+      const seeder = createTurnEventSeeder(harness, {
+        environmentId: environment.id,
+        threadId: thread.id,
       });
 
       const taskData = (args: {
@@ -1775,65 +1869,6 @@ describe("public thread data routes", () => {
         },
       });
 
-      const providerThreadId = "provider-thread-1";
-
-      const seedClientRequest = (
-        sequence: number,
-        requestId: number,
-        text: string,
-      ) => {
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          sequence,
-          type: "client/turn/requested",
-          scope: threadScope(),
-          data: requestData(requestId, text),
-        });
-      };
-
-      const seedCompletedMessageTurn = (args: {
-        requestId: number;
-        requestSequence: number;
-        text: string;
-        turnId: string;
-      }) => {
-        seedClientRequest(args.requestSequence, args.requestId, args.text);
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          providerThreadId,
-          sequence: args.requestSequence + 1,
-          type: "turn/started",
-          scope: turnScope(args.turnId),
-          data: {},
-        });
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          providerThreadId,
-          sequence: args.requestSequence + 2,
-          type: "item/completed",
-          scope: turnScope(args.turnId),
-          data: {
-            item: {
-              type: "agentMessage",
-              id: `${args.turnId}-assistant`,
-              text: `${args.text} done.`,
-            },
-          },
-        });
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          providerThreadId,
-          sequence: args.requestSequence + 3,
-          type: "turn/completed",
-          scope: turnScope(args.turnId),
-          data: { status: "completed" },
-        });
-      };
-
       const activeTasks = [
         {
           itemId: "task:wf-open",
@@ -1847,31 +1882,23 @@ describe("public thread data routes", () => {
         },
       ] as const;
 
-      seedClientRequest(1, 101, "Start background work");
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId,
-        sequence: 2,
-        type: "turn/started",
-        scope: turnScope("turn-1"),
-        data: {},
+      seeder.turnRequest({
+        requestId: 101,
+        sequence: 1,
+        text: "Start background work",
       });
+      seeder.turnStarted("turn-1", 2);
 
       for (const [index, task] of activeTasks.entries()) {
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          providerThreadId,
+        seeder.emit({
+          providerThreadId: "provider-thread-1",
           sequence: 3 + index,
           type: "item/started",
           scope: turnScope("turn-1"),
           data: taskData(task),
         });
-        seedEvent(harness.deps, {
-          threadId: thread.id,
-          environmentId: environment.id,
-          providerThreadId,
+        seeder.emit({
+          providerThreadId: "provider-thread-1",
           sequence: 5 + index,
           type: "item/backgroundTask/progress",
           scope: threadScope(),
@@ -1879,25 +1906,19 @@ describe("public thread data routes", () => {
         });
       }
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId,
-        sequence: 7,
-        type: "turn/completed",
-        scope: turnScope("turn-1"),
-        data: { status: "completed" },
-      });
-      seedCompletedMessageTurn({
+      seeder.turnCompleted("turn-1", 7);
+      seeder.completedMessageTurn({
         requestId: 202,
-        requestSequence: 10,
+        sequence: 10,
         text: "Middle turn",
+        replyText: "Middle turn done.",
         turnId: "turn-2",
       });
-      seedCompletedMessageTurn({
+      seeder.completedMessageTurn({
         requestId: 303,
-        requestSequence: 20,
+        sequence: 20,
         text: "Latest turn",
+        replyText: "Latest turn done.",
         turnId: "turn-3",
       });
 
@@ -1929,93 +1950,28 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("parent-turn"),
-        sequence: 1,
-        type: "turn/started",
-        data: {},
+        threadId: thread.id,
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("child-turn"),
-        sequence: 2,
-        type: "turn/started",
-        data: {},
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("child-turn"),
+
+      seeder.turnStarted("parent-turn", 1);
+      seeder.turnStarted("child-turn", 2);
+      seeder.toolCall("child-turn", "child-tool", {
+        arguments: { cmd: "pnpm test" },
         sequence: 3,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "child-tool",
-            tool: "exec_command",
-            arguments: { cmd: "pnpm test" },
-            status: "completed",
-          },
-        },
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("parent-turn"),
-        sequence: 4,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "parent-message",
-            text: "Parent is still working.",
-          },
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("child-turn"),
+      seeder.agentMessage(
+        "parent-turn",
+        "parent-message",
+        "Parent is still working.",
+        { sequence: 4 },
+      );
+      seeder.agentMessage("child-turn", "child-message", "Child done.", {
         sequence: 5,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "child-message",
-            text: "Child done.",
-          },
-        },
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("child-turn"),
-        sequence: 6,
-        type: "turn/completed",
-        data: {
-          status: "completed",
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("parent-turn"),
-        sequence: 7,
-        type: "turn/completed",
-        data: {
-          status: "completed",
-        },
-      });
+      seeder.turnCompleted("child-turn", 6);
+      seeder.turnCompleted("parent-turn", 7);
 
       const timelineResponse = await harness.app.request(
         `/api/v1/threads/${thread.id}/timeline`,
@@ -2027,19 +1983,11 @@ describe("public thread data routes", () => {
         await readJson(timelineResponse),
       );
 
-      const childTurnRow = timeline.rows.find(
-        (row): row is TimelineTurnRow =>
-          row.kind === "turn" && row.turnId === "child-turn",
-      );
-
+      const childTurnRow = findTurnRow(timeline, "child-turn");
       expect(childTurnRow).toBeDefined();
 
-      if (!childTurnRow) {
-        throw new Error("Expected child turn row");
-      }
-
       const detailsResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=${childTurnRow.turnId}&sourceSeqStart=${childTurnRow.sourceSeqStart}&sourceSeqEnd=${childTurnRow.sourceSeqEnd}`,
+        turnSummaryDetailsUrl(thread.id, childTurnRow),
       );
 
       expect(detailsResponse.status).toBe(200);
@@ -2063,103 +2011,41 @@ describe("public thread data routes", () => {
   it("hydrates parent turn-summary details with delegated child rows", async () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
-      const providerThreadId = "provider-thread-1";
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
-        providerThreadId,
-        scope: turnScope("parent-turn"),
-        sequence: 1,
-        type: "turn/started",
-        data: {},
+        threadId: thread.id,
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId,
-        scope: turnScope("parent-turn"),
-        sequence: 2,
+
+      const agentArgs = {
+        description: "Map old Telegram integration",
+        subagent_type: "general-purpose",
+        prompt: "Map the old Telegram integration.",
+      };
+
+      seeder.turnStarted("parent-turn", 1);
+      seeder.toolCall("parent-turn", "agent-call", {
         type: "item/started",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "agent-call",
-            tool: "Agent",
-            arguments: {
-              description: "Map old Telegram integration",
-              subagent_type: "general-purpose",
-              prompt: "Map the old Telegram integration.",
-            },
-            status: "pending",
-          },
-        },
+        tool: "Agent",
+        arguments: agentArgs,
+        status: "pending",
+        sequence: 2,
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId,
-        scope: turnScope("parent-turn"),
+      seeder.toolCall("parent-turn", "agent-call", {
+        tool: "Agent",
+        arguments: agentArgs,
+        result: "Async agent launched successfully.",
         sequence: 3,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "agent-call",
-            tool: "Agent",
-            arguments: {
-              description: "Map old Telegram integration",
-              subagent_type: "general-purpose",
-              prompt: "Map the old Telegram integration.",
-            },
-            status: "completed",
-            result: "Async agent launched successfully.",
-          },
-        },
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId,
-        scope: turnScope("parent-turn"),
-        sequence: 4,
-        type: "turn/completed",
-        data: { status: "completed" },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId,
-        scope: turnScope("child-turn"),
-        sequence: 5,
-        type: "turn/started",
-        data: {},
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId,
-        scope: turnScope("child-turn"),
-        sequence: 6,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "child-message",
-            text: "Child mapped the Telegram integration.",
-            parentToolCallId: "agent-call",
-          },
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId,
-        scope: turnScope("child-turn"),
-        sequence: 7,
-        type: "turn/completed",
-        data: { status: "completed" },
-      });
+      seeder.turnCompleted("parent-turn", 4);
+      seeder.turnStarted("child-turn", 5);
+      seeder.agentMessage(
+        "child-turn",
+        "child-message",
+        "Child mapped the Telegram integration.",
+        { parentToolCallId: "agent-call", sequence: 6 },
+      );
+      seeder.turnCompleted("child-turn", 7);
 
       const timelineResponse = await harness.app.request(
         `/api/v1/threads/${thread.id}/timeline`,
@@ -2171,19 +2057,11 @@ describe("public thread data routes", () => {
         await readJson(timelineResponse),
       );
 
-      const parentTurnRow = timeline.rows.find(
-        (row): row is TimelineTurnRow =>
-          row.kind === "turn" && row.turnId === "parent-turn",
-      );
-
+      const parentTurnRow = findTurnRow(timeline, "parent-turn");
       expect(parentTurnRow).toBeDefined();
 
-      if (!parentTurnRow) {
-        throw new Error("Expected parent turn row");
-      }
-
       const detailsResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=${parentTurnRow.turnId}&sourceSeqStart=${parentTurnRow.sourceSeqStart}&sourceSeqEnd=${parentTurnRow.sourceSeqEnd}&deferContent=true`,
+        turnSummaryDetailsUrl(thread.id, parentTurnRow, "&deferContent=true"),
       );
 
       expect(detailsResponse.status).toBe(200);
@@ -2209,7 +2087,11 @@ describe("public thread data routes", () => {
       expect(delegation.childRows).toBeNull();
 
       const delegationResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=${delegation.turnId}&sourceSeqStart=${delegation.sourceSeqStart}&sourceSeqEnd=${delegation.sourceSeqEnd}&itemId=${delegation.callId}`,
+        turnSummaryDetailsUrl(
+          thread.id,
+          delegation,
+          `&itemId=${delegation.callId}`,
+        ),
       );
 
       expect(delegationResponse.status).toBe(200);
@@ -2283,49 +2165,35 @@ describe("public thread data routes", () => {
         }),
       });
 
+      const command = "x".repeat(25_000);
+
       for (let item = 0; item < 200; item += 1) {
         const itemId = `command-${item}`;
-        const command = "x".repeat(25_000);
-        push({
-          providerThreadId,
-          scope: turnScope(turnId),
-          type: "item/started",
-          itemId,
-          itemKind: "commandExecution",
-          parentToolCallId,
-          data: JSON.stringify({
-            item: {
-              type: "commandExecution",
-              id: itemId,
-              command,
-              cwd: "/tmp/test",
-              parentToolCallId,
-              status: "pending",
-              approvalStatus: null,
-            },
-          }),
-        });
-        push({
-          providerThreadId,
-          scope: turnScope(turnId),
-          type: "item/completed",
-          itemId,
-          itemKind: "commandExecution",
-          parentToolCallId,
-          data: JSON.stringify({
-            item: {
-              type: "commandExecution",
-              id: itemId,
-              command,
-              cwd: "/tmp/test",
-              parentToolCallId,
-              status: "completed",
-              approvalStatus: null,
-              exitCode: 0,
-              aggregatedOutput: `output ${item}`,
-            },
-          }),
-        });
+
+        for (const completed of [false, true]) {
+          push({
+            providerThreadId,
+            scope: turnScope(turnId),
+            type: completed ? "item/completed" : "item/started",
+            itemId,
+            itemKind: "commandExecution",
+            parentToolCallId,
+            data: JSON.stringify({
+              item: {
+                type: "commandExecution",
+                id: itemId,
+                command,
+                cwd: "/tmp/test",
+                parentToolCallId,
+                status: completed ? "completed" : "pending",
+                approvalStatus: null,
+                ...(completed
+                  ? { exitCode: 0, aggregatedOutput: `output ${item}` }
+                  : {}),
+              },
+            }),
+          });
+        }
       }
 
       push({
@@ -2367,20 +2235,12 @@ describe("public thread data routes", () => {
         await readJson(timelineResponse),
       );
 
-      const turnRow = timeline.rows.find(
-        (row): row is TimelineTurnRow => row.kind === "turn",
-      );
-
+      const turnRow = findTurnRow(timeline);
       expect(turnRow).toBeDefined();
-
-      if (!turnRow) {
-        throw new Error("Expected a turn row");
-      }
-
       expect(turnRow.sourceSeqStart).toBe(1);
 
       const detailsResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=${turnRow.turnId}&sourceSeqStart=${turnRow.sourceSeqStart}&sourceSeqEnd=${turnRow.sourceSeqEnd}`,
+        turnSummaryDetailsUrl(thread.id, turnRow),
       );
 
       expect(detailsResponse.status).toBe(200);
@@ -2391,126 +2251,50 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
-        sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 101 }),
-          input: [{ type: "text", text: "Requested turn prompt" }],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "gpt-4o-mini",
-            reasoningLevel: "medium",
-            permissionMode: "full",
-            serviceTier: "fast",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
-          source: "tell",
-        },
-      });
-      seedEvent(harness.deps, {
         threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("requested-turn"),
-        sequence: 2,
-        type: "turn/started",
-        data: {},
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("requested-turn"),
-        sequence: 3,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "toolCall",
-            id: "requested-tool",
-            tool: "exec_command",
-            arguments: { cmd: "pnpm test" },
-            status: "completed",
-          },
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        sequence: 4,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 202 }),
-          input: [{ type: "text", text: "Other turn prompt" }],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "gpt-4o-mini",
-            reasoningLevel: "medium",
-            permissionMode: "full",
-            serviceTier: "fast",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
-          source: "tell",
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("requested-turn"),
-        sequence: 5,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "requested-message",
-            text: "Requested turn done.",
-          },
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("requested-turn"),
-        sequence: 6,
-        type: "turn/input/accepted",
-        data: {
-          clientRequestId: encodeClientTurnRequestIdNumber({ value: 101 }),
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("other-turn"),
-        sequence: 7,
-        type: "turn/input/accepted",
-        data: {
-          clientRequestId: encodeClientTurnRequestIdNumber({ value: 202 }),
-        },
       });
 
+      const execution = {
+        model: "gpt-4o-mini",
+        reasoningLevel: "medium",
+        permissionMode: "full" as const,
+        serviceTier: "fast",
+      };
+
+      seeder.turnRequest({
+        requestId: 101,
+        sequence: 1,
+        text: "Requested turn prompt",
+        execution,
+      });
+      seeder.turnStarted("requested-turn", 2);
+      seeder.toolCall("requested-turn", "requested-tool", {
+        arguments: { cmd: "pnpm test" },
+        sequence: 3,
+      });
+      seeder.turnRequest({
+        requestId: 202,
+        sequence: 4,
+        text: "Other turn prompt",
+        execution,
+      });
+      seeder.agentMessage(
+        "requested-turn",
+        "requested-message",
+        "Requested turn done.",
+        { sequence: 5 },
+      );
+      seeder.turnAccepted("requested-turn", 101, 6);
+      seeder.turnAccepted("other-turn", 202, 7);
+
       const detailsResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=requested-turn&sourceSeqStart=1&sourceSeqEnd=5`,
+        turnSummaryDetailsUrl(thread.id, {
+          turnId: "requested-turn",
+          sourceSeqStart: 1,
+          sourceSeqEnd: 5,
+        }),
       );
 
       expect(detailsResponse.status).toBe(200);
@@ -2530,44 +2314,23 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 1,
-        type: "turn/started",
-        data: {},
-      });
-      seedEvent(harness.deps, {
         threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 2,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "assistant-1",
-            text: "Single detail.",
-          },
-        },
-      });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-thread-1",
-        scope: turnScope("turn-1"),
-        sequence: 3,
-        type: "turn/completed",
-        data: {
-          status: "completed",
-        },
       });
 
+      seeder.turnStarted("turn-1", 1);
+      seeder.agentMessage("turn-1", "assistant-1", "Single detail.", {
+        sequence: 2,
+      });
+      seeder.turnCompleted("turn-1", 3);
+
       const detailsResponse = await harness.app.request(
-        `/api/v1/threads/${thread.id}/timeline/turn-summary-details?turnId=turn-1&sourceSeqStart=2&sourceSeqEnd=2`,
+        turnSummaryDetailsUrl(thread.id, {
+          turnId: "turn-1",
+          sourceSeqStart: 2,
+          sourceSeqEnd: 2,
+        }),
       );
 
       expect(detailsResponse.status).toBe(200);
@@ -2607,62 +2370,28 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
+        providerThreadId: "provider-output",
+        threadId: thread.id,
+      });
+
+      seeder.turnRequest({
+        requestId: 101,
         sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 101 }),
-          input: [{ type: "text", text: "Explain the result" }],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "gpt-4o-mini",
-            reasoningLevel: "medium",
-            permissionMode: "full",
-            serviceTier: "fast",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
-          source: "tell",
+        text: "Explain the result",
+        execution: {
+          model: "gpt-4o-mini",
+          reasoningLevel: "medium",
+          permissionMode: "full",
+          serviceTier: "fast",
         },
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-output",
-        scope: turnScope("turn-1"),
+      seeder.agentMessage("turn-1", "msg-1", "First assistant reply", {
         sequence: 2,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "msg-1",
-            text: "First assistant reply",
-          },
-        },
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-output",
-        scope: turnScope("turn-2"),
+      seeder.agentMessage("turn-2", "msg-2", "Last assistant reply", {
         sequence: 3,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "msg-2",
-            text: "Last assistant reply",
-          },
-        },
       });
 
       const outputResponse = await harness.app.request(
@@ -2693,9 +2422,13 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
+        providerThreadId: "provider-output",
+        threadId: thread.id,
+      });
+
+      seeder.emit({
         providerThreadId: "provider-output",
         scope: turnScope("turn-1"),
         sequence: 1,
@@ -2706,21 +2439,7 @@ describe("public thread data routes", () => {
           turnId: "turn-1",
         },
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-output",
-        scope: turnScope("turn-1"),
-        sequence: 2,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "msg-1",
-            text: "",
-          },
-        },
-      });
+      seeder.agentMessage("turn-1", "msg-1", "", { sequence: 2 });
 
       const outputResponse = await harness.app.request(
         `/api/v1/threads/${thread.id}/output`,
@@ -2737,20 +2456,14 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
         providerThreadId: "provider-output",
-        scope: turnScope("turn-1"),
+        threadId: thread.id,
+      });
+
+      seeder.agentMessage("turn-1", "msg-1", "Earlier assistant reply", {
         sequence: 1,
-        type: "item/completed",
-        data: {
-          item: {
-            type: "agentMessage",
-            id: "msg-1",
-            text: "Earlier assistant reply",
-          },
-        },
       });
       seedStoredEvent(harness.deps, {
         threadId: thread.id,
@@ -2761,11 +2474,7 @@ describe("public thread data routes", () => {
         itemKind: null,
         sequence: 2,
         type: "item/completed",
-        data: {
-          item: {
-            id: "msg-2",
-          },
-        },
+        data: { item: { id: "msg-2" } },
       });
 
       const response = await harness.app.request(
@@ -2783,58 +2492,27 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      const seeder = createTurnEventSeeder(harness, {
         environmentId: environment.id,
-        sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 201 }),
-          input: [{ type: "text", text: "Initial request" }],
-          target: { kind: "thread-start" },
-          execution: {
-            model: "gpt-5",
-            reasoningLevel: "medium",
-            permissionMode: "full",
-            serviceTier: "default",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "thread/start",
-            params: {},
-          },
-          source: "spawn",
-        },
+        threadId: thread.id,
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
-        environmentId: environment.id,
+
+      seeder.turnRequest({
+        requestId: 201,
+        sequence: 1,
+        text: "Initial request",
+        target: "thread-start",
+        source: "spawn",
+      });
+      seeder.turnRequest({
+        requestId: 202,
         sequence: 2,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 202 }),
-          input: [{ type: "text", text: "Follow up request" }],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "gpt-5-mini",
-            reasoningLevel: "high",
-            permissionMode: "workspace-write",
-            serviceTier: "fast",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
-          source: "tell",
+        text: "Follow up request",
+        execution: {
+          model: "gpt-5-mini",
+          reasoningLevel: "high",
+          permissionMode: "workspace-write",
+          serviceTier: "fast",
         },
       });
 
@@ -2859,32 +2537,14 @@ describe("public thread data routes", () => {
         thread: { providerId: "claude-code" },
       });
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      createTurnEventSeeder(harness, {
         environmentId: environment.id,
+        threadId: thread.id,
+      }).turnRequest({
+        requestId: 203,
         sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 203 }),
-          input: [{ type: "text", text: "Initial request" }],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "claude-sonnet-4-6",
-            reasoningLevel: "medium",
-            permissionMode: "full",
-            serviceTier: "default",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
-          source: "tell",
-        },
+        text: "Initial request",
+        execution: { model: "claude-sonnet-4-6" },
       });
       setThreadExecutionOverride(harness.db, {
         threadId: thread.id,
@@ -2913,31 +2573,16 @@ describe("public thread data routes", () => {
         thread: { providerId: "pi" },
       });
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      createTurnEventSeeder(harness, {
         environmentId: environment.id,
+        threadId: thread.id,
+      }).turnRequest({
+        requestId: 204,
         sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 204 }),
-          input: [{ type: "text", text: "Prior request" }],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "openai/codex-mini",
-            reasoningLevel: "medium",
-            permissionMode: "workspace-write",
-            serviceTier: "default",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
-          source: "tell",
+        text: "Prior request",
+        execution: {
+          model: "openai/codex-mini",
+          permissionMode: "workspace-write",
         },
       });
 
@@ -2954,32 +2599,13 @@ describe("public thread data routes", () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
 
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      createTurnEventSeeder(harness, {
         environmentId: environment.id,
+        threadId: thread.id,
+      }).turnRequest({
+        requestId: 301,
         sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 301 }),
-          input: [{ type: "text", text: "Earlier valid request" }],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "gpt-5",
-            serviceTier: "default",
-            reasoningLevel: "medium",
-            permissionMode: "full",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
-          source: "tell",
-        },
+        text: "Earlier valid request",
       });
       seedStoredEvent(harness.deps, {
         threadId: thread.id,
@@ -2995,10 +2621,7 @@ describe("public thread data routes", () => {
           input: [{ type: "text", text: "Malformed latest request" }],
           initiator: "user",
           senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
+          request: { method: "turn/start", params: {} },
           source: "tell",
         },
       });
@@ -3112,46 +2735,20 @@ describe("public thread data routes", () => {
       const capture = vi.fn<TelemetryService["capture"]>();
       harness.deps.telemetry = { ...harness.deps.telemetry, capture };
       const { environment, thread } = seedThreadFixture(harness);
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      createTurnEventSeeder(harness, {
         environmentId: environment.id,
-        sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 401 }),
-          input: [{ type: "text", text: "Earlier work" }],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "gpt-5",
-            serviceTier: "default",
-            reasoningLevel: "medium",
-            permissionMode: "full",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
-          source: "tell",
-        },
-      });
+        threadId: thread.id,
+      }).turnRequest({ requestId: 401, sequence: 1, text: "Earlier work" });
 
-      const createResponse = await harness.app.request(
+      const createResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages`,
         {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             input: [{ type: "text", text: "Queued message from test" }],
             reasoningLevel: "high",
             permissionMode: "full",
-          }),
+          },
         },
       );
 
@@ -3163,9 +2760,7 @@ describe("public thread data routes", () => {
 
       expect(
         getQueuedThreadMessage(harness.db, queuedMessage.id),
-      ).toMatchObject({
-        id: queuedMessage.id,
-      });
+      ).toMatchObject({ id: queuedMessage.id });
       expect(capture).toHaveBeenCalledWith({
         name: "user_message_sent",
         properties: {
@@ -3441,20 +3036,8 @@ describe("public thread data routes", () => {
         environment: { path: "/tmp/thread-queued-message-reorder-source" },
       });
 
-      const firstQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("First queued message"),
-      });
-
-      const secondQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Second queued message"),
-      });
-
-      const thirdQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Third queued message"),
-      });
+      const [firstQueuedMessage, secondQueuedMessage, thirdQueuedMessage] =
+        seedThreeQueuedMessages(harness, thread.id);
 
       const reordered = await requestJson(
         harness.app,
@@ -3494,20 +3077,8 @@ describe("public thread data routes", () => {
         },
       });
 
-      const firstQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("First queued message"),
-      });
-
-      const secondQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Second queued message"),
-      });
-
-      const thirdQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Third queued message"),
-      });
+      const [firstQueuedMessage, secondQueuedMessage, thirdQueuedMessage] =
+        seedThreeQueuedMessages(harness, thread.id);
 
       const notFoundResponse = await requestRaw(
         harness.app,
@@ -3601,20 +3172,8 @@ describe("public thread data routes", () => {
         },
       });
 
-      const firstQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("First queued message"),
-      });
-
-      const secondQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Second queued message"),
-      });
-
-      const thirdQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Third queued message"),
-      });
+      const [firstQueuedMessage, secondQueuedMessage, thirdQueuedMessage] =
+        seedThreeQueuedMessages(harness, thread.id);
 
       expect(
         reorderQueuedThreadMessage({
@@ -3659,20 +3218,8 @@ describe("public thread data routes", () => {
         },
       });
 
-      const firstQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("First queued message"),
-      });
-
-      const secondQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Second queued message"),
-      });
-
-      const thirdQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Third queued message"),
-      });
+      const [firstQueuedMessage, secondQueuedMessage, thirdQueuedMessage] =
+        seedThreeQueuedMessages(harness, thread.id);
 
       const reordered = await requestJson(
         harness.app,
@@ -3713,15 +3260,15 @@ describe("public thread data routes", () => {
       });
 
       async function readQueue() {
-        const response = await harness.app.request(
+        const res = await requestJson(
+          harness.app,
           `/api/v1/threads/${thread.id}/queued-messages`,
+          threadQueuedMessageListResponseSchema,
         );
 
-        expect(response.status).toBe(200);
+        expect(res.status).toBe(200);
 
-        return threadQueuedMessageListResponseSchema.parse(
-          await readJson(response),
-        );
+        return res.data;
       }
 
       const claim = () =>
@@ -3775,33 +3322,15 @@ describe("public thread data routes", () => {
 
   it("rejects stale and claimed queued message reorder requests", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-thread-queued-message-reorder-stale",
+      const { thread } = seedThreadFixture(harness, {
+        session: { id: "host-thread-queued-message-reorder-stale" },
+        environment: {
+          path: "/tmp/thread-queued-message-reorder-stale-source",
+        },
       });
 
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/thread-queued-message-reorder-stale-source",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-      });
-
-      const firstQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("First queued message"),
-      });
-
-      const secondQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Second queued message"),
-      });
-
-      const thirdQueuedMessage = seedQueuedMessage(harness.deps, {
-        threadId: thread.id,
-        content: textInput("Third queued message"),
-      });
+      const [firstQueuedMessage, secondQueuedMessage, thirdQueuedMessage] =
+        seedThreeQueuedMessages(harness, thread.id);
 
       expect(
         deleteQueuedThreadMessage(
@@ -3811,17 +3340,15 @@ describe("public thread data routes", () => {
         ),
       ).not.toBeNull();
 
-      const staleResponse = await harness.app.request(
+      const staleResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${thirdQueuedMessage.id}/order`,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             previousQueuedMessageId: null,
             nextQueuedMessageId: firstQueuedMessage.id,
-          }),
+          },
         },
       );
 
@@ -3840,17 +3367,15 @@ describe("public thread data routes", () => {
 
       expect(claimedQueuedMessage?.id).toBe(secondQueuedMessage.id);
 
-      const claimedResponse = await harness.app.request(
+      const claimedResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${secondQueuedMessage.id}/order`,
         {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             previousQueuedMessageId: null,
             nextQueuedMessageId: thirdQueuedMessage.id,
-          }),
+          },
         },
       );
 
@@ -3864,25 +3389,12 @@ describe("public thread data routes", () => {
 
   it("auto-sends queued messages created on idle provider threads", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-queued-message-create-idle-auto-send",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/queued-message-create-idle-auto-send-source",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/queued-message-create-idle-auto-send-environment",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        status: "idle",
+      const { environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-queued-message-create-idle-auto-send" },
+        environment: {
+          path: "/tmp/queued-message-create-idle-auto-send-environment",
+        },
+        thread: { status: "idle" },
       });
 
       seedThreadRuntimeState(harness.deps, {
@@ -3891,17 +3403,14 @@ describe("public thread data routes", () => {
         providerThreadId: "provider-queued-message-create-idle-auto-send",
       });
 
-      const createResponse = await harness.app.request(
+      const createResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages`,
         {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             input: [{ type: "text", text: "Queued message ready to send" }],
             permissionMode: "full",
-          }),
+          },
         },
       );
 
@@ -3926,17 +3435,7 @@ describe("public thread data routes", () => {
       });
       expect("inputGroups" in queued.command).toBe(false);
 
-      const requestedEvent = harness.db
-        .select({ data: events.data })
-        .from(events)
-        .where(
-          and(
-            eq(events.threadId, thread.id),
-            eq(events.type, "client/turn/requested"),
-          ),
-        )
-        .get();
-
+      const requestedEvent = listTurnRequestEvents(harness, thread.id).at(0);
       expect(requestedEvent).toBeTruthy();
       expect(
         Object.hasOwn(JSON.parse(requestedEvent!.data), "inputGroups"),
@@ -3949,9 +3448,7 @@ describe("public thread data routes", () => {
   it("sends the contiguous lead queued-message group as one turn request", async () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness, {
-        thread: {
-          status: "idle",
-        },
+        thread: { status: "idle" },
       });
 
       seedThreadRuntimeState(harness.deps, {
@@ -3988,15 +3485,10 @@ describe("public thread data routes", () => {
         }).kind,
       ).toBe("updated");
 
-      const sendResponse = await harness.app.request(
+      const sendResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${firstQueuedMessage.id}/send`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ mode: "auto" }),
-        },
+        { body: { mode: "auto" } },
       );
 
       expect(sendResponse.status, await sendResponse.clone().text()).toBe(200);
@@ -4019,7 +3511,6 @@ describe("public thread data routes", () => {
         ],
         target: { mode: "start" },
       });
-
       expect(
         getQueuedThreadMessage(harness.db, firstQueuedMessage.id),
       ).toBeNull();
@@ -4028,26 +3519,12 @@ describe("public thread data routes", () => {
       ).toBeNull();
       expect(
         getQueuedThreadMessage(harness.db, thirdQueuedMessage.id),
-      ).toMatchObject({
-        id: thirdQueuedMessage.id,
-      });
+      ).toMatchObject({ id: thirdQueuedMessage.id });
 
-      const requestedEvents = harness.db
-        .select({
-          data: events.data,
-        })
-        .from(events)
-        .where(
-          and(
-            eq(events.threadId, thread.id),
-            eq(events.type, "client/turn/requested"),
-          ),
-        )
-        .all();
-
-      const groupedRequestEvents = requestedEvents.filter((event) =>
-        Object.hasOwn(JSON.parse(event.data), "inputGroups"),
-      );
+      const groupedRequestEvents = listTurnRequestEvents(
+        harness,
+        thread.id,
+      ).filter((event) => Object.hasOwn(JSON.parse(event.data), "inputGroups"));
 
       expect(groupedRequestEvents).toHaveLength(1);
 
@@ -4101,18 +3578,15 @@ describe("public thread data routes", () => {
         serviceTier: "fast",
       });
 
-      const response = await harness.app.request(
+      const response = await requestJson(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages`,
+        threadQueuedMessageListResponseSchema,
       );
 
       expect(response.status).toBe(200);
-
-      const queuedMessages = threadQueuedMessageListResponseSchema.parse(
-        await readJson(response),
-      );
-
-      expect(queuedMessages).toHaveLength(2);
-      expect(queuedMessages).toEqual(
+      expect(response.data).toHaveLength(2);
+      expect(response.data).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             content: textInput("First queued message"),
@@ -4136,44 +3610,16 @@ describe("public thread data routes", () => {
   it("inherits thread default execution options when queued message overrides are omitted", async () => {
     await withTestHarness(async (harness) => {
       const { environment, thread } = seedThreadFixture(harness);
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      createTurnEventSeeder(harness, {
         environmentId: environment.id,
-        sequence: 1,
-        type: "client/turn/requested",
-        scope: threadScope(),
-        data: {
-          direction: "outbound",
-          requestId: encodeClientTurnRequestIdNumber({ value: 501 }),
-          input: [{ type: "text", text: "Earlier work" }],
-          target: { kind: "new-turn" },
-          execution: {
-            model: "gpt-5",
-            serviceTier: "default",
-            reasoningLevel: "medium",
-            permissionMode: "full",
-            source: "client/turn/requested",
-          },
-          initiator: "user",
-          senderThreadId: null,
-          request: {
-            method: "turn/start",
-            params: {},
-          },
-          source: "tell",
-        },
-      });
+        threadId: thread.id,
+      }).turnRequest({ requestId: 501, sequence: 1, text: "Earlier work" });
 
-      const createResponse = await harness.app.request(
+      const createResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages`,
         {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            input: [{ type: "text", text: "Queued message from test" }],
-          }),
+          body: { input: [{ type: "text", text: "Queued message from test" }] },
         },
       );
 
@@ -4197,62 +3643,27 @@ describe("public thread data routes", () => {
 
   it("persists queued message model and service tier and clears the queued message after reprovision send", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
+      const { host, thread } = seedReprovisionErrorThread(harness, {
         path: "/tmp/queued-message-reprovision",
-        status: "error",
-        environmentProviderId: "personal-workspace",
-        environmentProviderPluginId:
-          "omnyo-plugin-environment-personal-workspace",
-        isGitRepo: false,
+        withPersonalWorkspace: true,
       });
 
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
+      installPersonalWorkspaceProvider(
+        host.id,
+        "/tmp/queued-message-reprovision-rebuilt",
+      );
 
-      installFakeEnvironmentProvider({
-        id: "personal-workspace",
-        pluginId: "omnyo-plugin-environment-personal-workspace",
-        displayName: "Personal workspace",
-        requires: {
-          projectCheckout: false,
-          gitCheckout: false,
-          gitRemote: false,
-          projectless: false,
-        },
-        decide: () => ({
-          action: "ready",
-          environment: {
-            type: "host",
-            hostId: host.id,
-            path: "/tmp/queued-message-reprovision-rebuilt",
-          },
-        }),
-      });
-
-      const createResponse = await harness.app.request(
+      const createResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages`,
         {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             input: [{ type: "text", text: "Queued message from test" }],
             model: "gpt-5",
             serviceTier: "default",
             reasoningLevel: "high",
             permissionMode: "full",
-          }),
+          },
         },
       );
 
@@ -4267,15 +3678,10 @@ describe("public thread data routes", () => {
         serviceTier: "default",
       });
 
-      const sendResponse = await harness.app.request(
+      const sendResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${createdQueuedMessage.id}/send`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ mode: "auto" }),
-        },
+        { body: { mode: "auto" } },
       );
 
       expect(sendResponse.status).toBe(200);
@@ -4292,62 +3698,30 @@ describe("public thread data routes", () => {
 
       expect(startCommand.command.type).toBe("thread.start");
 
-      const requestedEvent = harness.db
-        .select({ data: events.data })
-        .from(events)
-        .where(eq(events.threadId, thread.id))
-        .orderBy(events.sequence)
-        .all()
-        .find((event) => {
-          const parsed = JSON.parse(event.data) as {
-            execution?: { model?: string; serviceTier?: string };
-          };
+      const requestedEvents = listTurnRequestEvents(harness, thread.id);
 
-          return parsed.execution?.model === "gpt-5";
-        });
+      const requestedEvent = requestedEvents.find((event) => {
+        const parsed = JSON.parse(event.data) as {
+          execution?: { model?: string; serviceTier?: string };
+        };
+
+        return parsed.execution?.model === "gpt-5";
+      });
 
       expect(requestedEvent).toBeTruthy();
       expect(
         requestedEvent ? JSON.parse(requestedEvent.data) : null,
       ).toMatchObject({
-        execution: {
-          model: "gpt-5",
-          serviceTier: "default",
-        },
+        execution: { model: "gpt-5", serviceTier: "default" },
       });
-      expect(
-        harness.db
-          .select({ id: events.id })
-          .from(events)
-          .where(
-            and(
-              eq(events.threadId, thread.id),
-              eq(events.type, "client/turn/requested"),
-            ),
-          )
-          .all(),
-      ).toHaveLength(1);
+      expect(requestedEvents).toHaveLength(1);
     });
   });
 
   it("keeps queued messages when reprovision dispatch is rejected", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
+      const { thread } = seedReprovisionErrorThread(harness, {
         path: "/tmp/queued-message-reprovision-rejected",
-        status: "error",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
       });
 
       const queuedMessage = seedQueuedMessage(harness.deps, {
@@ -4355,15 +3729,10 @@ describe("public thread data routes", () => {
         content: textInput("Queued message survives rejected reprovision"),
       });
 
-      const sendResponse = await harness.app.request(
+      const sendResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${queuedMessage.id}/send`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ mode: "auto" }),
-        },
+        { body: { mode: "auto" } },
       );
 
       expect(sendResponse.status).toBe(409);
@@ -4374,43 +3743,15 @@ describe("public thread data routes", () => {
         claimedAt: null,
         claimToken: null,
       });
-      expect(
-        harness.db
-          .select({ id: events.id })
-          .from(events)
-          .where(
-            and(
-              eq(events.threadId, thread.id),
-              eq(events.type, "client/turn/requested"),
-            ),
-          )
-          .all(),
-      ).toHaveLength(0);
+      expect(listTurnRequestEvents(harness, thread.id)).toHaveLength(0);
     });
   });
 
   it("persists queued reprovision request before starting the provision command", async () => {
     await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
+      const { host, session, thread } = seedReprovisionErrorThread(harness, {
         path: "/tmp/queued-message-immediate-reprovision",
-        status: "error",
-        environmentProviderId: "personal-workspace",
-        environmentProviderPluginId:
-          "omnyo-plugin-environment-personal-workspace",
-        isGitRepo: false,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+        withPersonalWorkspace: true,
       });
 
       const queuedMessage = seedQueuedMessage(harness.deps, {
@@ -4418,25 +3759,10 @@ describe("public thread data routes", () => {
         content: textInput("Queued message before immediate reprovision"),
       });
 
-      installFakeEnvironmentProvider({
-        id: "personal-workspace",
-        pluginId: "omnyo-plugin-environment-personal-workspace",
-        displayName: "Personal workspace",
-        requires: {
-          projectCheckout: false,
-          gitCheckout: false,
-          gitRemote: false,
-          projectless: false,
-        },
-        decide: () => ({
-          action: "ready",
-          environment: {
-            type: "host",
-            hostId: host.id,
-            path: "/tmp/queued-message-immediate-reprovision-rebuilt",
-          },
-        }),
-      });
+      installPersonalWorkspaceProvider(
+        host.id,
+        "/tmp/queued-message-immediate-reprovision-rebuilt",
+      );
 
       let stateAtProvisionStart: {
         activeContextStage: string | null;
@@ -4461,16 +3787,8 @@ describe("public thread data routes", () => {
                           ?.status ?? null))),
               queuedMessageExists:
                 getQueuedThreadMessage(harness.db, queuedMessage.id) !== null,
-              requestEventCount: harness.db
-                .select({ id: events.id })
-                .from(events)
-                .where(
-                  and(
-                    eq(events.threadId, thread.id),
-                    eq(events.type, "client/turn/requested"),
-                  ),
-                )
-                .all().length,
+              requestEventCount: listTurnRequestEvents(harness, thread.id)
+                .length,
             };
 
             return {
@@ -4508,15 +3826,10 @@ describe("public thread data routes", () => {
         },
       });
 
-      const sendResponse = await harness.app.request(
+      const sendResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${queuedMessage.id}/send`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ mode: "auto" }),
-        },
+        { body: { mode: "auto" } },
       );
 
       expect(sendResponse.status, await sendResponse.clone().text()).toBe(200);
@@ -4541,26 +3854,9 @@ describe("public thread data routes", () => {
 
   it("preserves grouped queued messages and consumes them during reprovision send", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
+      const { host, thread } = seedReprovisionErrorThread(harness, {
         path: "/tmp/grouped-queued-message-reprovision",
-        status: "error",
-        environmentProviderId: "personal-workspace",
-        environmentProviderPluginId:
-          "omnyo-plugin-environment-personal-workspace",
-        isGitRepo: false,
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
+        withPersonalWorkspace: true,
       });
 
       const firstQueuedMessage = seedQueuedMessage(harness.deps, {
@@ -4573,25 +3869,10 @@ describe("public thread data routes", () => {
         content: textInput("Second reprovision grouped message"),
       });
 
-      installFakeEnvironmentProvider({
-        id: "personal-workspace",
-        pluginId: "omnyo-plugin-environment-personal-workspace",
-        displayName: "Personal workspace",
-        requires: {
-          projectCheckout: false,
-          gitCheckout: false,
-          gitRemote: false,
-          projectless: false,
-        },
-        decide: () => ({
-          action: "ready",
-          environment: {
-            type: "host",
-            hostId: host.id,
-            path: "/tmp/grouped-queued-message-reprovision-rebuilt",
-          },
-        }),
-      });
+      installPersonalWorkspaceProvider(
+        host.id,
+        "/tmp/grouped-queued-message-reprovision-rebuilt",
+      );
       expect(
         setQueuedThreadMessageGroupBoundary({
           db: harness.db,
@@ -4605,15 +3886,10 @@ describe("public thread data routes", () => {
         }).kind,
       ).toBe("updated");
 
-      const sendResponse = await harness.app.request(
+      const sendResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${firstQueuedMessage.id}/send`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ mode: "auto" }),
-        },
+        { body: { mode: "auto" } },
       );
 
       expect(sendResponse.status, await sendResponse.clone().text()).toBe(200);
@@ -4632,17 +3908,7 @@ describe("public thread data routes", () => {
           command.type === "thread.start" && command.threadId === thread.id,
       );
 
-      const requestedEvent = harness.db
-        .select({ data: events.data })
-        .from(events)
-        .where(
-          and(
-            eq(events.threadId, thread.id),
-            eq(events.type, "client/turn/requested"),
-          ),
-        )
-        .get();
-
+      const requestedEvent = listTurnRequestEvents(harness, thread.id).at(0);
       expect(requestedEvent).toBeTruthy();
 
       const requestedData = JSON.parse(requestedEvent?.data ?? "{}") as {
@@ -4676,14 +3942,10 @@ describe("public thread data routes", () => {
   it("sends grouped queued sender messages with matching input and inputGroups", async () => {
     await withTestHarness(async (harness) => {
       const { environment, project, thread } = seedThreadFixture(harness, {
-        thread: {
-          status: "active",
-        },
+        thread: { status: "active" },
       });
 
-      const senderThread = seedThread(harness.deps, {
-        projectId: project.id,
-      });
+      const senderThread = seedThread(harness.deps, { projectId: project.id });
 
       seedThreadIdentity(harness.deps, {
         threadId: thread.id,
@@ -4691,15 +3953,11 @@ describe("public thread data routes", () => {
         providerThreadId: "provider-active-grouped-sender",
         sequence: 1,
       });
-      seedEvent(harness.deps, {
-        threadId: thread.id,
+      createTurnEventSeeder(harness, {
         environmentId: environment.id,
         providerThreadId: "provider-active-grouped-sender",
-        scope: turnScope("turn-active-grouped-sender"),
-        sequence: 2,
-        type: "turn/started",
-        data: {},
-      });
+        threadId: thread.id,
+      }).turnStarted("turn-active-grouped-sender", 2);
 
       const firstQueuedMessage = seedQueuedMessage(harness.deps, {
         threadId: thread.id,
@@ -4726,15 +3984,10 @@ describe("public thread data routes", () => {
         }).kind,
       ).toBe("updated");
 
-      const sendResponse = await harness.app.request(
+      const sendResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${thread.id}/queued-messages/${firstQueuedMessage.id}/send`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ mode: "auto" }),
-        },
+        { body: { mode: "auto" } },
       );
 
       expect(sendResponse.status, await sendResponse.clone().text()).toBe(200);
@@ -4787,19 +4040,7 @@ describe("public thread data routes", () => {
         ),
       );
 
-      const requestedEvent = harness.db
-        .select({ data: events.data })
-        .from(events)
-        .where(
-          and(
-            eq(events.threadId, thread.id),
-            eq(events.type, "client/turn/requested"),
-          ),
-        )
-        .orderBy(events.sequence)
-        .all()
-        .at(-1);
-
+      const requestedEvent = listTurnRequestEvents(harness, thread.id).at(-1);
       expect(requestedEvent).toBeTruthy();
 
       const requestedData = JSON.parse(requestedEvent?.data ?? "{}") as {
@@ -4814,39 +4055,23 @@ describe("public thread data routes", () => {
 
   it("keeps queued messages when send is attempted while a starting thread is still starting", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "host-queued-message-created-thread-send",
+      const { environment, project } = seedThreadFixture(harness, {
+        session: { id: "host-queued-message-created-thread-send" },
+        environment: { path: "/tmp/queued-message-created-thread-send" },
       });
 
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/queued-message-created-thread-send",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/queued-message-created-thread-send",
-      });
-
-      const createThreadResponse = await harness.app.request(
+      const createThreadResponse = await requestRaw(
+        harness.app,
         "/api/v1/threads",
         {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             origin: "app",
             projectId: project.id,
             providerId: "codex",
             model: "gpt-5",
             input: [{ type: "text", text: "Initial start request" }],
-            environment: {
-              type: "reuse",
-              environmentId: environment.id,
-            },
-          }),
+            environment: { type: "reuse", environmentId: environment.id },
+          },
         },
       );
 
@@ -4858,21 +4083,18 @@ describe("public thread data routes", () => {
 
       expect(createdThread.status).toBe("starting");
 
-      const createQueuedThreadMessageResponse = await harness.app.request(
+      const createQueuedThreadMessageResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${createdThread.id}/queued-messages`,
         {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
+          body: {
             input: [
               {
                 type: "text",
                 text: "Queued message follow-up while starting",
               },
             ],
-          }),
+          },
         },
       );
 
@@ -4882,15 +4104,10 @@ describe("public thread data routes", () => {
         await readJson(createQueuedThreadMessageResponse),
       );
 
-      const sendResponse = await harness.app.request(
+      const sendResponse = await requestRaw(
+        harness.app,
         `/api/v1/threads/${createdThread.id}/queued-messages/${createdQueuedMessage.id}/send`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ mode: "auto" }),
-        },
+        { body: { mode: "auto" } },
       );
 
       expect(sendResponse.status).toBe(409);
@@ -4903,15 +4120,7 @@ describe("public thread data routes", () => {
         id: createdQueuedMessage.id,
         waitingOn: JSON.stringify({ kind: "provisioning" }),
       });
-
-      const requestedEvents = harness.db
-        .select({ type: events.type })
-        .from(events)
-        .where(eq(events.threadId, createdThread.id))
-        .all()
-        .filter((event) => event.type === "client/turn/requested");
-
-      expect(requestedEvents).toHaveLength(1);
+      expect(listTurnRequestEvents(harness, createdThread.id)).toHaveLength(1);
       expect(
         harness.db
           .select({ id: queuedThreadMessages.id })
@@ -4924,25 +4133,7 @@ describe("public thread data routes", () => {
 
   it("lists thread storage files via host.list_files", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/project-source",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/project-source",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const threadStoragePath = `/tmp/omnyo-host-data/${host.id}/thread-storage/${thread.id}`;
+      const { thread, threadStoragePath } = seedThreadStorageFixture(harness);
 
       const filesPromise = harness.app.request(
         `/api/v1/threads/${thread.id}/thread-storage/files?query=notes`,
@@ -4982,23 +4173,8 @@ describe("public thread data routes", () => {
 
   it("resolves thread storage location without a host filesystem command", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/project-source",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/project-source",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
+      const { host, thread, threadStoragePath } =
+        seedThreadStorageFixture(harness);
 
       const response = await harness.app.request(
         `/api/v1/threads/${thread.id}/thread-storage/location`,
@@ -5009,32 +4185,14 @@ describe("public thread data routes", () => {
         threadStorageLocationResponseSchema.parse(await readJson(response)),
       ).toEqual({
         hostId: host.id,
-        storageRootPath: `/tmp/omnyo-host-data/${host.id}/thread-storage/${thread.id}`,
+        storageRootPath: threadStoragePath,
       });
     });
   });
 
   it("lists thread storage paths via host.list_paths", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/project-source",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/project-source",
-      });
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-      });
-
-      const threadStoragePath = `/tmp/omnyo-host-data/${host.id}/thread-storage/${thread.id}`;
+      const { thread, threadStoragePath } = seedThreadStorageFixture(harness);
 
       const pathsPromise = harness.app.request(
         `/api/v1/threads/${thread.id}/thread-storage/paths?query=notes&includeFiles=true&includeDirectories=true`,
@@ -5056,44 +4214,32 @@ describe("public thread data routes", () => {
         includeHidden: false,
         excludeNames: expect.arrayContaining(["node_modules"]),
       });
+
+      const paths = [
+        {
+          kind: "directory" as const,
+          path: "notes",
+          name: "notes",
+          score: 100,
+          positions: [0, 1, 2, 3, 4],
+        },
+        {
+          kind: "file" as const,
+          path: "notes/plan.md",
+          name: "plan.md",
+          score: 75,
+          positions: [0, 1, 2, 3, 4],
+        },
+      ];
+
       await reportQueuedCommandSuccess(harness, pathsCommand, {
-        paths: [
-          {
-            kind: "directory",
-            path: "notes",
-            name: "notes",
-            score: 100,
-            positions: [0, 1, 2, 3, 4],
-          },
-          {
-            kind: "file",
-            path: "notes/plan.md",
-            name: "plan.md",
-            score: 75,
-            positions: [0, 1, 2, 3, 4],
-          },
-        ],
+        paths,
         truncated: false,
       });
       const pathsResponse = await pathsPromise;
       expect(pathsResponse.status).toBe(200);
       await expect(readJson(pathsResponse)).resolves.toEqual({
-        paths: [
-          {
-            kind: "directory",
-            path: "notes",
-            name: "notes",
-            score: 100,
-            positions: [0, 1, 2, 3, 4],
-          },
-          {
-            kind: "file",
-            path: "notes/plan.md",
-            name: "plan.md",
-            score: 75,
-            positions: [0, 1, 2, 3, 4],
-          },
-        ],
+        paths,
         truncated: false,
         storageRootPath: threadStoragePath,
       });
@@ -5102,37 +4248,18 @@ describe("public thread data routes", () => {
 
   it("lists thread storage files without requiring a ready environment", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps);
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-        path: "/tmp/project-source",
-      });
-
-      const environment = seedEnvironment(harness.deps, {
-        hostId: host.id,
-        projectId: project.id,
-        path: "/tmp/project-source",
-        status: "provisioning",
-      });
+      const { environment, thread, threadStoragePath } =
+        seedThreadStorageFixture(
+          harness,
+          { status: "provisioning" },
+          { status: "starting" },
+        );
 
       harness.db
         .update(environments)
-        .set({
-          path: null,
-          status: "provisioning",
-          updatedAt: Date.now(),
-        })
+        .set({ path: null, status: "provisioning", updatedAt: Date.now() })
         .where(eq(environments.id, environment.id))
         .run();
-
-      const thread = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        status: "starting",
-      });
-
-      const threadStoragePath = `/tmp/omnyo-host-data/${host.id}/thread-storage/${thread.id}`;
 
       const filesPromise = harness.app.request(
         `/api/v1/threads/${thread.id}/thread-storage/files`,

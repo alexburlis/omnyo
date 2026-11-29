@@ -1399,24 +1399,27 @@ export function ThreadDetailPromptArea({
       clearCurrentDraft = false,
       pendingTranscript?: () => Promise<string>,
     ) => {
+      const rejectProgrammaticSubmit = (message?: string | unknown) => {
+        sendReservation?.cancel();
+        capturedUploads?.restore();
+
+        if (!clearCurrentDraft) restoreFailedDraft(submittedDraft);
+
+        if (message !== undefined) {
+          throw message instanceof Error ? message : new Error(String(message));
+        }
+      };
+
       let heldWait: ExpectedPluginWait | undefined;
 
       try {
         heldWait = expectedPluginWait(submitOptions, pluginSubmission);
       } catch (hintError) {
-        sendReservation?.cancel();
-        capturedUploads?.restore();
-
-        if (!clearCurrentDraft) restoreFailedDraft(submittedDraft);
-        throw hintError;
+        rejectProgrammaticSubmit(hintError);
       }
 
       if (shouldHideComposer) {
-        sendReservation?.cancel();
-        capturedUploads?.restore();
-
-        if (!clearCurrentDraft) restoreFailedDraft(submittedDraft);
-        throw new Error("This thread is read-only.");
+        rejectProgrammaticSubmit("This thread is read-only.");
       }
 
       if (isHandoffSelection) {

@@ -56,17 +56,12 @@ interface BuildAttachmentItemsArgs {
   mentions: readonly PromptTextMention[];
 }
 
-interface ProjectAttachmentHrefArgs {
-  path: string;
-  projectId: string | undefined;
-}
-
 const INTERACTIVE_ATTACHMENT_PILL_CLASS = `cursor-pointer hover:bg-state-hover ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`;
 
-function projectAttachmentHref({
-  path,
-  projectId,
-}: ProjectAttachmentHrefArgs): string | null {
+function projectAttachmentHref(
+  path: string,
+  projectId: string | undefined,
+): string | null {
   if (!projectId || !isProjectAttachmentPath({ path })) {
     return null;
   }
@@ -234,7 +229,7 @@ export function ConversationAttachments({
               </span>
             );
 
-            const attachmentHref = projectAttachmentHref({ path, projectId });
+            const attachmentHref = projectAttachmentHref(path, projectId);
 
             if (attachmentHref && openAttachment && projectId) {
               return (

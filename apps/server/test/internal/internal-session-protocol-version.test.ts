@@ -34,6 +34,7 @@ describe("internal session protocol version", () => {
       isDevelopment: false,
       errorReportingDsn: "https://public@sentry.example.invalid/1",
     });
+
     let socket: WebSocket | undefined;
 
     try {

@@ -132,14 +132,6 @@ interface PendingOlderPageRequest {
   historySnapshot: string | undefined;
 }
 
-interface ReconcileLoadedTimelinePagesArgs {
-  current: LoadedTimelineState;
-  latestTimeline: ThreadTimelineResponse | undefined;
-  pages: ThreadTimelineVisitedPage[];
-  surfaceKey: string;
-  ranges?: MountedTimelineRange[];
-}
-
 function isStaleTimelinePaginationCursorError(error: Error): boolean {
   return (
     error instanceof OmnyoHttpError &&
@@ -194,16 +186,13 @@ function loadedTimelineFromPages({
   });
 }
 
-function reconcileLoadedTimelinePages({
-  current,
-  latestTimeline,
-  pages,
-  surfaceKey,
-  ranges,
-}: ReconcileLoadedTimelinePagesArgs): Pick<
-  LoadedTimelineTracker,
-  "loaded" | "pages" | "ranges"
-> {
+function reconcileLoadedTimelinePages(
+  current: LoadedTimelineState,
+  latestTimeline: ThreadTimelineResponse | undefined,
+  pages: ThreadTimelineVisitedPage[],
+  surfaceKey: string,
+  ranges?: MountedTimelineRange[],
+): Pick<LoadedTimelineTracker, "loaded" | "pages" | "ranges"> {
   if (!latestTimeline) {
     return {
       loaded: buildEmptyLoadedTimelineState(surfaceKey),
@@ -252,11 +241,11 @@ function reconcileLoadedTimelinePages({
     );
   }
 
-  const merged = mergeLoadedTimelineWithLatestAfterHeadAppend({
+  const merged = mergeLoadedTimelineWithLatestAfterHeadAppend(
     current,
     latestTimeline,
     surfaceKey,
-  });
+  );
 
   const mergedRowsById = new Map(merged.rows.map((row) => [row.id, row]));
 
@@ -334,15 +323,11 @@ function loadedFromMountedRanges(
   };
 }
 
-function mergeLoadedTimelineWithLatestAfterHeadAppend({
-  current,
-  latestTimeline,
-  surfaceKey,
-}: {
-  current: LoadedTimelineState;
-  latestTimeline: ThreadTimelineResponse;
-  surfaceKey: string;
-}): LoadedTimelineState {
+function mergeLoadedTimelineWithLatestAfterHeadAppend(
+  current: LoadedTimelineState,
+  latestTimeline: ThreadTimelineResponse,
+  surfaceKey: string,
+): LoadedTimelineState {
   const latestHistorySnapshot = latestTimeline.timelinePage.historySnapshot;
 
   const latestWindowStart =
@@ -578,14 +563,14 @@ export function useThreadTimelineController({
           })
         : null;
 
-      const reconciled = reconcileLoadedTimelinePages({
-        current: restored
+      const reconciled = reconcileLoadedTimelinePages(
+        restored
           ? loadedTimelineFromPages(restored)
           : buildEmptyLoadedTimelineState(surfaceKey),
         latestTimeline,
-        pages: restored?.pages ?? [],
+        restored?.pages ?? [],
         surfaceKey,
-      });
+      );
 
       return {
         historyGeneration,
@@ -616,14 +601,14 @@ export function useThreadTimelineController({
           })
         : null;
 
-    const reconciled = reconcileLoadedTimelinePages({
-      current: restored
+    const reconciled = reconcileLoadedTimelinePages(
+      restored
         ? loadedTimelineFromPages(restored)
         : buildEmptyLoadedTimelineState(surfaceKey),
       latestTimeline,
-      pages: restored?.pages ?? [],
+      restored?.pages ?? [],
       surfaceKey,
-    });
+    );
 
     loadedTimeline = reconciled.loaded;
     currentTracker = {
@@ -643,15 +628,13 @@ export function useThreadTimelineController({
           })
         : null;
 
-    const reconciled = reconcileLoadedTimelinePages({
-      current: restored
-        ? loadedTimelineFromPages(restored)
-        : currentTracker.loaded,
+    const reconciled = reconcileLoadedTimelinePages(
+      restored ? loadedTimelineFromPages(restored) : currentTracker.loaded,
       latestTimeline,
-      pages: restored?.pages ?? currentTracker.pages,
+      restored?.pages ?? currentTracker.pages,
       surfaceKey,
-      ranges: restored ? undefined : currentTracker.ranges,
-    });
+      restored ? undefined : currentTracker.ranges,
+    );
 
     loadedTimeline = reconciled.loaded;
 

@@ -111,14 +111,6 @@ interface GeneratedConversationCollapsedPreview {
   wasCapped: boolean;
 }
 
-interface TimelineTitleSegmentArgs {
-  em: boolean;
-  link: TimelineTitleSegment["link"] | null;
-  shimmer: boolean;
-  text: string;
-  truncate: boolean;
-}
-
 interface GeneratedConversationTitleArgs {
   sourceKind: GeneratedConversationSourceKind;
   sourceName: string;
@@ -181,13 +173,13 @@ export function generatedConversationCollapsedPreview(
   };
 }
 
-function timelineTitleSegment({
-  em,
-  link,
-  shimmer,
-  text,
-  truncate,
-}: TimelineTitleSegmentArgs): TimelineTitleSegment {
+function timelineTitleSegment(
+  text: string,
+  em: boolean,
+  link: TimelineTitleSegment["link"] | null,
+  shimmer: boolean,
+  truncate: boolean,
+): TimelineTitleSegment {
   const segment: TimelineTitleSegment = {
     em,
     shimmer,
@@ -203,36 +195,24 @@ function timelineTitleSegment({
 }
 
 function verbSegment(text: string): TimelineTitleSegment {
-  return timelineTitleSegment({
-    em: false,
-    link: null,
-    shimmer: false,
-    text,
-    truncate: false,
-  });
+  return timelineTitleSegment(text, false, null, false, false);
 }
 
 function subjectSegment(
   text: string,
   threadId: string | null,
 ): TimelineTitleSegment {
-  return timelineTitleSegment({
-    em: true,
-    link: threadId === null ? null : { kind: "thread", threadId },
-    shimmer: false,
+  return timelineTitleSegment(
     text,
-    truncate: true,
-  });
+    true,
+    threadId === null ? null : { kind: "thread", threadId },
+    false,
+    true,
+  );
 }
 
 const SYSTEM_MESSAGE_FALLBACK_SEGMENTS: TimelineTitleSegment[] = [
-  timelineTitleSegment({
-    em: false,
-    link: null,
-    shimmer: false,
-    text: "System Message",
-    truncate: true,
-  }),
+  timelineTitleSegment("System Message", false, null, false, true),
 ];
 
 function threadSubjectTitleSegments(
@@ -317,20 +297,8 @@ export function generatedConversationTitle({
   const segments: TimelineTitleSegment[] =
     sourceKind === "agent" || sourceKind === "agent-recipient"
       ? [
-          timelineTitleSegment({
-            em: false,
-            link: null,
-            shimmer: false,
-            text: agentLeadIn,
-            truncate: false,
-          }),
-          timelineTitleSegment({
-            em: true,
-            link: sourceLink,
-            shimmer: false,
-            text: sourceName,
-            truncate: true,
-          }),
+          timelineTitleSegment(agentLeadIn, false, null, false, false),
+          timelineTitleSegment(sourceName, true, sourceLink, false, true),
         ]
       : sourceKind === "automation"
         ? [verbSegment("Automation")]

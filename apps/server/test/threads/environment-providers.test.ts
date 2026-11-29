@@ -25,7 +25,6 @@ import {
   listEnvironments,
   listEvents,
   listProjectSourcesByProjectIds,
-  setProjectGitRemoteUrlIfMissing,
   updateHost,
 } from "@omnyo/db";
 import { PERSONAL_PROJECT_ID, type JsonValue } from "@omnyo/domain";
@@ -78,6 +77,7 @@ import {
   installEnvironmentTarget as installTarget,
   installEnvironmentTargets as installTargets,
   seedEnvironmentTargetFixture as seedTargetFixture,
+  seedGitRemoteProject,
 } from "../helpers/provider-fixture.js";
 import type { TestAppHarness } from "../helpers/test-app.js";
 import { withTestHarness } from "../helpers/test-app.js";
@@ -93,6 +93,120 @@ const CONTAINER_INPUTS = z.object({
   cpus: z.number().int().positive().default(2),
 });
 
+function gitInspection(
+  checkout:
+    | { kind: "unknown"; reason: string }
+    | { kind: "unborn"; branchName: string }
+    | { kind: "branch"; branchName: string; headSha: string },
+  overrides: {
+    defaultBranch?: string | null;
+    defaultBranchRelation?:
+      | "diverged"
+      | "equal"
+      | "local-ahead"
+      | "local-behind"
+      | "unknown"
+      | null;
+    originDefaultBranch?: string | null;
+  } = {},
+) {
+  return {
+    checkout,
+    defaultBranch: overrides.defaultBranch ?? null,
+    defaultBranchRelation: overrides.defaultBranchRelation ?? null,
+    isWorktree: false,
+    hasUncommittedChanges: false,
+    operation: { kind: "none" as const },
+    originDefaultBranch: overrides.originDefaultBranch ?? null,
+  };
+}
+
+function createCompositionThread(
+  harness: TestAppHarness,
+  projectId: string,
+  environment: Parameters<typeof createThreadFromRequest>[1]["environment"] = {
+    type: "provider",
+    environmentProviderId: "test-sandbox",
+    inputs: null,
+  },
+) {
+  return createThreadFromRequest(harness.deps, {
+    environment,
+    projectId,
+    input: textInput("Create it"),
+    origin: "app",
+    providerId: "codex",
+    model: "requested-model",
+    startedOnBehalfOf: null,
+  });
+}
+
+async function createTargetFailure(
+  harness: TestAppHarness,
+  args: Parameters<typeof createTargetThread>[1],
+): Promise<ApiError> {
+  const failed = await createTargetThread(harness, args).then(
+    () => null,
+    (error: unknown) => error,
+  );
+
+  expect(failed).toBeInstanceOf(ApiError);
+
+  return failed as ApiError;
+}
+
+async function waitForAttachCommand(
+  harness: TestAppHarness,
+  predicate: (
+    command: Extract<
+      Awaited<ReturnType<typeof waitForQueuedCommand>>["command"],
+      { type: "environment.attach" }
+    >,
+  ) => boolean = () => true,
+) {
+  const queued = await waitForQueuedCommand(
+    harness,
+    (candidate) =>
+      candidate.command.type === "environment.attach" &&
+      predicate(candidate.command),
+  );
+
+  if (queued.command.type !== "environment.attach") {
+    throw new Error("Expected environment.attach command");
+  }
+
+  return queued as typeof queued & { command: typeof queued.command };
+}
+
+function installUnimplementedEmitter(
+  onUnarchived?: (threadId: string) => void,
+) {
+  const noop = () => {};
+
+  setPluginThreadEventEmitter({
+    emitThreadEvents: noop,
+    emitTerminalInput: noop,
+    emitHostDeleted: noop,
+    emitEnvironmentRemoved: noop,
+    emitThreadCreated: noop,
+    emitThreadActive: noop,
+    emitThreadIdle: noop,
+    emitThreadFailed: noop,
+    emitThreadArchived: noop,
+    emitThreadUnarchived: (thread) => {
+      onUnarchived?.(thread.id);
+    },
+    emitThreadParentChanged: noop,
+    emitThreadMaintenance: noop,
+    emitThreadDeleted: noop,
+    emitMessageQueued: noop,
+    emitMessageDispatched: noop,
+    emitMessageCancelled: noop,
+    emitInteractionPending: noop,
+    emitTurnFailed: () => 0,
+  });
+}
+
 afterEach(() => {
   clearAllThreadProvisionSchedules();
   setPluginEnvironmentProviderBridge(undefined);
@@ -103,19 +217,9 @@ afterEach(() => {
 describe("machine and environment provider composition", () => {
   it("shows a machine bootstrap failure in the provisioning transcript", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "composition-bootstrap-failure",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      setProjectGitRemoteUrlIfMissing(
-        harness.db,
-        harness.hub,
-        project.id,
-        "https://example.test/project.git",
+      const { project } = seedGitRemoteProject(
+        harness,
+        "composition-bootstrap-failure",
       );
 
       const message =
@@ -129,19 +233,7 @@ describe("machine and environment provider composition", () => {
         return { status: "failed", message };
       });
 
-      const thread = await createThreadFromRequest(harness.deps, {
-        environment: {
-          type: "provider",
-          environmentProviderId: "test-sandbox",
-          inputs: null,
-        },
-        projectId: project.id,
-        input: textInput("Create it"),
-        origin: "app",
-        providerId: "codex",
-        model: "requested-model",
-        startedOnBehalfOf: null,
-      });
+      const thread = await createCompositionThread(harness, project.id);
 
       await expect
         .poll(() => getThread(harness.db, thread.id)?.status)
@@ -171,20 +263,7 @@ describe("machine and environment provider composition", () => {
 
   it("validates composition machine inputs and passes the parsed value to create", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "composition-inputs",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      setProjectGitRemoteUrlIfMissing(
-        harness.db,
-        harness.hub,
-        project.id,
-        "https://example.test/project.git",
-      );
+      const { project } = seedGitRemoteProject(harness, "composition-inputs");
 
       const create = vi.fn(
         async (_context: PluginMachineProviderCreateContext) => ({
@@ -198,23 +277,15 @@ describe("machine and environment provider composition", () => {
         z.object({ imageId: z.string().trim().min(1) }),
       );
 
-      await createThreadFromRequest(harness.deps, {
-        environment: {
-          type: "provider",
-          environmentProviderId: "test-sandbox",
-          machine: {
-            type: "new",
-            machineProviderId: "test-machine",
-            inputs: { imageId: "  im-custom  " },
-          },
-          inputs: null,
+      await createCompositionThread(harness, project.id, {
+        type: "provider",
+        environmentProviderId: "test-sandbox",
+        machine: {
+          type: "new",
+          machineProviderId: "test-machine",
+          inputs: { imageId: "  im-custom  " },
         },
-        projectId: project.id,
-        input: textInput("Create it"),
-        origin: "app",
-        providerId: "codex",
-        model: "requested-model",
-        startedOnBehalfOf: null,
+        inputs: null,
       });
       await expect
         .poll(() => create.mock.calls[0]?.[0].inputs)
@@ -224,20 +295,7 @@ describe("machine and environment provider composition", () => {
 
   it("passes null machine inputs when a composition omits machine", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "composition-default",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      setProjectGitRemoteUrlIfMissing(
-        harness.db,
-        harness.hub,
-        project.id,
-        "https://example.test/project.git",
-      );
+      const { project } = seedGitRemoteProject(harness, "composition-default");
 
       const create = vi.fn(
         async (_context: PluginMachineProviderCreateContext) => ({
@@ -248,39 +306,14 @@ describe("machine and environment provider composition", () => {
 
       installCompositionMachine(create);
 
-      await createThreadFromRequest(harness.deps, {
-        environment: {
-          type: "provider",
-          environmentProviderId: "test-sandbox",
-          inputs: null,
-        },
-        projectId: project.id,
-        input: textInput("Create it"),
-        origin: "app",
-        providerId: "codex",
-        model: "requested-model",
-        startedOnBehalfOf: null,
-      });
+      await createCompositionThread(harness, project.id);
       await expect.poll(() => create.mock.calls[0]?.[0].inputs).toBeNull();
     });
   });
 
   it("refuses a composition request with the wrong machine provider before allocating", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "composition-wrong",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      setProjectGitRemoteUrlIfMissing(
-        harness.db,
-        harness.hub,
-        project.id,
-        "https://example.test/project.git",
-      );
+      const { project } = seedGitRemoteProject(harness, "composition-wrong");
 
       const create = vi.fn(async () => ({
         status: "created" as const,
@@ -291,23 +324,15 @@ describe("machine and environment provider composition", () => {
       installCompositionMachine(create);
 
       await expect(
-        createThreadFromRequest(harness.deps, {
-          environment: {
-            type: "provider",
-            environmentProviderId: "test-sandbox",
-            machine: {
-              type: "new",
-              machineProviderId: "other-machine",
-              inputs: null,
-            },
+        createCompositionThread(harness, project.id, {
+          type: "provider",
+          environmentProviderId: "test-sandbox",
+          machine: {
+            type: "new",
+            machineProviderId: "other-machine",
             inputs: null,
           },
-          projectId: project.id,
-          input: textInput("Do not allocate"),
-          origin: "app",
-          providerId: "codex",
-          model: "requested-model",
-          startedOnBehalfOf: null,
+          inputs: null,
         }),
       ).rejects.toThrow("must select that provider");
       expect(create).not.toHaveBeenCalled();
@@ -316,20 +341,11 @@ describe("machine and environment provider composition", () => {
 
   it("creates the environment before its machine and cleans up after machine failure", async () => {
     await withTestHarness(async (harness) => {
-      const { host } = seedHostSession(harness.deps, {
-        id: "composition-environment-first",
-      });
-
-      const { project } = seedProjectWithSource(harness.deps, {
-        hostId: host.id,
-      });
-
-      setProjectGitRemoteUrlIfMissing(
-        harness.db,
-        harness.hub,
-        project.id,
-        "https://example.test/project.git",
+      const { project } = seedGitRemoteProject(
+        harness,
+        "composition-environment-first",
       );
+
       const started = createDeferredPromise<void>();
       const release = createDeferredPromise<void>();
 
@@ -1037,15 +1053,8 @@ describe("environment providers are asked inside provisioning", () => {
         projectId: project.id,
       });
 
-      const queued = await waitForQueuedCommand(
-        harness,
-        (candidate) => candidate.command.type === "environment.attach",
-      );
-
-      if (queued.command.type !== "environment.attach") {
-        throw new Error("Expected environment.attach command");
-      }
-
+      expect(created.id).toBeTruthy();
+      const queued = await waitForAttachCommand(harness);
       const environmentId = queued.command.environmentId;
 
       const thread = getThread(harness.db, created.id);
@@ -1102,15 +1111,8 @@ describe("environment providers are asked inside provisioning", () => {
         projectId: project.id,
       });
 
-      const queued = await waitForQueuedCommand(
-        harness,
-        (candidate) => candidate.command.type === "environment.attach",
-      );
-
-      if (queued.command.type !== "environment.attach") {
-        throw new Error("Expected environment.attach command");
-      }
-
+      expect(created.id).toBeTruthy();
+      const queued = await waitForAttachCommand(harness);
       const environmentId = queued.command.environmentId;
 
       await reportQueuedCommandError(harness, queued, {
@@ -1444,19 +1446,14 @@ describe("environment providers are asked inside provisioning", () => {
       registerTestHostRpcCapture(harness, {
         hostId: host.id,
         sessionId: session.id,
-        gitSourceInspectionResult: {
-          isWorktree: false,
-          checkout: {
-            kind: "branch",
-            branchName: "release",
-            headSha: "def456",
+        gitSourceInspectionResult: gitInspection(
+          { kind: "branch", branchName: "release", headSha: "def456" },
+          {
+            defaultBranch: "main",
+            defaultBranchRelation: "local-ahead",
+            originDefaultBranch: "origin/main",
           },
-          defaultBranch: "main",
-          defaultBranchRelation: "local-ahead",
-          hasUncommittedChanges: false,
-          operation: { kind: "none" },
-          originDefaultBranch: "origin/main",
-        },
+        ),
         onInspectGitSource: (command) => {
           inspected.push(command.path);
         },
@@ -1520,19 +1517,18 @@ describe("environment providers are asked inside provisioning", () => {
         registerTestHostRpcCapture(harness, {
           hostId: host.id,
           sessionId: session.id,
-          gitSourceInspectionResult: {
-            isWorktree: false,
-            checkout: {
+          gitSourceInspectionResult: gitInspection(
+            {
               kind: "branch",
               branchName: "omnyo/next-thread",
               headSha: "def456",
             },
-            defaultBranch: "main",
-            defaultBranchRelation: "local-ahead",
-            hasUncommittedChanges: false,
-            operation: { kind: "none" },
-            originDefaultBranch: "origin/main",
-          },
+            {
+              defaultBranch: "main",
+              defaultBranchRelation: "local-ahead",
+              originDefaultBranch: "origin/main",
+            },
+          ),
         });
         installTarget({
           provision: () => ({
@@ -1690,17 +1686,13 @@ describe("environment providers are asked inside provisioning", () => {
       installTarget(null);
       const { project } = seedTargetFixture(harness, "host-target-missing");
 
-      const failed = await createTargetThread(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
-      }).then(
-        () => null,
-        (error: unknown) => error,
-      );
+      });
 
-      expect(failed).toBeInstanceOf(ApiError);
-      expect((failed as ApiError).status).toBe(400);
-      expect((failed as ApiError).body.code).toBe("invalid_request");
-      expect((failed as ApiError).message).toBe("unknown environment provider");
+      expect(failed.status).toBe(400);
+      expect(failed.body.code).toBe("invalid_request");
+      expect(failed.message).toBe("unknown environment provider");
       expect(scheduledEnvironmentProviderAskCount()).toBe(0);
     });
   });
@@ -1719,17 +1711,14 @@ describe("environment providers are asked inside provisioning", () => {
         id: "host-target-bare",
       });
 
-      const failed = await createTargetThread(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
         hostId: bare.id,
-      }).then(
-        () => null,
-        (error: unknown) => error,
-      );
+      });
 
-      expect(failed).toBeInstanceOf(ApiError);
-      expect((failed as ApiError).body.code).toBe("invalid_request");
-      expect((failed as ApiError).message).toContain("No project source");
+      expect(failed.status).toBe(409);
+      expect(failed.body.code).toBe("invalid_request");
+      expect(failed.message).toContain("No project source");
     });
   });
 
@@ -1743,16 +1732,13 @@ describe("environment providers are asked inside provisioning", () => {
       ]);
       const { project } = seedTargetFixture(harness, "host-target-projectless");
 
-      const failed = await createTargetThread(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
-      }).then(
-        () => null,
-        (error: unknown) => error,
-      );
+      });
 
-      expect(failed).toBeInstanceOf(ApiError);
-      expect((failed as ApiError).body.code).toBe("invalid_request");
-      expect((failed as ApiError).message).toContain("no project");
+      expect(failed.status).toBe(400);
+      expect(failed.body.code).toBe("invalid_request");
+      expect(failed.message).toContain("no project");
     });
   });
 
@@ -1764,19 +1750,11 @@ describe("environment providers are asked inside provisioning", () => {
       });
       const { project } = seedTargetFixture(harness, "host-target-no-remote");
 
-      const failed = await createTargetThread(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
-      }).then(
-        () => null,
-        (error: unknown) => error,
-      );
+      });
 
-      expect(failed).toBeInstanceOf(ApiError);
-
-      if (!(failed instanceof ApiError)) {
-        throw new Error("expected provider selection to be rejected");
-      }
-
+      expect(failed.status).toBe(409);
       expect(failed.body.code).toBe("environment_provider_rejected");
       expect(failed.message).toContain("has no git remote");
     });
@@ -1797,31 +1775,18 @@ describe("environment providers are asked inside provisioning", () => {
       registerTestHostRpcCapture(harness, {
         hostId: host.id,
         sessionId: session.id,
-        gitSourceInspectionResult: {
-          checkout: { kind: "unborn", branchName: "main" },
-          defaultBranch: null,
-          defaultBranchRelation: null,
-          isWorktree: false,
-          hasUncommittedChanges: false,
-          operation: { kind: "none" },
-          originDefaultBranch: null,
-        },
+        gitSourceInspectionResult: gitInspection({
+          kind: "unborn",
+          branchName: "main",
+        }),
       });
 
-      const failed = await createTargetThread(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
         hostId: host.id,
-      }).then(
-        () => null,
-        (error: unknown) => error,
-      );
+      });
 
-      expect(failed).toBeInstanceOf(ApiError);
-
-      if (!(failed instanceof ApiError)) {
-        throw new Error("expected provider selection to be rejected");
-      }
-
+      expect(failed.status).toBe(409);
       expect(failed.body.code).toBe("environment_provider_rejected");
       expect(failed.message).toContain("no usable git branch");
     });
@@ -1911,20 +1876,6 @@ describe("provider validate at create time", () => {
     });
   });
 
-  async function createFailure(
-    harness: TestAppHarness,
-    args: Parameters<typeof createTargetThread>[1],
-  ): Promise<ApiError> {
-    const failed = await createTargetThread(harness, args).then(
-      () => null,
-      (error: unknown) => error,
-    );
-
-    expect(failed).toBeInstanceOf(ApiError);
-
-    return failed as ApiError;
-  }
-
   it("checks only the selected provider's availability before creating rows", async () => {
     await withTestHarness(async (harness) => {
       const availability = vi.fn(() => ({
@@ -1950,7 +1901,7 @@ describe("provider validate at create time", () => {
 
       const environmentsBefore = listEnvironments(harness.db, {}).length;
 
-      const failed = await createFailure(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
         hostId: host.id,
       });
@@ -1989,7 +1940,10 @@ describe("provider validate at create time", () => {
         "host-target-availability-error",
       );
 
-      const failed = await createFailure(harness, { projectId: project.id });
+      const failed = await createTargetFailure(harness, {
+        projectId: project.id,
+      });
+
       expect(failed.status).toBe(502);
       expect(failed.body.code).toBe("environment_provider_failed");
       expect(failed.message).toContain(`Plugin "${PLUGIN_ID}"`);
@@ -2019,7 +1973,7 @@ describe("provider validate at create time", () => {
 
       const before = listEnvironments(harness.db, {}).length;
 
-      const failed = await createFailure(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
         hostId: host.id,
       });
@@ -2085,7 +2039,10 @@ describe("provider validate at create time", () => {
         "host-target-validate-shape",
       );
 
-      const failed = await createFailure(harness, { projectId: project.id });
+      const failed = await createTargetFailure(harness, {
+        projectId: project.id,
+      });
+
       expect(failed.status).toBe(502);
       expect(failed.body.code).toBe("environment_provider_failed");
       expect(failed.message).toContain(`plugin "${PLUGIN_ID}"`);
@@ -2107,7 +2064,10 @@ describe("provider validate at create time", () => {
         "host-target-validate-throw",
       );
 
-      const failed = await createFailure(harness, { projectId: project.id });
+      const failed = await createTargetFailure(harness, {
+        projectId: project.id,
+      });
+
       expect(failed.status).toBe(502);
       expect(failed.body.code).toBe("environment_provider_failed");
       expect(failed.message).toContain(`plugin "${PLUGIN_ID}"`);
@@ -2117,20 +2077,6 @@ describe("provider validate at create time", () => {
 });
 
 describe("provider inputs are parsed at create time", () => {
-  async function createFailure(
-    harness: TestAppHarness,
-    args: Parameters<typeof createTargetThread>[1],
-  ): Promise<ApiError> {
-    const failed = await createTargetThread(harness, args).then(
-      () => null,
-      (error: unknown) => error,
-    );
-
-    expect(failed).toBeInstanceOf(ApiError);
-
-    return failed as ApiError;
-  }
-
   it("refuses malformed inputs with the provider and the issues named, before any row exists", async () => {
     await withTestHarness(async (harness) => {
       const asks: TestEnvironmentProviderContext[] = [];
@@ -2145,7 +2091,7 @@ describe("provider inputs are parsed at create time", () => {
       const { project } = seedTargetFixture(harness, "host-target-bad-inputs");
       const before = listEnvironments(harness.db, {}).length;
 
-      const failed = await createFailure(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
         inputs: { image: "", cpus: "many" },
       });
@@ -2168,7 +2114,11 @@ describe("provider inputs are parsed at create time", () => {
         provision: () => ({ action: "wait", reason: "…" }),
       });
       const { project } = seedTargetFixture(harness, "host-target-no-inputs");
-      const failed = await createFailure(harness, { projectId: project.id });
+
+      const failed = await createTargetFailure(harness, {
+        projectId: project.id,
+      });
+
       expect(failed.status).toBe(400);
       expect(failed.body.code).toBe("invalid_request");
       expect(failed.message).toContain("needs inputs");
@@ -2184,7 +2134,7 @@ describe("provider inputs are parsed at create time", () => {
         "host-target-unexpected-inputs",
       );
 
-      const failed = await createFailure(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
         inputs: { image: "img" },
       });
@@ -2205,7 +2155,7 @@ describe("provider inputs are parsed at create time", () => {
       });
       const { project } = seedTargetFixture(harness, "host-target-throwing");
 
-      const failed = await createFailure(harness, {
+      const failed = await createTargetFailure(harness, {
         projectId: project.id,
         inputs: { image: "img" },
       });
@@ -2297,11 +2247,11 @@ describe("provider inputs are parsed at create time", () => {
 
 describe("environment provider listing", () => {
   async function listProviders(harness: TestAppHarness, query: string) {
-    const response = await harness.app.request(
-      `/api/v1/system/environment-providers?${query}`,
-    );
-
-    return (await readJson(response)) as {
+    return (await readJson(
+      await harness.app.request(
+        `/api/v1/system/environment-providers?${query}`,
+      ),
+    )) as {
       providers: Array<{
         id: string;
         availability: unknown;
@@ -2519,22 +2469,16 @@ describe("environment provider listing", () => {
         registerTestHostRpcCapture(harness, {
           hostId: host.id,
           sessionId: session.id,
-          gitSourceInspectionResult: {
-            checkout: { kind: "unknown", reason: "not a git repository" },
-            defaultBranch: null,
-            defaultBranchRelation: null,
-            isWorktree: false,
-            hasUncommittedChanges: false,
-            operation: { kind: "none" },
-            originDefaultBranch: null,
-          },
+          gitSourceInspectionResult: gitInspection({
+            kind: "unknown",
+            reason: "not a git repository",
+          }),
         });
         const hostId = requirement === "host" ? "missing-host" : host.id;
 
-        const body = await readJson(
-          await harness.app.request(
-            `/api/v1/system/environment-providers?projectId=${project.id}&hostId=${hostId}`,
-          ),
+        const body = await listProviders(
+          harness,
+          `projectId=${project.id}&hostId=${hostId}`,
         );
 
         expect(body).toEqual({ providers: [] });
@@ -2566,15 +2510,10 @@ describe("environment provider listing", () => {
         hostId: host.id,
         sessionId: session.id,
         onInspectGitSource: inspect,
-        gitSourceInspectionResult: {
-          checkout: { kind: "unknown", reason: "not a git repository" },
-          defaultBranch: null,
-          defaultBranchRelation: null,
-          isWorktree: false,
-          hasUncommittedChanges: false,
-          operation: { kind: "none" },
-          originDefaultBranch: null,
-        },
+        gitSourceInspectionResult: gitInspection({
+          kind: "unknown",
+          reason: "not a git repository",
+        }),
       });
 
       const first = await listProviders(
@@ -2825,22 +2764,17 @@ describe("a provider-produced environment over its life", () => {
         inputs: { image: "img" },
       });
 
-      const queued = await waitForQueuedCommand(
+      const queued = await waitForAttachCommand(
         harness,
-        (candidate) =>
-          candidate.command.type === "environment.attach" &&
-          candidate.command.initiator?.threadId === created.id,
+        (command) => command.initiator?.threadId === created.id,
       );
 
-      if (queued.command.type !== "environment.attach")
-        throw new Error("Expected environment.attach command");
       await reportQueuedCommandSuccess(harness, queued, {
         path: queued.command.path,
         isGitRepo: true,
         isWorktree: true,
         branchName: "feature",
         defaultBranch: "main",
-        transcript: [],
       });
       await vi.waitFor(() =>
         expect(getThread(harness.db, created.id)?.environmentId).not.toBeNull(),
@@ -2943,22 +2877,17 @@ describe("a provider-produced environment over its life", () => {
         inputs: { image: "img" },
       });
 
-      const queued = await waitForQueuedCommand(
+      const queued = await waitForAttachCommand(
         harness,
-        (candidate) =>
-          candidate.command.type === "environment.attach" &&
-          candidate.command.path === "/tmp/environment-providers-merge-base",
+        (command) => command.path === "/tmp/environment-providers-merge-base",
       );
 
-      if (queued.command.type !== "environment.attach")
-        throw new Error("Expected environment.attach command");
       await reportQueuedCommandSuccess(harness, queued, {
         path: queued.command.path,
         isGitRepo: true,
         isWorktree: true,
         branchName: "feature",
         defaultBranch: "main",
-        transcript: [],
       });
       await vi.waitFor(() => {
         const environmentId = getThread(harness.db, created.id)?.environmentId;
@@ -3061,28 +2990,7 @@ describe("a provider-produced environment over its life", () => {
   it("fires thread.unarchived and dispatches provider unarchive when a thread comes back", async () => {
     await withTestHarness(async (harness) => {
       const unarchived: string[] = [];
-      setPluginThreadEventEmitter({
-        emitThreadEvents: () => {},
-        emitTerminalInput: () => {},
-        emitHostDeleted: () => {},
-        emitEnvironmentRemoved: () => {},
-        emitThreadCreated: () => {},
-        emitThreadActive: () => {},
-        emitThreadIdle: () => {},
-        emitThreadFailed: () => {},
-        emitThreadArchived: () => {},
-        emitThreadUnarchived: (thread) => {
-          unarchived.push(thread.id);
-        },
-        emitThreadParentChanged: () => {},
-        emitThreadMaintenance: () => {},
-        emitThreadDeleted: () => {},
-        emitMessageQueued: () => {},
-        emitMessageDispatched: () => {},
-        emitMessageCancelled: () => {},
-        emitInteractionPending: () => {},
-        emitTurnFailed: () => 0,
-      });
+      installUnimplementedEmitter((threadId) => unarchived.push(threadId));
 
       try {
         const { environment, host, project, session } = seedTargetFixture(

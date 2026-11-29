@@ -148,7 +148,6 @@ export function useFollowUpComposerController({
 
   return {
     editFocusNonce,
-    setEditFocusNonce,
     focusInlineQueuedComposer,
     inlineEditingQueuedMessage,
     inlineEditingQueuedMessageRef,
@@ -156,8 +155,6 @@ export function useFollowUpComposerController({
     updateInlineQueuedMessage,
     dismissInlineQueuedMessageEditor,
     beginEditQueuedMessage,
-    queuedMessageDraftSession,
-    inlineDraftSessionRef,
     promptDraft,
     currentPromptDraft,
     currentPromptDraftInput,

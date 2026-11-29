@@ -268,6 +268,79 @@ function pendingUntilAbort(signal: AbortSignal): Promise<never> {
   });
 }
 
+function updateEnvRow(
+  harness: TestAppHarness,
+  id: string,
+  values: Partial<typeof environments.$inferInsert>,
+) {
+  harness.db
+    .update(environments)
+    .set(values)
+    .where(eq(environments.id, id))
+    .run();
+}
+
+function updateThreadRow(
+  harness: TestAppHarness,
+  id: string,
+  values: Partial<typeof threads.$inferInsert>,
+) {
+  harness.db.update(threads).set(values).where(eq(threads.id, id)).run();
+}
+
+async function loadRealEnvironmentProvider(
+  pluginId: string,
+  pluginDir: string,
+  providerId: string,
+  options: Omit<
+    NonNullable<Parameters<typeof createFakePluginHost>[0]>,
+    "pluginId"
+  > = {},
+  registerBridge = true,
+) {
+  const fake = createFakePluginHost({ pluginId, ...options });
+
+  const module = z
+    .object({
+      default: z.custom<(api: PluginApi) => Promise<void>>(
+        (value) => typeof value === "function",
+      ),
+    })
+    .parse(
+      await import(
+        new URL(
+          `../../../../../plugins/${pluginDir}/server.ts`,
+          import.meta.url,
+        ).href
+      ),
+    );
+
+  await module.default(fake.api);
+
+  const provider =
+    fake.harness.registrations.environmentProviders.get(providerId);
+
+  if (provider === undefined) {
+    throw new Error(`Missing provider ${providerId}`);
+  }
+
+  const record = { pluginId, provider };
+
+  if (registerBridge) {
+    setPluginEnvironmentProviderBridge({
+      listEnvironmentProviders: () => [record],
+      getEnvironmentProvider: (id) => (id === provider.id ? record : undefined),
+      invokeProvider: async (_id, _label, run) => ({
+        ok: true,
+        value: await run(),
+      }),
+      decisionTimeoutMs: 10_000,
+    });
+  }
+
+  return { fake, provider, record };
+}
+
 afterEach(() => {
   vi.useRealTimers();
   setPluginEnvironmentProviderBridge(undefined);
@@ -627,11 +700,7 @@ describe("core environment orchestration", () => {
         fixture.ask();
         await fixture.settled();
         const target = getEnvironment(harness.db, fixture.row().id)!;
-        harness.db
-          .update(environments)
-          .set({ status: "ready" })
-          .where(eq(environments.id, target.id))
-          .run();
+        updateEnvRow(harness, target.id, { status: "ready" });
 
         const current = createEnvironment(harness.db, harness.hub, {
           projectId: fixture.context.project.id,
@@ -847,11 +916,7 @@ describe("core environment orchestration", () => {
       updateThread(harness.db, harness.hub, fixture.thread.id, {
         environmentId,
       });
-      harness.db
-        .update(threads)
-        .set({ status: "active" })
-        .where(eq(threads.id, fixture.thread.id))
-        .run();
+      updateThreadRow(harness, fixture.thread.id, { status: "active" });
       expect(getEnvironment(harness.db, environmentId)?.path).toBe(
         "/tmp/project",
       );
@@ -868,62 +933,46 @@ describe("core environment orchestration", () => {
           .map((row) => row.id),
       ).toContain(environmentId);
 
-      const fake = createFakePluginHost({
-        pluginId: "environment-project-checkout",
-        sdk: {
-          environments: {
-            list: async (filters) => {
-              if (filters?.hostId === undefined || filters.path === undefined)
-                throw new Error("Missing host/path filter");
+      const { provider } = await loadRealEnvironmentProvider(
+        "environment-project-checkout",
+        "environment-project-checkout",
+        "project-checkout",
+        {
+          sdk: {
+            environments: {
+              list: async (filters) => {
+                if (filters?.hostId === undefined || filters.path === undefined)
+                  throw new Error("Missing host/path filter");
 
-              const response = await harness.app.request(
-                `/api/v1/environments?${new URLSearchParams({ hostId: filters.hostId, path: filters.path })}`,
-              );
+                const response = await harness.app.request(
+                  `/api/v1/environments?${new URLSearchParams({ hostId: filters.hostId, path: filters.path })}`,
+                );
 
-              expect(response.status).toBe(200);
+                expect(response.status).toBe(200);
 
-              return response.json();
+                return response.json();
+              },
             },
-          },
-          threads: {
-            list: async (filters) => {
-              if (filters?.environmentId === undefined)
-                throw new Error("Missing environment filter");
+            threads: {
+              list: async (filters) => {
+                if (filters?.environmentId === undefined)
+                  throw new Error("Missing environment filter");
 
-              const response = await harness.app.request(
-                `/api/v1/threads?${new URLSearchParams({ environmentId: filters.environmentId })}`,
-              );
+                const response = await harness.app.request(
+                  `/api/v1/threads?${new URLSearchParams({ environmentId: filters.environmentId })}`,
+                );
 
-              expect(response.status).toBe(200);
+                expect(response.status).toBe(200);
 
-              return response.json();
+                return response.json();
+              },
             },
           },
         },
-      });
+        false,
+      );
 
-      const module = z
-        .object({
-          default: z.custom<(api: PluginApi) => Promise<void>>(
-            (value) => typeof value === "function",
-          ),
-        })
-        .parse(
-          await import(
-            new URL(
-              "../../../../../plugins/environment-project-checkout/server.ts",
-              import.meta.url,
-            ).href
-          ),
-        );
-
-      await module.default(fake.api);
-
-      const provider =
-        fake.harness.registrations.environmentProviders.get("project-checkout");
-
-      if (provider?.validate === null || provider === undefined)
-        throw new Error("Missing checkout provider");
+      if (provider.validate === null) throw new Error("Missing validate");
       expect(
         await provider.validate({
           ...fixture.context,
@@ -951,60 +1000,35 @@ describe("core environment orchestration", () => {
 
       const switched: string[] = [];
 
-      const fake = createFakePluginHost({
-        pluginId: "environment-project-checkout",
-        sdk: { environments: { list: () => [] }, threads: { list: () => [] } },
-        experimental_callHostRpc: async ({ input }) => {
-          const parsed = z
-            .object({
-              path: z.string(),
-              branch: z.object({ name: z.string() }),
-            })
-            .parse(input);
+      const { record } = await loadRealEnvironmentProvider(
+        "environment-project-checkout",
+        "environment-project-checkout",
+        "project-checkout",
+        {
+          sdk: {
+            environments: { list: () => [] },
+            threads: { list: () => [] },
+          },
+          experimental_callHostRpc: async ({ input }) => {
+            const parsed = z
+              .object({
+                path: z.string(),
+                branch: z.object({ name: z.string() }),
+              })
+              .parse(input);
 
-          switched.push(parsed.branch.name);
-          await gate;
+            switched.push(parsed.branch.name);
+            await gate;
 
-          return {
-            status: "attached",
-            path: parsed.path,
-            branchName: parsed.branch.name,
-            mergeBaseBranch: null,
-          };
+            return {
+              status: "attached",
+              path: parsed.path,
+              branchName: parsed.branch.name,
+              mergeBaseBranch: null,
+            };
+          },
         },
-      });
-
-      const module = z
-        .object({
-          default: z.custom<(api: PluginApi) => Promise<void>>(
-            (value) => typeof value === "function",
-          ),
-        })
-        .parse(
-          await import(
-            new URL(
-              "../../../../../plugins/environment-project-checkout/server.ts",
-              import.meta.url,
-            ).href
-          ),
-        );
-
-      await module.default(fake.api);
-
-      const provider =
-        fake.harness.registrations.environmentProviders.get("project-checkout");
-
-      if (provider === undefined) throw new Error("Missing checkout provider");
-      const record = { pluginId: "environment-project-checkout", provider };
-      setPluginEnvironmentProviderBridge({
-        listEnvironmentProviders: () => [record],
-        getEnvironmentProvider: () => record,
-        invokeProvider: async (_id, _label, run) => ({
-          ok: true,
-          value: await run(),
-        }),
-        decisionTimeoutMs: 10_000,
-      });
+      );
 
       const second = seedThread(harness.deps, {
         projectId: fixture.context.project.id,
@@ -1676,42 +1700,11 @@ describe("core environment orchestration", () => {
         path,
       });
 
-      const fake = createFakePluginHost({
-        pluginId: "environment-project-checkout",
-      });
-
-      const module = z
-        .object({
-          default: z.custom<(api: PluginApi) => Promise<void>>(
-            (value) => typeof value === "function",
-          ),
-        })
-        .parse(
-          await import(
-            new URL(
-              "../../../../../plugins/environment-project-checkout/server.ts",
-              import.meta.url,
-            ).href
-          ),
-        );
-
-      await module.default(fake.api);
-
-      const provider =
-        fake.harness.registrations.environmentProviders.get("project-checkout");
-
-      if (provider === undefined) throw new Error("Missing checkout provider");
-      const record = { pluginId: "environment-project-checkout", provider };
-      setPluginEnvironmentProviderBridge({
-        listEnvironmentProviders: () => [record],
-        getEnvironmentProvider: (id) =>
-          id === provider.id ? record : undefined,
-        invokeProvider: async (_id, _label, run) => ({
-          ok: true,
-          value: await run(),
-        }),
-        decisionTimeoutMs: 10_000,
-      });
+      const { fake, provider, record } = await loadRealEnvironmentProvider(
+        "environment-project-checkout",
+        "environment-project-checkout",
+        "project-checkout",
+      );
 
       const environment = seedEnvironment(harness.deps, {
         hostId: host.id,
@@ -1728,11 +1721,7 @@ describe("core environment orchestration", () => {
         environmentId: environment.id,
       });
 
-      harness.db
-        .update(threads)
-        .set({ archivedAt: Date.now() })
-        .where(eq(threads.id, thread.id))
-        .run();
+      updateThreadRow(harness, thread.id, { archivedAt: Date.now() });
       expect(toEnvironmentResponse(harness.db, environment)).toMatchObject({
         managed: false,
         workspaceProvisionType: "unmanaged",
@@ -2432,42 +2421,28 @@ it("keeps a shared workspace ready when its preparing owner cancels before attac
 
 it("serializes concurrent branchless checkout attaches until the first thread is bound", async () =>
   withTestHarness(async (harness) => {
-    const fake = createFakePluginHost({
-      pluginId: "environment-project-checkout",
-      experimental_callHostRpc: (call) => {
-        if (call.method !== "attach") throw new Error("Unexpected host call");
+    const { fake, provider } = await loadRealEnvironmentProvider(
+      "environment-project-checkout",
+      "environment-project-checkout",
+      "project-checkout",
+      {
+        experimental_callHostRpc: (call) => {
+          if (call.method !== "attach") {
+            throw new Error("Unexpected host call");
+          }
 
-        return {
-          status: "attached",
-          path: "/tmp/project",
-          branchName: "main",
-          mergeBaseBranch: null,
-        };
+          return {
+            status: "attached",
+            path: "/tmp/project",
+            branchName: "main",
+            mergeBaseBranch: null,
+          };
+        },
       },
-    });
+      false,
+    );
 
     try {
-      const module = z
-        .object({
-          default: z.custom<(api: PluginApi) => Promise<void>>(
-            (value) => typeof value === "function",
-          ),
-        })
-        .parse(
-          await import(
-            new URL(
-              "../../../../../plugins/environment-project-checkout/server.ts",
-              import.meta.url,
-            ).href
-          ),
-        );
-
-      await module.default(fake.api);
-
-      const provider =
-        fake.harness.registrations.environmentProviders.get("project-checkout");
-
-      if (!provider) throw new Error("Missing checkout provider");
       let claimAttempts = 0;
       let competingClaim = () => {};
 
@@ -3072,49 +3047,19 @@ describe("worktree adoption cleanup", () => {
       withTestHarness(async (harness) => {
         const fixture = setup(harness);
 
-        const fake = createFakePluginHost({
-          pluginId: "environment-git-worktree",
-          experimental_callHostRpc: async ({ method }) => {
-            if (method !== "remove")
-              throw new Error(`Unexpected host operation: ${method}`);
+        const { fake, record } = await loadRealEnvironmentProvider(
+          "environment-git-worktree",
+          "environment-git-worktree",
+          "git-worktree",
+          {
+            experimental_callHostRpc: async ({ method }) => {
+              if (method !== "remove")
+                throw new Error(`Unexpected host operation: ${method}`);
 
-            return { status: "removed" };
+              return { status: "removed" };
+            },
           },
-        });
-
-        const module = z
-          .object({
-            default: z.custom<(api: PluginApi) => Promise<void>>(
-              (value) => typeof value === "function",
-            ),
-          })
-          .parse(
-            await import(
-              new URL(
-                "../../../../../plugins/environment-git-worktree/server.ts",
-                import.meta.url,
-              ).href
-            ),
-          );
-
-        await module.default(fake.api);
-
-        const provider =
-          fake.harness.registrations.environmentProviders.get("git-worktree");
-
-        if (provider === undefined)
-          throw new Error("Missing worktree provider");
-        const record = { pluginId: "environment-git-worktree", provider };
-        setPluginEnvironmentProviderBridge({
-          listEnvironmentProviders: () => [record],
-          getEnvironmentProvider: (id) =>
-            id === provider.id ? record : undefined,
-          invokeProvider: async (_id, _label, run) => ({
-            ok: true,
-            value: await run(),
-          }),
-          decisionTimeoutMs: 10_000,
-        });
+        );
 
         const existing = seedEnvironment(harness.deps, {
           projectId: fixture.context.project.id,
@@ -3127,14 +3072,10 @@ describe("worktree adoption cleanup", () => {
           mergeBaseBranch: "release",
         });
 
-        harness.db
-          .update(environments)
-          .set({
-            resource: owned ? null : { adopted: true },
-            retireAt: Date.now() - 1,
-          })
-          .where(eq(environments.id, existing.id))
-          .run();
+        updateEnvRow(harness, existing.id, {
+          resource: owned ? null : { adopted: true },
+          retireAt: Date.now() - 1,
+        });
 
         const placement = await resolveThreadEnvironmentPlacement(
           harness.deps,

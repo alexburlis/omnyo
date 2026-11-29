@@ -18,13 +18,6 @@ export interface TerminalOutputBlockProps {
   streaming: boolean;
 }
 
-interface TerminalScrollContentKeyArgs {
-  commandLine: string;
-  exitCode: number | null;
-  metadataLines: readonly string[];
-  output: string;
-}
-
 const ANSI_THEME_COLORS: Record<number, string> = {
   0: "var(--ansi-0)",
   1: "var(--ansi-1)",
@@ -94,12 +87,12 @@ function stringLengthSum(values: readonly string[]): number {
   return length;
 }
 
-function terminalScrollContentKey({
-  commandLine,
-  exitCode,
-  metadataLines,
-  output,
-}: TerminalScrollContentKeyArgs): string {
+function terminalScrollContentKey(
+  commandLine: string,
+  exitCode: number | null,
+  metadataLines: readonly string[],
+  output: string,
+): string {
   return [
     commandLine.length,
     stringLengthSum(metadataLines),
@@ -131,12 +124,12 @@ export function TerminalOutputBlock({
     [output],
   );
 
-  const outputContentKey = terminalScrollContentKey({
+  const outputContentKey = terminalScrollContentKey(
     commandLine,
     exitCode,
     metadataLines,
     output,
-  });
+  );
 
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">

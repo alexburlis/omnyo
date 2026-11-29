@@ -248,6 +248,35 @@ function openPicker(): void {
   showAllModels();
 }
 
+function favoriteOf(
+  model: string,
+  reasoningLevel: string,
+  serviceTier = "default",
+  providerId = "codex",
+): ModelPickerFavorite {
+  return { providerId, model, reasoningLevel, serviceTier };
+}
+
+const codexWithTiers = makeProviderInfo({
+  id: "codex",
+  displayName: "Codex",
+  capabilities: { supportsServiceTier: true },
+});
+
+function stubAnimationFrames() {
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    frames.push(callback);
+
+    return frames.length;
+  });
+
+  return () => {
+    act(() => frames.splice(0).forEach((callback) => callback(0)));
+    act(() => frames.splice(0).forEach((callback) => callback(16)));
+  };
+}
+
 function renderPicker({
   onSelectedProviderChange = vi.fn(),
   onModelChange = vi.fn(),
@@ -942,14 +971,7 @@ describe("ModelReasoningPicker", () => {
     renderPicker({
       compact: true,
       modelOptions: manyCodexModels,
-      favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-5.5",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-      ],
+      favorites: [favoriteOf("gpt-5.5", "medium")],
     });
 
     openFavorites();
@@ -1180,12 +1202,7 @@ describe("ModelReasoningPicker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add to favorites" }));
 
     expect(store.get(modelPickerFavoritesAtom)).toEqual([
-      {
-        providerId: "codex",
-        model: "gpt-5.5",
-        reasoningLevel: "medium",
-        serviceTier: "default",
-      },
+      favoriteOf("gpt-5.5", "medium"),
     ]);
 
     const remove = screen.getByRole("button", {
@@ -1226,12 +1243,7 @@ describe("ModelReasoningPicker", () => {
       screen.getByRole("button", { name: "Favorite 5.5 at High" }),
     );
     expect(store.get(modelPickerFavoritesAtom)).toEqual([
-      {
-        providerId: "codex",
-        model: "gpt-5.5",
-        reasoningLevel: "high",
-        serviceTier: "default",
-      },
+      favoriteOf("gpt-5.5", "high"),
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -1264,12 +1276,7 @@ describe("ModelReasoningPicker", () => {
       );
     });
     expect(store.get(modelPickerFavoritesAtom)).toEqual([
-      {
-        providerId: "codex",
-        model: "gpt-5.5",
-        reasoningLevel: "high",
-        serviceTier: "default",
-      },
+      favoriteOf("gpt-5.5", "high"),
     ]);
 
     const marked = screen.getByRole("button", {
@@ -1318,12 +1325,7 @@ describe("ModelReasoningPicker", () => {
     );
 
     expect(store.get(modelPickerFavoritesAtom)).toEqual([
-      {
-        providerId: "codex",
-        model: "gpt-5.2",
-        reasoningLevel: "high",
-        serviceTier: "default",
-      },
+      favoriteOf("gpt-5.2", "high"),
     ]);
   });
 
@@ -1348,12 +1350,7 @@ describe("ModelReasoningPicker", () => {
     );
 
     expect(store.get(modelPickerFavoritesAtom)).toEqual([
-      {
-        providerId: "codex",
-        model: "gpt-5.5",
-        reasoningLevel: "medium",
-        serviceTier: "default",
-      },
+      favoriteOf("gpt-5.5", "medium"),
     ]);
     expect(
       screen
@@ -1429,19 +1426,8 @@ describe("ModelReasoningPicker", () => {
   });
 
   it("removes a favorite from the favorites rows by right-click", async () => {
-    const gpt52High: ModelPickerFavorite = {
-      providerId: "codex",
-      model: "gpt-5.2",
-      reasoningLevel: "high",
-      serviceTier: "default",
-    };
-
-    const gpt55Medium: ModelPickerFavorite = {
-      providerId: "codex",
-      model: "gpt-5.5",
-      reasoningLevel: "medium",
-      serviceTier: "default",
-    };
+    const gpt52High = favoriteOf("gpt-5.2", "high");
+    const gpt55Medium = favoriteOf("gpt-5.5", "medium");
 
     const { store, onSelectionChange } = renderPicker({
       modelOptions: [
@@ -1474,12 +1460,8 @@ describe("ModelReasoningPicker", () => {
   it("offers no add from the right-click menu once favorites are full", async () => {
     const full = Array.from(
       { length: MODEL_PICKER_FAVORITES_MAX },
-      (_, index): ModelPickerFavorite => ({
-        providerId: "claude-code",
-        model: `claude-extra-${index}`,
-        reasoningLevel: "medium",
-        serviceTier: "default",
-      }),
+      (_, index) =>
+        favoriteOf(`claude-extra-${index}`, "medium", "default", "claude-code"),
     );
 
     const { store } = renderPicker({ favorites: full });
@@ -1534,18 +1516,8 @@ describe("ModelReasoningPicker", () => {
     );
 
     expect(store.get(modelPickerFavoritesAtom)).toEqual([
-      {
-        providerId: "claude-code",
-        model: "opus",
-        reasoningLevel: "high",
-        serviceTier: "default",
-      },
-      {
-        providerId: "claude-code",
-        model: "sonnet",
-        reasoningLevel: "high",
-        serviceTier: "default",
-      },
+      favoriteOf("opus", "high", "default", "claude-code"),
+      favoriteOf("sonnet", "high", "default", "claude-code"),
     ]);
 
     for (const name of ["Favorite Opus at High", "Favorite Sonnet at High"]) {
@@ -1604,18 +1576,8 @@ describe("ModelReasoningPicker", () => {
   it("shows an unavailable favorite with its reason and never applies it", () => {
     const { onSelectionChange } = renderPicker({
       favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-9",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-        {
-          providerId: "claude-code",
-          model: "claude-opus-4-7",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
+        favoriteOf("gpt-9", "medium"),
+        favoriteOf("claude-opus-4-7", "medium", "default", "claude-code"),
       ],
     });
 
@@ -1632,30 +1594,17 @@ describe("ModelReasoningPicker", () => {
       screen.getByRole("button", { name: "Switch to Claude Opus 4.7, Medium" }),
     );
 
-    expect(onSelectionChange).toHaveBeenCalledExactlyOnceWith({
-      providerId: "claude-code",
-      model: "claude-opus-4-7",
-      reasoningLevel: "medium",
-      serviceTier: "default",
-    });
+    expect(onSelectionChange).toHaveBeenCalledExactlyOnceWith(
+      favoriteOf("claude-opus-4-7", "medium", "default", "claude-code"),
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("overlays an unavailable favorite's reason only while that chip has focus", () => {
     renderPicker({
       favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-9",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-        {
-          providerId: "claude-code",
-          model: "claude-opus-4-7",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
+        favoriteOf("gpt-9", "medium"),
+        favoriteOf("claude-opus-4-7", "medium", "default", "claude-code"),
       ],
     });
 
@@ -1689,27 +1638,14 @@ describe("ModelReasoningPicker", () => {
   });
 
   it("compact: keeps an unavailable favorite's reason inline inside the favorites rows", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frames.push(callback);
-
-      return frames.length;
-    });
+    const flushFrames = stubAnimationFrames();
     renderPicker({
       compact: true,
-      favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-9",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-      ],
+      favorites: [favoriteOf("gpt-9", "medium")],
     });
 
     openPicker();
-    act(() => frames.splice(0).forEach((callback) => callback(0)));
-    act(() => frames.splice(0).forEach((callback) => callback(16)));
+    flushFrames();
 
     const missing = screen.getByTitle("Not on this machine").closest("button");
 
@@ -1728,16 +1664,6 @@ describe("ModelReasoningPicker", () => {
   });
 
   it("starts on the current favorite and moves through favorites rows by keyboard before committing with Enter", () => {
-    const favoriteOf = (
-      model: string,
-      reasoningLevel: string,
-    ): ModelPickerFavorite => ({
-      providerId: "codex",
-      model,
-      reasoningLevel,
-      serviceTier: "default",
-    });
-
     const { onSelectionChange, onReasoningChange } = renderPicker({
       modelOptions: [
         modelRow("gpt-5.5", "GPT-5.5", { reasoningOptions: codexLadder }),
@@ -1798,16 +1724,6 @@ describe("ModelReasoningPicker", () => {
   });
 
   it("applies a favorites row's closest favorite when its name is clicked", () => {
-    const favoriteOf = (
-      model: string,
-      reasoningLevel: string,
-    ): ModelPickerFavorite => ({
-      providerId: "codex",
-      model,
-      reasoningLevel,
-      serviceTier: "default",
-    });
-
     const { onSelectionChange } = renderPicker({
       modelOptions: [
         modelRow("gpt-5.5", "GPT-5.5", { reasoningOptions: codexLadder }),
@@ -1841,14 +1757,7 @@ describe("ModelReasoningPicker", () => {
   it("keeps favorites rows in the favorites view and out of All models search", () => {
     renderPicker({
       modelOptions: manyCodexModels,
-      favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-5.2",
-          reasoningLevel: "high",
-          serviceTier: "default",
-        },
-      ],
+      favorites: [favoriteOf("gpt-5.2", "high")],
     });
 
     openFavorites();
@@ -2066,19 +1975,13 @@ describe("ModelReasoningPicker", () => {
   });
 
   it("resets retained mobile browse state after the drawer closes", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frames.push(callback);
-
-      return frames.length;
-    });
+    const flushFrames = stubAnimationFrames();
     renderPicker({ compact: true, modelOptions: manyCodexModels });
 
     const trigger = getTrigger();
 
     fireEvent.click(trigger);
-    act(() => frames.splice(0).forEach((callback) => callback(0)));
-    act(() => frames.splice(0).forEach((callback) => callback(16)));
+    flushFrames();
 
     const search = screen.getByPlaceholderText(
       "Search models",
@@ -2128,12 +2031,7 @@ describe("ModelReasoningPicker", () => {
   });
 
   it("compact: keeps the speed control outside the scrollable model grid", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frames.push(callback);
-
-      return frames.length;
-    });
+    const flushFrames = stubAnimationFrames();
     renderPicker({
       compact: true,
       modelOptions: manyCodexModels,
@@ -2142,8 +2040,7 @@ describe("ModelReasoningPicker", () => {
     });
 
     openPicker();
-    act(() => frames.splice(0).forEach((callback) => callback(0)));
-    act(() => frames.splice(0).forEach((callback) => callback(16)));
+    flushFrames();
 
     const modelGrid = screen.getByRole("grid", { name: "Models" });
 
@@ -2193,14 +2090,7 @@ describe("ModelReasoningPicker", () => {
   it("explains a provider's account notice once in Favorites and under its All models header", () => {
     renderPicker({
       modelOptions: manyCodexModels,
-      favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-5.5",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-      ],
+      favorites: [favoriteOf("gpt-5.5", "medium")],
       modelNotice: {
         providerId: "codex",
         message: "OpenAI used up",
@@ -2235,14 +2125,7 @@ describe("ModelReasoningPicker", () => {
   it("keeps another provider's notice out of Favorites unless one of its models is a favorite", () => {
     renderPicker({
       modelOptions: manyCodexModels,
-      favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-5.5",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-      ],
+      favorites: [favoriteOf("gpt-5.5", "medium")],
       alternateModelNotice: {
         providerId: "claude-code",
         message: "claude@ used up",
@@ -2267,14 +2150,7 @@ describe("ModelReasoningPicker", () => {
   it("drops a notice once its reset time has passed", () => {
     renderPicker({
       modelOptions: manyCodexModels,
-      favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-5.5",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-      ],
+      favorites: [favoriteOf("gpt-5.5", "medium")],
       modelNotice: {
         providerId: "codex",
         message: "OpenAI used up",
@@ -2290,14 +2166,7 @@ describe("ModelReasoningPicker", () => {
   it("opens on favorites, moves typing into a focused All models search, and steps back on Escape", () => {
     renderPicker({
       modelOptions: manyCodexModels,
-      favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-5.5",
-          reasoningLevel: "medium",
-          serviceTier: "default",
-        },
-      ],
+      favorites: [favoriteOf("gpt-5.5", "medium")],
     });
     openFavorites();
 
@@ -2406,12 +2275,7 @@ describe("ModelReasoningPicker", () => {
   });
 
   it("centres a hidden selected row once the compact drawer realizes its content", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frames.push(callback);
-
-      return frames.length;
-    });
+    const flushFrames = stubAnimationFrames();
 
     const selectedRowKey = "codex\0sonnet-in-codex";
 
@@ -2446,8 +2310,7 @@ describe("ModelReasoningPicker", () => {
 
     expect(document.querySelector("[data-model-matrix-row]")).toBeNull();
 
-    act(() => frames.splice(0).forEach((callback) => callback(0)));
-    act(() => frames.splice(0).forEach((callback) => callback(16)));
+    flushFrames();
     showAllModels();
 
     const grid = screen.getByRole("grid", { name: "Models" });
@@ -2617,12 +2480,7 @@ describe("ModelReasoningPicker", () => {
   });
 
   it("compact: renders a hidden row's efforts only while the keyboard cursor is on it", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frames.push(callback);
-
-      return frames.length;
-    });
+    const flushFrames = stubAnimationFrames();
     renderPicker({
       compact: true,
       modelOptions: [
@@ -2633,8 +2491,7 @@ describe("ModelReasoningPicker", () => {
     });
 
     openPicker();
-    act(() => frames.splice(0).forEach((callback) => callback(0)));
-    act(() => frames.splice(0).forEach((callback) => callback(16)));
+    flushFrames();
     showAllModels();
 
     const efforts = (model: string) =>
@@ -2707,28 +2564,22 @@ describe("ModelReasoningPicker", () => {
 describe("ModelReasoningPicker favorites switcher", () => {
   beforeAll(() => ModelReasoningMenu.preload());
 
-  const current: ModelPickerFavorite = {
-    providerId: "codex",
-    model: "gpt-5.5",
-    reasoningLevel: "medium",
-    serviceTier: "default",
-  };
+  const current = favoriteOf("gpt-5.5", "medium");
+  const gptHigh = favoriteOf("gpt-5.5", "high");
 
-  const gptHigh: ModelPickerFavorite = { ...current, reasoningLevel: "high" };
+  const opus = favoriteOf(
+    "claude-opus-4-7",
+    "medium",
+    "default",
+    "claude-code",
+  );
 
-  const opus: ModelPickerFavorite = {
-    providerId: "claude-code",
-    model: "claude-opus-4-7",
-    reasoningLevel: "medium",
-    serviceTier: "default",
-  };
-
-  const sonnetHigh: ModelPickerFavorite = {
-    providerId: "claude-code",
-    model: "claude-sonnet-4-6",
-    reasoningLevel: "high",
-    serviceTier: "default",
-  };
+  const sonnetHigh = favoriteOf(
+    "claude-sonnet-4-6",
+    "high",
+    "default",
+    "claude-code",
+  );
 
   const claudeModels = [
     availableModel({
@@ -2995,12 +2846,7 @@ describe("ModelReasoningPicker favorites switcher", () => {
   });
 
   it("offers favorites that start a new chat as chips after the in-place groups and as favorites rows", async () => {
-    const gpt52High: ModelPickerFavorite = {
-      providerId: "codex",
-      model: "gpt-5.2",
-      reasoningLevel: "high",
-      serviceTier: "default",
-    };
+    const gpt52High = favoriteOf("gpt-5.2", "high");
 
     const { onSelectionChange } = renderPicker({
       modelOptions: [
@@ -3120,11 +2966,7 @@ describe("ModelReasoningPicker favorites switcher", () => {
     const fast = { id: "fast", label: "Fast" };
 
     const tiers = {
-      alternateProvider: makeProviderInfo({
-        id: "codex",
-        displayName: "Codex",
-        capabilities: { supportsServiceTier: true },
-      }),
+      alternateProvider: codexWithTiers,
       modelOptions: [
         modelRow("gpt-5.5", "GPT-5.5", { serviceTierOptions: [fast] }),
       ],
@@ -3211,14 +3053,7 @@ describe("ModelReasoningPicker favorites switcher", () => {
         modelRow("gpt-5.5", "GPT-5.5"),
         modelRow("gpt-5.2", "GPT-5.2"),
       ],
-      favorites: [
-        {
-          providerId: "codex",
-          model: "gpt-5.2",
-          reasoningLevel: "high",
-          serviceTier: "default",
-        },
-      ],
+      favorites: [favoriteOf("gpt-5.2", "high")],
       showFavoriteChips: true,
     });
 
@@ -3245,12 +3080,8 @@ describe("ModelReasoningPicker favorites switcher", () => {
   it("refuses the star with a reason once favorites are full", async () => {
     const full = Array.from(
       { length: MODEL_PICKER_FAVORITES_MAX },
-      (_, index): ModelPickerFavorite => ({
-        providerId: "claude-code",
-        model: `claude-extra-${index}`,
-        reasoningLevel: "medium",
-        serviceTier: "default",
-      }),
+      (_, index) =>
+        favoriteOf(`claude-extra-${index}`, "medium", "default", "claude-code"),
     );
 
     const { store } = renderPicker({
@@ -3719,11 +3550,7 @@ describe("ModelReasoningPicker service tiers and options", () => {
     async (showFavoriteChips) => {
       renderPicker({
         allowFastServiceTier: false,
-        alternateProvider: makeProviderInfo({
-          id: "codex",
-          displayName: "Codex",
-          capabilities: { supportsServiceTier: true },
-        }),
+        alternateProvider: codexWithTiers,
         modelOptions: [
           modelRow("gpt-5.5", "GPT-5.5", { serviceTierOptions: [fast] }),
         ],
@@ -3778,12 +3605,6 @@ describe("ModelReasoningPicker service tiers and options", () => {
     ).toBeNull();
   });
 
-  const codexWithTiers = makeProviderInfo({
-    id: "codex",
-    displayName: "Codex",
-    capabilities: { supportsServiceTier: true },
-  });
-
   it("puts the ⚡ toggle beside the model button when there is no switcher", () => {
     const { onServiceTierChange } = renderPicker({
       serviceTierOptions: [fast, ultrafast],
@@ -3802,12 +3623,7 @@ describe("ModelReasoningPicker service tiers and options", () => {
   });
 
   it("keeps a default-tier favorite current and starred while Fast is on", () => {
-    const solMedium: ModelPickerFavorite = {
-      providerId: "codex",
-      model: "gpt-5.5",
-      reasoningLevel: "medium",
-      serviceTier: "default",
-    };
+    const solMedium = favoriteOf("gpt-5.5", "medium");
 
     const { store } = renderPicker({
       alternateProvider: codexWithTiers,
@@ -3846,17 +3662,6 @@ describe("ModelReasoningPicker service tiers and options", () => {
   });
 
   it("keeps the current tier when a cell or a default-tier favorite commits and applies a pinned tier", () => {
-    const favoriteOf = (
-      model: string,
-      reasoningLevel: string,
-      serviceTier = "default",
-    ): ModelPickerFavorite => ({
-      providerId: "codex",
-      model,
-      reasoningLevel,
-      serviceTier,
-    });
-
     const pick = (name: string) => {
       openFavorites();
       fireEvent.click(
