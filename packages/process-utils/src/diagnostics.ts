@@ -38,10 +38,36 @@ interface SafeProcessDiagnosticError {
   truncationReason?: "cycle" | "depth";
 }
 
-interface AbortDeadlineSite {
+export interface AbortDeadlineSite {
   source: string;
   line: number;
   column: number;
+  delayMs?: number;
+}
+
+const ABORT_DEADLINE_SITES_KEY = Symbol.for(
+  "omnyo.processDiagnostics.abortDeadlineSites",
+);
+
+function getAbortDeadlineSites(): WeakMap<DOMException, AbortDeadlineSite> {
+  const existing: unknown = Reflect.get(globalThis, ABORT_DEADLINE_SITES_KEY);
+
+  if (existing instanceof WeakMap) {
+    return existing as WeakMap<DOMException, AbortDeadlineSite>;
+  }
+
+  const created = new WeakMap<DOMException, AbortDeadlineSite>();
+  Reflect.set(globalThis, ABORT_DEADLINE_SITES_KEY, created);
+
+  return created;
+}
+
+export function readAbortDeadlineSite(
+  error: unknown,
+): AbortDeadlineSite | undefined {
+  return error instanceof DOMException
+    ? getAbortDeadlineSites().get(error)
+    : undefined;
 }
 
 interface UncaughtExceptionDiagnostic {
@@ -232,6 +258,9 @@ function trackAbortDeadlines(sites: WeakMap<DOMException, AbortDeadlineSite>) {
       source: describeDeadlineSource(caller.scriptName),
       line: caller.lineNumber,
       column: caller.columnNumber,
+      ...(Number.isFinite(delay) && delay >= 0
+        ? { delayMs: Math.round(delay) }
+        : {}),
     };
 
     const dispatch = signal.dispatchEvent;
@@ -269,7 +298,7 @@ export function installSafeProcessDiagnostics(
   options: InstallSafeProcessDiagnosticsOptions,
 ): () => void {
   mkdirSync(options.logsDir, { recursive: true });
-  const deadlineSites = new WeakMap<DOMException, AbortDeadlineSite>();
+  const deadlineSites = getAbortDeadlineSites();
 
   const stopTracking = options.trackAbortDeadlines
     ? trackAbortDeadlines(deadlineSites)

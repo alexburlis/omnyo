@@ -311,9 +311,58 @@ it.each([true, undefined, false])(
       });
       captureActionableProviderFailures(harness.db, [thread.id]);
       expect(capture).toHaveBeenCalledTimes(expectedFailure === false ? 1 : 0);
+
+      if (expectedFailure === false) {
+        expect(capture).toHaveBeenCalledWith(
+          expect.any(Error),
+          expect.objectContaining({
+            diagnostic: expect.objectContaining({
+              operation: "thread-startup",
+              commandErrorCode: "command_failed",
+            }),
+          }),
+        );
+      }
     });
   },
 );
+
+it("maps unknown startup command error codes to other without leaking raw strings", async () => {
+  const capture = vi
+    .spyOn(reporting, "captureProcessError")
+    .mockImplementation(() => {});
+
+  await withTestHarness(async (harness) => {
+    const { thread } = seedFailure(harness, null);
+    seedEvent(harness.deps, {
+      threadId: thread.id,
+      sequence:
+        getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+      type: "system/error",
+      scope: { kind: "thread" },
+      data: {
+        code: "thread_command_failed",
+        commandErrorCode: "private_unlisted_reason",
+        expectedFailure: false,
+        message: "private-provider-message",
+      },
+    });
+    captureActionableProviderFailures(harness.db, [thread.id]);
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({
+        diagnostic: expect.objectContaining({
+          operation: "thread-startup",
+          commandErrorCode: "other",
+        }),
+      }),
+    );
+    expect(JSON.stringify(capture.mock.calls)).not.toContain(
+      "private_unlisted_reason",
+    );
+  });
+});
 
 it("does not replay a failure observed while diagnostic choice was off", async () => {
   const capture = vi

@@ -27,7 +27,10 @@ import {
   ServerRuntimeClient,
   type ServerRuntimeClientOptions,
 } from "@sentry/core/server";
-import { MAX_DIAGNOSTIC_ERROR_CAUSE_DEPTH } from "./diagnostics.js";
+import {
+  MAX_DIAGNOSTIC_ERROR_CAUSE_DEPTH,
+  readAbortDeadlineSite,
+} from "./diagnostics.js";
 import {
   createErrorReportingBoundary,
   readErrorDiagnosticContext,
@@ -468,17 +471,62 @@ function formatProcessErrorForStderr(error: unknown): string {
     : String(error);
 }
 
+const uncaughtExceptionOrigins = new Set<string>([
+  "uncaughtException",
+  "unhandledRejection",
+]);
+
+export function buildUncaughtExceptionDiagnostic(
+  error: unknown,
+  origin?: NodeJS.UncaughtExceptionOrigin,
+): ErrorDiagnosticContext {
+  const deadline = readAbortDeadlineSite(error);
+
+  return {
+    operation: "uncaught-exception",
+    stage: "unknown",
+    failureClass:
+      error instanceof DOMException && error.name === "TimeoutError"
+        ? "timeout"
+        : "internal",
+    outcome: "terminal",
+    ...(origin !== undefined && uncaughtExceptionOrigins.has(origin)
+      ? {
+          uncaughtOrigin:
+            origin === "unhandledRejection"
+              ? "unhandledRejection"
+              : "uncaughtException",
+        }
+      : {}),
+    ...(deadline === undefined
+      ? {}
+      : {
+          deadlineSite: `${deadline.source}:${deadline.line}:${deadline.column}`,
+          ...(deadline.delayMs === undefined
+            ? {}
+            : { deadlineDelayMs: deadline.delayMs }),
+        }),
+  };
+}
+
 export function installUncaughtExceptionReporting(): () => void {
   if (getClient() === undefined) return () => {};
 
   let exiting = false;
 
-  const handleUncaughtException = (error: unknown) => {
+  const handleUncaughtException = (
+    error: unknown,
+    origin: NodeJS.UncaughtExceptionOrigin,
+  ) => {
     process.stderr.write(`${formatProcessErrorForStderr(error)}\n`);
 
     if (exiting) return;
     exiting = true;
-    captureProcessError(error, { level: "fatal", stage: "uncaught-exception" });
+    captureProcessError(error, {
+      level: "fatal",
+      stage: "uncaught-exception",
+      diagnostic: buildUncaughtExceptionDiagnostic(error, origin),
+    });
     exitAfterFlushingProcessErrorReports(1);
   };
 

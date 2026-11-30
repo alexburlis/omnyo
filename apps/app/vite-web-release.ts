@@ -9,7 +9,10 @@ export function webBundleRelease(bundle: OutputBundle): string {
   const hash = createHash("sha256");
 
   const outputs = Object.values(bundle)
-    .filter((output) => !output.fileName.endsWith(".html"))
+    .filter(
+      (output) =>
+        !output.fileName.endsWith(".html") && !output.fileName.endsWith(".map"),
+    )
     .sort((left, right) => left.fileName.localeCompare(right.fileName));
 
   for (const output of outputs) {

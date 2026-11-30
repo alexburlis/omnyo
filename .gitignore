@@ -23,6 +23,7 @@ out
 # production
 /build
 /apps/app/build/
+/apps/app/.sourcemaps/
 /packages/omnyo-app/host-daemon/
 /packages/omnyo-app/host-package/
 /apps/desktop/release/

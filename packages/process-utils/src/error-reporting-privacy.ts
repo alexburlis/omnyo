@@ -125,8 +125,93 @@ const modules = [
   "@omnyo/host-daemon-contract",
 ] as const;
 
+const commandErrorCodes = [
+  "attachment_unavailable",
+  "command_failed",
+  "command_timeout",
+  "competing_turn",
+  "credential_rejected",
+  "direct_access_busy",
+  "direct_access_conflict",
+  "direct_access_held",
+  "direct_access_owner_mismatch",
+  "direct_access_primary_changed",
+  "file_changed",
+  "file_too_large",
+  "filesystem_mutator_busy",
+  "filesystem_mutator_stopped",
+  "folder_picker_failed",
+  "global_skill_conflict",
+  "host_unavailable",
+  "interactive_request_resolution_unavailable",
+  "invalid_command",
+  "invalid_path",
+  "invalid_ref",
+  "invalid_remote_url",
+  "invalid_skill_name",
+  "invalid_skill_tree",
+  "missing_executable",
+  "mutation_outcome_unknown",
+  "not_a_skill",
+  "path_exists",
+  "plugin_host_replacing",
+  "preview_unavailable",
+  "provider_bridge_unavailable",
+  "provider_cli_unsupported_version",
+  "provider_installation_operation_conflict",
+  "runtime_update_busy",
+  "runtime_update_held",
+  "runtime_update_owner_mismatch",
+  "server_move_already_activated",
+  "server_move_blocked",
+  "server_move_busy",
+  "server_move_cancelled",
+  "server_move_download_failed",
+  "server_move_fenced",
+  "server_move_install_failed",
+  "server_move_rejected",
+  "server_move_server_entry_unavailable",
+  "server_moved",
+  "skill_not_found",
+  "skill_outside_root",
+  "skill_tree_transport_unavailable",
+  "stale_turn",
+  "steer_unconfirmed",
+  "target_not_empty",
+  "terminal_not_found",
+  "thread_busy_in_other_environment",
+  "turn_start_unconfirmed",
+  "unknown_environment",
+  "unknown_thread_runtime",
+  "unsupported_platform",
+  "workspace_identity_busy",
+  "workspace_type_mismatch",
+  "ENOENT",
+  "EACCES",
+  "EPERM",
+  "EEXIST",
+  "EISDIR",
+  "ENOTDIR",
+  "EMFILE",
+  "ENOSPC",
+  "ERR_IPC_CHANNEL_CLOSED",
+  "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+  "other",
+] as const;
+
+const uncaughtOrigins = ["uncaughtException", "unhandledRejection"] as const;
+
+const deadlineSitePattern =
+  /^(?:app:\/\/\/(?:apps\/(?:app|server|host-daemon)|packages\/[a-z][a-z0-9-]*)\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.[cm]?[jt]sx?|app:\/\/\/(?:assets\/[A-Za-z0-9_-]+\.(?:js|mjs)|(?:server|host-daemon)\/dist\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js|dist\/(?:start-server|omnyo-app|bb-app|host-daemon)\.js)|plugins\/(?:runtime\/server\/[a-f0-9]{64}\/[a-f0-9]{64}\/server\.cjs|cache\/(?:builtin\/(?:identity_v1_[a-f0-9]{64}|[a-f0-9-]{36})|identity-v1\/[a-z0-9-]{1,96}\/[a-f0-9]{64})\/dist\/server\.js)|sha256:[a-f0-9]{16}):[1-9][0-9]{0,7}:[0-9]{1,7}$/u;
+
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function readAllowedCommandErrorCode(
+  value: unknown,
+): (typeof commandErrorCodes)[number] | undefined {
+  return allowed(value, commandErrorCodes);
+}
 
 interface GeneralErrorDiagnosticContext {
   operation: (typeof operations)[number];
@@ -138,6 +223,10 @@ interface GeneralErrorDiagnosticContext {
   durationMs?: number;
   status?: number;
   transportCode?: (typeof transportCodes)[number];
+  commandErrorCode?: (typeof commandErrorCodes)[number];
+  uncaughtOrigin?: (typeof uncaughtOrigins)[number];
+  deadlineSite?: string;
+  deadlineDelayMs?: number;
   dependency?: (typeof dependencies)[number];
   operationId?: string;
   itemCount?: number;
@@ -399,6 +488,7 @@ export function readErrorDiagnosticContext(
 
   const retryable: unknown = Reflect.get(value, "retryable");
   const operationId: unknown = Reflect.get(value, "operationId");
+  const deadlineSite: unknown = Reflect.get(value, "deadlineSite");
 
   return assignDefined(context, {
     retryable: typeof retryable === "boolean" ? retryable : undefined,
@@ -410,6 +500,20 @@ export function readErrorDiagnosticContext(
     durationMs: readBoundedField(value, "durationMs", 86_400_000),
     status: readBoundedField(value, "status", 599, 100),
     transportCode: allowed(Reflect.get(value, "transportCode"), transportCodes),
+    commandErrorCode: readAllowedCommandErrorCode(
+      Reflect.get(value, "commandErrorCode"),
+    ),
+    uncaughtOrigin: allowed(
+      Reflect.get(value, "uncaughtOrigin"),
+      uncaughtOrigins,
+    ),
+    deadlineSite:
+      typeof deadlineSite === "string" &&
+      deadlineSite.length <= 240 &&
+      deadlineSitePattern.test(deadlineSite)
+        ? deadlineSite
+        : undefined,
+    deadlineDelayMs: readBoundedField(value, "deadlineDelayMs", 86_400_000),
     dependency: allowed(Reflect.get(value, "dependency"), dependencies),
     itemCount: readBoundedField(value, "itemCount", 100_000),
   });

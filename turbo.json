@@ -86,10 +86,11 @@
         "$TURBO_ROOT$/scripts/build-utils.mjs",
         "$TURBO_ROOT$/scripts/public-beta-collection.mjs",
         "$TURBO_ROOT$/packages/plugin-build/src/zod-locale-stub.mjs",
+        "$TURBO_ROOT$/scripts/prepare-web-sourcemaps.mjs",
         "$TURBO_ROOT$/scripts/precompress-app-dist.mjs",
         "$TURBO_ROOT$/turbo.json"
       ],
-      "outputs": ["bundle-stats.json", "dist/**"]
+      "outputs": ["bundle-stats.json", "dist/**", ".sourcemaps/**"]
     },
     "build": {
       "dependsOn": ["topo"],

@@ -29,6 +29,7 @@ import { isLoopbackHostname } from "@omnyo/config/loopback";
 import { toOptionalString } from "@omnyo/config/strings";
 import { createLogger } from "@omnyo/logger";
 import {
+  buildUncaughtExceptionDiagnostic,
   captureProcessError,
   exitAfterFlushingProcessErrorReports,
   readProcessErrorReportingStatus,
@@ -852,19 +853,26 @@ async function runServerWithDataDirLock(
 
   let exitingAfterUncaughtException = false;
 
-  process.on("uncaughtException", (error: unknown) => {
-    if (pluginService.handleUncaughtException(error)) return;
+  process.on(
+    "uncaughtException",
+    (error: unknown, origin: NodeJS.UncaughtExceptionOrigin) => {
+      if (pluginService.handleUncaughtException(error)) return;
 
-    const message =
-      error instanceof Error ? (error.stack ?? error.message) : String(error);
+      const message =
+        error instanceof Error ? (error.stack ?? error.message) : String(error);
 
-    process.stderr.write(`${message}\n`);
+      process.stderr.write(`${message}\n`);
 
-    if (exitingAfterUncaughtException) return;
-    exitingAfterUncaughtException = true;
-    captureProcessError(error, { level: "fatal", stage: "uncaught-exception" });
-    exitAfterFlushingProcessErrorReports(1);
-  });
+      if (exitingAfterUncaughtException) return;
+      exitingAfterUncaughtException = true;
+      captureProcessError(error, {
+        level: "fatal",
+        stage: "uncaught-exception",
+        diagnostic: buildUncaughtExceptionDiagnostic(error, origin),
+      });
+      exitAfterFlushingProcessErrorReports(1);
+    },
+  );
 
   process.once("SIGINT", () => {
     void runShutdown().finally(() => process.exit(0));

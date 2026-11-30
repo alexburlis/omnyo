@@ -36,6 +36,14 @@ describe("web bundle release identity", () => {
       webBundleRelease({
         b: second,
         html: { ...html, source: release },
+        map: {
+          type: "asset" as const,
+          fileName: "assets/a.js.map",
+          source: "map-bytes",
+          names: [],
+          originalFileNames: [],
+          needsCodeReference: false,
+        },
         a: first,
       }),
     ).toBe(release);

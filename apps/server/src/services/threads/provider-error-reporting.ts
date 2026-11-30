@@ -10,6 +10,7 @@ import {
   captureProcessError,
   type ErrorDiagnosticContext,
 } from "@omnyo/process-utils/error-reporting";
+import { readAllowedCommandErrorCode } from "@omnyo/process-utils/error-reporting-privacy";
 import { listOpenFailures } from "../inbox/store.js";
 import {
   buildTurnFailedEvent,
@@ -171,6 +172,14 @@ export function captureActionableProviderFailures(
     );
 
     error.stack = undefined;
+
+    const commandFailureClass =
+      commandCode === "command_timeout"
+        ? "timeout"
+        : commandCode === "host_unavailable"
+          ? "connection"
+          : failureClass(category);
+
     captureProcessError(error, {
       level: "error",
       stage: "request",
@@ -183,7 +192,7 @@ export function captureActionableProviderFailures(
               ? "provider-request"
               : "thread-startup",
         stage: "complete",
-        failureClass: modelConfirmationClass ?? failureClass(category),
+        failureClass: modelConfirmationClass ?? commandFailureClass,
         outcome: "terminal",
         retryable: false,
         dependency:
@@ -192,6 +201,12 @@ export function captureActionableProviderFailures(
             : "host-daemon",
         operationId,
         attempt: failed.attemptNumber,
+        ...(commandCode !== undefined && modelConfirmationClass === undefined
+          ? {
+              commandErrorCode:
+                readAllowedCommandErrorCode(commandCode) ?? "other",
+            }
+          : {}),
         ...(status !== null &&
         status !== undefined &&
         Number.isInteger(status) &&

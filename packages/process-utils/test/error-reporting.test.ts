@@ -3,8 +3,12 @@ import type { Envelope, ErrorEvent, Event, Transport } from "@sentry/core";
 import { getClient, getCurrentScope, Scope } from "@sentry/core";
 import { ServerRuntimeClient } from "@sentry/core/server";
 import { beforeEach, describe, expect, it } from "vitest";
-import { MAX_DIAGNOSTIC_ERROR_CAUSE_DEPTH } from "../src/diagnostics.js";
 import {
+  installSafeProcessDiagnostics,
+  MAX_DIAGNOSTIC_ERROR_CAUSE_DEPTH,
+} from "../src/diagnostics.js";
+import {
+  buildUncaughtExceptionDiagnostic,
   captureProcessError,
   createProcessErrorReportingOptions,
   initProcessErrorReporting,
@@ -880,5 +884,107 @@ describe("process error reporting gate", () => {
       }),
     ).toEqual({ enabled: false, reason: "missing-dsn" });
     expect(getClient()).toBeUndefined();
+  });
+});
+
+describe("uncaught timeout and command error code diagnostics", () => {
+  it("preserves safe abort deadline site and uncaughtOrigin across bundled copies", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const logsDir = mkdtempSync(join(tmpdir(), "omnyo-diag-"));
+
+    const stopDiagnostics = installSafeProcessDiagnostics({
+      logsDir,
+      processName: "server",
+      trackAbortDeadlines: true,
+    });
+
+    try {
+      const signal = AbortSignal.timeout(5);
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+
+      const diagnostic = buildUncaughtExceptionDiagnostic(
+        signal.reason,
+        "unhandledRejection",
+      );
+
+      const scrubbed = scrubErrorReportEvent(
+        createErrorEvent({
+          level: "fatal",
+          tags: { stage: "uncaught-exception" },
+          contexts: { diagnostic: { ...diagnostic } },
+        }),
+        homeDir,
+      );
+
+      expect(scrubbed.contexts?.diagnostic).toMatchObject({
+        operation: "uncaught-exception",
+        stage: "unknown",
+        failureClass: "timeout",
+        outcome: "terminal",
+        uncaughtOrigin: "unhandledRejection",
+        deadlineDelayMs: 5,
+      });
+      expect(
+        String(
+          (scrubbed.contexts?.diagnostic as Record<string, unknown>)
+            ?.deadlineSite ?? "",
+        ),
+      ).toMatch(/:\d+:\d+$/u);
+    } finally {
+      stopDiagnostics();
+      rmSync(logsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("strips unsafe deadlineSite and preserves allowlisted commandErrorCode", () => {
+    const scrubbed = scrubErrorReportEvent(
+      createErrorEvent({
+        contexts: {
+          diagnostic: {
+            operation: "thread-startup",
+            stage: "complete",
+            failureClass: "timeout",
+            outcome: "terminal",
+            commandErrorCode: "command_timeout",
+            deadlineSite: "file:///Users/developer/secret/path.ts:10:2",
+          },
+        },
+      }),
+      homeDir,
+    );
+
+    expect(scrubbed.contexts?.diagnostic).toEqual({
+      operation: "thread-startup",
+      stage: "complete",
+      failureClass: "timeout",
+      outcome: "terminal",
+      commandErrorCode: "command_timeout",
+    });
+
+    const rejectedCode = scrubErrorReportEvent(
+      createErrorEvent({
+        contexts: {
+          diagnostic: {
+            operation: "thread-startup",
+            stage: "complete",
+            failureClass: "internal",
+            outcome: "terminal",
+            commandErrorCode: "private-customer-token",
+          },
+        },
+      }),
+      homeDir,
+    );
+
+    expect(rejectedCode.contexts?.diagnostic).toEqual({
+      operation: "thread-startup",
+      stage: "complete",
+      failureClass: "internal",
+      outcome: "terminal",
+    });
   });
 });
