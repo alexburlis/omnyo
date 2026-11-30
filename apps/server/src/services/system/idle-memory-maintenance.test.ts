@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  DEEP_IDLE_MEMORY_SHRINK_MS,
+  createIdleMemoryMaintenance,
+} from "./idle-memory-maintenance.js";
+
+describe("createIdleMemoryMaintenance", () => {
+  it("runs PRAGMA shrink_memory once per deep-idle window when no threads are running", () => {
+    let clock = 1_000_000;
+    let runningThreads = 0;
+    const pragma = vi.fn();
+    const shrinkPluginDatabases = vi.fn(() => 2);
+
+    const maintenance = createIdleMemoryMaintenance({
+      db: { $client: { open: true, pragma } },
+      countRunningThreads: () => runningThreads,
+      shrinkPluginDatabases,
+      now: () => clock,
+    });
+
+    clock += DEEP_IDLE_MEMORY_SHRINK_MS - 1;
+    expect(maintenance.maybeRun()).toBe(false);
+    expect(pragma).not.toHaveBeenCalled();
+
+    runningThreads = 1;
+    clock += 10_000;
+    expect(maintenance.maybeRun()).toBe(false);
+    expect(pragma).not.toHaveBeenCalled();
+
+    runningThreads = 0;
+    clock += DEEP_IDLE_MEMORY_SHRINK_MS - 1;
+    expect(maintenance.maybeRun()).toBe(false);
+
+    clock += 1;
+    expect(maintenance.maybeRun()).toBe(true);
+    expect(pragma).toHaveBeenCalledTimes(1);
+    expect(pragma).toHaveBeenCalledWith("shrink_memory");
+    expect(shrinkPluginDatabases).toHaveBeenCalledTimes(1);
+
+    clock += DEEP_IDLE_MEMORY_SHRINK_MS * 2;
+    expect(maintenance.maybeRun()).toBe(false);
+    expect(pragma).toHaveBeenCalledTimes(1);
+
+    maintenance.markActivity();
+    expect(maintenance.maybeRun()).toBe(false);
+
+    clock += DEEP_IDLE_MEMORY_SHRINK_MS;
+    expect(maintenance.maybeRun()).toBe(true);
+    expect(pragma).toHaveBeenCalledTimes(2);
+    expect(shrinkPluginDatabases).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips app db pragma when closed and tolerates shrink errors", () => {
+    let clock = 0;
+    const pragma = vi.fn();
+
+    const shrinkPluginDatabases = vi.fn(() => {
+      throw new Error("plugin db error");
+    });
+
+    const maintenance = createIdleMemoryMaintenance({
+      db: { $client: { open: false, pragma } },
+      countRunningThreads: () => 0,
+      shrinkPluginDatabases,
+      now: () => clock,
+      idleMs: 1_000,
+    });
+
+    clock = 1_000;
+    expect(maintenance.maybeRun()).toBe(true);
+    expect(pragma).not.toHaveBeenCalled();
+    expect(shrinkPluginDatabases).toHaveBeenCalledTimes(1);
+  });
+});

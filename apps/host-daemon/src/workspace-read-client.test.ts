@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   drainIsolatedFilesystemReaders,
   IsolatedFilesystemMutator,
+  STANDBY_IDLE_TIMEOUT_MS,
   startFileChunkReader,
   readIsolatedFilesystemCommand,
 } from "./workspace-read-client.js";
@@ -336,6 +337,39 @@ describe("isolated filesystem reader pool", () => {
     expect(children).toHaveLength(3);
     expect(runningPids()).toEqual([children[2]!.pid]);
 
+    await drainIsolatedFilesystemReaders();
+    await waitForExit();
+  });
+
+  it("retires the idle standby chunk reader and restarts one on subsequent reads", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "omnyo-standby-idle-"));
+    directories.push(directory);
+
+    const filePath = path.join(directory, "payload.bin");
+    const bytes = new Uint8Array(64).fill(7);
+    await writeFile(filePath, bytes);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    startFileChunkReader();
+    expect(children).toHaveLength(1);
+    const firstPid = children[0]!.pid;
+    expect(firstPid).toBeTypeOf("number");
+
+    await vi.advanceTimersByTimeAsync(STANDBY_IDLE_TIMEOUT_MS);
+    vi.useRealTimers();
+    await waitForExit([firstPid!]);
+
+    const response = await readIsolatedFilesystemCommand({
+      type: "host.read_file_chunk",
+      path: filePath,
+      rootPath: directory,
+      offset: 0,
+      length: 16,
+      revision: null,
+    });
+
+    expect(response.content[0]).toBe(7);
+    expect(children).toHaveLength(2);
     await drainIsolatedFilesystemReaders();
     await waitForExit();
   });

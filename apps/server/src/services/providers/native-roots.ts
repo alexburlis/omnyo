@@ -19,7 +19,7 @@ import {
 import { callPluginHostRpc } from "../plugins/plugin-host-rpc.js";
 import type { ProviderRegistration } from "./provider-registry.js";
 
-export const PROVIDER_NATIVE_ROOTS_CACHE_TTL_MS = 10_000;
+export const PROVIDER_NATIVE_ROOTS_CACHE_TTL_MS = 15 * 60_000;
 
 interface CacheEntry {
   pluginId: string;

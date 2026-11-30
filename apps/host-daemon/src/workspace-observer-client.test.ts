@@ -6,9 +6,12 @@ import type { WorkspaceObserverResponse } from "./workspace-observer-protocol.js
 type SentCommand = { kind: string; id: number } & Record<string, unknown>;
 
 class FakeObserverChild extends EventEmitter {
-  readonly pid = undefined;
   connected = true;
   readonly sent: SentCommand[] = [];
+
+  constructor(readonly pid: number) {
+    super();
+  }
 
   send(command: SentCommand, callback?: (error: Error | null) => void) {
     this.sent.push(command);
@@ -52,7 +55,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   return {
     ...original,
     fork: () => {
-      const child = new FakeObserverChild();
+      const child = new FakeObserverChild(1000 + children.length);
       children.push(child);
       queueMicrotask(() => child.reply({ kind: "ready" }));
 
@@ -114,5 +117,62 @@ describe("createIsolatedWatchManager thread-storage watches", () => {
 
     expect(onSecondChange).toHaveBeenCalledTimes(1);
     expect(onFirstChange).not.toHaveBeenCalled();
+  });
+
+  it("silently recycles an oversized observer child and restores watches without emitting errors", async () => {
+    const rssByPid = new Map<number, number>([
+      [1000, 64 * 1024 * 1024],
+      [1001, 48 * 1024 * 1024],
+    ]);
+
+    const info = vi.fn();
+    const warn = vi.fn();
+    const onWatchError = vi.fn();
+    const onStatusError = vi.fn();
+
+    const manager = createIsolatedWatchManager({
+      logger: { info, warn },
+      threadStorageRootPath: "/storage",
+      onWorkspaceStatusWatchError: onStatusError,
+      readProcessMemory: async (pids) => {
+        const result = new Map<number, number>();
+
+        for (const pid of pids) {
+          const rss = rssByPid.get(pid);
+
+          if (rss !== undefined) result.set(pid, rss);
+        }
+
+        return result;
+      },
+    });
+
+    managers.push(manager);
+
+    manager.hostWatcher.watchThreadStorage({
+      threadStoragePath: "/storage/thr_first",
+      onChange: () => undefined,
+      onWatchError,
+    });
+
+    await vi.waitFor(() =>
+      expect(
+        children[0]?.sent.filter((command) => command.kind === "watch"),
+      ).toHaveLength(1),
+    );
+
+    expect(await manager.recycleIfOversized(128 * 1024 * 1024)).toBe(false);
+    expect(children).toHaveLength(1);
+
+    rssByPid.set(1000, 140 * 1024 * 1024);
+    expect(await manager.recycleIfOversized(128 * 1024 * 1024)).toBe(true);
+    expect(children).toHaveLength(2);
+    expect(
+      children[1]?.sent.filter((command) => command.kind === "watch"),
+    ).toHaveLength(1);
+    expect(onWatchError).not.toHaveBeenCalled();
+    expect(onStatusError).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledTimes(1);
   });
 });

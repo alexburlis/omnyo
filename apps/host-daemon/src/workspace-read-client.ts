@@ -622,10 +622,13 @@ interface IdleReader {
 
 const MAX_SHARED_CHUNK_READS = 16;
 
+export const STANDBY_IDLE_TIMEOUT_MS = 5 * 60_000;
+
 class FilesystemReaderPool {
   private readonly idle: IdleReader[] = [];
 
   private standby: WorkspaceReadProcess | null = null;
+  private standbyIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly chunkReaders = new Set<WorkspaceReadProcess>();
 
   constructor(private readonly idleLimit: number) {}
@@ -634,12 +637,13 @@ class FilesystemReaderPool {
     if (this.standby && !this.standby.isStopped()) return;
     this.standby = new WorkspaceReadProcess();
     this.standby.startIdle();
+    this.scheduleStandbyIdleTimer(this.standby);
   }
 
   async runChunk<T>(
     perform: (reader: WorkspaceReadProcess) => Promise<T>,
   ): Promise<T> {
-    if (this.standby?.isStopped()) this.start();
+    if (!this.standby || this.standby.isStopped()) this.start();
     let reader = this.standby?.canReadChunk() ? this.standby : undefined;
 
     if (!reader) {
@@ -652,6 +656,8 @@ class FilesystemReaderPool {
     }
 
     reader ??= this.acquire();
+
+    if (reader === this.standby) this.clearStandbyIdleTimer();
     reader.setReferenced(true);
     this.chunkReaders.add(reader);
 
@@ -659,9 +665,12 @@ class FilesystemReaderPool {
       return await perform(reader);
     } finally {
       if (reader.pendingCount === 0 && this.chunkReaders.delete(reader)) {
-        if (reader === this.standby && reader.isReusable())
+        if (reader === this.standby && reader.isReusable()) {
           reader.setReferenced(false);
-        else this.release(reader);
+          this.scheduleStandbyIdleTimer(reader);
+        } else {
+          this.release(reader);
+        }
       }
     }
   }
@@ -679,6 +688,7 @@ class FilesystemReaderPool {
   }
 
   async drain(): Promise<void> {
+    this.clearStandbyIdleTimer();
     const readers = this.idle.splice(0);
     const chunkReaders = new Set(this.chunkReaders);
     this.chunkReaders.clear();
@@ -735,6 +745,41 @@ class FilesystemReaderPool {
 
     entry.timer.unref();
     this.idle.push(entry);
+  }
+
+  private clearStandbyIdleTimer(): void {
+    if (this.standbyIdleTimer !== null) {
+      clearTimeout(this.standbyIdleTimer);
+      this.standbyIdleTimer = null;
+    }
+  }
+
+  private scheduleStandbyIdleTimer(reader: WorkspaceReadProcess): void {
+    this.clearStandbyIdleTimer();
+
+    if (
+      this.standby !== reader ||
+      this.chunkReaders.has(reader) ||
+      reader.pendingCount > 0
+    ) {
+      return;
+    }
+
+    this.standbyIdleTimer = setTimeout(() => {
+      this.standbyIdleTimer = null;
+
+      if (
+        this.standby !== reader ||
+        this.chunkReaders.has(reader) ||
+        reader.pendingCount > 0
+      ) {
+        return;
+      }
+
+      this.standby = null;
+      void reader.dispose();
+    }, STANDBY_IDLE_TIMEOUT_MS);
+    this.standbyIdleTimer.unref();
   }
 }
 

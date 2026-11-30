@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createConnection,
   createThread,
@@ -22,6 +22,7 @@ import {
   closeThreadTimelinePageBuilders,
 } from "../../../src/services/threads/timeline-page-builder.js";
 import {
+  HISTORY_CACHE_WRITER_IDLE_MS,
   ensureHistoryCache,
   persistHistoryCache,
   purgeHistoryCacheThread,
@@ -480,6 +481,39 @@ describe("file-backed history outline workers", () => {
           (item) => item.preview,
         ),
       ).toEqual(["First question", "Rewritten after crash"]);
+    });
+  }, 60_000);
+
+  it("retires an idle history cache writer and transparently respawns on subsequent writes", async () => {
+    await withWorkerThread(async (fixture) => {
+      const { db, thread } = fixture;
+      seed(fixture, "Before idle retirement");
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      try {
+        await ensureHistoryCache(db);
+        await vi.advanceTimersByTimeAsync(HISTORY_CACHE_WRITER_IDLE_MS);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      const rebuilt = await outline(db, thread.id);
+      expect(rebuilt.response.items.map((item) => item.preview)).toEqual([
+        "First question",
+        "Before idle retirement",
+      ]);
+
+      await purgeHistoryCacheThread(db, thread.id);
+      const state = getThreadHistoryState(db, thread.id);
+      expect(
+        await persistHistoryCache(db, {
+          threadId: thread.id,
+          historyEpoch: state.epoch,
+          rewriteEpoch: state.rewriteEpoch,
+          records: [],
+        }),
+      ).toEqual([]);
     });
   }, 60_000);
 });

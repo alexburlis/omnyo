@@ -19,15 +19,43 @@ const WORKER_ENTRY_CANDIDATES = [
   "./file-search-worker.ts",
 ];
 
+export const FILE_SEARCH_WORKER_IDLE_MS = 3 * 60_000;
+
 const pendingSearches = new Map<number, PendingSearch>();
 
 let worker: Worker | null = null;
 
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
 let nextRequestId = 0;
+
+function clearIdleTimer(): void {
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function scheduleIdleTimer(owner: Worker): void {
+  clearIdleTimer();
+
+  if (worker !== owner || pendingSearches.size > 0) return;
+
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+
+    if (worker !== owner || pendingSearches.size > 0) return;
+
+    worker = null;
+    void owner.terminate();
+  }, FILE_SEARCH_WORKER_IDLE_MS);
+  idleTimer.unref();
+}
 
 export function searchInFileSearchWorker(
   query: FileSearchQuery,
 ): Promise<unknown> {
+  clearIdleTimer();
   const owner = worker ?? startWorker();
   const request: FileSearchRequest = { ...query, id: nextRequestId++ };
 
@@ -62,7 +90,10 @@ function startWorker(): Worker {
 
     pendingSearches.delete(response.id);
 
-    if (pendingSearches.size === 0) created.unref();
+    if (pendingSearches.size === 0) {
+      created.unref();
+      scheduleIdleTimer(created);
+    }
 
     if (response.ok) {
       pending.resolve(response.result);
@@ -90,6 +121,7 @@ function retire(owner: Worker, cause: Error): void {
   if (worker !== owner) return;
 
   worker = null;
+  clearIdleTimer();
 
   const error = new Error(`File search worker stopped: ${cause.message}`, {
     cause,

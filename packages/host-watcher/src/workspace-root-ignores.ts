@@ -12,6 +12,11 @@ const WORKSPACE_ROOT_ALWAYS_IGNORED_GLOBS = [
   "**/node_modules/**",
   "**/.cache/**",
   "**/__pycache__/**",
+  "**/.turbo/**",
+  "**/.next/**",
+  "**/DerivedData/**",
+  "**/.build/**",
+  "**/target/**",
 ];
 
 const NESTED_REPOSITORY_SEARCH_SKIPPED_NAMES = new Set([
@@ -19,6 +24,11 @@ const NESTED_REPOSITORY_SEARCH_SKIPPED_NAMES = new Set([
   "node_modules",
   ".cache",
   "__pycache__",
+  ".turbo",
+  ".next",
+  "DerivedData",
+  ".build",
+  "target",
 ]);
 
 const NESTED_REPOSITORY_SEARCH_MAX_DIRECTORIES = 5_000;

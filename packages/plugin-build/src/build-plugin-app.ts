@@ -19,6 +19,7 @@ import { renameIntoPlace } from "./rename-into-place.js";
 import { RUNTIME_EXPORT_MANIFEST } from "./generated/runtime-export-manifest.generated.js";
 import { type PluginBuildToolchain } from "./toolchain.js";
 import { createPluginArtifactMeta } from "./plugin-artifact-meta.js";
+import { withEsbuildService } from "./esbuild-service.js";
 import {
   isRecord,
   readPluginPackageJsonFile,
@@ -483,30 +484,28 @@ export async function buildPluginApp(
     const stagedCssPath = join(stageDir, "app.css");
     const stagedMetaPath = join(stageDir, "app.meta.json");
 
-    const esbuild = (await import(
-      toolchain.esbuild
-    )) as typeof import("esbuild");
-
-    const bundle = await esbuild.build({
-      entryPoints: [appEntry],
-      outfile: stagedJsPath,
-      absWorkingDir: rootDir,
-      bundle: true,
-      metafile: dependencySources.length > 0,
-      format: "esm",
-      platform: "browser",
-      target: "es2022",
-      minify: options.minify,
-      legalComments: "none",
-      jsx: "automatic",
-      jsxDev: false,
-      define: {
-        "process.env.NODE_ENV": '"production"',
-        __OMNYO_PLUGIN_ID__: JSON.stringify(pluginId),
-      },
-      logLevel: "error",
-      plugins: [zodLocaleStubPlugin(), runtimeShimPlugin()],
-    });
+    const bundle = await withEsbuildService(toolchain.esbuild, (esbuild) =>
+      esbuild.build({
+        entryPoints: [appEntry],
+        outfile: stagedJsPath,
+        absWorkingDir: rootDir,
+        bundle: true,
+        metafile: dependencySources.length > 0,
+        format: "esm",
+        platform: "browser",
+        target: "es2022",
+        minify: options.minify,
+        legalComments: "none",
+        jsx: "automatic",
+        jsxDev: false,
+        define: {
+          "process.env.NODE_ENV": '"production"',
+          __OMNYO_PLUGIN_ID__: JSON.stringify(pluginId),
+        },
+        logLevel: "error",
+        plugins: [zodLocaleStubPlugin(), runtimeShimPlugin()],
+      }),
+    );
 
     let authoredCss = "";
 

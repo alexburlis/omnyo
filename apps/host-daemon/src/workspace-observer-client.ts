@@ -11,6 +11,7 @@ import type {
 } from "@omnyo/host-watcher";
 import type { HostDaemonWatchSet } from "@omnyo/host-daemon-contract";
 import type { HostDaemonLogger } from "./logger.js";
+import { readProviderProcessMemory } from "./memory-pressure.js";
 import type { WatchManager, WatchManagerOptions } from "./watch-manager.js";
 import {
   workspaceObserverResponseSchema,
@@ -30,7 +31,13 @@ export type WatchManagerClient = Pick<
 type Options = Omit<
   WatchManagerOptions,
   "hostWatcher" | "provisionWorkspace" | "refreshWorkspace"
-> & { logger: Pick<HostDaemonLogger, "warn"> };
+> & {
+  logger: Pick<HostDaemonLogger, "warn"> &
+    Partial<Pick<HostDaemonLogger, "info">>;
+  readProcessMemory?: (
+    pids: readonly number[],
+  ) => Promise<ReadonlyMap<number, number>>;
+};
 
 type WatchDataDirSkillsRootArgs = Parameters<
   NonNullable<HostWatcher["watchDataDirSkillsRoot"]>
@@ -55,6 +62,7 @@ interface ChildState {
   pending: Map<number, Pending>;
   rawWatches: Set<number>;
   ready: Promise<void>;
+  readySettled: boolean;
   resolveReady: () => void;
   rejectReady: (error: Error) => void;
   readyTimer: ReturnType<typeof setTimeout>;
@@ -68,6 +76,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 const SHUTDOWN_TIMEOUT_MS = 2_000;
 
+export const DEFAULT_WORKSPACE_OBSERVER_MAX_RSS_BYTES = 128 * 1024 * 1024;
+
 const OBSERVER_ENTRY_CANDIDATES = [
   "./omnyo-workspace-observer-child.mjs",
   "./workspace-observer-child.js",
@@ -76,7 +86,10 @@ const OBSERVER_ENTRY_CANDIDATES = [
 
 export function createIsolatedWatchManager(
   options: Options,
-): WatchManagerClient & { hostWatcher: HostWatcher } {
+): WatchManagerClient & {
+  hostWatcher: HostWatcher;
+  recycleIfOversized(maxRssBytes?: number): Promise<boolean>;
+} {
   let owner: ChildState | null = null;
   let starting: Promise<ChildState> | null = null;
   let disposed = false;
@@ -86,6 +99,8 @@ export function createIsolatedWatchManager(
   let latestWatchSet: HostDaemonWatchSet | null = null;
   let recoveryAvailable = true;
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  let recyclingState: ChildState | null = null;
+  let recyclingPromise: Promise<boolean> | null = null;
   const rawWatches = new Map<number, RawWatch>();
 
   function rawError(watch: RawWatch, message: string): void {
@@ -145,7 +160,7 @@ export function createIsolatedWatchManager(
       );
     });
 
-    if (disposed) return;
+    if (disposed || state === recyclingState) return;
     options.logger.warn(
       { err: error },
       "Workspace observer stopped; filesystem updates require recovery",
@@ -205,6 +220,7 @@ export function createIsolatedWatchManager(
         break;
       case "ready":
         clearTimeout(state.readyTimer);
+        state.readySettled = true;
         state.resolveReady();
         break;
       case "result": {
@@ -475,6 +491,7 @@ export function createIsolatedWatchManager(
     const state: ChildState = {
       child,
       ready,
+      readySettled: false,
       resolveReady,
       rejectReady,
       pending: new Map(),
@@ -589,6 +606,67 @@ export function createIsolatedWatchManager(
     replaceAuthoritativeWatchSet: (watchSet) => replace(watchSet, true),
     workspaceWatchCount: () => workspaceWatches,
     threadStorageWatchTargetCount: () => threadStorageTargets,
+    recycleIfOversized(maxRssBytes = DEFAULT_WORKSPACE_OBSERVER_MAX_RSS_BYTES) {
+      if (
+        disposed ||
+        recyclingPromise !== null ||
+        owner === null ||
+        !owner.readySettled ||
+        owner.pending.size > 0
+      ) {
+        return Promise.resolve(false);
+      }
+
+      const pid = owner.child.pid;
+
+      if (pid === undefined) {
+        return Promise.resolve(false);
+      }
+
+      const state = owner;
+      const readMemory = options.readProcessMemory ?? readProviderProcessMemory;
+
+      recyclingPromise = (async () => {
+        const memory = await readMemory([pid]);
+        const rssBytes = memory.get(pid);
+
+        if (
+          rssBytes === undefined ||
+          rssBytes < maxRssBytes ||
+          disposed ||
+          owner !== state ||
+          state.pending.size > 0
+        ) {
+          return false;
+        }
+
+        recyclingState = state;
+
+        try {
+          await send(state, { kind: "shutdown" }, SHUTDOWN_TIMEOUT_MS);
+        } catch {
+        } finally {
+          retire(state, new Error("Workspace observer recycled for memory"));
+          recyclingState = null;
+          recoveryAvailable = true;
+        }
+
+        if (!disposed && (latestWatchSet !== null || rawWatches.size > 0)) {
+          await ensure();
+        }
+
+        options.logger.info?.(
+          { pid, rssBytes, maxRssBytes },
+          "Recycled oversized workspace observer child",
+        );
+
+        return true;
+      })().finally(() => {
+        recyclingPromise = null;
+      });
+
+      return recyclingPromise;
+    },
     async shutdown() {
       if (disposed) return;
       disposed = true;

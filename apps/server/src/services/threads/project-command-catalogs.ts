@@ -137,6 +137,8 @@ export class ProjectCommandCatalogs {
       }
     });
     this.timer = setInterval(() => {
+      if (this.deps.hub.getClientCount() === 0) return;
+
       for (const entry of [...this.entries.values()]) {
         this.maintain(entry);
       }

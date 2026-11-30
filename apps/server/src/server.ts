@@ -241,6 +241,7 @@ export interface ServerMoveAppOptions {
 
 interface CreateAppOptions {
   appArtifactService?: OmnyoAppArtifactService;
+  onActivity?: () => void;
   serverMove?: ServerMoveAppOptions;
   slowApiRequestLogThresholdMs?: number;
   performanceDiagnosticsEnabled?: () => boolean;
@@ -705,6 +706,11 @@ export function createApp(
   });
   app.use("*", async (context, next) => {
     const signal = context.req.raw.signal;
+
+    if (context.req.path !== "/health") {
+      options?.onActivity?.();
+    }
+
     await next();
 
     if (signal.aborted) await context.res.body?.cancel(signal.reason);
@@ -1557,8 +1563,11 @@ export function createApp(
 
       return {
         onOpen: (_event, socket) => onClientSocketOpen(deps.hub, socket),
-        onMessage: (event, socket) =>
-          onClientSocketMessage(deps, socket, event.data),
+        onMessage: (event, socket) => {
+          options?.onActivity?.();
+
+          return onClientSocketMessage(deps, socket, event.data);
+        },
         onClose: (_event, socket) => onClientSocketClose(deps, socket),
       };
     }),

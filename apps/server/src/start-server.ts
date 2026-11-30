@@ -105,6 +105,7 @@ import {
 } from "./services/plugins/plugin-tool-calls.js";
 import { startHttpListener } from "./http-listener.js";
 import { lockServerDataDir } from "./services/system/data-dir-lock.js";
+import { createIdleMemoryMaintenance } from "./services/system/idle-memory-maintenance.js";
 
 export interface StartServerPluginsArgs {
   dataDir: string;
@@ -581,6 +582,14 @@ async function runServerWithDataDirLock(
 
   const commandCatalogs = new ProjectCommandCatalogs(appDeps);
 
+  let pluginServiceRef: PluginService | null = null;
+
+  const idleMemoryMaintenance = createIdleMemoryMaintenance({
+    db,
+    countRunningThreads: () => countRunningThreadsForAppUpdate({ db, hub }),
+    shrinkPluginDatabases: () => pluginServiceRef?.shrinkPluginDatabases() ?? 0,
+  });
+
   const {
     app,
     closeWebSockets,
@@ -593,6 +602,7 @@ async function runServerWithDataDirLock(
   } = createApp(
     { ...appDeps, commandCatalogs },
     {
+      onActivity: () => idleMemoryMaintenance.markActivity(),
       serverMove: {
         appSurface: serverConfig.OMNYO_APP_SURFACE,
         bindHost: serverConfig.OMNYO_SERVER_BIND_HOST,
@@ -606,6 +616,8 @@ async function runServerWithDataDirLock(
       performanceDiagnosticsEnabled: () => diagnosticsEnabled(),
     },
   );
+
+  pluginServiceRef = pluginService;
 
   disconnectImportedDaemonSessions(workSessionDeps, {
     sessions: serverImport.importedDaemonSessions,
@@ -678,6 +690,7 @@ async function runServerWithDataDirLock(
           telemetry.prune();
 
           if (!isServerMoveFrozen(db)) {
+            idleMemoryMaintenance.maybeRun();
             void runPeriodicSweeps(sweepDeps);
           }
         }, 10_000);

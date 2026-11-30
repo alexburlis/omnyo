@@ -406,6 +406,10 @@ export class NotificationHub implements DbNotifier {
     }
   }
 
+  getClientCount(): number {
+    return this.clientKeysBySocket.size;
+  }
+
   unregisterClient(socket: HubSocket): void {
     this.unregisterTerminalClientSocket(socket);
     const keys = this.clientKeysBySocket.get(socket);

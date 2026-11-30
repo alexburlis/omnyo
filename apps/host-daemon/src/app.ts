@@ -181,7 +181,10 @@ interface StartIdleProviderSessionReaperArgs {
   nowMs: () => number;
   runtimeManager: IdleProviderSessionReaperRuntimeManager;
   setIntervalFn: IdleProviderSessionReaperIntervalFn;
+  onHousekeepingTick?: (checkedAt: number) => Promise<void>;
 }
+
+const OBSERVER_MEMORY_CHECK_INTERVAL_MS = 10 * 60_000;
 
 interface CreateHostDaemonAppOptions {
   dataDir: string;
@@ -329,6 +332,17 @@ export function startIdleProviderSessionReaper(
           { ...runtimeErrorLogFields(error) },
           "Idle provider session reaper failed",
         );
+      }
+
+      if (!stopped && args.onHousekeepingTick !== undefined) {
+        try {
+          await args.onHousekeepingTick(checkedAt);
+        } catch (error) {
+          args.logger.warn(
+            { ...runtimeErrorLogFields(error) },
+            "Housekeeping tick failed",
+          );
+        }
       }
     })().finally(() => {
       running = false;
@@ -734,6 +748,7 @@ export async function createHostDaemonApp(
   } satisfies WatchManagerOptions;
 
   let hostWatcher: HostWatcher;
+  let recycleObserverIfOversized: (() => Promise<boolean>) | undefined;
 
   if (options.hostWatcher === undefined) {
     const isolated = createIsolatedWatchManager({
@@ -743,6 +758,7 @@ export async function createHostDaemonApp(
 
     watchManager = isolated;
     hostWatcher = isolated.hostWatcher;
+    recycleObserverIfOversized = () => isolated.recycleIfOversized();
   } else {
     hostWatcher = options.hostWatcher;
     watchManager = new WatchManager({
@@ -1002,10 +1018,24 @@ export async function createHostDaemonApp(
     );
   };
 
+  let lastObserverMemoryCheckAt = 0;
+
   const idleProviderSessionReaper = startIdleProviderSessionReaper({
     logger: options.logger,
     nowMs: Date.now,
     runtimeManager,
+    onHousekeepingTick: async (checkedAt) => {
+      if (
+        recycleObserverIfOversized === undefined ||
+        checkedAt - lastObserverMemoryCheckAt <
+          OBSERVER_MEMORY_CHECK_INTERVAL_MS
+      ) {
+        return;
+      }
+
+      lastObserverMemoryCheckAt = checkedAt;
+      await recycleObserverIfOversized();
+    },
     setIntervalFn: (callback, intervalMs) => {
       const timer = setInterval(callback, intervalMs);
 

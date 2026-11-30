@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { init as initModuleLexer, parse as parseModule } from "es-module-lexer";
 import { renameIntoPlace } from "./rename-into-place.js";
 import { createPluginArtifactMeta } from "./plugin-artifact-meta.js";
+import { withEsbuildService } from "./esbuild-service.js";
 import { zodLocaleStubPlugin } from "./zod-locale-stub.mjs";
 import { zodResolutionPlugin } from "./zod-resolution.js";
 import {
@@ -168,89 +169,131 @@ export async function buildPluginServer(
     const stagedJsPath = join(stageDir, fileName);
     const stagedMetaPath = join(stageDir, "server.meta.json");
 
-    const esbuild = (await import(
-      toolchain.esbuild
-    )) as typeof import("esbuild");
-
     const runtimeImports = options.runtimeImports ?? {};
-    await esbuild.build({
-      entryPoints: [serverEntry],
-      outfile: stagedJsPath,
-      bundle: true,
-      format,
-      platform: "node",
-      target: "node22",
-      sourcemap: true,
-      sourcesContent: false,
-      ...(format === "esm" ? { banner: { js: NODE_ESM_REQUIRE_BANNER } } : {}),
-      external: PLUGIN_SERVER_EXTERNALS.filter(
-        (specifier) =>
-          !PLUGIN_SDK_ROOT_FILTER.test(specifier) &&
-          runtimeImports[specifier] === undefined,
-      ).concat(
-        Object.values(runtimeImports)
-          .filter((entry) => entry.external === true)
-          .map((entry) => entry.path),
-      ),
-      minify: true,
-      keepNames: true,
-      plugins: [
-        zodResolutionPlugin("server", {
-          hostProvidedBareZod: options.hostProvidedZod,
-          fallbackResolve: options.fallbackResolve,
-        }),
-        zodLocaleStubPlugin(),
-        ...(options.preserveSourceModuleLocation === true
-          ? [
-              {
-                name: "omnyo-plugin-source-url",
-                setup(build: import("esbuild").PluginBuild) {
-                  build.onLoad(
-                    { filter: /\.(?:[cm]?[jt]s|[jt]sx)$/ },
-                    async (args: import("esbuild").OnLoadArgs) => ({
-                      contents: await transformSourceModuleLocation(
-                        esbuild,
-                        args.path,
-                      ),
-                      loader: "js",
-                      pluginData: args.pluginData,
-                    }),
-                  );
-                },
-              },
-            ]
-          : []),
-        {
-          name: "omnyo-plugin-sdk-resolution",
-          setup(build) {
-            build.onResolve(
-              { filter: /^@(?:get-bb|bb)\/plugin-sdk(?:\/|$)/ },
-              () => ({
-                errors: [
-                  {
-                    text: "Retired plugin SDK runtime import; use @omnyo/plugin-sdk and rebuild",
+    await withEsbuildService(toolchain.esbuild, async (esbuild) => {
+      await esbuild.build({
+        entryPoints: [serverEntry],
+        outfile: stagedJsPath,
+        bundle: true,
+        format,
+        platform: "node",
+        target: "node22",
+        sourcemap: true,
+        sourcesContent: false,
+        ...(format === "esm"
+          ? { banner: { js: NODE_ESM_REQUIRE_BANNER } }
+          : {}),
+        external: PLUGIN_SERVER_EXTERNALS.filter(
+          (specifier) =>
+            !PLUGIN_SDK_ROOT_FILTER.test(specifier) &&
+            runtimeImports[specifier] === undefined,
+        ).concat(
+          Object.values(runtimeImports)
+            .filter((entry) => entry.external === true)
+            .map((entry) => entry.path),
+        ),
+        minify: true,
+        keepNames: true,
+        plugins: [
+          zodResolutionPlugin("server", {
+            hostProvidedBareZod: options.hostProvidedZod,
+            fallbackResolve: options.fallbackResolve,
+          }),
+          zodLocaleStubPlugin(),
+          ...(options.preserveSourceModuleLocation === true
+            ? [
+                {
+                  name: "omnyo-plugin-source-url",
+                  setup(build: import("esbuild").PluginBuild) {
+                    build.onLoad(
+                      { filter: /\.(?:[cm]?[jt]s|[jt]sx)$/ },
+                      async (args: import("esbuild").OnLoadArgs) => ({
+                        contents: await transformSourceModuleLocation(
+                          esbuild,
+                          args.path,
+                        ),
+                        loader: "js",
+                        pluginData: args.pluginData,
+                      }),
+                    );
                   },
-                ],
-              }),
-            );
+                },
+              ]
+            : []),
+          {
+            name: "omnyo-plugin-sdk-resolution",
+            setup(build) {
+              build.onResolve(
+                { filter: /^@(?:get-bb|bb)\/plugin-sdk(?:\/|$)/ },
+                () => ({
+                  errors: [
+                    {
+                      text: "Retired plugin SDK runtime import; use @omnyo/plugin-sdk and rebuild",
+                    },
+                  ],
+                }),
+              );
 
-            for (const [specifier, entry] of Object.entries(runtimeImports)) {
-              const escaped = specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-              build.onResolve({ filter: new RegExp(`^${escaped}$`) }, () => ({
-                path: entry.path,
-                external: entry.external === true,
-                pluginData: PLUGIN_BUNDLED_DEPENDENCY_MARK,
+              for (const [specifier, entry] of Object.entries(runtimeImports)) {
+                const escaped = specifier.replace(
+                  /[.*+?^${}()|[\]\\]/g,
+                  "\\$&",
+                );
+
+                build.onResolve({ filter: new RegExp(`^${escaped}$`) }, () => ({
+                  path: entry.path,
+                  external: entry.external === true,
+                  pluginData: PLUGIN_BUNDLED_DEPENDENCY_MARK,
+                }));
+              }
+
+              build.onResolve({ filter: PLUGIN_SDK_ROOT_FILTER }, (args) => ({
+                path: args.path,
+                external: true,
               }));
-            }
+              build.onResolve(
+                { filter: PLUGIN_SDK_SUBPATH_FILTER },
+                async (args) => {
+                  if (args.pluginData === PLUGIN_SDK_SUBPATH_RESOLVE_MARK) {
+                    return undefined;
+                  }
 
-            build.onResolve({ filter: PLUGIN_SDK_ROOT_FILTER }, (args) => ({
-              path: args.path,
-              external: true,
-            }));
-            build.onResolve(
-              { filter: PLUGIN_SDK_SUBPATH_FILTER },
-              async (args) => {
-                if (args.pluginData === PLUGIN_SDK_SUBPATH_RESOLVE_MARK) {
+                  const installed = await build.resolve(args.path, {
+                    resolveDir: args.resolveDir,
+                    kind: args.kind,
+                    importer: args.importer,
+                    pluginData: PLUGIN_SDK_SUBPATH_RESOLVE_MARK,
+                  });
+
+                  if (installed.errors.length === 0 && installed.path !== "") {
+                    return {
+                      path: installed.path,
+                      pluginData: PLUGIN_BUNDLED_DEPENDENCY_MARK,
+                    };
+                  }
+
+                  return {
+                    errors: [
+                      {
+                        text: await describeUnresolvedSdkImport({
+                          specifier: args.path,
+                          resolveDir: args.resolveDir,
+                          need: `a server entry's "${args.path}" import is bundled from the plugin's own SDK install (Omnyo serves only the bare "${PLUGIN_SDK_PACKAGE_NAME}" at load time), so the plugin needs`,
+                          esbuildErrors: installed.errors,
+                        }),
+                      },
+                    ],
+                  };
+                },
+              );
+              build.onResolve({ filter: BARE_PACKAGE_FILTER }, async (args) => {
+                if (
+                  args.kind === "entry-point" ||
+                  args.pluginData === PLUGIN_RUNTIME_FALLBACK_RESOLVE_MARK ||
+                  PLUGIN_SDK_SUBPATH_FILTER.test(args.path) ||
+                  /^zod($|\/)/.test(args.path) ||
+                  options.fallbackResolve === undefined
+                ) {
                   return undefined;
                 }
 
@@ -258,131 +301,99 @@ export async function buildPluginServer(
                   resolveDir: args.resolveDir,
                   kind: args.kind,
                   importer: args.importer,
-                  pluginData: PLUGIN_SDK_SUBPATH_RESOLVE_MARK,
+                  pluginData: PLUGIN_RUNTIME_FALLBACK_RESOLVE_MARK,
                 });
 
                 if (installed.errors.length === 0 && installed.path !== "") {
                   return {
                     path: installed.path,
+                    external:
+                      options.externalizeBareImports === true ||
+                      installed.external ||
+                      installed.path.startsWith("node:"),
                     pluginData: PLUGIN_BUNDLED_DEPENDENCY_MARK,
                   };
                 }
 
-                return {
-                  errors: [
-                    {
-                      text: await describeUnresolvedSdkImport({
-                        specifier: args.path,
-                        resolveDir: args.resolveDir,
-                        need: `a server entry's "${args.path}" import is bundled from the plugin's own SDK install (Omnyo serves only the bare "${PLUGIN_SDK_PACKAGE_NAME}" at load time), so the plugin needs`,
-                        esbuildErrors: installed.errors,
-                      }),
-                    },
-                  ],
-                };
-              },
-            );
-            build.onResolve({ filter: BARE_PACKAGE_FILTER }, async (args) => {
-              if (
-                args.kind === "entry-point" ||
-                args.pluginData === PLUGIN_RUNTIME_FALLBACK_RESOLVE_MARK ||
-                PLUGIN_SDK_SUBPATH_FILTER.test(args.path) ||
-                /^zod($|\/)/.test(args.path) ||
-                options.fallbackResolve === undefined
-              ) {
-                return undefined;
-              }
+                const fallback = options.fallbackResolve(args.path);
 
-              const installed = await build.resolve(args.path, {
-                resolveDir: args.resolveDir,
-                kind: args.kind,
-                importer: args.importer,
-                pluginData: PLUGIN_RUNTIME_FALLBACK_RESOLVE_MARK,
+                return fallback === undefined || fallback.startsWith("node:")
+                  ? undefined
+                  : {
+                      path: fallback,
+                      external: options.externalizeBareImports === true,
+                      pluginData: PLUGIN_BUNDLED_DEPENDENCY_MARK,
+                    };
               });
 
-              if (installed.errors.length === 0 && installed.path !== "") {
-                return {
-                  path: installed.path,
-                  external:
-                    options.externalizeBareImports === true ||
-                    installed.external ||
-                    installed.path.startsWith("node:"),
-                  pluginData: PLUGIN_BUNDLED_DEPENDENCY_MARK,
-                };
+              if (options.externalizeSourceOutsideRoot === true) {
+                build.onResolve(
+                  { filter: FILE_IMPORT_FILTER },
+                  async (args) => {
+                    if (
+                      args.importer === "" ||
+                      args.kind === "entry-point" ||
+                      args.pluginData === PLUGIN_BUNDLED_DEPENDENCY_MARK ||
+                      args.pluginData === PLUGIN_SOURCE_BOUNDARY_RESOLVE_MARK
+                    ) {
+                      return undefined;
+                    }
+
+                    const importerFromRoot = relative(
+                      sourceRoot,
+                      args.importer,
+                    );
+
+                    if (
+                      importerFromRoot === ".." ||
+                      importerFromRoot.startsWith(`..${sep}`) ||
+                      importerFromRoot.split(sep).includes("node_modules")
+                    ) {
+                      return undefined;
+                    }
+
+                    const resolved = await build.resolve(args.path, {
+                      resolveDir: args.resolveDir,
+                      kind: args.kind,
+                      importer: args.importer,
+                      pluginData: PLUGIN_SOURCE_BOUNDARY_RESOLVE_MARK,
+                    });
+
+                    if (resolved.errors.length > 0 || resolved.path === "") {
+                      return undefined;
+                    }
+
+                    const fromRoot = relative(sourceRoot, resolved.path);
+
+                    if (fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`)) {
+                      return { path: resolved.path };
+                    }
+
+                    if (args.kind === "dynamic-import") {
+                      return {
+                        path:
+                          process.platform === "win32"
+                            ? pathToFileURL(resolved.path).href
+                            : resolved.path,
+                        external: true,
+                      };
+                    }
+
+                    return {
+                      errors: [
+                        {
+                          text: `server source import escapes the plugin directory: ${args.path}`,
+                        },
+                      ],
+                    };
+                  },
+                );
               }
-
-              const fallback = options.fallbackResolve(args.path);
-
-              return fallback === undefined || fallback.startsWith("node:")
-                ? undefined
-                : {
-                    path: fallback,
-                    external: options.externalizeBareImports === true,
-                    pluginData: PLUGIN_BUNDLED_DEPENDENCY_MARK,
-                  };
-            });
-
-            if (options.externalizeSourceOutsideRoot === true) {
-              build.onResolve({ filter: FILE_IMPORT_FILTER }, async (args) => {
-                if (
-                  args.importer === "" ||
-                  args.kind === "entry-point" ||
-                  args.pluginData === PLUGIN_BUNDLED_DEPENDENCY_MARK ||
-                  args.pluginData === PLUGIN_SOURCE_BOUNDARY_RESOLVE_MARK
-                ) {
-                  return undefined;
-                }
-
-                const importerFromRoot = relative(sourceRoot, args.importer);
-
-                if (
-                  importerFromRoot === ".." ||
-                  importerFromRoot.startsWith(`..${sep}`) ||
-                  importerFromRoot.split(sep).includes("node_modules")
-                ) {
-                  return undefined;
-                }
-
-                const resolved = await build.resolve(args.path, {
-                  resolveDir: args.resolveDir,
-                  kind: args.kind,
-                  importer: args.importer,
-                  pluginData: PLUGIN_SOURCE_BOUNDARY_RESOLVE_MARK,
-                });
-
-                if (resolved.errors.length > 0 || resolved.path === "") {
-                  return undefined;
-                }
-
-                const fromRoot = relative(sourceRoot, resolved.path);
-
-                if (fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`)) {
-                  return { path: resolved.path };
-                }
-
-                if (args.kind === "dynamic-import") {
-                  return {
-                    path:
-                      process.platform === "win32"
-                        ? pathToFileURL(resolved.path).href
-                        : resolved.path,
-                    external: true,
-                  };
-                }
-
-                return {
-                  errors: [
-                    {
-                      text: `server source import escapes the plugin directory: ${args.path}`,
-                    },
-                  ],
-                };
-              });
-            }
+            },
           },
-        },
-      ],
-      logLevel: "error",
+        ],
+        logLevel: "error",
+      });
     });
     await writeFile(
       stagedMetaPath,

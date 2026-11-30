@@ -491,6 +491,7 @@ export interface PluginService {
     strict?: boolean;
   }): Promise<string[]>;
   resumeSuspendedPlugins(): Promise<string[]>;
+  shrinkPluginDatabases(): number;
   sweepDueSchedules(now: number): Promise<void>;
 }
 
@@ -3226,6 +3227,23 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
         return resumed;
       });
+    },
+
+    shrinkPluginDatabases() {
+      let shrunk = 0;
+
+      for (const plugin of loaded.values()) {
+        for (const database of plugin.handle.databaseHandles) {
+          if (!database.open) continue;
+
+          try {
+            database.pragma("shrink_memory");
+            shrunk += 1;
+          } catch {}
+        }
+      }
+
+      return shrunk;
     },
 
     async sweepDueSchedules(now) {

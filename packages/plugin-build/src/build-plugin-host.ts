@@ -13,6 +13,7 @@ import {
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { renameIntoPlace } from "./rename-into-place.js";
 import { createPluginArtifactMeta } from "./plugin-artifact-meta.js";
+import { withEsbuildService } from "./esbuild-service.js";
 import { collectPluginHostBuildInputs } from "./host-build-inputs.js";
 import {
   ZOD_LOCALE_STUB_NAMESPACE,
@@ -459,10 +460,6 @@ export async function buildPluginHost(
     const stagedJsPath = join(stageDir, "host.js");
     const stagedMetaPath = join(stageDir, "host.meta.json");
 
-    const esbuild = (await import(
-      toolchain.esbuild
-    )) as typeof import("esbuild");
-
     const packageNameByDirectory = new Map<string, string | null>();
     const sourceImports = new Map<string, string[]>();
 
@@ -486,290 +483,326 @@ export async function buildPluginHost(
 
     await snapshotInput(await realpath(hostEntry));
 
-    const bundle = await esbuild.build({
-      absWorkingDir: workingDir,
-      metafile: true,
-      entryPoints: [hostEntry],
-      outfile: stagedJsPath,
-      bundle: true,
-      format: "esm",
-      platform: "node",
-      minify: true,
-      keepNames: true,
-      plugins: [
-        zodResolutionPlugin("host"),
-        zodLocaleStubPlugin(),
-        {
-          name: "provide-public-host-sdk-runtime",
-          setup(build) {
-            const rootFilter = new RegExp(
-              `^${escapeRegex(PLUGIN_SDK_PACKAGE_NAME)}$`,
-            );
+    const bundle = await withEsbuildService(
+      toolchain.esbuild,
+      async (esbuild) => {
+        const builtBundle = await esbuild.build({
+          absWorkingDir: workingDir,
+          metafile: true,
+          entryPoints: [hostEntry],
+          outfile: stagedJsPath,
+          bundle: true,
+          format: "esm",
+          platform: "node",
+          minify: true,
+          keepNames: true,
+          plugins: [
+            zodResolutionPlugin("host"),
+            zodLocaleStubPlugin(),
+            {
+              name: "provide-public-host-sdk-runtime",
+              setup(build) {
+                const rootFilter = new RegExp(
+                  `^${escapeRegex(PLUGIN_SDK_PACKAGE_NAME)}$`,
+                );
 
-            build.onResolve({ filter: rootFilter }, (args) => ({
-              path: args.path,
-              namespace: PLUGIN_SDK_HOST_RUNTIME_NAMESPACE,
-            }));
-            build.onLoad(
-              { filter: /.*/, namespace: PLUGIN_SDK_HOST_RUNTIME_NAMESPACE },
-              () => ({ contents: PLUGIN_SDK_ROOT_RUNTIME, loader: "js" }),
-            );
-
-            const hostFilter = new RegExp(
-              `^${escapeRegex(PLUGIN_SDK_HOST_FALLBACK_SPECIFIER)}$`,
-            );
-
-            build.onResolve({ filter: hostFilter }, async (args) => {
-              if (args.pluginData === PLUGIN_SDK_HOST_FALLBACK_NAMESPACE) {
-                return undefined;
-              }
-
-              const installed = await build.resolve(args.path, {
-                resolveDir: args.resolveDir,
-                kind: args.kind,
-                importer: args.importer,
-                pluginData: PLUGIN_SDK_HOST_FALLBACK_NAMESPACE,
-              });
-
-              if (installed.errors.length === 0 && installed.path !== "") {
-                return { path: installed.path };
-              }
-
-              const importerSource = /\.[cm]?[jt]sx?$/u.test(args.importer)
-                ? await readFile(args.importer, "utf8").catch(() => null)
-                : null;
-
-              const beyondStub =
-                importerSource === null
-                  ? []
-                  : importedRuntimeNames(importerSource, args.path).filter(
-                      (name) => !PLUGIN_SDK_HOST_FALLBACK_EXPORTS.has(name),
-                    );
-
-              if (beyondStub.length > 0) {
-                return {
-                  errors: [
-                    {
-                      text: await describeUnresolvedSdkImport({
-                        specifier: PLUGIN_SDK_HOST_FALLBACK_SPECIFIER,
-                        resolveDir: args.resolveDir,
-                        need: `a host entry that imports ${describeImportedNames(beyondStub)} needs`,
-                        esbuildErrors: installed.errors,
-                      }),
-                    },
-                  ],
-                };
-              }
-
-              return {
-                path: args.path,
-                namespace: PLUGIN_SDK_HOST_FALLBACK_NAMESPACE,
-              };
-            });
-            build.onLoad(
-              { filter: /.*/, namespace: PLUGIN_SDK_HOST_FALLBACK_NAMESPACE },
-              () => ({
-                contents: PLUGIN_SDK_DEFINE_HOST_ENTRY_RUNTIME,
-                loader: "js",
-              }),
-            );
-          },
-        },
-        {
-          name: "reject-private-omnyo-host-imports",
-          setup(build) {
-            build.onResolve({ filter: /^@(?:omnyo|bb)(?:\/|$)/ }, (args) =>
-              isPublicSdkSpecifier(args.path)
-                ? undefined
-                : {
-                    errors: [{ text: privateWorkspaceImportError(args.path) }],
+                build.onResolve({ filter: rootFilter }, (args) => ({
+                  path: args.path,
+                  namespace: PLUGIN_SDK_HOST_RUNTIME_NAMESPACE,
+                }));
+                build.onLoad(
+                  {
+                    filter: /.*/,
+                    namespace: PLUGIN_SDK_HOST_RUNTIME_NAMESPACE,
                   },
-            );
-            build.onResolve({ filter: /^@get-bb\/plugin-sdk(?:\/|$)/ }, () => ({
-              errors: [
-                {
-                  text: "Retired plugin SDK runtime import; use @omnyo/plugin-sdk and rebuild",
-                },
-              ],
-            }));
-            build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
-              const owner = await owningPackageName(
-                args.path,
-                packageNameByDirectory,
-              );
+                  () => ({ contents: PLUGIN_SDK_ROOT_RUNTIME, loader: "js" }),
+                );
 
-              if (owner !== null && isPrivateWorkspaceSpecifier(owner)) {
-                return {
-                  errors: [{ text: privateWorkspaceImportError(owner) }],
-                };
-              }
+                const hostFilter = new RegExp(
+                  `^${escapeRegex(PLUGIN_SDK_HOST_FALLBACK_SPECIFIER)}$`,
+                );
 
-              if (owner === "@get-bb/plugin-sdk")
-                return {
-                  errors: [
-                    {
-                      text: "Retired plugin SDK runtime import; use @omnyo/plugin-sdk and rebuild",
-                    },
-                  ],
-                };
+                build.onResolve({ filter: hostFilter }, async (args) => {
+                  if (args.pluginData === PLUGIN_SDK_HOST_FALLBACK_NAMESPACE) {
+                    return undefined;
+                  }
 
-              const source = await readFile(args.path, "utf8");
-              const specifiers = sourceImportSpecifiers(source);
-
-              for (const specifier of specifiers) {
-                if (isPrivateWorkspaceSpecifier(specifier)) {
-                  return {
-                    errors: [{ text: privateWorkspaceImportError(specifier) }],
-                  };
-                }
-              }
-
-              sourceImports.set(args.path, specifiers);
-              await snapshotInput(args.path, source);
-              const extension = extname(args.path);
-
-              const loader =
-                extension === ".tsx"
-                  ? "tsx"
-                  : extension === ".jsx"
-                    ? "jsx"
-                    : [".ts", ".mts", ".cts"].includes(extension)
-                      ? "ts"
-                      : [".js", ".mjs", ".cjs"].includes(extension)
-                        ? "js"
-                        : null;
-
-              return loader === null ? undefined : { contents: source, loader };
-            });
-            build.onLoad(
-              { filter: /\.(?:json|css)$/, namespace: "file" },
-              async (args) => {
-                const contents = await readFile(args.path);
-                await snapshotInput(args.path, contents);
-
-                return {
-                  contents,
-                  loader: extname(args.path) === ".json" ? "json" : "css",
-                };
-              },
-            );
-          },
-        },
-      ],
-      target: "node22",
-      sourcemap: true,
-      sourcesContent: false,
-      banner: { js: NODE_ESM_REQUIRE_BANNER },
-      logLevel: "error",
-    });
-
-    const skippedImports = new Map<
-      string,
-      { importer: string; specifiers: string[] }
-    >();
-
-    if (bundle.metafile === undefined)
-      throw new Error("Missing host build import graph");
-
-    for (const [input, metadata] of Object.entries(bundle.metafile.inputs)) {
-      const importer = resolve(workingDir, input);
-      const owner = await owningPackageName(importer, packageNameByDirectory);
-
-      if (owner !== null && isPrivateWorkspaceSpecifier(owner))
-        throw new Error(privateWorkspaceImportError(owner));
-
-      const bundledImports = new Set(
-        metadata.imports
-          .filter((entry) => !entry.external)
-          .map((entry) => entry.original ?? entry.path),
-      );
-
-      const specifiers = [...new Set(sourceImports.get(importer) ?? [])].filter(
-        (specifier) =>
-          !bundledImports.has(specifier) &&
-          (specifier.startsWith(".") || isAbsolute(specifier)),
-      );
-
-      if (specifiers.length > 0)
-        skippedImports.set(`omnyo-host-imports:${skippedImports.size}`, {
-          importer,
-          specifiers,
-        });
-    }
-
-    if (skippedImports.size > 0) {
-      await esbuild.build({
-        absWorkingDir: workingDir,
-        entryPoints: [...skippedImports.keys()],
-        outdir: stageDir,
-        bundle: true,
-        write: false,
-        platform: "node",
-        logLevel: "error",
-        plugins: [
-          {
-            name: "validate-erased-host-imports",
-            setup(build) {
-              build.onResolve(
-                { filter: /.*/, namespace: "omnyo-host-imports" },
-                async (args) => {
-                  const resolved = await build.resolve(args.path, {
+                  const installed = await build.resolve(args.path, {
                     resolveDir: args.resolveDir,
-                    importer: skippedImports.get(args.importer)?.importer,
-                    kind: "import-statement",
+                    kind: args.kind,
+                    importer: args.importer,
+                    pluginData: PLUGIN_SDK_HOST_FALLBACK_NAMESPACE,
                   });
 
-                  return resolved.errors.length > 0 || !resolved.path
-                    ? { path: args.path, external: true }
-                    : resolved;
-                },
-              );
-              build.onResolve({ filter: /^omnyo-host-imports:/ }, (args) => ({
-                path: args.path,
-                namespace: "omnyo-host-imports",
-              }));
-              build.onLoad(
-                { filter: /.*/, namespace: "omnyo-host-imports" },
-                (args) => {
-                  const entry = skippedImports.get(args.path);
+                  if (installed.errors.length === 0 && installed.path !== "") {
+                    return { path: installed.path };
+                  }
 
-                  if (entry === undefined)
-                    throw new Error(
-                      `Unknown host import validation entry: ${args.path}`,
-                    );
+                  const importerSource = /\.[cm]?[jt]sx?$/u.test(args.importer)
+                    ? await readFile(args.importer, "utf8").catch(() => null)
+                    : null;
+
+                  const beyondStub =
+                    importerSource === null
+                      ? []
+                      : importedRuntimeNames(importerSource, args.path).filter(
+                          (name) => !PLUGIN_SDK_HOST_FALLBACK_EXPORTS.has(name),
+                        );
+
+                  if (beyondStub.length > 0) {
+                    return {
+                      errors: [
+                        {
+                          text: await describeUnresolvedSdkImport({
+                            specifier: PLUGIN_SDK_HOST_FALLBACK_SPECIFIER,
+                            resolveDir: args.resolveDir,
+                            need: `a host entry that imports ${describeImportedNames(beyondStub)} needs`,
+                            esbuildErrors: installed.errors,
+                          }),
+                        },
+                      ],
+                    };
+                  }
 
                   return {
-                    contents: entry.specifiers
-                      .map(
-                        (specifier) => `import ${JSON.stringify(specifier)};`,
-                      )
-                      .join("\n"),
-                    resolveDir: dirname(entry.importer),
-                    loader: "js",
+                    path: args.path,
+                    namespace: PLUGIN_SDK_HOST_FALLBACK_NAMESPACE,
                   };
-                },
-              );
-              build.onLoad(
-                { filter: /.*/, namespace: "file" },
-                async (args) => {
+                });
+                build.onLoad(
+                  {
+                    filter: /.*/,
+                    namespace: PLUGIN_SDK_HOST_FALLBACK_NAMESPACE,
+                  },
+                  () => ({
+                    contents: PLUGIN_SDK_DEFINE_HOST_ENTRY_RUNTIME,
+                    loader: "js",
+                  }),
+                );
+              },
+            },
+            {
+              name: "reject-private-omnyo-host-imports",
+              setup(build) {
+                build.onResolve({ filter: /^@(?:omnyo|bb)(?:\/|$)/ }, (args) =>
+                  isPublicSdkSpecifier(args.path)
+                    ? undefined
+                    : {
+                        errors: [
+                          { text: privateWorkspaceImportError(args.path) },
+                        ],
+                      },
+                );
+                build.onResolve(
+                  { filter: /^@get-bb\/plugin-sdk(?:\/|$)/ },
+                  () => ({
+                    errors: [
+                      {
+                        text: "Retired plugin SDK runtime import; use @omnyo/plugin-sdk and rebuild",
+                      },
+                    ],
+                  }),
+                );
+                build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
                   const owner = await owningPackageName(
                     args.path,
                     packageNameByDirectory,
                   );
 
-                  if (owner !== null && isPrivateWorkspaceSpecifier(owner))
+                  if (owner !== null && isPrivateWorkspaceSpecifier(owner)) {
                     return {
                       errors: [{ text: privateWorkspaceImportError(owner) }],
                     };
+                  }
 
-                  return { contents: "", loader: "js" };
-                },
-              );
+                  if (owner === "@get-bb/plugin-sdk")
+                    return {
+                      errors: [
+                        {
+                          text: "Retired plugin SDK runtime import; use @omnyo/plugin-sdk and rebuild",
+                        },
+                      ],
+                    };
+
+                  const source = await readFile(args.path, "utf8");
+                  const specifiers = sourceImportSpecifiers(source);
+
+                  for (const specifier of specifiers) {
+                    if (isPrivateWorkspaceSpecifier(specifier)) {
+                      return {
+                        errors: [
+                          { text: privateWorkspaceImportError(specifier) },
+                        ],
+                      };
+                    }
+                  }
+
+                  sourceImports.set(args.path, specifiers);
+                  await snapshotInput(args.path, source);
+                  const extension = extname(args.path);
+
+                  const loader =
+                    extension === ".tsx"
+                      ? "tsx"
+                      : extension === ".jsx"
+                        ? "jsx"
+                        : [".ts", ".mts", ".cts"].includes(extension)
+                          ? "ts"
+                          : [".js", ".mjs", ".cjs"].includes(extension)
+                            ? "js"
+                            : null;
+
+                  return loader === null
+                    ? undefined
+                    : { contents: source, loader };
+                });
+                build.onLoad(
+                  { filter: /\.(?:json|css)$/, namespace: "file" },
+                  async (args) => {
+                    const contents = await readFile(args.path);
+                    await snapshotInput(args.path, contents);
+
+                    return {
+                      contents,
+                      loader: extname(args.path) === ".json" ? "json" : "css",
+                    };
+                  },
+                );
+              },
             },
-          },
-        ],
-      });
-    }
+          ],
+          target: "node22",
+          sourcemap: true,
+          sourcesContent: false,
+          banner: { js: NODE_ESM_REQUIRE_BANNER },
+          logLevel: "error",
+        });
+
+        const skippedImports = new Map<
+          string,
+          { importer: string; specifiers: string[] }
+        >();
+
+        if (builtBundle.metafile === undefined)
+          throw new Error("Missing host build import graph");
+
+        for (const [input, metadata] of Object.entries(
+          builtBundle.metafile.inputs,
+        )) {
+          const importer = resolve(workingDir, input);
+
+          const owner = await owningPackageName(
+            importer,
+            packageNameByDirectory,
+          );
+
+          if (owner !== null && isPrivateWorkspaceSpecifier(owner))
+            throw new Error(privateWorkspaceImportError(owner));
+
+          const bundledImports = new Set(
+            metadata.imports
+              .filter((entry) => !entry.external)
+              .map((entry) => entry.original ?? entry.path),
+          );
+
+          const specifiers = [
+            ...new Set(sourceImports.get(importer) ?? []),
+          ].filter(
+            (specifier) =>
+              !bundledImports.has(specifier) &&
+              (specifier.startsWith(".") || isAbsolute(specifier)),
+          );
+
+          if (specifiers.length > 0)
+            skippedImports.set(`omnyo-host-imports:${skippedImports.size}`, {
+              importer,
+              specifiers,
+            });
+        }
+
+        if (skippedImports.size > 0) {
+          await esbuild.build({
+            absWorkingDir: workingDir,
+            entryPoints: [...skippedImports.keys()],
+            outdir: stageDir,
+            bundle: true,
+            write: false,
+            platform: "node",
+            logLevel: "error",
+            plugins: [
+              {
+                name: "validate-erased-host-imports",
+                setup(build) {
+                  build.onResolve(
+                    { filter: /.*/, namespace: "omnyo-host-imports" },
+                    async (args) => {
+                      const resolved = await build.resolve(args.path, {
+                        resolveDir: args.resolveDir,
+                        importer: skippedImports.get(args.importer)?.importer,
+                        kind: "import-statement",
+                      });
+
+                      return resolved.errors.length > 0 || !resolved.path
+                        ? { path: args.path, external: true }
+                        : resolved;
+                    },
+                  );
+                  build.onResolve(
+                    { filter: /^omnyo-host-imports:/ },
+                    (args) => ({
+                      path: args.path,
+                      namespace: "omnyo-host-imports",
+                    }),
+                  );
+                  build.onLoad(
+                    { filter: /.*/, namespace: "omnyo-host-imports" },
+                    (args) => {
+                      const entry = skippedImports.get(args.path);
+
+                      if (entry === undefined)
+                        throw new Error(
+                          `Unknown host import validation entry: ${args.path}`,
+                        );
+
+                      return {
+                        contents: entry.specifiers
+                          .map(
+                            (specifier) =>
+                              `import ${JSON.stringify(specifier)};`,
+                          )
+                          .join("\n"),
+                        resolveDir: dirname(entry.importer),
+                        loader: "js",
+                      };
+                    },
+                  );
+                  build.onLoad(
+                    { filter: /.*/, namespace: "file" },
+                    async (args) => {
+                      const owner = await owningPackageName(
+                        args.path,
+                        packageNameByDirectory,
+                      );
+
+                      if (owner !== null && isPrivateWorkspaceSpecifier(owner))
+                        return {
+                          errors: [
+                            { text: privateWorkspaceImportError(owner) },
+                          ],
+                        };
+
+                      return { contents: "", loader: "js" };
+                    },
+                  );
+                },
+              },
+            ],
+          });
+        }
+
+        return builtBundle;
+      },
+    );
 
     const artifactDigest = createHash("sha256")
       .update(await readFile(stagedJsPath))

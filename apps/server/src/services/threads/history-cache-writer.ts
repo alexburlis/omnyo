@@ -73,6 +73,8 @@ interface CacheWriter {
 
 const writers = new WeakMap<DbConnection, CacheWriter>();
 
+export const HISTORY_CACHE_WRITER_IDLE_MS = 60_000;
+
 export function startTimelineWorker(
   databasePath: string,
   mode: "read" | "write",
@@ -130,6 +132,8 @@ function createWriter(db: DbConnection): CacheWriter {
   let active: Job | null = null;
   let queuedBytes = 0;
   let closed = false;
+  let pendingRequests = 0;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let readyResolve: () => void;
   let readyReject: (error: Error) => void;
 
@@ -137,6 +141,38 @@ function createWriter(db: DbConnection): CacheWriter {
     readyResolve = resolve;
     readyReject = reject;
   });
+
+  function clearIdleTimer() {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  }
+
+  function retireIdle() {
+    idleTimer = null;
+
+    if (closed || active !== null || queue.length > 0 || pendingRequests > 0) {
+      return;
+    }
+
+    closed = true;
+
+    if (writers.get(db) === handle) writers.delete(db);
+
+    void worker.terminate();
+  }
+
+  function scheduleIdleTimer() {
+    clearIdleTimer();
+
+    if (closed || active !== null || queue.length > 0 || pendingRequests > 0) {
+      return;
+    }
+
+    idleTimer = setTimeout(retireIdle, HISTORY_CACHE_WRITER_IDLE_MS);
+    idleTimer.unref();
+  }
 
   function settle(
     job: Job,
@@ -152,7 +188,9 @@ function createWriter(db: DbConnection): CacheWriter {
   function fail() {
     if (closed) return;
     closed = true;
-    writers.delete(db);
+    clearIdleTimer();
+
+    if (writers.get(db) === handle) writers.delete(db);
     readyReject(unavailable());
 
     if (active !== null) settle(active, unavailable());
@@ -169,10 +207,12 @@ function createWriter(db: DbConnection): CacheWriter {
 
     if (job === undefined) {
       worker.unref();
+      scheduleIdleTimer();
 
       return;
     }
 
+    clearIdleTimer();
     queuedBytes -= job.bytes;
     active = job;
     worker.ref();
@@ -206,116 +246,127 @@ function createWriter(db: DbConnection): CacheWriter {
   });
 
   async function request(command: Command) {
-    await ready;
+    clearIdleTimer();
+    pendingRequests += 1;
 
-    if (closed) throw unavailable();
+    try {
+      await ready;
 
-    if (command.kind === "purge") {
-      const ids = new Set(command.threadIds);
+      if (closed) throw unavailable();
 
-      for (let index = queue.length - 1; index >= 0; index -= 1) {
-        const job = queue[index]!;
+      if (command.kind === "purge") {
+        const ids = new Set(command.threadIds);
 
-        if (job.command.kind === "put" && ids.has(job.command.write.threadId)) {
-          queue.splice(index, 1);
-          queuedBytes -= job.bytes;
-          settle(job);
+        for (let index = queue.length - 1; index >= 0; index -= 1) {
+          const job = queue[index]!;
+
+          if (
+            job.command.kind === "put" &&
+            ids.has(job.command.write.threadId)
+          ) {
+            queue.splice(index, 1);
+            queuedBytes -= job.bytes;
+            settle(job);
+          }
         }
       }
-    }
 
-    let job =
-      command.kind === "touch"
-        ? queue.find(
-            (candidate) =>
-              candidate.command.kind === "touch" &&
-              new Set([...candidate.command.keys, ...command.keys]).size <=
-                1024,
-          )
-        : command.kind === "purge"
+      let job =
+        command.kind === "touch"
           ? queue.find(
               (candidate) =>
-                candidate.command.kind === "purge" &&
-                candidate.command.threadIds.length + command.threadIds.length <=
+                candidate.command.kind === "touch" &&
+                new Set([...candidate.command.keys, ...command.keys]).size <=
                   1024,
             )
-          : queue.find(
-              (candidate) =>
-                candidate.command.kind === "put" &&
-                candidate.command.write.threadId === command.write.threadId &&
-                candidate.command.write.historyEpoch ===
-                  command.write.historyEpoch &&
-                candidate.command.write.rewriteEpoch ===
-                  command.write.rewriteEpoch,
-            );
+          : command.kind === "purge"
+            ? queue.find(
+                (candidate) =>
+                  candidate.command.kind === "purge" &&
+                  candidate.command.threadIds.length +
+                    command.threadIds.length <=
+                    1024,
+              )
+            : queue.find(
+                (candidate) =>
+                  candidate.command.kind === "put" &&
+                  candidate.command.write.threadId === command.write.threadId &&
+                  candidate.command.write.historyEpoch ===
+                    command.write.historyEpoch &&
+                  candidate.command.write.rewriteEpoch ===
+                    command.write.rewriteEpoch,
+              );
 
-    if (
-      job !== undefined &&
-      job.command.kind === "touch" &&
-      command.kind === "touch"
-    )
-      job.command.keys = [...new Set([...job.command.keys, ...command.keys])];
-    else if (
-      job !== undefined &&
-      job.command.kind === "purge" &&
-      command.kind === "purge"
-    )
-      job.command.threadIds = [
-        ...new Set([...job.command.threadIds, ...command.threadIds]),
-      ];
-    else if (
-      job !== undefined &&
-      job.command.kind === "put" &&
-      command.kind === "put"
-    ) {
-      const records = new Map(
-        job.command.write.records.map((record) => [record.key, record]),
-      );
+      if (
+        job !== undefined &&
+        job.command.kind === "touch" &&
+        command.kind === "touch"
+      )
+        job.command.keys = [...new Set([...job.command.keys, ...command.keys])];
+      else if (
+        job !== undefined &&
+        job.command.kind === "purge" &&
+        command.kind === "purge"
+      )
+        job.command.threadIds = [
+          ...new Set([...job.command.threadIds, ...command.threadIds]),
+        ];
+      else if (
+        job !== undefined &&
+        job.command.kind === "put" &&
+        command.kind === "put"
+      ) {
+        const records = new Map(
+          job.command.write.records.map((record) => [record.key, record]),
+        );
 
-      for (const record of command.write.records) {
-        const previous = records.get(record.key);
+        for (const record of command.write.records) {
+          const previous = records.get(record.key);
 
-        if (previous === undefined || previous.sequence < record.sequence)
-          records.set(record.key, record);
+          if (previous === undefined || previous.sequence < record.sequence)
+            records.set(record.key, record);
+        }
+
+        const bytes = [...records.values()].reduce(
+          (total, record) => total + Buffer.byteLength(record.body),
+          0,
+        );
+
+        if (queuedBytes - job.bytes + bytes > 64 * 1024 * 1024)
+          throw unavailable();
+        queuedBytes += bytes - job.bytes;
+        job.bytes = bytes;
+        job.command.write.records = [...records.values()];
+      } else {
+        const bytes =
+          command.kind === "put"
+            ? command.write.records.reduce(
+                (total, record) => total + Buffer.byteLength(record.body),
+                0,
+              )
+            : 0;
+
+        if (queue.length >= 32 || queuedBytes + bytes > 64 * 1024 * 1024)
+          throw unavailable();
+        job = { id: randomUUID(), command, subscribers: [], bytes };
+        queuedBytes += bytes;
+
+        if (command.kind === "purge") queue.unshift(job);
+        else queue.push(job);
       }
 
-      const bytes = [...records.values()].reduce(
-        (total, record) => total + Buffer.byteLength(record.body),
-        0,
-      );
+      const shared = job;
 
-      if (queuedBytes - job.bytes + bytes > 64 * 1024 * 1024)
-        throw unavailable();
-      queuedBytes += bytes - job.bytes;
-      job.bytes = bytes;
-      job.command.write.records = [...records.values()];
-    } else {
-      const bytes =
-        command.kind === "put"
-          ? command.write.records.reduce(
-              (total, record) => total + Buffer.byteLength(record.body),
-              0,
-            )
-          : 0;
-
-      if (queue.length >= 32 || queuedBytes + bytes > 64 * 1024 * 1024)
-        throw unavailable();
-      job = { id: randomUUID(), command, subscribers: [], bytes };
-      queuedBytes += bytes;
-
-      if (command.kind === "purge") queue.unshift(job);
-      else queue.push(job);
+      return new Promise<HistoryCacheAdmission[]>((resolve, reject) => {
+        shared.subscribers.push({ resolve, reject });
+        drain();
+      });
+    } finally {
+      pendingRequests -= 1;
     }
-
-    const shared = job;
-
-    return new Promise<HistoryCacheAdmission[]>((resolve, reject) => {
-      shared.subscribers.push({ resolve, reject });
-      drain();
-    });
   }
 
-  return {
+  const handle: CacheWriter = {
     ready,
     put: (write) => request({ kind: "put", write }),
     purge: async (threadId) => {
@@ -329,6 +380,8 @@ function createWriter(db: DbConnection): CacheWriter {
       await worker.terminate();
     },
   };
+
+  return handle;
 }
 
 function writer(db: DbConnection): CacheWriter {

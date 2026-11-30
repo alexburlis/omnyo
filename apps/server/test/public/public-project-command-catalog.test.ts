@@ -22,6 +22,7 @@ import { COMMAND_CATALOG_RECONCILE_MS } from "../../src/services/threads/project
 import { onDaemonSocketMessage } from "../../src/ws/daemon-protocol.js";
 import { registerHostRpcResponder } from "../helpers/host-rpc.js";
 import { readJson } from "../helpers/json.js";
+import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
 import {
   seedHostSession,
   seedPrimaryHost,
@@ -839,15 +840,40 @@ it("reconciles missed native events independently of catalog reads", async () =>
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 
   try {
-    await withCatalog(async ({ metadata, changed, snapshot, complete }) => {
+    await withCatalog(
+      async ({ harness, metadata, changed, snapshot, complete }) => {
+        const client = createMockHubSocket();
+        harness.hub.registerClient(client);
+
+        try {
+          await complete();
+          metadata.commands = [command("missed-event")];
+          await vi.advanceTimersByTimeAsync(COMMAND_CATALOG_RECONCILE_MS);
+          await expect.poll(() => changed.mock.calls.length).toBeGreaterThan(0);
+          expect((await snapshot()).commands.map(({ name }) => name)).toContain(
+            "missed-event",
+          );
+          expect(metadata.calls).toBe(2);
+        } finally {
+          harness.hub.unregisterClient(client);
+        }
+      },
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("skips periodic reconciliation when no UI clients are connected", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+
+  try {
+    await withCatalog(async ({ metadata, changed, complete }) => {
       await complete();
-      metadata.commands = [command("missed-event")];
+      metadata.commands = [command("idle-missed-event")];
       await vi.advanceTimersByTimeAsync(COMMAND_CATALOG_RECONCILE_MS);
-      await expect.poll(() => changed.mock.calls.length).toBeGreaterThan(0);
-      expect((await snapshot()).commands.map(({ name }) => name)).toContain(
-        "missed-event",
-      );
-      expect(metadata.calls).toBe(2);
+      expect(metadata.calls).toBe(1);
+      expect(changed).not.toHaveBeenCalled();
     });
   } finally {
     vi.useRealTimers();
