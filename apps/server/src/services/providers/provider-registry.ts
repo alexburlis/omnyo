@@ -77,6 +77,7 @@ export interface ProviderRegistryService {
   supportsFork(providerId: string): boolean;
   supportsSessionRewind(providerId: string): boolean;
   supportsManualCompaction(providerId: string): boolean;
+  isInteractiveOnly(providerId: string): boolean;
   getExtensionKindSchemas(
     kind: ExtensionKind,
   ): PluginProviderExtensionKindDeclaration | null;
@@ -348,6 +349,12 @@ export function createProviderRegistryService(
       return (
         getRegistration(providerId)?.serverCapabilities
           .supportsManualCompaction ?? false
+      );
+    },
+
+    isInteractiveOnly(providerId) {
+      return (
+        getRegistration(providerId)?.info.capabilities.interactiveOnly === true
       );
     },
 

@@ -405,7 +405,9 @@ describe("acpProviderDeclaration", () => {
     expect(antigravity.maintenance?.installation).toBe(true);
     expect(antigravity.capabilities.supportsManualCompaction).toBe(true);
     expect(antigravity.capabilities.supportsNativeUserQuestion).toBe(true);
+    expect(antigravity.capabilities.interactiveOnly).toBe(true);
     expect(cursor.capabilities.supportsNativeUserQuestion).toBe(false);
+    expect(cursor.capabilities.interactiveOnly).toBeUndefined();
     expect(antigravity.capabilities.fork).toBe("none");
     expect(antigravity.capabilities.permissionModes).toEqual([
       "accept-edits",
@@ -456,5 +458,6 @@ describe("acpProviderDeclaration", () => {
       "Sign in to Amp on the machine, then reload.",
     );
     expect(declaration.maintenance?.usage).toBe(false);
+    expect(declaration.capabilities.interactiveOnly).toBeUndefined();
   });
 });

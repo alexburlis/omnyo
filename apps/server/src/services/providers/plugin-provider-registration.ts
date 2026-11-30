@@ -188,6 +188,9 @@ export function buildPluginProviderRegistration(args: {
       supportsThreadRename,
       supportsServiceTier,
       supportsNativeUserQuestion,
+      ...(capabilities.interactiveOnly === true
+        ? { interactiveOnly: true }
+        : {}),
       permissionModes: [...permissionModes],
       supportsFork: capabilities.fork !== "none",
       supportsSessionRewind: capabilities.fork === "checkpoint",

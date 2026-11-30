@@ -47,6 +47,7 @@ import {
 } from "../../services/threads/deleted-queued-messages.js";
 import { toThreadQueuedMessage } from "../../services/threads/thread-queued-messages.js";
 import { retryFailedTurn } from "../../services/threads/turn-retry.js";
+import { assertInteractiveOnlyProviderAllowed } from "../../services/threads/interactive-only-provider.js";
 import {
   continueAllThreads,
   continueThread,
@@ -293,16 +294,24 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
       await continueThread(deps, context.req.param("id"), {
         now: query.now === "true",
         model: query.model,
+        actor: requestInboxActor(context),
       }),
     );
   });
   post(routes.continueAll, async (context) =>
-    context.json(await continueAllThreads(deps)),
+    context.json(await continueAllThreads(deps, requestInboxActor(context))),
   );
 
   post(routes.send, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
     const actor = requestInboxActor(context);
+
+    assertInteractiveOnlyProviderAllowed(deps, {
+      providerId: thread.providerId,
+      actor,
+      sendAt: payload.sendAt,
+      senderThreadId: payload.senderThreadId,
+    });
 
     const fromSelf =
       payload.senderThreadId === undefined ||
@@ -332,7 +341,11 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
         : payload;
 
     return context.json(
-      await acceptThreadSendRequest(deps, { payload: attributed, thread }),
+      await acceptThreadSendRequest(deps, {
+        payload: attributed,
+        thread,
+        actor,
+      }),
     );
   });
 
@@ -369,6 +382,7 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
 
     const queuedMessage = await createQueuedMessageForThread(deps, {
+      actor: requestInboxActor(context),
       payload,
       thread,
     });
@@ -378,6 +392,11 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
 
   post(routes.sendQueuedMessage, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
+
+    assertInteractiveOnlyProviderAllowed(deps, {
+      providerId: thread.providerId,
+      actor: requestInboxActor(context),
+    });
     ensureThreadQueueIsWritable(thread);
     ensureThreadIsNotAwaitingUserInteraction(deps, thread.id);
 

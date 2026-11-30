@@ -880,6 +880,7 @@ export async function dispatchWake(
     thread === null ||
     thread.archivedAt !== null ||
     thread.deletedAt !== null ||
+    deps.providerRegistry.isInteractiveOnly(thread.providerId) ||
     hasPausedQueue(deps.db, thread.id)
   )
     return false;

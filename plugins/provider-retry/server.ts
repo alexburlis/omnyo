@@ -33,6 +33,28 @@ function maximumWaitMs(value: string): number | null {
   }
 }
 
+async function isInteractiveOnlyFailure(
+  api: PluginApi,
+  event: PluginTurnFailedEvent,
+): Promise<boolean> {
+  try {
+    let providerId = event.rateLimits?.providerId;
+
+    if (providerId === undefined) {
+      const thread = await api.sdk.threads.get({ threadId: event.threadId });
+      providerId = thread.providerId;
+    }
+
+    const providers = await api.sdk.providers.list();
+
+    const provider = providers.find((candidate) => candidate.id === providerId);
+
+    return provider?.capabilities.interactiveOnly === true;
+  } catch {
+    return false;
+  }
+}
+
 export default async function plugin(api: PluginApi) {
   async function incidentOf(
     event: PluginTurnFailedEvent,
@@ -83,6 +105,39 @@ export default async function plugin(api: PluginApi) {
   });
   api.events.on("turn.failed", async (event) => {
     let availability: RetryAvailabilityLookup = { kind: "not-routed" };
+
+    if (await isInteractiveOnlyFailure(api, event)) {
+      const declineDecision = {
+        kind: "decline" as const,
+        reason: "interactive-only" as const,
+      };
+
+      await api.storage.kv.set(`decision:${event.threadId}`, {
+        requestId: event.requestId,
+        observedAt: Date.now(),
+        availability,
+        decision: declineDecision,
+      });
+
+      api.log.info(
+        `Automatic retry skipped for ${event.threadId}: interactive-only.`,
+      );
+
+      try {
+        await api.sdk.experimental_inbox.declineRetry({
+          threadId: event.threadId,
+          turnRequestId: event.requestId,
+          reason: declineDecision.reason,
+          incident: null,
+        });
+      } catch (error) {
+        api.log.warn(
+          `Retry decline not recorded for ${event.threadId}; Omnyo decides after its window: ${String(error)}`,
+        );
+      }
+
+      return;
+    }
 
     if (isRateLimitFailure(event)) {
       const sources = await api.sdk.plugins.experimental_discoverRpc({

@@ -52,6 +52,7 @@ export interface UsePromptModelReasoningOptions {
   initialReasoningLevel?: ReasoningLevel;
   initialPermissionMode?: PermissionMode;
   initialEnvironmentSelectionValue?: string;
+  excludeInteractiveOnly?: boolean;
   sessionOptionSelections?: SessionOptionSelections;
   preferenceProjectId?: string | null;
   resolveProviderRouting?: (

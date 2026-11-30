@@ -297,3 +297,26 @@ it("rejects an ineligible literal target before loading any model catalog", asyn
   ).rejects.toThrow("different project");
   expect(events).toEqual([]);
 });
+
+it("rejects literal workflow selections targeting an interactive-only provider", async () => {
+  const source = SOURCE.replace(
+    'provider: "codex",',
+    'provider: "acp-antigravity",',
+  );
+
+  await expect(
+    validateWorkflowSource(
+      source,
+      "env-1",
+      catalog({
+        listProviders: async () => [
+          {
+            id: "acp-antigravity",
+            available: true,
+            capabilities: { interactiveOnly: true },
+          },
+        ],
+      }),
+    ),
+  ).rejects.toThrow(/Interactive-only provider acp-antigravity/u);
+});

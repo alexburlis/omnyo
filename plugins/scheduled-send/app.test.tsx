@@ -416,4 +416,71 @@ describe("scheduling", () => {
     expect(slot.inspection.composer.submits).toHaveLength(0);
     expect(slot.inspection.composer.text).toBe("ship the release notes");
   });
+
+  it("blocks scheduled send when an interactive-only provider is selected", () => {
+    const agyProvider = {
+      id: "acp-antigravity",
+      pluginId: "provider-acp-next",
+      displayName: "Antigravity",
+      available: true,
+      installed: true,
+      logoUrl: null,
+      maintenance: { health: true, usage: false, installation: true },
+      capabilities: {
+        supportsThreadArchive: false,
+        supportsThreadRename: false,
+        supportsServiceTier: false,
+        supportsNativeUserQuestion: true,
+        supportsFork: false,
+        supportsSessionRewind: false,
+        interactiveOnly: true,
+        permissionModes: ["auto" as const],
+        modelCatalogScope: "host" as const,
+      },
+      composerActions: [],
+      completedTurnDisplay: "collapse" as const,
+      reasoningLevels: [],
+    };
+
+    const slot = renderSlot(
+      picker,
+      {},
+      {
+        providers: { status: "ready", providers: [agyProvider] },
+        composer: {
+          scope: { kind: "new-thread", projectId: null },
+          text: "ship later",
+          selection: { providerId: "acp-antigravity" },
+        },
+      },
+    );
+
+    const agyComposer = fakeComposer({
+      isEmpty: false,
+      isSubmittingBlocked: false,
+      key: slot.composer.key,
+      selection: { providerId: "acp-antigravity" },
+    });
+
+    expect(
+      typeof sendMenuItem.disabled === "function"
+        ? sendMenuItem.disabled(agyComposer)
+        : sendMenuItem.disabled,
+    ).toBe(true);
+    expect(openSendLater(agyComposer)).toBe(false);
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    const codexComposer = fakeComposer({
+      isEmpty: false,
+      isSubmittingBlocked: false,
+      key: slot.composer.key,
+      selection: { providerId: "codex" },
+    });
+
+    expect(
+      typeof sendMenuItem.disabled === "function"
+        ? sendMenuItem.disabled(codexComposer)
+        : sendMenuItem.disabled,
+    ).toBe(false);
+  });
 });

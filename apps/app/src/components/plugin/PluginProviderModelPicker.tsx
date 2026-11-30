@@ -30,6 +30,7 @@ export function PluginProviderModelPicker({
   onChange,
   routing,
   allowProviderChange = true,
+  excludeInteractiveOnly = false,
   align = "start",
   disabled,
   className,
@@ -47,6 +48,7 @@ export function PluginProviderModelPicker({
     initialModel: value.model,
     initialReasoningLevel: value.reasoningLevel,
     initialServiceTier: value.serviceTier,
+    excludeInteractiveOnly,
     resetKey: controlledKey,
     resolveProviderRouting: () => resolvedRouting.query,
   });
@@ -124,6 +126,12 @@ export function PluginProviderModelPicker({
 
   const handleSelectionChange = useCallback(
     (selection: ModelPickerSelection): boolean => {
+      const selectedProvider = controller.providers.find(
+        (provider) => provider.id === selection.providerId,
+      );
+
+      if (selectedProvider === undefined) return false;
+
       const row = verifiedRows(selection.providerId)?.find(
         (candidate) => candidate.value === selection.model,
       );
@@ -138,9 +146,7 @@ export function PluginProviderModelPicker({
       }
 
       const providerHasServiceTiers =
-        controller.providers.find(
-          (provider) => provider.id === selection.providerId,
-        )?.capabilities.supportsServiceTier ?? false;
+        selectedProvider.capabilities.supportsServiceTier;
 
       const requestedServiceTier = selection.serviceTier ?? value.serviceTier;
 

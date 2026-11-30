@@ -12,8 +12,10 @@ import type {
   EnvironmentArgs,
   ProviderEnvironmentArgs,
 } from "@omnyo/server-contract";
+import type { InboxActor } from "../inbox/actor.js";
 
 export interface ThreadCreateServiceRequestInput {
+  actor?: InboxActor;
   environment: CreateThreadEnvironmentArgs;
   executionInputSources?: CreateThreadRequest["executionInputSources"];
 

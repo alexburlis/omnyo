@@ -210,6 +210,7 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     providerInstallation: true,
     supportsManualCompaction: true,
     supportsNativeUserQuestion: true,
+    interactiveOnly: true,
     fork: "none",
     permissionModes: ["accept-edits", "auto", "full"],
     composerActions: ["plan"],

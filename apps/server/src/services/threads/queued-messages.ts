@@ -46,6 +46,8 @@ import type {
   LoggedPendingInteractionWorkSessionDeps,
 } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { OWNER_ACTOR, type InboxActor } from "../inbox/actor.js";
+import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provider.js";
 import {
   findWaitsByDispatchQueuedMessage,
   updateFailure,
@@ -239,6 +241,7 @@ export function createAutomaticQueuedMessageGroupEligibility(
 }
 
 export interface CreateQueuedMessageForThreadArgs {
+  actor?: InboxActor;
   payload: CreateQueuedMessageRequest;
   thread: Thread;
 }
@@ -289,6 +292,12 @@ export async function prepareQueuedMessageAcceptance(
   args: CreateQueuedMessageForThreadArgs,
 ): Promise<QueuedMessageAcceptance> {
   const { payload, thread } = args;
+
+  assertInteractiveOnlyProviderAllowed(deps, {
+    providerId: thread.providerId,
+    actor: args.actor ?? OWNER_ACTOR,
+    senderThreadId: payload.senderThreadId,
+  });
   ensureThreadQueueIsWritable(thread);
 
   const input = await resolvePromptAttachmentReferences({

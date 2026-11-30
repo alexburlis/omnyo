@@ -8,6 +8,7 @@ import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
 import type { AppDeps } from "../types.js";
 import { requirePublicThread } from "../services/lib/entity-lookup.js";
+import { interactiveOnlyProviderError } from "../services/threads/interactive-only-provider.js";
 import { actOnInbox, undoInboxMove } from "../services/inbox/actions.js";
 import {
   inboxActorFromHeaders,
@@ -311,6 +312,15 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
 
   post(routes.registerWait, async (context, input) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
+
+    if (deps.providerRegistry.isInteractiveOnly(thread.providerId)) {
+      throw interactiveOnlyProviderError(
+        deps,
+        thread.providerId,
+        "cannot register waits or scheduled checks",
+      );
+    }
+
     const now = Date.now();
 
     const result = registerWait(

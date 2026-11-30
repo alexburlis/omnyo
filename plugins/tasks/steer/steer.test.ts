@@ -199,6 +199,66 @@ describe("comment notification delivery", () => {
     expect(harness.sdk.callsTo("threads.send")).toEqual([]);
   });
 
+  it("skips interactive-only providers without steering", async () => {
+    const host = createFakePluginHost({
+      pluginId: "tasks",
+      sdk: {
+        providers: {
+          list: async () => [
+            {
+              id: "acp-antigravity",
+              displayName: "Antigravity",
+              available: true,
+              installed: true,
+              capabilities: {
+                interactiveOnly: true,
+              },
+            } as never,
+          ],
+        },
+        threads: {
+          get: async ({ threadId }) =>
+            makeThreadResponse({
+              id: threadId,
+              providerId: "acp-antigravity",
+              status: "active",
+            }),
+          send: async () => undefined,
+        },
+      },
+    });
+
+    const db = host.api.storage.database();
+    const store = createTasksStore(db);
+
+    const project = store.createProject({
+      name: "Plugin",
+      prefix: "PLUG",
+      color: "blue",
+    });
+
+    const task = store.createTask({
+      projectId: project.id,
+      title: "Do not steer Antigravity",
+    });
+
+    store.createComment({
+      taskId: task.id,
+      kind: "agent",
+      authorName: "Antigravity",
+      threadId: "thr_agy",
+      body: "Started working.",
+    });
+
+    await expect(
+      deliverCommentToLatestAgent(host.api, store, {
+        taskId: task.id,
+        ...input,
+      }),
+    ).resolves.toBe(0);
+    expect(host.harness.sdk.callsTo("threads.send")).toEqual([]);
+  });
+
   it("records delivery failure without trying another agent", async () => {
     const { api, harness, store, task } = setup();
     store.createComment({

@@ -68,6 +68,10 @@ import {
 import { listRunningThreadsWithIntendedHosts } from "../../services/threads/dispatch-attempt.js";
 import { filterRunningThreadsByHost } from "../../services/threads/thread-runtime-display.js";
 import { dispatchThreadRenameCommand } from "../../services/threads/thread-commands.js";
+import {
+  assertInteractiveOnlyProviderAllowed,
+  interactiveOnlyProviderError,
+} from "../../services/threads/interactive-only-provider.js";
 import { requestThreadStorageDeletion } from "../../services/threads/thread-lifecycle.js";
 import { createThreadFromRequest } from "../../services/threads/thread-create.js";
 import {
@@ -446,6 +450,8 @@ export function registerThreadBaseRoutes(
       requireThreadSection(deps, payload.sectionId);
     }
 
+    const actor = requestInboxActor(context);
+
     const launchedByThreadId = launchingThreadId(
       context.req.header(INBOX_CALLER_THREAD_HEADER),
     );
@@ -455,6 +461,7 @@ export function registerThreadBaseRoutes(
 
     const thread = await createThreadFromRequest(deps, {
       ...payload,
+      actor,
       origin: payload.origin,
       callerPluginId,
       ...(launchedByThreadId === null ? {} : { launchedByThreadId }),
@@ -464,10 +471,17 @@ export function registerThreadBaseRoutes(
   });
 
   post(routes.fork, async (context, payload) => {
+    const actor = requestInboxActor(context);
+
+    const callerPluginId =
+      context.req.header(INBOX_CALLER_PLUGIN_HEADER)?.trim() || null;
+
     const thread = await createThreadForkFromRequest(
       deps,
       payload,
       launchingThreadId(context.req.header(INBOX_CALLER_THREAD_HEADER)),
+      actor,
+      callerPluginId,
     );
 
     return context.json(toThreadResponseFromThread(deps, { thread }), 201);
@@ -560,6 +574,38 @@ export function registerThreadBaseRoutes(
         childThreadId: thread.id,
         parentThreadId: payload.parentThreadId,
       });
+
+      assertInteractiveOnlyProviderAllowed(deps, {
+        providerId: thread.providerId,
+        actor: requestInboxActor(context),
+        parentThreadId: payload.parentThreadId,
+      });
+
+      const parentThread = getThread(deps.db, payload.parentThreadId);
+
+      if (
+        parentThread &&
+        deps.providerRegistry.isInteractiveOnly(parentThread.providerId)
+      ) {
+        throw interactiveOnlyProviderError(
+          deps,
+          parentThread.providerId,
+          "cannot act as a parent thread for delegated child threads",
+        );
+      }
+    }
+
+    const updateActor = requestInboxActor(context);
+
+    if (
+      (updateActor.kind === "thread" || updateActor.kind === "automation") &&
+      deps.providerRegistry.isInteractiveOnly(thread.providerId)
+    ) {
+      throw interactiveOnlyProviderError(
+        deps,
+        thread.providerId,
+        `cannot be modified by ${updateActor.kind} callers`,
+      );
     }
 
     if ("model" in payload || "reasoningLevel" in payload) {

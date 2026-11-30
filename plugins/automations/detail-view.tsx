@@ -663,6 +663,7 @@ export function AgentAutomationDefinition({
             onChange={setProviderModel}
             {...(pickerRouting === undefined ? {} : { routing: pickerRouting })}
             allowProviderChange={execution.targetThreadId === undefined}
+            excludeInteractiveOnly
             disabled={pending}
             className="h-6 max-w-full"
           />
@@ -702,6 +703,7 @@ export function AgentAutomationDefinition({
               {...(pickerRouting === undefined
                 ? {}
                 : { routing: pickerRouting })}
+              excludeInteractiveOnly
               disabled
               className="h-6 max-w-full"
             />

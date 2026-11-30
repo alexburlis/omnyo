@@ -25,6 +25,7 @@ import {
 import type { AutomationEnvStore } from "./env-secrets.js";
 import { createAutomationId } from "./ids.js";
 import {
+  assertAutomationTargetThreadAllowed,
   providerRoutingForEnvironment,
   resolvePermissionMode,
 } from "./provider-permissions.js";
@@ -773,6 +774,13 @@ export function createAutomationService(args: {
           payload.execution.permissionMode,
           providerRoutingForEnvironment(payload.execution.environment),
         );
+
+        if (payload.execution.targetThreadId !== undefined) {
+          await assertAutomationTargetThreadAllowed(
+            api,
+            payload.execution.targetThreadId,
+          );
+        }
       }
 
       const automationId = createAutomationId();
@@ -881,6 +889,13 @@ export function createAutomationService(args: {
             input.execution.permissionMode,
             providerRoutingForEnvironment(input.execution.environment),
           );
+
+          if (input.execution.targetThreadId !== undefined) {
+            await assertAutomationTargetThreadAllowed(
+              api,
+              input.execution.targetThreadId,
+            );
+          }
         }
 
         const stored = await resolveStoredExecution({
@@ -919,6 +934,16 @@ export function createAutomationService(args: {
             updatedExecution.providerId,
             updatedExecution.permissionMode,
             providerRoutingForEnvironment(updatedExecution.environment),
+          );
+        }
+
+        if (
+          input.agent.target?.type === "target-thread" &&
+          updatedExecution.targetThreadId !== undefined
+        ) {
+          await assertAutomationTargetThreadAllowed(
+            api,
+            updatedExecution.targetThreadId,
           );
         }
 

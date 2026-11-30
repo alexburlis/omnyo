@@ -22,6 +22,7 @@ import {
 import type { AttentionCommand } from "@omnyo/server-contract";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { interactiveOnlyProviderError } from "../threads/interactive-only-provider.js";
 import { buildExecutionOptions } from "../threads/thread-commands.js";
 import { sendQueuedMessageNow } from "../threads/queued-messages.js";
 import { acknowledgeOwnerMessage, writeReceipt } from "../inbox/engine.js";
@@ -223,6 +224,19 @@ export async function executeAttentionCommand(
       { behavior: "immediate" },
     );
   } else if (command.action === "wait") {
+    const targetThread = getThread(deps.db, threadId);
+
+    if (
+      targetThread !== null &&
+      deps.providerRegistry.isInteractiveOnly(targetThread.providerId)
+    ) {
+      throw interactiveOnlyProviderError(
+        deps,
+        targetThread.providerId,
+        "cannot register callback waits",
+      );
+    }
+
     const now = Date.now();
 
     const registered = registerWait(

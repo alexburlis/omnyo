@@ -46,6 +46,7 @@ import { getProviderIconInfo } from "@/lib/provider-icon";
 import {
   DEFAULT_SERVICE_TIER,
   allowsFastServiceTier,
+  isInteractiveOnlyProvider,
   newThreadPermissionMode,
   permissionModeRank,
   providerModelCatalogDependsOnWorkspace,
@@ -277,6 +278,7 @@ export function useThreadCreationOptions(
     initialPermissionMode,
     initialReasoningLevel,
     initialServiceTier,
+    excludeInteractiveOnly = false,
     preferReadyProviderWhenUnset = false,
     preferenceProjectId,
     resolveProviderRouting,
@@ -559,7 +561,17 @@ export function useThreadCreationOptions(
     claudeProfileId,
   });
 
-  const providers = executionOptionsQuery.data?.providers ?? EMPTY_PROVIDERS;
+  const rawProviders = executionOptionsQuery.data?.providers ?? EMPTY_PROVIDERS;
+
+  const providers = useMemo(
+    () =>
+      excludeInteractiveOnly
+        ? rawProviders.filter(
+            (provider) => !isInteractiveOnlyProvider(provider),
+          )
+        : rawProviders,
+    [excludeInteractiveOnly, rawProviders],
+  );
 
   const isLoadingModels =
     executionOptionsQueryEnabled &&

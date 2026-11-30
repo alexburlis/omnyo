@@ -158,7 +158,12 @@ export async function queueParentSystemMessage(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: QueueParentSystemMessageArgs,
 ): Promise<boolean> {
-  if (!isWritableParent(getThread(deps.db, args.parentThreadId))) {
+  const initialParent = getThread(deps.db, args.parentThreadId);
+
+  if (
+    !isWritableParent(initialParent) ||
+    deps.providerRegistry.isInteractiveOnly(initialParent.providerId)
+  ) {
     return false;
   }
 
@@ -170,7 +175,14 @@ export async function queueParentSystemMessage(
 
   const queued = deps.db.transaction(
     (tx) => {
-      if (!isWritableParent(getThread(tx, args.parentThreadId))) return null;
+      const parentThread = getThread(tx, args.parentThreadId);
+
+      if (
+        !isWritableParent(parentThread) ||
+        deps.providerRegistry.isInteractiveOnly(parentThread.providerId)
+      ) {
+        return null;
+      }
 
       return createUniqueQueuedThreadMessageInTransaction(tx, {
         threadId: args.parentThreadId,

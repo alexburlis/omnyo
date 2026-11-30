@@ -16,6 +16,7 @@ import type {
 } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
 import type { InboxActor } from "../inbox/actor.js";
+import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provider.js";
 import {
   failureSupersededByOwner,
   openFailureState,
@@ -174,6 +175,12 @@ export async function retryFailedTurn(
   args: RetryFailedTurnArgs,
 ): Promise<RetryTurnResponse> {
   const { request, thread } = args;
+
+  assertInteractiveOnlyProviderAllowed(deps, {
+    providerId: thread.providerId,
+    actor: args.actor,
+    sendAt: request.sendAt,
+  });
 
   const failed = requireFailedTurn(deps, {
     thread,

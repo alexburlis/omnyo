@@ -802,4 +802,75 @@ describe("PluginProviderModelPicker", () => {
     );
     expect(onChange).toHaveBeenCalledTimes(1);
   });
+
+  it("excludes interactiveOnly providers when excludeInteractiveOnly is enabled", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+
+    const agyProvider: ProviderInfo = makeProviderInfo({
+      id: "acp-antigravity",
+      displayName: "Antigravity",
+      logoUrl: null,
+      maintenance: { health: true, usage: false, installation: true },
+      strings: {
+        signInHint: "Sign in",
+        expiredHint: "Sign in again",
+        installUrl: "https://antigravity.google",
+      },
+      capabilities: {
+        supportsThreadArchive: false,
+        supportsThreadRename: false,
+        supportsServiceTier: false,
+        supportsNativeUserQuestion: true,
+        supportsFork: false,
+        supportsSessionRewind: false,
+        interactiveOnly: true,
+        permissionModes: ["auto"],
+        modelCatalogScope: "host",
+      },
+    });
+
+    const filteredProviders = [...providers, agyProvider];
+
+    const catalogResponse = (
+      models: AvailableModel[],
+    ): SystemExecutionOptionsResponse => ({
+      providers: filteredProviders,
+      models,
+      selectedOnlyModels: [],
+      permissionCeiling: "full",
+      modelLoadError: null,
+      modelNotice: null,
+    });
+
+    cacheCatalog(
+      queryClient,
+      "codex",
+      catalogResponse([model("gpt-5.5", "OpenAI GPT-5.5", ["medium"], true)]),
+    );
+    cacheCatalog(
+      queryClient,
+      "acp-antigravity",
+      catalogResponse([
+        model("agy-model", "Antigravity Model", ["high"], true),
+      ]),
+    );
+    const onChange = vi.fn();
+
+    render(
+      <PluginProviderModelPicker
+        value={{
+          providerId: "codex",
+          model: "gpt-5.5",
+          reasoningLevel: "medium",
+        }}
+        onChange={onChange}
+        excludeInteractiveOnly
+      />,
+      { wrapper },
+    );
+
+    openPicker();
+    expect(screen.queryByText("Antigravity")).toBeNull();
+    expect(screen.getByText("Codex")).toBeDefined();
+  });
 });

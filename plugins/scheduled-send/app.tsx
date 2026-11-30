@@ -26,6 +26,7 @@ import {
 import {
   definePluginApp,
   experimental_Icon as Icon,
+  experimental_useProviders,
   useComposer,
   type ComposerSendMenuItem,
   type PluginComposerApi,
@@ -47,7 +48,17 @@ import {
 
 const listeners = new Set<() => void>();
 
+const interactiveOnlyProviderIds = new Set<string>();
+
 let openScopeKey: string | null = null;
+
+export function isInteractiveOnlyProviderSelected(
+  composer: Pick<PluginComposerApi, "selection">,
+): boolean {
+  const providerId = composer.selection?.providerId;
+
+  return providerId !== undefined && interactiveOnlyProviderIds.has(providerId);
+}
 
 function notify(): void {
   for (const listener of listeners) listener();
@@ -62,7 +73,10 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function openSendLater(composer: PluginComposerApi): boolean {
-  if (composer.isEmpty) return false;
+  if (composer.isEmpty || isInteractiveOnlyProviderSelected(composer)) {
+    return false;
+  }
+
   openScopeKey = composer.key;
   notify();
 
@@ -75,6 +89,7 @@ function closeSendLater(): void {
 }
 
 export function resetSendLaterState(): void {
+  interactiveOnlyProviderIds.clear();
   openScopeKey = null;
   notify();
 }
@@ -194,8 +209,31 @@ function rememberScheduleSelection(
 
 function SendLaterPicker() {
   const composer = useComposer();
+  const providerDirectory = experimental_useProviders();
   const isEmpty = composer.isEmpty;
+  const selectedProviderId = composer.selection?.providerId;
+
+  const isInteractiveOnly =
+    selectedProviderId !== undefined &&
+    (providerDirectory.providers.some(
+      (provider) =>
+        provider.id === selectedProviderId &&
+        provider.capabilities.interactiveOnly === true,
+    ) ||
+      isInteractiveOnlyProviderSelected(composer));
+
   const isOpen = useSendLaterOpen(composer.key);
+
+  useEffect(() => {
+    interactiveOnlyProviderIds.clear();
+
+    for (const provider of providerDirectory.providers) {
+      if (provider.capabilities.interactiveOnly === true) {
+        interactiveOnlyProviderIds.add(provider.id);
+      }
+    }
+  }, [providerDirectory.providers]);
+
   const whenId = useId();
   const customDateId = useId();
   const customTimeId = useId();
@@ -225,8 +263,10 @@ function SendLaterPicker() {
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen && isEmpty) closeSendLater();
-  }, [isEmpty, isOpen]);
+    if (isOpen && (isEmpty || isInteractiveOnly)) closeSendLater();
+  }, [isEmpty, isInteractiveOnly, isOpen]);
+
+  if (isInteractiveOnly) return null;
 
   function schedule(at: number): void {
     if (at <= Date.now()) {
@@ -395,8 +435,18 @@ const sendLater: ComposerSendMenuItem = {
   label: "Send later…",
   icon: "Calendar",
   description: "Schedule the current draft to send at a time you pick.",
-  disabled: (composer) => composer.isSubmittingBlocked,
+  disabled: (composer) =>
+    composer.isSubmittingBlocked || isInteractiveOnlyProviderSelected(composer),
   run: ({ composer }) => {
+    if (isInteractiveOnlyProviderSelected(composer)) {
+      toast.error("Scheduled send is not available", {
+        description:
+          "This provider is interactive-only and cannot be used for scheduled sends.",
+      });
+
+      return;
+    }
+
     if (!openSendLater(composer)) {
       toast.error("Nothing to schedule", {
         description: "Type a message first, then choose Send later.",

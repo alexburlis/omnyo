@@ -9,7 +9,9 @@ import type {
 } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { OWNER_ACTOR, type InboxActor } from "../inbox/actor.js";
 import { attemptDispatch } from "./dispatch-attempt.js";
+import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provider.js";
 import { requireThreadCommandEnvironment } from "./thread-command-environment.js";
 import { assertThreadHostAcceptsWork } from "./thread-host-admission.js";
 import { runWithTurnTrace } from "../system/turn-trace.js";
@@ -18,6 +20,7 @@ import { inboxRootOf } from "../inbox/family.js";
 import { dispatchWake, routeMarkerDelivery } from "../inbox/waits.js";
 
 interface AcceptThreadSendRequestArgs {
+  actor?: InboxActor;
   payload: SendMessageRequest;
   thread: Thread;
 }
@@ -26,6 +29,12 @@ export async function acceptThreadSendRequest(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: AcceptThreadSendRequestArgs,
 ): Promise<SendMessageResponse> {
+  assertInteractiveOnlyProviderAllowed(deps, {
+    providerId: args.thread.providerId,
+    actor: args.actor ?? OWNER_ACTOR,
+    sendAt: args.payload.sendAt,
+    senderThreadId: args.payload.senderThreadId,
+  });
   assertThreadHostAcceptsWork(deps.db, args.thread);
   const { compactFirst, ...request } = args.payload;
 

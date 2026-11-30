@@ -18,6 +18,7 @@ export const OVERLOAD_SLOW_RETRY_INTERVAL_MS = 15 * 60 * 1_000;
 export const OVERLOAD_SLOW_RETRY_JITTER_MS = 60_000;
 
 export type RetryDeclineReason =
+  | "interactive-only"
   | "not-retryable"
   | "no-rate-limit-state"
   | "not-resettable"

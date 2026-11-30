@@ -1,4 +1,5 @@
-import { OWNER_ACTOR } from "../inbox/actor.js";
+import { OWNER_ACTOR, type InboxActor } from "../inbox/actor.js";
+import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provider.js";
 import {
   getEnvironment,
   getLatestStoredThreadEventOfTypes,
@@ -326,12 +327,19 @@ function outcome(
 export async function continueThread(
   deps: ContinueDeps,
   threadId: string,
-  request: { now?: boolean; model?: string } = {},
+  request: { now?: boolean; model?: string; actor?: InboxActor } = {},
 ): Promise<ThreadContinueResponse> {
+  const actor = request.actor ?? OWNER_ACTOR;
   const thread = getThread(deps.db, threadId);
 
   if (thread === undefined || thread === null)
     throw new ApiError(404, "thread_not_found", "Thread not found");
+
+  assertInteractiveOnlyProviderAllowed(deps, {
+    providerId: thread.providerId,
+    actor,
+  });
+
   const state = getThreadContinueState(deps, thread);
 
   if (
@@ -358,7 +366,7 @@ export async function continueThread(
     try {
       const result = await retryFailedTurn(deps, {
         thread,
-        actor: OWNER_ACTOR,
+        actor,
         request: {
           turnRequestId: null,
           sendAt: null,
@@ -594,6 +602,7 @@ export function listThreadContinuations(deps: Pick<ContinueDeps, "db">) {
 
 export async function continueAllThreads(
   deps: ContinueDeps,
+  actor: InboxActor = OWNER_ACTOR,
 ): Promise<ThreadContinueAllResponse> {
   const results: ThreadContinueResponse[] = [];
 
@@ -601,13 +610,16 @@ export async function continueAllThreads(
     if (!getThreadContinueState(deps, thread).available) continue;
 
     try {
-      results.push(await continueThread(deps, thread.id));
-    } catch {
+      results.push(await continueThread(deps, thread.id, { actor }));
+    } catch (error) {
       results.push(
         outcome(
           thread.id,
           "blocked",
-          "This chat could not continue. Try it again individually.",
+          error instanceof ApiError &&
+            error.body.code === "interactive_only_provider"
+            ? error.body.message
+            : "This chat could not continue. Try it again individually.",
         ),
       );
     }

@@ -55,11 +55,21 @@ const providerCapabilitiesSchema = z.object({
   supportsNativeUserQuestion: z.boolean(),
   supportsFork: z.boolean(),
   supportsSessionRewind: z.boolean(),
+  interactiveOnly: z.boolean().optional(),
   permissionModes: z.array(permissionModeSchema).min(1),
   modelCatalogScope: providerModelCatalogScopeSchema,
 });
 
 export type ProviderCapabilities = z.infer<typeof providerCapabilitiesSchema>;
+
+export function isInteractiveOnlyProvider(
+  provider:
+    | { capabilities?: Pick<ProviderCapabilities, "interactiveOnly"> }
+    | null
+    | undefined,
+): boolean {
+  return provider?.capabilities?.interactiveOnly === true;
+}
 
 const providerComposerCommandSchema = z.object({
   trigger: promptMentionCommandTriggerSchema,

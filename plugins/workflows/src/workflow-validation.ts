@@ -8,6 +8,9 @@ import type { ParsedWorkflow } from "./types.js";
 interface CatalogProvider {
   id: string;
   available: boolean;
+  capabilities?: {
+    interactiveOnly?: boolean;
+  };
 }
 
 interface CatalogModel extends WorkflowReasoningModel {
@@ -75,6 +78,12 @@ export async function validateWorkflowSource(
       if (provider === undefined || !provider.available) {
         throw new Error(
           `Unavailable provider for literal workflow selection ${tupleDescription(selection)}${selection.line === null ? "" : ` at line ${selection.line}`}`,
+        );
+      }
+
+      if (provider.capabilities?.interactiveOnly === true) {
+        throw new Error(
+          `Interactive-only provider ${provider.id} cannot be used for literal workflow selection ${tupleDescription(selection)}${selection.line === null ? "" : ` at line ${selection.line}`}`,
         );
       }
 

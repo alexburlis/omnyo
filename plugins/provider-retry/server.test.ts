@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createFakePluginHost,
   makeQueueEntry,
+  makeThreadResponse,
   makeTurnFailedEvent,
   type CreateFakePluginHostOptions,
 } from "@omnyo/plugin-sdk/testing";
@@ -961,5 +962,75 @@ describe("provider retry plugin", () => {
       },
     });
     expect(host.deleted).toEqual([]);
+  });
+
+  it("declines automatic retry for interactive-only providers", async () => {
+    const declined: unknown[] = [];
+    const retries: RetryRequest[] = [];
+
+    const host = createFakePluginHost({
+      pluginId: PLUGIN_ID,
+      sdk: {
+        plugins: { experimental_discoverRpc: async () => [] },
+        providers: {
+          list: async () => [
+            {
+              id: "acp-antigravity",
+              displayName: "Antigravity",
+              available: true,
+              installed: true,
+              capabilities: { interactiveOnly: true },
+            } as never,
+          ],
+        },
+        threads: {
+          get: async () =>
+            makeThreadResponse({
+              id: THREAD_ID,
+              providerId: "acp-antigravity",
+            }),
+          retry: async (args: RetryRequest) => {
+            retries.push(args);
+
+            return {
+              ok: true,
+              delivery: "queued",
+              turnRequestId: args.turnRequestId ?? REQUEST_ID,
+              attempt: 2,
+              queuedMessageId: "queued_1",
+              waitingOn: { kind: "time" },
+              sendAt: args.sendAt ?? null,
+            };
+          },
+        },
+        experimental_inbox: {
+          declineRetry: async (args: unknown) => {
+            declined.push(args);
+
+            return { ok: true };
+          },
+        },
+      },
+    });
+
+    await plugin(host.api);
+
+    const { errors } = await host.harness.behavior.emitThreadEvent(
+      "turn.failed",
+      failure({
+        rateLimits: rateLimits({ providerId: "acp-antigravity" }),
+      }),
+    );
+
+    expect(errors).toEqual([]);
+    expect(retries).toEqual([]);
+    expect(declined).toEqual([
+      {
+        threadId: THREAD_ID,
+        turnRequestId: REQUEST_ID,
+        reason: "interactive-only",
+        incident: null,
+      },
+    ]);
   });
 });

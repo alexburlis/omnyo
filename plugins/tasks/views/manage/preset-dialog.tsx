@@ -223,6 +223,7 @@ export function PresetDialog({
               {...(pickerRouting === undefined
                 ? {}
                 : { routing: pickerRouting })}
+              excludeInteractiveOnly
               className="h-8 max-w-full"
             />
           </Field>

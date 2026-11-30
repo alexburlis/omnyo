@@ -1757,6 +1757,15 @@ export function validatePluginProviderDeclaration(
   }
 
   if (
+    capabilities.interactiveOnly !== undefined &&
+    typeof capabilities.interactiveOnly !== "boolean"
+  ) {
+    throw new Error(
+      `provider "${id}" capabilities.interactiveOnly must be a boolean`,
+    );
+  }
+
+  if (
     !(PROVIDER_FORK_VALUES as readonly string[]).includes(capabilities.fork)
   ) {
     throw new Error(
@@ -1771,6 +1780,9 @@ export function validatePluginProviderDeclaration(
     supportsManualCompaction: capabilities.supportsManualCompaction,
     supportsThreadArchive: capabilities.supportsThreadArchive,
     supportsThreadRename: capabilities.supportsThreadRename,
+    ...(capabilities.interactiveOnly === undefined
+      ? {}
+      : { interactiveOnly: capabilities.interactiveOnly }),
     permissionModes: validateProviderLiteralArray({
       providerId: id,
       field: "capabilities.permissionModes",

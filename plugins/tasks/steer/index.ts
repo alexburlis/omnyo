@@ -45,6 +45,17 @@ export async function deliverCommentToLatestAgent(
     const thread = await api.sdk.threads.get({ threadId });
 
     if (isSideChatShapedThread(thread)) return 0;
+
+    try {
+      const providers = await api.sdk.providers.list();
+
+      const provider = providers.find(
+        (candidate) => candidate.id === thread.providerId,
+      );
+
+      if (provider?.capabilities.interactiveOnly === true) return 0;
+    } catch {}
+
     await api.sdk.threads.send({
       threadId,
       input: [{ type: "text", text: prompt, mentions: [] }],

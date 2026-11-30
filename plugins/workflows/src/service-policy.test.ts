@@ -2472,4 +2472,34 @@ describe("workflow environment placement service", () => {
       environment: { type: "reuse", environmentId: "environment-target" },
     });
   });
+
+  it("rejects starting or spawning a workflow with an interactive-only provider", async () => {
+    const test = setup();
+
+    test.harness.sdk.stub("providers.list", async () => [
+      {
+        id: "acp-antigravity",
+        displayName: "Antigravity",
+        available: true,
+        installed: true,
+        capabilities: {
+          interactiveOnly: true,
+          permissionModes: ["accept-edits", "auto", "full"],
+        },
+      } as never,
+    ]);
+
+    const run = await test.start(
+      source(
+        'return await agent("blocked", { environmentId: "environment-1", provider: "acp-antigravity", model: "gpt-test", reasoningLevel: "medium" });',
+      ),
+    );
+
+    startWorker(test);
+    await eventually(() =>
+      expect(test.service.inspect(run.id)?.status).toBe("failed"),
+    );
+    expect(test.service.inspect(run.id)?.error).toContain("interactive-only");
+    expect(test.childCount()).toBe(0);
+  });
 });

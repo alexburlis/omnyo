@@ -357,6 +357,7 @@ export async function acceptSubmission(
     });
 
     const acceptance = await prepareQueuedMessageAcceptance(deps, {
+      actor: args.actor,
       payload: request.action.message,
       thread,
     });
@@ -406,6 +407,10 @@ export async function acceptSubmission(
     deps,
     {
       ...threadRequest,
+      actor: args.actor,
+      ...(args.actor.kind === "plugin"
+        ? { callerPluginId: args.actor.pluginId }
+        : {}),
       ...(args.launchedByThreadId === null
         ? {}
         : { launchedByThreadId: args.launchedByThreadId }),

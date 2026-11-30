@@ -27,7 +27,12 @@ import type {
   LoggedPendingInteractionWorkSessionDeps,
 } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { OWNER_ACTOR } from "../inbox/actor.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
+import {
+  assertInteractiveOnlyProviderAllowed,
+  interactiveOnlyProviderError,
+} from "./interactive-only-provider.js";
 import {
   buildExecutionOptions,
   buildExecutionOptionsNow,
@@ -1169,6 +1174,28 @@ export async function createThreadFromRequest(
     catalogExecutionDefaults.providerId !== request.providerId
   ) {
     request.providerId = catalogExecutionDefaults.providerId;
+  }
+
+  assertInteractiveOnlyProviderAllowed(deps, {
+    providerId: request.providerId,
+    actor: requestInput.actor ?? OWNER_ACTOR,
+    callerPluginId: requestInput.callerPluginId,
+    parentThreadId: requestInput.parentThreadId ?? hierarchyParentThreadId,
+    launchedByThreadId: requestInput.launchedByThreadId,
+    startedOnBehalfOf: requestInput.startedOnBehalfOf,
+    originKind,
+    sendAt: requestInput.sendAt,
+  });
+
+  if (
+    parentThread !== null &&
+    deps.providerRegistry.isInteractiveOnly(parentThread.providerId)
+  ) {
+    throw interactiveOnlyProviderError(
+      deps,
+      parentThread.providerId,
+      "cannot act as a parent thread for delegated child threads",
+    );
   }
 
   const resolvedExecutionDefaults = await resolveSessionOptionExecutionDefaults(

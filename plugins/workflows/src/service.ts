@@ -795,6 +795,12 @@ export function createWorkflowService(
       );
     }
 
+    if (provider.capabilities.interactiveOnly === true) {
+      throw new Error(
+        `Provider ${JSON.stringify(requested.provider)} is interactive-only and cannot be used in workflows`,
+      );
+    }
+
     const catalog = await api.sdk.providers.models({
       environmentId,
       providerId: requested.provider,

@@ -1488,6 +1488,9 @@ export interface PluginProviderCapabilities {
   /** The provider stores a thread name of its own, so Omnyo forwards renames to
    * it. */
   supportsThreadRename: boolean;
+  /** When true, the provider is restricted to direct interactive human-initiated
+   * turns (such as consumer plans forbidding third-party automation or AI delegation). */
+  interactiveOnly?: boolean;
   /** Permission modes the provider can actually run in. Non-empty, no
    * duplicates. */
   permissionModes: readonly PluginProviderPermissionMode[];

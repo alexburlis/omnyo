@@ -4,6 +4,8 @@ import type { PromptInput, Thread } from "@omnyo/domain";
 import type { ForkThreadRequest } from "@omnyo/server-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { OWNER_ACTOR, type InboxActor } from "../inbox/actor.js";
+import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provider.js";
 import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js";
 import { getLastExecutionOptions } from "./thread-events.js";
 import { createThreadFromRequest } from "./thread-create.js";
@@ -68,8 +70,18 @@ export async function createThreadForkFromRequest(
   deps: ThreadForkDeps,
   request: ForkThreadRequest,
   launchedByThreadId: string | null = null,
+  actor: InboxActor = OWNER_ACTOR,
+  callerPluginId: string | null = null,
 ) {
   const sourceThread = requireForkSourceThread(deps, request.sourceThreadId);
+
+  assertInteractiveOnlyProviderAllowed(deps, {
+    providerId: sourceThread.providerId,
+    actor,
+    callerPluginId,
+    launchedByThreadId,
+    originKind: "fork",
+  });
   requireForkCapableProvider(deps, sourceThread);
   const sourceEnvironment = requireSourceEnvironment(deps, sourceThread);
   const sourceExecution = getLastExecutionOptions(deps, sourceThread.id);
@@ -83,6 +95,8 @@ export async function createThreadForkFromRequest(
   return createThreadFromRequest(
     deps,
     {
+      actor,
+      callerPluginId,
       environment: request.environment ?? {
         type: "reuse",
         environmentId: sourceEnvironment.id,

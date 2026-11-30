@@ -17,6 +17,7 @@ import {
   type Db,
 } from "./data.js";
 import { publishAutomationChange } from "./realtime.js";
+import { assertAutomationProviderAllowed } from "./provider-permissions.js";
 import { executeStoredScript, mapScriptResultToRun } from "./script-runner.js";
 import type { ScriptHostRouting } from "./script-host.js";
 import type { AutomationExecution } from "./rpc-types.js";
@@ -47,7 +48,11 @@ type AgentInboxSdk = Pick<
 >;
 
 export type AgentRunApi = Pick<PluginApi, "realtime" | "log"> & {
-  sdk: { threads: AgentThreadsSdk; experimental_inbox: AgentInboxSdk };
+  sdk: {
+    providers?: Pick<PluginApi["sdk"]["providers"], "list">;
+    threads: AgentThreadsSdk;
+    experimental_inbox: AgentInboxSdk;
+  };
 };
 
 const TARGET_CONTINUATION_GRACE_MS = 60 * 60 * 1_000;
@@ -62,6 +67,7 @@ export type ScriptRunApi = Pick<PluginApi, "realtime" | "log"> & {
 const sdkThreadSchema = z
   .object({
     id: z.string(),
+    providerId: z.string().optional(),
     archivedAt: z.number().nullable(),
     deletedAt: z.number().nullable(),
     status: z.enum([
@@ -256,6 +262,27 @@ async function reuseTargetThreadForRun(
     });
 
     return;
+  }
+
+  if (thread.providerId !== undefined && api.sdk.providers !== undefined) {
+    const providers = await api.sdk.providers.list();
+
+    const provider = providers.find(
+      (candidate) => candidate.id === thread.providerId,
+    );
+
+    if (provider !== undefined) {
+      try {
+        assertAutomationProviderAllowed(provider);
+      } catch {
+        closeRunForUnusableTargetThread(api, db, {
+          ...args,
+          reason: "uses an interactive-only provider",
+        });
+
+        return;
+      }
+    }
   }
 
   setAutomationRunThread(db, {
