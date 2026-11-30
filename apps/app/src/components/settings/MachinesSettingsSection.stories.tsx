@@ -1,11 +1,19 @@
 import type { Host, MachineLifecycle } from "@omnyo/domain";
+import type { ProviderCliStatusResponse } from "@omnyo/host-daemon-contract";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
-import { MachineRowContent } from "./MachinesSettingsSection";
 import {
+  MachineRowContent,
+  MachineServerCard,
+} from "./MachinesSettingsSection";
+import { MachineAccessInlineContent } from "./MachineAccessSettings";
+import {
+  CONNECT_PAIRED,
   MANUAL_MACHINE_PROVIDER,
   MODAL_MACHINE_PROVIDER,
+  machineAccessState,
 } from "../../../.ladle/machine-story-fixtures";
 import { StoryCard, StoryRow } from "../../../.ladle/story-card";
+import { makeProviderCliStatus } from "../../../.ladle/story-fixtures";
 
 export default {
   title: "settings/Machines",
@@ -14,6 +22,34 @@ export default {
 const noop = () => {};
 
 const now = Date.parse("2026-09-09T12:00:00Z");
+
+const SAMPLE_CLI_STATUS = {
+  "claude-code": makeProviderCliStatus("claude-code", {
+    currentVersion: "2.1.0",
+    latestVersion: "2.1.0",
+  }),
+  codex: makeProviderCliStatus("codex", {
+    currentVersion: "0.98.0",
+    latestVersion: "0.98.0",
+  }),
+} satisfies ProviderCliStatusResponse;
+
+const NEEDS_UPDATE_CLI_STATUS = {
+  "claude-code": makeProviderCliStatus("claude-code", {
+    currentVersion: "2.1.0",
+    latestVersion: "2.1.0",
+  }),
+  codex: makeProviderCliStatus("codex", {
+    currentVersion: "0.95.0",
+    latestVersion: "0.98.0",
+    needsUpdate: true,
+    installAction: {
+      kind: "update",
+      label: "Update",
+      command: "codex update",
+    },
+  }),
+} satisfies ProviderCliStatusResponse;
 
 function lifecycle(
   overrides: Partial<MachineLifecycle> = {},
@@ -47,12 +83,11 @@ function Row({
   machineProvider?: typeof MODAL_MACHINE_PROVIDER | null;
 } & Partial<Parameters<typeof MachineRowContent>[0]>) {
   return (
-    <div className="w-full max-w-xs">
+    <div className="w-full max-w-2xl rounded-xl border border-border bg-card">
       <MachineRowContent
         host={host}
         isPrimary={false}
         isThisMachine={false}
-        showServerBadge={false}
         platformLabel={null}
         projectCount={0}
         now={now}
@@ -79,59 +114,50 @@ export function Rows() {
   return (
     <StoryCard labelWidth="220px" className="max-w-4xl">
       <StoryRow
-        label="this machine"
-        hint="the machine Omnyo itself runs on, labeled by a laptop icon and its name"
-      >
-        <Row
-          host={makeHost({
-            id: "host_local",
-            name: "Michael's MacBook Pro",
-            machineProviderId: null,
-          })}
-          machineProvider={null}
-          isPrimary
-          isThisMachine
-          showServerBadge
-          platformLabel="macOS"
-          projectCount={1}
-        />
-      </StoryRow>
-      <StoryRow
-        label="manually paired"
-        hint="labeled by a laptop icon and its name; the plugin owns nothing at runtime, so there is no suspend action"
+        label="online connected machine"
+        hint="installed agents, workload counts, Move server here button, and inline permission picker"
       >
         <Row
           host={makeHost({
             id: "host_build",
-            name: "michael-build-box",
+            name: "Teammate MacBook Pro",
             machineProviderId: MANUAL_MACHINE_PROVIDER.id,
-            maxPermissionMode: "auto",
+            maxPermissionMode: "full",
           })}
           machineProvider={MANUAL_MACHINE_PROVIDER}
-          projectCount={2}
+          platformLabel="macOS"
+          projectCount={1}
+          providerStatus={NEEDS_UPDATE_CLI_STATUS}
+          canMoveServerHere
+          serverMoveEnabled
         />
       </StoryRow>
       <StoryRow
-        label="offline"
-        hint="an active machine that stopped connecting, for example after its access was revoked; reconnecting is offered in the row menu"
+        label="offline waiting"
+        hint="shows chats waiting for this machine and an inline Reconnect action"
       >
         <Row
           host={makeHost({
             id: "host_offline",
-            name: "michael-old-laptop",
+            name: "3090",
             machineProviderId: MANUAL_MACHINE_PROVIDER.id,
             status: "disconnected",
-            lastSeenAt: now - 2 * 24 * 60 * 60_000,
+            lastSeenAt: now - 6 * 24 * 60 * 60_000,
           })}
           machineProvider={MANUAL_MACHINE_PROVIDER}
-          projectCount={1}
+          waitingForHostCount={2}
+          projectCount={7}
         />
       </StoryRow>
       <StoryRow
         label="provider-made, running"
-        hint="a live sandbox labeled by its provider icon and host name, without a separate kind chip"
+        hint="a live sandbox labeled by its provider icon and host name"
       >
-        <Row host={sandbox({ name: "Modal sandbox 0af2" })} projectCount={1} />
+        <Row
+          host={sandbox({ name: "Modal sandbox 0af2" })}
+          runningThreadCount={1}
+          projectCount={1}
+        />
       </StoryRow>
       <StoryRow
         label="pausing"
@@ -149,7 +175,7 @@ export function Rows() {
       </StoryRow>
       <StoryRow
         label="paused"
-        hint="suspended and disconnected; resuming is offered in the row menu"
+        hint="suspended and disconnected; Resume appears inline on the row"
       >
         <Row
           host={sandbox({
@@ -163,19 +189,8 @@ export function Rows() {
         />
       </StoryRow>
       <StoryRow
-        label="removing"
-        hint="removal is under way and the machine is still reachable"
-      >
-        <Row
-          host={sandbox({
-            name: "Modal sandbox 7c11",
-            lifecycle: lifecycle({ phase: "removing" }),
-          })}
-        />
-      </StoryRow>
-      <StoryRow
         label="cleanup failed"
-        hint="teardown gave up, so the dot turns destructive; why it failed is on the machine page, and removal stays in the row menu"
+        hint="teardown error sits inline under the title with Retry cleanup on the row"
       >
         <Row
           host={sandbox({
@@ -184,7 +199,7 @@ export function Rows() {
             lastSeenAt: now - 3 * 7 * 24 * 60 * 60_000,
             lifecycle: lifecycle({
               phase: "removing",
-
+              message: "Provider credentials expired.",
               teardown: { status: "failed", attempt: 3 },
             }),
           })}
@@ -194,105 +209,22 @@ export function Rows() {
   );
 }
 
-export function Cluster() {
+export function SingleMachine() {
   return (
-    <div className="grid max-w-3xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      <MachineRowContent
+    <div className="@container/settings max-w-3xl space-y-3">
+      <MachineServerCard
         host={makeHost({
-          id: "host_mini",
-          name: "Mac mini",
+          id: "host_pro",
+          name: "Mac Pro",
           machineProviderId: null,
         })}
         isPrimary
-        isThisMachine={false}
-        showServerBadge
-        platformLabel="macOS"
-        projectCount={4}
-        runningThreadCount={1}
-        activeThreadTitle="Date parser tests"
-        now={now}
-        onRename={noop}
-        onRemove={noop}
-        onReconnect={noop}
-        onRetryUpdate={noop}
-        onSuspend={noop}
-        onResume={noop}
-        onRetryCleanup={noop}
-        canMoveServerHere={false}
-        serverMoveEnabled
-        onMoveServerHere={noop}
-        lifecycleActionPending={false}
-        retryUpdatePending={false}
-        machineProvider={null}
-      />
-      <MachineRowContent
-        host={makeHost({
-          id: "host_book",
-          name: "MacBook Pro",
-          machineProviderId: MANUAL_MACHINE_PROVIDER.id,
-        })}
-        isPrimary={false}
         isThisMachine
-        showServerBadge={false}
         platformLabel="macOS"
-        projectCount={3}
-        runningThreadCount={2}
-        now={now}
-        onRename={noop}
-        onRemove={noop}
-        onReconnect={noop}
-        onRetryUpdate={noop}
-        onSuspend={noop}
-        onResume={noop}
-        onRetryCleanup={noop}
-        canMoveServerHere
-        serverMoveEnabled
-        onMoveServerHere={noop}
-        lifecycleActionPending={false}
-        retryUpdatePending={false}
-        machineProvider={MANUAL_MACHINE_PROVIDER}
-      />
-      <MachineRowContent
-        host={makeHost({
-          id: "host_gpu",
-          name: "3090",
-          machineProviderId: MANUAL_MACHINE_PROVIDER.id,
-        })}
-        isPrimary={false}
-        isThisMachine={false}
-        showServerBadge={false}
-        platformLabel="Linux"
-        projectCount={1}
-        runningThreadCount={1}
-        activeThreadTitle="Fine-tune eval run"
-        now={now}
-        onRename={noop}
-        onRemove={noop}
-        onReconnect={noop}
-        onRetryUpdate={noop}
-        onSuspend={noop}
-        onResume={noop}
-        onRetryCleanup={noop}
-        canMoveServerHere
-        serverMoveEnabled
-        onMoveServerHere={noop}
-        lifecycleActionPending={false}
-        retryUpdatePending={false}
-        machineProvider={MANUAL_MACHINE_PROVIDER}
-      />
-      <MachineRowContent
-        host={makeHost({
-          id: "host_linux",
-          name: "linux-box",
-          status: "disconnected",
-          lastSeenAt: now - 2 * 60 * 60_000,
-          machineProviderId: MANUAL_MACHINE_PROVIDER.id,
-        })}
-        isPrimary={false}
-        isThisMachine={false}
-        showServerBadge={false}
-        platformLabel="Linux"
-        projectCount={2}
+        projectCount={19}
+        runningThreadCount={3}
+        waitingThreadCount={1}
+        providerStatus={SAMPLE_CLI_STATUS}
         now={now}
         onRename={noop}
         onRemove={noop}
@@ -306,8 +238,205 @@ export function Cluster() {
         onMoveServerHere={noop}
         lifecycleActionPending={false}
         retryUpdatePending={false}
-        machineProvider={MANUAL_MACHINE_PROVIDER}
+        onToggleAvailability={noop}
+        machineProvider={null}
+        footer={
+          <MachineAccessInlineContent
+            machineAccess={machineAccessState(CONNECT_PAIRED)}
+          />
+        }
       />
+      <p className="px-1 text-xs text-subtle-foreground">
+        Only this machine is connected. Add a Mac or Linux machine to run agents
+        on it too.
+      </p>
+    </div>
+  );
+}
+
+export function Cluster() {
+  return (
+    <div className="@container/settings max-w-3xl space-y-3">
+      <MachineServerCard
+        host={makeHost({
+          id: "host_pro",
+          name: "Mac Pro",
+          machineProviderId: null,
+        })}
+        isPrimary
+        isThisMachine
+        isDefaultTarget
+        platformLabel="macOS"
+        projectCount={19}
+        runningThreadCount={3}
+        waitingThreadCount={1}
+        providerStatus={SAMPLE_CLI_STATUS}
+        now={now}
+        onRename={noop}
+        onRemove={noop}
+        onReconnect={noop}
+        onRetryUpdate={noop}
+        onSuspend={noop}
+        onResume={noop}
+        onRetryCleanup={noop}
+        canMoveServerHere={false}
+        serverMoveEnabled
+        onMoveServerHere={noop}
+        lifecycleActionPending={false}
+        retryUpdatePending={false}
+        onToggleAvailability={noop}
+        machineProvider={null}
+        footer={
+          <MachineAccessInlineContent
+            machineAccess={machineAccessState(CONNECT_PAIRED)}
+          />
+        }
+      />
+      <div className="space-y-1.5">
+        <div className="relative ml-7 flex items-center justify-between text-xs text-subtle-foreground">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-3 -bottom-2 -left-[15px] hidden border-l border-border @min-[36rem]/settings:block"
+          />
+          <span className="text-[11px]">Connected machines</span>
+          <span>New chats start on Mac Pro</span>
+        </div>
+        <div className="pl-7">
+          <div className="divide-y divide-border/60 rounded-xl border border-border bg-card">
+            <MachineRowContent
+              host={makeHost({
+                id: "host_book",
+                name: "Teammate MacBook Pro",
+                machineProviderId: MANUAL_MACHINE_PROVIDER.id,
+              })}
+              isPrimary={false}
+              isThisMachine={false}
+              platformLabel="macOS"
+              projectCount={1}
+              providerStatus={NEEDS_UPDATE_CLI_STATUS}
+              now={now}
+              onRename={noop}
+              onRemove={noop}
+              onReconnect={noop}
+              onRetryUpdate={noop}
+              onSuspend={noop}
+              onResume={noop}
+              onRetryCleanup={noop}
+              canMoveServerHere
+              serverMoveEnabled
+              onMoveServerHere={noop}
+              lifecycleActionPending={false}
+              retryUpdatePending={false}
+              machineProvider={MANUAL_MACHINE_PROVIDER}
+              connectorBranch={{ isOnline: true, isLast: false }}
+            />
+            <MachineRowContent
+              host={makeHost({
+                id: "host_gpu",
+                name: "3090",
+                status: "disconnected",
+                lastSeenAt: now - 6 * 24 * 60 * 60_000,
+                machineProviderId: MANUAL_MACHINE_PROVIDER.id,
+                maxPermissionMode: "auto",
+              })}
+              isPrimary={false}
+              isThisMachine={false}
+              platformLabel="Linux"
+              projectCount={7}
+              waitingForHostCount={2}
+              now={now}
+              onRename={noop}
+              onRemove={noop}
+              onReconnect={noop}
+              onRetryUpdate={noop}
+              onSuspend={noop}
+              onResume={noop}
+              onRetryCleanup={noop}
+              canMoveServerHere={false}
+              serverMoveEnabled
+              onMoveServerHere={noop}
+              lifecycleActionPending={false}
+              retryUpdatePending={false}
+              machineProvider={MANUAL_MACHINE_PROVIDER}
+              connectorBranch={{
+                isOnline: false,
+                isLast: true,
+              }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function NarrowWidth() {
+  return (
+    <div className="@container/settings max-w-[22rem] space-y-3">
+      <MachineServerCard
+        host={makeHost({
+          id: "host_pro",
+          name: "Mac Pro",
+          machineProviderId: null,
+        })}
+        isPrimary
+        isThisMachine
+        platformLabel="macOS"
+        projectCount={19}
+        runningThreadCount={2}
+        providerStatus={SAMPLE_CLI_STATUS}
+        now={now}
+        onRename={noop}
+        onRemove={noop}
+        onReconnect={noop}
+        onRetryUpdate={noop}
+        onSuspend={noop}
+        onResume={noop}
+        onRetryCleanup={noop}
+        canMoveServerHere={false}
+        serverMoveEnabled
+        onMoveServerHere={noop}
+        lifecycleActionPending={false}
+        retryUpdatePending={false}
+        onToggleAvailability={noop}
+        machineProvider={null}
+        footer={
+          <MachineAccessInlineContent
+            machineAccess={machineAccessState(CONNECT_PAIRED)}
+          />
+        }
+      />
+      <div className="divide-y divide-border/60 rounded-xl border border-border bg-card">
+        <MachineRowContent
+          host={makeHost({
+            id: "host_gpu",
+            name: "3090",
+            status: "disconnected",
+            lastSeenAt: now - 6 * 24 * 60 * 60_000,
+            machineProviderId: MANUAL_MACHINE_PROVIDER.id,
+            maxPermissionMode: "auto",
+          })}
+          isPrimary={false}
+          isThisMachine={false}
+          platformLabel="Linux"
+          projectCount={7}
+          waitingForHostCount={2}
+          now={now}
+          onRename={noop}
+          onRemove={noop}
+          onReconnect={noop}
+          onRetryUpdate={noop}
+          onSuspend={noop}
+          onResume={noop}
+          onRetryCleanup={noop}
+          canMoveServerHere={false}
+          serverMoveEnabled
+          onMoveServerHere={noop}
+          lifecycleActionPending={false}
+          retryUpdatePending={false}
+          machineProvider={MANUAL_MACHINE_PROVIDER}
+        />
+      </div>
     </div>
   );
 }

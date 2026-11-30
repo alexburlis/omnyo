@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
 import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
@@ -256,9 +257,11 @@ export function MachineAccessControlsContent({
 function MachineAccessMethodPicker({
   machineAccess,
   align = "end",
+  className,
 }: {
   machineAccess: MachineAccessState;
   align?: "start" | "end";
+  className?: string;
 }) {
   const { access, disabled, selected } = machineAccess;
 
@@ -275,7 +278,7 @@ function MachineAccessMethodPicker({
       disabled={disabled}
       showChevronWhenDisabled
       align={align}
-      className={align === "start" ? "-ml-1" : undefined}
+      className={cn(align === "start" && "-ml-1", className)}
       options={(access?.providers ?? []).map((provider) => ({
         value: provider.id,
         label: provider.displayName,
@@ -283,6 +286,163 @@ function MachineAccessMethodPicker({
       }))}
       onChange={machineAccess.selectProvider}
     />
+  );
+}
+
+export function MachineAccessInline() {
+  const machineAccess = useMachineAccess();
+
+  return <MachineAccessInlineContent machineAccess={machineAccess} />;
+}
+
+export function MachineAccessInlineContent({
+  machineAccess,
+}: {
+  machineAccess: MachineAccessState;
+}) {
+  const {
+    access,
+    configurationMessage,
+    disabled,
+    draft,
+    effective,
+    error,
+    saving,
+    selected,
+    value,
+  } = machineAccess;
+
+  if (access === undefined) {
+    return (
+      <div className="min-h-6">
+        <DelayedLoading>
+          <p
+            role="status"
+            className="flex min-h-6 items-center gap-2 text-xs text-subtle-foreground"
+          >
+            <Icon name="Spinner" className="size-3.5 animate-spin" />
+            Loading connection settings…
+          </p>
+        </DelayedLoading>
+      </div>
+    );
+  }
+
+  const ready = configurationMessage === null;
+
+  const setup =
+    effective?.availability?.status === "setup-required" &&
+    effective.pluginId !== null;
+
+  const pluginAction =
+    selected === "direct" ||
+    effective === undefined ||
+    effective.pluginId === null ? null : setup ? (
+      <Button variant="default" size="xs" className="shrink-0" asChild>
+        <Link
+          to={getPluginConfigurationRoutePath({
+            pluginId: effective.pluginId,
+          })}
+        >
+          Set up {effective.displayName}
+          <Icon name="ArrowRight" />
+        </Link>
+      </Button>
+    ) : (
+      <Link
+        to={getPluginConfigurationRoutePath({
+          pluginId: effective.pluginId,
+        })}
+        className={cn(
+          "shrink-0 rounded-sm text-xs text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+          CONTROL_HOVER_TRANSITION,
+        )}
+      >
+        Manage
+      </Link>
+    );
+
+  const serverUrl =
+    effective?.availability?.status === "available"
+      ? effective.availability.serverUrl
+      : null;
+
+  return (
+    <div className="space-y-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-subtle-foreground">
+            Devices connect through
+          </span>
+          <MachineAccessMethodPicker
+            machineAccess={machineAccess}
+            align="start"
+            className="h-6 px-1.5 text-xs font-medium text-foreground"
+          />
+          {selected !== "direct" && effective === undefined ? (
+            <span className="text-subtle-foreground">
+              This connection method is not installed. Choose another method.
+            </span>
+          ) : null}
+          {selected !== "direct" && effective !== undefined && setup ? (
+            <span className="min-w-0 break-words text-subtle-foreground [overflow-wrap:anywhere]">
+              {configurationMessage ?? effective.description}
+            </span>
+          ) : null}
+          {selected !== "direct" && effective !== undefined && !setup ? (
+            <>
+              <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground">
+                {ready ? (
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-success"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                {ready ? "Ready" : "Unavailable"}
+              </span>
+              <span className="min-w-0 break-words text-subtle-foreground [overflow-wrap:anywhere]">
+                {configurationMessage ??
+                  serverUrl ??
+                  "Ready to connect devices."}
+              </span>
+            </>
+          ) : null}
+        </div>
+        {pluginAction}
+      </div>
+      {selected === "direct" ? (
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              className="h-7 min-w-0 flex-1 basis-48 text-xs"
+              aria-label="Server address"
+              aria-invalid={error !== null}
+              value={draft ?? value}
+              placeholder={access.effectiveUrl ?? "https://omnyo.example.com"}
+              disabled={disabled}
+              onChange={(event) => machineAccess.editDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void machineAccess.commitUrl();
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={disabled || draft === null || draft.trim() === value}
+              onClick={() => void machineAccess.commitUrl()}
+            >
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          </div>
+          {error !== null ? (
+            <p role="alert" className="mt-1.5 text-xs text-destructive-text">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

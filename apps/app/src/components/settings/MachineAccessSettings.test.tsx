@@ -4,7 +4,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
-import { MachineAccessSettings } from "./MachineAccessSettings";
+import {
+  MachineAccessInline,
+  MachineAccessSettings,
+} from "./MachineAccessSettings";
 
 const state = vi.hoisted(() => ({
   config: undefined as ReturnType<typeof makeSystemConfig> | undefined,
@@ -76,5 +79,58 @@ it("follows access availability through setup, readiness, revocation, and recove
       "This connection method is not installed. Choose another method above.",
     ),
   ).toBeTruthy();
+  expect(screen.queryByText("Ready")).toBeNull();
+});
+
+it("renders compact inline access status through setup, readiness, and unavailability", () => {
+  state.config = makeSystemConfig({
+    serverAccess: {
+      defaultProviderId: "relay",
+      effectiveUrl: null,
+      urlSource: null,
+      providers: [
+        {
+          id: "relay",
+          displayName: "Relay",
+          description: "A relay",
+          pluginId: "relay-plugin",
+          availability: { status: "setup-required", message: "Pair the relay" },
+        },
+      ],
+    },
+  });
+
+  const view = () => (
+    <MemoryRouter>
+      <MachineAccessInline />
+    </MemoryRouter>
+  );
+
+  const rendered = render(view());
+  expect(screen.getByText("Devices connect through")).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Set up Relay" }).getAttribute("href"),
+  ).toBe("/settings/plugins/relay-plugin");
+  expect(screen.queryByText("Ready")).toBeNull();
+
+  const provider = state.config.serverAccess.providers[0]!;
+  provider.availability = {
+    status: "available",
+    serverUrl: "https://relay.example.com",
+  };
+  rendered.rerender(view());
+  expect(screen.getByText("Ready")).toBeTruthy();
+  expect(screen.getByText("https://relay.example.com")).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Manage" }).getAttribute("href"),
+  ).toBe("/settings/plugins/relay-plugin");
+
+  provider.availability = {
+    status: "unavailable",
+    message: "Credential revoked",
+  };
+  rendered.rerender(view());
+  expect(screen.getByText("Unavailable")).toBeTruthy();
+  expect(screen.getByText("Credential revoked")).toBeTruthy();
   expect(screen.queryByText("Ready")).toBeNull();
 });

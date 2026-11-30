@@ -53,23 +53,27 @@ export function MachineIcon({
 export function MachineLabel({
   host,
   machineProvider,
+  showIcon = true,
   className,
   iconClassName,
   nameClassName,
 }: {
   host: MachineLabelHost;
   machineProvider?: MachineProviderPresentation | null;
+  showIcon?: boolean;
   className?: string;
   iconClassName?: string;
   nameClassName?: string;
 }) {
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1.5", className)}>
-      <MachineIcon
-        host={host}
-        machineProvider={machineProvider}
-        className={iconClassName}
-      />
+      {showIcon ? (
+        <MachineIcon
+          host={host}
+          machineProvider={machineProvider}
+          className={iconClassName}
+        />
+      ) : null}
       <span className={cn("min-w-0 truncate", nameClassName)}>{host.name}</span>
     </span>
   );

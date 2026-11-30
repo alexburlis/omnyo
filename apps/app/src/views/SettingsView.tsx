@@ -2,7 +2,6 @@ import "@omnyo/shared-ui/icon-extended";
 import { defaultAppSettings } from "@omnyo/domain";
 import { MobileAppSection } from "@/components/settings/MobileAppSection";
 import { MachineEnvironmentSettings } from "@/components/settings/MachineEnvironmentSettings";
-import { MachineAccessSettings } from "@/components/settings/MachineAccessSettings";
 import { ProvidersSettingsSection } from "@/components/settings/ProvidersSettingsSection";
 import { AppearanceSettingsPage } from "@/components/settings/AppearanceSettingsPage";
 import { GeneralSettingsPage } from "@/components/settings/GeneralSettingsPage";
@@ -37,12 +36,7 @@ function ProvidersSettingsPage() {
 }
 
 function MachinesSettingsPage() {
-  return (
-    <>
-      <MachinesSettingsSection />
-      <MachineAccessSettings />
-    </>
-  );
+  return <MachinesSettingsSection />;
 }
 
 const pages = {

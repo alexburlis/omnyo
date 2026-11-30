@@ -8,9 +8,18 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  makeHost,
+  makeProviderInfo,
+  makeThreadListEntry,
+} from "@omnyo/test-helpers/domain-fixtures";
 import { RETRY_ACTION_ICON } from "@omnyo/domain/update-state";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
+import type {
+  ProviderCliKey,
+  ProviderCliStatus,
+  ProviderCliStatusResponse,
+} from "@omnyo/host-daemon-contract";
 import type {
   ServerMoveStatus,
   SystemConfigResponse,
@@ -44,11 +53,14 @@ vi.mock("@/lib/sdk", () => ({
       experimental_reconnect: vi.fn(),
       experimental_resume: vi.fn(),
       experimental_retryCleanup: vi.fn(),
+      experimental_setAvailability: vi.fn(),
+      providerCliStatus: vi.fn(),
       retryUpdate: vi.fn(),
       experimental_suspend: vi.fn(),
       update: vi.fn(),
     },
-    system: { config: vi.fn() },
+    providers: { list: vi.fn() },
+    system: { config: vi.fn(), updateGeneralSettings: vi.fn() },
     threads: {
       count: vi.fn(async () => ({ total: 0 })),
       list: vi.fn(async () => []),
@@ -223,10 +235,57 @@ function preparingMove(): ServerMoveStatus {
 
 const deskHost = host({ id: "host_desk", name: "desk" });
 
+function providerCliStatus(
+  provider: ProviderCliKey,
+  currentVersion: string,
+  overrides: Partial<ProviderCliStatus> = {},
+): ProviderCliStatus {
+  const identity =
+    provider === "codex"
+      ? { displayName: "Codex", executableName: "codex" }
+      : provider === "claude-code"
+        ? { displayName: "Claude Code", executableName: "claude" }
+        : { displayName: "Cursor", executableName: "agent" };
+
+  return {
+    ...identity,
+    executablePath: `/usr/local/bin/${identity.executableName}`,
+    installed: true,
+    installSource: "npmGlobal",
+    currentVersion,
+    latestVersion: currentVersion,
+    minimumSupportedVersion: null,
+    npmPackageName: null,
+    npmGlobalPackageVersion: null,
+    installAction: null,
+    needsUpdate: false,
+    versionUnsupported: false,
+    ...overrides,
+  };
+}
+
+function providerCliStatusResponse(): ProviderCliStatusResponse {
+  return {
+    codex: providerCliStatus("codex", "0.95.0", {
+      latestVersion: "0.98.0",
+      needsUpdate: true,
+    }),
+    "claude-code": providerCliStatus("claude-code", "2.1.0"),
+    "acp-cursor": providerCliStatus("acp-cursor", "1.4.6", {
+      installed: false,
+      executablePath: null,
+      currentVersion: null,
+      latestVersion: null,
+    }),
+  };
+}
+
 beforeEach(() => {
   hostDaemon.localDaemonHostId = "host_primary";
   hostDaemon.platform = "darwin";
   vi.mocked(sdk.hosts.experimental_listProviders).mockResolvedValue([]);
+  vi.mocked(sdk.hosts.providerCliStatus).mockResolvedValue({});
+  vi.mocked(sdk.providers.list).mockResolvedValue([]);
   vi.mocked(sdk.experimental_server.moveStatus).mockResolvedValue({
     move: null,
     lastMove: null,
@@ -240,18 +299,26 @@ afterEach(() => {
 });
 
 describe("MachinesSettingsSection", () => {
-  it("explains offline machines and removes the warning after reconnection", async () => {
+  it("shows Reconnect inline on offline rows without an attention banner and removes it after reconnection", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, offlineHost]);
     stubSidebarBootstrapFetch();
     const { queryClient } = renderSectionWithClient();
 
-    const banner = await screen.findByRole("region", {
-      name: "dev-vm is offline",
-    });
+    const offlineRow = (
+      await screen.findByRole("link", { name: "Open dev-vm" })
+    ).closest("[data-machine-row]");
 
-    expect(within(banner).getByText("dev-vm is offline")).toBeTruthy();
-    expect(within(banner).queryByRole("button")).toBeNull();
+    expect(offlineRow).not.toBeNull();
+    expect(
+      screen.queryByRole("region", { name: "dev-vm is offline" }),
+    ).toBeNull();
+    expect(
+      within(offlineRow as HTMLElement).getByRole("button", {
+        name: "Reconnect",
+      }),
+    ).toBeDefined();
+
     vi.mocked(sdk.hosts.list).mockResolvedValue([
       primaryHost,
       { ...offlineHost, status: "connected" },
@@ -259,12 +326,14 @@ describe("MachinesSettingsSection", () => {
     await queryClient.invalidateQueries();
     await waitFor(() =>
       expect(
-        screen.queryByRole("region", { name: "dev-vm is offline" }),
+        within(offlineRow as HTMLElement).queryByRole("button", {
+          name: "Reconnect",
+        }),
       ).toBeNull(),
     );
   });
 
-  it("shows the cleanup error in the warning and keeps recovery in the machine menu", async () => {
+  it("shows cleanup error inline under the row title and exposes Retry cleanup on the row and menu", async () => {
     const failedHost = {
       ...offlineHost,
       lifecycle: {
@@ -283,33 +352,41 @@ describe("MachinesSettingsSection", () => {
     stubSidebarBootstrapFetch();
     renderSection();
 
-    const banner = await screen.findByRole("region", {
-      name: "Machines need attention",
-    });
+    expect(
+      screen.queryByRole("region", { name: "Machines need attention" }),
+    ).toBeNull();
 
+    const failedRow = (
+      await screen.findByRole("link", { name: "Open dev-vm" })
+    ).closest("[data-machine-row]") as HTMLElement;
+
+    expect(within(failedRow).getByText("Cleanup failed")).toBeTruthy();
     fireEvent.click(
-      within(banner).getByRole("button", { name: "Error details" }),
+      within(failedRow).getByRole("button", { name: "Error details" }),
     );
     expect(
-      within(banner).getByText("Provider credentials expired."),
+      within(failedRow).getByText("Provider credentials expired."),
     ).toBeTruthy();
-    expect(
-      within(banner)
-        .queryAllByRole("button")
-        .map((button) => button.textContent),
-    ).toEqual(["Error details"]);
-    await openHostMenu(failedHost.name);
+
     fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Retry cleanup" }),
+      within(failedRow).getByRole("button", { name: "Retry cleanup" }),
     );
     await waitFor(() =>
       expect(sdk.hosts.experimental_retryCleanup).toHaveBeenCalledWith({
         hostId: "host_remote",
       }),
     );
+
+    await openHostMenu(failedHost.name);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Retry cleanup" }),
+    );
+    await waitFor(() =>
+      expect(sdk.hosts.experimental_retryCleanup).toHaveBeenCalledTimes(2),
+    );
   });
 
-  it("reveals sandboxes in the machine list behind Show all machines", async () => {
+  it("reveals sandboxes behind Show cloud sandboxes without a permission picker", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, sandboxHost]);
     vi.mocked(sdk.hosts.experimental_listProviders).mockResolvedValue([
@@ -319,18 +396,32 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    const persistentName = await screen.findByText(primaryHost.name);
+    const persistentLink = await screen.findByRole("link", {
+      name: `Open ${primaryHost.name}`,
+    });
+
+    expect(persistentLink.querySelector('[data-icon="Laptop"]')).toBeNull();
     expect(
-      persistentName.parentElement?.querySelector('[data-icon="Laptop"]'),
+      persistentLink
+        .closest("[data-server-card]")
+        ?.querySelector('[data-hardware-kind="laptop"]'),
     ).not.toBeNull();
     expect(screen.queryByText(sandboxHost.name)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Show all machines" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show cloud sandboxes (1)" }),
+    );
 
-    const sandboxName = screen.getByText(sandboxHost.name);
-    expect(sandboxName.parentElement?.querySelector("svg")).not.toBeNull();
+    const sandboxRow = screen
+      .getByRole("link", { name: `Open ${sandboxHost.name}` })
+      .closest("[data-machine-row]") as HTMLElement;
+
+    expect(sandboxRow.querySelector("svg")).not.toBeNull();
+    expect(sandboxRow.querySelector('[data-icon="Laptop"]')).toBeNull();
     expect(
-      sandboxName.parentElement?.querySelector('[data-icon="Laptop"]'),
+      within(sandboxRow).queryByRole("button", {
+        name: /Permission limit for/,
+      }),
     ).toBeNull();
     expect(screen.queryByText(modalMachineProvider.displayName)).toBeNull();
     await openHostMenu(sandboxHost.name);
@@ -342,7 +433,7 @@ describe("MachinesSettingsSection", () => {
     });
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Show fewer machines" }),
+      screen.getByRole("button", { name: "Hide cloud sandboxes" }),
     );
     expect(screen.queryByText(sandboxHost.name)).toBeNull();
   });
@@ -356,7 +447,7 @@ describe("MachinesSettingsSection", () => {
 
     await screen.findByText(primaryHost.name);
     expect(
-      screen.queryByRole("button", { name: "Show all machines" }),
+      screen.queryByRole("button", { name: /Show cloud sandboxes/u }),
     ).toBeNull();
   });
 
@@ -370,7 +461,9 @@ describe("MachinesSettingsSection", () => {
     expect(await screen.findByText("MacBook Pro")).toBeDefined();
     expect(screen.getByText("dev-vm")).toBeDefined();
     expect(screen.getByText("this machine")).toBeDefined();
-    expect(screen.getByText("server")).toBeDefined();
+    const serverCard = document.querySelector("[data-server-card='true']");
+    expect(serverCard).not.toBeNull();
+    expect(within(serverCard as HTMLElement).getByText("Server")).toBeDefined();
     expect(screen.getByText("Online")).toBeDefined();
     expect(screen.getByText(/^Offline · last seen/u)).toBeDefined();
     expect(await screen.findByText("2 projects")).toBeDefined();
@@ -381,7 +474,7 @@ describe("MachinesSettingsSection", () => {
       screen
         .getByRole("link", { name: "Open MacBook Pro" })
         .querySelector('[data-icon="Laptop"]'),
-    ).not.toBeNull();
+    ).toBeNull();
   });
 
   it("distinguishes the client-local daemon from the server machine", async () => {
@@ -393,20 +486,18 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    const primaryName = await screen.findByText("MacBook Pro");
-    const localName = screen.getByText("dev-vm");
-    expect(primaryName.parentElement?.parentElement?.textContent).toContain(
-      "server",
-    );
-    expect(primaryName.parentElement?.parentElement?.textContent).not.toContain(
-      "this machine",
-    );
-    expect(localName.parentElement?.parentElement?.textContent).toContain(
-      "this machine",
-    );
-    expect(localName.parentElement?.parentElement?.textContent).not.toContain(
-      "server",
-    );
+    const serverCard = (await screen.findByText("MacBook Pro")).closest(
+      "[data-server-card='true']",
+    ) as HTMLElement;
+
+    const localRow = screen
+      .getByText("dev-vm")
+      .closest("[data-machine-row]") as HTMLElement;
+
+    expect(within(serverCard).getByText("Server")).toBeDefined();
+    expect(within(serverCard).queryByText("this machine")).toBeNull();
+    expect(within(localRow).getByText("this machine")).toBeDefined();
+    expect(within(localRow).queryByText("Server")).toBeNull();
     expect(screen.getByText("Linux")).toBeDefined();
   });
 
@@ -421,10 +512,10 @@ describe("MachinesSettingsSection", () => {
 
     await screen.findByText("MacBook Pro");
     expect(screen.queryByText("this machine")).toBeNull();
-    expect(screen.getByText("server")).toBeDefined();
+    expect(document.querySelector("[data-server-card='true']")).not.toBeNull();
   });
 
-  it("does not promote a fallback host to the server badge", async () => {
+  it("does not promote a fallback host to the server card", async () => {
     hostDaemon.localDaemonHostId = null;
     vi.mocked(sdk.system.config).mockResolvedValue({
       ...systemConfig(),
@@ -437,7 +528,7 @@ describe("MachinesSettingsSection", () => {
     renderSection();
 
     await screen.findByText("MacBook Pro");
-    expect(screen.queryByText("server")).toBeNull();
+    expect(document.querySelector("[data-server-card='true']")).toBeNull();
     await openHostMenu("MacBook Pro");
     expect(
       screen
@@ -446,7 +537,7 @@ describe("MachinesSettingsSection", () => {
     ).toBeNull();
   });
 
-  it("badges a lone server machine without marking it as this machine", async () => {
+  it("renders a lone server machine in the server card without marking it as this machine", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, sandboxHost]);
     stubSidebarBootstrapFetch();
@@ -454,11 +545,11 @@ describe("MachinesSettingsSection", () => {
     renderSection();
 
     await screen.findByText("MacBook Pro");
-    expect(screen.getByText("server")).toBeDefined();
+    expect(document.querySelector("[data-server-card='true']")).not.toBeNull();
     expect(screen.queryByText("this machine")).toBeNull();
   });
 
-  it("keeps the server badge off a lone machine when the server machine is unknown", async () => {
+  it("keeps the server card off a lone machine when the server machine is unknown", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue({
       ...systemConfig(),
       primaryHostId: null,
@@ -470,7 +561,7 @@ describe("MachinesSettingsSection", () => {
     renderSection();
 
     await screen.findByText("MacBook Pro");
-    expect(screen.queryByText("server")).toBeNull();
+    expect(document.querySelector("[data-server-card='true']")).toBeNull();
     await openHostMenu("MacBook Pro");
     expect(
       screen
@@ -589,7 +680,7 @@ describe("MachinesSettingsSection", () => {
     });
   });
 
-  it("shows permission metadata as text and reserves a hover caret", async () => {
+  it("shows permission picker buttons and reserves a hover caret", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([
       primaryHost,
@@ -599,20 +690,24 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    expect(await screen.findByText("Accept Edits")).toBeDefined();
-    expect(screen.getByText("Full Access")).toBeDefined();
     expect(
-      screen.queryByRole("button", { name: /Permission limit for/ }),
-    ).toBeNull();
+      await screen.findByRole("button", {
+        name: "Permission limit for dev-vm: Accept Edits",
+      }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("button", {
+        name: "Permission limit for MacBook Pro: Full Access",
+      }),
+    ).toBeDefined();
     const machineLink = screen.getByRole("link", { name: "Open dev-vm" });
     expect(machineLink.getAttribute("href")).toBe(
       "/settings/machines/host_remote",
     );
     const row = machineLink.closest("[data-machine-row]");
-    expect(row?.className).toContain("rounded-xl");
-    expect(row?.className).toContain("hover:border-input");
-    expect(row?.className).toContain("focus-within:border-input");
-    expect(row?.className).toContain("p-3.5");
+    expect(row?.className).toContain("px-3");
+    expect(row?.className).toContain("py-2.5");
+    expect(row?.className).toContain("hover:bg-state-hover");
     const caret = row?.querySelector('[data-icon="ChevronRight"]');
     expect(caret?.classList.contains("opacity-0")).toBe(true);
     expect(caret?.classList.contains("size-3.5")).toBe(true);
@@ -761,19 +856,7 @@ describe("MachinesSettingsSection", () => {
     expect(vi.mocked(sdk.hosts.delete)).not.toHaveBeenCalled();
   });
 
-  it("points the explainer at Move server here", async () => {
-    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
-    vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost]);
-    stubSidebarBootstrapFetch();
-
-    renderSection();
-
-    expect(
-      await screen.findByText(/To change which machine runs the server/u),
-    ).toBeDefined();
-  });
-
-  it("keeps Move server here and its explainer hidden while the serverMove experiment is off", async () => {
+  it("keeps Move server here hidden on both row buttons and menu while the serverMove experiment is off", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue({
       ...systemConfig(),
       experiments: defaultExperiments,
@@ -785,10 +868,7 @@ describe("MachinesSettingsSection", () => {
 
     await screen.findByText("desk");
     expect(
-      screen.getByText(/awake and online to run the server\.$/u),
-    ).toBeDefined();
-    expect(
-      screen.queryByText(/To change which machine runs the server/u),
+      screen.queryByRole("button", { name: "Move server here" }),
     ).toBeNull();
     await openHostMenu("desk");
     await screen.findByRole("menuitem", { name: "Rename" });
@@ -857,7 +937,9 @@ describe("MachinesSettingsSection", () => {
       });
     }
 
-    fireEvent.click(screen.getByRole("button", { name: "Show all machines" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show cloud sandboxes (1)" }),
+    );
     await openHostMenu(sandboxHost.name);
     await screen.findByRole("menuitem", { name: "Rename" });
     expect(
@@ -1001,7 +1083,7 @@ describe("MachinesSettingsSection", () => {
     ).toBeNull();
   });
 
-  it("opens the move dialog and checks the machine without an address", async () => {
+  it("opens the move dialog from the row button as well as the row menu", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, deskHost]);
     vi.mocked(sdk.experimental_server.checkMove).mockResolvedValue({
@@ -1019,10 +1101,8 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    await screen.findByText("desk");
-    await openHostMenu("desk");
     fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Move server here" }),
+      await screen.findByRole("button", { name: "Move server here" }),
     );
 
     expect(
@@ -1034,9 +1114,22 @@ describe("MachinesSettingsSection", () => {
         { targetHostId: "host_desk", serverUrl: null },
       );
     });
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    await openHostMenu("desk");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Move server here" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Move the server to desk" }),
+    ).toBeDefined();
   });
 
-  it("renders graphical hardware cards, topology route, and primary server highlight", async () => {
+  it("renders the server card, inline access footer, hardware glyphs, and connector branches", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue({
       ...systemConfig(),
       serverAccess: {
@@ -1060,7 +1153,7 @@ describe("MachinesSettingsSection", () => {
     vi.mocked(sdk.hosts.list).mockResolvedValue([
       primaryHost,
       host({ id: "host_mini", name: "Mac mini" }),
-      host({ id: "host_gpu", name: "3090" }),
+      host({ id: "host_gpu", name: "3090", status: "disconnected" }),
       host({ id: "host_linux", name: "linux-box" }),
     ]);
     stubSidebarBootstrapFetch();
@@ -1069,9 +1162,27 @@ describe("MachinesSettingsSection", () => {
 
     await screen.findByText("Mac mini");
 
-    const topology = document.querySelector("[data-machine-topology]");
-    expect(topology?.textContent).toContain("omnyo connect · alexb.omnyo.link");
-    expect(topology?.textContent).toContain("MacBook Pro");
+    const serverCard = document.querySelector("[data-server-card='true']");
+    expect(serverCard).not.toBeNull();
+    expect(
+      within(serverCard as HTMLElement).getByText("Devices connect through"),
+    ).toBeDefined();
+    expect(within(serverCard as HTMLElement).getByText("Ready")).toBeDefined();
+    expect(
+      within(serverCard as HTMLElement).getByText("https://alexb.omnyo.link"),
+    ).toBeDefined();
+    expect(
+      within(serverCard as HTMLElement)
+        .getByRole("link", { name: "Manage" })
+        .getAttribute("href"),
+    ).toBe("/settings/plugins/connect");
+
+    expect(
+      document.querySelectorAll('[data-connector-branch="solid"]').length,
+    ).toBe(2);
+    expect(
+      document.querySelectorAll('[data-connector-branch="dashed"]').length,
+    ).toBe(1);
 
     expect(
       document.querySelectorAll('[data-hardware-kind="laptop"]').length,
@@ -1085,23 +1196,191 @@ describe("MachinesSettingsSection", () => {
     expect(
       document.querySelectorAll('[data-hardware-kind="server-box"]').length,
     ).toBe(1);
-    expect(document.querySelectorAll('[data-server-card="true"]').length).toBe(
-      1,
-    );
   });
 
-  it("opens Add a machine dialog when clicking the graphical Add another card", async () => {
+  it("shows installed provider CLIs, running and waiting counts, and waiting-for-host chats", async () => {
+    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+    vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, offlineHost]);
+    vi.mocked(sdk.hosts.providerCliStatus).mockResolvedValue(
+      providerCliStatusResponse(),
+    );
+    vi.mocked(sdk.providers.list).mockResolvedValue([
+      makeProviderInfo({ id: "codex", displayName: "Codex" }),
+      makeProviderInfo({ id: "claude-code", displayName: "Claude Code" }),
+    ]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify(
+            makeSidebarBootstrapResponse({
+              projects: [
+                makeProjectWithThreadsResponse({
+                  id: "proj_1",
+                  sources: [
+                    {
+                      id: "src_1",
+                      projectId: "proj_1",
+                      hostId: "host_primary",
+                      type: "local_path",
+                      path: "/project-one",
+                      isDefault: true,
+                      createdAt: NOW,
+                      updatedAt: NOW,
+                    },
+                  ],
+                  threads: [
+                    makeThreadListEntry({
+                      id: "thr_run_1",
+                      environmentHostId: "host_primary",
+                      status: "active",
+                    }),
+                    makeThreadListEntry({
+                      id: "thr_run_2",
+                      environmentHostId: "host_primary",
+                      status: "active",
+                    }),
+                    makeThreadListEntry({
+                      id: "thr_wait_1",
+                      environmentHostId: "host_primary",
+                      hasPendingInteraction: true,
+                    }),
+                    makeThreadListEntry({
+                      id: "thr_host_wait_1",
+                      environmentHostId: "host_remote",
+                      runtime: {
+                        displayStatus: "waiting-for-host",
+                      },
+                    }),
+                    makeThreadListEntry({
+                      id: "thr_host_wait_2",
+                      environmentHostId: "host_remote",
+                      runtime: {
+                        displayStatus: "waiting-for-host",
+                      },
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    renderSection();
+
+    expect(await screen.findByText("Claude Code 2.1.0")).toBeDefined();
+
+    const updateLink = screen.getByRole("link", {
+      name: /Codex needs update/u,
+    });
+
+    expect(updateLink.getAttribute("href")).toBe("/settings/updates");
+    expect(screen.getByText("2 running")).toBeDefined();
+    expect(screen.getByText("1 waiting")).toBeDefined();
+    expect(screen.getByText("2 chats waiting for this machine")).toBeDefined();
+  });
+
+  it("toggles Runs agents on the server card and changes permission ceiling inline", async () => {
+    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+    vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, deskHost]);
+    vi.mocked(sdk.hosts.experimental_setAvailability).mockResolvedValue({
+      ...primaryHost,
+      availability: "away",
+    });
+
+    const permissionRequests: { url: string; body: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+
+        if (url.includes("/permission-ceiling")) {
+          permissionRequests.push({ url, body: String(init?.body ?? "") });
+
+          return new Response(
+            JSON.stringify({ ...deskHost, maxPermissionMode: "accept-edits" }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+
+        return new Response(JSON.stringify(makeSidebarBootstrapResponse()), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    renderSection();
+
+    const runsAgentsSwitch = await screen.findByRole("switch", {
+      name: "Run agents on MacBook Pro",
+    });
+
+    expect(runsAgentsSwitch.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(runsAgentsSwitch);
+
+    await waitFor(() => {
+      expect(
+        vi.mocked(sdk.hosts.experimental_setAvailability),
+      ).toHaveBeenCalledWith({
+        hostId: "host_primary",
+        availability: "away",
+      });
+    });
+
+    const deskPermission = screen.getByRole("button", {
+      name: "Permission limit for desk: Full Access",
+    });
+
+    fireEvent.pointerDown(deskPermission, { button: 0 });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Accept Edits/u }),
+    );
+
+    await waitFor(() => {
+      expect(permissionRequests).toHaveLength(1);
+    });
+    expect(permissionRequests[0]?.url).toContain(
+      "/api/v1/hosts/host_desk/permission-ceiling",
+    );
+    expect(JSON.parse(permissionRequests[0]?.body ?? "{}")).toEqual({
+      maxPermissionMode: "accept-edits",
+    });
+  });
+
+  it("shows a quiet hint with a single server machine and collapses extra offline machines", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost]);
     stubSidebarBootstrapFetch();
 
-    renderSection();
+    const { queryClient } = renderSectionWithClient();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Add another machine" }),
-    );
     expect(
-      await screen.findByRole("heading", { name: "Set up machine access" }),
+      await screen.findByText(/Only this machine is connected\./u),
     ).toBeDefined();
+    expect(screen.queryByText("Connected machines")).toBeNull();
+    expect(screen.queryByText("New chats start on")).toBeNull();
+
+    vi.mocked(sdk.hosts.list).mockResolvedValue([
+      primaryHost,
+      deskHost,
+      host({ id: "host_on_2", name: "studio" }),
+      host({ id: "host_on_3", name: "mini" }),
+      host({ id: "host_off_1", name: "off-one", status: "disconnected" }),
+      host({ id: "host_off_2", name: "off-two", status: "disconnected" }),
+      host({ id: "host_off_3", name: "off-three", status: "disconnected" }),
+    ]);
+    await queryClient.invalidateQueries();
+
+    expect(await screen.findByText("studio")).toBeDefined();
+    expect(screen.queryByText("off-one")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show 3 offline machines" }),
+    );
+    expect(screen.getByText("off-one")).toBeDefined();
   });
 });

@@ -13,6 +13,7 @@ export type MachineActionId =
   | "retry-update"
   | "lifecycle"
   | "move-server"
+  | "set-default"
   | "remove";
 
 export type MachineAction = Extract<
@@ -35,6 +36,7 @@ export interface MachineActionsArgs {
   onResume?: () => void;
   onRetryCleanup?: () => void;
   onMoveServerHere: () => void;
+  onSetDefault?: () => void;
   onRemove?: () => void;
 }
 
@@ -91,6 +93,16 @@ export function machineActions(args: MachineActionsArgs): MachineAction[] {
       label: "Move server here",
       icon: "MoveTo",
       onSelect: args.onMoveServerHere,
+    });
+
+  const onSetDefault = args.onSetDefault;
+
+  if (onSetDefault !== undefined)
+    actions.push({
+      id: "set-default",
+      label: "Use for new chats",
+      icon: "Check",
+      onSelect: onSetDefault,
     });
 
   const onRemove = args.onRemove;

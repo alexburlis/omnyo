@@ -49,7 +49,7 @@ function LaptopGraphic({
   return (
     <svg
       viewBox="0 0 220 140"
-      className="h-16 w-auto overflow-visible"
+      className="h-10 w-auto overflow-visible"
       aria-hidden="true"
     >
       <rect
@@ -168,7 +168,7 @@ function MiniGraphic({ online }: { online: boolean }) {
   return (
     <svg
       viewBox="0 0 200 88"
-      className="h-12 w-auto overflow-visible"
+      className="h-10 w-auto overflow-visible"
       aria-hidden="true"
     >
       <path
@@ -237,7 +237,7 @@ function TowerGraphic({
   return (
     <svg
       viewBox="0 0 144 180"
-      className="h-18 w-auto overflow-visible"
+      className="h-10 w-auto overflow-visible"
       aria-hidden="true"
     >
       <path
@@ -390,7 +390,7 @@ function ServerBoxGraphic({
   return (
     <svg
       viewBox="0 0 200 96"
-      className="h-13 w-auto overflow-visible"
+      className="h-10 w-auto overflow-visible"
       aria-hidden="true"
     >
       <path
@@ -485,7 +485,7 @@ function SandboxGraphic({ online }: { online: boolean }) {
   return (
     <svg
       viewBox="0 0 160 88"
-      className="h-12 w-auto overflow-visible"
+      className="h-10 w-auto overflow-visible"
       aria-hidden="true"
     >
       <rect
@@ -537,14 +537,72 @@ const HARDWARE_BY_KIND: Record<
   sandbox: SandboxGraphic,
 };
 
+function RowHardwareIcon({
+  kind,
+  online,
+}: {
+  kind: MachineHardwareKind;
+  online: boolean;
+}) {
+  const toneClassName = online
+    ? "text-muted-foreground"
+    : "text-muted-foreground/45";
+
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      className={cn("size-5 shrink-0 fill-none stroke-current", toneClassName)}
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {kind === "laptop" ? (
+        <>
+          <rect x="3.5" y="4" width="13" height="9" rx="1.5" />
+          <path d="M2 15.5h16" />
+        </>
+      ) : kind === "mini" ? (
+        <>
+          <path d="M4.5 7.5h11l1.5 2.5H3Z" />
+          <rect x="3" y="10" width="14" height="4.5" rx="1.5" />
+          <path d="M5.5 12.25h2" />
+        </>
+      ) : kind === "tower" ? (
+        <>
+          <rect x="5" y="2.5" width="10" height="15" rx="1.8" />
+          <path d="M8 6.5h4M8 10h4" />
+          <circle cx="12" cy="14" r="0.6" className="fill-current" />
+        </>
+      ) : kind === "server-box" ? (
+        <>
+          <rect x="3" y="5" width="14" height="10" rx="1.8" />
+          <path d="M6 8.5v3M9 8.5v3M13.5 11.5h1" />
+        </>
+      ) : (
+        <rect
+          x="3.5"
+          y="4.5"
+          width="13"
+          height="11"
+          rx="2"
+          strokeDasharray="2.5 2"
+        />
+      )}
+    </svg>
+  );
+}
+
 export function MachineHardwareGraphic({
   kind,
+  size = "card",
   online,
   active,
   isServer,
   className,
 }: {
   kind: MachineHardwareKind;
+  size?: "card" | "row";
   online: boolean;
   active?: boolean;
   isServer?: boolean;
@@ -557,73 +615,17 @@ export function MachineHardwareGraphic({
       data-hardware-kind={kind}
       aria-hidden="true"
       className={cn(
-        "relative flex items-center justify-center transition-opacity duration-(--motion-duration-fast)",
-        !online && "opacity-55",
-        isServer && online && "text-foreground",
+        "relative flex items-center justify-center",
+        size === "card" && !online && "text-muted-foreground/45",
+        size === "card" && isServer && online && "text-foreground",
         className,
       )}
     >
-      <Graphic online={online} active={Boolean(active)} />
-    </div>
-  );
-}
-
-const CONTROL_GLYPHS = [
-  {
-    key: "phone",
-    label: "Phone",
-    icon: (
-      <>
-        <rect x="7" y="2.5" width="10" height="19" rx="2.4" />
-        <path d="M11 18.5h2" />
-      </>
-    ),
-  },
-  {
-    key: "browser",
-    label: "Browser",
-    icon: (
-      <>
-        <rect x="3" y="4.5" width="18" height="15" rx="2.2" />
-        <path d="M3 9h18" />
-      </>
-    ),
-  },
-  {
-    key: "desktop",
-    label: "Desktop",
-    icon: (
-      <>
-        <rect x="4.5" y="5.5" width="15" height="10.5" rx="1.4" />
-        <path d="M2.5 18.5h19" />
-      </>
-    ),
-  },
-] as const;
-
-export function ControlSurfacesStrip({ className }: { className?: string }) {
-  return (
-    <div
-      className={cn(
-        "inline-flex items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-muted-foreground",
-        className,
+      {size === "row" ? (
+        <RowHardwareIcon kind={kind} online={online} />
+      ) : (
+        <Graphic online={online} active={Boolean(active)} />
       )}
-    >
-      <span className="inline-flex items-center gap-1" aria-hidden="true">
-        {CONTROL_GLYPHS.map((surface) => (
-          <svg
-            key={surface.key}
-            viewBox="0 0 24 24"
-            className="size-3.5 fill-none stroke-current"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            {surface.icon}
-          </svg>
-        ))}
-      </span>
-      <span className="text-foreground/85">Phone · Browser · Desktop</span>
     </div>
   );
 }
