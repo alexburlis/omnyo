@@ -1,7 +1,6 @@
 import type { Host, MachineLifecycle } from "@omnyo/domain";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { MachineRowContent } from "./MachinesSettingsSection";
-import { SettingsRowList } from "@/components/ui/settings-section";
 import {
   MANUAL_MACHINE_PROVIDER,
   MODAL_MACHINE_PROVIDER,
@@ -48,32 +47,30 @@ function Row({
   machineProvider?: typeof MODAL_MACHINE_PROVIDER | null;
 } & Partial<Parameters<typeof MachineRowContent>[0]>) {
   return (
-    <div className="min-w-0 flex-1">
-      <SettingsRowList>
-        <MachineRowContent
-          host={host}
-          isPrimary={false}
-          isThisMachine={false}
-          showServerBadge={false}
-          platformLabel={null}
-          projectCount={0}
-          now={now}
-          onRename={noop}
-          onRemove={noop}
-          onReconnect={noop}
-          onRetryUpdate={noop}
-          onSuspend={noop}
-          onResume={noop}
-          onRetryCleanup={noop}
-          canMoveServerHere={false}
-          serverMoveEnabled={false}
-          onMoveServerHere={noop}
-          lifecycleActionPending={false}
-          retryUpdatePending={false}
-          machineProvider={machineProvider}
-          {...overrides}
-        />
-      </SettingsRowList>
+    <div className="w-full max-w-xs">
+      <MachineRowContent
+        host={host}
+        isPrimary={false}
+        isThisMachine={false}
+        showServerBadge={false}
+        platformLabel={null}
+        projectCount={0}
+        now={now}
+        onRename={noop}
+        onRemove={noop}
+        onReconnect={noop}
+        onRetryUpdate={noop}
+        onSuspend={noop}
+        onResume={noop}
+        onRetryCleanup={noop}
+        canMoveServerHere={false}
+        serverMoveEnabled={false}
+        onMoveServerHere={noop}
+        lifecycleActionPending={false}
+        retryUpdatePending={false}
+        machineProvider={machineProvider}
+        {...overrides}
+      />
     </div>
   );
 }
@@ -194,5 +191,123 @@ export function Rows() {
         />
       </StoryRow>
     </StoryCard>
+  );
+}
+
+export function Cluster() {
+  return (
+    <div className="grid max-w-3xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <MachineRowContent
+        host={makeHost({
+          id: "host_mini",
+          name: "Mac mini",
+          machineProviderId: null,
+        })}
+        isPrimary
+        isThisMachine={false}
+        showServerBadge
+        platformLabel="macOS"
+        projectCount={4}
+        runningThreadCount={1}
+        activeThreadTitle="Date parser tests"
+        now={now}
+        onRename={noop}
+        onRemove={noop}
+        onReconnect={noop}
+        onRetryUpdate={noop}
+        onSuspend={noop}
+        onResume={noop}
+        onRetryCleanup={noop}
+        canMoveServerHere={false}
+        serverMoveEnabled
+        onMoveServerHere={noop}
+        lifecycleActionPending={false}
+        retryUpdatePending={false}
+        machineProvider={null}
+      />
+      <MachineRowContent
+        host={makeHost({
+          id: "host_book",
+          name: "MacBook Pro",
+          machineProviderId: MANUAL_MACHINE_PROVIDER.id,
+        })}
+        isPrimary={false}
+        isThisMachine
+        showServerBadge={false}
+        platformLabel="macOS"
+        projectCount={3}
+        runningThreadCount={2}
+        now={now}
+        onRename={noop}
+        onRemove={noop}
+        onReconnect={noop}
+        onRetryUpdate={noop}
+        onSuspend={noop}
+        onResume={noop}
+        onRetryCleanup={noop}
+        canMoveServerHere
+        serverMoveEnabled
+        onMoveServerHere={noop}
+        lifecycleActionPending={false}
+        retryUpdatePending={false}
+        machineProvider={MANUAL_MACHINE_PROVIDER}
+      />
+      <MachineRowContent
+        host={makeHost({
+          id: "host_gpu",
+          name: "3090",
+          machineProviderId: MANUAL_MACHINE_PROVIDER.id,
+        })}
+        isPrimary={false}
+        isThisMachine={false}
+        showServerBadge={false}
+        platformLabel="Linux"
+        projectCount={1}
+        runningThreadCount={1}
+        activeThreadTitle="Fine-tune eval run"
+        now={now}
+        onRename={noop}
+        onRemove={noop}
+        onReconnect={noop}
+        onRetryUpdate={noop}
+        onSuspend={noop}
+        onResume={noop}
+        onRetryCleanup={noop}
+        canMoveServerHere
+        serverMoveEnabled
+        onMoveServerHere={noop}
+        lifecycleActionPending={false}
+        retryUpdatePending={false}
+        machineProvider={MANUAL_MACHINE_PROVIDER}
+      />
+      <MachineRowContent
+        host={makeHost({
+          id: "host_linux",
+          name: "linux-box",
+          status: "disconnected",
+          lastSeenAt: now - 2 * 60 * 60_000,
+          machineProviderId: MANUAL_MACHINE_PROVIDER.id,
+        })}
+        isPrimary={false}
+        isThisMachine={false}
+        showServerBadge={false}
+        platformLabel="Linux"
+        projectCount={2}
+        now={now}
+        onRename={noop}
+        onRemove={noop}
+        onReconnect={noop}
+        onRetryUpdate={noop}
+        onSuspend={noop}
+        onResume={noop}
+        onRetryCleanup={noop}
+        canMoveServerHere={false}
+        serverMoveEnabled
+        onMoveServerHere={noop}
+        lifecycleActionPending={false}
+        retryUpdatePending={false}
+        machineProvider={MANUAL_MACHINE_PROVIDER}
+      />
+    </div>
   );
 }

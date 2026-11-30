@@ -609,10 +609,10 @@ describe("MachinesSettingsSection", () => {
       "/settings/machines/host_remote",
     );
     const row = machineLink.closest("[data-machine-row]");
-    expect(row?.className).toContain("hover:bg-state-hover");
-    expect(row?.className).toContain("focus-within:bg-state-hover");
-    expect(row?.className).toContain("px-2");
-    expect(row?.className).toContain("py-2");
+    expect(row?.className).toContain("rounded-xl");
+    expect(row?.className).toContain("hover:border-input");
+    expect(row?.className).toContain("focus-within:border-input");
+    expect(row?.className).toContain("p-3.5");
     const caret = row?.querySelector('[data-icon="ChevronRight"]');
     expect(caret?.classList.contains("opacity-0")).toBe(true);
     expect(caret?.classList.contains("size-3.5")).toBe(true);
@@ -1034,5 +1034,74 @@ describe("MachinesSettingsSection", () => {
         { targetHostId: "host_desk", serverUrl: null },
       );
     });
+  });
+
+  it("renders graphical hardware cards, topology route, and primary server highlight", async () => {
+    vi.mocked(sdk.system.config).mockResolvedValue({
+      ...systemConfig(),
+      serverAccess: {
+        providers: [
+          {
+            id: "connect",
+            displayName: "omnyo connect",
+            description: "Use a private omnyo.link address.",
+            pluginId: "connect",
+            availability: {
+              status: "available",
+              serverUrl: "https://alexb.omnyo.link",
+            },
+          },
+        ],
+        defaultProviderId: "connect",
+        effectiveUrl: "https://alexb.omnyo.link",
+        urlSource: "setting",
+      },
+    });
+    vi.mocked(sdk.hosts.list).mockResolvedValue([
+      primaryHost,
+      host({ id: "host_mini", name: "Mac mini" }),
+      host({ id: "host_gpu", name: "3090" }),
+      host({ id: "host_linux", name: "linux-box" }),
+    ]);
+    stubSidebarBootstrapFetch();
+
+    renderSection();
+
+    await screen.findByText("Mac mini");
+
+    const topology = document.querySelector("[data-machine-topology]");
+    expect(topology?.textContent).toContain("omnyo connect · alexb.omnyo.link");
+    expect(topology?.textContent).toContain("MacBook Pro");
+
+    expect(
+      document.querySelectorAll('[data-hardware-kind="laptop"]').length,
+    ).toBe(1);
+    expect(
+      document.querySelectorAll('[data-hardware-kind="mini"]').length,
+    ).toBe(1);
+    expect(
+      document.querySelectorAll('[data-hardware-kind="tower"]').length,
+    ).toBe(1);
+    expect(
+      document.querySelectorAll('[data-hardware-kind="server-box"]').length,
+    ).toBe(1);
+    expect(document.querySelectorAll('[data-server-card="true"]').length).toBe(
+      1,
+    );
+  });
+
+  it("opens Add a machine dialog when clicking the graphical Add another card", async () => {
+    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+    vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost]);
+    stubSidebarBootstrapFetch();
+
+    renderSection();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add another machine" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Set up machine access" }),
+    ).toBeDefined();
   });
 });
