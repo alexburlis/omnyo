@@ -236,6 +236,25 @@ export interface BootCacheDeps {
 
 export const BOOT_SNAPSHOT_READ_DEADLINE_MS = 300;
 
+export const COMPACT_BOOT_SNAPSHOT_READ_DEADLINE_MS = 80;
+
+function resolveBootSnapshotDeadlineMs(): number {
+  if (typeof window === "undefined") return BOOT_SNAPSHOT_READ_DEADLINE_MS;
+
+  const isNative = Boolean(
+    Reflect.get(window, "omnyo") &&
+    Reflect.get(Reflect.get(window, "omnyo") as object, "native"),
+  );
+
+  const isCoarse =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+
+  return isNative || isCoarse
+    ? COMPACT_BOOT_SNAPSHOT_READ_DEADLINE_MS
+    : BOOT_SNAPSHOT_READ_DEADLINE_MS;
+}
+
 async function readStoredBootWithinDeadline(
   stored: Promise<BootSnapshotRecord | null>,
   onTimeout: () => void,
@@ -246,7 +265,7 @@ async function readStoredBootWithinDeadline(
     timer = setTimeout(() => {
       onTimeout();
       resolve(null);
-    }, BOOT_SNAPSHOT_READ_DEADLINE_MS);
+    }, resolveBootSnapshotDeadlineMs());
   });
 
   try {

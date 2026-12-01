@@ -1,13 +1,28 @@
 import { isBuiltInThemeId, type BuiltInThemeId } from "@omnyo/domain";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
   type ReactNode,
 } from "react";
 import { useSystemConfig } from "@/data/system/system-queries";
+import { getPreferencesStorage } from "@/lib/native/preferences-storage";
+import { useAppRevealed } from "./LaunchSplash";
 import { useProfiles } from "./ProfilesProvider";
+
+const LAST_PALETTE_KEY = "omnyo.palette.last";
+
+function readSavedPalette(): BuiltInThemeId {
+  try {
+    const saved = getPreferencesStorage().getString(LAST_PALETTE_KEY);
+
+    return saved && isBuiltInThemeId(saved) ? saved : "default";
+  } catch {
+    return "default";
+  }
+}
 
 const PaletteContext = createContext<
   ((palette: BuiltInThemeId) => void) | null
@@ -18,7 +33,15 @@ export function PaletteProvider({
 }: {
   children: (palette: BuiltInThemeId) => ReactNode;
 }) {
-  const [palette, setPalette] = useState<BuiltInThemeId>("default");
+  const [palette, setPaletteState] = useState<BuiltInThemeId>(readSavedPalette);
+
+  const setPalette = useCallback((next: BuiltInThemeId) => {
+    setPaletteState(next);
+
+    try {
+      getPreferencesStorage().set(LAST_PALETTE_KEY, next);
+    } catch {}
+  }, []);
 
   return (
     <PaletteContext.Provider value={setPalette}>
@@ -54,6 +77,7 @@ function ActiveServerPaletteSync() {
 
 export function ServerPaletteSync() {
   const { connection } = useProfiles();
+  const revealed = useAppRevealed();
 
-  return connection?.client ? <ActiveServerPaletteSync /> : null;
+  return revealed && connection?.client ? <ActiveServerPaletteSync /> : null;
 }

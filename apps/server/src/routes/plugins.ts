@@ -165,7 +165,7 @@ const APP_ASSET_ENCODINGS = [
 
 async function appAssetResponse(
   context: Context,
-  bytes: Buffer,
+  readBytes: () => Promise<Buffer>,
   args: {
     assetKey: string;
     cache: AppAssetCompressionCache;
@@ -176,20 +176,48 @@ async function appAssetResponse(
 ): Promise<Response> {
   const responseHeaders: Record<string, string> = {
     "cache-control": args.cacheControl,
-    "content-length": String(bytes.length),
     "content-type": args.contentType,
   };
+
+  const candidate = rankAcceptedAssetEncodings(
+    context.req.header("accept-encoding"),
+    APP_ASSET_ENCODINGS,
+  )[0];
+
+  if (candidate !== undefined) {
+    const cachedPromise = args.cache.getCached({
+      assetKey: args.assetKey,
+      encoding: candidate.encoding,
+      hash: args.contentHash,
+    });
+
+    if (cachedPromise !== undefined) {
+      try {
+        const compressed = await cachedPromise;
+        responseHeaders.vary = "Accept-Encoding";
+        responseHeaders["content-encoding"] = candidate.encoding;
+        responseHeaders["content-length"] = String(compressed.length);
+
+        return context.body(new Uint8Array(compressed), 200, responseHeaders);
+      } catch {}
+    }
+  }
+
+  let bytes: Buffer;
+
+  try {
+    bytes = await readBytes();
+  } catch {
+    return context.json({ ok: false, error: "bundle file missing" }, 404);
+  }
+
+  responseHeaders["content-length"] = String(bytes.length);
 
   if (bytes.length < MIN_COMPRESSED_APP_ASSET_BYTES) {
     return context.body(new Uint8Array(bytes), 200, responseHeaders);
   }
 
   responseHeaders.vary = "Accept-Encoding";
-
-  const candidate = rankAcceptedAssetEncodings(
-    context.req.header("accept-encoding"),
-    APP_ASSET_ENCODINGS,
-  )[0];
 
   if (candidate === undefined) {
     return context.body(new Uint8Array(bytes), 200, responseHeaders);
@@ -793,15 +821,7 @@ export function registerPluginRoutes(
       );
     }
 
-    let bytes: Buffer;
-
-    try {
-      bytes = await readFile(asset.path);
-    } catch {
-      return context.json({ ok: false, error: "bundle file missing" }, 404);
-    }
-
-    return appAssetResponse(context, bytes, {
+    return appAssetResponse(context, () => readFile(asset.path), {
       assetKey: `${asset.pluginId}:${spec.kind}`,
       cache: appAssetCompressionCache,
       contentType: spec.contentType,
@@ -898,20 +918,12 @@ export function registerPluginRoutes(
       );
     }
 
-    let bytes: Buffer;
-
-    try {
-      bytes = await readFile(asset.path);
-    } catch {
-      return context.json({ ok: false, error: "bundle file missing" }, 404);
-    }
-
     const cacheControl = hashedAssetCacheControl(
       context.req.query("h"),
       asset.hash,
     );
 
-    return appAssetResponse(context, bytes, {
+    return appAssetResponse(context, () => readFile(asset.path), {
       assetKey: `${context.req.param("id")}:${spec.kind}`,
       cache: appAssetCompressionCache,
       contentType: spec.contentType,

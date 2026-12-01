@@ -584,35 +584,27 @@ export async function provisionIsolatedWorkspace(
 export async function readIsolatedWorkspaceAgentContext(
   command: CommandOf<"host.read_workspace_agent_context">,
 ): Promise<HostDaemonOnlineRpcResult<"host.read_workspace_agent_context">> {
-  const reader = new WorkspaceReadProcess();
-
-  try {
+  return filesystemReaders.run(async (reader) => {
     const response = await reader.request({ kind: "context", command });
 
     if (response.kind !== "context")
       throw new Error("Workspace reader returned the wrong result");
 
     return response.result;
-  } finally {
-    await reader.dispose();
-  }
+  });
 }
 
 export async function collectIsolatedLocalSkillSource(
   source: LocalInjectedSkillSource,
 ): Promise<LocalSkillCollection> {
-  const reader = new WorkspaceReadProcess();
-
-  try {
+  return filesystemReaders.run(async (reader) => {
     const response = await reader.request({ kind: "collect-local", source });
 
     if (response.kind !== "collect-local")
       throw new Error("Workspace reader returned the wrong result");
 
     return response.result;
-  } finally {
-    await reader.dispose();
-  }
+  });
 }
 
 interface IdleReader {

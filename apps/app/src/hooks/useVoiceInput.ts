@@ -1,3 +1,16 @@
+import {
+  getNativeShell,
+  isNativeIosShell,
+  shellOpenSettings,
+  shellRefreshAuth,
+  shellSetKeepAwake,
+  shellShareFile,
+} from "@/lib/native-shell/native-shell";
+import {
+  deleteVoiceRecordingRecovery,
+  pruneVoiceRecordingRecoveries,
+  saveVoiceRecordingForRecovery,
+} from "@/lib/voice-recovery-store";
 import { createMicrophoneRecordingStream } from "@/lib/microphone-recording-stream";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMicrophoneSignal } from "./useMicrophoneSignal";
@@ -62,6 +75,10 @@ interface VoiceRecording {
   progressToast: boolean;
   previousDelivery: Promise<void>;
   releaseDelivery: (() => void) | null;
+  ownedStream: MediaStream | null;
+  ownedRecordingStream: ReturnType<
+    typeof createMicrophoneRecordingStream
+  > | null;
 }
 
 const MIN_RECORDING_DURATION_MS = 1_000;
@@ -69,6 +86,48 @@ const MIN_RECORDING_DURATION_MS = 1_000;
 const CHUNK_TIMESLICE_MS = 250;
 
 const HTML_DOCUMENT_PATTERN = /<!doctype html|<html[\s>]/i;
+
+const AUTO_RETRY_DELAYS_MS = [1_000, 2_500] as const;
+
+const TRANSIENT_HTTP_STATUSES = new Set([408, 429, 502, 503, 504]);
+
+function waitForRetryDelay(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) {
+    return Promise.resolve(false);
+  }
+
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      resolve(false);
+    };
+
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const parts: string[] = [];
+
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 0x8000)));
+  }
+
+  return btoa(parts.join(""));
+}
+
+function releaseDetachedRecordingCapture(recording: VoiceRecording): void {
+  recording.ownedRecordingStream?.close();
+  recording.ownedRecordingStream = null;
+  recording.ownedStream?.getTracks().forEach((track) => track.stop());
+  recording.ownedStream = null;
+}
 
 function createVoiceTrace() {
   const started = Date.now();
@@ -251,6 +310,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
 
   useEffect(() => {
     initializeVoiceDiagnostics();
+    void pruneVoiceRecordingRecoveries();
   }, []);
 
   useEffect(() => {
@@ -288,14 +348,22 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
     };
   }, [stream]);
 
-  const showError = useCallback((message: string, recordingId?: string) => {
-    setState("error");
-    appToast.error("Voice input failed", {
-      id: recordingId,
-      description: message,
-      persistent: true,
-    });
-  }, []);
+  const showError = useCallback(
+    (
+      message: string,
+      recordingId?: string,
+      action?: { label: string; onClick: () => void },
+    ) => {
+      setState("error");
+      appToast.error("Voice input failed", {
+        id: recordingId,
+        description: message,
+        persistent: true,
+        ...(action ? { action } : {}),
+      });
+    },
+    [],
+  );
 
   const stopMediaStream = useCallback(() => {
     deviceRequestRef.current += 1;
@@ -340,6 +408,11 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
 
         const previous = streamRef.current;
         streamRef.current = next;
+
+        if (recordingRef.current) {
+          recordingRef.current.ownedStream = next;
+        }
+
         setStream(next);
         previous?.getTracks().forEach((track) => track.stop());
         setCaptureError(null);
@@ -387,6 +460,8 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
   }, [state, preferredAudioInputDeviceId, switchMicrophone]);
 
   const requestRecordingWakeLock = useCallback(() => {
+    shellSetKeepAwake(true);
+
     if (
       typeof window === "undefined" ||
       typeof navigator === "undefined" ||
@@ -439,6 +514,10 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
   }, []);
 
   const releaseRecordingWakeLock = useCallback(() => {
+    if (shouldHoldWakeLockRef.current) {
+      shellSetKeepAwake(false);
+    }
+
     shouldHoldWakeLockRef.current = false;
 
     const sentinel = wakeLockSentinelRef.current;
@@ -461,6 +540,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
     return () => {
       const recorder = mediaRecorderRef.current;
       const recording = recordingRef.current;
+      let keepBackgroundStreamAlive = false;
 
       if (recorder && recorder.state === "recording") {
         if (recording?.background) {
@@ -471,19 +551,31 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
             recording.releaseDelivery = resolve;
           });
           recording.snapshot();
+          keepBackgroundStreamAlive = true;
+          deviceRequestRef.current += 1;
+          recordingStreamRef.current = null;
+          streamRef.current = null;
         } else if (recording) recording.shouldTranscribe = false;
 
         try {
           recorder.stop();
         } catch {
+          if (keepBackgroundStreamAlive && recording) {
+            releaseDetachedRecordingCapture(recording);
+          }
+
           recording?.releaseDelivery?.();
         }
       }
 
       mediaRecorderRef.current = null;
+      recordingRef.current = null;
 
       releaseRecordingWakeLock();
-      stopMediaStream();
+
+      if (!keepBackgroundStreamAlive) {
+        stopMediaStream();
+      }
     };
   }, [releaseRecordingWakeLock, stopMediaStream]);
 
@@ -574,7 +666,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
       requestRecordingWakeLock();
 
       const recordingStream =
-        typeof AudioContext === "undefined"
+        typeof AudioContext === "undefined" || isNativeIosShell()
           ? null
           : createMicrophoneRecordingStream(stream);
 
@@ -606,6 +698,8 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         progressToast: true,
         previousDelivery: Promise.resolve(),
         releaseDelivery: null,
+        ownedStream: stream,
+        ownedRecordingStream: recordingStream,
       };
 
       recordingRef.current = recording;
@@ -656,6 +750,10 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
           recordingRef.current = null;
           releaseRecordingWakeLock();
           stopMediaStream();
+          recording.ownedRecordingStream = null;
+          recording.ownedStream = null;
+        } else {
+          releaseDetachedRecordingCapture(recording);
         }
 
         if (streamRef.current === null) recording.onCaptureReleased?.();
@@ -725,6 +823,16 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         const audioBlob = new Blob(chunks, { type: recordedMimeType });
         const audioFile = createRecordingFile(audioBlob, recordedMimeType);
         const promptContext = recording.promptContext;
+
+        void saveVoiceRecordingForRecovery({
+          recordingId: trace.report.recordingId,
+          name: audioFile.name,
+          mimeType: recordedMimeType,
+          ...(promptContext === undefined ? {} : { promptContext }),
+          createdAtMs: Date.now(),
+          blob: audioBlob,
+        });
+
         let pending = false;
         let completedTranscript: string | null = null;
         let attempt = 0;
@@ -734,6 +842,8 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
           pending = true;
           trace.report.attempt = Math.min(100, ++attempt);
           let emptyTranscript = false;
+          let authRefreshed = false;
+          let transientRetries = 0;
 
           if (!background) setState("transcribing");
 
@@ -747,100 +857,182 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
           if (!background) transcriptionAbortRef.current = abortController;
 
           try {
-            const transcript =
-              completedTranscript ??
-              (await options.onTranscribe({
-                file: audioFile,
-                promptContext,
-                signal: abortController.signal,
-                recordingId: trace.report.recordingId,
-                attempt: trace.report.attempt,
-              }));
+            for (;;) {
+              emptyTranscript = false;
 
-            if (abortController.signal.aborted) return;
-            const normalized = normalizeTranscript(transcript);
+              try {
+                const transcript =
+                  completedTranscript ??
+                  (await options.onTranscribe({
+                    file: audioFile,
+                    promptContext,
+                    signal: abortController.signal,
+                    recordingId: trace.report.recordingId,
+                    attempt: trace.report.attempt,
+                  }));
 
-            if (normalized.length === 0) {
-              emptyTranscript = true;
-              throw new Error("Voice transcription returned an empty result.");
-            }
+                if (abortController.signal.aborted) return;
+                const normalized = normalizeTranscript(transcript);
 
-            completedTranscript = normalized;
-            await recording.previousDelivery;
+                if (normalized.length === 0) {
+                  emptyTranscript = true;
+                  throw new Error(
+                    "Voice transcription returned an empty result.",
+                  );
+                }
 
-            if (abortController.signal.aborted) return;
-            await recording.onTranscript(normalized);
+                completedTranscript = normalized;
+                await recording.previousDelivery;
 
-            if (trace.failed) {
-              appToast.dismiss(trace.report.recordingId);
-              emitVoiceDiagnostic(trace, "delivery", "recovered");
-            }
+                if (abortController.signal.aborted) return;
+                await recording.onTranscript(normalized);
+                void deleteVoiceRecordingRecovery(trace.report.recordingId);
 
-            if (!background) setState("idle");
-          } catch (error) {
-            if (abortController.signal.aborted) return;
+                if (trace.failed) {
+                  appToast.dismiss(trace.report.recordingId);
+                  emitVoiceDiagnostic(trace, "delivery", "recovered");
+                }
 
-            if (
-              !background &&
-              error instanceof DOMException &&
-              error.name === "AbortError"
-            ) {
-              if (!background) setState("idle");
+                if (!background) setState("idle");
 
-              return;
-            }
+                return;
+              } catch (error) {
+                if (abortController.signal.aborted) return;
 
-            emitVoiceDiagnostic(
-              trace,
-              completedTranscript !== null ? "delivery" : "request",
-              completedTranscript !== null
-                ? "delivery_failed"
-                : emptyTranscript
-                  ? "empty_transcript"
-                  : voiceHttpStatus(error) !== null
-                    ? "http_error"
-                    : "transport_error",
-              error,
-            );
+                if (
+                  !background &&
+                  error instanceof DOMException &&
+                  error.name === "AbortError"
+                ) {
+                  setState("idle");
 
-            if (completedTranscript === null)
-              recording.onTranscriptionError?.();
+                  return;
+                }
 
-            if (!background) setState("error");
+                const httpStatus = voiceHttpStatus(error);
 
-            const deliveryNeedsReview =
-              background && completedTranscript !== null;
+                if (
+                  completedTranscript === null &&
+                  httpStatus === 401 &&
+                  !authRefreshed &&
+                  getNativeShell()?.has("refresh-auth")
+                ) {
+                  authRefreshed = true;
 
-            appToast.error(
-              deliveryNeedsReview
-                ? "Voice message needs review"
-                : "Voice input failed",
-              {
-                description: deliveryNeedsReview
-                  ? "Check the conversation before resending the restored draft."
-                  : resolveRecordingErrorMessage(error),
-                id: trace.report.recordingId,
-                persistent: true,
-                action: deliveryNeedsReview
-                  ? undefined
-                  : {
-                      label: "Retry",
-                      onClick: (event) => {
-                        if (pending) {
-                          event.preventDefault();
+                  if (
+                    (await shellRefreshAuth()) &&
+                    !abortController.signal.aborted
+                  ) {
+                    trace.report.attempt = Math.min(100, ++attempt);
+                    continue;
+                  }
+                }
+
+                const retryDelayMs =
+                  completedTranscript === null &&
+                  !emptyTranscript &&
+                  (error instanceof TypeError ||
+                    (httpStatus !== null &&
+                      TRANSIENT_HTTP_STATUSES.has(httpStatus)))
+                    ? AUTO_RETRY_DELAYS_MS[transientRetries]
+                    : undefined;
+
+                if (retryDelayMs !== undefined) {
+                  transientRetries += 1;
+
+                  const canRetry = await waitForRetryDelay(
+                    retryDelayMs,
+                    abortController.signal,
+                  );
+
+                  if (canRetry) {
+                    trace.report.attempt = Math.min(100, ++attempt);
+                    continue;
+                  }
+
+                  return;
+                }
+
+                emitVoiceDiagnostic(
+                  trace,
+                  completedTranscript !== null ? "delivery" : "request",
+                  completedTranscript !== null
+                    ? "delivery_failed"
+                    : emptyTranscript
+                      ? "empty_transcript"
+                      : httpStatus !== null
+                        ? "http_error"
+                        : "transport_error",
+                  error,
+                );
+
+                if (completedTranscript === null)
+                  recording.onTranscriptionError?.();
+
+                if (!background) setState("error");
+
+                const deliveryNeedsReview =
+                  background && completedTranscript !== null;
+
+                const canNativeShare = getNativeShell()?.has("share-file");
+
+                appToast.error(
+                  deliveryNeedsReview
+                    ? "Voice message needs review"
+                    : "Voice input failed",
+                  {
+                    description: deliveryNeedsReview
+                      ? "Check the conversation before resending the restored draft."
+                      : resolveRecordingErrorMessage(error),
+                    id: trace.report.recordingId,
+                    persistent: true,
+                    action: deliveryNeedsReview
+                      ? undefined
+                      : {
+                          label: "Retry",
+                          onClick: (event) => {
+                            if (pending) {
+                              event.preventDefault();
+
+                              return;
+                            }
+
+                            void transcribeRecording();
+                          },
+                        },
+                    cancel: {
+                      label: "Download recording",
+                      onClick: () => {
+                        if (canNativeShare) {
+                          void fileToBase64(audioFile)
+                            .then((base64) =>
+                              shellShareFile({
+                                name: audioFile.name,
+                                mimeType: recordedMimeType,
+                                base64,
+                              }),
+                            )
+                            .then((shared) => {
+                              if (!shared) {
+                                downloadBlob(audioFile, audioFile.name);
+                              }
+                            })
+                            .catch(() =>
+                              downloadBlob(audioFile, audioFile.name),
+                            );
 
                           return;
                         }
 
-                        void transcribeRecording();
+                        downloadBlob(audioFile, audioFile.name);
                       },
                     },
-                cancel: {
-                  label: "Download recording",
-                  onClick: () => downloadBlob(audioFile, audioFile.name),
-                },
-              },
-            );
+                  },
+                );
+
+                return;
+              }
+            }
           } finally {
             pending = false;
 
@@ -867,12 +1059,26 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
       recordingRef.current = null;
       transcriptionAbortRef.current = null;
       releaseRecordingWakeLock();
+
+      const permissionDeniedAction =
+        error instanceof DOMException &&
+        (error.name === "NotAllowedError" || error.name === "SecurityError") &&
+        getNativeShell()?.has("open-settings")
+          ? {
+              label: "Open Settings",
+              onClick: () => {
+                shellOpenSettings();
+              },
+            }
+          : undefined;
+
       showError(
         resolveRecordingErrorMessage(
           error,
           preferredAudioInputDeviceId !== null,
         ),
         trace.report.recordingId,
+        permissionDeniedAction,
       );
     } finally {
       if (request === deviceRequestRef.current) startingRef.current = false;
@@ -933,10 +1139,14 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         if (recording.background && mediaRecorderRef.current === recorder) {
           mediaRecorderRef.current = null;
           recordingRef.current = null;
+          deviceRequestRef.current += 1;
+          recordingStreamRef.current = null;
+          streamRef.current = null;
+          setStream(null);
           releaseRecordingWakeLock();
-          stopMediaStream();
         }
       } catch (error) {
+        releaseDetachedRecordingCapture(recording);
         const trace = traceRef.current;
 
         if (trace) emitVoiceDiagnostic(trace, "finalizing", "recorder_failed");
@@ -948,8 +1158,33 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         );
       }
     },
-    [releaseRecordingWakeLock, showError, state, stopMediaStream],
+    [releaseRecordingWakeLock, showError, state],
   );
+
+  useEffect(() => {
+    const shell = getNativeShell();
+
+    if (!shell) return;
+
+    return shell.subscribe((event) => {
+      if (event.type !== "background") return;
+      const recorder = mediaRecorderRef.current;
+      const recording = recordingRef.current;
+
+      if (
+        !recorder ||
+        !recording ||
+        recorder.state !== "recording" ||
+        !recording.background ||
+        recording.startedAtMs === null ||
+        Date.now() - recording.startedAtMs < MIN_RECORDING_DURATION_MS
+      ) {
+        return;
+      }
+
+      stop();
+    });
+  }, [stop]);
 
   const cancel = useCallback(() => {
     const recorder = mediaRecorderRef.current;

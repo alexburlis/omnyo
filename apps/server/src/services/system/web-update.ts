@@ -193,6 +193,15 @@ export class WebUpdateService {
   private baselineRead: Promise<typeof this.baselineSnapshot> | null = null;
   private pending: Promise<void> = Promise.resolve();
   private manifestSnapshot: WebAssetManifest | null = null;
+  private readonlyRootsCache: {
+    expiresAt: number;
+    value: {
+      shell: string | undefined;
+      assets: string;
+      sourceCommit: string | null;
+      clientLease: null;
+    };
+  } | null = null;
 
   constructor(
     dataDir: string,
@@ -325,6 +334,14 @@ export class WebUpdateService {
   }
 
   async roots(createClientLease = false) {
+    if (!createClientLease) {
+      const cached = this.readonlyRootsCache;
+
+      if (cached !== null && Date.now() < cached.expiresAt) {
+        return cached.value;
+      }
+    }
+
     const read = async () => {
       const status = await this.status();
       let clientLease: string | null = null;
@@ -360,7 +377,7 @@ export class WebUpdateService {
         );
       }
 
-      return {
+      const result = {
         shell: status.active
           ? join(this.root, "generations", status.active.id)
           : this.staticDir,
@@ -368,6 +385,15 @@ export class WebUpdateService {
         sourceCommit: status.active?.sourceCommit ?? null,
         clientLease,
       };
+
+      if (!createClientLease && clientLease === null) {
+        this.readonlyRootsCache = {
+          expiresAt: Date.now() + 500,
+          value: { ...result, clientLease: null },
+        };
+      }
+
+      return result;
     };
 
     return createClientLease ? this.serialize(read) : read();
@@ -890,6 +916,7 @@ export class WebUpdateService {
   }
 
   private async save(state: z.infer<typeof stateSchema>) {
+    this.readonlyRootsCache = null;
     const pending = join(this.root, ".active-" + randomUUID());
 
     try {

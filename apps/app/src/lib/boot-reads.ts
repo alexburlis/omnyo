@@ -34,6 +34,7 @@ export interface BootReads {
     network: NetworkRead,
   ): Promise<Response> | null;
   openRefreshWindow(): void;
+  getInitialRealtimeSeq(): Promise<number | null>;
 }
 
 export const PAGE_BOOT_ACCEPT_MS = 20_000;
@@ -233,6 +234,13 @@ export function createBootReads(deps: {
         flush(pending);
       }, BOOT_REFRESH_WINDOW_MS);
     },
+    getInitialRealtimeSeq() {
+      if (deps.page === null) return Promise.resolve(null);
+
+      return deps.page.outcome.then((settled) =>
+        settled.kind === "ok" ? (settled.response.realtimeSeq ?? null) : null,
+      );
+    },
   };
 }
 
@@ -240,6 +248,10 @@ let installedBootReads: BootReads | null = null;
 
 export function installBootReads(reads: BootReads | null): void {
   installedBootReads = reads;
+}
+
+export function getInstalledBootRealtimeSeq(): Promise<number | null> {
+  return installedBootReads?.getInitialRealtimeSeq() ?? Promise.resolve(null);
 }
 
 export function serveBootRead(

@@ -36,8 +36,28 @@ const sharePayloadSchema = z
 
 export type BridgeSharePayload = z.infer<typeof sharePayloadSchema>;
 
+const shareFilePayloadSchema = z
+  .object({
+    name: z.string().min(1).max(160),
+    mimeType: z.string().min(1).max(120),
+    base64: z.string().min(1).max(30_000_000),
+  })
+  .strict();
+
 const bridgeRequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("share"), payload: sharePayloadSchema }).strict(),
+  z
+    .object({
+      kind: z.literal("share-file"),
+      payload: shareFilePayloadSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("refresh-auth"),
+      payload: z.object({}).strict(),
+    })
+    .strict(),
   z
     .object({
       kind: z.literal("clipboard-html"),
@@ -98,6 +118,8 @@ export const pageToShellMessageSchema = z.discriminatedUnion("type", [
   z
     .object({ type: z.literal("open-native"), screen: nativeScreenSchema })
     .strict(),
+  z.object({ type: z.literal("keep-awake"), active: z.boolean() }).strict(),
+  z.object({ type: z.literal("open-settings") }).strict(),
   z
     .object({
       type: z.literal("request"),

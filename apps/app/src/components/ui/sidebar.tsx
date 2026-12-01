@@ -500,8 +500,15 @@ const SidebarProvider = React.forwardRef<
     }, []);
 
     const openMobileRef = React.useRef(openMobile);
+    const pendingClearDragAttributesRef = React.useRef(false);
     React.useEffect(() => {
       openMobileRef.current = openMobile;
+    }, [openMobile]);
+
+    React.useLayoutEffect(() => {
+      if (!pendingClearDragAttributesRef.current) return;
+      pendingClearDragAttributesRef.current = false;
+      clearSidebarMobileDragAttributes();
     }, [openMobile]);
 
     React.useEffect(() => {
@@ -522,13 +529,11 @@ const SidebarProvider = React.forwardRef<
       applySidebarMobileDragStyles({ progress: 0, settleMs });
       mobileSettleTimeoutRef.current = window.setTimeout(() => {
         mobileSettleTimeoutRef.current = null;
-        flushSync(() => {
-          setSuppressMobileOpenAnimation(false);
-          setSuppressMobileCloseAnimation(true);
-          setIsMobileSidebarClosing(false);
-          setOpenMobile(false);
-        });
-        clearSidebarMobileDragAttributes();
+        pendingClearDragAttributesRef.current = true;
+        setSuppressMobileOpenAnimation(false);
+        setSuppressMobileCloseAnimation(true);
+        setIsMobileSidebarClosing(false);
+        setOpenMobile(false);
       }, settleMs);
     }, []);
 
@@ -544,12 +549,10 @@ const SidebarProvider = React.forwardRef<
       applySidebarMobileDragStyles({ progress: 1, settleMs });
       mobileSettleTimeoutRef.current = window.setTimeout(() => {
         mobileSettleTimeoutRef.current = null;
-        flushSync(() => {
-          setSuppressMobileOpenAnimation(true);
-          setSuppressMobileCloseAnimation(false);
-          setOpenMobile(true);
-        });
-        clearSidebarMobileDragAttributes();
+        pendingClearDragAttributesRef.current = true;
+        setSuppressMobileOpenAnimation(true);
+        setSuppressMobileCloseAnimation(false);
+        setOpenMobile(true);
       }, settleMs);
     }, [realizeMobileSidebar]);
 

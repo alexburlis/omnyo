@@ -92,6 +92,8 @@ export function ProfileWebViewScreen() {
   const webViewRef = useRef<WebView>(null);
   const canGoBack = useRef(false);
   const pageNavigates = useRef(false);
+  const keepAwakeActiveRef = useRef(false);
+  const pendingSessionReloadRef = useRef(false);
   const [load, setLoad] = useState<ShellLoadPhase>({ kind: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -175,6 +177,20 @@ export function ProfileWebViewScreen() {
     },
     onOpenNative: (screen) => {
       if (screen === "device-settings") openServers();
+    },
+    onRefreshAuth: async () => {
+      if (profile?.mode === "connect") {
+        await renewSession(profile.id);
+      }
+    },
+    onKeepAwakeChange: (active) => {
+      keepAwakeActiveRef.current = active;
+
+      if (!active && pendingSessionReloadRef.current) {
+        pendingSessionReloadRef.current = false;
+        setReloadKey((value) => value + 1);
+        setLoad({ kind: "loading" });
+      }
     },
   });
 
@@ -277,7 +293,11 @@ export function ProfileWebViewScreen() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") bridge.send({ type: "resume" });
+      if (state === "active") {
+        bridge.send({ type: "resume" });
+      } else if (state === "background" || state === "inactive") {
+        bridge.send({ type: "background" });
+      }
     });
 
     return () => subscription.remove();
@@ -288,8 +308,12 @@ export function ProfileWebViewScreen() {
     if (
       shouldReloadForSession(previousSession.current, session, Date.now(), load)
     ) {
-      setReloadKey((value) => value + 1);
-      setLoad({ kind: "loading" });
+      if (keepAwakeActiveRef.current) {
+        pendingSessionReloadRef.current = true;
+      } else {
+        setReloadKey((value) => value + 1);
+        setLoad({ kind: "loading" });
+      }
     }
 
     previousSession.current = session;
@@ -317,6 +341,10 @@ export function ProfileWebViewScreen() {
         "open-external",
         "safe-area",
         "open-native",
+        "keep-awake",
+        "refresh-auth",
+        "open-settings",
+        "share-file",
       ],
     };
   }, [profile, safeArea, sourceUrl]);

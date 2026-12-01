@@ -181,6 +181,43 @@ function contentOffsetOf(
   );
 }
 
+function selectLeafReadingAnchors(row: HTMLElement): HTMLElement[] {
+  const candidates = row.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR);
+
+  if (candidates.length <= 1) {
+    return Array.from(candidates);
+  }
+
+  const candidateSet = new Set<HTMLElement>(candidates);
+  const hasNestedAnchor = new Set<HTMLElement>();
+
+  for (const candidate of candidates) {
+    let parent = candidate.parentElement;
+
+    while (parent !== null && parent !== row) {
+      if (candidateSet.has(parent)) {
+        hasNestedAnchor.add(parent);
+      }
+
+      parent = parent.parentElement;
+    }
+  }
+
+  const leaves: HTMLElement[] = [];
+
+  for (const candidate of candidates) {
+    if (!hasNestedAnchor.has(candidate)) {
+      leaves.push(candidate);
+    }
+  }
+
+  return leaves;
+}
+
+const ANCHOR_CAPTURE_THROTTLE_MS = 120;
+
+const ANCHOR_CAPTURE_IDLE_MS = 150;
+
 export function BottomAnchoredScrollBody({
   scrollAreaClassName,
   contentClassName,
@@ -199,6 +236,8 @@ export function BottomAnchoredScrollBody({
   const expectedScrollTopRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
   const lastFooterHeightRef = useRef(0);
+  const footerHeightRef = useRef(0);
+  const lastAnchorCaptureAtRef = useRef(0);
   const userScrollIntentUntilRef = useRef(0);
   const pointerScrollIntentRef = useRef(false);
   const hasOpenedAtBottomRef = useRef(false);
@@ -223,7 +262,7 @@ export function BottomAnchoredScrollBody({
     scrollArea.scrollTop = top;
     const applied = scrollArea.scrollTop;
     lastScrollTopRef.current = applied;
-    lastFooterHeightRef.current = footerRef.current?.offsetHeight ?? 0;
+    lastFooterHeightRef.current = footerHeightRef.current;
     expectedScrollTopRef.current =
       Math.abs(applied - previous) >= 0.5 ? applied : null;
   }, []);
@@ -245,16 +284,11 @@ export function BottomAnchoredScrollBody({
     const scrollArea = scrollAreaRef.current;
 
     if (!scrollArea) return;
+    lastAnchorCaptureAtRef.current = window.performance.now();
     const viewportTop = scrollArea.getBoundingClientRect().top;
     const row = findFirstVisibleRow(anchorRows(scrollArea), viewportTop);
 
-    const descendants = row
-      ? Array.from(
-          row.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR),
-        ).filter(
-          (element) => element.querySelector(READING_ANCHOR_SELECTOR) === null,
-        )
-      : undefined;
+    const descendants = row ? selectLeafReadingAnchors(row) : undefined;
 
     const descendant = descendants
       ? findFirstVisibleRow(descendants, viewportTop)
@@ -396,7 +430,7 @@ export function BottomAnchoredScrollBody({
     const scrollTop = scrollArea.scrollTop;
     const expected = expectedScrollTopRef.current;
     expectedScrollTopRef.current = null;
-    const footerHeight = footerRef.current?.offsetHeight ?? 0;
+    const footerHeight = footerHeightRef.current;
     const footerResized = footerHeight !== lastFooterHeightRef.current;
     lastFooterHeightRef.current = footerHeight;
 
@@ -409,14 +443,23 @@ export function BottomAnchoredScrollBody({
     const movedUp = scrollTop < lastScrollTopRef.current - 0.5;
     lastScrollTopRef.current = scrollTop;
 
+    const captureThrottled = () => {
+      if (
+        window.performance.now() - lastAnchorCaptureAtRef.current >=
+        ANCHOR_CAPTURE_THROTTLE_MS
+      ) {
+        captureAnchor();
+      }
+    };
+
     if (isNearBottom(scrollArea)) {
       attach();
     } else if (!stickToBottomRef.current) {
       keepAnchorInPlace();
-      captureAnchor();
+      captureThrottled();
     } else if (movedUp && hasUserScrollIntent()) {
       detach();
-      captureAnchor();
+      captureThrottled();
     } else if (movedUp || footerResized) {
       followToBottom();
     }
@@ -534,6 +577,7 @@ export function BottomAnchoredScrollBody({
   );
 
   const latestRef = useRef({
+    captureAnchor,
     detach,
     handleLayoutChange,
     handleScroll,
@@ -541,6 +585,7 @@ export function BottomAnchoredScrollBody({
 
   useLayoutEffect(() => {
     latestRef.current = {
+      captureAnchor,
       detach,
       handleLayoutChange,
       handleScroll,
@@ -553,6 +598,7 @@ export function BottomAnchoredScrollBody({
 
     if (!scrollArea || !scrollContent) return;
     let scrollbarIdleTimeout: number | null = null;
+    let anchorIdleTimeout: number | null = null;
 
     const onScroll = () => {
       if (scrollArea.dataset.scrollbarScrolling !== "true") {
@@ -563,10 +609,25 @@ export function BottomAnchoredScrollBody({
         window.clearTimeout(scrollbarIdleTimeout);
       }
 
+      if (anchorIdleTimeout !== null) {
+        window.clearTimeout(anchorIdleTimeout);
+      }
+
       scrollbarIdleTimeout = window.setTimeout(() => {
         scrollbarIdleTimeout = null;
         scrollArea.removeAttribute("data-scrollbar-scrolling");
       }, SCROLLBAR_IDLE_DELAY_MS);
+
+      if (anchorIdleTimeout !== null) {
+        window.clearTimeout(anchorIdleTimeout);
+      }
+
+      anchorIdleTimeout = window.setTimeout(() => {
+        anchorIdleTimeout = null;
+
+        if (!stickToBottomRef.current) latestRef.current.captureAnchor();
+      }, ANCHOR_CAPTURE_IDLE_MS);
+
       latestRef.current.handleScroll();
     };
 
@@ -630,13 +691,29 @@ export function BottomAnchoredScrollBody({
 
     const onLayoutChange = () => latestRef.current.handleLayoutChange();
 
+    const footerElement = footerRef.current;
+
+    if (footerElement) {
+      footerHeightRef.current = footerElement.offsetHeight;
+    }
+
     const resizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(onLayoutChange);
+        : new ResizeObserver((entries) => {
+            for (const entry of entries) {
+              if (entry.target === footerElement) {
+                footerHeightRef.current = footerElement.offsetHeight;
+              }
+            }
+
+            onLayoutChange();
+          });
 
     resizeObserver?.observe(scrollArea);
     resizeObserver?.observe(scrollContent);
+
+    if (footerElement) resizeObserver?.observe(footerElement);
     lastScrollTopRef.current = scrollArea.scrollTop;
     scrollArea.addEventListener("scroll", onScroll, { passive: true });
     scrollArea.addEventListener("wheel", onWheel, { passive: true });
@@ -665,6 +742,10 @@ export function BottomAnchoredScrollBody({
 
       if (scrollbarIdleTimeout !== null) {
         window.clearTimeout(scrollbarIdleTimeout);
+      }
+
+      if (anchorIdleTimeout !== null) {
+        window.clearTimeout(anchorIdleTimeout);
       }
 
       scrollArea.removeAttribute("data-scrollbar-scrolling");

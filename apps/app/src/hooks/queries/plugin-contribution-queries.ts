@@ -68,10 +68,11 @@ async function fetchPluginContributions(
   };
 }
 
-export function usePluginContributions() {
+export function usePluginContributions(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: pluginContributionsQueryKey(),
     queryFn: ({ signal }) => fetchPluginContributions(signal),
+    enabled: options?.enabled ?? true,
     staleTime: 30_000,
   });
 }

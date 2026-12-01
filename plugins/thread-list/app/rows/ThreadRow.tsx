@@ -61,10 +61,7 @@ import {
   sidebarThreadLifecycle,
   type SidebarThreadLifecycle,
 } from "../model/sidebar-thread-lifecycle.js";
-import {
-  NO_THREAD_IDS,
-  useThreadsHaveDraft,
-} from "../list/sidebarDraftPresence.js";
+import { useThreadsHaveDraft } from "../list/sidebarDraftPresence.js";
 import { useSidebarProjectName } from "../model/use-sidebar-data.js";
 import {
   sidebarShowProviderIconsAtom,
@@ -511,12 +508,40 @@ function ThreadRowComponent({
 
   const finishCustomizingActions = useThreadRowActionsCustomizing(thread.id);
   const isCustomizingActions = finishCustomizingActions !== null;
+  const touchPrefetchOriginRef = useRef<{ x: number; y: number } | null>(null);
 
   const cancelThreadOpenPrefetch = useCallback(() => {
+    touchPrefetchOriginRef.current = null;
+
     if (prefetchTimerRef.current === null) return;
     window.clearTimeout(prefetchTimerRef.current);
     prefetchTimerRef.current = null;
   }, []);
+
+  const scheduleTouchThreadOpenPrefetch = useCallback(
+    (clientX: number, clientY: number) => {
+      cancelThreadOpenPrefetch();
+
+      if (isEditing || isCustomizingActions) return;
+
+      touchPrefetchOriginRef.current = { x: clientX, y: clientY };
+      prefetchTimerRef.current = window.setTimeout(() => {
+        prefetchTimerRef.current = null;
+        touchPrefetchOriginRef.current = null;
+
+        if (!isEditing && !isCustomizingActions) {
+          prefetchThreadOpen(thread.id);
+        }
+      }, 40);
+    },
+    [
+      cancelThreadOpenPrefetch,
+      isCustomizingActions,
+      isEditing,
+      prefetchThreadOpen,
+      thread.id,
+    ],
+  );
 
   const scheduleThreadOpenPrefetch = useCallback(
     (pointerType?: string) => {
@@ -845,7 +870,27 @@ function ThreadRowComponent({
             scheduleThreadOpenPrefetch(event.pointerType)
           }
           onPointerLeave={cancelThreadOpenPrefetch}
-          onPointerDown={cancelThreadOpenPrefetch}
+          onPointerDown={(event) => {
+            if (event.pointerType === "touch") {
+              scheduleTouchThreadOpenPrefetch(event.clientX, event.clientY);
+
+              return;
+            }
+
+            cancelThreadOpenPrefetch();
+          }}
+          onPointerMove={(event) => {
+            const origin = touchPrefetchOriginRef.current;
+
+            if (
+              origin !== null &&
+              Math.hypot(event.clientX - origin.x, event.clientY - origin.y) >
+                10
+            ) {
+              cancelThreadOpenPrefetch();
+            }
+          }}
+          onPointerCancel={cancelThreadOpenPrefetch}
           onFocus={() => scheduleThreadOpenPrefetch()}
           onBlur={cancelThreadOpenPrefetch}
           onClick={(event) => {

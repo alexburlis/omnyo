@@ -413,6 +413,53 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   ".map": "application/json",
 };
 
+const STATIC_FILE_CACHE_MAX_ENTRIES = 64;
+
+const STATIC_FILE_CACHE_MAX_BYTES = 2 * 1024 * 1024;
+
+const staticFileBodyCache = new Map<
+  string,
+  { body: Buffer; mtimeMs: number; size: number }
+>();
+
+async function readCachedStaticFile(
+  filePath: string,
+  knownStat?: { mtimeMs: number; size: number },
+): Promise<Buffer> {
+  const fileStat = knownStat ?? (await stat(filePath));
+  const cached = staticFileBodyCache.get(filePath);
+
+  if (
+    cached !== undefined &&
+    cached.mtimeMs === fileStat.mtimeMs &&
+    cached.size === fileStat.size
+  ) {
+    staticFileBodyCache.delete(filePath);
+    staticFileBodyCache.set(filePath, cached);
+
+    return cached.body;
+  }
+
+  const body = await readFile(filePath);
+
+  if (body.length <= STATIC_FILE_CACHE_MAX_BYTES) {
+    staticFileBodyCache.set(filePath, {
+      body,
+      mtimeMs: fileStat.mtimeMs,
+      size: fileStat.size,
+    });
+
+    while (staticFileBodyCache.size > STATIC_FILE_CACHE_MAX_ENTRIES) {
+      const oldestKey = staticFileBodyCache.keys().next().value;
+
+      if (oldestKey === undefined) break;
+      staticFileBodyCache.delete(oldestKey);
+    }
+  }
+
+  return body;
+}
+
 export function registerStaticAppRoutes(
   app: Hono,
   staticDir: string,
@@ -452,9 +499,12 @@ export function registerStaticAppRoutes(
     });
 
     if (precompressedFile !== null) {
-      const content = await readFile(precompressedFile.filePath);
+      const content = await readCachedStaticFile(precompressedFile.filePath, {
+        mtimeMs: precompressedFile.mtimeMs,
+        size: precompressedFile.contentLength,
+      });
 
-      return new Response(content, {
+      return new Response(new Uint8Array(content), {
         headers: createStaticResponseHeaders({
           contentEncoding: precompressedFile.encoding,
           contentLength: precompressedFile.contentLength,
@@ -465,9 +515,9 @@ export function registerStaticAppRoutes(
       });
     }
 
-    const content = await readFile(args.filePath);
+    const content = await readCachedStaticFile(args.filePath);
 
-    return new Response(content, {
+    return new Response(new Uint8Array(content), {
       headers: createStaticResponseHeaders({
         contentType: args.contentType,
         etag,
@@ -617,6 +667,7 @@ async function findPrecompressedStaticFile(args: {
   contentLength: number;
   encoding: string;
   filePath: string;
+  mtimeMs: number;
 } | null> {
   if (!canServePrecompressedStaticFile(args.contentType)) {
     return null;
@@ -636,6 +687,7 @@ async function findPrecompressedStaticFile(args: {
           contentLength: encodedStat.size,
           encoding: candidate.encoding,
           filePath: encodedFilePath,
+          mtimeMs: encodedStat.mtimeMs,
         };
       }
     } catch {}
@@ -1564,6 +1616,7 @@ export function createApp(
   registerBootRoutes(publicApi, {
     dataDir: deps.config.dataDir,
     dispatch: (request, env) => app.fetch(request, env),
+    getRealtimeSeq: () => deps.hub.getRealtimeSeq(),
   });
 
   const webUpdate = new WebUpdateService(
@@ -1746,8 +1799,18 @@ export function createApp(
       const principal = getRequestPrincipal(context);
 
       return {
-        onOpen: (_event, socket) =>
-          onClientSocketOpen(deps.hub, socket, principal),
+        onOpen: (_event, socket) => {
+          onClientSocketOpen(deps.hub, socket, principal);
+
+          try {
+            socket.send(
+              JSON.stringify({
+                type: "pong",
+                realtimeSeq: deps.hub.getRealtimeSeq(),
+              }),
+            );
+          } catch {}
+        },
         onMessage: (event, socket) => {
           options?.onActivity?.();
 

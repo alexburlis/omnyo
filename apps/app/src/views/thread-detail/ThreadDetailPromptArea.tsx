@@ -6,7 +6,6 @@ import {
 import { usePendingQueueFollowUps } from "@/hooks/usePendingQueueFollowUps";
 import { useLiveThreadSpeed } from "@/hooks/useLiveThreadSpeed";
 import { ThreadInboxReason } from "@/components/thread/ThreadInboxReason";
-import { useThreadInitialLoadPending } from "@/components/thread/ThreadInitialLoad";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import { runComposerDraftSubmission } from "@/lib/run-composer-draft-submission";
 import {
@@ -377,10 +376,6 @@ export function ThreadDetailPromptArea({
   const queuedMessagesQuery = useThreadQueuedMessages(thread.id, {
     enabled: true,
   });
-
-  useThreadInitialLoadPending(
-    defaultExecutionOptionsQuery.isLoading || queuedMessagesQuery.isLoading,
-  );
 
   const { data: appUpdateStatus } = useAppUpdateStatus({
     enabled: false,
@@ -828,6 +823,7 @@ export function ThreadDetailPromptArea({
     typeaheadConfig: inlineTypeaheadConfig,
     promptActions: inlinePromptActions,
   } = useComposerTypeahead({
+    enabled: hasSentMessageEdit || inlineEditingQueuedMessage !== null,
     projectId: thread.projectId,
     mentionsProjectId: projectId,
     providerId: thread.providerId,

@@ -18,6 +18,10 @@ export const NATIVE_CAPABILITIES = [
   "open-external",
   "safe-area",
   "open-native",
+  "keep-awake",
+  "refresh-auth",
+  "open-settings",
+  "share-file",
 ] as const;
 
 export const nativeCapabilitySchema = z.enum(NATIVE_CAPABILITIES);

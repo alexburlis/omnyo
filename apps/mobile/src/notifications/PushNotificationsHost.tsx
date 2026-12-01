@@ -31,6 +31,7 @@ import { probeThreadOnServer } from "./thread-probe";
 export function PushNotificationsHost() {
   const { status, profiles, activeProfile, connection } = useProfiles();
   const realtimeState = useRealtimeConnectionState();
+  const revealed = useAppRevealed();
   const connected = connection !== null && realtimeState === "connected";
   const controller = getPushRegistrationController();
   const notifications = getPushNotificationsModule();
@@ -115,9 +116,9 @@ export function PushNotificationsHost() {
   }, [openTarget]);
 
   useEffect(() => {
-    if (!activeProfile || !connected) return;
+    if (!revealed || !activeProfile || !connected) return;
     void controller.sync(activeProfile);
-  }, [controller, activeProfile, connected, activeEnabled]);
+  }, [revealed, controller, activeProfile, connected, activeEnabled]);
 
   useEffect(() => {
     const onChange = (state: AppStateStatus) => {
@@ -141,13 +142,13 @@ export function PushNotificationsHost() {
   );
 
   useEffect(() => {
-    if (status !== "ready") return;
+    if (!revealed || status !== "ready") return;
     void controller
       .reconcileRemovedProfiles(profiles.map((p) => p.id))
       .catch((error) => {
         console.warn("Could not clean up push registrations", error);
       });
-  }, [controller, status, profiles]);
+  }, [revealed, controller, status, profiles]);
 
   return (
     <>

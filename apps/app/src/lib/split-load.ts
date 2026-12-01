@@ -48,6 +48,31 @@ function splitAssetUrls(id: string): readonly string[] | null {
 
 const downloaded = new Set<string>();
 
+function seedPreloadedUrls(): void {
+  if (typeof document === "undefined") return;
+
+  for (const element of document.querySelectorAll(
+    'script[type="module"][src], link[rel="modulepreload"][href]',
+  )) {
+    const raw =
+      element.getAttribute("src") ?? element.getAttribute("href") ?? null;
+
+    if (!raw) continue;
+
+    try {
+      downloaded.add(new URL(raw, document.baseURI).href);
+    } catch {}
+  }
+
+  if (typeof performance?.getEntriesByType === "function") {
+    for (const entry of performance.getEntriesByType("resource")) {
+      if (entry.name) downloaded.add(entry.name);
+    }
+  }
+}
+
+seedPreloadedUrls();
+
 export type SplitDownloadFailure = (
   | { kind: "http"; status: number }
   | { kind: "timeout" | "network"; assetAttemptId?: string }

@@ -1904,7 +1904,6 @@ function buildThreadTimelineInternal(
 
   const rootCache: TimelineRootCacheContext | null =
     options.cacheCompletedRoots === true &&
-    options.deferContent === true &&
     options.summaryOnly !== true &&
     options.maxInlineOutputChars !== null
       ? {
@@ -2248,13 +2247,18 @@ function buildThreadTimelineInternal(
     startedAt,
   );
 
+  const pageableTimelineRows =
+    (options.deferContent ?? false)
+      ? deferSettledTimelineContent(projectedTimelineRows)
+      : projectedTimelineRows;
+
   const completedRootProjections =
     rootCache === null
       ? []
       : collectCompletedRootProjections(
           db,
           rootCache,
-          deferSettledTimelineContent(projectedTimelineRows),
+          pageableTimelineRows,
           outputPreviewEvents,
           eventSelection.fetchedTurnIds,
           expiresAt,
@@ -2262,11 +2266,6 @@ function buildThreadTimelineInternal(
         );
 
   profile.projectedRowCount = projectedTimelineRows.length;
-
-  const pageableTimelineRows =
-    (options.deferContent ?? false)
-      ? deferSettledTimelineContent(projectedTimelineRows)
-      : projectedTimelineRows;
 
   const paginatedTimeline = measureThreadTimelineStage(
     profile,

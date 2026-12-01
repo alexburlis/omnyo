@@ -152,37 +152,40 @@
             "preferences";
           return;
         }
-        var dev = "%MODE%" === "development";
-        function setFavicon(dark) {
-          var s = dev ? "-dev" : dark ? "-dark" : "";
-          document.getElementById("favicon-32").href =
-            "/favicon-32x32" + s + ".png";
-          document.getElementById("favicon-16").href =
-            "/favicon-16x16" + s + ".png";
-        }
         var mq = window.matchMedia("(prefers-color-scheme: dark)");
-        setFavicon(mq.matches);
-        if (!dev)
-          mq.addEventListener("change", function (e) {
-            setFavicon(e.matches);
-          });
-        function getFaviconColorSuffix() {
-          try {
-            var color = localStorage.getItem("omnyo.faviconColor");
-            return /^(red|orange|yellow|green|teal|blue|purple|pink)$/.test(
-              color,
-            )
-              ? "-" + color
-              : "";
-          } catch {
-            return "";
+        var isNativeShell = Boolean(window.omnyo && window.omnyo.native);
+        if (!isNativeShell) {
+          var dev = "%MODE%" === "development";
+          function setFavicon(dark) {
+            var s = dev ? "-dev" : dark ? "-dark" : "";
+            document.getElementById("favicon-32").href =
+              "/favicon-32x32" + s + ".png";
+            document.getElementById("favicon-16").href =
+              "/favicon-16x16" + s + ".png";
           }
+          setFavicon(mq.matches);
+          if (!dev)
+            mq.addEventListener("change", function (e) {
+              setFavicon(e.matches);
+            });
+          function getFaviconColorSuffix() {
+            try {
+              var color = localStorage.getItem("omnyo.faviconColor");
+              return /^(red|orange|yellow|green|teal|blue|purple|pink)$/.test(
+                color,
+              )
+                ? "-" + color
+                : "";
+            } catch {
+              return "";
+            }
+          }
+          var faviconColorSuffix = getFaviconColorSuffix();
+          document.getElementById("app-manifest").href =
+            "/manifest" + faviconColorSuffix + ".webmanifest";
+          document.getElementById("apple-touch-icon").href =
+            "/apple-touch-icon" + faviconColorSuffix + ".png";
         }
-        var faviconColorSuffix = getFaviconColorSuffix();
-        document.getElementById("app-manifest").href =
-          "/manifest" + faviconColorSuffix + ".webmanifest";
-        document.getElementById("apple-touch-icon").href =
-          "/apple-touch-icon" + faviconColorSuffix + ".png";
         // Pre-paint browser-chrome color so PWA/status-bar chrome doesn't
         // flash the wrong shade before the app boots; useTheme.ts owns the
         // meta tag afterwards. Mirrors the omnyo.theme preference resolution and

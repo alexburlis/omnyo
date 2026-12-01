@@ -10,6 +10,7 @@ import { useProjectCommandCatalog } from "./queries/project-queries";
 import { useSystemConfig } from "./queries/system-queries";
 
 interface UseCommandSuggestionsArgs {
+  enabled?: boolean;
   projectId: string | undefined;
   providerId: string | undefined;
   commandScope: "new-thread" | "thread";
@@ -144,6 +145,7 @@ export function useCommandSuggestions(
   );
 
   const catalogEnabled =
+    (args.enabled ?? true) &&
     args.projectId !== undefined &&
     args.providerId !== undefined &&
     args.skillsTriggers.length > 0;

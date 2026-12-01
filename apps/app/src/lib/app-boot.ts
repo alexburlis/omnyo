@@ -10,6 +10,7 @@ import { startBootCache } from "@/hooks/cache-owners/boot-cache-owner";
 import { clearPluginResourceQueries } from "@/hooks/cache-owners/plugin-cache-owner";
 import { fetchWithAppSurface } from "./app-surface";
 import {
+  getInstalledBootRealtimeSeq,
   installBootReads,
   parseBootOutcome,
   type BootOutcome,
@@ -107,7 +108,21 @@ export async function startAppBootCache(
     },
     install: (reads) => {
       installBootReads(reads);
-      wsManager.onConnected(() => reads.openRefreshWindow());
+      wsManager.onConnected((event) => {
+        if (event.reconnected) {
+          reads.openRefreshWindow();
+
+          return;
+        }
+
+        void Promise.all([
+          getInstalledBootRealtimeSeq(),
+          wsManager.waitForInitialRealtimeSeq(),
+        ]).then(([bootSeq, wsSeq]) => {
+          if (bootSeq !== null && wsSeq !== null && bootSeq === wsSeq) return;
+          reads.openRefreshWindow();
+        });
+      });
     },
     onBootFailure: () => {
       if (warned) return;

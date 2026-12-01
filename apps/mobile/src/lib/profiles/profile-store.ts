@@ -156,14 +156,17 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
     const savedIndex = await storage.getItem(PROFILE_INDEX_STORAGE_KEY);
     const index = parseIndex(savedIndex);
 
+    const loaded = await Promise.all(
+      index.ids.map(async (id) => ({
+        id,
+        profile: parseProfile(await storage.getItem(profileStorageKey(id))),
+      })),
+    );
+
     const profiles: ServerProfile[] = [];
     const loadError: string | null = null;
 
-    for (const id of index.ids) {
-      const profile = parseProfile(
-        await storage.getItem(profileStorageKey(id)),
-      );
-
+    for (const { id, profile } of loaded) {
       if (profile && profile.id === id) {
         profiles.push(profile);
       } else {
@@ -183,14 +186,16 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
       return serverUrl === null ? profile : { ...profile, serverUrl };
     });
 
-    for (const [index, profile] of migratedProfiles.entries()) {
-      if (profile !== profiles[index]) {
-        await storage.setItem(
-          profileStorageKey(profile.id),
-          serializeProfile(profile),
-        );
-      }
-    }
+    await Promise.all(
+      migratedProfiles.map((profile, idx) =>
+        profile !== profiles[idx]
+          ? storage.setItem(
+              profileStorageKey(profile.id),
+              serializeProfile(profile),
+            )
+          : Promise.resolve(),
+      ),
+    );
 
     setState({
       status: "ready",

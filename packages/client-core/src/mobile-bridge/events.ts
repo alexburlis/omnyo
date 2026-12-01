@@ -28,6 +28,7 @@ export const shellToPageEventSchema = z.discriminatedUnion("type", [
     .object({ type: z.literal("safe-area"), safeArea: safeAreaInsetsSchema })
     .strict(),
   z.object({ type: z.literal("resume") }).strict(),
+  z.object({ type: z.literal("background") }).strict(),
   z.object({ type: z.literal("navigate"), path: appPathSchema }).strict(),
   z
     .object({

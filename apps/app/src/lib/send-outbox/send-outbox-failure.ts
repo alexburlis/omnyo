@@ -43,10 +43,19 @@ export function classifyOutboxFailure(error: unknown): OutboxDeliveryFailure {
   };
 }
 
+let cachedStoreId: string | null = null;
+
 export const sdkSendOutboxTransport: SendOutboxTransport = {
   async readStoreId() {
+    if (cachedStoreId !== null) {
+      return cachedStoreId;
+    }
+
     try {
-      return (await sdk.threads.submissions.contract()).storeId;
+      const storeId = (await sdk.threads.submissions.contract()).storeId;
+      cachedStoreId = storeId;
+
+      return storeId;
     } catch (error) {
       if (error instanceof OmnyoHttpError && isMissingRoute(error)) {
         return null;
@@ -55,8 +64,16 @@ export const sdkSendOutboxTransport: SendOutboxTransport = {
       throw error;
     }
   },
-  submit(request) {
-    return sdk.threads.submissions.submit(request);
+  async submit(request) {
+    try {
+      return await sdk.threads.submissions.submit(request);
+    } catch (error) {
+      if (error instanceof OmnyoHttpError && error.code === "store_mismatch") {
+        cachedStoreId = null;
+      }
+
+      throw error;
+    }
   },
   async upload(args) {
     const uploaded = await sdk.projects.attachments.upload({

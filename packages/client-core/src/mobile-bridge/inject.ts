@@ -141,7 +141,7 @@ export function buildBridgeInjectionScript(
           var timer = setTimeout(function () {
             delete pending[id];
             reject(new Error("native request timed out"));
-          }, kind === "clipboard" ? 30000 : 10000);
+          }, kind === "clipboard" || kind === "share-file" || kind === "refresh-auth" ? 30000 : 10000);
           pending[id] = { resolve: resolve, reject: reject, timer: timer };
           post({ type: "request", id: id, request: { kind: kind, payload: payload } });
         });

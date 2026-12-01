@@ -12,7 +12,7 @@ import { hostContract } from "./contract";
 
 const loadTimeoutMs = 300_000;
 
-const decodeTimeoutMs = 60_000;
+const decodeTimeoutMs = 105_000;
 
 const downloadTimeoutMs = 30 * 60_000;
 

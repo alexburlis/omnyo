@@ -54,6 +54,8 @@ export async function installSessionCookie(
   session: DesktopSession,
 ): Promise<void> {
   const spec = sessionCookieSpec(session, serverUrl);
-  await cookieStore.set(serverUrl, spec, false);
-  await cookieStore.set(serverUrl, spec, true);
+  await Promise.all([
+    cookieStore.set(serverUrl, spec, false),
+    cookieStore.set(serverUrl, spec, true),
+  ]);
 }

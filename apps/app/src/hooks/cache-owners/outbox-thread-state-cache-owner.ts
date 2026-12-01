@@ -223,12 +223,14 @@ export async function invalidateThreadTimelineAfterDelivery(
   queryClient: QueryClient,
   threadId: string,
 ): Promise<void> {
-  await queryClient.invalidateQueries(
-    { queryKey: threadQueuedMessagesQueryKey(threadId) },
-    { throwOnError: true },
-  );
-  await queryClient.invalidateQueries(
-    { queryKey: threadTimelineQueryKey(threadId) },
-    { throwOnError: true },
-  );
+  await Promise.all([
+    queryClient.invalidateQueries(
+      { queryKey: threadQueuedMessagesQueryKey(threadId) },
+      { throwOnError: true },
+    ),
+    queryClient.invalidateQueries(
+      { queryKey: threadTimelineQueryKey(threadId) },
+      { throwOnError: true },
+    ),
+  ]);
 }

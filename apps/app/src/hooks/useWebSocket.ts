@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createRealtimeCacheEffects } from "./realtime-cache-effects";
 import { useDeletedResourceRouteOwner } from "./cache-owners/resource-route-owner";
+import { getInstalledBootRealtimeSeq } from "../lib/boot-reads";
 import { wsManager } from "../lib/ws";
 
 export function useWebSocket(): void {
@@ -15,7 +16,11 @@ export function useWebSocket(): void {
   deletedResourceRouteChangeRef.current = handleDeletedResourceRouteChange;
 
   useEffect(() => {
-    const cacheEffects = createRealtimeCacheEffects({ queryClient });
+    const cacheEffects = createRealtimeCacheEffects({
+      queryClient,
+      getBootRealtimeSeq: getInstalledBootRealtimeSeq,
+      waitForInitialRealtimeSeq: () => wsManager.waitForInitialRealtimeSeq(),
+    });
 
     const unsubscribeConnected = wsManager.onConnected(
       cacheEffects.handleConnected,

@@ -1,6 +1,5 @@
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
-import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import { useSidebarThreadEntry } from "@/lib/plugin-sidebar-hooks";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -669,7 +668,6 @@ function ThreadDetailViewInternal(
   const navigate = useImmediateRouteNavigate();
   useFixedPanelTabsStorageMaintenance();
   const systemConfigQuery = useSystemConfig();
-  const pluginFrontendsSettled = usePluginFrontendsSettled();
   const threadDetailBootstrapQuery = useThreadDetailBootstrap(threadId);
   useThreadPluginBootstrap(threadId);
 
@@ -859,7 +857,9 @@ function ThreadDetailViewInternal(
     });
 
   const threadStorageLocationQuery = useThreadStorageLocation(threadId, {
-    enabled: Boolean(thread?.environmentId),
+    enabled:
+      Boolean(thread?.environmentId) &&
+      (!renderSecondaryPanelAsDrawer || isSecondaryPanelOpen),
   });
 
   const threadStorageRootPath =
@@ -2642,12 +2642,7 @@ function ThreadDetailViewInternal(
   );
 
   useThreadInitialLoadPending(
-    !pluginFrontendsSettled ||
-      pendingInteractionsQuery.isLoading ||
-      environmentQuery.isLoading ||
-      hostsQuery.isLoading ||
-      childThreadSubsetQuery.isLoading ||
-      (canUseGitUi && workStatusQuery.isLoading),
+    pendingInteractionsQuery.isLoading || environmentQuery.isLoading,
   );
 
   const timelineNotFound =

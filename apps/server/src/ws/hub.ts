@@ -283,7 +283,13 @@ type ThreadChangeListener = (
 export class NotificationHub implements DbNotifier {
   readonly startedAt = Date.now();
 
+  private realtimeSeq = 0;
+
   private readonly threadChangeListeners = new Set<ThreadChangeListener>();
+
+  getRealtimeSeq(): number {
+    return this.realtimeSeq;
+  }
 
   private threadListEntryResolver: ThreadListEntryResolver | null = null;
 
@@ -1638,6 +1644,7 @@ export class NotificationHub implements DbNotifier {
     message: ThreadChangedMessage,
     audience: NotificationAudience,
   ): string | null {
+    this.realtimeSeq += 1;
     const payload = serializeServerMessage(message);
 
     if (payload === null) {
@@ -1789,6 +1796,8 @@ export class NotificationHub implements DbNotifier {
     message: ServerChangedMessage,
     audience: NotificationAudience,
   ): void {
+    this.realtimeSeq += 1;
+
     if (audience.kind === "users" && audience.userIds.length === 0) {
       this.notifyChangedMessageListeners(message);
 

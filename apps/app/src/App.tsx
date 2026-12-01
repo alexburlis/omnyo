@@ -108,6 +108,7 @@ import { settingsRoutePaths } from "./components/settings/settings-route";
 import { ThreadTimelineLoadingSkeleton } from "./components/thread/timeline/ThreadTimelineLoadingSkeleton";
 import { trackCriticalLoad, whenCriticalLoadsSettled } from "./lib/split-load";
 import { useTeamMe } from "./lib/team";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 function OwnerOnlyUsageCountNotice() {
   const { data: teamMe, isLoading } = useTeamMe();
@@ -414,14 +415,34 @@ function WorkspaceRoutes({ children }: { children: ReactNode }) {
 export function AppRoutes() {
   const pluginSession = usePluginPageSession();
   const { isThreadView } = useRouteState();
-  const isRootComposeView = useLocation().pathname === APP_ROOT_ROUTE_PATH;
+  const location = useLocation();
+  const isCompactViewport = useIsCompactViewport();
+  const isRootComposeView = location.pathname === APP_ROOT_ROUTE_PATH;
+
+  const deferRootComposePreload =
+    isRootComposeView &&
+    isCompactViewport &&
+    location.search.length === 0 &&
+    location.hash.length === 0;
+
   useEffect(() => {
     if (isThreadView) void trackCriticalLoad(LazyThreadDetailView.preload());
   }, [isThreadView]);
   useEffect(() => {
-    if (isRootComposeView)
+    if (!isRootComposeView) return;
+
+    if (!deferRootComposePreload) {
       void trackCriticalLoad(LazyRootComposeView.preload());
-  }, [isRootComposeView]);
+
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void LazyRootComposeView.preload();
+    }, 1_500);
+
+    return () => window.clearTimeout(timer);
+  }, [deferRootComposePreload, isRootComposeView]);
 
   return (
     <AppLayout>

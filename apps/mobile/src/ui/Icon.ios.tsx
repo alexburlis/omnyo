@@ -1,11 +1,22 @@
 import { Image } from "expo-image";
+import type { ComponentType } from "react";
 import { useTheme } from "@/theme/ThemeProvider";
-import { HugeIcon, ICON_SIZE_DEFAULT, type IconProps } from "./HugeIcon";
+import type { IconProps } from "./HugeIcon";
 import {
+  SF_SYMBOL_MAP,
   SF_SYMBOL_WEIGHT,
   SF_SYMBOL_WEIGHTS,
   sfSymbolFor,
 } from "./sf-symbol-map";
+import type { IconName } from "./icon-map";
+
+const ICON_SIZE_DEFAULT = 20;
+
+export function isIconName(value: unknown): value is IconName {
+  return typeof value === "string" && Object.hasOwn(SF_SYMBOL_MAP, value);
+}
+
+export type { IconName };
 
 export function Icon({
   name,
@@ -22,8 +33,14 @@ export function Icon({
   const symbol = symbolOverride ?? sfSymbolFor(name);
 
   if (symbol === undefined) {
+    const fallbackModule = require("./HugeIcon") as {
+      HugeIcon: ComponentType<IconProps>;
+    };
+
+    const FallbackHugeIcon = fallbackModule.HugeIcon;
+
     return (
-      <HugeIcon
+      <FallbackHugeIcon
         name={name}
         size={size}
         color={color}
@@ -58,5 +75,3 @@ export function Icon({
     />
   );
 }
-
-export { isIconName, type IconName } from "./icon-map";

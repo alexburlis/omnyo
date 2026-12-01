@@ -12,7 +12,7 @@ import {
   type PendingDeliveryEvent,
 } from "./update-delivery-checkpoint.js";
 
-const DEFAULT_DEBOUNCE_MS = 100;
+const DEFAULT_DEBOUNCE_MS = 20;
 
 const INITIAL_RETRY_DELAY_MS = 1_000;
 

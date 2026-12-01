@@ -93,7 +93,7 @@ export function useMobileVisualViewportHeight(
     };
 
     const reconcile = (): ViewportGeometry => {
-      if (settleIOSViewport || shellContainingBlockHeightStale) {
+      if (shellContainingBlockHeightStale) {
         shellContainingBlockHeight = shellHeightRoot.clientHeight;
         shellContainingBlockHeightStale = false;
       }
@@ -236,7 +236,14 @@ export function useMobileVisualViewportHeight(
       scheduleContainingBlockUpdate();
     };
 
+    let resizeObserver: ResizeObserver | null = null;
+
     if (settleIOSViewport) {
+      if (typeof ResizeObserver !== "undefined") {
+        resizeObserver = new ResizeObserver(scheduleContainingBlockUpdate);
+        resizeObserver.observe(shellHeightRoot);
+      }
+
       scheduleUpdate();
       window.addEventListener("pageshow", scheduleContainingBlockUpdate);
       document.addEventListener(
@@ -255,6 +262,7 @@ export function useMobileVisualViewportHeight(
     document.addEventListener("focusin", handleFocusIn);
 
     return () => {
+      resizeObserver?.disconnect();
       visualViewport.removeEventListener("resize", scheduleUpdate);
       visualViewport.removeEventListener("scroll", handleVisualViewportScroll);
       window.removeEventListener("resize", scheduleContainingBlockUpdate);

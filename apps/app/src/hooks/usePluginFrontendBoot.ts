@@ -30,7 +30,7 @@ export function usePluginFrontendBoot(): void {
       matchPath(THREAD_DETAIL_ROUTE_PATH, pathname) !== null ||
       matchPath(PROJECTLESS_THREAD_DETAIL_ROUTE_PATH, pathname) !== null;
 
-    if (routePluginId !== null || isThreadRoute) {
+    if (routePluginId !== null || isThreadRoute || pathname === "/") {
       void bootPluginFrontends();
 
       return;

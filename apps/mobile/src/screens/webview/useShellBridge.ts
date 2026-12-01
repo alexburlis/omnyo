@@ -7,8 +7,10 @@ import {
   type PageToShellMessage,
   type ShellToPageEvent,
 } from "@omnyo/client-core/mobile-bridge";
-import { useCallback, useMemo, useRef } from "react";
-import { Linking, Platform, Share } from "react-native";
+import { File, Paths } from "expo-file-system";
+import { requireOptionalNativeModule } from "expo";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { AppState, Linking, Platform, Share } from "react-native";
 import type { WebView, WebViewMessageEvent } from "react-native-webview";
 import { describeError } from "@/lib/describe-error";
 import { haptic } from "@/lib/haptics";
@@ -19,12 +21,54 @@ import {
 } from "@/lib/shell";
 import { updateAppBadgeCount } from "@/notifications/AppBadgeSync";
 
+const KEEP_AWAKE_TAG = "omnyo-voice";
+
+interface ExpoKeepAwakeNativeModule {
+  activate?(tag: string): Promise<boolean>;
+  deactivate?(tag: string): Promise<boolean>;
+}
+
+let cachedKeepAwake: ExpoKeepAwakeNativeModule | null | undefined;
+
+function getKeepAwakeModule(): ExpoKeepAwakeNativeModule | null {
+  if (cachedKeepAwake === undefined) {
+    cachedKeepAwake =
+      requireOptionalNativeModule<ExpoKeepAwakeNativeModule>("ExpoKeepAwake") ??
+      null;
+  }
+
+  return cachedKeepAwake;
+}
+
+function setNativeKeepAwake(active: boolean): void {
+  const mod = getKeepAwakeModule();
+
+  if (!mod) return;
+
+  try {
+    if (active) {
+      void mod.activate?.(KEEP_AWAKE_TAG)?.catch(() => undefined);
+    } else {
+      void mod.deactivate?.(KEEP_AWAKE_TAG)?.catch(() => undefined);
+    }
+  } catch {}
+}
+
+function sanitizeShareFileName(raw: string): string {
+  const base = raw.split(/[/\\]/u).pop() ?? "recording.m4a";
+  const cleaned = base.replace(/[^a-zA-Z0-9._-]/gu, "_");
+
+  return cleaned.length > 0 ? cleaned : "recording.m4a";
+}
+
 export interface ShellBridgeCallbacks {
   serverUrl: string | null;
   onReady(path: string): void;
   onPath(path: string): void;
   onCapabilities(capabilities: readonly PageCapability[]): void;
   onOpenNative(screen: NativeScreen): void;
+  onRefreshAuth?: () => Promise<void>;
+  onKeepAwakeChange?: (active: boolean) => void;
 }
 
 export interface ShellBridge {
@@ -38,6 +82,46 @@ export function useShellBridge(
 ): ShellBridge {
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
+  const keepAwakeRef = useRef(false);
+  const sharedFileRef = useRef<File | null>(null);
+
+  const releaseSharedFile = useCallback(() => {
+    const file = sharedFileRef.current;
+    sharedFileRef.current = null;
+
+    if (!file) return;
+
+    try {
+      if (file.exists) file.delete();
+    } catch {}
+  }, []);
+
+  const setKeepAwake = useCallback((active: boolean) => {
+    if (keepAwakeRef.current === active) return;
+    keepAwakeRef.current = active;
+    setNativeKeepAwake(active);
+    callbacksRef.current.onKeepAwakeChange?.(active);
+  }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active" && keepAwakeRef.current) {
+        setKeepAwake(false);
+      }
+    });
+
+    return () => {
+      subscription.remove();
+
+      if (keepAwakeRef.current) {
+        keepAwakeRef.current = false;
+        setNativeKeepAwake(false);
+        callbacksRef.current.onKeepAwakeChange?.(false);
+      }
+
+      releaseSharedFile();
+    };
+  }, [releaseSharedFile, setKeepAwake]);
 
   const send = useCallback(
     (event: ShellToPageEvent) => {
@@ -87,6 +171,16 @@ export function useShellBridge(
           return;
         }
 
+        case "keep-awake":
+          setKeepAwake(message.active);
+
+          return;
+
+        case "open-settings":
+          await Linking.openSettings().catch(() => undefined);
+
+          return;
+
         case "request": {
           if (message.request.kind === "share") {
             const payload = buildBridgeSharePayload(
@@ -110,13 +204,64 @@ export function useShellBridge(
                 error: describeError(error),
               });
             }
+
+            return;
+          }
+
+          if (message.request.kind === "refresh-auth") {
+            try {
+              await callbacksRef.current.onRefreshAuth?.();
+              respond(message.id, {
+                ok: true,
+                result: { refreshed: true },
+              });
+            } catch (error) {
+              respond(message.id, {
+                ok: false,
+                error: describeError(error),
+              });
+            }
+
+            return;
+          }
+
+          if (message.request.kind === "share-file") {
+            try {
+              releaseSharedFile();
+
+              const fileName = `${Date.now()}-${sanitizeShareFileName(message.request.payload.name)}`;
+
+              const file = new File(Paths.cache, fileName);
+              file.create({ overwrite: true });
+              file.write(message.request.payload.base64, {
+                encoding: "base64",
+              });
+              sharedFileRef.current = file;
+
+              const result = await Share.share(
+                Platform.OS === "ios"
+                  ? { url: file.uri, title: message.request.payload.name }
+                  : { message: file.uri, title: message.request.payload.name },
+                { dialogTitle: message.request.payload.name },
+              );
+
+              respond(message.id, {
+                ok: true,
+                result: { shared: result.action !== Share.dismissedAction },
+              });
+            } catch (error) {
+              respond(message.id, {
+                ok: false,
+                error: describeError(error),
+              });
+            }
           }
 
           return;
         }
       }
     },
-    [respond],
+    [releaseSharedFile, respond, setKeepAwake],
   );
 
   const onMessage = useCallback(

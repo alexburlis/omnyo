@@ -43,6 +43,7 @@ import type { PathListOptions } from "@/lib/path-list-options";
 import type { ThreadStorageFileListOptions } from "@/lib/thread-storage-files";
 import * as api from "@/lib/api";
 import { sdk } from "@/lib/sdk";
+import { wsManager } from "@/lib/ws";
 import {
   useThreadDetailRealtimeSubscription,
   useThreadListRealtimeSubscription,
@@ -145,7 +146,7 @@ export const THREAD_SEARCH_LIMIT_PER_GROUP = 20;
 
 const THREAD_SEARCH_MIN_NON_WHITESPACE_CHARS = 2;
 
-const THREAD_OPEN_RUNTIME_IDENTITY_FRESH_MS = 1_000;
+const THREAD_OPEN_RUNTIME_IDENTITY_FRESH_MS = 30_000;
 
 interface ThreadDetailBootstrapQueryOptions extends QueryOptions {
   timelinePrefetch?: boolean;
@@ -843,7 +844,8 @@ export function useThreadPluginBootstrap(id: string, options?: QueryOptions) {
       }),
     enabled,
     staleTime: Infinity,
-    refetchOnMount: "always",
+    refetchOnMount: () =>
+      wsManager.getConnectionState() === "connected" ? true : "always",
     gcTime: THREAD_OPEN_CACHE_GC_MS,
     retry: shouldRetryTransientReadQuery,
     retryDelay: TRANSIENT_READ_RETRY_DELAY_MS,
@@ -911,8 +913,9 @@ export function useThreadOpenRuntimeIdentity(threadId: string, enabled = true) {
     queryKey: threadOpenRuntimeIdentityQueryKey(),
     queryFn: readServerRuntimeId,
     enabled,
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: THREAD_OPEN_RUNTIME_IDENTITY_FRESH_MS,
+    refetchOnMount: () =>
+      wsManager.getConnectionState() === "connected" ? true : "always",
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
     retry: shouldRetryTransientReadQuery,
@@ -966,7 +969,11 @@ export function useThreadQueuedMessages(
     enabled,
     refetchOnMount: options?.refetchOnMount ?? true,
     refetchOnWindowFocus: true,
-    staleTime: options?.staleTime,
+    ...(options?.staleTime !== undefined
+      ? { staleTime: options.staleTime }
+      : wsManager.getConnectionState() === "connected"
+        ? { staleTime: 15_000 }
+        : {}),
   });
 }
 
@@ -1007,11 +1014,17 @@ export function useThreadPendingInteractions(
     enabled,
     refetchOnMount:
       options?.refetchOnMount ??
-      ((query) => (query.getObserversCount() === 1 ? "always" : true)),
+      ((query) =>
+        wsManager.getConnectionState() === "connected" ||
+        query.getObserversCount() !== 1
+          ? true
+          : "always"),
     ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
-    ...(options?.staleTime === undefined
-      ? {}
-      : { staleTime: options.staleTime }),
+    ...(options?.staleTime !== undefined
+      ? { staleTime: options.staleTime }
+      : wsManager.getConnectionState() === "connected"
+        ? { staleTime: 15_000 }
+        : {}),
   });
 }
 

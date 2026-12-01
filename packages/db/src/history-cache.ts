@@ -351,6 +351,13 @@ export function openHistoryCache(
       "SELECT COUNT(*) AS records, COALESCE(SUM(byte_size), 0) AS payloadBytes FROM history_cache_records",
     );
 
+    const earliestExpiryQuery = sqlite.prepare<
+      [],
+      { minExpiry: number | null }
+    >(
+      "SELECT MIN(expires_at) AS minExpiry FROM history_cache_records WHERE expires_at IS NOT NULL",
+    );
+
     const metadata = sqlite.prepare<
       [string, number],
       HistoryCacheMetadata
@@ -361,44 +368,109 @@ export function openHistoryCache(
       if (readonly) throw new Error("History cache is readonly");
     }
 
+    let countsLoaded = false;
+    let cachedRecords = 0;
+    let cachedPayloadBytes = 0;
+    let earliestKnownExpiry: number | null = null;
+    let lastExpiryCheckAt = 0;
+
+    function refreshStats(): void {
+      const totals = usage.get();
+
+      if (totals) {
+        cachedRecords = totals.records;
+        cachedPayloadBytes = totals.payloadBytes;
+      }
+
+      earliestKnownExpiry = earliestExpiryQuery.get()?.minExpiry ?? null;
+      countsLoaded = true;
+    }
+
     const put = sqlite.transaction(
       (
         record: HistoryCacheRecord,
         byteSize: number,
         now: number,
       ): HistoryCachePutResult => {
-        deleteExpired.run(now);
-        const previous = existingRecord.get(record.key);
+        try {
+          if (!countsLoaded) refreshStats();
 
-        if (previous?.sourceIdentity === record.sourceIdentity) {
           if (
-            previous.threadId !== record.threadId ||
-            previous.kind !== record.kind
-          )
-            throw new Error("History cache key has a different binding");
+            (earliestKnownExpiry !== null && now >= earliestKnownExpiry) ||
+            now - lastExpiryCheckAt >= 30_000
+          ) {
+            lastExpiryCheckAt = now;
+            const removed = deleteExpired.run(now).changes;
 
-          if (previous.rewriteEpoch === record.rewriteEpoch) {
-            if (previous.sequence > record.sequence) return { status: "stale" };
+            if (removed > 0) refreshStats();
+            else
+              earliestKnownExpiry =
+                earliestExpiryQuery.get()?.minExpiry ?? null;
+          }
 
-            if (previous.sequence === record.sequence) {
-              if (previous.body !== record.body)
-                throw new Error(
-                  "History cache record changed without a new sequence",
-                );
+          const previous = existingRecord.get(record.key);
 
-              accessRecord?.run(now, record.key);
+          if (previous?.sourceIdentity === record.sourceIdentity) {
+            if (
+              previous.threadId !== record.threadId ||
+              previous.kind !== record.kind
+            )
+              throw new Error("History cache key has a different binding");
 
-              return { status: "unchanged" };
+            if (previous.rewriteEpoch === record.rewriteEpoch) {
+              if (previous.sequence > record.sequence)
+                return { status: "stale" };
+
+              if (previous.sequence === record.sequence) {
+                if (previous.body !== record.body)
+                  throw new Error(
+                    "History cache record changed without a new sequence",
+                  );
+
+                accessRecord?.run(now, record.key);
+
+                return { status: "unchanged" };
+              }
             }
           }
+
+          const previousBytes =
+            previous === undefined
+              ? 0
+              : Buffer.byteLength(previous.body, "utf8");
+
+          upsertRecord.run({ ...record, byteSize, now });
+
+          if (previous === undefined) cachedRecords += 1;
+          cachedPayloadBytes += byteSize - previousBytes;
+
+          if (
+            record.expiresAt !== null &&
+            (earliestKnownExpiry === null ||
+              record.expiresAt < earliestKnownExpiry)
+          ) {
+            earliestKnownExpiry = record.expiresAt;
+          }
+
+          if (
+            cachedRecords > MAX_RECORDS ||
+            cachedPayloadBytes > MAX_PAYLOAD_BYTES
+          ) {
+            deleteExpired.run(now);
+            prune.run(MAX_PAYLOAD_BYTES, MAX_RECORDS);
+            refreshStats();
+
+            return {
+              status: hasRecord.get(record.key) ? "stored" : "capacity",
+            };
+          }
+
+          return { status: "stored" };
+        } catch (error) {
+          countsLoaded = false;
+
+          throw error;
         }
-
-        upsertRecord.run({ ...record, byteSize, now });
-        prune.run(MAX_PAYLOAD_BYTES, MAX_RECORDS);
-
-        return {
-          status: hasRecord.get(record.key) ? "stored" : "capacity",
-        };
       },
     );
 
@@ -468,6 +540,7 @@ export function openHistoryCache(
       purgeThread(threadId) {
         assertWritable();
         assertIdentity(threadId);
+        countsLoaded = false;
 
         return deleteThread.run(threadId).changes;
       },
@@ -491,6 +564,7 @@ export function openHistoryCache(
         assertWritable();
         assertIdentity(args.sourceIdentity);
         assertInteger(args.now);
+        countsLoaded = false;
 
         return reconcile.immediate(args);
       },

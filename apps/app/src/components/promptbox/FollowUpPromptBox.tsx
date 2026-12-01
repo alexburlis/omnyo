@@ -383,20 +383,24 @@ function FollowUpPromptBoxWithComposer({
 
   const promptBoxRef = useRef<PromptBoxHandle>(null);
 
-  const voice = usePromptVoice(
-    promptBoxRef,
-    voiceDraft
-      ? {
-          ...voiceDraft,
-          scope: pluginComposerHost?.scope,
-          draftScope: pluginComposerHost?.draftScope,
-          submit: pluginComposerHost?.submit,
-          submitDraft: pluginComposerHost?.submitDraft,
-          reserveSubmission: pluginComposerHost?.reserveSubmission,
-          captureAttachments: pluginComposerHost?.captureAttachments,
-        }
-      : (pluginComposerHost ?? undefined),
+  const voiceTarget = useMemo(
+    () =>
+      voiceDraft
+        ? {
+            ...voiceDraft,
+            scope: pluginComposerHost?.scope,
+            draftScope: pluginComposerHost?.draftScope,
+            submit: pluginComposerHost?.submit,
+            submitDraft: pluginComposerHost?.submitDraft,
+            submitVoiceDraft: pluginComposerHost?.submitVoiceDraft,
+            reserveSubmission: pluginComposerHost?.reserveSubmission,
+            captureAttachments: pluginComposerHost?.captureAttachments,
+          }
+        : (pluginComposerHost ?? undefined),
+    [pluginComposerHost, voiceDraft],
   );
+
+  const voice = usePromptVoice(promptBoxRef, voiceTarget);
 
   const isCompactViewport = useIsCompactViewport();
   const isPointerCoarse = usePointerCoarse();
@@ -421,9 +425,12 @@ function FollowUpPromptBoxWithComposer({
 
   const isComposerEmptyRef = useRef(isComposerEmpty);
 
+  const isFollowUpSubmittingRef = useRef(composer.isFollowUpSubmitting);
+
   useLayoutEffect(() => {
     isComposerEmptyRef.current = isComposerEmpty;
-  }, [isComposerEmpty]);
+    isFollowUpSubmittingRef.current = composer.isFollowUpSubmitting;
+  }, [composer.isFollowUpSubmitting, isComposerEmpty]);
 
   const isPhoneComposerIdle =
     isCompactViewport && !phoneComposerActive && isComposerEmpty;
@@ -579,7 +586,7 @@ function FollowUpPromptBoxWithComposer({
 
       if (pointerDown || isInSection(active) || isInOverlay(active)) return;
 
-      if (isComposerEmptyRef.current)
+      if (isComposerEmptyRef.current && !isFollowUpSubmittingRef.current)
         promptBoxRef.current?.captureHeightForLayoutChange();
       setPhoneComposerActive(false);
     };

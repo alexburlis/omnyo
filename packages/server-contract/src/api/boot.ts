@@ -68,6 +68,7 @@ export type BootPartResult = z.infer<typeof bootPartResultSchema>;
 export const bootResponseSchema = z.object({
   version: z.literal(1),
   serverIdentity: z.string().min(1),
+  realtimeSeq: z.number().int().nonnegative().optional(),
   parts: z.partialRecord(bootPartNameSchema, bootPartResultSchema),
 });
 

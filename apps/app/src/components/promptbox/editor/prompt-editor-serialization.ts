@@ -553,10 +553,24 @@ function serializePromptEditorNode(
   return { text, mentions, offsetMapping };
 }
 
+const promptEditorSerializationCache = new WeakMap<
+  ProseMirrorNode,
+  PromptEditorSerialization
+>();
+
 export function promptEditorSerializationFromDoc(
   doc: ProseMirrorNode,
 ): PromptEditorSerialization {
-  return serializePromptEditorNode(doc, 0);
+  const cached = promptEditorSerializationCache.get(doc);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const serialized = serializePromptEditorNode(doc, 0);
+  promptEditorSerializationCache.set(doc, serialized);
+
+  return serialized;
 }
 
 export function promptEditorValueFromDoc(

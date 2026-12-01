@@ -9,6 +9,7 @@ import { useCommandSuggestions } from "@/hooks/useCommandSuggestions";
 import { usePromptMentions } from "@/hooks/usePromptMentions";
 
 interface UseComposerTypeaheadArgs {
+  enabled?: boolean;
   projectId: string;
   mentionsProjectId?: string | null;
   providerId: string;
@@ -30,6 +31,7 @@ interface UseComposerTypeaheadResult {
 }
 
 export function useComposerTypeahead({
+  enabled = true,
   projectId,
   mentionsProjectId,
   providerId,
@@ -45,6 +47,7 @@ export function useComposerTypeahead({
   const promptMentions = usePromptMentions(
     mentionsProjectId === null ? undefined : (mentionsProjectId ?? projectId),
     {
+      enabled,
       ...(currentThreadId !== undefined ? { currentThreadId } : {}),
       environmentId,
       ...(hostId !== undefined ? { hostId } : {}),
@@ -69,6 +72,7 @@ export function useComposerTypeahead({
   const { promptActions } = providerPromptActions;
 
   const commandSuggestions = useCommandSuggestions({
+    enabled,
     projectId,
     providerId,
     commandScope,

@@ -28,6 +28,7 @@ function staticClosure(
 export function routeModulePreload(
   modulePath: string,
   additionalModules: readonly string[] = [],
+  staticPreloadModules: readonly string[] = [],
 ): Plugin {
   let base = "/";
 
@@ -60,6 +61,7 @@ export function routeModulePreload(
         };
 
         const routes = [modulePath, ...additionalModules].map(routeChunk);
+        const staticRoutes = staticPreloadModules.map(routeChunk);
 
         const entry = chunks.find((chunk) => chunk.isEntry);
 
@@ -68,12 +70,21 @@ export function routeModulePreload(
             ? new Set<string>()
             : staticClosure(bundle, entry.fileName);
 
+        const staticPreloadFiles = new Set(
+          staticRoutes.flatMap((route) =>
+            [...staticClosure(bundle, route.fileName)].filter(
+              (file) => !boot.has(file),
+            ),
+          ),
+        );
+
         const routeFiles = new Set(
           routes.flatMap((route) => [...staticClosure(bundle, route.fileName)]),
         );
 
         const preloadUrls = [...routeFiles].reduce<string[]>((urls, file) => {
-          if (!boot.has(file)) urls.push(`${base}${file}`);
+          if (!boot.has(file) && !staticPreloadFiles.has(file))
+            urls.push(`${base}${file}`);
 
           return urls;
         }, []);
@@ -84,7 +95,12 @@ export function routeModulePreload(
             routeChunk("src/views/thread-detail/ThreadDetailView.tsx").fileName,
           ),
         ]
-          .filter((file) => !boot.has(file) && !routeFiles.has(file))
+          .filter(
+            (file) =>
+              !boot.has(file) &&
+              !staticPreloadFiles.has(file) &&
+              !routeFiles.has(file),
+          )
           .map((file) => `${base}${file}`);
 
         const threadPaths = [
@@ -112,7 +128,18 @@ export function routeModulePreload(
           "})();",
         ].join("\n");
 
+        const staticTags = [...staticPreloadFiles].map((file) => ({
+          tag: "link",
+          attrs: {
+            rel: "modulepreload",
+            crossorigin: true,
+            href: `${base}${file}`,
+          },
+          injectTo: "head" as const,
+        }));
+
         return [
+          ...staticTags,
           {
             tag: "script",
             children: source,

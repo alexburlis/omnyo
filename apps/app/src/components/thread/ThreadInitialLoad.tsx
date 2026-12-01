@@ -189,18 +189,12 @@ export function InitialLoadSurface({
       return;
     }
 
-    let secondFrame: number | undefined;
-
     const firstFrame = requestAnimationFrame(() => {
-      secondFrame = requestAnimationFrame(() => {
-        if (load.reveal()) setRevealed(true);
-      });
+      if (load.reveal()) setRevealed(true);
     });
 
     return () => {
       cancelAnimationFrame(firstFrame);
-
-      if (secondFrame !== undefined) cancelAnimationFrame(secondFrame);
     };
   }, [load, pending, revealed, threadId]);
 

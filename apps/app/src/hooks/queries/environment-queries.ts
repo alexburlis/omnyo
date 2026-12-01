@@ -25,6 +25,7 @@ import type {
 import { loadFilePreview } from "@/lib/api";
 import { buildEnvironmentFileContentUrl } from "@/lib/file-content-urls";
 import { sdk } from "@/lib/sdk";
+import { wsManager } from "@/lib/ws";
 import { useEnvironmentDetailRealtimeSubscription } from "@/hooks/useRealtimeSubscription";
 import {
   readEnvironmentWorkStatusDisplay,
@@ -187,7 +188,9 @@ export function useEnvironmentWorkStatus(
       }),
     enabled,
     ...REALTIME_OWNED_MOUNT_BASELINE_QUERY_POLICY,
-    staleTime: 0,
+    refetchOnMount:
+      wsManager.getConnectionState() === "connected" ? true : "always",
+    staleTime: WORK_STATUS_PREFETCH_STALE_MS,
     initialData: () => readDisplay()?.response,
     initialDataUpdatedAt: () => readDisplay()?.savedAt,
     placeholderData: (previousData, previousQuery) =>
@@ -288,7 +291,8 @@ export function useEnvironmentPullRequest(
         signal,
       }),
     enabled,
-    refetchOnMount: "always",
+    refetchOnMount:
+      wsManager.getConnectionState() === "connected" ? true : "always",
     refetchOnWindowFocus: true,
     refetchInterval: (query) =>
       getEnvironmentPullRequestRefetchInterval(

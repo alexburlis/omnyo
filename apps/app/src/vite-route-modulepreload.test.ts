@@ -200,3 +200,68 @@ it("preloads the workspace closure only when the shared route decision accepts t
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("injects static modulepreload links for explicit bootstrap modules without duplicating them in the dynamic gate", async () => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), "omnyo-route-static-preload-")),
+  );
+
+  try {
+    await Promise.all(
+      Object.entries({
+        "index.html": '<script type="module" src="/main.js"></script>',
+        "main.js":
+          'window.appEntry = import("./src/app-entry.js"); window.route = () => import("./route.js"); window.thread = () => import("./src/views/thread-detail/ThreadDetailView.tsx");',
+        "src/app-entry.js":
+          'import { shared } from "./entry-dep.js"; window.appEntryValue = shared;',
+        "src/entry-dep.js": "export const shared = Math.random();",
+        "route.js": 'export default "route";',
+        "src/views/thread-detail/ThreadDetailView.tsx":
+          'export default "thread";',
+      }).map(async ([name, source]) => {
+        await mkdir(dirname(join(root, name)), { recursive: true });
+        await writeFile(join(root, name), source);
+      }),
+    );
+
+    const result = await build({
+      root,
+      base: "/app/",
+      configFile: false,
+      logLevel: "silent",
+      plugins: [routeModulePreload("route.js", [], ["src/app-entry.js"])],
+    });
+
+    if (Array.isArray(result) || !("output" in result))
+      throw new Error("Expected one emitted application bundle");
+
+    const html = await readFile(join(root, "dist/index.html"), "utf8");
+
+    const staticPreloads = [
+      ...html.matchAll(
+        /<link rel="modulepreload" crossorigin href="([^"]+)">/g,
+      ),
+    ].map((match) => match[1] ?? "");
+
+    const gateSource = [
+      ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g),
+    ]
+      .map((match) => ({ attrs: match[1] ?? "", source: match[2] ?? "" }))
+      .find(
+        ({ attrs, source }) =>
+          !/\bsrc=/u.test(attrs) && source.includes("modulepreload"),
+      )?.source;
+
+    expect(
+      staticPreloads.some((href) => /\/app-entry-[\w-]+\.js$/.test(href)),
+    ).toBe(true);
+
+    const dynamicPreloads = runRoutePreloadGate(gateSource ?? "", "/");
+
+    expect(
+      dynamicPreloads.some((href) => /\/app-entry-[\w-]+\.js$/.test(href)),
+    ).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

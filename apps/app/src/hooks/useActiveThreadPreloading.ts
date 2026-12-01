@@ -471,6 +471,26 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
 
   return {
     update: (threads: readonly ThreadListEntry[]) => {
+      if (!shouldPreloadOtherChats()) {
+        if (targets.size > 0 || retainedObservers.size > 0) {
+          targets = new Set();
+          queued.clear();
+          olderQueued.clear();
+          olderAttempted.clear();
+          cancelOlder();
+
+          for (const unsubscribe of retainedObservers.values()) {
+            for (const release of unsubscribe) release();
+          }
+
+          retainedObservers.clear();
+          retainThreadOpenPreloadTargets(queryClient, targets);
+          snapshotWriter.setTargets(targets);
+        }
+
+        return;
+      }
+
       const eligible = threads.filter(
         (thread) =>
           thread.archivedAt === null &&

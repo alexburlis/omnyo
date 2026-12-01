@@ -67,6 +67,7 @@ interface Subscriber {
 interface Job {
   queuedAt: number;
   startedAt: number | null;
+  awaitCachePersist: boolean;
   key: string;
   baseKey: string;
   lane: LaneName;
@@ -108,6 +109,7 @@ interface BuildThreadOutlineArgs {
   options: OutlineBuildOptions;
   signal?: AbortSignal;
   priority?: Priority;
+  awaitCachePersist?: boolean;
 }
 
 interface BuildTurnDetailsArgs {
@@ -155,13 +157,14 @@ interface BuildThreadTimelinePageArgs {
   options: BuildThreadTimelineOptions;
   signal?: AbortSignal;
   priority?: Priority;
+  awaitCachePersist?: boolean;
 }
 
 const builders = new WeakMap<DbConnection, PageBuilder>();
 
 const MAX_QUEUED_JOBS = 32;
 
-const IDLE_MS = 30_000;
+const IDLE_MS = 10 * 60_000;
 
 const ACTIVE_JOB_MS = 60_000;
 
@@ -381,7 +384,13 @@ function createPageBuilder(db: DbConnection): PageBuilder {
           const cacheAdmissions =
             cacheWrite === undefined
               ? []
-              : await persistHistoryCache(db, cacheWrite);
+              : current.awaitCachePersist
+                ? await persistHistoryCache(db, cacheWrite)
+                : (() => {
+                    void persistHistoryCache(db, cacheWrite).catch(() => {});
+
+                    return [];
+                  })();
 
           if (owner.active !== current) return;
 
@@ -541,6 +550,9 @@ function createPageBuilder(db: DbConnection): PageBuilder {
       const key = `${baseKey}|${getLatestThreadSequence(db, { threadId: args.threadId })}`;
       const priority = args.priority ?? "foreground";
 
+      const awaitCachePersist =
+        "awaitCachePersist" in args ? (args.awaitCachePersist ?? true) : true;
+
       let job =
         jobs.get(key) ??
         [...jobs.values()].find(
@@ -556,6 +568,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
           key,
           baseKey,
           lane: priority,
+          awaitCachePersist,
           request:
             args.kind === "timeline"
               ? {
@@ -604,19 +617,23 @@ function createPageBuilder(db: DbConnection): PageBuilder {
         };
         jobs.set(key, job);
         lanes[priority].queue.push(job);
-      } else if (
-        priority === "foreground" &&
-        job.lane === "background" &&
-        activeSlot(job) === undefined
-      ) {
-        if (lanes.foreground.queue.length >= MAX_QUEUED_JOBS)
-          return Promise.reject(unavailable());
+      } else {
+        if (awaitCachePersist) job.awaitCachePersist = true;
 
-        lanes.background.queue = lanes.background.queue.filter(
-          (queued) => queued !== job,
-        );
-        job.lane = "foreground";
-        lanes.foreground.queue.unshift(job);
+        if (
+          priority === "foreground" &&
+          job.lane === "background" &&
+          activeSlot(job) === undefined
+        ) {
+          if (lanes.foreground.queue.length >= MAX_QUEUED_JOBS)
+            return Promise.reject(unavailable());
+
+          lanes.background.queue = lanes.background.queue.filter(
+            (queued) => queued !== job,
+          );
+          job.lane = "foreground";
+          lanes.foreground.queue.unshift(job);
+        }
       }
 
       return subscribe(job, args.signal);
@@ -645,6 +662,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
           key,
           baseKey: key,
           lane: "search",
+          awaitCachePersist: true,
           request: {
             kind: "search",
             id: randomUUID(),

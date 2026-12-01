@@ -91,6 +91,8 @@ export interface RealtimeCacheEffectsVisibility {
 interface RealtimeCacheEffectsOptions {
   queryClient: QueryClient;
   visibility?: RealtimeCacheEffectsVisibility;
+  getBootRealtimeSeq?: () => Promise<number | null>;
+  waitForInitialRealtimeSeq?: () => Promise<number | null>;
 }
 
 interface DeferredNonThreadChanges {
@@ -424,7 +426,11 @@ const DEFAULT_VISIBILITY: RealtimeCacheEffectsVisibility = {
 export function createRealtimeCacheEffects({
   queryClient,
   visibility = DEFAULT_VISIBILITY,
+  getBootRealtimeSeq,
+  waitForInitialRealtimeSeq,
 }: RealtimeCacheEffectsOptions): RealtimeCacheEffects {
+  let disposed = false;
+
   const refreshDispatchReadiness = (
     pluginId: string | null,
     includeAll = false,
@@ -558,6 +564,7 @@ export function createRealtimeCacheEffects({
 
   return {
     dispose: () => {
+      disposed = true;
       unsubscribeVisibility();
       invalidationScheduler.dispose();
       environmentInvalidator.dispose();
@@ -596,7 +603,14 @@ export function createRealtimeCacheEffects({
             });
           }
 
-          if (message.metadata?.eventTypes?.includes("turn/completed")) {
+          if (
+            message.metadata?.eventTypes?.some(
+              (eventType) =>
+                eventType === "turn/completed" ||
+                eventType === "turn/started" ||
+                eventType === "client/turn/requested",
+            )
+          ) {
             recordThreadChange(threadChangeState, message);
             invalidationScheduler.flush();
             break;
@@ -674,10 +688,9 @@ export function createRealtimeCacheEffects({
       }
     },
     handleConnected: (event) => {
-      refreshDispatchReadiness(null);
-      applySystemChanges(["plugins-changed"]);
-
       if (event.reconnected) {
+        refreshDispatchReadiness(null);
+        applySystemChanges(["plugins-changed"]);
         invalidateRealtimeQueriesAfterServerReconnect({
           disconnectedAt: event.disconnectedAt,
           queryClient,
@@ -686,6 +699,33 @@ export function createRealtimeCacheEffects({
         return;
       }
 
+      if (getBootRealtimeSeq && waitForInitialRealtimeSeq) {
+        void Promise.all([
+          getBootRealtimeSeq(),
+          waitForInitialRealtimeSeq(),
+        ]).then(([bootSeq, wsSeq]) => {
+          if (disposed) return;
+
+          if (bootSeq !== null && wsSeq !== null && bootSeq === wsSeq) {
+            refetchErroredRealtimeQueriesOnInitialConnect({ queryClient });
+
+            return;
+          }
+
+          refreshDispatchReadiness(null);
+          applySystemChanges(["plugins-changed"]);
+          refetchErroredRealtimeQueriesOnInitialConnect({ queryClient });
+          invalidateRealtimeQueriesFetchedBeforeInitialConnect({
+            connectedAt: Date.now(),
+            queryClient,
+          });
+        });
+
+        return;
+      }
+
+      refreshDispatchReadiness(null);
+      applySystemChanges(["plugins-changed"]);
       refetchErroredRealtimeQueriesOnInitialConnect({ queryClient });
       invalidateRealtimeQueriesFetchedBeforeInitialConnect({
         connectedAt: Date.now(),

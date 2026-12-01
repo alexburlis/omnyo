@@ -144,6 +144,7 @@ interface StreamBase {
 interface HttpStream extends StreamBase {
   kind: "http";
   resolve: ((response: Response) => void) | null;
+  headTimeoutMs: number;
   headTimer: ReturnType<typeof setTimeout> | null;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
   queue: Uint8Array[];
@@ -1329,6 +1330,7 @@ export function createTunnelRegistry(
           stream,
           encodeFrame({ type: "body-end", streamId: stream.id }),
         );
+        armHeadTimer(stream);
       }
     } catch (error) {
       log.warn("tunnel.request_body_failed", {
@@ -1346,6 +1348,25 @@ export function createTunnelRegistry(
   }
 
   function noSignal(): void {}
+
+  function armHeadTimer(stream: HttpStream): void {
+    if (stream.done || stream.resolve === null) return;
+
+    if (stream.headTimer !== null) {
+      clearTimeout(stream.headTimer);
+    }
+
+    stream.headTimer = setTimeout(
+      () =>
+        endStream(stream, {
+          message: "timed out waiting for the tunnel client",
+          status: 504,
+          wsCode: INTERNAL_ERROR_CLOSE_CODE,
+          tellTunnel: true,
+        }),
+      stream.headTimeoutMs,
+    );
+  }
 
   function encodeOpenFrame(frame: Frame): Uint8Array | null {
     try {
@@ -1402,6 +1423,7 @@ export function createTunnelRegistry(
       ended: null,
       detachSignal: noSignal,
       resolve: null,
+      headTimeoutMs,
       headTimer: null,
       controller: null,
       queue: [],
@@ -1416,16 +1438,7 @@ export function createTunnelRegistry(
     });
 
     entry.streams.set(stream.id, stream);
-    stream.headTimer = setTimeout(
-      () =>
-        endStream(stream, {
-          message: "timed out waiting for the tunnel client",
-          status: 504,
-          wsCode: INTERNAL_ERROR_CLOSE_CODE,
-          tellTunnel: true,
-        }),
-      headTimeoutMs,
-    );
+    armHeadTimer(stream);
     bindSignal(stream, request.signal);
 
     const opened = sendControl(stream, openFrame);

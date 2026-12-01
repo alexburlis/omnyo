@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { isNativeIosShell } from "@/lib/native-shell/native-shell";
 
 export interface AudioInputDeviceOption {
   deviceId: string;
@@ -143,7 +144,9 @@ export function useAudioInputDevices() {
       return;
     }
 
-    void refresh();
+    if (!isNativeIosShell()) {
+      void refresh();
+    }
 
     const handleDeviceChange = () => {
       void refresh();

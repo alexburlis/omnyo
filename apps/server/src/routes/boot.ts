@@ -40,6 +40,7 @@ export type BootPartDispatch = (
 interface BootRouteDeps {
   dataDir: string;
   dispatch: BootPartDispatch;
+  getRealtimeSeq?: () => number;
 }
 
 export function bootServerIdentity(dataDir: string): string {
@@ -108,6 +109,7 @@ export function registerBootRoutes(app: Hono, deps: BootRouteDeps): void {
 
     for (const name of FORWARDED_HEADER_EXCLUSIONS) headers.delete(name);
     const origin = new URL(context.req.url).origin;
+    const realtimeSeq = deps.getRealtimeSeq?.();
 
     const parts = await Promise.all(
       names.map(async (name) => {
@@ -128,6 +130,7 @@ export function registerBootRoutes(app: Hono, deps: BootRouteDeps): void {
     const body: BootResponse = {
       version: 1,
       serverIdentity: bootServerIdentity(deps.dataDir),
+      ...(realtimeSeq === undefined ? {} : { realtimeSeq }),
       parts: Object.fromEntries(parts),
     };
 

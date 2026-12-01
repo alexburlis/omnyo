@@ -31,6 +31,7 @@ import { buildPromptMentionResults } from "./promptMentionCandidates";
 const PROMPT_MENTION_SOURCE_LIMIT = 8;
 
 interface UsePromptMentionsOptions {
+  enabled?: boolean;
   currentThreadId?: string;
   threadStorageThreadId?: string;
   environmentId: string | null;
@@ -132,6 +133,7 @@ export function usePromptMentions(
     [],
   );
 
+  const mentionsEnabled = options.enabled ?? true;
   const query = activeMention?.query ?? null;
   const trigger = activeMention?.trigger ?? DEFAULT_PLUGIN_MENTION_TRIGGER;
   const includeBuiltInSources = trigger === DEFAULT_PLUGIN_MENTION_TRIGGER;
@@ -140,7 +142,7 @@ export function usePromptMentions(
 
   const pathSearch = usePathSuggestions({
     projectId,
-    query: includeBuiltInSources ? query : null,
+    query: mentionsEnabled && includeBuiltInSources ? query : null,
     limit: PROMPT_MENTION_SOURCE_LIMIT,
     environmentId: options.environmentId,
     hostId: options.hostId,
@@ -149,14 +151,16 @@ export function usePromptMentions(
   });
 
   const projectNamesQuery = useSidebarNavigation({
-    enabled: includeBuiltInSources && hasQuery,
+    enabled: mentionsEnabled && includeBuiltInSources && hasQuery,
   });
 
   const threadsQuery = useThreadMentionCandidates({
-    enabled: includeBuiltInSources && hasQuery,
+    enabled: mentionsEnabled && includeBuiltInSources && hasQuery,
   });
 
-  const pluginContributions = usePluginContributions();
+  const pluginContributions = usePluginContributions({
+    enabled: mentionsEnabled,
+  });
 
   const hasMentionProviders =
     pluginContributions.data?.mentionProviders.some((provider) =>

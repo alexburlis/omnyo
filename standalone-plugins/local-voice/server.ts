@@ -12,8 +12,7 @@ import {
 } from "./contract";
 import { inspectEnvironment, type LocalEnvironment } from "./environment";
 
-// Omnyo aborts voice transcription at 70 seconds; fail visibly before that.
-const deadlineMs = 65_000;
+const deadlineMs = 115_000;
 
 const downloadTimeoutMs = 30 * 60_000;
 
@@ -303,7 +302,7 @@ export default async function plugin(api: PluginApi) {
     const remaining = () => Math.max(1, Math.floor(deadlineMs - (performance.now() - started)));
     signal.throwIfAborted();
 
-    if (audio.size === 0 || audio.size > 10 * 1024 * 1024)
+    if (audio.size === 0 || audio.size > 20 * 1024 * 1024)
       throw new Error("Recording is empty or too large.");
 
     const timing = untimed();

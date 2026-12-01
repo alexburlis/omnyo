@@ -374,6 +374,8 @@ export { applyPluginCss } from "./plugin-css";
 
 const PLUGIN_FRONTEND_LOAD_CONCURRENCY = 3;
 
+const PRIORITY_SIDEBAR_PLUGIN_ID = "thread-list";
+
 export function orderPluginFrontendCandidates(
   candidates: readonly PluginFrontendCandidate[],
   routePluginId: string | null,
@@ -383,6 +385,10 @@ export function orderPluginFrontendCandidates(
     if (left.pluginId === routePluginId) return -1;
 
     if (right.pluginId === routePluginId) return 1;
+
+    if (left.pluginId === PRIORITY_SIDEBAR_PLUGIN_ID) return -1;
+
+    if (right.pluginId === PRIORITY_SIDEBAR_PLUGIN_ID) return 1;
 
     const leftContributes = threadBootstrapPluginIds.includes(left.pluginId);
     const rightContributes = threadBootstrapPluginIds.includes(right.pluginId);
@@ -850,7 +856,8 @@ async function reconcileCandidates(
       if (
         candidate.bundle.compatible &&
         candidate.bundle.cssUrl &&
-        pluginId === deps.routePluginId()
+        (pluginId === deps.routePluginId() ||
+          pluginId === PRIORITY_SIDEBAR_PLUGIN_ID)
       ) {
         deps.preloadStylesheet?.(candidate.bundle.cssUrl);
       }
@@ -1036,7 +1043,11 @@ async function reconcileCandidates(
       state.records.set(pluginId, record);
       state.appliedHashes.set(pluginId, candidate.bundle.hash);
 
-      if (pluginId === deps.routePluginId()) deps.flushVisibleSlots?.();
+      if (
+        pluginId === deps.routePluginId() ||
+        pluginId === PRIORITY_SIDEBAR_PLUGIN_ID
+      )
+        deps.flushVisibleSlots?.();
       publishDiagnostic(state, deps, {
         pluginId,
         status: "active",

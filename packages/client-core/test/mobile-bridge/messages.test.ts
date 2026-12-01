@@ -38,12 +38,31 @@ describe("parsePageToShellMessage", () => {
       { type: "badge", count: 0 },
       { type: "open-external", url: "https://example.com/docs" },
       { type: "open-native", screen: "device-settings" },
+      { type: "keep-awake", active: true },
+      { type: "open-settings" },
       {
         type: "request",
         id: "r1-2",
         request: {
           kind: "share",
           payload: { url: "https://bee.example.test/threads/thr_1" },
+        },
+      },
+      {
+        type: "request",
+        id: "r1-3",
+        request: { kind: "refresh-auth", payload: {} },
+      },
+      {
+        type: "request",
+        id: "r1-4",
+        request: {
+          kind: "share-file",
+          payload: {
+            name: "recording.m4a",
+            mimeType: "audio/mp4",
+            base64: "AAAA",
+          },
         },
       },
     ];
@@ -171,6 +190,10 @@ describe("parseShellToPageEvent", () => {
       });
       expect(parseAppPath(path)).toBe(path);
     }
+
+    expect(parseShellToPageEvent({ type: "background" })).toEqual({
+      type: "background",
+    });
   });
 
   it("rejects external and malformed navigation requests", () => {

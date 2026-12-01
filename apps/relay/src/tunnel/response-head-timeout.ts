@@ -1,6 +1,6 @@
 export const RESP_HEAD_TIMEOUT_MS = 30_000;
 
-export const VOICE_TRANSCRIPTION_RESP_HEAD_TIMEOUT_MS = 90_000;
+export const VOICE_TRANSCRIPTION_RESP_HEAD_TIMEOUT_MS = 150_000;
 
 const VOICE_TRANSCRIPTION_PATH = "/api/v1/system/voice-transcription";
 

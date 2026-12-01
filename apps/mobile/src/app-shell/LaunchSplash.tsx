@@ -86,7 +86,7 @@ export function LaunchSplash() {
     if (!isRevealed) return;
     Animated.timing(opacity, {
       toValue: 0,
-      duration: MOBILE_MOTION_MS.base,
+      duration: MOBILE_MOTION_MS.fast,
       easing: MOBILE_EASE_OUT,
       useNativeDriver: true,
     }).start(() => setFaded(true));

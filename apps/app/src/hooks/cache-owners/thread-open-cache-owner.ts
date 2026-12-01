@@ -545,7 +545,20 @@ let decodedDisplayCache: {
 
 const displayRecordBytes = new WeakMap<PersistedDisplayRecord, number>();
 
+let storageListenerInstalled = false;
+
+function ensureDisplayCacheStorageListener(): void {
+  if (storageListenerInstalled || typeof window === "undefined") return;
+  storageListenerInstalled = true;
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key === DISPLAY_CACHE_STORAGE_KEY) {
+      decodedDisplayCache = null;
+    }
+  });
+}
+
 function readDisplayCache(): PersistedDisplayCache {
+  ensureDisplayCacheStorageListener();
   const storage = getLocalStorage();
 
   if (!storage) {
@@ -556,6 +569,8 @@ function readDisplayCache(): PersistedDisplayCache {
     const serialized = storage.getItem(DISPLAY_CACHE_STORAGE_KEY);
 
     if (!serialized) {
+      decodedDisplayCache = null;
+
       return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
     }
 
@@ -772,13 +787,7 @@ export function readPersistedThreadTimelineDisplay({
     return null;
   }
 
-  const accessedAt = Date.now();
-  const nextRecord = { ...record, accessedAt };
-  persistDisplayRecords(
-    runtimeId,
-    [nextRecord, ...cache.records.filter((candidate) => candidate !== record)],
-    accessedAt,
-  );
+  record.accessedAt = Date.now();
 
   return displayFromRecord(record);
 }
@@ -846,46 +855,6 @@ export function schedulePersistedThreadTimelineDisplay({
     ? (threadOpenPreloadTargetsByClient.get(queryClient)?.size ?? 1)
     : 1;
 
-  const now = Date.now();
-
-  const emptyRecord: PersistedDisplayRecord = {
-    origin,
-    runtimeId,
-    threadId,
-    historySnapshot,
-    surfaceKey,
-    contextBoundarySeq: response.contextBoundarySeq,
-    savedAt: now,
-    accessedAt: now,
-    rows: [],
-  };
-
-  const recordBytes = utf8Bytes([emptyRecord]) - 2;
-
-  const envelopeBytes = utf8Bytes({
-    version: DISPLAY_CACHE_VERSION,
-    runtimeId,
-    records: [],
-  });
-
-  const distributedRowBytes =
-    Math.floor(
-      (THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES - envelopeBytes) /
-        Math.max(1, targetCount),
-    ) -
-    recordBytes +
-    1;
-
-  const rows = selectPersistedDisplayRows(
-    response.rows,
-    Math.min(
-      THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES,
-      distributedRowBytes,
-    ),
-  );
-
-  if (rows.length === 0) return;
-
   const scope = persistedDisplayScope(origin, runtimeId, threadId);
   pendingDisplayWrites.get(scope)?.cancel();
   const writeMarker = {};
@@ -907,7 +876,7 @@ export function schedulePersistedThreadTimelineDisplay({
     if (cache.runtimeId !== runtimeId) return;
     const now = Date.now();
 
-    const record: PersistedDisplayRecord = {
+    const emptyRecord: PersistedDisplayRecord = {
       origin,
       runtimeId,
       threadId,
@@ -916,6 +885,37 @@ export function schedulePersistedThreadTimelineDisplay({
       contextBoundarySeq: response.contextBoundarySeq,
       savedAt: now,
       accessedAt: now,
+      rows: [],
+    };
+
+    const recordBytes = utf8Bytes([emptyRecord]) - 2;
+
+    const envelopeBytes = utf8Bytes({
+      version: DISPLAY_CACHE_VERSION,
+      runtimeId,
+      records: [],
+    });
+
+    const distributedRowBytes =
+      Math.floor(
+        (THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES - envelopeBytes) /
+          Math.max(1, targetCount),
+      ) -
+      recordBytes +
+      1;
+
+    const rows = selectPersistedDisplayRows(
+      response.rows,
+      Math.min(
+        THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES,
+        distributedRowBytes,
+      ),
+    );
+
+    if (rows.length === 0) return;
+
+    const record: PersistedDisplayRecord = {
+      ...emptyRecord,
       rows,
     };
 
@@ -995,6 +995,7 @@ export function discardPersistedThreadTimelineDisplayIfChanged({
 
 export function clearPersistedThreadTimelineDisplays(): void {
   cancelAllPendingDisplayWrites();
+  decodedDisplayCache = null;
   const storage = getLocalStorage();
 
   try {

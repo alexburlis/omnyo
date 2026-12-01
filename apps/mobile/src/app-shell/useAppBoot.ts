@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getPreferencesStorage, getProfileStore } from "@/lib/native";
+import { getActiveProfileConnector } from "./connector";
 import { resetLocalState, resetOnLaunch } from "./e2e";
 import { revealApp } from "./LaunchSplash";
 
@@ -7,17 +8,34 @@ export interface AppBootState {
   ready: boolean;
 }
 
+const eagerBootPromise: Promise<void> | null = resetOnLaunch
+  ? null
+  : (async () => {
+      getPreferencesStorage();
+      const loaded = await getProfileStore().load();
+
+      const active =
+        loaded.profiles.find((p) => p.id === loaded.activeProfileId) ?? null;
+
+      if (active) getActiveProfileConnector().activate(active);
+    })();
+
 export function useAppBoot(): AppBootState {
   const [state, setState] = useState<AppBootState>({ ready: false });
   const [failure, setFailure] = useState<Error | null>(null);
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      await getProfileStore().load();
-      getPreferencesStorage();
 
-      if (resetOnLaunch) await resetLocalState();
-    })()
+    const boot =
+      eagerBootPromise ??
+      (async () => {
+        await getProfileStore().load();
+        getPreferencesStorage();
+
+        if (resetOnLaunch) await resetLocalState();
+      })();
+
+    boot
       .then(() => {
         if (!cancelled) setState({ ready: true });
       })

@@ -66,6 +66,10 @@ const KNOWN_CAPABILITIES: Record<NativeCapability, true> = {
   "open-external": true,
   "safe-area": true,
   "open-native": true,
+  "keep-awake": true,
+  "refresh-auth": true,
+  "open-settings": true,
+  "share-file": true,
 };
 
 function isKnownCapability(value: unknown): value is NativeCapability {
@@ -147,6 +151,60 @@ export function resetNativeShellForTests(): void {
 
 export function isInsideNativeShell(): boolean {
   return getNativeShell() !== null;
+}
+
+export function isNativeIosShell(): boolean {
+  return getNativeShell()?.handshake.platform === "ios";
+}
+
+export function shellSetKeepAwake(active: boolean): boolean {
+  const shell = getNativeShell();
+
+  if (shell === null || !shell.has("keep-awake")) return false;
+  shell.post({ type: "keep-awake", active });
+
+  return true;
+}
+
+export function shellOpenSettings(): boolean {
+  const shell = getNativeShell();
+
+  if (shell === null || !shell.has("open-settings")) return false;
+  shell.post({ type: "open-settings" });
+
+  return true;
+}
+
+export async function shellRefreshAuth(): Promise<boolean> {
+  const shell = getNativeShell();
+
+  if (shell === null || !shell.has("refresh-auth")) return false;
+
+  try {
+    await shell.request("refresh-auth", {});
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function shellShareFile(payload: {
+  name: string;
+  mimeType: string;
+  base64: string;
+}): Promise<boolean> {
+  const shell = getNativeShell();
+
+  if (shell === null || !shell.has("share-file")) return false;
+
+  try {
+    await shell.request("share-file", payload);
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function shellHaptic(

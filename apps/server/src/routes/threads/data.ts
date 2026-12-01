@@ -508,6 +508,7 @@ export function registerThreadDataRoutes(
         options,
         signal: context.req.raw.signal,
         priority: query.priority === "background" ? "background" : "foreground",
+        awaitCachePersist: false,
       });
 
       touchReadHistory(thread.id, built.cacheTouches);
@@ -690,6 +691,7 @@ export function registerThreadDataRoutes(
         threadId: thread.id,
         options,
         signal: context.req.raw.signal,
+        awaitCachePersist: false,
       });
 
       touchReadHistory(thread.id, built.cacheTouches);

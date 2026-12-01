@@ -116,7 +116,7 @@ export function WaveformVisualizer({
       typeof window.AudioContext !== "undefined" &&
       !prefersReducedMotion;
 
-    if (!canAnimate || audioTrack === null) {
+    if (!canAnimate || stream === null || audioTrack === null) {
       if (barsRef.current.length === 0) {
         barsRef.current = Array.from(
           { length: barCount },
@@ -132,11 +132,8 @@ export function WaveformVisualizer({
 
     const audioCtx = new AudioContext();
     void audioCtx.resume();
-    const analysisTrack = audioTrack.clone();
 
-    const source = audioCtx.createMediaStreamSource(
-      new MediaStream([analysisTrack]),
-    );
+    const source = audioCtx.createMediaStreamSource(stream);
 
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 1024;
@@ -183,7 +180,6 @@ export function WaveformVisualizer({
       observer?.disconnect();
       source.disconnect();
       analyser.disconnect();
-      analysisTrack.stop();
       void audioCtx.close();
     };
   }, [stream, active, prefersReducedMotion]);

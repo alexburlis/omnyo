@@ -15,6 +15,13 @@ const THEME_DIR_NAME = "theme";
 
 const THEME_CSS_FILE_NAME = "theme.css";
 
+const CUSTOM_THEME_LIST_CACHE_TTL_MS = 2_000;
+
+const customThemeListCache = new Map<
+  string,
+  { expiresAt: number; names: string[] }
+>();
+
 export function resolveThemeRootPath(dataDir: string): string {
   return join(dataDir, THEME_DIR_NAME);
 }
@@ -27,20 +34,36 @@ export function resolveCustomThemeCssPath(
 }
 
 export function listCustomThemeNames(themeRoot: string): string[] {
+  const now = Date.now();
+  const cached = customThemeListCache.get(themeRoot);
+
+  if (cached !== undefined && now < cached.expiresAt) {
+    return [...cached.names];
+  }
+
   let entries;
 
   try {
     entries = readdirSync(themeRoot, { withFileTypes: true });
   } catch {
+    customThemeListCache.delete(themeRoot);
+
     return [];
   }
 
-  return entries
+  const names = entries
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .filter((name) => customThemeNameSchema.safeParse(name).success)
     .filter((name) => existsSync(resolveCustomThemeCssPath(themeRoot, name)))
     .sort((a, b) => a.localeCompare(b));
+
+  customThemeListCache.set(themeRoot, {
+    expiresAt: now + CUSTOM_THEME_LIST_CACHE_TTL_MS,
+    names,
+  });
+
+  return [...names];
 }
 
 export function readCustomThemeCss(

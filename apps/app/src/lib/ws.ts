@@ -122,6 +122,8 @@ export class WebSocketManager {
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
   private pongDeadline = 0;
   private hiddenAt: number | null = null;
+  private serverRealtimeSeq: number | null = null;
+  private initialRealtimeSeqWaiters = new Set<(seq: number | null) => void>();
   private readonly minReconnectionDelay =
     REALTIME_MIN_RECONNECTION_DELAY_MS +
     Math.random() * REALTIME_RECONNECTION_DELAY_JITTER_MS;
@@ -159,6 +161,12 @@ export class WebSocketManager {
       this.lastServerActivityAt = Date.now();
       const reconnected = this.hasConnected;
       this.hasConnected = true;
+
+      if (reconnected) {
+        this.serverRealtimeSeq = null;
+        this.resolveInitialRealtimeSeqWaiters(null);
+      }
+
       this.setConnectionState("connected");
       this.startPingLoop();
 
@@ -182,6 +190,8 @@ export class WebSocketManager {
     };
 
     socket.onclose = () => {
+      this.resolveInitialRealtimeSeqWaiters(null);
+
       if (this.pongTimer !== null) {
         this.replaceSocket(this.lastServerActivityAt);
 
@@ -413,6 +423,15 @@ export class WebSocketManager {
     if (pongMessageLenientSchema.safeParse(parsed).success) {
       this.clearPongTimer();
 
+      if (typeof parsed === "object" && parsed !== null) {
+        const seq: unknown = Reflect.get(parsed, "realtimeSeq");
+
+        if (typeof seq === "number" && Number.isFinite(seq)) {
+          this.serverRealtimeSeq = seq;
+          this.resolveInitialRealtimeSeqWaiters(seq);
+        }
+      }
+
       return;
     }
 
@@ -457,6 +476,10 @@ export class WebSocketManager {
     const msg = changedMessageLenientSchema.safeParse(parsed);
 
     if (msg.success) {
+      if (this.initialRealtimeSeqWaiters.size > 0) {
+        this.resolveInitialRealtimeSeqWaiters(null);
+      }
+
       for (const cb of this.callbacks) {
         cb(msg.data);
       }
@@ -465,8 +488,46 @@ export class WebSocketManager {
     }
   }
 
+  private resolveInitialRealtimeSeqWaiters(seq: number | null): void {
+    if (this.initialRealtimeSeqWaiters.size === 0) return;
+
+    const waiters = [...this.initialRealtimeSeqWaiters];
+    this.initialRealtimeSeqWaiters.clear();
+
+    for (const resolve of waiters) resolve(seq);
+  }
+
+  waitForInitialRealtimeSeq(timeoutMs = 250): Promise<number | null> {
+    if (this.serverRealtimeSeq !== null) {
+      return Promise.resolve(this.serverRealtimeSeq);
+    }
+
+    if (this.socket === null || this.socket.readyState === WebSocket.CLOSED) {
+      return Promise.resolve(null);
+    }
+
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const finish = (seq: number | null) => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+
+        this.initialRealtimeSeqWaiters.delete(finish);
+        resolve(seq);
+      };
+
+      this.initialRealtimeSeqWaiters.add(finish);
+      timer = setTimeout(() => finish(this.serverRealtimeSeq), timeoutMs);
+    });
+  }
+
   disconnect(): void {
     this.stopPingLoop();
+    this.serverRealtimeSeq = null;
+    this.resolveInitialRealtimeSeqWaiters(null);
 
     if (this.hasConnected && this.disconnectedAt === null) {
       this.disconnectedAt = Date.now();

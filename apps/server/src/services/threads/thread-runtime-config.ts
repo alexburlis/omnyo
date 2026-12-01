@@ -143,6 +143,26 @@ export function resolvePermissionEscalation(
   return "ask";
 }
 
+const MAX_PREPARED_WORKSPACE_IDENTITIES = 256;
+
+const preparedWorkspaceIdentities = new Set<string>();
+
+function rememberPreparedWorkspaceIdentity(key: string): void {
+  if (preparedWorkspaceIdentities.has(key)) {
+    return;
+  }
+
+  if (preparedWorkspaceIdentities.size >= MAX_PREPARED_WORKSPACE_IDENTITIES) {
+    const oldest = preparedWorkspaceIdentities.values().next().value;
+
+    if (oldest !== undefined) {
+      preparedWorkspaceIdentities.delete(oldest);
+    }
+  }
+
+  preparedWorkspaceIdentities.add(key);
+}
+
 export async function resolveThreadRuntimeCommandConfig(
   deps: LoggedWorkSessionDeps,
   args: ResolveThreadRuntimeCommandConfigArgs,
@@ -174,14 +194,29 @@ export async function resolveThreadRuntimeCommandConfig(
     providerId: args.thread.providerId,
   });
 
-  const workspaceIdentityPreparation = callHostRetryableOnlineRpc(deps, {
-    hostId: args.environment.hostId,
-    timeoutMs: COMMAND_TIMEOUT_MS,
-    command: {
-      type: "host.prepare_workspace_identity_v1",
-      rootPath: workspacePath,
-    },
-  });
+  const daemonSessionId =
+    deps.hub.getDaemonSessionIdForHost?.(args.environment.hostId) ?? null;
+
+  const identityKey =
+    daemonSessionId === null
+      ? null
+      : `${args.environment.hostId}\0${daemonSessionId}\0${workspacePath}`;
+
+  const workspaceIdentityPreparation =
+    identityKey !== null && preparedWorkspaceIdentities.has(identityKey)
+      ? Promise.resolve()
+      : callHostRetryableOnlineRpc(deps, {
+          hostId: args.environment.hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "host.prepare_workspace_identity_v1",
+            rootPath: workspacePath,
+          },
+        }).then(() => {
+          if (identityKey !== null) {
+            rememberPreparedWorkspaceIdentity(identityKey);
+          }
+        });
 
   const workspaceAgentContextPromise = workspaceIdentityPreparation
     .then(() =>

@@ -6,6 +6,11 @@ interface CachedAppAssetEncodings {
 }
 
 export interface AppAssetCompressionCache {
+  getCached(args: {
+    assetKey: string;
+    encoding: string;
+    hash: string;
+  }): Promise<Buffer> | undefined;
   getOrCreate(args: {
     assetKey: string;
     compress: () => Promise<Buffer>;
@@ -24,6 +29,22 @@ export function createAppAssetCompressionCache(
   const entries = new Map<string, CachedAppAssetEncodings>();
 
   return {
+    getCached(args) {
+      const entry = entries.get(args.assetKey);
+
+      if (entry === undefined || entry.hash !== args.hash) {
+        return undefined;
+      }
+
+      const cached = entry.variants.get(args.encoding);
+
+      if (cached !== undefined) {
+        entries.delete(args.assetKey);
+        entries.set(args.assetKey, entry);
+      }
+
+      return cached;
+    },
     getOrCreate(args) {
       let entry = entries.get(args.assetKey);
 
