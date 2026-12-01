@@ -11,6 +11,8 @@ import {
   assertNotMachineGate,
   assertNotMachineOrAnonymousGate,
   getGateAuthKind,
+  getRequestPrincipal,
+  requireOwnerRole,
 } from "../request-context.js";
 import {
   APP_SURFACE_HEADER_NAME,
@@ -28,6 +30,7 @@ import {
   getExperiments,
   getStoredFaviconColor,
   getStoredThemeId,
+  getUserPreferences,
   hasActiveThreadAttention,
   setAppSettings,
   setAppKeybindingOverrides,
@@ -53,6 +56,7 @@ import {
   voiceTranscriptionContextSchema,
   typedRoutes,
   type PublicApiSchema,
+  type ServerAccessStatus,
   type SystemEnvironmentProvider,
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
@@ -74,6 +78,7 @@ import {
 import type { ServerAppDeps, ServerRuntimeConfig } from "../types.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import { ApiError } from "../errors.js";
+import { OWNER_AUDIENCE } from "../ws/audience.js";
 import {
   buildAiServicesView,
   testAiService,
@@ -115,7 +120,10 @@ import {
 } from "../services/environments/provider-availability.js";
 import { environmentProviderMachineAvailability } from "../services/environments/provider-machine-availability.js";
 import { machineProviderAcceptsEmptyInputs } from "../services/machines/provider-availability.js";
-import { requirePublicProject } from "../services/lib/entity-lookup.js";
+import {
+  getNonDestroyedHostWithStatus,
+  requirePublicProject,
+} from "../services/lib/entity-lookup.js";
 
 const LEADING_ENVIRONMENT_PROVIDER_IDS: readonly string[] = [
   "project-checkout",
@@ -184,7 +192,12 @@ export function registerSystemRoutes(
   const themeRoot = resolveThemeRootPath(deps.config.dataDir);
 
   get(routes.attention, (context) =>
-    context.json({ hasAttention: hasActiveThreadAttention(deps.db) }),
+    context.json({
+      hasAttention: hasActiveThreadAttention(
+        deps.db,
+        getRequestPrincipal(context).userId,
+      ),
+    }),
   );
 
   function readAppKeybindingOverrides(): AppKeybindingOverrides {
@@ -221,8 +234,36 @@ export function registerSystemRoutes(
     return resolveAppTheme(themeRoot, themeId, faviconColor);
   }
 
-  async function buildSystemConfigResponse(serverUrl: string) {
+  async function buildSystemConfigResponse(
+    serverUrl: string,
+    includeOwnerServerAccess: boolean,
+  ) {
     const keybindingOverrides = readAppKeybindingOverrides();
+    const allServerAccess = await serverAccessStatus(deps);
+
+    const connectProvider = allServerAccess.providers.find(
+      (provider) => provider.id === "connect",
+    );
+
+    const connectServerUrl =
+      connectProvider?.availability?.status === "available"
+        ? (connectProvider.availability.serverUrl ?? null)
+        : null;
+
+    const memberServerAccess: ServerAccessStatus = connectProvider
+      ? {
+          providers: [connectProvider],
+          defaultProviderId: "connect",
+          effectiveUrl: connectServerUrl,
+          urlSource: null,
+        }
+      : {
+          providers: [],
+          defaultProviderId: "",
+          effectiveUrl: null,
+          urlSource: null,
+        };
+
     const primaryHostId = resolvePrimaryHostId(deps);
 
     const localHelperPorts = [
@@ -245,7 +286,9 @@ export function registerSystemRoutes(
           ]),
       ),
       generalSettings: compatibleGeneralSettings(),
-      serverAccess: await serverAccessStatus(deps),
+      serverAccess: includeOwnerServerAccess
+        ? allServerAccess
+        : memberServerAccess,
       keybindings: applyAppKeybindingOverrides(
         DEFAULT_APP_KEYBINDINGS,
         keybindingOverrides,
@@ -283,9 +326,35 @@ export function registerSystemRoutes(
   }
 
   get(routes.config, async (context) => {
+    const principal = getRequestPrincipal(context);
     const serverUrl = resolveSystemServerUrl(context.req, deps.config);
 
-    return context.json(await buildSystemConfigResponse(serverUrl));
+    const config = await buildSystemConfigResponse(
+      serverUrl,
+      principal.role === "owner",
+    );
+
+    if (principal.role === "member") {
+      return context.json({
+        ...config,
+        generalSettings: {
+          ...config.generalSettings,
+          defaultThreadMachineId:
+            getUserPreferences(deps.db, principal.userId)
+              ?.defaultThreadMachineId ?? null,
+        },
+        localHelperPorts: [],
+        primaryHostId: null,
+        primaryHostPlatform: null,
+        voiceTranscriptionEnabled: false,
+        dataDir: "",
+        diagnostics: {
+          release: deps.config.appVersion,
+        },
+      });
+    }
+
+    return context.json(config);
   });
 
   function compatibleGeneralSettings() {
@@ -298,6 +367,7 @@ export function registerSystemRoutes(
   }
 
   post(routes.claudeProfiles, async (context, payload) => {
+    requireOwnerRole(context, "manage Claude profiles");
     assertNotMachineOrAnonymousGate(
       context,
       "Native Claude profiles are available only to the owner.",
@@ -307,43 +377,49 @@ export function registerSystemRoutes(
   });
 
   post(routes.setMachineEnvironmentVariable, async (context, payload) => {
+    requireOwnerRole(context, "change global environment settings");
     assertNotMachineGate(context, "change global environment settings", {
       code: "forbidden",
     });
     await setMachineEnvironmentVariable(deps.db, deps.vault, payload, null);
     deps.lifecycleDedupers.providerModelCatalogs.markAllStale();
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return context.json(await machineEnvironmentView(deps.db));
   });
 
   del(routes.deleteMachineEnvironmentVariable, async (context, payload) => {
+    requireOwnerRole(context, "change global environment settings");
     assertNotMachineGate(context, "change global environment settings", {
       code: "forbidden",
     });
     await deleteMachineEnvironmentVariable(deps.db, payload.name, null);
     deps.lifecycleDedupers.providerModelCatalogs.markAllStale();
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return context.json(await machineEnvironmentView(deps.db));
   });
 
-  get(routes.machineEnvironment, async (context) =>
-    context.json(await machineEnvironmentView(deps.db)),
-  );
+  get(routes.machineEnvironment, async (context) => {
+    requireOwnerRole(context, "view global environment settings");
+
+    return context.json(await machineEnvironmentView(deps.db));
+  });
   put(routes.replaceMachineEnvironment, async (context, payload) => {
+    requireOwnerRole(context, "change global environment settings");
     assertNotMachineGate(context, "change global environment settings", {
       code: "forbidden",
     });
     await replaceMachineEnvironment(deps.db, deps.vault, payload);
     deps.lifecycleDedupers.providerModelCatalogs.markAllStale();
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return context.json(await machineEnvironmentView(deps.db));
   });
 
   app.use(routes.generalSettings.path, async (context, next) => {
     if (context.req.method === "PUT") {
+      requireOwnerRole(context, "change general settings");
       assertNotMachineGate(context, "change general settings");
     }
 
@@ -351,6 +427,7 @@ export function registerSystemRoutes(
   });
 
   put(routes.generalSettings, (context, payload) => {
+    requireOwnerRole(context, "change general settings");
     assertNotMachineGate(context, "change general settings");
 
     const { showUnhandledProviderEvents, ...settings } = payload;
@@ -448,18 +525,25 @@ export function registerSystemRoutes(
     deps.telemetry.setEnabled(updatedSettings.telemetryEnabled);
     setProcessErrorReportingEnabled(effectiveCrashReportsEnabled(deps));
 
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return context.json(compatibleGeneralSettings());
   });
 
-  get(routes.usageStatus, (context) =>
-    context.json(
+  get(routes.usageStatus, (context) => {
+    requireOwnerRole(context, "view usage status");
+
+    return context.json(
       deps.telemetry.status(context.req.header("x-omnyo-analytics-consent")),
-    ),
-  );
-  get(routes.usagePreview, (context) => context.json(deps.telemetry.preview()));
+    );
+  });
+  get(routes.usagePreview, (context) => {
+    requireOwnerRole(context, "preview usage telemetry");
+
+    return context.json(deps.telemetry.preview());
+  });
   post(routes.usageConsent, (context, payload) => {
+    requireOwnerRole(context, "grant usage consent");
     assertNotMachineGate(context, "grant usage consent", {
       code: "forbidden",
       message: "Machines cannot grant usage consent",
@@ -470,11 +554,12 @@ export function registerSystemRoutes(
       payload.proof ?? context.req.header("x-omnyo-analytics-consent"),
     );
 
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return context.json(result);
   });
   post(routes.usageErase, async (context, payload) => {
+    requireOwnerRole(context, "change usage consent");
     assertNotMachineGate(context, "change usage consent", {
       code: "forbidden",
       message: "Machines cannot change usage consent",
@@ -507,15 +592,17 @@ export function registerSystemRoutes(
   });
 
   put(routes.keyboardSettings, (context, payload) => {
+    requireOwnerRole(context, "change keyboard settings");
     setAppKeybindingOverrides(deps.db, payload);
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return context.json(getAppKeybindingOverrides(deps.db));
   });
 
   put(routes.experiments, (context, payload) => {
+    requireOwnerRole(context, "change experiment settings");
     setExperiments(deps.db, payload);
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return context.json(getExperiments(deps.db));
   });
@@ -543,10 +630,11 @@ export function registerSystemRoutes(
   }
 
   put(routes.appearance, async (context, payload) => {
+    requireOwnerRole(context, "change appearance settings");
     const { themeId, faviconColor } = payload;
     await requireKnownTheme(themeId);
     setStoredAppearance(deps.db, { themeId, faviconColor });
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return context.json(await resolveSelectedTheme(themeId, faviconColor));
   });
@@ -573,6 +661,8 @@ export function registerSystemRoutes(
   );
 
   post(routes.reloadConfig, async (context) => {
+    requireOwnerRole(context, "reload server configuration");
+
     try {
       await deps.managedAppConfig.reload({ notify: true });
     } catch (error) {
@@ -583,26 +673,43 @@ export function registerSystemRoutes(
     return context.json({ ok: true });
   });
 
-  get(routes.cliSkillsStatus, async (context, query) =>
-    context.json(
+  get(routes.cliSkillsStatus, async (context, query) => {
+    requireOwnerRole(context, "inspect global CLI skills");
+
+    return context.json(
       await readGlobalCliSkillStatus(deps, {
         hostIds:
           query.hostIds === undefined
             ? listInstallableMachineIds(deps)
             : query.hostIds.split(",").filter((hostId) => hostId.length > 0),
       }),
-    ),
-  );
+    );
+  });
 
-  post(routes.installCliSkills, async (context, body) =>
-    context.json(await installGlobalCliSkills(deps, { hostIds: body.hostIds })),
-  );
+  post(routes.installCliSkills, async (context, body) => {
+    requireOwnerRole(context, "install global CLI skills");
+
+    return context.json(
+      await installGlobalCliSkills(deps, { hostIds: body.hostIds }),
+    );
+  });
 
   get(routes.environmentProviders, async (context, query) => {
+    const principal = getRequestPrincipal(context);
+    const ownerUserId = principal.userId;
+    const isOwner = principal.role === "owner";
+
+    if (
+      query.hostId !== undefined &&
+      getNonDestroyedHostWithStatus(deps, query.hostId, ownerUserId) === null
+    ) {
+      throw new ApiError(404, "host_not_found", "Host not found");
+    }
+
     const project =
       query.projectId === undefined
         ? null
-        : requirePublicProject(deps.db, query.projectId);
+        : requirePublicProject(deps.db, query.projectId, ownerUserId);
 
     return context.json({
       providers: (
@@ -642,6 +749,7 @@ export function registerSystemRoutes(
                 query.projectId !== undefined &&
                 !environmentProviderMatchesContext(deps, record, {
                   projectId: query.projectId,
+                  ownerUserId,
                   ...(query.hostId === undefined
                     ? {}
                     : { hostId: query.hostId }),
@@ -655,6 +763,7 @@ export function registerSystemRoutes(
                   ? {}
                   : environmentProviderMachineAvailability(deps, record, {
                       projectId: query.projectId,
+                      ownerUserId,
                       ...(query.hostId === undefined
                         ? {}
                         : { hostId: query.hostId }),
@@ -696,6 +805,13 @@ export function registerSystemRoutes(
                 await Promise.all(
                   listEnvironmentCompositions().map(
                     async ({ pluginId, composition, icon }) => {
+                      if (
+                        !isOwner &&
+                        composition.machineProviderId !== "manual"
+                      ) {
+                        return null;
+                      }
+
                       const record = getEnvironmentProvider(
                         composition.environmentProviderId,
                       );
@@ -758,9 +874,17 @@ export function registerSystemRoutes(
   });
 
   get(routes.machineProviders, async (context) => {
+    const isOwner = getRequestPrincipal(context).role === "owner";
+
+    const providers = isOwner
+      ? listMachineProviders()
+      : listMachineProviders().filter(
+          (record) => record.provider.id === "manual",
+        );
+
     return context.json({
       providers: await Promise.all(
-        listMachineProviders().map(async (record) => ({
+        providers.map(async (record) => ({
           id: record.provider.id,
           displayName: record.provider.displayName,
           description: record.provider.description,
@@ -783,24 +907,32 @@ export function registerSystemRoutes(
   });
 
   get(routes.providers, async (context, query) =>
-    context.json(await listSystemProviderInfos(deps, query)),
+    context.json(
+      await listSystemProviderInfos(deps, {
+        ...query,
+        ownerUserId: getRequestPrincipal(context).userId,
+      }),
+    ),
   );
 
   get(routes.providerCatalog, async (context) => {
+    requireOwnerRole(context, "view provider management catalog");
     await deps.providerRegistry.whenRegistrationsSettled();
 
     return context.json(providerManagementCatalog(deps, pluginService));
   });
-  put(routes.providerEnabled, async (context, payload) =>
-    context.json(
+  put(routes.providerEnabled, async (context, payload) => {
+    requireOwnerRole(context, "enable or disable providers");
+
+    return context.json(
       await setProviderEnabled(
         deps,
         pluginService,
         context.req.param("id"),
         payload.enabled,
       ),
-    ),
-  );
+    );
+  });
 
   get(routes.providerLogo, async (context) => {
     const providerId = context.req.param("id");
@@ -831,33 +963,52 @@ export function registerSystemRoutes(
   });
 
   get(routes.providerStates, async (context, query) =>
-    context.json(await getProviderStates(deps, query)),
+    context.json(
+      await getProviderStates(deps, query, getRequestPrincipal(context).userId),
+    ),
   );
 
   get(routes.usageLimits, async (context, query) =>
-    context.json(await getProviderUsageLimits(deps, query)),
+    context.json(
+      await getProviderUsageLimits(
+        deps,
+        query,
+        getRequestPrincipal(context).userId,
+      ),
+    ),
   );
 
   get(routes.executionOptions, async (context, query) =>
-    context.json(await resolveSystemExecutionOptions(deps, query)),
-  );
-
-  get(routes.aiServices, async (context) =>
-    context.json(await buildAiServicesView(deps)),
-  );
-
-  put(routes.setAiServiceSelection, async (context, payload) =>
-    context.json(await updateAiServiceSelection(deps, payload)),
-  );
-
-  post(routes.testAiService, async (context, payload) =>
     context.json(
+      await resolveSystemExecutionOptions(deps, {
+        ...query,
+        ownerUserId: getRequestPrincipal(context).userId,
+      }),
+    ),
+  );
+
+  get(routes.aiServices, async (context) => {
+    requireOwnerRole(context, "view AI services");
+
+    return context.json(await buildAiServicesView(deps));
+  });
+
+  put(routes.setAiServiceSelection, async (context, payload) => {
+    requireOwnerRole(context, "configure AI services");
+
+    return context.json(await updateAiServiceSelection(deps, payload));
+  });
+
+  post(routes.testAiService, async (context, payload) => {
+    requireOwnerRole(context, "test AI services");
+
+    return context.json(
       await testAiService(deps, {
         task: payload.task,
         signal: context.req.raw.signal,
       }),
-    ),
-  );
+    );
+  });
 
   post(routes.attachmentDiagnostic, (context, diagnostic) => {
     deps.logger.warn(
@@ -895,12 +1046,14 @@ export function registerSystemRoutes(
   });
 
   post(routes.voicePrepare, (context) => {
+    requireOwnerRole(context, "prepare voice input");
     prepareVoiceInput(deps, { reason: "requested" });
 
     return context.json({ ok: true as const });
   });
 
   post(routes.voiceTranscription, async (context) => {
+    requireOwnerRole(context, "use voice transcription");
     const formData = await readMultipartFormData(context.req);
     const file = formData.get("file");
 
@@ -957,6 +1110,7 @@ export function registerSystemRoutes(
   );
 
   post(routes.applyAppUpdate, async (context, body) => {
+    requireOwnerRole(context, "update the Omnyo server");
     assertAppUpdateAllowed(context);
 
     return context.json(
@@ -967,6 +1121,7 @@ export function registerSystemRoutes(
   });
 
   post(routes.acknowledgeAppUpdate, async (context, body) => {
+    requireOwnerRole(context, "update the Omnyo server");
     assertAppUpdateAllowed(context);
 
     return context.json(
@@ -975,6 +1130,7 @@ export function registerSystemRoutes(
   });
 
   post(routes.cancelAppUpdate, async (context) => {
+    requireOwnerRole(context, "update the Omnyo server");
     assertAppUpdateAllowed(context);
 
     return context.json(await deps.appUpdate.cancel());

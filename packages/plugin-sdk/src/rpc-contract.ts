@@ -101,9 +101,17 @@ export type ExperimentalPluginRpcCaller =
   | { readonly kind: "plugin"; readonly pluginId: string }
   | { readonly kind: "client" };
 
+/** Authenticated user principal resolved for an incoming plugin RPC call. */
+export interface ExperimentalPluginRpcCallerUser {
+  readonly userId: string;
+  readonly role: "owner" | "member";
+}
+
 /** Second argument of every rpc handler. */
 export interface ExperimentalPluginRpcHandlerContext {
   readonly experimental_caller: ExperimentalPluginRpcCaller;
+  /** Resolved caller user principal for client/team calls, or null for plugin-to-plugin calls without a user session. */
+  readonly experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
   /**
    * Aborts when the caller stops waiting (its HTTP request disconnects) or
    * when this plugin instance is reloaded, disabled or removed. A disposing

@@ -579,6 +579,7 @@ export interface ServerAccessProviderDeclaration {
   acquire(context: {
     key: string;
     hostId: string;
+    ownerUserId?: string;
     signal: AbortSignal;
   }): Promise<ServerAccessGrant | { status: "failed"; message: string }>;
   release(context: {
@@ -969,7 +970,24 @@ export interface PluginHooks {
 // Wire surfaces: HTTP, rpc, realtime (design §4.6/§4.7).
 // ---------------------------------------------------------------------------
 
-export type PluginHttpAuthMode = "local" | "token" | "none";
+export type PluginHttpRouteAuthMode =
+  | "local"
+  | "local-binary"
+  | "token"
+  | "none";
+
+export type PluginWebSocketAuthMode = "local" | "token" | "none";
+
+export type PluginHttpAuthMode = PluginHttpRouteAuthMode;
+
+export interface PluginRealtimePublishOptions {
+  /**
+   * Restrict delivery to connected sockets for these user IDs. An empty array
+   * delivers to zero sockets. When omitted, delivery is restricted to owner
+   * sockets only.
+   */
+  readonly userIds?: readonly string[];
+}
 
 export type PluginHttpHandler = (
   context: Context,
@@ -1010,6 +1028,9 @@ export interface PluginHttp {
    * `/api/v1/plugins/<id>/http/<path>`. Auth modes (default "local"):
    * - "local": Origin/Host must be a local Omnyo app origin; non-GET requires
    *   content-type application/json (forces a CORS preflight).
+   * - "local-binary": Origin/Host must be a local Omnyo app origin and
+   *   requests must send `x-omnyo-upload: 1` (forces a CORS preflight for
+   *   binary bodies without requiring `application/json`).
    * - "token": requires the per-plugin token (`omnyo plugin token <id>`) via
    *   the x-omnyo-plugin-token header or ?token=.
    * - "none": no checks — only for signature-verified webhooks.
@@ -1018,18 +1039,19 @@ export interface PluginHttp {
     method: string,
     path: string,
     handler: PluginHttpHandler,
-    opts?: { auth?: PluginHttpAuthMode },
+    opts?: { auth?: PluginHttpRouteAuthMode },
   ): void;
 
   /**
    * Register a WebSocket route in the same `/http/` namespace as `route`.
    * A GET request upgrades only when it carries `Upgrade: websocket`.
-   * Auth modes and exact-path matching are identical to HTTP routes.
+   * Auth modes are `"local" | "token" | "none"` (`"local-binary"` is not
+   * valid for WebSocket routes).
    */
   experimental_websocket(
     path: string,
     handler: ExperimentalPluginWebSocketHandler,
-    opts?: { auth?: PluginHttpAuthMode },
+    opts?: { auth?: PluginWebSocketAuthMode },
   ): void;
 }
 
@@ -1058,12 +1080,16 @@ export interface PluginRpc {
 
 export interface PluginRealtime {
   /**
-   * Broadcast an ephemeral `plugin-signal` WS message
-   * `{ pluginId, channel, payload }` to every connected client (V1 has no
-   * per-channel subscriptions). `payload` must be JSON-serializable;
-   * `undefined` is normalized to `null`. Nothing is persisted.
+   * Publish an ephemeral `plugin-signal` WS message
+   * `{ pluginId, channel, payload }`. When `options.userIds` is provided,
+   * delivers strictly to sockets belonging to those users (empty array
+   * delivers to zero sockets). When omitted, delivers to owner sockets only.
    */
-  publish(channel: string, payload: unknown): void;
+  publish(
+    channel: string,
+    payload: unknown,
+    options?: PluginRealtimePublishOptions,
+  ): void;
 }
 
 // ---------------------------------------------------------------------------
@@ -2290,6 +2316,20 @@ export interface PluginHosts {
 // Status + the API root.
 // ---------------------------------------------------------------------------
 
+export interface ExperimentalPluginTeamMember {
+  readonly userId: string;
+  readonly role: "owner" | "member";
+  readonly displayName: string;
+  readonly handle: string;
+  readonly avatarUrl: string | null;
+  readonly githubLogin: string | null;
+}
+
+export interface ExperimentalPluginTeamApi {
+  listMembers(): readonly ExperimentalPluginTeamMember[];
+  getThreadOwnerUserId(threadId: string): string | null;
+}
+
 export interface PluginStatusApi {
   /**
    * Mark this plugin `needs-configuration` (with a message shown in
@@ -2410,6 +2450,7 @@ export interface PluginApi {
   readonly server: PluginServerApi;
   /** Server-to-daemon host control-plane declarations. */
   readonly hosts: PluginHosts;
+  readonly experimental_team?: ExperimentalPluginTeamApi;
   /**
    * AI services this plugin offers for Omnyo's helper tasks: thread titles,
    * commit messages, and voice input.

@@ -52,8 +52,9 @@ export interface ThreadStorageTarget {
 export function requireThreadEnvironmentHostId(
   deps: Pick<WorkSessionDeps, "db">,
   threadId: string,
+  ownerUserId?: string,
 ): string {
-  const thread = requirePublicThread(deps.db, threadId);
+  const thread = requirePublicThread(deps.db, threadId, ownerUserId);
 
   if (!thread.environmentId) {
     throwThreadEnvironmentUnavailable(
@@ -61,14 +62,15 @@ export function requireThreadEnvironmentHostId(
     );
   }
 
-  return requireEnvironment(deps.db, thread.environmentId).hostId;
+  return requireEnvironment(deps.db, thread.environmentId, ownerUserId).hostId;
 }
 
 export async function requireThreadStorageTarget(
   deps: WorkSessionDeps,
   threadId: string,
+  ownerUserId?: string,
 ): Promise<ThreadStorageTarget> {
-  const hostId = requireThreadEnvironmentHostId(deps, threadId);
+  const hostId = requireThreadEnvironmentHostId(deps, threadId, ownerUserId);
 
   return {
     hostId,

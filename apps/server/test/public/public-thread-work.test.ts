@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { eq } from "drizzle-orm";
 import {
   archiveThread,
@@ -553,7 +554,11 @@ describe("shared thread work API", () => {
         });
 
         try {
-          harness.hub.notifyThread(thread.id, ["status-changed"]);
+          harness.hub.notifyThread(
+            thread.id,
+            ["status-changed"],
+            OWNER_AUDIENCE,
+          );
           expect(notifications).toHaveLength(1);
           expect(notifications[0]).toEqual(await read(harness, thread.id));
         } finally {
@@ -771,8 +776,8 @@ describe("shared thread work API", () => {
         "provider/rateLimits/updated",
       );
       seedConversationEvent(harness, thread.id, 6, "system/git-activity");
-      harness.hub.notifyThread(thread.id, ["status-changed"]);
-      harness.hub.notifyThread(thread.id, ["queue-changed"]);
+      harness.hub.notifyThread(thread.id, ["status-changed"], OWNER_AUDIENCE);
+      harness.hub.notifyThread(thread.id, ["queue-changed"], OWNER_AUDIENCE);
 
       const settled = await read(harness, thread.id);
       expect(settled.basis).toBe(basis);
@@ -869,7 +874,11 @@ describe("shared thread work API", () => {
       const { thread } = seedThreadFixture(harness);
       const basis = await seedAssessedTurn(harness, thread.id);
 
-      harness.hub.notifyThread(thread.id, ["history-rewritten"]);
+      harness.hub.notifyThread(
+        thread.id,
+        ["history-rewritten"],
+        OWNER_AUDIENCE,
+      );
 
       const moved = await read(harness, thread.id);
       expect(moved.basis).not.toBe(basis);

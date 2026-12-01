@@ -863,6 +863,18 @@ export type PluginFixedTabDeclaration =
   | PluginFixedTabRegistration
   | PluginFixedTabRegistration<JsonValue>;
 
+/** Badge returned by `PluginNavPanelRegistration.experimental_useBadge`. */
+export interface ExperimentalPluginNavPanelBadge {
+  dot?: boolean;
+  count?: number;
+}
+
+/** Props passed to `PluginNavPanelRegistration.experimental_sidebar`. */
+export interface ExperimentalPluginNavPanelSidebarProps {
+  subPath: string;
+  onNavigate: () => void;
+}
+
 export interface PluginNavPanelRegistration {
   /** Unique within the plugin; letters, digits, `-`, `_`. */
   id: string;
@@ -872,6 +884,27 @@ export interface PluginNavPanelRegistration {
   /** URL segment under `/plugins/<pluginId>/`; letters, digits, `-`, `_`. */
   path: string;
   component: ComponentType<PluginNavPanelProps>;
+  /**
+   * Place this panel in Omnyo's top rail cluster (`"primary"`, above the
+   * project rail) instead of `"destinations"`. Defaults to `"destinations"`.
+   *
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_railPlacement?: "primary" | "destinations";
+  /**
+   * Optional hook returning the live unread dot or numeric badge for this
+   * panel's rail tile. Rendered inside its own error boundary by the host.
+   *
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_useBadge?: () => ExperimentalPluginNavPanelBadge | null;
+  /**
+   * Optional sidebar body mounted inside Omnyo's resizable `SectionSidebar`
+   * frame while this panel is active (or docked beside a thread).
+   *
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_sidebar?: ComponentType<ExperimentalPluginNavPanelSidebarProps>;
   /**
    * Ordered, non-closable tabs shown in this page's host-owned right panel.
    * Omnyo owns selection and persistence and always includes its native Browser
@@ -2414,10 +2447,39 @@ export interface ExperimentalComposerCommandRegistration {
   run(context: { composer: PluginComposerApi }): void | Promise<void>;
 }
 
+/** Dynamic item returned by `app.commands.experimental_registerPaletteProvider`. */
+export interface ExperimentalPluginPaletteItem {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly keywords?: readonly string[];
+  readonly badgeCount?: number;
+  readonly icon?: IconName;
+  readonly section?: string;
+  run(): void | Promise<void>;
+}
+
+/** Provider invoked live as the user searches Omnyo's `Mod+K` command palette. */
+export interface ExperimentalPluginPaletteProviderRegistration {
+  /** Unique within the plugin; letters, digits, `-`, `_`. */
+  readonly id: string;
+  /** React hook evaluated while the command palette is open to return live items. */
+  useItems(query: string): readonly ExperimentalPluginPaletteItem[];
+}
+
 /** Registers commands for Omnyo's command palette. */
 export interface PluginAppCommands {
   /** Register a command. IDs are unique within this plugin, including legacy slot registrations. */
   register(registration: PluginCommandRegistration): void;
+  /**
+   * Register a live search provider merged into Omnyo's `Mod+K` command
+   * palette (channels, DMs, teammates, or other dynamic items).
+   *
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_registerPaletteProvider(
+    registration: ExperimentalPluginPaletteProviderRegistration,
+  ): void;
 }
 
 /**
@@ -4256,6 +4318,11 @@ export interface experimental_AppNavigate {
     path: string,
     options?: { subPath?: string; replace?: boolean },
   ): void;
+  /**
+   * Navigate to a validated same-origin relative app route path
+   * (`/plugins/...`, `/settings/...`, etc.).
+   */
+  experimental_navigateToPath?(path: string): void;
   /**
    * Navigate to the root compose surface (the new-thread screen). Pass
    * `initialPrompt` to seed the composer draft (serialized thread, project,

@@ -107,6 +107,34 @@ import {
 import { settingsRoutePaths } from "./components/settings/settings-route";
 import { ThreadTimelineLoadingSkeleton } from "./components/thread/timeline/ThreadTimelineLoadingSkeleton";
 import { trackCriticalLoad, whenCriticalLoadsSettled } from "./lib/split-load";
+import { useTeamMe } from "./lib/team";
+
+function OwnerOnlyUsageCountNotice() {
+  const { data: teamMe, isLoading } = useTeamMe();
+
+  if (teamMe?.role === "member" || (teamMe === undefined && isLoading)) {
+    return null;
+  }
+
+  return <UsageCountNotice />;
+}
+
+function OwnerOnlyGlobalHosts() {
+  const { data: teamMe, isLoading } = useTeamMe();
+
+  if (teamMe?.role === "member" || (teamMe === undefined && isLoading)) {
+    return null;
+  }
+
+  return (
+    <>
+      <ServerMoveOverlay />
+      <AppUpdateHost />
+      <PluginInstallJobsHost />
+      <PluginUpdateJobsHost />
+    </>
+  );
+}
 
 const SplitWorkspaceRoute = defineSplit({
   id: "workspace-route",
@@ -551,6 +579,11 @@ function RouteContentPaintSignal() {
 function PluginsRoute() {
   const { pluginId } = useParams<{ pluginId?: string }>();
   const { search } = useLocation();
+  const teamMe = useTeamMe().data;
+
+  if (teamMe?.role === "member") {
+    return <Navigate to={getSettingsRoutePath("machines")} replace />;
+  }
 
   return (
     <PluginsView
@@ -581,7 +614,7 @@ export function App() {
               <HashNavigationScroll />
               <NativeShellReporter />
               <UiPreferencesSync />
-              <UsageCountNotice />
+              <OwnerOnlyUsageCountNotice />
               <Routes>
                 <Route
                   path={AUTH_CALLBACK_ROUTE_PATH}
@@ -601,11 +634,8 @@ export function App() {
               <DesktopZoomIndicator />
               <ProviderCliInstallLogDialogHost />
               <TerminalCloseConfirmHost />
-              <ServerMoveOverlay />
-              <AppUpdateHost />
               <DesktopUpdatePromptHost />
-              <PluginInstallJobsHost />
-              <PluginUpdateJobsHost />
+              <OwnerOnlyGlobalHosts />
             </AppFileExternalNavigationHost>
           </AppNavigationUrlHost>
         </RouteNavigationProvider>

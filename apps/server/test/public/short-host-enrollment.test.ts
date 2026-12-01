@@ -112,7 +112,10 @@ describe("short machine setup codes", () => {
 
       for (const path of [`/m/${short.code}`, `/m/${typed}`]) {
         const installer = await harness.app.request(path, {
-          headers: { "x-omnyo-gate-auth": "anonymous" },
+          headers: {
+            "x-omnyo-gate-auth": "anonymous",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+          },
         });
 
         expect(installer.status, path).toBe(200);
@@ -171,6 +174,7 @@ describe("short machine setup codes", () => {
 
       const browserHeaders = (userAgent: string) => ({
         "x-omnyo-gate-auth": "anonymous",
+        "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         accept: "text/html,application/xhtml+xml,*/*;q=0.8",
         "user-agent": userAgent,
       });
@@ -203,7 +207,11 @@ describe("short machine setup codes", () => {
       );
 
       const script = await harness.app.request(`/m/${short.code}`, {
-        headers: { "x-omnyo-gate-auth": "anonymous", accept: "*/*" },
+        headers: {
+          "x-omnyo-gate-auth": "anonymous",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+          accept: "*/*",
+        },
       });
 
       expect(await script.text()).toContain(
@@ -253,6 +261,7 @@ describe("short machine setup codes", () => {
         harness.app.request(path, {
           headers: {
             "x-omnyo-gate-auth": "anonymous",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
             "x-omnyo-client-ip": client,
           },
         });

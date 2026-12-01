@@ -11,6 +11,7 @@ import {
   type ApplyEnvironmentLifecycleEventOutcome,
 } from "@omnyo/db/internal-environment-lifecycle";
 import type { ServerLogger } from "../../types.js";
+import { audienceForEnvironment } from "../../ws/audience.js";
 
 interface ApplyLoggedEnvironmentLifecycleEventDeps {
   db: DbQueryConnection;
@@ -56,7 +57,11 @@ export function applyLoggedEnvironmentLifecycleEvent(
     : applyEnvironmentLifecycleEventInTransaction(deps.db, args);
 
   if (!isDbConnection(deps.db) && outcome.applied) {
-    deps.hub.notifyEnvironment(args.environmentId, outcome.changes);
+    deps.hub.notifyEnvironment(
+      args.environmentId,
+      outcome.changes,
+      audienceForEnvironment(deps.db, args.environmentId),
+    );
   }
 
   logUnappliedEnvironmentLifecycleEvent(deps.logger, args, outcome);

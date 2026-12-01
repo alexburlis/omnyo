@@ -1,4 +1,5 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
+import { getTunnelProof } from "@omnyo/tunnel-client";
 import { createAccountClient } from "./account-client.js";
 import { AccountLink } from "./account-link.js";
 import { resolveDefaultConnectBaseUrl } from "@omnyo/connect-client";
@@ -87,6 +88,7 @@ export function createConnectPlugin(options: ConnectPluginOptions = {}) {
       defaultBaseUrl: resolveDefaultConnectBaseUrl(process.env),
       enabled: currentSettings.remoteAccess,
       getLoopbackBaseUrl,
+      tunnelProofToken: () => getTunnelProof(api.server.loopbackBaseUrl),
       log: api.log,
       onStatusChange: (status) => {
         api.realtime.publish(CONNECT_REALTIME_CHANNEL, status);

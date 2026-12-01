@@ -3,9 +3,12 @@ import {
   typedRoutes,
   type PublicApiSchema,
 } from "@omnyo/server-contract";
-import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import {
+  getRequestPrincipal,
+  getVerifiedCallerThreadId,
+} from "../request-context.js";
 import type { AppDeps } from "../types.js";
 import {
   registerPreview,
@@ -25,18 +28,34 @@ export function registerPreviewRoutes(app: Hono, deps: AppDeps): void {
 
   const routes = publicApiRoutes.previews;
   post(routes.register, (context, payload) =>
-    context.json(registerPreview(deps, payload), 201),
-  );
-  get(routes.list, (context, query) =>
-    context.json(listPreviews(deps, query.threadId)),
-  );
-  get(routes.get, (context) =>
     context.json(
-      publicPreview(deps, requirePreview(deps, context.req.param("previewId"))),
+      registerPreview(deps, payload, getRequestPrincipal(context).userId),
+      201,
     ),
   );
+  get(routes.list, (context, query) =>
+    context.json(
+      listPreviews(deps, query.threadId, getRequestPrincipal(context).userId),
+    ),
+  );
+  get(routes.get, (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
+    return context.json(
+      publicPreview(
+        deps,
+        requirePreview(deps, context.req.param("previewId"), ownerUserId),
+      ),
+    );
+  });
   get(routes.status, async (context) =>
-    context.json(await previewStatus(deps, context.req.param("previewId"))),
+    context.json(
+      await previewStatus(
+        deps,
+        context.req.param("previewId"),
+        getRequestPrincipal(context).userId,
+      ),
+    ),
   );
   post(routes.restart, async (context, payload) =>
     context.json(
@@ -44,11 +63,18 @@ export function registerPreviewRoutes(app: Hono, deps: AppDeps): void {
         deps,
         context.req.param("previewId"),
         payload.requestId,
-        context.req.header(INBOX_CALLER_THREAD_HEADER)?.trim() || null,
+        getVerifiedCallerThreadId(context)?.trim() || null,
+        getRequestPrincipal(context).userId,
       ),
     ),
   );
   del(routes.remove, async (context) =>
-    context.json(await removePreview(deps, context.req.param("previewId"))),
+    context.json(
+      await removePreview(
+        deps,
+        context.req.param("previewId"),
+        getRequestPrincipal(context).userId,
+      ),
+    ),
   );
 }

@@ -103,6 +103,7 @@ import {
   getSettingsMachineRoutePath,
   getSettingsRoutePath,
 } from "@/lib/route-paths";
+import { useTeamMe } from "@/lib/team";
 
 const PERMISSION_MODE_PRESENTATION: Record<
   PermissionMode,
@@ -311,6 +312,8 @@ function MachineAgentClis({
   providerStatus: ProviderCliStatusResponse | undefined;
   providerRoster: readonly ProviderInfo[] | undefined;
 }) {
+  const isOwner = useTeamMe().data?.role !== "member";
+
   if (providerStatus === undefined) return null;
 
   const installedEntries = Object.entries(providerStatus).filter(
@@ -363,7 +366,7 @@ function MachineAgentClis({
           </span>
         ) : null;
 
-        if (entry.needsUpdate || entry.versionUnsupported) {
+        if (isOwner && (entry.needsUpdate || entry.versionUnsupported)) {
           const tooltipText =
             entry.currentVersion && entry.latestVersion
               ? `Installed ${entry.currentVersion}, latest ${entry.latestVersion}`
@@ -976,6 +979,9 @@ function isOfflineNonAttentionHost(host: Host): boolean {
 }
 
 export function MachinesSettingsSection() {
+  const teamMeQuery = useTeamMe();
+  const teamMe = teamMeQuery.data;
+  const isOwner = teamMe?.role !== "member" && !teamMeQuery.isLoading;
   const systemConfig = useSystemConfig();
   const updateGeneralSettings = useUpdateGeneralSettings();
   const hostsQuery = useHosts({ includeCreating: true });
@@ -990,7 +996,7 @@ export function MachinesSettingsSection() {
   const retryHostCleanup = useRetryHostCleanup();
   const setHostAvailability = useSetHostAvailability();
   const updateHostPermissionCeiling = useUpdateHostPermissionCeiling();
-  const serverMoveStatus = useServerMoveStatus();
+  const serverMoveStatus = useServerMoveStatus({ enabled: isOwner });
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [showOfflineMachines, setShowOfflineMachines] = useState(false);
   const [showSandboxes, setShowSandboxes] = useState(false);
@@ -1238,6 +1244,7 @@ export function MachinesSettingsSection() {
         updateHostPermissionCeiling.isPending &&
         updateHostPermissionCeiling.variables?.hostId === host.id,
       onSetDefault:
+        isOwner &&
         host.type === "persistent" &&
         systemConfig.data !== undefined &&
         defaultThreadMachineId !== host.id
@@ -1247,6 +1254,7 @@ export function MachinesSettingsSection() {
               })
           : undefined,
       canMoveServerHere:
+        isOwner &&
         systemConfig.data !== undefined &&
         canMoveServerHere({
           host,
@@ -1315,11 +1323,11 @@ export function MachinesSettingsSection() {
                   )
                 }
               />
-            ) : (
+            ) : isOwner ? (
               <Card variant="flat" className="px-3.5 py-2 text-xs">
                 <MachineAccessInline />
               </Card>
-            )}
+            ) : null}
 
             {primaryHost !== null && connectedPersistentHosts.length === 0 ? (
               <p className="px-1 text-xs text-subtle-foreground">
@@ -1346,7 +1354,7 @@ export function MachinesSettingsSection() {
                   <span className="text-[11px] text-subtle-foreground">
                     Connected machines
                   </span>
-                  {persistentHosts.length > 1 ? (
+                  {isOwner && persistentHosts.length > 1 ? (
                     <div className="flex items-center gap-1.5">
                       <span>New chats start on</span>
                       <OptionPicker

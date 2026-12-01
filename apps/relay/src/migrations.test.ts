@@ -45,6 +45,7 @@ const RELAY_LOCAL_TAGS = [
   "0005_relay_prune_indexes",
   "0006_relay_label_limit_kinds",
   "0007_relay_workflow_share",
+  "0008_relay_server_team",
 ];
 
 const RELAY_TABLES = [
@@ -53,6 +54,8 @@ const RELAY_TABLES = [
   "relay_retired_label",
   "relay_suspension",
   "relay_workflow_share",
+  "server_invite",
+  "server_member",
 ];
 
 const LEDGER_TABLES = [

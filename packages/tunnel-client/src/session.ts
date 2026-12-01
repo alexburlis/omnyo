@@ -20,6 +20,7 @@ import {
 } from "@omnyo/tunnel-contract";
 import { headersForLoopbackRequest } from "./headers.js";
 import type { TunnelClientLogger } from "./logger.js";
+import { getTunnelProof } from "./proof.js";
 
 const HEARTBEAT_INTERVAL_MS = 20_000;
 
@@ -245,6 +246,7 @@ interface TunnelSessionOptions {
   onActivity?: (at: number) => void;
   monotonicNow?: () => number;
   limits?: TunnelSessionLimits;
+  tunnelProofToken?: string | (() => string | undefined);
 }
 
 export class TunnelSession {
@@ -729,11 +731,11 @@ export class TunnelSession {
 
       const { resolved } = originResult;
 
-      const headers = headersForLoopbackRequest(meta.headers, {
-        publicOrigin: resolved.publicOrigin,
-        loopbackOrigin: new URL(resolved.origin).origin,
-        ...(resolved.host !== undefined ? { host: resolved.host } : {}),
-      });
+      const headers = this.loopbackHeadersFor(
+        meta.headers,
+        resolved,
+        meta.target,
+      );
 
       const startedAt = performance.now();
       const body = meta.hasBody ? Buffer.concat(stream.chunks) : undefined;
@@ -825,6 +827,26 @@ export class TunnelSession {
     }
   }
 
+  private loopbackHeadersFor(
+    rawHeaders: HeaderPair[],
+    resolved: ResolvedStreamOrigin,
+    target: string | undefined,
+  ): Record<string, string> {
+    const tunnelProof =
+      target === undefined
+        ? ((typeof this.options.tunnelProofToken === "function"
+            ? this.options.tunnelProofToken()
+            : this.options.tunnelProofToken) ?? getTunnelProof(resolved.origin))
+        : undefined;
+
+    return headersForLoopbackRequest(rawHeaders, {
+      publicOrigin: resolved.publicOrigin,
+      loopbackOrigin: new URL(resolved.origin).origin,
+      ...(resolved.host !== undefined ? { host: resolved.host } : {}),
+      ...(tunnelProof !== undefined ? { tunnelProof } : {}),
+    });
+  }
+
   private openOriginWs(frame: OpenWsFrame): void {
     const originResult = this.options.resolveOrigin(frame.target);
 
@@ -842,11 +864,11 @@ export class TunnelSession {
     const { resolved } = originResult;
     const wsOrigin = resolved.origin.replace(/^http/, "ws");
 
-    const headers = headersForLoopbackRequest(frame.headers, {
-      publicOrigin: resolved.publicOrigin,
-      loopbackOrigin: new URL(resolved.origin).origin,
-      ...(resolved.host !== undefined ? { host: resolved.host } : {}),
-    });
+    const headers = this.loopbackHeadersFor(
+      frame.headers,
+      resolved,
+      frame.target,
+    );
 
     const countsAsRemoteClient = isBareOmnyoRealtimeWs(
       frame.path,

@@ -115,6 +115,8 @@ Read the installed declarations for exact current signatures.
 - `PluginEnvironments` — `api.experimental_environments`: `register` +
   `recheck` (see backend-events.md, environment providers)
 - `PluginServerAccess` — `api.experimental_serverAccess.register`
+- `ExperimentalPluginTeamApi` — `api.experimental_team`: `listMembers` returns active synced workspace team members
+- `ExperimentalPluginTeamMember` — `{ userId, githubLogin, displayName, handle, avatarUrl, role }` row returned by `api.experimental_team.listMembers`
 - `PluginEventSources` — `api.experimental_eventSources.register` (see
   backend-event-sources.md)
 - `PluginEventSourceDeclaration` — family, label, key format, examples,
@@ -224,6 +226,16 @@ Read the installed declarations for exact current signatures.
 - `PluginHttp`
 - `PluginHttpAuthMode`
 - `PluginHttpHandler`
+- `PluginHttpRouteAuthMode`
+- `PluginWebSocketAuthMode`
+- `PluginRealtimePublishOptions`
+- `ExperimentalPluginRpcCallerUser`
+- `experimental_getHttpCallerUser`
+- `OMNYO_HTTP_CALLER_USER_CONTEXT_KEY`
+- `ExperimentalPluginNavPanelBadge`
+- `ExperimentalPluginNavPanelSidebarProps`
+- `ExperimentalPluginPaletteItem`
+- `ExperimentalPluginPaletteProviderRegistration`
 - `PluginInteractionCancelReason`
 - `PluginInteractionDescription`
 - `PluginInteractionRequest`

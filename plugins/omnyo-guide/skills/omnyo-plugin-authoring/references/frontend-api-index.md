@@ -280,6 +280,10 @@ Read the installed SDK declarations for the exact current signatures.
 - `PluginThreadActionsMenuProps`
 - `PluginThreadActionsContextMenuProps`
 - `ExperimentalPluginBrowserToolbarActionRegistration`
+- `ExperimentalPluginNavPanelBadge`
+- `ExperimentalPluginNavPanelSidebarProps`
+- `ExperimentalPluginPaletteItem`
+- `ExperimentalPluginPaletteProviderRegistration`
 - `PluginSidebarSplitPane`
 - `PluginSidebarSplitLayout`
 - `PluginSidebarThreadSplit`

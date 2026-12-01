@@ -21,6 +21,7 @@ import { z } from "zod";
 import type { AppDeps } from "../types.js";
 import { HEARTBEAT_INTERVAL_MS, LEASE_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
+import { audienceForHost } from "../ws/audience.js";
 import { requirePublicThreadEnvironment } from "../services/lib/entity-lookup.js";
 import {
   assertAuthenticatedHostMatches,
@@ -120,7 +121,11 @@ export function registerInternalSessionRoutes(
         lastRejectedProtocolVersion: compatibility.data.protocolVersion,
       });
       const retryUpdate = deps.hub.takeHostProtocolUpdateRetry(daemon.hostId);
-      deps.hub.notifyHost(daemon.hostId, ["host-disconnected"]);
+      deps.hub.notifyHost(
+        daemon.hostId,
+        ["host-disconnected"],
+        audienceForHost(deps.db, daemon.hostId),
+      );
       deps.logger.error(
         {
           hostId: daemon.hostId,

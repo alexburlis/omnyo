@@ -11,7 +11,16 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import { getRequestPrincipal } from "../request-context.js";
 import { readPrimaryHostIdFromDataDir } from "../services/hosts/primary-host.js";
+
+const MEMBER_EXCLUDED_BOOT_PARTS: ReadonlySet<BootPartName> =
+  new Set<BootPartName>([
+    "serverMove",
+    "pluginInstallJobs",
+    "pluginUpdateJobs",
+    "pluginSafeMode",
+  ]);
 
 const FORWARDED_HEADER_EXCLUSIONS = [
   "accept-encoding",
@@ -87,7 +96,14 @@ export function registerBootRoutes(app: Hono, deps: BootRouteDeps): void {
   });
 
   get(publicApiRoutes.system.boot, async (context, query) => {
-    const names = parseRequestedParts(query.parts);
+    const principal = getRequestPrincipal(context);
+    const requestedNames = parseRequestedParts(query.parts);
+
+    const names =
+      principal.role === "member"
+        ? requestedNames.filter((name) => !MEMBER_EXCLUDED_BOOT_PARTS.has(name))
+        : requestedNames;
+
     const headers = new Headers(context.req.raw.headers);
 
     for (const name of FORWARDED_HEADER_EXCLUSIONS) headers.delete(name);

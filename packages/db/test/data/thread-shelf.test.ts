@@ -106,16 +106,19 @@ describe("thread shelf", () => {
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       root.id,
       expect.arrayContaining(["shelf-state-changed", "read-state-changed"]),
+      { kind: "owner" },
       { projectId: project.id },
     );
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       child.id,
       ["shelf-state-changed"],
+      { kind: "owner" },
       { projectId: project.id },
     );
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       hiddenGrandchild.id,
       ["shelf-state-changed"],
+      { kind: "owner" },
       { projectId: project.id },
     );
 
@@ -156,6 +159,7 @@ describe("thread shelf", () => {
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       lateChild.id,
       ["shelf-state-changed"],
+      { kind: "owner" },
       { projectId: project.id },
     );
   });
@@ -176,6 +180,7 @@ describe("thread shelf", () => {
       expect(notifier.notifyThread).toHaveBeenCalledWith(
         thread.id,
         ["shelf-state-changed"],
+        { kind: "owner" },
         { projectId: project.id },
       );
     }
@@ -216,6 +221,7 @@ describe("thread shelf", () => {
       expect(notifier.notifyThread).toHaveBeenCalledWith(
         thread.id,
         ["archived-changed"],
+        { kind: "owner" },
         { projectId: project.id },
       );
   });
@@ -300,6 +306,7 @@ describe("Shelf order", () => {
     expect(notifier.notifyThread).toHaveBeenCalledWith(
       child.id,
       ["shelf-state-changed"],
+      { kind: "owner" },
       { projectId: root.projectId },
     );
 

@@ -7,6 +7,7 @@ import type {
 } from "@omnyo/server-contract";
 import type { LoggedWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { OWNER_AUDIENCE } from "../../ws/audience.js";
 import { buildThreadTitlePrompt } from "../threads/title-generation.js";
 import {
   aiServiceKey,
@@ -97,7 +98,7 @@ export async function updateAiServiceSelection(
   }
 
   setAiServiceSelection(deps.db, task, selection);
-  deps.hub.notifySystem(["config-changed"]);
+  deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
   return buildAiServicesView(deps);
 }

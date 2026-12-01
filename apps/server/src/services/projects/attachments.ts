@@ -14,6 +14,7 @@ import {
 import {
   canonicalProjectAttachmentPath,
   pathLooksRuntimeReadable,
+  PERSONAL_PROJECT_ID,
   PROMPT_ATTACHMENT_MAX_BYTES,
 } from "@omnyo/domain";
 // oxlint-disable-next-line no-restricted-imports
@@ -35,6 +36,7 @@ import {
   requirePublicProject,
   requirePublicThread,
 } from "../lib/entity-lookup.js";
+import { LOCAL_OWNER_USER_ID } from "../../request-context.js";
 
 const HEIF_IMAGE_MIME_TYPES = new Set([
   "image/heic",
@@ -49,6 +51,7 @@ interface ResolvePromptAttachmentReferencesArgs {
   input: PromptInput[];
   projectId: string;
   hostId: string | null;
+  ownerUserId?: string;
 }
 
 function sanitizeFilename(name: string): string {
@@ -131,6 +134,7 @@ export async function ensureAttachmentReferenceExists(
   dataDir: string,
   projectId: string,
   attachmentPath: string,
+  ownerUserId?: string,
 ): Promise<void> {
   const dir = projectAttachmentDir(dataDir, projectId);
   const resolved = resolveAttachmentPath(dir, attachmentPath);
@@ -139,9 +143,20 @@ export async function ensureAttachmentReferenceExists(
 
   if (
     existing &&
-    (existing.deletionClaimedAt !== null || existing.readyAt === null)
+    (existing.deletionClaimedAt !== null ||
+      existing.readyAt === null ||
+      (ownerUserId !== undefined && existing.ownerUserId !== ownerUserId))
   )
     throw attachmentUnavailable(storedPath);
+
+  if (
+    !existing &&
+    projectId === PERSONAL_PROJECT_ID &&
+    ownerUserId !== undefined &&
+    ownerUserId !== LOCAL_OWNER_USER_ID
+  ) {
+    throw attachmentUnavailable(storedPath);
+  }
 
   if (!existing) {
     const backfill = db
@@ -158,6 +173,15 @@ export async function ensureAttachmentReferenceExists(
 
   if (!fileStat || !fileStat.isFile())
     throw missingAttachmentReferenceError(attachmentPath);
+
+  if (
+    !existing &&
+    projectId === PERSONAL_PROJECT_ID &&
+    ownerUserId !== undefined &&
+    ownerUserId !== LOCAL_OWNER_USER_ID
+  ) {
+    throw attachmentUnavailable(storedPath);
+  }
 
   if (!existing) {
     recordProjectAttachment(db, {
@@ -178,9 +202,10 @@ export async function retainProjectAttachments(
   projectId: string,
   threadId: string,
   paths: readonly string[],
+  ownerUserId?: string,
 ): Promise<void> {
-  requirePublicProject(db, projectId);
-  requirePublicThread(db, threadId);
+  requirePublicProject(db, projectId, ownerUserId);
+  requirePublicThread(db, threadId, ownerUserId);
 
   const references = paths.map((path) => ({
     projectId,
@@ -193,6 +218,7 @@ export async function retainProjectAttachments(
       dataDir,
       reference.projectId,
       reference.path,
+      ownerUserId,
     );
 
   acquireProjectAttachmentReferences(db, threadId, references);
@@ -287,12 +313,13 @@ export async function resolvePromptAttachmentReferences(
 
     const { sourceProjectId = args.projectId, ...attachment } = input;
 
-    requirePublicProject(args.db, sourceProjectId);
+    requirePublicProject(args.db, sourceProjectId, args.ownerUserId);
     await ensureAttachmentReferenceExists(
       args.db,
       args.dataDir,
       sourceProjectId,
       input.path,
+      args.ownerUserId,
     );
 
     if (sourceProjectId !== args.projectId) {
@@ -311,6 +338,7 @@ export async function resolvePromptAttachmentReferences(
       sourceProjectId,
       args.projectId,
       [...paths],
+      args.ownerUserId,
     );
   }
 
@@ -334,6 +362,7 @@ export async function storeAttachment(
   dataDir: string,
   projectId: string,
   file: File,
+  ownerUserId?: string,
 ): Promise<UploadedPromptAttachment> {
   if (isHeifImageUpload(file)) {
     throw new ApiError(
@@ -368,6 +397,7 @@ export async function storeAttachment(
     bytes,
     file.name,
     file.type || null,
+    ownerUserId,
   );
 
   return {
@@ -442,6 +472,7 @@ export async function copyProjectAttachments(
   sourceProjectId: string,
   targetProjectId: string,
   attachmentPaths: readonly string[],
+  ownerUserId?: string,
 ): Promise<void> {
   if (sourceProjectId === targetProjectId || attachmentPaths.length === 0) {
     return;
@@ -454,8 +485,17 @@ export async function copyProjectAttachments(
   const attachments = [];
 
   for (const path of uniquePaths) {
-    const { content } = await readAttachment(dataDir, sourceProjectId, path);
     const source = getProjectAttachment(db, sourceProjectId, path);
+
+    if (
+      ownerUserId !== undefined &&
+      source !== undefined &&
+      source.ownerUserId !== ownerUserId
+    ) {
+      throw attachmentUnavailable(path);
+    }
+
+    const { content } = await readAttachment(dataDir, sourceProjectId, path);
     attachments.push({
       path,
       content,
@@ -473,6 +513,7 @@ export async function copyProjectAttachments(
       content,
       originalName,
       mimeType,
+      ownerUserId,
     );
   }
 }
@@ -503,11 +544,18 @@ async function writeInventoriedAttachment(
   content: Buffer,
   originalName: string,
   mimeType: string | null,
+  ownerUserId?: string,
 ): Promise<void> {
   const existing = getProjectAttachment(db, projectId, storedPath);
 
   if (existing) {
-    await ensureAttachmentReferenceExists(db, dataDir, projectId, storedPath);
+    await ensureAttachmentReferenceExists(
+      db,
+      dataDir,
+      projectId,
+      storedPath,
+      ownerUserId,
+    );
 
     return;
   }
@@ -522,6 +570,7 @@ async function writeInventoriedAttachment(
     sizeBytes: content.length,
     createdAt: now,
     readyAt: null,
+    ...(ownerUserId === undefined ? {} : { ownerUserId }),
   });
 
   const pendingPath = pendingAttachmentPath(dataDir, projectId, row.id);

@@ -15,6 +15,7 @@ import {
 } from "@omnyo/db";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import { formatAppRuntimeFilePath } from "@omnyo/config/app-runtime-file";
+import { OWNER_AUDIENCE } from "../../ws/audience.js";
 import {
   readMaintenanceHold,
   readLastServerMoveFile,
@@ -418,7 +419,7 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
               machineServerUrl,
               defaultMachineAccess: "direct",
             });
-            deps.hub.notifySystem(["config-changed"]);
+            deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
             result = { type: operation.type, machineServerUrl };
             break;
           }
@@ -429,7 +430,7 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
             break;
           case "enable-server-move":
             setExperiments(deps.db, { serverMove: true });
-            deps.hub.notifySystem(["config-changed"]);
+            deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
             result = { type: operation.type, enabled: true };
             break;
           case "rebind-plugin": {

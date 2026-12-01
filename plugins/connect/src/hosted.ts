@@ -199,7 +199,10 @@ export class HostedConnectApi {
     return parsed.data;
   }
 
-  async createMachineCode(signal?: AbortSignal): Promise<MachineCode> {
+  async createMachineCode(
+    signal?: AbortSignal,
+    ownerUserId?: string,
+  ): Promise<MachineCode> {
     let result: AccountFetchResult;
 
     try {
@@ -208,7 +211,7 @@ export class HostedConnectApi {
           target: "api",
           method: "POST",
           path: "/api/connect/machine-code",
-          body: null,
+          body: ownerUserId ? { userId: ownerUserId } : null,
         },
         signal,
       );
@@ -281,6 +284,33 @@ export class HostedConnectApi {
     }
 
     revokeMachineResponseSchema.parse(result.body);
+  }
+
+  async teamRelay(
+    request: {
+      method: "GET" | "POST";
+      path: string;
+      body?: unknown;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ status: number; body: unknown }> {
+    const result = await this.send(
+      {
+        target: "api",
+        method: request.method,
+        path: request.path,
+        body:
+          request.method === "GET"
+            ? null
+            : z
+                .json()
+                .nullable()
+                .parse(request.body ?? null),
+      },
+      signal,
+    );
+
+    return { status: result.status, body: result.body };
   }
 
   private async sendListing(

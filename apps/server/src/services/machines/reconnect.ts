@@ -36,9 +36,12 @@ export async function prepareReconnect(
     );
   }
 
+  const host = getHost(deps.db, hostId);
+
   const credential = await deps.machineAuth.issueHostEnrollKey({
     hostId,
     enrollSource: "reconnect",
+    ...(host ? { ownerUserId: host.ownerUserId } : {}),
   });
 
   const bootstrap = {

@@ -10,6 +10,8 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../../errors.js";
+import { getRequestPrincipal } from "../../request-context.js";
+import { audienceForUser } from "../../ws/audience.js";
 import { requirePublicThread } from "../../services/lib/entity-lookup.js";
 import type { AppDeps } from "../../types.js";
 
@@ -67,7 +69,11 @@ export function registerThreadTabRoutes(app: Hono, deps: AppDeps): void {
   const routes = publicApiRoutes.threads;
 
   get(routes.tabs, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.json(
       toWireThreadTabsResponse(readThreadTabs(deps, thread.id)),
@@ -75,7 +81,11 @@ export function registerThreadTabRoutes(app: Hono, deps: AppDeps): void {
   });
 
   put(routes.updateTabs, (context, payload) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     const result = replaceStoredThreadTabs(deps.db, {
       expectedRevision: payload.expectedRevision,
@@ -92,7 +102,11 @@ export function registerThreadTabRoutes(app: Hono, deps: AppDeps): void {
       );
     }
 
-    deps.hub.notifyThread(thread.id, ["tabs-changed"]);
+    deps.hub.notifyThread(
+      thread.id,
+      ["tabs-changed"],
+      audienceForUser(thread.ownerUserId),
+    );
 
     return context.json(
       toWireThreadTabsResponse({

@@ -27,13 +27,12 @@ const PLUGIN_LOAD_INTERVAL_MS = 1_000;
 
 const HOST_PLUGIN_WORKER_TIMEOUT_MS = 60_000;
 
-const EXPECTED_DISABLED_BUILTIN_PLUGINS = ["resources"];
+const EXPECTED_DISABLED_BUILTIN_PLUGINS = ["resources", "team-chat"];
 
 const EXPECTED_RUNNING_BUILTIN_PLUGINS = [
   "automations",
   "omnyo--chat-importer",
   "concurrency-limit",
-  "glance",
   "omnyo--provider-acp-next",
   "provider-claude-code",
   "provider-codex",
@@ -1110,6 +1109,18 @@ async function smokeBuiltinPluginsRunning({ binDir, cliEnv }) {
       );
     }
 
+    const teamChat = byId.get("team-chat");
+
+    if (
+      teamChat === undefined ||
+      teamChat.enabled !== false ||
+      teamChat.status !== "disabled"
+    ) {
+      throw new Error(
+        `team-chat must be installed and disabled by default, got ${JSON.stringify(teamChat ?? null)}`,
+      );
+    }
+
     const errored = plugins.filter(
       (plugin) =>
         plugin.status === "error" && plugin.statusDetail !== "not loaded",
@@ -1140,6 +1151,182 @@ async function smokeBuiltinPluginsRunning({ binDir, cliEnv }) {
   throw new Error(
     `Timed out waiting for builtin plugins to run: ${lastSummary}`,
   );
+}
+
+const TEAM_CHAT_SMOKE_PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+  "hex",
+);
+
+async function smokeTeamChatRoundTrip({ binDir, cliEnv, serverUrl }) {
+  await runCommand({
+    ...createInstalledBinInvocation(binDir, "omnyo", [
+      "plugin",
+      "enable",
+      "team-chat",
+    ]),
+    env: cliEnv,
+    label: "omnyo plugin enable team-chat",
+  });
+
+  const deadline = Date.now() + PLUGIN_LOAD_TIMEOUT_MS;
+  let running = false;
+
+  while (Date.now() <= deadline) {
+    const stdout = await runCommand({
+      ...createInstalledBinInvocation(binDir, "omnyo", [
+        "plugin",
+        "list",
+        "--json",
+      ]),
+      env: cliEnv,
+      label: "omnyo plugin list (team-chat)",
+    });
+
+    const plugins = JSON.parse(stdout).plugins ?? [];
+    const teamChat = plugins.find((plugin) => plugin.id === "team-chat");
+
+    if (teamChat?.status === "error") {
+      throw new Error(`team-chat failed to start: ${teamChat.statusDetail}`);
+    }
+
+    if (teamChat?.status === "running") {
+      running = true;
+      break;
+    }
+
+    await delay(PLUGIN_LOAD_INTERVAL_MS);
+  }
+
+  if (!running) {
+    throw new Error("Timed out waiting for team-chat plugin to reach running");
+  }
+
+  const bootstrapRes = await fetch(
+    `${serverUrl}/api/v1/plugins/team-chat/rpc/bootstrap`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    },
+  );
+
+  if (!bootstrapRes.ok) {
+    throw new Error(`team-chat bootstrap failed: ${bootstrapRes.status}`);
+  }
+
+  const bootstrap = (await bootstrapRes.json())?.result;
+
+  if (!bootstrap?.channels?.some((channel) => channel.id === "ch_general")) {
+    throw new Error("team-chat bootstrap did not seed ch_general");
+  }
+
+  const initRes = await fetch(
+    `${serverUrl}/api/v1/plugins/team-chat/http/attachments/upload-init`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: "ch_general",
+        fileName: "smoke.png",
+        mime: "image/png",
+        sizeBytes: TEAM_CHAT_SMOKE_PNG.byteLength,
+      }),
+    },
+  );
+
+  if (initRes.status !== 201) {
+    throw new Error(`team-chat upload-init failed: ${initRes.status}`);
+  }
+
+  const { attachmentId } = await initRes.json();
+
+  const chunkRes = await fetch(
+    `${serverUrl}/api/v1/plugins/team-chat/http/attachments/upload-chunk?attachmentId=${encodeURIComponent(attachmentId)}`,
+    {
+      method: "POST",
+      headers: {
+        "x-omnyo-upload": "1",
+        "x-attachment-id": attachmentId,
+        "content-type": "application/octet-stream",
+      },
+      body: TEAM_CHAT_SMOKE_PNG,
+    },
+  );
+
+  if (!chunkRes.ok) {
+    throw new Error(`team-chat upload-chunk failed: ${chunkRes.status}`);
+  }
+
+  const completeRes = await fetch(
+    `${serverUrl}/api/v1/plugins/team-chat/http/attachments/upload-complete`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ attachmentId }),
+    },
+  );
+
+  if (!completeRes.ok) {
+    throw new Error(`team-chat upload-complete failed: ${completeRes.status}`);
+  }
+
+  const sendRes = await fetch(
+    `${serverUrl}/api/v1/plugins/team-chat/rpc/messages.send`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: "ch_general",
+        body: "tarballsmoketoken hello team",
+        attachmentIds: [attachmentId],
+      }),
+    },
+  );
+
+  if (!sendRes.ok) {
+    throw new Error(`team-chat messages.send failed: ${sendRes.status}`);
+  }
+
+  const searchRes = await fetch(
+    `${serverUrl}/api/v1/plugins/team-chat/rpc/search.messages`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "tarballsmoketoken" }),
+    },
+  );
+
+  if (!searchRes.ok) {
+    throw new Error(`team-chat search.messages failed: ${searchRes.status}`);
+  }
+
+  const searchBody = (await searchRes.json())?.result;
+
+  if (!searchBody?.results?.length) {
+    throw new Error(
+      "team-chat FTS5 search returned zero results in tarball smoke",
+    );
+  }
+
+  const downloadRes = await fetch(
+    `${serverUrl}/api/v1/plugins/team-chat/http/attachments/download?id=${encodeURIComponent(attachmentId)}`,
+  );
+
+  if (downloadRes.status !== 200) {
+    throw new Error(
+      `team-chat attachment download failed: ${downloadRes.status}`,
+    );
+  }
+
+  if (
+    downloadRes.headers.get("x-content-type-options") !== "nosniff" ||
+    downloadRes.headers.get("content-security-policy") !== "sandbox"
+  ) {
+    throw new Error(
+      "team-chat download missing nosniff/sandbox security headers",
+    );
+  }
 }
 
 async function smokeFullStackAttempt(binDir, sdkDir, attempt) {
@@ -1234,6 +1421,7 @@ async function smokeFullStackAttempt(binDir, sdkDir, attempt) {
       },
       label: "omnyo-app SDK status",
     });
+    await smokeTeamChatRoundTrip({ binDir, cliEnv, serverUrl });
   } finally {
     await waitForAllCleanup([
       stack === null ? undefined : stopManagedProcess(stack),

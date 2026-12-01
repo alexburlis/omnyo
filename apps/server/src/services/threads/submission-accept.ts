@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   findSubmissionReceipt,
   insertSubmissionReceipt,
+  LOCAL_OWNER_USER_ID,
   PrimaryWriteBusyError,
   readCoordinatorStoreId,
   runImmediateTransactionWithBusyWait,
@@ -40,6 +41,7 @@ const SUBMISSION_WRITE_BUSY_WAIT_MS = 125;
 interface AcceptSubmissionArgs {
   actor: InboxActor;
   launchedByThreadId: string | null;
+  ownerUserId?: string;
   request: SubmitRequest;
 }
 
@@ -72,16 +74,21 @@ export function readSubmissionContract(
   };
 }
 
-function submissionActorKey(actor: InboxActor): string {
+function submissionActorKey(actor: InboxActor, ownerUserId?: string): string {
+  const userPrefix =
+    ownerUserId === undefined || ownerUserId === LOCAL_OWNER_USER_ID
+      ? ""
+      : `user:${ownerUserId}:`;
+
   switch (actor.kind) {
     case "owner":
-      return "owner";
+      return userPrefix === "" ? "owner" : `${userPrefix}owner`;
     case "thread":
-      return `thread:${actor.threadId}`;
+      return `${userPrefix}thread:${actor.threadId}`;
     case "automation":
-      return `automation:${actor.automationId}`;
+      return `${userPrefix}automation:${actor.automationId}`;
     case "plugin":
-      return `plugin:${actor.pluginId}`;
+      return `${userPrefix}plugin:${actor.pluginId}`;
   }
 }
 
@@ -334,8 +341,10 @@ export async function acceptSubmission(
 
   assertDeclaredAttachments(request);
 
+  const ownerUserId = args.ownerUserId ?? LOCAL_OWNER_USER_ID;
+
   const key: SubmissionReceiptKey = {
-    actorKey: submissionActorKey(args.actor),
+    actorKey: submissionActorKey(args.actor, ownerUserId),
     submissionId: request.submissionId,
   };
 
@@ -349,7 +358,11 @@ export async function acceptSubmission(
   }
 
   if (request.action.kind === "thread-message") {
-    const thread = requirePublicThread(deps.db, request.action.threadId);
+    const thread = requirePublicThread(
+      deps.db,
+      request.action.threadId,
+      ownerUserId,
+    );
 
     await verifyDeclaredAttachments(deps, {
       projectId: thread.projectId,
@@ -408,6 +421,7 @@ export async function acceptSubmission(
     {
       ...threadRequest,
       actor: args.actor,
+      ownerUserId,
       ...(args.actor.kind === "plugin"
         ? { callerPluginId: args.actor.pluginId }
         : {}),

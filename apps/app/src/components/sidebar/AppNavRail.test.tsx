@@ -1129,4 +1129,65 @@ describe("AppNavRail", () => {
     ]);
     expect(screen.getByRole("button", { name: "New thread" })).toBeDefined();
   });
+
+  it("renders primary rail panels above projects without shifting project jumps and isolates badge crashes", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const spyError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      setPluginSlotRegistrations(
+        "team-chat",
+        registrationSet({
+          navPanels: [
+            {
+              id: "chat",
+              title: "Team Chat",
+              icon: "MessageSquare",
+              path: "chat",
+              component: () => null,
+              experimental_railPlacement: "primary",
+              experimental_useBadge: () => ({ count: 4 }),
+            },
+            {
+              id: "broken",
+              title: "Broken Badge",
+              icon: "Zap",
+              path: "broken",
+              component: () => null,
+              experimental_railPlacement: "primary",
+              experimental_useBadge: () => {
+                throw new Error("badge boom");
+              },
+            },
+          ],
+        }),
+      );
+      markPluginFrontendsSettled();
+      renderRail(THREAD_PATH);
+
+      expect(screen.getByRole("button", { name: "Team Chat" })).toBeDefined();
+      expect(
+        screen.getByTestId("primary-nav-badge-count-team-chat-chat")
+          .textContent,
+      ).toBe("4");
+      expect(
+        screen.getByRole("button", { name: "Broken Badge" }),
+      ).toBeDefined();
+
+      const scopeTargets = document.querySelectorAll(
+        "button[data-rail-scope-target]",
+      );
+
+      expect(
+        Array.from(scopeTargets).some(
+          (el) =>
+            el.getAttribute("aria-label") === "Team Chat" ||
+            el.getAttribute("aria-label") === "Broken Badge",
+        ),
+      ).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+      spyError.mockRestore();
+    }
+  });
 });

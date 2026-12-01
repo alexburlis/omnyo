@@ -11,6 +11,7 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../../errors.js";
+import { getRequestPrincipal } from "../../request-context.js";
 import type { AppDeps } from "../../types.js";
 import type { PluginService } from "../../services/plugins/plugin-service.js";
 import { toEnvironmentResponse } from "../../services/environments/environment-response.js";
@@ -101,7 +102,12 @@ export function registerThreadGetRoute(
 
   const routes = publicApiRoutes.threads;
   get(routes.get, async (context, query) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     const includes = parseThreadIncludes(query);
     const response = buildThreadResponse(deps, { includes, thread });
 

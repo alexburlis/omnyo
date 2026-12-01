@@ -94,7 +94,7 @@ it("publishes the packaged web version's files with an ETag that answers 304", a
     assetRoot: staticDir,
   });
 
-  const { app } = createApp(harness.deps, { staticDir });
+  const { app, tunnelProofToken } = createApp(harness.deps, { staticDir });
 
   try {
     const response = await app.request("/api/v1/system/web-assets");
@@ -118,7 +118,10 @@ it("publishes the packaged web version's files with an ETag that answers 304", a
     expect(unchanged.status).toBe(304);
 
     const machine = await app.request("/api/v1/system/web-assets", {
-      headers: { "x-omnyo-gate-auth": "machine" },
+      headers: {
+        "x-omnyo-gate-auth": "machine",
+        "x-omnyo-tunnel-proof": tunnelProofToken,
+      },
     });
 
     expect(machine.status).toBe(200);

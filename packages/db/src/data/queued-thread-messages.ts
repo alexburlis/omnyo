@@ -43,6 +43,7 @@ import type {
   DbTransaction,
 } from "../connection.js";
 import type { DbNotifier } from "../notifier.js";
+import { audienceForThread } from "./audience.js";
 import {
   dispatchedQueuedThreadMessages,
   environments,
@@ -55,6 +56,18 @@ import {
   createQueuedThreadMessageId,
 } from "../ids.js";
 import { createOrderKeyBetween } from "./order-keys.js";
+
+function notifyThreadQueueChanged(
+  db: DbQueryConnection,
+  notifier: DbNotifier,
+  threadId: string,
+): void {
+  notifier.notifyThread(
+    threadId,
+    ["queue-changed"],
+    audienceForThread(db, threadId),
+  );
+}
 
 export interface CreateQueuedThreadMessageInput {
   threadId: string;
@@ -833,7 +846,7 @@ export function createQueuedThreadMessage(
     { behavior: "immediate" },
   );
 
-  notifier.notifyThread(input.threadId, ["queue-changed"]);
+  notifyThreadQueueChanged(db, notifier, input.threadId);
 
   return row;
 }
@@ -978,7 +991,7 @@ export function updateQueuedThreadMessage(
   );
 
   if (result.kind === "updated") {
-    notifier.notifyThread(input.threadId, ["queue-changed"]);
+    notifyThreadQueueChanged(db, notifier, input.threadId);
   }
 
   return result;
@@ -1536,9 +1549,7 @@ export function claimQueuedThreadMessageGroup(
   );
 
   if (claimedQueuedMessages && claimedQueuedMessages.length > 0) {
-    notifier.notifyThread(claimedQueuedMessages[0]!.threadId, [
-      "queue-changed",
-    ]);
+    notifyThreadQueueChanged(db, notifier, claimedQueuedMessages[0]!.threadId);
   }
 
   return claimedQueuedMessages;
@@ -1595,7 +1606,7 @@ export function claimNextQueuedThreadMessageGroup(
   );
 
   if (claimedQueuedMessages && claimedQueuedMessages.length > 0) {
-    notifier.notifyThread(threadId, ["queue-changed"]);
+    notifyThreadQueueChanged(db, notifier, threadId);
   }
 
   return claimedQueuedMessages;
@@ -1775,7 +1786,7 @@ export function reorderQueuedThreadMessage({
   }
 
   if (result.kind === "reordered") {
-    notifier.notifyThread(threadId, ["queue-changed"]);
+    notifyThreadQueueChanged(db, notifier, threadId);
   }
 
   return result;
@@ -1800,7 +1811,7 @@ export function setQueuedThreadMessageGroupBoundary({
   );
 
   if (result.kind === "updated") {
-    notifier.notifyThread(threadId, ["queue-changed"]);
+    notifyThreadQueueChanged(db, notifier, threadId);
   }
 
   return result;
@@ -1877,7 +1888,7 @@ export function requeueClaimedQueuedThreadMessages(
   );
 
   if (queued) {
-    notifier.notifyThread(args.threadId, ["queue-changed"]);
+    notifyThreadQueueChanged(db, notifier, args.threadId);
   }
 
   return queued;
@@ -1897,7 +1908,7 @@ function releaseClaimsMatching(
 
   if (result.changes > 0) {
     for (const threadId of new Set(threadIds)) {
-      notifier.notifyThread(threadId, ["queue-changed"]);
+      notifyThreadQueueChanged(db, notifier, threadId);
     }
   }
 
@@ -2094,6 +2105,7 @@ function drainableQueuedThreadMessage() {
 }
 
 export interface ListQueuedThreadMessagesForApiArgs {
+  ownerUserId?: string;
   threadId?: string;
   waitHolder?: QueuedMessageWaitHolder;
 }
@@ -2102,6 +2114,31 @@ export function listQueuedThreadMessagesForApi(
   db: DbQueryConnection,
   args: ListQueuedThreadMessagesForApiArgs,
 ): QueuedThreadMessageRow[] {
+  if (args.ownerUserId !== undefined) {
+    return db
+      .select({ row: queuedThreadMessages })
+      .from(queuedThreadMessages)
+      .innerJoin(threads, eq(threads.id, queuedThreadMessages.threadId))
+      .where(
+        and(
+          liveQueuedThreadMessage(),
+          eq(threads.ownerUserId, args.ownerUserId),
+          ...(args.threadId === undefined
+            ? []
+            : [eq(queuedThreadMessages.threadId, args.threadId)]),
+          ...(args.waitHolder === undefined
+            ? []
+            : [eq(queuedThreadMessages.waitHolder, args.waitHolder)]),
+        ),
+      )
+      .orderBy(
+        asc(queuedThreadMessages.createdAt),
+        asc(queuedThreadMessages.id),
+      )
+      .all()
+      .map((entry) => entry.row);
+  }
+
   return db
     .select()
     .from(queuedThreadMessages)
@@ -2205,7 +2242,7 @@ export function setQueuedThreadMessageWaitingOn(
       .get() ?? null;
 
   if (updated) {
-    notifier.notifyThread(args.threadId, ["queue-changed"]);
+    notifyThreadQueueChanged(db, notifier, args.threadId);
   }
 
   return updated;
@@ -2264,7 +2301,7 @@ export function setQueuedThreadMessageFailureReason(
   );
 
   if (updated) {
-    notifier.notifyThread(args.threadId, ["queue-changed"]);
+    notifyThreadQueueChanged(db, notifier, args.threadId);
   }
 
   return updated;
@@ -2321,7 +2358,7 @@ export function clearQueuedThreadMessageWaitingOn(
       .get() ?? null;
 
   if (updated) {
-    notifier.notifyThread(args.threadId, ["queue-changed"]);
+    notifyThreadQueueChanged(db, notifier, args.threadId);
   }
 
   return updated;
@@ -2581,7 +2618,7 @@ export function deleteQueuedThreadMessage(
   );
 
   if (!deleted) return null;
-  notifier.notifyThread(deleted.row.threadId, ["queue-changed"]);
+  notifyThreadQueueChanged(db, notifier, deleted.row.threadId);
 
   return deleted;
 }
@@ -2660,7 +2697,7 @@ export function restoreDeletedQueuedThreadMessage(
   );
 
   if (result.kind === "restored") {
-    notifier.notifyThread(row.threadId, ["queue-changed"]);
+    notifyThreadQueueChanged(db, notifier, row.threadId);
   }
 
   return result;

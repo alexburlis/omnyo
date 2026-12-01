@@ -1640,6 +1640,32 @@ describe("RPC caller authorization", () => {
     expect(stub.requests).toEqual([]);
   });
 
+  it("refuses member callers on owner-only account auth RPCs", async () => {
+    const host = await loadAccount();
+
+    const asMember = {
+      experimental_caller: { kind: "client" as const },
+      experimental_callerUser: {
+        userId: "usr_member",
+        role: "member" as const,
+      },
+    };
+
+    for (const [method, input] of [
+      ["login.start", { baseUrl: stub.apexUrl }],
+      ["login.poll", { loginId: "login-1" }],
+      ["login.cancel", { loginId: "login-1" }],
+      ["redeemCode", { code: "ABCD-EFGH", baseUrl: stub.apexUrl }],
+      ["signOut", null],
+    ] as const) {
+      await expect(rpc(host, method, input, asMember), method).rejects.toThrow(
+        /requires owner privileges/u,
+      );
+    }
+
+    expect(stub.requests).toEqual([]);
+  });
+
   it("handles unknown login sessions, signed-out signOut, and JSON status output", async () => {
     const host = await loadAccount();
 

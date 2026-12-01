@@ -10,6 +10,7 @@ import {
   type PublicApiSchema,
 } from "@omnyo/server-contract";
 import { ApiError } from "../errors.js";
+import { getRequestPrincipal } from "../request-context.js";
 import { parseBoundedPositiveOptionalInteger } from "../services/lib/validation.js";
 import {
   decodePromptHistoryCursor,
@@ -45,6 +46,12 @@ export function registerPromptHistoryRoutes(app: Hono, deps: AppDeps): void {
       }
     }
 
-    return context.json(listPromptHistory(deps, { before, limit }));
+    return context.json(
+      listPromptHistory(deps, {
+        before,
+        limit,
+        ownerUserId: getRequestPrincipal(context).userId,
+      }),
+    );
   });
 }

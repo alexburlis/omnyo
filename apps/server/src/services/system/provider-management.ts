@@ -7,6 +7,7 @@ import {
 import type { SystemProviderCatalogEntry } from "@omnyo/server-contract";
 import type { ServerAppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { OWNER_AUDIENCE } from "../../ws/audience.js";
 import type { PluginService } from "../plugins/plugin-service.js";
 
 export function providerManagementCatalog(
@@ -90,7 +91,7 @@ export async function setProviderEnabled(
     setAppSettings(deps.db, { ...current, defaultProviderId: null });
   }
 
-  deps.hub.notifySystem(["config-changed"]);
+  deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
   return providerManagementCatalog(deps, plugins);
 }

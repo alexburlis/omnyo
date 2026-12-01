@@ -15,6 +15,8 @@ import type {
 import type { DbNotifier } from "../notifier.js";
 import { environments, hosts } from "../schema.js";
 import { createHostId } from "../ids.js";
+import { audienceForUser } from "./audience.js";
+import { LOCAL_OWNER_USER_ID } from "./team.js";
 
 export type HostRow = typeof hosts.$inferSelect;
 
@@ -26,6 +28,8 @@ export interface UpsertHostInput {
   name: string;
   type?: HostType;
   destroyedAt?: number | null;
+  ownerUserId?: string;
+  executionEnabled?: number;
 }
 
 export interface UpdateHostInput {
@@ -67,6 +71,8 @@ function notifyHostMutation(
     return;
   }
 
+  const hostAudience = audienceForUser(next.ownerUserId);
+
   if (
     resolveEnvironmentHostLifecycle(previous) !==
     resolveEnvironmentHostLifecycle(next)
@@ -76,7 +82,11 @@ function notifyHostMutation(
       .from(environments)
       .where(eq(environments.hostId, next.id))
       .all()) {
-      notifier.notifyEnvironment(environment.id, ["status-changed"]);
+      notifier.notifyEnvironment(
+        environment.id,
+        ["status-changed"],
+        hostAudience,
+      );
     }
   }
 
@@ -86,7 +96,7 @@ function notifyHostMutation(
     return;
   }
 
-  notifier.notifyHost(next.id, [hostChange]);
+  notifier.notifyHost(next.id, [hostChange], hostAudience);
 }
 
 function getHostConnectionChange(
@@ -138,6 +148,8 @@ export function upsertHost(
 
     return updated;
   } else {
+    const ownerUserId = input.ownerUserId ?? LOCAL_OWNER_USER_ID;
+
     const row = db
       .insert(hosts)
       .values({
@@ -157,13 +169,17 @@ export function upsertHost(
         destroyedAt: input.destroyedAt ?? null,
         lastSeenAt: null,
         lastRejectedProtocolVersion: null,
+        ownerUserId,
+        ...(input.executionEnabled === undefined
+          ? {}
+          : { executionEnabled: input.executionEnabled }),
         createdAt: now,
         updatedAt: now,
       })
       .returning()
       .get();
 
-    notifier.notifyHost(id, ["host-connected"]);
+    notifier.notifyHost(id, ["host-connected"], audienceForUser(ownerUserId));
 
     return row;
   }
@@ -221,7 +237,11 @@ export function listHosts(db: DbConnection) {
 
 export function listPublicHosts(
   db: DbConnection,
-  options?: { includeCreating?: boolean; type?: HostType },
+  options?: {
+    includeCreating?: boolean;
+    ownerUserId?: string;
+    type?: HostType;
+  },
 ) {
   return db
     .select()
@@ -229,6 +249,9 @@ export function listPublicHosts(
     .where(
       and(
         isNull(hosts.destroyedAt),
+        ...(options?.ownerUserId
+          ? [eq(hosts.ownerUserId, options.ownerUserId)]
+          : []),
         ...(options?.includeCreating ? [] : [ne(hosts.phase, "creating")]),
         ...(options?.type ? [eq(hosts.type, options.type)] : []),
       ),

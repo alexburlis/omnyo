@@ -11,6 +11,7 @@ import {
   cancelPreparingMachinePause,
   isMachineWaitingForExecution,
 } from "../machines/lifecycle.js";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   deleteClaimedQueuedThreadMessageBatchInTransaction,
   getEnvironment,
@@ -19,6 +20,7 @@ import {
   getThread,
   isThreadQueueAutoSendPaused,
   listRunningThreads,
+  threads,
   type ClaimedQueuedThreadMessageRow,
   type RunningThreadRow,
 } from "@omnyo/db";
@@ -45,6 +47,7 @@ import type {
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   admitDispatch,
   claimRetryForRequest,
@@ -222,12 +225,36 @@ export function threadTargetHostId(
 
 export function listRunningThreadsWithIntendedHosts(
   deps: Pick<LoggedPendingInteractionWorkSessionDeps, "db">,
+  ownerUserId?: string,
 ): RunningThreadRow[] {
-  return listRunningThreads(deps.db).map((row) =>
+  const rows = listRunningThreads(deps.db).map((row) =>
     row.hostId !== null
       ? row
       : { ...row, hostId: intendedThreadHostId(deps, row.id) },
   );
+
+  if (ownerUserId === undefined || rows.length === 0) {
+    return rows;
+  }
+
+  const ownedThreadIds = new Set(
+    deps.db
+      .select({ id: threads.id })
+      .from(threads)
+      .where(
+        and(
+          inArray(
+            threads.id,
+            rows.map((row) => row.id),
+          ),
+          eq(threads.ownerUserId, ownerUserId),
+        ),
+      )
+      .all()
+      .map((row) => row.id),
+  );
+
+  return rows.filter((row) => ownedThreadIds.has(row.id));
 }
 
 export type DispatchAttemptSource =
@@ -359,7 +386,7 @@ async function runDispatchAttempt(
   }
 
   ensureThreadIsWritable(thread, true);
-  assertThreadHostAcceptsWork(deps.db, thread);
+  assertThreadHostAcceptsWork(deps.db, thread, deps.config);
 
   if (
     payload.mode === "queue-if-active" &&
@@ -379,6 +406,7 @@ async function runDispatchAttempt(
       input: payload.input,
       projectId: thread.projectId,
       hostId: threadTargetHostId(deps, thread),
+      ownerUserId: getThread(deps.db, thread.id)?.ownerUserId,
     });
 
     payload = { ...payload, input };
@@ -976,7 +1004,11 @@ function consumeClaimedRows({
     throw createQueuedMessageClaimLostError();
   }
 
-  notifications.notifyThread(threadId, ["queue-changed"]);
+  notifications.notifyThread(
+    threadId,
+    ["queue-changed"],
+    audienceForThread(tx, threadId),
+  );
 }
 
 interface AdmitPendingThreadArgs {
@@ -1110,6 +1142,7 @@ async function admitPendingThread(
   deps.hub.notifyThread(
     startingThread.id,
     ["status-changed"],
+    audienceForThread(deps.db, startingThread.id),
     buildThreadStatusChangeMetadata(deps, startingThread),
   );
 

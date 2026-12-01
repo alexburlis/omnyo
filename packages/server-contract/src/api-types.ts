@@ -33,3 +33,5 @@ export * from "./api/previews.js";
 export * from "./api/boot.js";
 
 export * from "./api/web-assets.js";
+
+export * from "./api/team.js";

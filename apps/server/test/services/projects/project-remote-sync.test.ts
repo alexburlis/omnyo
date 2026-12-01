@@ -1,5 +1,6 @@
 import { getProject, setProjectGitRemoteUrlIfMissing } from "@omnyo/db";
 import { describe, expect, it, vi } from "vitest";
+import { OWNER_AUDIENCE } from "../../../src/ws/audience.js";
 import { installProjectRemoteSync } from "../../../src/services/projects/project-remote-sync.js";
 import { registerHostRpcResponder } from "../../helpers/host-rpc.js";
 import { seedHostSession, seedProjectWithSource } from "../../helpers/seed.js";
@@ -51,7 +52,7 @@ describe("project remote sync", () => {
         const sync = installProjectRemoteSync(harness.deps);
 
         try {
-          harness.hub.notifyHost(host.id, ["host-connected"]);
+          harness.hub.notifyHost(host.id, ["host-connected"], OWNER_AUDIENCE);
 
           await vi.waitFor(() => {
             expect(

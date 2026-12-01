@@ -9,6 +9,7 @@ import type {
 } from "@omnyo/domain";
 import { getThread, type EnvironmentRow } from "@omnyo/db";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { audienceForUser } from "../../ws/audience.js";
 import type { BufferedTransaction } from "../lib/notification-buffer.js";
 import {
   goneThreadEnvironmentDetails,
@@ -113,6 +114,7 @@ export async function dispatchTurnDuringReprovision(
       args.deps.hub.notifyThread(
         args.thread.id,
         ["status-changed"],
+        audienceForUser(startingThread.ownerUserId),
         buildThreadStatusChangeMetadata(args.deps, startingThread),
       );
     }

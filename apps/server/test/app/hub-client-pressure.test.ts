@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NotificationHub } from "../../src/ws/hub.js";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
 
 describe("NotificationHub client pressure", () => {
@@ -12,17 +13,17 @@ describe("NotificationHub client pressure", () => {
     [
       "thread-detail",
       (hub: NotificationHub) =>
-        hub.notifyThread("thread-1", ["events-appended"]),
+        hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE),
     ],
     [
       "thread-list",
       (hub: NotificationHub) =>
-        hub.notifyThread("thread-1", ["events-appended"]),
+        hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE),
     ],
     [
       "project",
       (hub: NotificationHub) =>
-        hub.notifyProject("project-1", ["threads-changed"]),
+        hub.notifyProject("project-1", ["threads-changed"], OWNER_AUDIENCE),
     ],
     [
       "thread-open",
@@ -30,6 +31,7 @@ describe("NotificationHub client pressure", () => {
         hub.notifyThreadOpen(
           { projectId: "project-1", threadId: "thread-1" },
           { split: "replace", file: null },
+          OWNER_AUDIENCE,
         ),
     ],
     [
@@ -38,12 +40,18 @@ describe("NotificationHub client pressure", () => {
         hub.notifyThreadPaneAction(
           { projectId: "project-1", threadId: "thread-1" },
           "maximize",
+          OWNER_AUDIENCE,
         ),
     ],
     [
       "plugin-signal",
       (hub: NotificationHub) =>
-        hub.notifyPluginSignal("plugin-1", "updates", { ready: true }),
+        hub.notifyPluginSignal(
+          "plugin-1",
+          "updates",
+          { ready: true },
+          OWNER_AUDIENCE,
+        ),
     ],
   ] as const)(
     "disconnects a slow %s client without delaying healthy clients",
@@ -111,9 +119,9 @@ describe("NotificationHub client pressure", () => {
 
       hub.registerClient(socket);
 
-      expect(hub.notifyPluginSignal("plugin-1", "updates", value)).toBe(
-        overflow === 0 ? 1 : 0,
-      );
+      expect(
+        hub.notifyPluginSignal("plugin-1", "updates", value, OWNER_AUDIENCE),
+      ).toBe(overflow === 0 ? 1 : 0);
       expect(socket.messages).toEqual(overflow === 0 ? [payload] : []);
       expect(socket.closed).toEqual(
         overflow === 0 ? [] : [{ code: 1013, reason: "client-backpressure" }],
@@ -137,14 +145,16 @@ describe("NotificationHub client pressure", () => {
       hub.subscribe(socket, { kind: "project-list" });
 
     expect(() =>
-      hub.notifyProject("project-1", ["threads-changed"]),
+      hub.notifyProject("project-1", ["threads-changed"], OWNER_AUDIENCE),
     ).not.toThrow();
     expect(broken.closed).toEqual([
       { code: 1013, reason: "client-send-failed" },
     ]);
-    hub.notifyProject("project-1", ["threads-changed"]);
+    hub.notifyProject("project-1", ["threads-changed"], OWNER_AUDIENCE);
     expect(broken.send).toHaveBeenCalledTimes(1);
     expect(healthy.messages).toHaveLength(2);
-    expect(hub.notifyPluginSignal("plugin-1", "updates", null)).toBe(1);
+    expect(
+      hub.notifyPluginSignal("plugin-1", "updates", null, OWNER_AUDIENCE),
+    ).toBe(1);
   });
 });

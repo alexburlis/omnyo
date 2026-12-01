@@ -81,22 +81,30 @@ export function offlinePage(
   headers: Record<string, string>,
 ): Response {
   const heading =
-    kind === "machine" ? "This machine is offline" : "Your Omnyo is offline";
+    kind === "machine" ? "This machine is offline" : "Team server is offline";
 
   const lastSeen =
     lastSeenAt === null ? "" : `Last seen ${relativeTime(lastSeenAt, now)}. `;
 
   return gatePage(
     `<h1>${heading}</h1>
-<p>${lastSeen}Usually the computer is asleep or Omnyo isn't running. This page retries on its own.</p>`,
+<p>${lastSeen}The computer running this Omnyo server may be asleep or disconnected. This page retries on its own.</p>`,
     { status: 503, refreshSeconds: 10, headers },
   );
 }
 
-export function notYourServerPage(label: string): Response {
+export function notYourServerPage(
+  label: string,
+  dashboardUrl?: string,
+): Response {
+  const action =
+    dashboardUrl === undefined
+      ? ""
+      : `\n<a class="btn primary" href="${escapeHtml(dashboardUrl)}">Switch account</a>`;
+
   return gatePage(
-    `<h1>This isn't your server</h1>
-<p><code>${escapeHtml(label)}</code> belongs to another account. Sign in with the account that owns it.</p>`,
+    `<h1>You don't have access</h1>
+<p><code>${escapeHtml(label)}</code> isn't available to this GitHub account. Sign in with the account that owns or joined it.</p>${action}`,
     { status: 403 },
   );
 }

@@ -2253,6 +2253,46 @@ describe("CommandPalette", () => {
     await waitFor(() => expect(testState.calls).toEqual(["plugin-ran"]));
   });
 
+  it("merges dynamic experimental_registerPaletteProvider items without render loops", async () => {
+    setPluginSlotRegistrations(
+      "team-chat",
+      makePluginRegistrationSet({
+        paletteProviders: [
+          {
+            id: "channels",
+            useItems: (query) => {
+              const all = [
+                {
+                  id: "ch-zxchannel",
+                  title: "#zxchannel",
+                  subtitle: "Public channel",
+                  section: "Team Chat",
+                  badgeCount: 2,
+                  keywords: ["team", "chat"],
+                  run: () => {
+                    testState.calls.push(`jump:${query}`);
+                  },
+                },
+              ];
+
+              return all.filter((item) =>
+                item.title.toLowerCase().includes(query.toLowerCase()),
+              );
+            },
+          },
+        ],
+      }),
+    );
+
+    renderPalette();
+    expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
+    typeQuery("zxch");
+    await waitFor(() => expect(optionTitles()).toHaveLength(1));
+    expect(optionTitles()?.[0]).toContain("#zxchannel");
+    pressKey("Enter");
+    await waitFor(() => expect(testState.calls).toEqual(["jump:zxch"]));
+  });
+
   it("says so when nothing matches", async () => {
     renderPalette();
     expect((await openCommandsAndWait()).defaultPrevented).toBe(true);

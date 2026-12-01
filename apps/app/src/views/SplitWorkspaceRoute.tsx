@@ -8,6 +8,7 @@ import { holdsPluginDetailPane } from "@/lib/split-layout/openPaneContentInSplit
 import "@omnyo/shared-ui/icon-extended";
 import {
   APP_ROOT_ROUTE_PATH,
+  getSettingsRoutePath,
   LEGACY_PROJECT_COMPOSE_ROUTE_PATH,
   PLUGIN_DETAIL_ROUTE_PATH,
   PLUGIN_PANEL_ROUTE_PATH,
@@ -22,6 +23,12 @@ import { useRouteState } from "@/hooks/useRouteState";
 import { LegacyProjectComposeRedirect } from "./LegacyProjectComposeRedirect";
 import { SplitThreadArea } from "./thread-detail/SplitThreadArea";
 import { LazyPluginsView } from "./ToolsViewSplits";
+import {
+  TEAM_CHAT_PLUGIN_ID,
+  TEAM_CHAT_ROUTE_PATH,
+  useIsChatOnlyMember,
+} from "@/lib/team";
+import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 
 disableGlobalCursorStyles();
 
@@ -29,6 +36,15 @@ const ROOT_COMPOSE_CONTENT = { kind: "new-thread" } as const;
 
 export default function SplitWorkspaceRoute() {
   const location = useLocation();
+  const isChatOnlyMember = useIsChatOnlyMember();
+  const pluginListQuery = usePluginList({ enabled: true });
+
+  const teamChatDisabled =
+    pluginListQuery.data !== undefined &&
+    !pluginListQuery.data.plugins.some(
+      (plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID && plugin.enabled,
+    );
+
   const { navPanels } = usePluginSlots();
   const { projectId, threadId, isThreadView } = useRouteState();
   const pluginMatch = matchPath(PLUGIN_PANEL_ROUTE_PATH, location.pathname);
@@ -105,6 +121,24 @@ export default function SplitWorkspaceRoute() {
 
   if (legacyProjectId) {
     return <LegacyProjectComposeRedirect projectId={legacyProjectId} />;
+  }
+
+  if (
+    isChatOnlyMember &&
+    (routeContent === null ||
+      routeContent.kind === "new-thread" ||
+      routeContent.kind === "thread")
+  ) {
+    return (
+      <Navigate
+        to={
+          teamChatDisabled
+            ? getSettingsRoutePath("machines")
+            : TEAM_CHAT_ROUTE_PATH
+        }
+        replace
+      />
+    );
   }
 
   if (routeContent === null) {

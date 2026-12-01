@@ -7,11 +7,13 @@ import {
   type TunnelConnectedLookup,
 } from "../connect-db/index.js";
 import { type DeviceIdentity, deviceBelongsToServer } from "../gate/resolve.js";
+import { listActiveMemberServers } from "../team/server-team.js";
 
 export interface AccountServerListing {
   handle: string;
   name: string;
   live: boolean;
+  role?: "member";
 }
 
 export async function listAccountServers(
@@ -45,7 +47,7 @@ export async function listAccountServers(
       }),
   );
 
-  return Promise.all(
+  const listings: AccountServerListing[] = await Promise.all(
     rows.map(async (row) => {
       const handle = row.subdomain;
       const trimmed = row.name.trim();
@@ -61,7 +63,29 @@ export async function listAccountServers(
             tunnelConnected === null ? null : await tunnelConnected(handle),
         });
 
-      return { handle, name: trimmed.length > 0 ? trimmed : handle, live };
+      return {
+        handle,
+        name: trimmed.length > 0 ? trimmed : handle,
+        live,
+      };
     }),
   );
+
+  if (device === null || device.boundServerId !== null) {
+    const memberServers = await listActiveMemberServers(
+      db,
+      userId,
+      now,
+      tunnelConnected,
+      device === null ? null : device.boundServerId,
+    );
+
+    const seen = new Set(listings.map((s) => s.handle));
+
+    for (const srv of memberServers) {
+      if (!seen.has(srv.handle)) listings.push(srv);
+    }
+  }
+
+  return listings;
 }

@@ -65,6 +65,9 @@ import {
   NavRailNewThreadButton,
   type NavRailCustomizeState,
 } from "./AppNavRail";
+import { useIsChatOnlyMember, useTeamMe } from "@/lib/team";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { Button } from "@omnyo/shared-ui/button";
 
 const EMPTY_UNREAD_IDS: ReadonlySet<string> = new Set();
 
@@ -89,6 +92,20 @@ interface AppSidebarProps {
   railFooter: ReactNode;
 }
 
+function addComputerDismissedKey(userId: string): string {
+  return `omnyo:dismiss-add-computer-card:${userId}`;
+}
+
+function readAddComputerCardDismissed(userId: string | undefined): boolean {
+  if (!userId) return false;
+
+  try {
+    return window.localStorage.getItem(addComputerDismissedKey(userId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function AppSidebar({
   onResizeMouseDown,
   isResizing,
@@ -97,6 +114,19 @@ export function AppSidebar({
   alternateBody,
   railFooter,
 }: AppSidebarProps) {
+  const isChatOnlyMember = useIsChatOnlyMember();
+  const { data: teamMe, isLoading: teamMeLoading } = useTeamMe();
+
+  const showOwnerBadges =
+    teamMe?.role !== "member" && !(teamMe === undefined && teamMeLoading);
+
+  const [addComputerDismissed, setAddComputerDismissed] = useState(() =>
+    readAddComputerCardDismissed(teamMe?.userId),
+  );
+
+  useEffect(() => {
+    setAddComputerDismissed(readAddComputerCardDismissed(teamMe?.userId));
+  }, [teamMe?.userId]);
   const threadListReplacement = useThreadListReplacement();
   const { threadId: activeThreadId } = useRouteState();
   const navigate = useNavigate();
@@ -268,30 +298,88 @@ export function AppSidebar({
       <SidebarTopReserveRow
         testId="app-sidebar-top-reserve-row"
         headerSlot={
-          <div
-            data-testid="nav-rail-header"
-            data-sidebar-header-slot=""
-            className="flex h-full min-w-0 flex-1 items-center"
-          >
-            <NavRailNewThreadButton />
-          </div>
+          isChatOnlyMember ? null : (
+            <div
+              data-testid="nav-rail-header"
+              data-sidebar-header-slot=""
+              className="flex h-full min-w-0 flex-1 items-center"
+            >
+              <NavRailNewThreadButton />
+            </div>
+          )
         }
       />
-      <PluginSidebarEntry />
+      {isChatOnlyMember ? null : <PluginSidebarEntry />}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <SidebarContent ref={scrollRef}>
-          <ThreadActionSurfaceVisibility visible={isThreadListVisible}>
-            <PluginThreadList
-              replacement={threadListReplacement}
-              onNavigate={closeOnMobile}
+        {isChatOnlyMember ? (
+          <SidebarContent ref={scrollRef}>
+            {addComputerDismissed ? null : (
+              <div
+                data-testid="member-add-computer-card"
+                className="m-2 rounded-lg border border-border bg-card/70 p-3 text-xs text-muted-foreground"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-medium text-foreground">
+                    Add your computer to run agents
+                  </p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-5 shrink-0"
+                    aria-label="Dismiss add computer card"
+                    onClick={() => {
+                      setAddComputerDismissed(true);
+
+                      if (!teamMe?.userId) return;
+
+                      try {
+                        window.localStorage.setItem(
+                          addComputerDismissedKey(teamMe.userId),
+                          "1",
+                        );
+                      } catch {}
+                    }}
+                  >
+                    <Icon name="X" className="size-3.5" aria-hidden />
+                  </Button>
+                </div>
+                <p className="mt-1 leading-relaxed">
+                  Team Chat runs on your team&apos;s server. Connect your own
+                  computer to run private agent threads and local workspaces.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="mt-2.5 h-7 w-full text-xs"
+                  onClick={() => {
+                    void navigate("/settings/machines");
+                    closeOnMobile();
+                  }}
+                >
+                  Add computer
+                </Button>
+              </div>
+            )}
+          </SidebarContent>
+        ) : (
+          <>
+            <SidebarContent ref={scrollRef}>
+              <ThreadActionSurfaceVisibility visible={isThreadListVisible}>
+                <PluginThreadList
+                  replacement={threadListReplacement}
+                  onNavigate={closeOnMobile}
+                />
+              </ThreadActionSurfaceVisibility>
+            </SidebarContent>
+            <SidebarUnreadNavigation
+              scrollRef={scrollRef}
+              unreadIds={unreadIds}
+              enabled={isThreadListVisible}
             />
-          </ThreadActionSurfaceVisibility>
-        </SidebarContent>
-        <SidebarUnreadNavigation
-          scrollRef={scrollRef}
-          unreadIds={unreadIds}
-          enabled={isThreadListVisible}
-        />
+          </>
+        )}
       </div>
       {isCompactViewport ? (
         <div
@@ -374,11 +462,15 @@ export function AppSidebar({
                     builtInActions={builtInFooterActions}
                     collapsed
                   />
-                  <SidebarPluginAttentionGlyph
-                    className={SIDEBAR_FOOTER_ACTION_CLASS}
-                    onNavigate={closeOnMobile}
-                  />
-                  <SidebarUpdatesBadge onNavigate={closeOnMobile} />
+                  {showOwnerBadges ? (
+                    <>
+                      <SidebarPluginAttentionGlyph
+                        className={SIDEBAR_FOOTER_ACTION_CLASS}
+                        onNavigate={closeOnMobile}
+                      />
+                      <SidebarUpdatesBadge onNavigate={closeOnMobile} />
+                    </>
+                  ) : null}
                 </SidebarMenu>
               </MobileBottomRail>
             ) : null}

@@ -56,14 +56,18 @@ async function pluginRequest(
   path: string,
   body?: unknown,
 ): Promise<Response> {
-  return await world.harness.app.request(`/api/v1${path}`, {
-    method,
-    headers: {
-      "content-type": "application/json",
-      [INBOX_CALLER_PLUGIN_HEADER]: "pursue",
+  return await world.harness.app.request(
+    `/api/v1${path}`,
+    {
+      method,
+      headers: {
+        "content-type": "application/json",
+        [INBOX_CALLER_PLUGIN_HEADER]: "pursue",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+    { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+  );
 }
 
 async function startGoal(world: InboxWorld, chat: Thread): Promise<string> {

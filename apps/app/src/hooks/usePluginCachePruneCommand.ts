@@ -3,8 +3,12 @@ import { appToast } from "@/components/ui/app-toast";
 import { formatByteSize } from "@/lib/format-byte-size";
 import { prunePluginCache } from "@/hooks/queries/plugin-settings-queries";
 
-export function usePluginCachePruneCommand(): void {
+export function usePluginCachePruneCommand(options?: {
+  enabled?: boolean;
+}): void {
+  const enabledCommand = options?.enabled ?? true;
   useAppCommandHandler("plugins.pruneCache", () => {
+    if (!enabledCommand) return false;
     void prunePluginCache(fetch).then(
       (result) => {
         appToast.success(

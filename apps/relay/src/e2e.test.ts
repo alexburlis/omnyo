@@ -525,7 +525,7 @@ describe("relay end to end", () => {
     });
 
     expect(refused.status).toBe(403);
-    expect(refused.body).toContain("isn't your server");
+    expect(refused.body).toContain("You don't have access");
     expect(originSeen.length).toBe(before);
 
     const direct = await stranger.fetch(`${tenantOrigin(OWNER_HANDLE)}/`);

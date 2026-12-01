@@ -190,6 +190,7 @@ export const timelineWorkerRequestSchema = z.discriminatedUnion("kind", [
     id: z.string(),
     query: z.string(),
     limitPerGroup: z.number().int().positive(),
+    ownerUserId: z.string().min(1).optional(),
   }),
 ]);
 

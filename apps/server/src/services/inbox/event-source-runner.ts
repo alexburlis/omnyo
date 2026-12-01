@@ -11,6 +11,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { invokePluginEventSource } from "../plugins/plugin-event-source-registry.js";
 import { writeReceipt } from "./engine.js";
 import {
@@ -399,7 +400,8 @@ export async function runEventSourcePoll(
     changed.map((id) => inboxRootOf(deps.db, id)?.id ?? id),
   );
 
-  for (const id of roots) deps.hub.notifyThread(id, ["work-changed"]);
+  for (const id of roots)
+    deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
 }
 
 export function listEventSourceViews(

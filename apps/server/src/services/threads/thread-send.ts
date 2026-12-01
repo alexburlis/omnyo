@@ -30,6 +30,7 @@ import type {
   LoggedPendingInteractionWorkSessionDeps,
 } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   addRequestIdToTurnSubmitCommandPayload,
   buildExecutionOptions,
@@ -659,6 +660,7 @@ async function sendThreadMessageWithoutContextClear(
     input: unpreparedInput,
     projectId: thread.projectId,
     hostId: threadTargetHostId(deps, thread),
+    ownerUserId: getThread(deps.db, thread.id)?.ownerUserId,
   });
 
   const resolvedByInput = new Map(
@@ -870,6 +872,7 @@ async function sendThreadMessageWithoutContextClear(
     deps.hub.notifyThread(
       thread.id,
       queuedRequest.request.notificationChanges,
+      audienceForThread(deps.db, thread.id),
       queuedRequest.request.notificationMetadata,
     );
 
@@ -900,6 +903,7 @@ async function sendThreadMessageWithoutContextClear(
       deps.hub.notifyThread(
         thread.id,
         ["status-changed"],
+        audienceForThread(deps.db, thread.id),
         buildThreadStatusChangeMetadata(deps, queuedRequest.activeThread),
       );
     }
@@ -967,6 +971,7 @@ async function sendThreadMessageWithoutContextClear(
   deps.hub.notifyThread(
     thread.id,
     queuedRequest.request.notificationChanges,
+    audienceForThread(deps.db, thread.id),
     queuedRequest.request.notificationMetadata,
   );
   trackInFlightTurnRequest(thread.id);

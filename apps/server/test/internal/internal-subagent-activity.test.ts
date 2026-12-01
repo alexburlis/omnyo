@@ -285,7 +285,7 @@ function backgroundActivityFlags(
   notifyThread: MockInstance<NotificationHub["notifyThread"]>,
 ): (boolean | undefined)[] {
   return notifyThread.mock.calls.map(
-    ([, , metadata]) => metadata?.backgroundActivityChanged,
+    ([, , , metadata]) => metadata?.backgroundActivityChanged,
   );
 }
 

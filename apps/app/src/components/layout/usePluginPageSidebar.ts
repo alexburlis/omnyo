@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { matchPath, useLocation } from "react-router-dom";
+import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import { PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
 
 export function usePluginPageSidebar(
@@ -7,11 +8,25 @@ export function usePluginPageSidebar(
   setAppOpen: (open: boolean) => void,
 ): [boolean, (open: boolean) => void] {
   const { pathname } = useLocation();
+  const navPanelChrome = usePluginNavPanelChrome();
 
   const panel = matchPath(PLUGIN_PANEL_ROUTE_PATH, pathname);
 
+  const panelEntry = panel
+    ? navPanelChrome.find(
+        (candidate) =>
+          candidate.chrome.pluginId === panel.params.pluginId &&
+          candidate.chrome.path === panel.params.panelPath,
+      )
+    : undefined;
+
+  const hasCustomSidebar =
+    panelEntry?.panel?.experimental_sidebar !== undefined ||
+    panelEntry?.chrome.hasSidebar === true;
+
   const keepsSidebar =
-    panel?.params.pluginId === "canvas" && panel.params.panelPath === "p";
+    (panel?.params.pluginId === "canvas" && panel.params.panelPath === "p") ||
+    hasCustomSidebar;
 
   const pluginPagePath = panel && !keepsSidebar ? pathname : null;
 

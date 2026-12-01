@@ -48,10 +48,20 @@ export function attachmentUnavailable(path: string): ProjectAttachmentError {
 
 export function recordProjectAttachment(
   db: DbQueryConnection,
-  input: Omit<ProjectAttachmentRow, "id" | "deletionClaimedAt">,
+  input: Omit<
+    ProjectAttachmentRow,
+    "id" | "deletionClaimedAt" | "ownerUserId"
+  > & {
+    ownerUserId?: string;
+  },
 ): ProjectAttachmentRow {
   db.insert(projectAttachments)
-    .values({ ...input, id: randomUUID(), deletionClaimedAt: null })
+    .values({
+      ...input,
+      id: randomUUID(),
+      deletionClaimedAt: null,
+      ownerUserId: input.ownerUserId ?? "local-owner",
+    })
     .onConflictDoNothing({
       target: [projectAttachments.projectId, projectAttachments.storedPath],
     })

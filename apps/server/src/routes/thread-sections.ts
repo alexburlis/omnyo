@@ -13,6 +13,7 @@ import {
 import type { Hono } from "hono";
 import type { AppDeps } from "../types.js";
 import { ApiError } from "../errors.js";
+import { getRequestPrincipal } from "../request-context.js";
 
 function requireSectionName(name: string): string {
   const normalized = normalizeThreadSectionName(name);
@@ -32,6 +33,20 @@ function throwDuplicateSectionName(): never {
   );
 }
 
+export function toPublicThreadSection(row: {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+}) {
+  return {
+    id: row.id,
+    name: row.name,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
 export function registerThreadSectionRoutes(app: Hono, deps: AppDeps): void {
   const { del, get, patch, post } = typedRoutes<PublicApiSchema>(app, {
     onValidationError: (msg) => new ApiError(400, "invalid_request", msg),
@@ -39,24 +54,32 @@ export function registerThreadSectionRoutes(app: Hono, deps: AppDeps): void {
 
   const routes = publicApiRoutes.threadSections;
 
-  get(routes.list, (context) => context.json(listThreadSections(deps.db)));
+  get(routes.list, (context) =>
+    context.json(
+      listThreadSections(deps.db, getRequestPrincipal(context).userId).map(
+        toPublicThreadSection,
+      ),
+    ),
+  );
 
   post(routes.create, (context, payload) => {
     const result = createThreadSection(deps.db, deps.hub, {
       name: requireSectionName(payload.name),
+      ownerUserId: getRequestPrincipal(context).userId,
     });
 
     if (result.status === "duplicate") {
       throwDuplicateSectionName();
     }
 
-    return context.json(result.section, 201);
+    return context.json(toPublicThreadSection(result.section), 201);
   });
 
   patch(routes.update, (context, payload) => {
     const result = renameThreadSection(deps.db, deps.hub, {
       id: payload.id,
       name: requireSectionName(payload.name),
+      ownerUserId: getRequestPrincipal(context).userId,
     });
 
     if (result.status === "not_found") {
@@ -71,7 +94,10 @@ export function registerThreadSectionRoutes(app: Hono, deps: AppDeps): void {
   });
 
   del(routes.delete, (context, payload) => {
-    const result = deleteThreadSection(deps.db, deps.hub, { id: payload.id });
+    const result = deleteThreadSection(deps.db, deps.hub, {
+      id: payload.id,
+      ownerUserId: getRequestPrincipal(context).userId,
+    });
 
     if (!result) {
       throw new ApiError(404, "section_not_found", "Section not found");

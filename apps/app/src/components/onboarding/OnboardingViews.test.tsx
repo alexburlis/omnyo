@@ -159,6 +159,49 @@ describe("DevicesStep", () => {
     expect(screen.getByText("Open Omnyo from any browser")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Set up" })).toBeTruthy();
   });
+
+  it("shows inline optional team invite setup when Connect is enabled and updates copy once shared", () => {
+    const onEnableTeamChatAndInvite = vi.fn();
+    const onCopyInviteUrl = vi.fn();
+
+    render(
+      <DevicesStep
+        connect={{ status: "on", url: "https://team.omnyo.link" }}
+        connectSetup={null}
+        connectSetupOpen={false}
+        otherMachineCount={0}
+        team={{
+          workspaceName: "Acme",
+          hasTeam: true,
+          teamChatEnabled: false,
+          inviteUrl: "https://omnyo.link/join/abc123",
+          busy: false,
+          error: null,
+          onWorkspaceNameChange: vi.fn(),
+          onEnableTeamChatAndInvite,
+          onCopyInviteUrl,
+        }}
+        onToggleConnectSetup={vi.fn()}
+        onCopyConnectUrl={vi.fn()}
+        onAddMachine={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "Omnyo connect gives your team a shared address for this server.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Invite your team (optional)")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enable Team Chat & create invite" }),
+    );
+    expect(onEnableTeamChatAndInvite).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Copy invite link" }));
+    expect(onCopyInviteUrl).toHaveBeenCalledWith(
+      "https://omnyo.link/join/abc123",
+    );
+  });
 });
 
 function renderLayout(chatImporterEnabled: boolean) {

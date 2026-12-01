@@ -5,6 +5,7 @@ import {
 } from "@omnyo/db";
 import { and, eq, isNotNull, lte } from "drizzle-orm";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   settleDueRetryDecisions,
   settleUnclaimedHeldRetries,
@@ -95,5 +96,6 @@ export async function runInboxSweep(
     notify.add(inboxRootOf(deps.db, id)?.id ?? id);
   }
 
-  for (const id of notify) deps.hub.notifyThread(id, ["work-changed"]);
+  for (const id of notify)
+    deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
 }

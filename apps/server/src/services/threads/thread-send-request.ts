@@ -8,6 +8,7 @@ import type {
   SendMessageResponse,
 } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { OWNER_ACTOR, type InboxActor } from "../inbox/actor.js";
 import { attemptDispatch } from "./dispatch-attempt.js";
@@ -35,7 +36,7 @@ export async function acceptThreadSendRequest(
     sendAt: args.payload.sendAt,
     senderThreadId: args.payload.senderThreadId,
   });
-  assertThreadHostAcceptsWork(deps.db, args.thread);
+  assertThreadHostAcceptsWork(deps.db, args.thread, deps.config);
   const { compactFirst, ...request } = args.payload;
 
   if (isStandaloneBuiltinClearCommand(request.input)) {
@@ -146,9 +147,13 @@ async function routeWaitResultDelivery(
   for (const waitId of routed.readyWaitIds)
     await dispatchWake(deps, { waitId, phase: "resume", now });
 
-  deps.hub.notifyThread(inboxRootOf(deps.db, thread.id)?.id ?? thread.id, [
-    "work-changed",
-  ]);
+  const targetThreadId = inboxRootOf(deps.db, thread.id)?.id ?? thread.id;
+
+  deps.hub.notifyThread(
+    targetThreadId,
+    ["work-changed"],
+    audienceForThread(deps.db, targetThreadId),
+  );
 
   return { ok: true, delivery: "stored", late: routed.lateWaitId !== null };
 }

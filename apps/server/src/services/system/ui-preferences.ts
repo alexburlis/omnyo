@@ -1,4 +1,5 @@
 import {
+  DEFAULT_UI_PREFERENCES_USER_ID,
   getStoredUiPreferenceDefault,
   listStoredUiPreferenceDefaults,
   listStoredUiPreferences,
@@ -17,6 +18,7 @@ import {
   type UiPreferenceValue,
 } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
+import { audienceForUser } from "../../ws/audience.js";
 
 function parseStoredJson(text: string): unknown {
   try {
@@ -57,7 +59,10 @@ function toEntry<Key extends UiPreferenceKey>(
     : defaultEntry;
 }
 
-export function readUiPreferences(deps: AppDeps): UiPreferenceEntries {
+export function readUiPreferences(
+  deps: AppDeps,
+  userId = DEFAULT_UI_PREFERENCES_USER_ID,
+): UiPreferenceEntries {
   const defaults = new Map(
     listStoredUiPreferenceDefaults(deps.db).map((row) => [
       row.key,
@@ -67,7 +72,7 @@ export function readUiPreferences(deps: AppDeps): UiPreferenceEntries {
 
   const stored = new Map<string, StoredUiPreference>();
 
-  for (const row of listStoredUiPreferences(deps.db)) {
+  for (const row of listStoredUiPreferences(deps.db, userId)) {
     if (isUiPreferenceKey(row.key)) stored.set(row.key, row);
   }
 
@@ -89,9 +94,17 @@ export type WriteUiPreferenceResult<Key extends UiPreferenceKey> =
 
 export function writeUiPreference<Key extends UiPreferenceKey>(
   deps: AppDeps,
-  args: { expectedRevision: number; key: Key; value: UiPreferenceValue<Key> },
+  args: {
+    userId?: string;
+    expectedRevision: number;
+    key: Key;
+    value: UiPreferenceValue<Key>;
+  },
 ): WriteUiPreferenceResult<Key> {
+  const userId = args.userId ?? DEFAULT_UI_PREFERENCES_USER_ID;
+
   const result = replaceStoredUiPreference(deps.db, {
+    userId,
     expectedRevision: args.expectedRevision,
     key: args.key,
     valueJson: JSON.stringify(args.value),
@@ -101,7 +114,7 @@ export function writeUiPreference<Key extends UiPreferenceKey>(
     return { outcome: "conflict", revision: result.revision };
   }
 
-  deps.hub.notifySystem(["ui-preferences-changed"]);
+  deps.hub.notifySystem(["ui-preferences-changed"], audienceForUser(userId));
 
   return {
     outcome: "updated",
@@ -112,6 +125,7 @@ export function writeUiPreference<Key extends UiPreferenceKey>(
 export function resetUiPreference<Key extends UiPreferenceKey>(
   deps: AppDeps,
   key: Key,
+  userId = DEFAULT_UI_PREFERENCES_USER_ID,
 ): UiPreferenceEntry<Key> {
   const value = installationDefault(
     key,
@@ -119,11 +133,12 @@ export function resetUiPreference<Key extends UiPreferenceKey>(
   );
 
   const { revision } = overwriteStoredUiPreference(deps.db, {
+    userId,
     key,
     valueJson: JSON.stringify(value),
   });
 
-  deps.hub.notifySystem(["ui-preferences-changed"]);
+  deps.hub.notifySystem(["ui-preferences-changed"], audienceForUser(userId));
 
   return { revision, value };
 }

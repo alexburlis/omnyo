@@ -171,6 +171,7 @@ describe("public host management", () => {
             "content-type": "application/json",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-gate-machine-id": "machine-cloud-1",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
           },
           body: JSON.stringify({
             hostId: issued.hostId,
@@ -210,6 +211,7 @@ describe("public host management", () => {
             "content-type": "application/json",
             "x-omnyo-gate-auth": "machine",
             "x-omnyo-gate-machine-id": "machine-cloud-2",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
           },
           body: JSON.stringify({
             activeThreads: [],
@@ -263,6 +265,7 @@ describe("public host management", () => {
           "content-type": "application/json",
           "x-omnyo-gate-auth": "machine",
           "x-omnyo-gate-machine-id": "machine-authenticated",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
         body: JSON.stringify({
           connectMachineId: "machine-forged",
@@ -283,12 +286,15 @@ describe("public host management", () => {
     await withTestHarness(async (harness) => {
       const host = seedHost(harness.deps, { id: "host_machine_forbidden" });
 
+      const proof = { "x-omnyo-tunnel-proof": harness.tunnelProofToken };
+
       const requests = [
         harness.app.request(`${API}/hosts/join-codes`, {
           method: "POST",
           headers: {
             "content-type": "application/json",
             "x-omnyo-gate-auth": "machine",
+            ...proof,
           },
           body: JSON.stringify({}),
         }),
@@ -297,38 +303,40 @@ describe("public host management", () => {
           headers: {
             "content-type": "application/json",
             "x-omnyo-gate-auth": "machine",
+            ...proof,
           },
           body: JSON.stringify({ name: "forbidden" }),
         }),
         harness.app.request(`${API}/hosts/${host.id}`, {
           method: "DELETE",
-          headers: { "x-omnyo-gate-auth": "machine" },
+          headers: { "x-omnyo-gate-auth": "machine", ...proof },
         }),
         harness.app.request(`${API}/hosts/${host.id}/retry-update`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine" },
+          headers: { "x-omnyo-gate-auth": "machine", ...proof },
         }),
         harness.app.request(`${API}/hosts/${host.id}/reconnect-commands`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine" },
+          headers: { "x-omnyo-gate-auth": "machine", ...proof },
         }),
         harness.app.request(`${API}/hosts/${host.id}/suspend`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine" },
+          headers: { "x-omnyo-gate-auth": "machine", ...proof },
         }),
         harness.app.request(`${API}/hosts/${host.id}/resume`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine" },
+          headers: { "x-omnyo-gate-auth": "machine", ...proof },
         }),
         harness.app.request(`${API}/hosts/${host.id}/retry-cleanup`, {
           method: "POST",
-          headers: { "x-omnyo-gate-auth": "machine" },
+          headers: { "x-omnyo-gate-auth": "machine", ...proof },
         }),
         harness.app.request(`${API}/hosts/${host.id}/permission-ceiling`, {
           method: "PATCH",
           headers: {
             "content-type": "application/json",
             "x-omnyo-gate-auth": "machine",
+            ...proof,
           },
           body: JSON.stringify({ maxPermissionMode: "full" }),
         }),
@@ -428,6 +436,7 @@ describe("public host management", () => {
           headers: {
             "content-type": "application/json",
             "x-omnyo-gate-auth": "session",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
           },
           body: JSON.stringify({ maxPermissionMode: "accept-edits" }),
         },
@@ -843,6 +852,7 @@ describe("public host management", () => {
         { machineId: "machine-cloud-remove" },
         { kind: "client" },
         null,
+        null,
       );
     });
   }, 30_000);
@@ -861,6 +871,7 @@ describe("public host management", () => {
           method,
           headers: {
             "x-omnyo-gate-auth": "session",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
             ...(method === "POST"
               ? { "content-type": "application/json" }
               : {}),
@@ -877,6 +888,7 @@ describe("public host management", () => {
           method: "POST",
           headers: {
             "x-omnyo-gate-auth": "machine",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
             "content-type": "application/json",
           },
           body: JSON.stringify({}),
@@ -891,7 +903,10 @@ describe("public host management", () => {
       const machineServerMove = await harness.app.request(
         "/internal/server-move/pending",
         {
-          headers: { "x-omnyo-gate-auth": "machine" },
+          headers: {
+            "x-omnyo-gate-auth": "machine",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+          },
         },
       );
 
@@ -908,6 +923,7 @@ describe("public host management", () => {
           method,
           headers: {
             "x-omnyo-gate-auth": "anonymous",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
             ...(method === "POST"
               ? { "content-type": "application/json" }
               : {}),
@@ -926,6 +942,7 @@ describe("public host management", () => {
     await withTestHarness(async (harness) => {
       const machineHeaders = {
         "x-omnyo-gate-auth": "machine",
+        "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         "content-type": "application/json",
       };
 

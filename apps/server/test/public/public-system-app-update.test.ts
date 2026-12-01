@@ -61,19 +61,24 @@ describe("/api/v1/system/app-update", () => {
 
   it("does not let machine credentials update or dismiss results", () =>
     withTestHarness(async (harness) => {
+      const machineHeaders = {
+        ...MACHINE_HEADERS,
+        "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+      };
+
       const responses = await Promise.all([
         harness.app.request(`${API}/apply`, {
           body: JSON.stringify({ confirmInterruptingThreads: true }),
-          headers: { ...MACHINE_HEADERS, "content-type": "application/json" },
+          headers: { ...machineHeaders, "content-type": "application/json" },
           method: "POST",
         }),
         harness.app.request(`${API}/acknowledge`, {
           body: JSON.stringify({ id: "result-1" }),
-          headers: { ...MACHINE_HEADERS, "content-type": "application/json" },
+          headers: { ...machineHeaders, "content-type": "application/json" },
           method: "POST",
         }),
         harness.app.request(`${API}/cancel`, {
-          headers: MACHINE_HEADERS,
+          headers: machineHeaders,
           method: "POST",
         }),
       ]);
@@ -114,7 +119,10 @@ describe("/api/v1/system/app-update", () => {
       },
       async (harness) => {
         await harness.app.request(`${API}?force=true`, {
-          headers: MACHINE_HEADERS,
+          headers: {
+            ...MACHINE_HEADERS,
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+          },
         });
         await harness.app.request(`${API}?force=true`);
       },

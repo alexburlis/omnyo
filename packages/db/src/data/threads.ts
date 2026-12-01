@@ -39,6 +39,8 @@ import {
 import type { DbConnection, DbTransaction } from "../connection.js";
 import type { DbQueryConnection } from "../connection.js";
 import type { DbNotifier } from "../notifier.js";
+import { audienceForUser } from "./audience.js";
+import { LOCAL_OWNER_USER_ID } from "./team.js";
 import {
   environments,
   events,
@@ -169,6 +171,7 @@ export interface ThreadSearchMatches {
 export interface SearchThreadsWithPendingInteractionStateArgs {
   query: string;
   limitPerGroup: number;
+  ownerUserId?: string;
 }
 
 export interface UpsertThreadTitleSearchSegmentsArgs {
@@ -354,6 +357,7 @@ function upsertThreadTitleSearchSegments(
 
 export interface CreateThreadInput {
   projectId: string;
+  ownerUserId?: string;
   environmentId?: string | null;
   providerId: string;
   claudeProfileBinding?: ClaudeProfileBinding | null;
@@ -436,6 +440,7 @@ export function createThread(
         .values({
           id,
           projectId: input.projectId,
+          ownerUserId: input.ownerUserId ?? LOCAL_OWNER_USER_ID,
           environmentId: input.environmentId ?? null,
           providerId: input.providerId,
           claudeProfileBinding: input.claudeProfileBinding ?? null,
@@ -514,10 +519,12 @@ export function createThread(
     { behavior: "immediate" },
   );
 
-  notifier.notifyThread(id, ["thread-created"], {
+  const threadAudience = audienceForUser(thread.ownerUserId);
+
+  notifier.notifyThread(id, ["thread-created"], threadAudience, {
     projectId: input.projectId,
   });
-  notifier.notifyProject(input.projectId, ["threads-changed"]);
+  notifier.notifyProject(input.projectId, ["threads-changed"], threadAudience);
 
   return thread;
 }
@@ -543,6 +550,7 @@ export interface ThreadMentionRow {
 export function listThreadMentionRowsByIds(
   db: DbQueryConnection,
   threadIds: readonly string[],
+  ownerUserId?: string,
 ): ThreadMentionRow[] {
   if (threadIds.length === 0) {
     return [];
@@ -562,6 +570,9 @@ export function listThreadMentionRowsByIds(
         inArray(threads.id, [...threadIds]),
         isNull(threads.deletedAt),
         isNull(projects.deletedAt),
+        ownerUserId !== undefined
+          ? eq(threads.ownerUserId, ownerUserId)
+          : undefined,
       ),
     )
     .all();
@@ -569,6 +580,7 @@ export function listThreadMentionRowsByIds(
 
 export interface ListThreadsOptions {
   projectId?: string;
+  ownerUserId?: string;
   environmentId?: string;
   hostId?: string;
   archived?: boolean;
@@ -590,6 +602,7 @@ export interface ListThreadsOptions {
 
 export function listErroredThreadsForContinuation(
   db: DbConnection,
+  ownerUserId?: string,
 ): ThreadRow[] {
   return db
     .select()
@@ -598,6 +611,9 @@ export function listErroredThreadsForContinuation(
       activeThreads(
         eq(threads.status, "error"),
         eq(threads.visibility, "visible"),
+        ...(ownerUserId !== undefined
+          ? [eq(threads.ownerUserId, ownerUserId)]
+          : []),
       ),
     )
     .orderBy(asc(threads.updatedAt), asc(threads.id))
@@ -608,6 +624,7 @@ type ThreadRow = typeof threads.$inferSelect;
 
 export interface ListThreadsForProjectsOptions {
   projectIds: readonly string[];
+  ownerUserId?: string;
   archived?: boolean;
   shelved?: boolean;
 }
@@ -714,11 +731,19 @@ function filterVisiblePinnedThreadRoots<
 
 export function listActiveVisiblePinnedThreadRoots(
   db: DbQueryConnection,
+  ownerUserId?: string,
 ): ThreadRow[] {
   const pinnedThreads = db
     .select()
     .from(threads)
-    .where(activeThreads(pinnedThreadWhere()))
+    .where(
+      activeThreads(
+        pinnedThreadWhere(),
+        ownerUserId !== undefined
+          ? eq(threads.ownerUserId, ownerUserId)
+          : undefined,
+      ),
+    )
     .orderBy(asc(threads.pinSortKey), asc(threads.id))
     .all();
 
@@ -743,9 +768,17 @@ function threadWithPendingInteractionBaseQuery(db: DbConnection) {
 
 export function listActiveVisiblePinnedThreadRootsWithPendingInteractionState(
   db: DbConnection,
+  ownerUserId?: string,
 ): ThreadWithPendingInteractionState[] {
   const pinnedThreads = threadWithPendingInteractionBaseQuery(db)
-    .where(activeThreads(pinnedThreadWhere()))
+    .where(
+      activeThreads(
+        pinnedThreadWhere(),
+        ownerUserId !== undefined
+          ? eq(threads.ownerUserId, ownerUserId)
+          : undefined,
+      ),
+    )
     .orderBy(asc(threads.pinSortKey), asc(threads.id))
     .all()
     .map(toThreadWithPendingInteractionState);
@@ -843,6 +876,9 @@ export interface ThreadEnvironmentAssignmentRow {
 function buildListThreadsFilters(options: ListThreadsOptions) {
   return [
     options.projectId ? eq(threads.projectId, options.projectId) : undefined,
+    options.ownerUserId !== undefined
+      ? eq(threads.ownerUserId, options.ownerUserId)
+      : undefined,
     options.environmentId
       ? eq(threads.environmentId, options.environmentId)
       : undefined,
@@ -888,6 +924,9 @@ function buildListThreadsForProjectsFilters(
 ) {
   return [
     inArray(threads.projectId, [...options.projectIds]),
+    options.ownerUserId !== undefined
+      ? eq(threads.ownerUserId, options.ownerUserId)
+      : undefined,
     listedThread(),
     nonDeletedThreads(),
     options.archived === true
@@ -1200,6 +1239,7 @@ function listThreadSearchMatchRows(
     allTokensMatchQuery: string;
     anyTokenMatchQuery: string;
     limitPerGroup: number;
+    ownerUserId?: string;
     tokenMatchQueries: readonly string[];
   },
 ): ThreadSearchMatchRow[] {
@@ -1301,6 +1341,7 @@ function listThreadSearchMatchRows(
       WHERE threads.deleted_at IS NULL
         AND threads.visibility = 'visible'
         AND threads.plugin_home = 0
+        ${args.ownerUserId !== undefined ? sql`AND threads.owner_user_id = ${args.ownerUserId}` : sql``}
         ${everyTokenThreadFilter}
     ),
     ordered_threads AS (
@@ -1506,6 +1547,7 @@ export function findThreadSearchMatches(
     allTokensMatchQuery: tokenMatchQueries.join(" AND "),
     anyTokenMatchQuery,
     limitPerGroup,
+    ownerUserId: args.ownerUserId,
     tokenMatchQueries,
   });
 
@@ -1545,6 +1587,7 @@ export interface CountThreadsOptions {
   hostId?: string;
   providerId?: string;
   projectId?: string;
+  ownerUserId?: string;
 
   parent?: { kind: "root" } | { kind: "id"; parentThreadId: string };
   groupBy?: CountThreadsGroupBy;
@@ -1584,6 +1627,9 @@ export function countThreads(
       : undefined,
     options.projectId !== undefined
       ? eq(threads.projectId, options.projectId)
+      : undefined,
+    options.ownerUserId !== undefined
+      ? eq(threads.ownerUserId, options.ownerUserId)
       : undefined,
     options.parent === undefined
       ? undefined
@@ -2070,7 +2116,10 @@ export function listThreadsWithPendingInteractionState(
   return rows.map(toThreadWithPendingInteractionState);
 }
 
-export function hasActiveThreadAttention(db: DbConnection): boolean {
+export function hasActiveThreadAttention(
+  db: DbConnection,
+  ownerUserId?: string,
+): boolean {
   const unreadThread = or(
     isNull(threads.lastReadAt),
     lt(threads.lastReadAt, threads.latestAttentionAt),
@@ -2089,6 +2138,9 @@ export function hasActiveThreadAttention(db: DbConnection): boolean {
     .where(
       activeThreads(
         listedThread(),
+        ownerUserId !== undefined
+          ? eq(threads.ownerUserId, ownerUserId)
+          : undefined,
         or(unreadThread, isNotNull(pendingInteractions.id)),
       ),
     )
@@ -2290,9 +2342,14 @@ function mutateThreadPinState(
   );
 
   if (result?.changed) {
-    notifier.notifyThread(threadId, ["pin-state-changed"], {
-      projectId: result.thread.projectId,
-    });
+    notifier.notifyThread(
+      threadId,
+      ["pin-state-changed"],
+      audienceForUser(result.thread.ownerUserId),
+      {
+        projectId: result.thread.projectId,
+      },
+    );
   }
 
   return result?.thread ?? null;
@@ -2339,7 +2396,7 @@ function reorderOrderedThreadRoots<TResult extends { kind: string }>(args: {
   nextThreadId: string | null;
   isIncluded: (thread: ThreadRow) => boolean;
   notIncludedResult: TResult;
-  listRoots: (tx: DbTransaction) => ThreadRow[];
+  listRoots: (tx: DbTransaction, ownerUserId: string) => ThreadRow[];
   sortKeyOf: (thread: ThreadRow) => string | null;
   onUnchanged: (currentThreads: ThreadRow[]) => TResult;
   applySortKey: (tx: DbTransaction, sortKey: string) => TResult | null;
@@ -2356,7 +2413,7 @@ function reorderOrderedThreadRoots<TResult extends { kind: string }>(args: {
         return args.notIncludedResult;
       }
 
-      const currentThreads = args.listRoots(tx);
+      const currentThreads = args.listRoots(tx, movedThread.ownerUserId);
 
       const currentIndex = currentThreads.findIndex(
         (thread) => thread.id === args.threadId,
@@ -2458,9 +2515,14 @@ export function reorderPinnedThread({
     );
 
     if (reorderedThread) {
-      notifier.notifyThread(threadId, ["pin-state-changed"], {
-        projectId: reorderedThread.projectId,
-      });
+      notifier.notifyThread(
+        threadId,
+        ["pin-state-changed"],
+        audienceForUser(reorderedThread.ownerUserId),
+        {
+          projectId: reorderedThread.projectId,
+        },
+      );
     }
   }
 
@@ -2550,6 +2612,7 @@ export function shelveThreadFamily(
       thread.id === mutation.thread.id
         ? ["shelf-state-changed", "read-state-changed"]
         : ["shelf-state-changed"],
+      audienceForUser(thread.ownerUserId),
       { projectId: thread.projectId },
     );
   }
@@ -2572,13 +2635,22 @@ export function unshelveThreadFamily(
         isNotNull(threads.shelvedAt),
       ),
     )
-    .returning({ id: threads.id, projectId: threads.projectId })
+    .returning({
+      id: threads.id,
+      ownerUserId: threads.ownerUserId,
+      projectId: threads.projectId,
+    })
     .all();
 
   for (const thread of returnedThreads) {
-    notifier.notifyThread(thread.id, ["shelf-state-changed"], {
-      projectId: thread.projectId,
-    });
+    notifier.notifyThread(
+      thread.id,
+      ["shelf-state-changed"],
+      audienceForUser(thread.ownerUserId),
+      {
+        projectId: thread.projectId,
+      },
+    );
   }
 
   return returnedThreads.map((thread) => thread.id);
@@ -2606,7 +2678,7 @@ type ReorderShelvedThreadMutation =
   | { kind: Exclude<ReorderShelvedThreadResult["kind"], "reordered"> }
   | {
       kind: "reordered";
-      changedThreads: Pick<ThreadRow, "id" | "projectId">[];
+      changedThreads: Pick<ThreadRow, "id" | "ownerUserId" | "projectId">[];
     };
 
 function shelvedThreadRootWhere(): ThreadWhere {
@@ -2629,11 +2701,21 @@ function getFirstShelfSortKey(db: DbQueryConnection): string | null {
   );
 }
 
-function listShelvedThreadRoots(db: DbQueryConnection): ThreadRow[] {
+function listShelvedThreadRoots(
+  db: DbQueryConnection,
+  ownerUserId?: string,
+): ThreadRow[] {
   return db
     .select()
     .from(threads)
-    .where(shelvedThreadRootWhere())
+    .where(
+      and(
+        shelvedThreadRootWhere(),
+        ownerUserId !== undefined
+          ? eq(threads.ownerUserId, ownerUserId)
+          : undefined,
+      ),
+    )
     .orderBy(...buildShelfOrderBy())
     .all();
 }
@@ -2642,7 +2724,7 @@ function setShelvedFamilySortKey(
   tx: DbTransaction,
   rootId: string,
   shelfSortKey: string,
-): Pick<ThreadRow, "id" | "projectId">[] {
+): Pick<ThreadRow, "id" | "ownerUserId" | "projectId">[] {
   return tx
     .update(threads)
     .set({ shelfSortKey, updatedAt: Date.now() })
@@ -2653,7 +2735,11 @@ function setShelvedFamilySortKey(
         isNotNull(threads.shelvedAt),
       ),
     )
-    .returning({ id: threads.id, projectId: threads.projectId })
+    .returning({
+      id: threads.id,
+      ownerUserId: threads.ownerUserId,
+      projectId: threads.projectId,
+    })
     .all();
 }
 
@@ -2686,9 +2772,14 @@ export function reorderShelvedThread({
   if (mutation.kind !== "reordered") return mutation;
 
   for (const thread of mutation.changedThreads) {
-    notifier.notifyThread(thread.id, ["shelf-state-changed"], {
-      projectId: thread.projectId,
-    });
+    notifier.notifyThread(
+      thread.id,
+      ["shelf-state-changed"],
+      audienceForUser(thread.ownerUserId),
+      {
+        projectId: thread.projectId,
+      },
+    );
   }
 
   return { kind: "reordered" };
@@ -2697,11 +2788,20 @@ export function reorderShelvedThread({
 export function listShelvedThreadRootsWithPendingInteractionState(
   db: DbConnection,
   threadIds: readonly string[],
+  ownerUserId?: string,
 ): ThreadWithPendingInteractionState[] {
   if (threadIds.length === 0) return [];
 
   return threadWithPendingInteractionBaseQuery(db)
-    .where(and(shelvedThreadRootWhere(), inArray(threads.id, [...threadIds])))
+    .where(
+      and(
+        shelvedThreadRootWhere(),
+        inArray(threads.id, [...threadIds]),
+        ownerUserId !== undefined
+          ? eq(threads.ownerUserId, ownerUserId)
+          : undefined,
+      ),
+    )
     .orderBy(...buildShelfOrderBy())
     .all()
     .map(toThreadWithPendingInteractionState);
@@ -2729,13 +2829,22 @@ export function clearPluginHomeThreads(
     .where(
       and(eq(threads.originPluginId, pluginId), eq(threads.pluginHome, true)),
     )
-    .returning({ id: threads.id, projectId: threads.projectId })
+    .returning({
+      id: threads.id,
+      ownerUserId: threads.ownerUserId,
+      projectId: threads.projectId,
+    })
     .all();
 
   for (const thread of cleared) {
-    notifier.notifyThread(thread.id, ["title-changed"], {
-      projectId: thread.projectId,
-    });
+    notifier.notifyThread(
+      thread.id,
+      ["title-changed"],
+      audienceForUser(thread.ownerUserId),
+      {
+        projectId: thread.projectId,
+      },
+    );
   }
 
   return cleared.map((thread) => thread.id);
@@ -2822,7 +2931,7 @@ export function updateThread(
   }
 
   if (updated && changes.length > 0) {
-    notifier.notifyThread(id, changes, {
+    notifier.notifyThread(id, changes, audienceForUser(updated.ownerUserId), {
       projectId: existing.projectId,
     });
   }
@@ -2974,10 +3083,16 @@ export function deleteThread(
   )
     return false;
   db.delete(threads).where(eq(threads.id, id)).run();
-  notifier.notifyThread(id, ["thread-deleted"], {
+  const threadAudience = audienceForUser(existing.ownerUserId);
+
+  notifier.notifyThread(id, ["thread-deleted"], threadAudience, {
     projectId: existing.projectId,
   });
-  notifier.notifyProject(existing.projectId, ["threads-changed"]);
+  notifier.notifyProject(
+    existing.projectId,
+    ["threads-changed"],
+    threadAudience,
+  );
 
   return true;
 }
@@ -3153,10 +3268,16 @@ export function markThreadDeleted(
     .all();
 
   for (const thread of updated) {
-    notifier.notifyThread(thread.id, ["thread-deleted"], {
+    const threadAudience = audienceForUser(thread.ownerUserId);
+
+    notifier.notifyThread(thread.id, ["thread-deleted"], threadAudience, {
       projectId: thread.projectId,
     });
-    notifier.notifyProject(thread.projectId, ["threads-changed"]);
+    notifier.notifyProject(
+      thread.projectId,
+      ["threads-changed"],
+      threadAudience,
+    );
   }
 
   return (
@@ -3240,7 +3361,12 @@ export function archiveThread(
 
     if (cancelledCallbackThreadIds.has(thread.id))
       changes.push("interactions-changed");
-    notifier.notifyThread(thread.id, changes, { projectId: thread.projectId });
+    notifier.notifyThread(
+      thread.id,
+      changes,
+      audienceForUser(thread.ownerUserId),
+      { projectId: thread.projectId },
+    );
   }
 
   const root = updated.find((thread) => thread.id === id) ?? getThread(db, id);
@@ -3284,9 +3410,14 @@ export function unarchiveThread(
   );
 
   if (updated) {
-    notifier.notifyThread(id, ["archived-changed"], {
-      projectId: updated.projectId,
-    });
+    notifier.notifyThread(
+      id,
+      ["archived-changed"],
+      audienceForUser(updated.ownerUserId),
+      {
+        projectId: updated.projectId,
+      },
+    );
   }
 
   return updated ?? null;

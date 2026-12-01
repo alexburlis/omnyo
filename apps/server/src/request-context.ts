@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import {
   APP_SURFACE_API,
@@ -5,14 +6,45 @@ import {
   parseRequestAppSurface,
   type RequestAppSurface,
 } from "@omnyo/config/app-surface";
+import {
+  INBOX_CALLER_AUTOMATION_HEADER,
+  INBOX_CALLER_AUTOMATION_RUN_HEADER,
+  INBOX_CALLER_THREAD_HEADER,
+} from "@omnyo/domain";
+import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import type { Context, MiddlewareHandler } from "hono";
 import { ApiError } from "./errors.js";
 
 export const TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY = "omnyoTrustedRemoteAddress";
 
+export const LOCAL_OWNER_USER_ID = "local-owner";
+
+export interface RequestPrincipal {
+  readonly userId: string;
+  readonly role: "owner" | "member";
+  readonly relayUserId?: string | null;
+}
+
+export const OMNYO_CALLER_USER_CONTEXT_KEY = "omnyoCallerUser";
+
+export const OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY =
+  "omnyoStripThreadCallerHeader";
+
+export const OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY =
+  "omnyoStripAutomationCallerHeader";
+
+const DEFAULT_OWNER_PRINCIPAL: RequestPrincipal = {
+  userId: LOCAL_OWNER_USER_ID,
+  role: "owner",
+};
+
 const GATE_AUTH_HEADER_NAME = "x-omnyo-gate-auth";
 
 const GATE_MACHINE_ID_HEADER_NAME = "x-omnyo-gate-machine-id";
+
+const GATE_USER_ID_HEADER_NAME = "x-omnyo-gate-user-id";
+
+const GATE_USER_ROLE_HEADER_NAME = "x-omnyo-gate-user-role";
 
 type GateAuthKind = "anonymous" | "machine" | "session";
 
@@ -41,7 +73,324 @@ interface TrustedRemoteAddressReader {
 declare module "hono" {
   interface ContextVariableMap {
     [TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY]: string | undefined;
+    [OMNYO_CALLER_USER_CONTEXT_KEY]: RequestPrincipal | undefined;
+    [OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY]: boolean | undefined;
+    [OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY]: boolean | undefined;
   }
+}
+
+interface CallerUserContextReader {
+  get(key: string): unknown;
+}
+
+export function setRequestPrincipal(
+  context: Context,
+  principal: RequestPrincipal,
+): void {
+  context.set(OMNYO_CALLER_USER_CONTEXT_KEY as never, principal as never);
+}
+
+export function getRequestPrincipal(
+  context: CallerUserContextReader,
+): RequestPrincipal {
+  const value = context.get(OMNYO_CALLER_USER_CONTEXT_KEY);
+
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    "userId" in value &&
+    "role" in value &&
+    typeof value.userId === "string" &&
+    (value.role === "owner" || value.role === "member")
+  ) {
+    const relayUserId =
+      "relayUserId" in value && typeof value.relayUserId === "string"
+        ? value.relayUserId
+        : undefined;
+
+    return {
+      userId: value.userId,
+      role: value.role,
+      ...(relayUserId === undefined ? {} : { relayUserId }),
+    };
+  }
+
+  return DEFAULT_OWNER_PRINCIPAL;
+}
+
+export function hasAnyGateHeader(context: Context): boolean {
+  for (const name of context.req.raw.headers.keys()) {
+    if (name.toLowerCase().startsWith("x-omnyo-gate-")) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function verifyTunnelProof(
+  presented: string | undefined,
+  expected: string,
+): boolean {
+  if (presented === undefined || presented.length === 0) {
+    return false;
+  }
+
+  const presentedBytes = Buffer.from(presented, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+
+  return (
+    presentedBytes.length === expectedBytes.length &&
+    timingSafeEqual(presentedBytes, expectedBytes)
+  );
+}
+
+export function getTunnelProofHeader(
+  context: GateAuthHeaderReader,
+): string | undefined {
+  return context.req.header(TUNNEL_PROOF_HEADER);
+}
+
+export function getGateUserId(context: GateAuthHeaderReader): string | null {
+  const value = context.req.header(GATE_USER_ID_HEADER_NAME)?.trim();
+
+  return value ? value : null;
+}
+
+export function getGateUserRole(
+  context: GateAuthHeaderReader,
+): "owner" | "member" | null {
+  const value = context.req.header(GATE_USER_ROLE_HEADER_NAME)?.trim();
+
+  if (value === "owner" || value === "member") {
+    return value;
+  }
+
+  return value ? null : null;
+}
+
+export function getRawGateUserRoleHeader(
+  context: GateAuthHeaderReader,
+): string | undefined {
+  return context.req.header(GATE_USER_ROLE_HEADER_NAME);
+}
+
+export function markStrippedCallerHeaders(
+  context: Context,
+  options: { stripThread: boolean; stripAutomation: boolean },
+): void {
+  context.set(
+    OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY as never,
+    options.stripThread as never,
+  );
+  context.set(
+    OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY as never,
+    options.stripAutomation as never,
+  );
+
+  if (options.stripAutomation) {
+    try {
+      context.req.raw.headers.delete(INBOX_CALLER_AUTOMATION_HEADER);
+      context.req.raw.headers.delete(INBOX_CALLER_AUTOMATION_RUN_HEADER);
+    } catch {}
+  }
+
+  if (options.stripThread) {
+    try {
+      context.req.raw.headers.delete(INBOX_CALLER_THREAD_HEADER);
+    } catch {}
+  }
+}
+
+export function isThreadCallerHeaderStripped(
+  context: CallerUserContextReader,
+): boolean {
+  return context.get(OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY) === true;
+}
+
+export function isAutomationCallerHeaderStripped(
+  context: CallerUserContextReader,
+): boolean {
+  return context.get(OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY) === true;
+}
+
+export function getVerifiedCallerThreadId(
+  context: CallerUserContextReader & GateAuthHeaderReader,
+): string | undefined {
+  if (isThreadCallerHeaderStripped(context)) {
+    return undefined;
+  }
+
+  return context.req.header(INBOX_CALLER_THREAD_HEADER);
+}
+
+const MEMBER_UI_PREF_PATH = /^\/api\/v1\/preferences\/ui(?:\/[^/]+)?$/u;
+
+const MEMBER_THEME_PATH = /^\/api\/v1\/settings\/themes(?:\/[^/]+)?$/u;
+
+const MEMBER_PLUGIN_WIRE_PATH =
+  /^\/api\/v1\/plugins\/([^/]+)\/(?:rpc\/[^/]+|http(?:\/.*)?|ws(?:\/.*)?|assets\/(?:icons\/[^/]+|icon|logo|logo-dark))$/u;
+
+const MEMBER_PLUGIN_SETTINGS_PATH = /^\/api\/v1\/plugins\/([^/]+)\/settings$/u;
+
+const MEMBER_PLUGIN_ASSET_PATH =
+  /^\/api\/v1\/plugin-app-assets\/[a-f0-9]{16}\/(?:app\.js|app\.css)$/u;
+
+const MEMBER_SAFE_SYSTEM_GET_PATHS: ReadonlySet<string> = new Set([
+  "/api/v1/boot",
+  "/api/v1/system/config",
+  "/api/v1/system/version",
+  "/api/v1/system/app-update",
+  "/api/v1/system/web-assets",
+  "/api/v1/system/attention",
+  "/api/v1/system/environment-providers",
+  "/api/v1/system/machine-providers",
+  "/api/v1/system/providers",
+  "/api/v1/system/providers/state",
+  "/api/v1/system/usage-limits",
+  "/api/v1/system/execution-options",
+]);
+
+const MEMBER_SAFE_SYSTEM_POST_PATHS: ReadonlySet<string> = new Set([
+  "/api/v1/system/telemetry/events",
+  "/api/v1/system/attachment-diagnostic",
+  "/api/v1/system/voice-diagnostic",
+  "/api/v1/system/bug-reports",
+  "/api/v1/system/web-errors",
+]);
+
+const MEMBER_PROVIDER_LOGO_PATH =
+  /^\/api\/v1\/system\/providers\/[^/]+\/logo$/u;
+
+const MEMBER_HOST_OWNER_ONLY_PATH =
+  /^\/api\/v1\/hosts\/[^/]+\/(?:direct-access|old-server-copy)$/u;
+
+const MEMBER_SCOPED_RESOURCE_PATH =
+  /^\/api\/v1\/(?:hosts|projects|environments|threads|thread-sections|thread-groups|previews|terminals|files|file-previews)(?:\/.*)?$/u;
+
+export function isMemberMilestoneAPermittedPath(
+  method: string,
+  path: string,
+  plugins: { isMultiUser(id: string): boolean },
+): boolean {
+  const upperMethod = method.toUpperCase();
+
+  if (
+    (upperMethod === "GET" || upperMethod === "PUT") &&
+    path === "/api/v1/team/me"
+  ) {
+    return true;
+  }
+
+  if (upperMethod === "GET" && path === "/api/v1/team/members") {
+    return true;
+  }
+
+  if (upperMethod === "POST" && path === "/api/v1/team/mobile-code") {
+    return true;
+  }
+
+  if (
+    (upperMethod === "GET" ||
+      upperMethod === "PUT" ||
+      upperMethod === "DELETE") &&
+    MEMBER_UI_PREF_PATH.test(path)
+  ) {
+    return true;
+  }
+
+  if (
+    upperMethod === "GET" &&
+    (path === "/api/v1/boot" ||
+      path === "/api/v1/system/config" ||
+      path === "/api/v1/system/version" ||
+      path === "/api/v1/system/web-assets" ||
+      MEMBER_THEME_PATH.test(path) ||
+      path === "/api/v1/plugins" ||
+      path === "/api/v1/plugins/contributions" ||
+      MEMBER_PLUGIN_ASSET_PATH.test(path))
+  ) {
+    return true;
+  }
+
+  const pluginMatch = MEMBER_PLUGIN_WIRE_PATH.exec(path);
+
+  if (pluginMatch !== null) {
+    const pluginId = pluginMatch[1];
+
+    return pluginId !== undefined && plugins.isMultiUser(pluginId);
+  }
+
+  if (upperMethod === "GET") {
+    const settingsMatch = MEMBER_PLUGIN_SETTINGS_PATH.exec(path);
+
+    if (settingsMatch !== null) {
+      const pluginId = settingsMatch[1];
+
+      return pluginId !== undefined && plugins.isMultiUser(pluginId);
+    }
+  }
+
+  return false;
+}
+
+export function isMemberPermittedPath(
+  method: string,
+  path: string,
+  plugins: { isMultiUser(id: string): boolean },
+): boolean {
+  const upperMethod = method.toUpperCase();
+
+  if (isMemberMilestoneAPermittedPath(upperMethod, path, plugins)) {
+    return true;
+  }
+
+  if (
+    upperMethod === "GET" &&
+    (MEMBER_SAFE_SYSTEM_GET_PATHS.has(path) ||
+      MEMBER_PROVIDER_LOGO_PATH.test(path) ||
+      path === "/api/v1/sidebar-bootstrap" ||
+      path === "/api/v1/thread-attention" ||
+      path === "/api/v1/inbox" ||
+      path === "/api/v1/queued-messages" ||
+      path === "/api/v1/prompt-history" ||
+      path === "/api/v1/submissions/contract")
+  ) {
+    return true;
+  }
+
+  if (
+    upperMethod === "POST" &&
+    (MEMBER_SAFE_SYSTEM_POST_PATHS.has(path) ||
+      path === "/api/v1/inbox/act" ||
+      path === "/api/v1/inbox/undo" ||
+      path === "/api/v1/submissions")
+  ) {
+    return true;
+  }
+
+  if (MEMBER_HOST_OWNER_ONLY_PATH.test(path)) {
+    return false;
+  }
+
+  return MEMBER_SCOPED_RESOURCE_PATH.test(path);
+}
+
+export function requireOwnerRole(
+  context: CallerUserContextReader,
+  action: string,
+): RequestPrincipal {
+  const principal = getRequestPrincipal(context);
+
+  if (principal.role !== "owner") {
+    throw new ApiError(
+      403,
+      "forbidden",
+      `Only the workspace owner can ${action}`,
+    );
+  }
+
+  return principal;
 }
 
 export function captureTrustedRemoteAddress(context: Context): void {
@@ -140,6 +489,17 @@ export function assertNotMachineGate(
       options?.code ?? "machine_host_management_forbidden",
       options?.message ?? `Machine credentials cannot ${action}`,
     );
+  }
+}
+
+export function assertNotThreadCaller(
+  context: GateAuthHeaderReader,
+  action: string,
+): void {
+  const threadId = context.req.header(INBOX_CALLER_THREAD_HEADER)?.trim();
+
+  if (threadId) {
+    throw new ApiError(403, "forbidden", `Thread callers cannot ${action}`);
   }
 }
 

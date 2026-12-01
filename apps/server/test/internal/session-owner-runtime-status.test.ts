@@ -3,6 +3,7 @@ import { getThread, markThreadDeleted, updateHost } from "@omnyo/db";
 import { threadResponseSchema } from "@omnyo/server-contract";
 import { HOST_RECONNECT_GRACE_MS } from "../../src/constants.js";
 import { describe, expect, it, vi } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import {
   handleDaemonSocketClosed,
   handleHostRemoved,
@@ -309,7 +310,11 @@ describe("host thread runtime status notifications", () => {
       markThreadDeleted(harness.db, harness.hub, {
         threadId: deletedActiveThread.id,
       });
-      harness.hub.notifyThread(small.activeThreadId, ["status-changed"]);
+      harness.hub.notifyThread(
+        small.activeThreadId,
+        ["status-changed"],
+        OWNER_AUDIENCE,
+      );
       const socket = createMockHubSocket();
       harness.hub.subscribe(socket, { kind: "thread-list" });
 

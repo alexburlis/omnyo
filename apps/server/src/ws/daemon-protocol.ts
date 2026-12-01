@@ -11,6 +11,7 @@ import {
   type HostDaemonDaemonWsMessage,
 } from "@omnyo/host-daemon-contract";
 import { ApiError } from "../errors.js";
+import { audienceForHost } from "./audience.js";
 import { verifyAuthenticatedDaemon } from "../internal/auth.js";
 import type {
   AppDeps,
@@ -124,7 +125,12 @@ export function onDaemonSocketOpen(
       ? Promise.resolve()
       : beginProviderCliStartup(deps, args.hostId, args.sessionId);
 
-  deps.hub.registerDaemon(args.sessionId, args.hostId, args.socket);
+  deps.hub.registerDaemon(
+    args.sessionId,
+    args.hostId,
+    args.socket,
+    audienceForHost(deps.db, args.hostId),
+  );
   handleDaemonSocketOpened(deps, { hostId: args.hostId });
   deps.sharedPorts.pushCurrentSharedPortsForHost(args.hostId);
 

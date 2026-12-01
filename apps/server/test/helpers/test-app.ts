@@ -1,7 +1,9 @@
 import { createOmnyoSdk } from "@omnyo/sdk/core";
 import { createHttpTransport } from "@omnyo/sdk/node";
+import { registerTunnelProof } from "@omnyo/tunnel-client";
 import type { z } from "zod";
 import { ServerCommandMetadata } from "../../src/services/skills/command-metadata.js";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { ProjectCommandCatalogs } from "../../src/services/threads/project-command-catalogs.js";
 import { closeThreadTimelinePageBuilders } from "../../src/services/threads/timeline-page-builder.js";
 import { installDefaultEnvironmentProviders } from "./environment-provider.js";
@@ -76,6 +78,7 @@ export interface TestAppHarness {
   pluginService: ReturnType<typeof createApp>["pluginService"];
   pluginCatalogService: ReturnType<typeof createApp>["pluginCatalogService"];
   serverMove: ReturnType<typeof createApp>["serverMove"];
+  tunnelProofToken: string;
   cleanup(): Promise<void>;
 }
 
@@ -362,7 +365,8 @@ export async function createTestAppHarness(
       launcher: null,
       logger,
       mode: null,
-      notifyChanged: () => hub.notifySystem(["app-update-changed"]),
+      notifyChanged: () =>
+        hub.notifySystem(["app-update-changed"], OWNER_AUDIENCE),
       setDraining: () => undefined,
       stopRunningThreads: async () => undefined,
     });
@@ -395,8 +399,13 @@ export async function createTestAppHarness(
   const commandCatalogs = new ProjectCommandCatalogs(baseDeps);
   const deps: ServerAppDeps = { ...baseDeps, commandCatalogs };
 
-  const { app, pluginCatalogService, pluginService, serverMove } =
-    createApp(deps);
+  const {
+    app,
+    pluginCatalogService,
+    pluginService,
+    serverMove,
+    tunnelProofToken,
+  } = createApp(deps);
 
   await initializeTestPlugins(pluginService);
   installDefaultEnvironmentProviders();
@@ -410,6 +419,7 @@ export async function createTestAppHarness(
     pluginService,
     pluginCatalogService,
     serverMove,
+    tunnelProofToken,
     async cleanup(): Promise<void> {
       await commandCatalogs.dispose();
       await commandMetadata.dispose();
@@ -466,8 +476,16 @@ export async function startTestServer(
   const harness = await createTestAppHarness(overrides);
   let addressInfo: AddressInfo | null = null;
 
-  const { app, closeWebSockets, injectWebSocket, pluginService, serverMove } =
-    createApp(harness.deps);
+  const {
+    app,
+    closeWebSockets,
+    injectWebSocket,
+    pluginService,
+    serverMove,
+    tunnelProofToken,
+  } = createApp(harness.deps, {
+    tunnelProofToken: harness.tunnelProofToken,
+  });
 
   await initializeTestPlugins(pluginService);
 
@@ -490,14 +508,18 @@ export async function startTestServer(
 
   const resolvedAddress: AddressInfo = addressInfo;
   harness.config.serverPort = resolvedAddress.port;
+  const baseUrl = `http://${TEST_SERVER_HOST}:${resolvedAddress.port}`;
+  const unregisterTunnelProof = registerTunnelProof(baseUrl, tunnelProofToken);
 
   return {
     ...harness,
     app,
     pluginService,
     serverMove,
-    baseUrl: `http://${TEST_SERVER_HOST}:${resolvedAddress.port}`,
+    tunnelProofToken,
+    baseUrl,
     async close(): Promise<void> {
+      unregisterTunnelProof();
       await pluginService.stop();
 
       const closeServer = new Promise<void>((resolve, reject) => {

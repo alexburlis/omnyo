@@ -2,11 +2,17 @@ import type {
   HostDaemonEnvironmentChangePayload,
   HostDaemonEnvironmentMetadataChangePayload,
 } from "@omnyo/host-daemon-contract";
-import { getEnvironment, type DbNotifier } from "@omnyo/db";
+import {
+  getEnvironment,
+  type DbNotifier,
+  type DbQueryConnection,
+} from "@omnyo/db";
 import { recordProvisionedEnvironmentWorkspace } from "@omnyo/db/internal-environment-lifecycle";
 import type { AppDeps } from "../types.js";
+import { audienceForEnvironment, audienceForHost } from "../ws/audience.js";
 
 interface EnvironmentChangeNotificationDeps {
+  db: DbQueryConnection;
   hub: Pick<DbNotifier, "notifyEnvironment">;
 }
 
@@ -31,7 +37,11 @@ export function notifyWorkspaceMutationResult(
     return;
   }
 
-  deps.hub.notifyEnvironment(args.environmentId, ["work-status-changed"]);
+  deps.hub.notifyEnvironment(
+    args.environmentId,
+    ["work-status-changed"],
+    audienceForEnvironment(deps.db, args.environmentId),
+  );
 }
 
 export function notifyDaemonEnvironmentChange(
@@ -48,7 +58,11 @@ export function notifyDaemonEnvironmentChange(
     return;
   }
 
-  deps.hub.notifyEnvironment(environment.id, [args.change]);
+  deps.hub.notifyEnvironment(
+    environment.id,
+    [args.change],
+    audienceForHost(deps.db, environment.hostId),
+  );
 }
 
 export function recordDaemonEnvironmentMetadataChange(

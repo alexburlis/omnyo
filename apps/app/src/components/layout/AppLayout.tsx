@@ -91,6 +91,7 @@ import { useDataDirectoryCommand } from "@/hooks/useDataDirectoryCommand";
 import { useWindowReloadCommand } from "@/hooks/useWindowReloadCommand";
 import { usePluginSafeModeCommands } from "@/hooks/usePluginSafeModeCommands";
 import { usePluginCachePruneCommand } from "@/hooks/usePluginCachePruneCommand";
+import { useTeamMe } from "@/lib/team";
 import { useServerDaemonLogsCommand } from "@/hooks/useServerDaemonLogsCommand";
 import {
   APP_ROOT_ROUTE_PATH,
@@ -133,6 +134,8 @@ import { wsManager } from "@/lib/ws";
 import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayout";
 import { useDesktopOpenThread } from "@/hooks/useDesktopOpenThread";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
+import { listPanes } from "@/lib/split-layout";
+import { PrimaryPluginNavUnreadDot } from "@/components/sidebar/AppNavRail";
 import { NewChatLauncherOverlay } from "@/components/new-chat-launcher/NewChatLauncherOverlay";
 import {
   newChatLauncherAtom,
@@ -141,6 +144,7 @@ import {
 } from "@/components/new-chat-launcher/new-chat-launcher";
 import { useAppSettingsRouteMemory } from "@/hooks/useAppSettingsRouteMemory";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
+import { useIsChatOnlyMember } from "@/lib/team";
 import {
   INBOX_SIDEBAR_SCOPE,
   useSetSidebarScope,
@@ -506,7 +510,10 @@ function SidebarTriggerOverlay({
         BROWSER_SIDEBAR_TRIGGER_INSET_CLASS,
       )}
     >
-      <SidebarTrigger {...triggerProps} />
+      <div className="relative inline-flex">
+        <SidebarTrigger {...triggerProps} />
+        <PrimaryPluginNavUnreadDot />
+      </div>
       <AppCommandShortcutHint
         shortcut={shortcut}
         className="absolute left-full ml-1"
@@ -664,6 +671,8 @@ export function AppLayout({ children }: AppLayoutProps) {
   const { appRoutePath, settingsRoutePath, toolsBackRoutePath } =
     useAppSettingsRouteMemory();
 
+  const isChatOnlyMember = useIsChatOnlyMember();
+
   const setRootComposeProjectId = useSetRootComposeProjectId();
   const sidebarScope = useSidebarScope();
   const openThreadInLayout = useOpenThreadInLayout();
@@ -680,6 +689,8 @@ export function AppLayout({ children }: AppLayoutProps) {
     [openThreadInLayout],
   );
   useAppCommandHandler("thread.new", () => {
+    if (isChatOnlyMember) return false;
+
     const entry = resolveNewChatEntry({
       launcher: store.get(newChatLauncherAtom),
       otherModalOpen: hasOpenModal(),
@@ -724,8 +735,14 @@ export function AppLayout({ children }: AppLayoutProps) {
   useServerDaemonLogsCommand();
   useDataDirectoryCommand();
   useWindowReloadCommand();
-  usePluginSafeModeCommands();
-  usePluginCachePruneCommand();
+  const teamMeQuery = useTeamMe();
+
+  const isOwnerCommandsEnabled =
+    teamMeQuery.data?.role !== "member" &&
+    !(teamMeQuery.data === undefined && teamMeQuery.isLoading);
+
+  usePluginSafeModeCommands({ enabled: isOwnerCommandsEnabled });
+  usePluginCachePruneCommand({ enabled: isOwnerCommandsEnabled });
 
   const archivedSectionId = isArchivedView
     ? new URLSearchParams(location.search).get("sectionId")
@@ -758,6 +775,43 @@ export function AppLayout({ children }: AppLayoutProps) {
     : undefined;
 
   const pluginPanel = pluginPanelEntry?.panel ?? undefined;
+  const splitLayout = useAtomValue(splitLayoutAtom);
+
+  const activePluginSidebar = useMemo(() => {
+    const focusedPane =
+      splitLayout !== null
+        ? (listPanes(splitLayout.root).find(
+            (pane) => pane.paneId === splitLayout.focusedPaneId,
+          ) ?? null)
+        : null;
+
+    if (focusedPane?.content.kind === "plugin-panel") {
+      const focusedPanelContent = focusedPane.content;
+
+      const focusedEntry = navPanelChrome.find(
+        (candidate) =>
+          candidate.chrome.pluginId === focusedPanelContent.pluginId &&
+          candidate.chrome.path === focusedPanelContent.panelPath,
+      );
+
+      if (focusedEntry?.panel?.experimental_sidebar) {
+        return {
+          panel: focusedEntry.panel,
+          subPath: focusedPanelContent.subPath,
+        };
+      }
+    }
+
+    if (pluginPanel?.experimental_sidebar) {
+      return {
+        panel: pluginPanel,
+        subPath: pluginPanelMatch?.params["*"] ?? "",
+      };
+    }
+
+    return null;
+  }, [navPanelChrome, pluginPanel, pluginPanelMatch, splitLayout]);
+
   const sidebarNavigationQuery = useSidebarNavigation();
 
   const projects = useMemo(
@@ -1116,6 +1170,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                             ? "plugins"
                             : "app"
                       }
+                      pluginSidebar={activePluginSidebar}
                       onResizeMouseDown={handleResizeMouseDown}
                       isResizing={isSidebarResizing}
                       settingsToggleRoutePath={
@@ -1163,7 +1218,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                   threadId={threadId ?? null}
                   projectId={projectId ?? null}
                 />
-                <NewChatLauncherOverlay />
+                {isChatOnlyMember ? null : <NewChatLauncherOverlay />}
                 <ThreadGroupCommandHandler />
                 <NotificationCenter />
                 <ProjectPathDialog

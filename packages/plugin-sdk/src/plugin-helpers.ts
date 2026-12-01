@@ -2,6 +2,7 @@ import { threadEventTypeValues, type ThreadEventType } from "@omnyo/domain";
 import type { PluginCliResult } from "./backend-contract.js";
 import { PluginCliError, type PluginCliBooleanOption } from "./cli-spec.js";
 import type {
+  ExperimentalPluginRpcCallerUser,
   ExperimentalPluginRpcHandlerContext,
   ExperimentalPluginRpcHandlersWithContext,
   PluginRpcContract,
@@ -178,3 +179,25 @@ export function experimental_truncateToWidth(
 /** Complete canonical list of thread history event types from `@omnyo/domain`. */
 export const experimental_ALL_THREAD_EVENT_TYPES: readonly ThreadEventType[] =
   threadEventTypeValues;
+
+export const OMNYO_HTTP_CALLER_USER_CONTEXT_KEY = "omnyoPluginCallerUser";
+
+/** Read the host-injected authenticated principal from a plugin HTTP handler context. */
+export function experimental_getHttpCallerUser(context: {
+  get?(key: string): unknown;
+}): ExperimentalPluginRpcCallerUser | null {
+  const value = context.get?.(OMNYO_HTTP_CALLER_USER_CONTEXT_KEY);
+
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    "userId" in value &&
+    "role" in value &&
+    typeof value.userId === "string" &&
+    (value.role === "owner" || value.role === "member")
+  ) {
+    return { userId: value.userId, role: value.role };
+  }
+
+  return null;
+}

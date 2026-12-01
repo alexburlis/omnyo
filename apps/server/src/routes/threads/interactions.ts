@@ -8,6 +8,7 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { getRequestPrincipal } from "../../request-context.js";
 import { requirePublicThread } from "../../services/lib/entity-lookup.js";
 
 const pendingInteractionIdSchema = z
@@ -40,7 +41,11 @@ export function registerThreadInteractionRoutes(
   const routes = publicApiRoutes.threads;
 
   get(routes.interactions, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.json(
       deps.pendingInteractions.listPendingThreadInteractions(thread.id),
@@ -48,7 +53,11 @@ export function registerThreadInteractionRoutes(
   });
 
   get(routes.interaction, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.json(
       deps.pendingInteractions.getThreadInteraction({
@@ -61,7 +70,11 @@ export function registerThreadInteractionRoutes(
   });
 
   post(routes.resolveInteraction, (context, payload) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.json(
       deps.pendingInteractions.resolvePendingInteraction({
@@ -75,7 +88,11 @@ export function registerThreadInteractionRoutes(
   });
 
   post(routes.respondToInteraction, async (context, payload) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     if (
       Buffer.byteLength(JSON.stringify(payload.value), "utf8") >

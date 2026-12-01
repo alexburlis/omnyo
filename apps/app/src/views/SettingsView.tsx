@@ -13,6 +13,7 @@ import { MachinesSettingsSection } from "@/components/settings/MachinesSettingsS
 import { ProjectsSettingsSection } from "@/components/settings/ProjectsSettingsSection";
 import { ArchivedThreadsSettingsSection } from "@/components/settings/ArchivedThreadsSettingsSection";
 import { MarketplacesSettingsSection } from "@/components/settings/MarketplacesSettingsSection";
+import { TeamSettingsPage } from "@/components/settings/TeamSettingsPage";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import type { CoreSettingsSectionId } from "@/components/settings/settings-route";
@@ -48,6 +49,7 @@ const pages = {
   files: FilesSettingsPage,
   projects: ProjectsSettingsSection,
   machines: MachinesSettingsPage,
+  team: TeamSettingsPage,
   "environment-variables": MachineEnvironmentSettings,
   updates: UpdatesSettingsSection,
   mobile: MobileAppSection,

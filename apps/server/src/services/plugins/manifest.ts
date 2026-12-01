@@ -45,6 +45,7 @@ export interface PluginManifest {
   serverEntry: string;
   appEntry: string | undefined;
   hostEntry: string | undefined;
+  multiUser: boolean;
   themes: Array<{
     id: string;
     name: string;
@@ -308,6 +309,7 @@ export async function readPluginManifest(
       ? resolveManifestPath(rootDir, omnyo.app, "omnyo.app")
       : undefined,
     hostEntry,
+    multiUser: omnyo.multiUser === true,
     themes,
     skillsRootPaths,
     skillNames: await readSkillNames(skillsRootPaths),

@@ -56,7 +56,7 @@ export function rankPaletteActions(
     items: args.actions,
     query: args.query,
     getText: (action) => action.title,
-    getAliases: (action) => [action.group],
+    getAliases: (action) => [action.group, ...(action.keywords ?? [])],
     limit: PALETTE_RESULT_LIMIT,
   });
 

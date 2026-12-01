@@ -1,28 +1,36 @@
 import type { VerifiedDesktopGrant } from "./desktop-session.js";
 
+export type MembershipRole = "owner" | "member";
+
 export type StreamBinding =
   | {
       kind: "gate";
       label: string;
+      ownerUserId: string;
       userId: string;
+      role: MembershipRole;
       sessionId: string;
       exp: number;
     }
   | {
       kind: "desktop";
       label: string;
+      ownerUserId: string;
       userId: string;
+      role: MembershipRole;
       grant: VerifiedDesktopGrant;
       exp: number;
     }
   | {
       kind: "machine-credential";
       label: string;
+      ownerUserId: string;
       userId: string;
+      role: MembershipRole;
       machineId: string;
       credentialHash: string;
     }
-  | { kind: "anonymous"; label: string; userId: string };
+  | { kind: "anonymous"; label: string; ownerUserId: string; userId: string };
 
 export interface TrackedStream {
   readonly binding: StreamBinding;

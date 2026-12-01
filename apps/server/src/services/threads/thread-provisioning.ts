@@ -22,6 +22,7 @@ import {
 import type { StartedOnBehalfOf } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForThread, audienceForUser } from "../../ws/audience.js";
 import { resolveNativeImportFork } from "./native-import-fork.js";
 import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
 import {
@@ -220,16 +221,22 @@ function settleSeededThreadProvisioning(
   deps.hub.notifyThread(
     args.threadId,
     ["status-changed"],
+    audienceForUser(settled.outcome.thread.ownerUserId),
     buildThreadStatusChangeMetadata(deps, settled.outcome.thread),
   );
 
   if (settled.completedProvisioning) {
-    deps.hub.notifyThread(args.threadId, ["events-appended"], {
-      timelineSequence: getLatestThreadSequence(deps.db, {
-        threadId: args.threadId,
-      }),
-      eventTypes: ["system/thread-provisioning"],
-    });
+    deps.hub.notifyThread(
+      args.threadId,
+      ["events-appended"],
+      audienceForThread(deps.db, args.threadId),
+      {
+        timelineSequence: getLatestThreadSequence(deps.db, {
+          threadId: args.threadId,
+        }),
+        eventTypes: ["system/thread-provisioning"],
+      },
+    );
   }
 }
 
@@ -503,6 +510,7 @@ export function requestThreadTargetReprovision(
   deps.hub.notifyThread(
     args.thread.id,
     request.notificationChanges,
+    audienceForThread(deps.db, args.thread.id),
     request.notificationMetadata,
   );
   notifications.flushInto(deps.hub);

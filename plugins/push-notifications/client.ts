@@ -124,6 +124,7 @@ export type ClientDeliveryResult =
 export function createClientDelivery(
   navigate: (threadId: string) => void,
   foreground?: (message: ClientNotification) => boolean,
+  navigateRoute?: (routePath: string) => void,
 ) {
   const nativeDelivery = nativeDesktopDelivery();
   const active = new Set<Notification>();
@@ -180,7 +181,15 @@ export function createClientDelivery(
         window.omnyoDesktop.focusWindow();
       }
 
-      if (message.threadId !== null) navigate(message.threadId);
+      if (
+        message.routePath !== undefined &&
+        /^\/(?!\/)[^\\\r\n]*$/u.test(message.routePath)
+      ) {
+        navigateRoute?.(message.routePath);
+      } else if (message.threadId !== null) {
+        navigate(message.threadId);
+      }
+
       notification.close();
       active.delete(notification);
     };

@@ -1,4 +1,4 @@
-import { getProjectSourceByHost } from "@omnyo/db";
+import { getProjectSourceByHost, LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import type { ProjectWorkspaceRoutingQuery } from "@omnyo/server-contract";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
@@ -17,16 +17,22 @@ interface ProjectWorkspaceTarget {
 }
 
 interface ResolveProjectWorkspaceArgs extends ProjectWorkspaceRoutingQuery {
+  ownerUserId?: string;
   projectId: string;
 }
 
 function requireProjectEnvironment(
   deps: Pick<AppDeps, "db">,
-  args: { environmentId: string; projectId: string; ready: boolean },
+  args: {
+    environmentId: string;
+    ownerUserId?: string;
+    projectId: string;
+    ready: boolean;
+  },
 ) {
   const environment = args.ready
-    ? requireReadyEnvironment(deps.db, args.environmentId)
-    : requireEnvironment(deps.db, args.environmentId);
+    ? requireReadyEnvironment(deps.db, args.environmentId, args.ownerUserId)
+    : requireEnvironment(deps.db, args.environmentId, args.ownerUserId);
 
   if (environment.projectId !== args.projectId) {
     throw new ApiError(404, "environment_not_found", "Environment not found");
@@ -55,11 +61,15 @@ export function resolveProjectWorkspaceTarget(
   if (args.environmentId !== undefined) {
     const environment = requireProjectEnvironment(deps, {
       environmentId: args.environmentId,
+      ownerUserId: args.ownerUserId,
       projectId: args.projectId,
       ready: true,
     });
 
-    assertUsableHostId(deps, { hostId: environment.hostId });
+    assertUsableHostId(deps, {
+      hostId: environment.hostId,
+      ownerUserId: args.ownerUserId,
+    });
 
     if (environment.path === null) {
       throw new ApiError(
@@ -72,8 +82,19 @@ export function resolveProjectWorkspaceTarget(
     return { hostId: environment.hostId, path: environment.path };
   }
 
-  const hostId = args.hostId ?? requirePrimaryHostId(deps);
-  assertUsableHostId(deps, { hostId });
+  const hostId =
+    args.hostId ??
+    (args.ownerUserId === undefined || args.ownerUserId === LOCAL_OWNER_USER_ID
+      ? requirePrimaryHostId(deps)
+      : (() => {
+          throw new ApiError(
+            400,
+            "invalid_request",
+            "hostId is required for workspace lookup",
+          );
+        })());
+
+  assertUsableHostId(deps, { hostId, ownerUserId: args.ownerUserId });
 
   const source = resolveProjectSourceOnHost(deps, {
     hostId,
@@ -105,11 +126,15 @@ export function resolveProjectCommandWorkspace(
   if (args.environmentId !== undefined) {
     const environment = requireProjectEnvironment(deps, {
       environmentId: args.environmentId,
+      ownerUserId: args.ownerUserId,
       projectId: args.projectId,
       ready: false,
     });
 
-    assertUsableHostId(deps, { hostId: environment.hostId });
+    assertUsableHostId(deps, {
+      hostId: environment.hostId,
+      ownerUserId: args.ownerUserId,
+    });
 
     if (environment.status === "ready" && environment.path !== null) {
       return { hostId: environment.hostId, cwd: environment.path };

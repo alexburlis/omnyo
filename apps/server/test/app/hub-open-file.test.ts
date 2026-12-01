@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NotificationHub } from "../../src/ws/hub.js";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
 
 describe("NotificationHub.notifyThreadOpen", () => {
@@ -20,6 +21,7 @@ describe("NotificationHub.notifyThreadOpen", () => {
           lineNumber: 42,
         },
       },
+      OWNER_AUDIENCE,
     );
 
     expect(delivered).toBe(2);
@@ -51,6 +53,7 @@ describe("NotificationHub.notifyThreadOpen", () => {
       hub.notifyThreadPaneAction(
         { projectId: "proj_1", threadId: "thr_1" },
         "clear-spotlight",
+        OWNER_AUDIENCE,
       ),
     ).toBe(2);
 

@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from "react";
 import type { ExperimentalProviderIconProps } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
 import { Checkbox } from "@omnyo/shared-ui/checkbox";
+import { Input } from "@omnyo/shared-ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1247,9 +1248,11 @@ export function AutomationsStep({
 
 function CopyableLine({
   value,
+  label = "Copy address",
   onCopy,
 }: {
   value: string;
+  label?: string;
   onCopy: (value: string) => void;
 }) {
   return (
@@ -1258,7 +1261,7 @@ function CopyableLine({
       <Button
         variant="ghost"
         size="sm"
-        aria-label="Copy address"
+        aria-label={label}
         onClick={() => onCopy(value)}
       >
         <Icon name="Copy" aria-hidden />
@@ -1308,11 +1311,24 @@ export type OnboardingConnectState =
   | { status: "off" }
   | { status: "unavailable" };
 
+export interface OnboardingTeamSetupState {
+  workspaceName: string;
+  hasTeam: boolean;
+  teamChatEnabled: boolean;
+  inviteUrl: string | null;
+  busy: boolean;
+  error: string | null;
+  onWorkspaceNameChange: (name: string) => void;
+  onEnableTeamChatAndInvite: () => void;
+  onCopyInviteUrl: (url: string) => void;
+}
+
 interface DevicesStepProps {
   connect: OnboardingConnectState;
   connectSetup: ReactNode;
   connectSetupOpen: boolean;
   otherMachineCount: number;
+  team?: OnboardingTeamSetupState;
   onToggleConnectSetup: () => void;
   onCopyConnectUrl: (url: string) => void;
   onAddMachine: () => void;
@@ -1323,17 +1339,24 @@ export function DevicesStep({
   connectSetup,
   connectSetupOpen,
   otherMachineCount,
+  team,
   onToggleConnectSetup,
   onCopyConnectUrl,
   onAddMachine,
 }: DevicesStepProps) {
+  const hasSharedAccess = Boolean(team?.hasTeam || team?.inviteUrl);
+
   return (
     <ul className="divide-y divide-border-hairline overflow-hidden rounded-xl border border-border bg-card shadow-xs">
       {connect.status === "unavailable" ? null : (
         <DeviceRow
           icon="ComputerCloud"
           title="Open Omnyo from any browser"
-          description="Omnyo connect gives this Omnyo a private address that only you can open."
+          description={
+            hasSharedAccess
+              ? "Omnyo connect gives your team a shared address for this server."
+              : "Omnyo connect gives this Omnyo a private address that only you can open."
+          }
           action={
             connect.status === "on" ? (
               <span className="flex items-center gap-1 rounded-full bg-success/12 py-1 pl-1.5 pr-2.5 text-xs font-medium text-success">
@@ -1360,6 +1383,63 @@ export function DevicesStep({
           ) : null}
         </DeviceRow>
       )}
+      {connect.status !== "unavailable" && team !== undefined ? (
+        <DeviceRow
+          icon="Users"
+          title="Invite your team (optional)"
+          description="Share this Omnyo workspace with teammates over GitHub and Team Chat."
+          action={
+            team.teamChatEnabled && (team.inviteUrl || team.hasTeam) ? (
+              <span className="flex items-center gap-1 rounded-full bg-success/12 py-1 pl-1.5 pr-2.5 text-xs font-medium text-success">
+                <Icon name="CircleCheck" aria-hidden className="size-3.5" />
+                Ready
+              </span>
+            ) : null
+          }
+        >
+          {connect.status === "on" ? (
+            <div className="mt-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  value={team.workspaceName}
+                  onChange={(event) =>
+                    team.onWorkspaceNameChange(event.target.value)
+                  }
+                  placeholder="Workspace name"
+                  aria-label="Workspace name"
+                  className="h-8 min-w-[160px] flex-1"
+                  disabled={team.busy}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={team.busy}
+                  onClick={team.onEnableTeamChatAndInvite}
+                >
+                  {team.teamChatEnabled
+                    ? "Create invite link"
+                    : "Enable Team Chat & create invite"}
+                </Button>
+              </div>
+              {team.inviteUrl !== null ? (
+                <CopyableLine
+                  value={team.inviteUrl}
+                  label="Copy invite link"
+                  onCopy={team.onCopyInviteUrl}
+                />
+              ) : null}
+              {team.error !== null ? (
+                <p className="text-xs text-destructive">{team.error}</p>
+              ) : null}
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Turn on Omnyo connect above to enable Team Chat and invite
+              teammates with GitHub.
+            </p>
+          )}
+        </DeviceRow>
+      ) : null}
       <DeviceRow
         icon="Laptop"
         title="Add another machine"

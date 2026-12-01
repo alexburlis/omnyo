@@ -13,14 +13,7 @@ import { fileURLToPath } from "node:url";
 import { migrate as drizzleMigrate } from "drizzle-orm/better-sqlite3/migrator";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { expect, it } from "vitest";
-import {
-  createConnection,
-  createProject,
-  migrate,
-  noopNotifier,
-  upsertHost,
-  type DbConnection,
-} from "../src/index.js";
+import { createConnection, migrate, type DbConnection } from "../src/index.js";
 
 interface JournalEntry {
   idx: number;
@@ -190,12 +183,24 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
       })),
     );
 
-    const host = upsertHost(db, noopNotifier, { name: "unchanged bb host" });
+    const host = { id: "host_unchanged_bb" };
+    sqlite
+      .prepare(
+        "INSERT INTO hosts (id, name, type, created_at, updated_at) VALUES (?, ?, 'local', ?, ?)",
+      )
+      .run(host.id, "unchanged bb host", 444, 444);
 
-    const { project } = createProject(db, noopNotifier, {
-      name: "User bb project",
-      source: { type: "local_path", hostId: host.id, path: "/work/user-bb-π" },
-    });
+    const project = { id: "proj_user_bb" };
+    sqlite
+      .prepare(
+        "INSERT INTO projects (id, name, sort_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(project.id, "User bb project", "V", 444, 444);
+    sqlite
+      .prepare(
+        "INSERT INTO project_sources (id, project_id, type, host_id, path, created_at, updated_at) VALUES (?, ?, 'local_path', ?, ?, ?, ?)",
+      )
+      .run("psrc_user_bb", project.id, host.id, "/work/user-bb-π", 444, 444);
 
     const threadId = "thr_user_bb_work";
     sqlite
@@ -211,6 +216,18 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         444,
         444,
       );
+
+    const publishedHostColumns = sqlite
+      .prepare<[], { name: string }>("PRAGMA table_info(hosts)")
+      .all()
+      .map((column) => `"${column.name}"`)
+      .join(", ");
+
+    const publishedProjectColumns = sqlite
+      .prepare<[], { name: string }>("PRAGMA table_info(projects)")
+      .all()
+      .map((column) => `"${column.name}"`)
+      .join(", ");
 
     const publishedThreadColumns = sqlite
       .prepare<[], { name: string }>("PRAGMA table_info(threads)")
@@ -257,9 +274,11 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
       .run("unknown-stable", unknownBytes);
 
     const preserved = () => ({
-      host: sqlite.prepare("SELECT * FROM hosts WHERE id = ?").get(host.id),
+      host: sqlite
+        .prepare(`SELECT ${publishedHostColumns} FROM hosts WHERE id = ?`)
+        .get(host.id),
       project: sqlite
-        .prepare("SELECT * FROM projects WHERE id = ?")
+        .prepare(`SELECT ${publishedProjectColumns} FROM projects WHERE id = ?`)
         .get(project.id),
       thread: sqlite
         .prepare(`SELECT ${publishedThreadColumns} FROM threads WHERE id = ?`)
@@ -317,7 +336,11 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         "dispatched_queued_thread_messages",
         "native_thread_imports",
         "submission_receipts",
+        "team_members",
         "thread_groups",
+        "user_preferences",
+        "user_ui_preferences",
+        "workspace_settings",
         ...inboxTables,
       ].sort(),
     );
@@ -333,15 +356,36 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         type: "index",
         tableName: "dispatched_queued_thread_messages",
       },
+      { name: "hosts_owner_idx", type: "index", tableName: "hosts" },
       {
         name: "native_thread_imports_source_idx",
         type: "index",
         tableName: "native_thread_imports",
       },
       {
+        name: "team_members_relay_user_idx",
+        type: "index",
+        tableName: "team_members",
+      },
+      {
+        name: "team_members_role_idx",
+        type: "index",
+        tableName: "team_members",
+      },
+      {
+        name: "thread_groups_owner_idx",
+        type: "index",
+        tableName: "thread_groups",
+      },
+      {
         name: "thread_groups_project_idx",
         type: "index",
         tableName: "thread_groups",
+      },
+      {
+        name: "thread_sections_owner_name_idx",
+        type: "index",
+        tableName: "thread_sections",
       },
       { name: "threads_group_idx", type: "index", tableName: "threads" },
       { name: "threads_launched_by_idx", type: "index", tableName: "threads" },

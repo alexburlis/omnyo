@@ -6071,3 +6071,19 @@ include it with `includeHidden` or `experimental_includePluginHome`; the CLI
 **Audit before stabilizing.** "Continue all" (`thread-continue.ts`) still
 includes home chats; home chats' own failures need a plugin-side signal because
 the Inbox leaves them out; one home chat per plugin is not enforced.
+
+## Primary rail panels & live palette providers (`experimental_railPlacement`, `experimental_useBadge`, `experimental_sidebar`, `experimental_registerPaletteProvider`, `experimental_callerUser`)
+
+**What it does.** `PluginNavPanelRegistration` adds `experimental_railPlacement` (`"primary" | "destinations"`), `experimental_useBadge` (`() => { dot?: boolean; count?: number } | null`), and `experimental_sidebar` (`ComponentType<{ subPath, onNavigate }>` mounted inside Omnyo's resizable `SectionSidebar`). `app.commands.experimental_registerPaletteProvider({ id, useItems })` merges dynamic plugin items into Omnyo's `Mod+K` command palette. On the backend, `ExperimentalPluginRpcHandlerContext.experimental_callerUser` exposes the authenticated `{ userId, role }` principal (or `null`), and `api.http.route(..., { auth: "local-binary" })` permits binary uploads with `x-omnyo-upload: 1`.
+
+**Core caller (2026-11-30).** `plugins/team-chat`, `apps/app/src/components/sidebar/{AppNavRail.tsx,sidebarNavigationItems.ts}`, `apps/app/src/components/layout/{AppLayoutSidebar.tsx,usePluginPageSidebar.ts}`, `apps/app/src/components/commands/CommandPalette.tsx`, and `apps/server/src/routes/plugins.ts`.
+
+**Audit before stabilizing.** Ordering multiple primary rail panels, throttling dynamic `Mod+K` provider updates across many plugins, and unifying binary streaming upload limits over tunnel sessions.
+
+## Team roster & thread ownership (`api.experimental_team`)
+
+**What it does.** Read-only server-side helper on `PluginApi` exposing `listMembers()` (canonical `team_members` profiles synchronized with the relay) and `getThreadOwnerUserId(threadId)` (resolving canonical thread ownership for multi-user notification routing and authorization checks).
+
+**Core caller (2026-11-30).** `plugins/team-chat` (`listMembers`), `plugins/push-notifications` (`getThreadOwnerUserId`), wired by `apps/server/src/services/plugins/plugin-api.ts`.
+
+**Audit before stabilizing.** Evented push notifications when `team_members` changes vs polling/RPC sync, and whether `getThreadOwnerUserId` belongs on `api.sdk.threads.get` metadata instead.

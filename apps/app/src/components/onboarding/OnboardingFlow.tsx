@@ -57,6 +57,12 @@ import {
 import { decodeBase64Bytes } from "@/lib/base64-bytes";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { sdk } from "@/lib/sdk";
+import {
+  TEAM_CHAT_PLUGIN_ID,
+  useCreateTeamInvite,
+  useTeamMe,
+  useUpdateWorkspaceName,
+} from "@/lib/team";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import {
@@ -1337,13 +1343,64 @@ function DevicesStepContainer({
 }) {
   const configQuery = useSystemConfig();
   const hostsQuery = useHosts();
+  const pluginsQuery = usePluginList({ enabled: true });
+  const teamMeQuery = useTeamMe();
+  const setPluginEnabled = useSetPluginEnabled();
+  const updateWorkspace = useUpdateWorkspaceName();
+  const createInvite = useCreateTeamInvite();
   const [connectSetupOpen, setConnectSetupOpen] = useState(false);
   const [addMachineOpen, setAddMachineOpen] = useState(false);
+
+  const [workspaceNameDraft, setWorkspaceNameDraft] = useState<string | null>(
+    null,
+  );
+
+  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [teamBusy, setTeamBusy] = useState(false);
+  const [teamError, setTeamError] = useState<string | null>(null);
   useLeaveOnNavigation(onLeave);
 
   const otherMachineCount = (hostsQuery.data ?? []).filter(
     (host) => host.id !== hostId,
   ).length;
+
+  const teamChatPlugin = (pluginsQuery.data?.plugins ?? []).find(
+    (plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID,
+  );
+
+  const teamChatEnabled = teamChatPlugin?.enabled === true;
+
+  const effectiveWorkspaceName =
+    workspaceNameDraft ?? teamMeQuery.data?.workspaceName ?? "Team";
+
+  const handleEnableTeamChatAndInvite = async () => {
+    setTeamBusy(true);
+    setTeamError(null);
+
+    try {
+      if (teamChatPlugin !== undefined && !teamChatPlugin.enabled) {
+        await setPluginEnabled(TEAM_CHAT_PLUGIN_ID, true);
+        await pluginsQuery.refetch();
+      }
+
+      const trimmedName = effectiveWorkspaceName.trim();
+
+      if (trimmedName.length > 0) {
+        await updateWorkspace.mutateAsync({ name: trimmedName });
+      }
+
+      const created = await createInvite.mutateAsync({});
+      setInviteUrl(created.joinUrl);
+    } catch (error) {
+      setTeamError(
+        error instanceof Error
+          ? error.message
+          : "Couldn't create a team invite.",
+      );
+    } finally {
+      setTeamBusy(false);
+    }
+  };
 
   return (
     <OnboardingLayout
@@ -1360,6 +1417,19 @@ function DevicesStepContainer({
         connectSetup={<PluginSettingsSections pluginId={CONNECT_PLUGIN_ID} />}
         connectSetupOpen={connectSetupOpen}
         otherMachineCount={otherMachineCount}
+        team={{
+          workspaceName: effectiveWorkspaceName,
+          hasTeam: teamMeQuery.data?.hasTeam === true,
+          teamChatEnabled,
+          inviteUrl,
+          busy: teamBusy,
+          error: teamError,
+          onWorkspaceNameChange: setWorkspaceNameDraft,
+          onEnableTeamChatAndInvite: () => {
+            void handleEnableTeamChatAndInvite();
+          },
+          onCopyInviteUrl: (url) => void copyToClipboardWithToast(url),
+        }}
         onToggleConnectSetup={() => setConnectSetupOpen((open) => !open)}
         onCopyConnectUrl={(url) => void copyToClipboardWithToast(url)}
         onAddMachine={() => setAddMachineOpen(true)}

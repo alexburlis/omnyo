@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { getAppSettings, setAppSettings } from "@omnyo/db";
 import { redactCredentialText, turnScope } from "@omnyo/domain";
 import { createApp } from "../../src/server.js";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { listBundledPluginRegistrations } from "../../src/services/plugins/builtin-registry.js";
 import { createTestAppHarness } from "../helpers/test-app.js";
 import { installPerformanceHost } from "./app-performance.js";
@@ -262,7 +263,11 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
 
       const started = performance.now();
       seedAnswer(4, text);
-      harness.hub.notifyThread(fixture.thread.id, ["events-appended"]);
+      harness.hub.notifyThread(
+        fixture.thread.id,
+        ["events-appended"],
+        OWNER_AUDIENCE,
+      );
 
       const rendered = page
         .getByText(marker, { exact: true })

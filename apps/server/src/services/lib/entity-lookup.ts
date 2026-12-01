@@ -9,7 +9,7 @@ import {
   type HostDaemonSessionRow,
 } from "@omnyo/db";
 import type { EnvironmentRow, HostRow } from "@omnyo/db";
-import type { Host, HostType } from "@omnyo/domain";
+import { PERSONAL_PROJECT_ID, type Host, type HostType } from "@omnyo/domain";
 import type { DbConnection } from "@omnyo/db";
 import type { NotificationHub } from "../../ws/hub.js";
 import { ApiError } from "../../errors.js";
@@ -131,7 +131,11 @@ function isStandardProject(project: ProjectRow): project is StandardProject {
 
 export function listPublicHostsWithStatus(
   deps: HostLookupDeps,
-  options?: { includeCreating?: boolean; type?: HostType },
+  options?: {
+    includeCreating?: boolean;
+    ownerUserId?: string;
+    type?: HostType;
+  },
 ): Host[] {
   return listPublicHosts(deps.db, options).map((row) =>
     toHostWithStatus(deps, row),
@@ -141,10 +145,14 @@ export function listPublicHostsWithStatus(
 export function requireNonDestroyedHostWithStatus(
   deps: HostLookupDeps,
   hostId: string,
+  ownerUserId?: string,
 ): Host {
   const host = getHost(deps.db, hostId);
 
-  if (!host) {
+  if (
+    !host ||
+    (ownerUserId !== undefined && host.ownerUserId !== ownerUserId)
+  ) {
     throwHostNotFound();
   }
 
@@ -162,10 +170,14 @@ export function requireNonDestroyedHostWithStatus(
 export function getNonDestroyedHostWithStatus(
   deps: HostLookupDeps,
   hostId: string,
+  ownerUserId?: string,
 ): Host | null {
   const host = getNonDestroyedHost(deps.db, hostId);
 
-  if (!host) {
+  if (
+    !host ||
+    (ownerUserId !== undefined && host.ownerUserId !== ownerUserId)
+  ) {
     return null;
   }
 
@@ -175,10 +187,14 @@ export function getNonDestroyedHostWithStatus(
 export function requireConnectedHostSession(
   deps: HostLookupDeps,
   hostId: string,
+  ownerUserId?: string,
 ) {
   const host = getHost(deps.db, hostId);
 
-  if (!host) {
+  if (
+    !host ||
+    (ownerUserId !== undefined && host.ownerUserId !== ownerUserId)
+  ) {
     throwHostNotFound();
   }
 
@@ -211,10 +227,16 @@ export function requireConnectedHostSession(
 export function requireProject(
   db: DbConnection,
   projectId: string,
+  ownerUserId?: string,
 ): ProjectRow {
   const project = getProject(db, projectId);
 
-  if (!project) {
+  if (
+    !project ||
+    (ownerUserId !== undefined &&
+      project.id !== PERSONAL_PROJECT_ID &&
+      project.ownerUserId !== ownerUserId)
+  ) {
     throw new ApiError(404, "project_not_found", "Project not found");
   }
 
@@ -224,8 +246,9 @@ export function requireProject(
 export function requirePublicProject(
   db: DbConnection,
   projectId: string,
+  ownerUserId?: string,
 ): ProjectRow {
-  const project = requireProject(db, projectId);
+  const project = requireProject(db, projectId, ownerUserId);
 
   if (project.deletedAt !== null) {
     throwProjectUnavailable({
@@ -240,8 +263,9 @@ export function requirePublicProject(
 export function requirePublicStandardProject(
   db: DbConnection,
   projectId: string,
+  ownerUserId?: string,
 ): StandardProject {
-  const project = requirePublicProject(db, projectId);
+  const project = requirePublicProject(db, projectId, ownerUserId);
 
   if (!isStandardProject(project)) {
     throw new ApiError(404, "project_not_found", "Project not found");
@@ -250,10 +274,17 @@ export function requirePublicStandardProject(
   return project;
 }
 
-function requireThread(db: DbConnection, threadId: string): ThreadRow {
+function requireThread(
+  db: DbConnection,
+  threadId: string,
+  ownerUserId?: string,
+): ThreadRow {
   const thread = getThread(db, threadId);
 
-  if (!thread) {
+  if (
+    !thread ||
+    (ownerUserId !== undefined && thread.ownerUserId !== ownerUserId)
+  ) {
     throw new ApiError(404, "thread_not_found", "Thread not found");
   }
 
@@ -263,8 +294,9 @@ function requireThread(db: DbConnection, threadId: string): ThreadRow {
 export function requirePublicThread(
   db: DbConnection,
   threadId: string,
+  ownerUserId?: string,
 ): ThreadRow {
-  const thread = requireThread(db, threadId);
+  const thread = requireThread(db, threadId, ownerUserId);
   const project = getProject(db, thread.projectId);
 
   if (thread.deletedAt !== null || project?.deletedAt !== null) {
@@ -277,11 +309,29 @@ export function requirePublicThread(
 export function requireEnvironment(
   db: DbConnection,
   environmentId: string,
+  ownerUserId?: string,
 ): EnvironmentRow {
   const environment = getEnvironment(db, environmentId);
 
   if (!environment) {
     throw new ApiError(404, "environment_not_found", "Environment not found");
+  }
+
+  if (ownerUserId !== undefined) {
+    const host = getHost(db, environment.hostId);
+
+    const project =
+      environment.projectId === PERSONAL_PROJECT_ID
+        ? null
+        : getProject(db, environment.projectId);
+
+    if (
+      host?.ownerUserId !== ownerUserId ||
+      (environment.projectId !== PERSONAL_PROJECT_ID &&
+        project?.ownerUserId !== ownerUserId)
+    ) {
+      throw new ApiError(404, "environment_not_found", "Environment not found");
+    }
   }
 
   return environment;
@@ -290,8 +340,9 @@ export function requireEnvironment(
 export function requireReadyEnvironment(
   db: DbConnection,
   environmentId: string,
+  ownerUserId?: string,
 ): EnvironmentRow & { path: string; status: "ready" } {
-  const environment = requireEnvironment(db, environmentId);
+  const environment = requireEnvironment(db, environmentId, ownerUserId);
 
   if (environment.status !== "ready" || !environment.path) {
     throwEnvironmentNotReady(environment);
@@ -328,8 +379,9 @@ function ensureThreadEnvironmentAvailable(environment: EnvironmentRow): void {
 export function requireThreadEnvironmentAllowingDestroyed(
   db: DbConnection,
   threadId: string,
+  ownerUserId?: string,
 ): ThreadEnvironmentLookupResult {
-  const thread = requireThread(db, threadId);
+  const thread = requireThread(db, threadId, ownerUserId);
 
   return {
     thread,
@@ -340,8 +392,14 @@ export function requireThreadEnvironmentAllowingDestroyed(
 export function requireThreadEnvironment(
   db: DbConnection,
   threadId: string,
+  ownerUserId?: string,
 ): ThreadEnvironmentLookupResult {
-  const result = requireThreadEnvironmentAllowingDestroyed(db, threadId);
+  const result = requireThreadEnvironmentAllowingDestroyed(
+    db,
+    threadId,
+    ownerUserId,
+  );
+
   ensureThreadEnvironmentAvailable(result.environment);
 
   return result;
@@ -350,8 +408,9 @@ export function requireThreadEnvironment(
 function requirePublicThreadEnvironmentAllowingDestroyed(
   db: DbConnection,
   threadId: string,
+  ownerUserId?: string,
 ): ThreadEnvironmentLookupResult {
-  const thread = requirePublicThread(db, threadId);
+  const thread = requirePublicThread(db, threadId, ownerUserId);
 
   return {
     thread,
@@ -362,8 +421,14 @@ function requirePublicThreadEnvironmentAllowingDestroyed(
 export function requirePublicThreadEnvironment(
   db: DbConnection,
   threadId: string,
+  ownerUserId?: string,
 ): ThreadEnvironmentLookupResult {
-  const result = requirePublicThreadEnvironmentAllowingDestroyed(db, threadId);
+  const result = requirePublicThreadEnvironmentAllowingDestroyed(
+    db,
+    threadId,
+    ownerUserId,
+  );
+
   ensureThreadEnvironmentAvailable(result.environment);
 
   return result;

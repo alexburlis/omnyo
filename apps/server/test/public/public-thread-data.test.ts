@@ -2707,6 +2707,7 @@ describe("public thread data routes", () => {
           method: "DELETE",
           headers: { [INBOX_CALLER_PLUGIN_HEADER]: "provider-retry" },
         },
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
       );
 
       expect(response.status).toBe(200);

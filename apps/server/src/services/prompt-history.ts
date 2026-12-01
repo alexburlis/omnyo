@@ -30,6 +30,7 @@ const storedPromptHistoryInputSchema = z.array(promptInputSchema).min(1);
 
 interface PromptHistoryArgs {
   limit: number;
+  ownerUserId?: string;
 }
 
 interface ProjectPromptHistoryArgs extends PromptHistoryArgs {
@@ -239,6 +240,7 @@ export function listProjectPromptHistory(
     rows: listStoredProjectPromptHistoryRows(deps.db, {
       projectId: args.projectId,
       limit: args.limit,
+      ownerUserId: args.ownerUserId,
     }),
     buildEntry: buildAcceptedPromptHistoryEntry,
   });
@@ -257,7 +259,12 @@ export function listThreadPromptHistory(
 ): PromptHistoryEntry[] {
   const thread = getThread(deps.db, args.threadId);
 
-  if (thread === null) return [];
+  if (
+    thread === null ||
+    (args.ownerUserId !== undefined && thread.ownerUserId !== args.ownerUserId)
+  ) {
+    return [];
+  }
 
   const queuedEntries = buildPromptHistoryEntries({
     rows: listQueuedThreadMessages(deps.db, args.threadId),
@@ -309,11 +316,16 @@ export function decodePromptHistoryCursor(
 
 export function listPromptHistory(
   deps: PromptHistoryServiceDeps,
-  args: { before: PromptHistoryPosition | null; limit: number },
+  args: {
+    before: PromptHistoryPosition | null;
+    limit: number;
+    ownerUserId?: string;
+  },
 ): { entries: PromptHistoryListEntry[]; nextCursor: string | null } {
   const rows = listPromptHistoryPage(deps.db, {
     before: args.before,
     limit: args.limit + 1,
+    ownerUserId: args.ownerUserId,
   });
 
   const pageRows = rows.slice(0, args.limit);
@@ -366,7 +378,10 @@ export function recordAcceptedPromptHistoryEntry(
     return false;
   }
 
+  const ownerUserId = getThread(deps.db, args.thread.id)?.ownerUserId;
+
   createPromptHistoryEntry(deps.db, {
+    ...(ownerUserId === undefined ? {} : { ownerUserId }),
     projectId: args.thread.projectId,
     threadId: args.thread.id,
     scope,

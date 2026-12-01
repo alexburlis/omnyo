@@ -224,6 +224,7 @@ export function createMachineEnrollmentService(
           const credential = await deps.machineAuth.issueHostEnrollKey({
             hostId: host.id,
             enrollSource: "public-multi-machine",
+            ownerUserId: host.ownerUserId,
           });
 
           const expiresAt = credential.expiresAt;

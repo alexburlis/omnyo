@@ -126,6 +126,7 @@ export function pruneExpiredRows(db: RelayDb, now: number): PruneResult {
               ),
           ),
           sql`NOT EXISTS (SELECT 1 FROM relay_workflow_share WHERE relay_workflow_share.user_id = ${user.id} AND relay_workflow_share.expires_at > ${now})`,
+          sql`NOT EXISTS (SELECT 1 FROM server_member WHERE server_member.user_id = ${user.id} AND server_member.revoked_at IS NULL)`,
         ),
       )
       .run().changes;

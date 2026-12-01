@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { betterAuth } from "better-auth";
@@ -27,6 +28,11 @@ import {
   isGitHubAccountBlocked,
   isUserBlocked,
 } from "../user-blocks.js";
+import {
+  hasAnyActiveServerMembership,
+  hasValidPendingInviteCookie,
+  isActiveMemberByGitHubId,
+} from "../team/server-team.js";
 
 export const AUTH_BASE_PATH = "/api/auth";
 
@@ -69,10 +75,67 @@ export interface RelayBetterAuthOptions {
   db: RelayDb;
 }
 
+function notAllowedError(): APIError {
+  return new APIError("FORBIDDEN", {
+    code: GITHUB_ACCOUNT_NOT_ALLOWED,
+    message: "This GitHub account may not sign in to this relay",
+  });
+}
+
+function resolveAllowedGitHubIds(
+  github: GitHubConfig,
+  appUrl: string,
+): ReadonlySet<string> | null {
+  if (
+    github.openSignUp !== true &&
+    github.allowedUserIds === undefined &&
+    !isReservedTestDomain(new URL(appUrl).hostname)
+  ) {
+    throw new GitHubAllowlistRequiredError(new URL(appUrl).hostname);
+  }
+
+  return github.openSignUp === true || github.allowedUserIds === undefined
+    ? null
+    : new Set(github.allowedUserIds);
+}
+
+function gitHubIdFromNoReplyEmail(email: unknown): string | null {
+  if (typeof email !== "string") return null;
+
+  const match = /^([1-9][0-9]*)\+[^@]+@users\.noreply\.github\.com$/u.exec(
+    email.trim(),
+  );
+
+  return match?.[1] ?? null;
+}
+
+function headersFromHookContext(
+  ctx: unknown,
+  fallbackHeaders: Headers | undefined,
+): Headers | undefined {
+  if (ctx !== null && typeof ctx === "object") {
+    if ("headers" in ctx && ctx.headers instanceof Headers) return ctx.headers;
+
+    if (
+      "request" in ctx &&
+      ctx.request !== null &&
+      typeof ctx.request === "object" &&
+      "headers" in ctx.request &&
+      ctx.request.headers instanceof Headers
+    ) {
+      return ctx.request.headers;
+    }
+  }
+
+  return fallbackHeaders;
+}
+
 function githubSignIn(
   github: GitHubConfig,
   appUrl: string,
+  allowed: ReadonlySet<string> | null,
   isBlocked: (githubId: string) => boolean,
+  isInvitedOrMember: (githubId: string, githubLogin: string) => boolean,
 ) {
   const mapProfileToUser = (profile: {
     id: string | number;
@@ -89,18 +152,7 @@ function githubSignIn(
     mapProfileToUser,
   };
 
-  if (
-    github.openSignUp !== true &&
-    github.allowedUserIds === undefined &&
-    !isReservedTestDomain(new URL(appUrl).hostname)
-  ) {
-    throw new GitHubAllowlistRequiredError(new URL(appUrl).hostname);
-  }
-
-  const allowed: ReadonlySet<string> | null =
-    github.openSignUp === true || github.allowedUserIds === undefined
-      ? null
-      : new Set(github.allowedUserIds);
+  void appUrl;
 
   const provider = githubProvider(base);
 
@@ -112,11 +164,12 @@ function githubSignIn(
       if (info === null) return null;
       const githubId = String(info.data.id);
 
-      if (allowed !== null && !allowed.has(githubId)) {
-        throw new APIError("FORBIDDEN", {
-          code: GITHUB_ACCOUNT_NOT_ALLOWED,
-          message: "This GitHub account may not sign in to this relay",
-        });
+      if (
+        allowed !== null &&
+        !allowed.has(githubId) &&
+        !isInvitedOrMember(githubId, info.data.login)
+      ) {
+        throw notAllowedError();
       }
 
       if (isBlocked(githubId)) throw suspendedError();
@@ -167,7 +220,23 @@ function libraryLogger(log: RelayLogger) {
 }
 
 export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
-  return betterAuth({
+  const allowed = resolveAllowedGitHubIds(options.github, options.appUrl);
+  const requestHeadersStorage = new AsyncLocalStorage<Headers>();
+
+  const hasInviteCookie = (
+    headers?: Headers | undefined,
+    githubLogin?: string | null,
+  ) =>
+    hasValidPendingInviteCookie(
+      headers ?? requestHeadersStorage.getStore(),
+      options.db,
+      options.secret,
+      options.appUrl,
+      Date.now(),
+      githubLogin,
+    );
+
+  const auth = betterAuth({
     logger: libraryLogger(
       createJsonLogger((line) => process.stdout.write(line)),
     ),
@@ -196,15 +265,76 @@ export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
       },
     },
     socialProviders: {
-      github: githubSignIn(options.github, options.appUrl, (githubId) =>
-        isGitHubAccountBlocked(options.db, githubId),
+      github: githubSignIn(
+        options.github,
+        options.appUrl,
+        allowed,
+        (githubId) => isGitHubAccountBlocked(options.db, githubId),
+        (githubId, githubLogin) =>
+          isActiveMemberByGitHubId(options.db, githubId) ||
+          hasInviteCookie(undefined, githubLogin),
       ),
     },
     databaseHooks: {
+      user: {
+        create: {
+          before: async (row, ctx) => {
+            if (allowed === null) return;
+            const githubId = gitHubIdFromNoReplyEmail(row.email);
+
+            const headers = headersFromHookContext(
+              ctx,
+              requestHeadersStorage.getStore(),
+            );
+
+            if (
+              (githubId === null || !allowed.has(githubId)) &&
+              !hasInviteCookie(headers)
+            ) {
+              throw notAllowedError();
+            }
+          },
+        },
+      },
+      account: {
+        create: {
+          before: async (row, ctx) => {
+            if (allowed === null || row.providerId !== GITHUB_PROVIDER_ID) {
+              return;
+            }
+
+            const headers = headersFromHookContext(
+              ctx,
+              requestHeadersStorage.getStore(),
+            );
+
+            if (!allowed.has(row.accountId) && !hasInviteCookie(headers)) {
+              throw notAllowedError();
+            }
+          },
+        },
+      },
       session: {
         create: {
-          before: async (row) => {
+          before: async (row, ctx) => {
             if (isUserBlocked(options.db, row.userId)) throw suspendedError();
+
+            if (allowed !== null) {
+              const githubId = gitHubIdForUser(options.db, row.userId);
+
+              const headers = headersFromHookContext(
+                ctx,
+                requestHeadersStorage.getStore(),
+              );
+
+              if (
+                (githubId === null || !allowed.has(githubId)) &&
+                !hasAnyActiveServerMembership(options.db, row.userId) &&
+                !hasInviteCookie(headers)
+              ) {
+                throw notAllowedError();
+              }
+            }
           },
           after: async (row) => {
             if (isUserBlocked(options.db, row.userId)) {
@@ -227,6 +357,12 @@ export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     },
   });
+
+  const baseHandler = auth.handler;
+  auth.handler = (request: Request) =>
+    requestHeadersStorage.run(request.headers, () => baseHandler(request));
+
+  return auth;
 }
 
 export type RelayBetterAuth = ReturnType<typeof createRelayBetterAuth>;

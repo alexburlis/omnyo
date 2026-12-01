@@ -1,0 +1,479 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GENERAL_CHANNEL_ID, type TeamChatBootstrap } from "../contract.js";
+import { ChannelTimeline } from "../app/ChannelTimeline.js";
+import { MessageComposer } from "../app/MessageComposer.js";
+import { SearchModal } from "../app/SearchModal.js";
+import { ThreadPane } from "../app/ThreadPane.js";
+
+function makeBootstrap(
+  overrides?: Partial<TeamChatBootstrap>,
+): TeamChatBootstrap {
+  return {
+    currentUserId: "local-owner",
+    currentUserRole: "owner",
+    channels: [
+      {
+        id: GENERAL_CHANNEL_ID,
+        kind: "public",
+        slug: "general",
+        name: "general",
+        topic: "Daily standup",
+        createdBy: "local-owner",
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+        archivedAt: null,
+        isMember: true,
+        muted: false,
+        lastReadSeq: 0,
+        latestSeq: 1,
+        unreadCount: 1,
+        mentionUnreadCount: 0,
+        dmPeerUserId: null,
+        memberUserIds: ["local-owner", "user-alice"],
+      },
+      {
+        id: "ch_priv",
+        kind: "private",
+        slug: "founders",
+        name: "founders",
+        topic: null,
+        createdBy: "local-owner",
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+        archivedAt: null,
+        isMember: true,
+        muted: false,
+        lastReadSeq: 0,
+        latestSeq: 0,
+        unreadCount: 0,
+        mentionUnreadCount: 0,
+        dmPeerUserId: null,
+        memberUserIds: ["local-owner"],
+      },
+      {
+        id: "dm_alice",
+        kind: "dm",
+        slug: null,
+        name: null,
+        topic: null,
+        createdBy: "local-owner",
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+        archivedAt: null,
+        isMember: true,
+        muted: false,
+        lastReadSeq: 0,
+        latestSeq: 0,
+        unreadCount: 0,
+        mentionUnreadCount: 1,
+        dmPeerUserId: "user-alice",
+        memberUserIds: ["local-owner", "user-alice"],
+      },
+    ],
+    profiles: [
+      {
+        userId: "local-owner",
+        handle: "alex",
+        displayName: "Alex",
+        avatarUrl: null,
+        role: "owner",
+      },
+      {
+        userId: "user-alice",
+        handle: "alice",
+        displayName: "Alice",
+        avatarUrl: null,
+        role: "member",
+      },
+    ],
+    onlineUserIds: ["user-alice"],
+    totalUnreadCount: 1,
+    mentionOrDmUnreadCount: 1,
+    totalThreadUnreadCount: 2,
+    ...overrides,
+  };
+}
+
+describe("plugins/team-chat app", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    globalThis.fetch = vi.fn(async (url) => {
+      const target = String(url);
+
+      if (target === "/api/v1/team/me") {
+        return new Response(
+          JSON.stringify({
+            userId: "local-owner",
+            role: "owner",
+            displayName: "Alex",
+            handle: "alex",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (target === "/api/v1/team/members") {
+        return new Response(
+          JSON.stringify({
+            members: makeBootstrap().profiles,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    cleanup();
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("registers primary rail placement, badge hook, sidebar, realtime overlay, Mod+Shift+M, and ⌘K palette provider", async () => {
+    const loaded = await loadPluginApp(() => import("../app.js"));
+    const chatPanel = loaded.navPanels.find((p) => p.id === "chat");
+
+    expect(chatPanel).toBeDefined();
+    expect(chatPanel?.experimental_railPlacement).toBe("primary");
+    expect(typeof chatPanel?.experimental_useBadge).toBe("function");
+    expect(typeof chatPanel?.experimental_sidebar).toBe("function");
+    expect(loaded.appOverlays.some((o) => o.id === "realtime")).toBe(true);
+    expect(
+      loaded.commandPaletteActions.find((c) => c.id === "open-chat")
+        ?.defaultShortcut,
+    ).toMatchObject({ key: "m", mod: true, shift: true });
+    expect(loaded.paletteProviders.some((p) => p.id === "team-chat-jump")).toBe(
+      true,
+    );
+  });
+
+  it("renders ChatSidebar with Threads unread pill, public/private channels, and online DM dot", async () => {
+    const loaded = await loadPluginApp(() => import("../app.js"));
+    const Sidebar = loaded.navPanels[0]!.experimental_sidebar!;
+    const onNavigate = vi.fn();
+
+    renderSlot(
+      { component: Sidebar },
+      { subPath: `c/${GENERAL_CHANNEL_ID}`, onNavigate },
+      {
+        rpc: {
+          bootstrap: () => makeBootstrap(),
+        },
+      },
+    );
+
+    await screen.findByTestId("team-chat-sidebar");
+    await screen.findByText("Threads");
+    await screen.findByText("general");
+    await screen.findByText("founders");
+    await screen.findByText("Alice");
+    expect(screen.getByText("2")).toBeTruthy();
+  });
+
+  it("renders ChannelTimeline Markdown, lightbox, reactions, and ThreadPane responsive split vs drawer", async () => {
+    const bootstrap = makeBootstrap();
+    const profilesById = new Map(bootstrap.profiles.map((p) => [p.userId, p]));
+
+    const rootMessage = {
+      id: "msg_root",
+      channelId: GENERAL_CHANNEL_ID,
+      seq: 1,
+      parentMessageId: null,
+      broadcastToChannel: false,
+      authorUserId: "user-alice",
+      body: "Hello @alex check screenshot",
+      createdAt: 1_700_000_000_000,
+      editedAt: null,
+      deletedAt: null,
+      reactions: [
+        { emoji: "🚀", count: 1, userIds: ["user-alice"], reactedByMe: false },
+      ],
+      attachments: [
+        {
+          id: "att_img",
+          channelId: GENERAL_CHANNEL_ID,
+          messageId: "msg_root",
+          uploaderUserId: "user-alice",
+          status: "attached" as const,
+          fileName: "preview.png",
+          mime: "image/png",
+          sizeBytes: 120,
+          width: 100,
+          height: 80,
+          isImage: true,
+          downloadUrl:
+            "/api/v1/plugins/team-chat/http/attachments/download?id=att_img",
+        },
+      ],
+      replyCount: 1,
+      latestReplyAt: 1_700_000_060_000,
+      replyParticipantUserIds: ["local-owner"],
+      mentionUserIds: ["local-owner"],
+      mentionsChannel: false,
+    };
+
+    const onReplyThread = vi.fn();
+    const onToggleReaction = vi.fn();
+
+    const timelineSlot = renderSlot(
+      { component: ChannelTimeline },
+      {
+        messages: [rootMessage],
+        profilesById,
+        currentUserId: "local-owner",
+        currentUserRole: "owner",
+        lastReadSeq: 0,
+        highlightMessageId: null,
+        hasMore: false,
+        loadingMore: false,
+        onLoadMore: vi.fn(),
+        onReplyThread,
+        onToggleReaction,
+        onEditMessage: vi.fn(async () => {}),
+        onDeleteMessage: vi.fn(async () => {}),
+        onCopyLink: vi.fn(),
+      },
+    );
+
+    await screen.findByText("New messages");
+    await screen.findByText("1 reply");
+    fireEvent.click(screen.getByText("1 reply"));
+    expect(onReplyThread).toHaveBeenCalledWith("msg_root");
+
+    fireEvent.click(screen.getByAltText("preview.png").closest("button")!);
+    await screen.findByRole("dialog");
+    timelineSlot.unmount();
+
+    const threadRpcCalls: string[] = [];
+
+    const splitSlot = renderSlot(
+      { component: ThreadPane },
+      {
+        rootMessageId: "msg_root",
+        compact: false,
+        profiles: bootstrap.profiles,
+        profilesById,
+        channels: bootstrap.channels,
+        currentUserId: "local-owner",
+        currentUserRole: "owner",
+        onClose: vi.fn(),
+        onCopyLink: vi.fn(),
+      },
+      {
+        rpc: {
+          "messages.getThread": () => {
+            threadRpcCalls.push("messages.getThread");
+
+            return {
+              rootMessage,
+              replies: [],
+              channelId: GENERAL_CHANNEL_ID,
+              channelName: "general",
+              channelKind: "public",
+            };
+          },
+          "messages.send": () => ({ message: rootMessage }),
+        },
+      },
+    );
+
+    await screen.findByText("Also send to channel");
+    expect(threadRpcCalls).toContain("messages.getThread");
+    splitSlot.unmount();
+
+    renderSlot(
+      { component: ThreadPane },
+      {
+        rootMessageId: "msg_root",
+        compact: true,
+        profiles: bootstrap.profiles,
+        profilesById,
+        channels: bootstrap.channels,
+        currentUserId: "local-owner",
+        currentUserRole: "owner",
+        onClose: vi.fn(),
+        onCopyLink: vi.fn(),
+      },
+      {
+        rpc: {
+          "messages.getThread": () => ({
+            rootMessage,
+            replies: [],
+            channelId: GENERAL_CHANNEL_ID,
+            channelName: "general",
+            channelKind: "public",
+          }),
+        },
+      },
+    );
+
+    await screen.findByRole("dialog");
+  });
+
+  it("preserves localStorage draft, supports @ autocomplete + chunked file attach, and runs FTS SearchModal", async () => {
+    const bootstrap = makeBootstrap();
+    const profilesById = new Map(bootstrap.profiles.map((p) => [p.userId, p]));
+    const onSend = vi.fn(async () => {});
+
+    globalThis.fetch = vi.fn(async (url) => {
+      const target = String(url);
+
+      if (target.endsWith("/upload-init")) {
+        return new Response(
+          JSON.stringify({
+            attachmentId: "att_uploaded",
+            fileName: "paste.png",
+            maxChunkBytes: 4 * 1024 * 1024,
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (target.includes("/upload-chunk")) {
+        return new Response(JSON.stringify({ ok: true, receivedBytes: 4 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      if (target.endsWith("/upload-complete")) {
+        return new Response(
+          JSON.stringify({
+            attachment: {
+              id: "att_uploaded",
+              channelId: GENERAL_CHANNEL_ID,
+              messageId: null,
+              uploaderUserId: "local-owner",
+              status: "staged",
+              fileName: "paste.png",
+              mime: "image/png",
+              sizeBytes: 4,
+              width: 1,
+              height: 1,
+              isImage: true,
+              downloadUrl:
+                "/api/v1/plugins/team-chat/http/attachments/download?id=att_uploaded",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const { rerender } = renderSlot(
+      { component: MessageComposer },
+      {
+        channelId: GENERAL_CHANNEL_ID,
+        placeholder: "Message #general",
+        profiles: bootstrap.profiles,
+        channels: bootstrap.channels,
+        onSend,
+      },
+    );
+
+    const textarea = screen.getByPlaceholderText(
+      "Message #general",
+    ) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "Hello @al" } });
+
+    await screen.findByRole("listbox", { name: "Suggestions" });
+    fireEvent.click(screen.getByText("Alice").closest("button")!);
+    expect(
+      window.localStorage.getItem(`team-chat:draft:${GENERAL_CHANNEL_ID}`),
+    ).toBe("Hello @alice ");
+
+    rerender(
+      <MessageComposer
+        channelId={GENERAL_CHANNEL_ID}
+        placeholder="Message #general"
+        profiles={bootstrap.profiles}
+        channels={bootstrap.channels}
+        onSend={onSend}
+      />,
+    );
+    expect(
+      (screen.getByPlaceholderText("Message #general") as HTMLTextAreaElement)
+        .value,
+    ).toBe("Hello @alice ");
+
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+
+    const pasteFile = new File(["abcd"], "paste.png", { type: "image/png" });
+    fireEvent.change(fileInput, { target: { files: [pasteFile] } });
+
+    await screen.findByAltText("paste.png");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => {
+      expect(onSend).toHaveBeenCalledWith({
+        body: "Hello @alice ",
+        attachmentIds: ["att_uploaded"],
+        broadcastToChannel: undefined,
+      });
+    });
+
+    const onSelectResult = vi.fn();
+    renderSlot(
+      { component: SearchModal },
+      {
+        open: true,
+        onOpenChange: vi.fn(),
+        profilesById,
+        onSelectResult,
+      },
+      {
+        rpc: {
+          "search.messages": () => ({
+            results: [
+              {
+                message: {
+                  id: "msg_hit",
+                  channelId: GENERAL_CHANNEL_ID,
+                  seq: 5,
+                  parentMessageId: null,
+                  broadcastToChannel: false,
+                  authorUserId: "user-alice",
+                  body: "deployment checklist",
+                  createdAt: 1_700_000_000_000,
+                  editedAt: null,
+                  deletedAt: null,
+                  reactions: [],
+                  attachments: [],
+                  replyCount: 0,
+                  latestReplyAt: null,
+                  replyParticipantUserIds: [],
+                  mentionUserIds: [],
+                  mentionsChannel: false,
+                },
+                channelName: "general",
+                channelKind: "public",
+                snippet: "deployment checklist",
+              },
+            ],
+          }),
+        },
+      },
+    );
+
+    const searchInput = screen.getByLabelText("Search query");
+    fireEvent.change(searchInput, { target: { value: "deployment" } });
+
+    await screen.findByText("deployment checklist");
+    fireEvent.click(
+      screen.getByText("deployment checklist").closest("button")!,
+    );
+    expect(onSelectResult).toHaveBeenCalledWith(GENERAL_CHANNEL_ID, "msg_hit");
+  });
+});

@@ -132,8 +132,17 @@ function systemConfig(): SystemConfigResponse {
 function stubSidebarBootstrapFetch(): void {
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue(
-      new Response(
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+
+      if (url.includes("/api/v1/team/me")) {
+        return new Response(JSON.stringify({ role: "owner" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      return new Response(
         JSON.stringify(
           makeSidebarBootstrapResponse({
             projects: [
@@ -181,8 +190,8 @@ function stubSidebarBootstrapFetch(): void {
           }),
         ),
         { status: 200, headers: { "content-type": "application/json" } },
-      ),
-    ),
+      );
+    }),
   );
 }
 
@@ -1211,8 +1220,17 @@ describe("MachinesSettingsSection", () => {
 
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+
+        if (url.includes("/api/v1/team/me")) {
+          return new Response(JSON.stringify({ role: "owner" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+
+        return new Response(
           JSON.stringify(
             makeSidebarBootstrapResponse({
               projects: [
@@ -1266,8 +1284,8 @@ describe("MachinesSettingsSection", () => {
             }),
           ),
           { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      ),
+        );
+      }),
     );
 
     renderSection();

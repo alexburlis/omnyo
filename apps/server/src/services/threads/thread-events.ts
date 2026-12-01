@@ -28,6 +28,7 @@ import {
   WORKSPACE_PROVISIONING_STEP_KEYS,
 } from "@omnyo/domain";
 import { randomBytes } from "node:crypto";
+import { audienceForThread } from "../../ws/audience.js";
 import type {
   ClientTurnRequestId,
   ClientTurnLifecycleEventData,
@@ -536,6 +537,7 @@ export function appendThreadEvent(
   deps.hub.notifyThread(
     args.threadId,
     buildAppendThreadEventNotificationChanges(result.readStateUpdate),
+    audienceForThread(deps.db, args.threadId),
     buildAppendThreadEventNotificationMetadata({
       sequence: result.sequence,
       readStateUpdate: result.readStateUpdate,
@@ -812,10 +814,15 @@ export function appendSystemErrorEventInTransaction(
     buildSystemErrorEventArgs(args),
   );
 
-  deps.hub.notifyThread(args.threadId, ["events-appended"], {
-    timelineSequence: sequence,
-    eventTypes: ["system/error"],
-  });
+  deps.hub.notifyThread(
+    args.threadId,
+    ["events-appended"],
+    audienceForThread(deps.db, args.threadId),
+    {
+      timelineSequence: sequence,
+      eventTypes: ["system/error"],
+    },
+  );
 
   return sequence;
 }
@@ -972,9 +979,14 @@ export function appendThreadOwnershipChangeEventInTransaction(
   }
 
   const sequence = appendThreadEventInTransaction(deps.db, eventArgs);
-  deps.hub.notifyThread(args.threadId, ["events-appended"], {
-    timelineSequence: sequence,
-  });
+  deps.hub.notifyThread(
+    args.threadId,
+    ["events-appended"],
+    audienceForThread(deps.db, args.threadId),
+    {
+      timelineSequence: sequence,
+    },
+  );
 
   return sequence;
 }

@@ -9,6 +9,7 @@ import type { InboxActor } from "../inbox/actor.js";
 import type { Thread, ThreadQueuedMessage } from "@omnyo/domain";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { settleDeletedWakeWaits } from "../inbox/waits.js";
 import {
   emitPluginMessageCancelled,
@@ -96,7 +97,11 @@ export function deleteQueuedMessageForThread(
   });
 
   if (settled.length > 0)
-    deps.hub.notifyThread(args.threadId, ["work-changed"]);
+    deps.hub.notifyThread(
+      args.threadId,
+      ["work-changed"],
+      audienceForThread(deps.db, args.threadId),
+    );
 
   const store = deletionStore(deps.db);
   store.delete(deletion.row.id);

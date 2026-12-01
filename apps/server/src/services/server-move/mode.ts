@@ -63,6 +63,7 @@ export async function resolveServerMoveMode(
     null,
     { kind: "client" },
     null,
+    null,
   );
 
   if (!result.ok) {

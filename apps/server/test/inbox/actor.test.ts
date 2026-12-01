@@ -96,6 +96,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
         headers: {
           [INBOX_CALLER_PLUGIN_HEADER]: "tracker",
           "x-omnyo-gate-auth": "session",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
       });
 
@@ -108,6 +109,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
         headers: {
           [INBOX_CALLER_PLUGIN_HEADER]: "tracker",
           "x-omnyo-gate-auth": "machine",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
       });
 
@@ -132,6 +134,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
         headers: {
           [PLUGIN_RPC_CALLER_HEADER]: "not-a-live-token",
           "x-omnyo-gate-auth": "session",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
       });
 
@@ -151,6 +154,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
         headers: {
           [PLUGIN_RPC_CALLER_HEADER]: "verified-token",
           "x-omnyo-gate-auth": "session",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
       });
 
@@ -162,6 +166,7 @@ describe("inboxActorFromHeaders plugin caller verification", () => {
           [PLUGIN_RPC_CALLER_HEADER]: "verified-token",
           [INBOX_CALLER_PLUGIN_HEADER]: "spoofed",
           "x-omnyo-gate-auth": "session",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
         },
       });
 

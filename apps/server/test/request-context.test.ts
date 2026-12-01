@@ -1,13 +1,24 @@
+import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
+import { hosts } from "@omnyo/db";
+import {
+  INBOX_CALLER_AUTOMATION_HEADER,
+  INBOX_CALLER_THREAD_HEADER,
+} from "@omnyo/domain";
+import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import {
   captureTrustedRemoteAddress,
   getGateAuthKind,
   getTrustedRemoteAddress,
   guardAnonymousGateRequests,
+  isMemberPermittedPath,
+  LOCAL_OWNER_USER_ID,
   resolveRequestAppSurface,
   TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY,
 } from "../src/request-context.js";
+import { seedThreadFixture } from "./helpers/seed.js";
+import { withTestHarness } from "./helpers/test-app.js";
 
 describe("request context", () => {
   it("allows only the exact Sentry webhook POST through the anonymous gate", async () => {
@@ -139,5 +150,202 @@ describe("request context", () => {
     await expect(kindFor("anonymous")).resolves.toBe("anonymous");
     await expect(kindFor("owner")).resolves.toBe("anonymous");
     await expect(kindFor("")).resolves.toBe("anonymous");
+  });
+
+  it("rejects gate headers without valid tunnel proof and unknown roles", async () => {
+    await withTestHarness(async (harness) => {
+      const missingProof = await harness.app.request("/api/v1/team/me", {
+        headers: {
+          "x-omnyo-gate-auth": "session",
+          "x-omnyo-gate-user-id": "usr_1",
+          "x-omnyo-gate-user-role": "owner",
+        },
+      });
+
+      expect(missingProof.status).toBe(403);
+
+      const wrongProof = await harness.app.request("/api/v1/team/me", {
+        headers: {
+          "x-omnyo-gate-auth": "session",
+          "x-omnyo-gate-user-id": "usr_1",
+          "x-omnyo-gate-user-role": "owner",
+          [TUNNEL_PROOF_HEADER]: "forged-proof",
+        },
+      });
+
+      expect(wrongProof.status).toBe(403);
+
+      const invalidRole = await harness.app.request("/api/v1/team/me", {
+        headers: {
+          "x-omnyo-gate-auth": "session",
+          "x-omnyo-gate-user-id": "usr_1",
+          "x-omnyo-gate-user-role": "superuser",
+          [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+        },
+      });
+
+      expect(invalidRole.status).toBe(403);
+
+      const ownerRemote = await harness.app.request("/api/v1/team/me", {
+        headers: {
+          "x-omnyo-gate-auth": "session",
+          "x-omnyo-gate-user-id": "usr_relay_owner",
+          "x-omnyo-gate-user-role": "owner",
+          [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+        },
+      });
+
+      expect(ownerRemote.status).toBe(200);
+      await expect(ownerRemote.json()).resolves.toMatchObject({
+        userId: LOCAL_OWNER_USER_ID,
+        role: "owner",
+        relayUserId: "usr_relay_owner",
+      });
+    });
+  });
+
+  it("strips caller thread/automation headers on session requests and verifies machine thread callers", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, thread } = seedThreadFixture(harness, {
+        thread: { status: "idle" },
+      });
+
+      harness.db
+        .update(hosts)
+        .set({ connectMachineId: "mach_verified" })
+        .where(eq(hosts.id, host.id))
+        .run();
+
+      const sessionResponse = await harness.app.request("/api/v1/team/me", {
+        headers: {
+          "x-omnyo-gate-auth": "session",
+          "x-omnyo-gate-user-role": "owner",
+          [INBOX_CALLER_THREAD_HEADER]: "thr_forged",
+          [INBOX_CALLER_AUTOMATION_HEADER]: "auto_forged",
+          [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+        },
+      });
+
+      expect(sessionResponse.status).toBe(200);
+
+      const wrongMachine = await harness.app.request(
+        `/api/v1/previews/${"prev_missing"}/restart`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-omnyo-gate-auth": "machine",
+            "x-omnyo-gate-machine-id": "mach_other",
+            "x-omnyo-gate-user-role": "owner",
+            [INBOX_CALLER_THREAD_HEADER]: thread.id,
+            [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+          },
+          body: JSON.stringify({ requestId: "req_1" }),
+        },
+      );
+
+      expect(wrongMachine.status).toBe(403);
+      await expect(wrongMachine.json()).resolves.toMatchObject({
+        code: "invalid_thread_caller",
+      });
+
+      const unknownThread = await harness.app.request("/api/v1/hosts", {
+        headers: {
+          "x-omnyo-gate-auth": "machine",
+          "x-omnyo-gate-machine-id": "mach_verified",
+          "x-omnyo-gate-user-role": "owner",
+          [INBOX_CALLER_THREAD_HEADER]: "thr_does_not_exist",
+          [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+        },
+      });
+
+      expect(unknownThread.status).toBe(403);
+
+      const matchingMachine = await harness.app.request(
+        `/api/v1/threads/${thread.id}`,
+        {
+          headers: {
+            "x-omnyo-gate-auth": "machine",
+            "x-omnyo-gate-machine-id": "mach_verified",
+            "x-omnyo-gate-user-role": "owner",
+            [INBOX_CALLER_THREAD_HEADER]: thread.id,
+            [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
+          },
+        },
+      );
+
+      expect(matchingMachine.status).toBe(200);
+    });
+  });
+
+  it("permits only scoped user resources and multiUser plugins in isMemberPermittedPath", () => {
+    const plugins = { isMultiUser: (id: string) => id === "team-chat" };
+
+    for (const [method, path] of [
+      ["GET", "/api/v1/team/me"],
+      ["PUT", "/api/v1/team/me"],
+      ["GET", "/api/v1/team/members"],
+      ["POST", "/api/v1/team/mobile-code"],
+      ["GET", "/api/v1/boot"],
+      ["GET", "/api/v1/system/config"],
+      ["GET", "/api/v1/system/attention"],
+      ["GET", "/api/v1/system/providers"],
+      ["GET", "/api/v1/system/providers/state"],
+      ["GET", "/api/v1/system/usage-limits"],
+      ["GET", "/api/v1/system/execution-options"],
+      ["GET", "/api/v1/hosts"],
+      ["POST", "/api/v1/hosts/join-codes"],
+      ["GET", "/api/v1/projects"],
+      ["GET", "/api/v1/sidebar-bootstrap"],
+      ["GET", "/api/v1/environments"],
+      ["GET", "/api/v1/threads"],
+      ["POST", "/api/v1/threads"],
+      ["POST", "/api/v1/submissions"],
+      ["GET", "/api/v1/thread-sections"],
+      ["GET", "/api/v1/thread-groups"],
+      ["GET", "/api/v1/thread-attention"],
+      ["GET", "/api/v1/inbox"],
+      ["POST", "/api/v1/inbox/act"],
+      ["POST", "/api/v1/inbox/undo"],
+      ["GET", "/api/v1/queued-messages"],
+      ["GET", "/api/v1/prompt-history"],
+      ["GET", "/api/v1/previews"],
+      ["GET", "/api/v1/terminals"],
+      ["POST", "/api/v1/files/list"],
+      ["POST", "/api/v1/plugins/team-chat/rpc/send"],
+    ] as const) {
+      expect(
+        isMemberPermittedPath(method, path, plugins),
+        `${method} ${path}`,
+      ).toBe(true);
+    }
+
+    for (const [method, path] of [
+      ["GET", "/api/v1/server/move"],
+      ["POST", "/api/v1/server/export"],
+      ["GET", "/api/v1/server/maintenance"],
+      ["PUT", "/api/v1/settings/general"],
+      ["PUT", "/api/v1/settings/keyboard"],
+      ["PUT", "/api/v1/settings/experiments"],
+      ["PUT", "/api/v1/settings/appearance"],
+      ["POST", "/api/v1/team/invites"],
+      ["PUT", "/api/v1/team/workspace"],
+      ["POST", "/api/v1/team/members/revoke"],
+      ["POST", "/api/v1/hosts/hst_1/direct-access"],
+      ["POST", "/api/v1/hosts/hst_1/old-server-copy"],
+      ["POST", "/api/v1/thread-attention/adopt"],
+      ["GET", "/api/v1/inbox/events/sources"],
+      ["POST", "/api/v1/inbox/events"],
+      ["POST", "/api/v1/plugins/team-chat/token"],
+      ["POST", "/api/v1/plugins/other-plugin/rpc/ping"],
+      ["GET", "/api/v1/skills-registry"],
+      ["GET", "/api/v1/desktop-browsers/instances"],
+      ["GET", "/api/v1/system/web-update"],
+    ] as const) {
+      expect(
+        isMemberPermittedPath(method, path, plugins),
+        `${method} ${path}`,
+      ).toBe(false);
+    }
   });
 });

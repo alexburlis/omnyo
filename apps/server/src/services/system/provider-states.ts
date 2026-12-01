@@ -134,25 +134,28 @@ async function getProviderState(
 export async function getProviderStates(
   deps: AppDeps,
   query: SystemProvidersQuery,
+  ownerUserId?: string,
 ): Promise<SystemProviderStatesResponse> {
-  const hostId = resolveSystemLookupHostId(deps, query);
+  const hostId = resolveSystemLookupHostId(deps, query, ownerUserId);
 
   const cwd =
     query.environmentId === undefined
       ? undefined
-      : (requireEnvironment(deps.db, query.environmentId).path ?? undefined);
+      : (requireEnvironment(deps.db, query.environmentId, ownerUserId).path ??
+        undefined);
 
   const discoveredHealth = new Map<string, ProviderDiscoveryHealth>();
 
   const providers = await listSystemProviderInfos(deps, {
     hostId,
+    ownerUserId,
     onHealth: (health) => {
       discoveredHealth.set(health.providerId, health);
     },
   });
 
   try {
-    requireConnectedHostSession(deps, hostId);
+    requireConnectedHostSession(deps, hostId, ownerUserId);
   } catch (error) {
     if (!isHostUnavailableApiError(error)) {
       throw error;

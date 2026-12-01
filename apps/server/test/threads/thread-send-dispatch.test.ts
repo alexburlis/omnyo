@@ -1660,6 +1660,7 @@ describe("unconfirmed turn starts", () => {
               incident: null,
             }),
           },
+          { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
         );
 
         expect(decline.status, await decline.clone().text()).toBe(200);

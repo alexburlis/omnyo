@@ -6,6 +6,8 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../../errors.js";
+import { getRequestPrincipal } from "../../request-context.js";
+import { audienceForThread } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
 import { requirePublicThread } from "../../services/lib/entity-lookup.js";
 import { buildThreadListEntry } from "../../services/threads/thread-runtime-display.js";
@@ -24,8 +26,8 @@ export function registerThreadWorkRoutes(app: Hono, deps: AppDeps): void {
 
   const routes = publicApiRoutes.threads;
 
-  const read = (threadId: string) => {
-    requirePublicThread(deps.db, threadId);
+  const read = (threadId: string, ownerUserId?: string) => {
+    requirePublicThread(deps.db, threadId, ownerUserId);
     const work = buildThreadListEntry(deps, threadId)?.work;
 
     if (work === null || work === undefined)
@@ -38,13 +40,18 @@ export function registerThreadWorkRoutes(app: Hono, deps: AppDeps): void {
     return work;
   };
 
-  get(routes.work, (context) => context.json(read(context.req.param("id"))));
+  get(routes.work, (context) =>
+    context.json(
+      read(context.req.param("id"), getRequestPrincipal(context).userId),
+    ),
+  );
   post(routes.publishWork, (context, input) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const threadId = context.req.param("id");
 
     const changed = deps.db.transaction(
       () => {
-        const current = read(threadId);
+        const current = read(threadId, ownerUserId);
 
         if (
           input.contribution.kind === "assessment" &&
@@ -62,19 +69,25 @@ export function registerThreadWorkRoutes(app: Hono, deps: AppDeps): void {
       { behavior: "immediate" },
     );
 
-    if (changed) deps.hub.notifyThread(threadId, ["work-changed"]);
+    if (changed)
+      deps.hub.notifyThread(
+        threadId,
+        ["work-changed"],
+        audienceForThread(deps.db, threadId),
+      );
 
-    return context.json(read(threadId));
+    return context.json(read(threadId, ownerUserId));
   });
   post(routes.archiveReady, (context, input) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const threadId = context.req.param("id");
 
-    const thread = requirePublicThread(deps.db, threadId);
+    const thread = requirePublicThread(deps.db, threadId, ownerUserId);
 
     if (thread.archivedAt !== null)
       return context.json({ ok: true, archivedThreadIds: [threadId] });
 
-    const work = read(threadId);
+    const work = read(threadId, ownerUserId);
 
     if (work.basis !== input.basis || !work.archive.recommended)
       throw new ApiError(

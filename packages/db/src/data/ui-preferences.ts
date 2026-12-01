@@ -1,6 +1,8 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { DbConnection, DbQueryConnection } from "../connection.js";
-import { uiPreferenceDefaults, uiPreferences } from "../schema.js";
+import { uiPreferenceDefaults, userUiPreferences } from "../schema.js";
+
+export const DEFAULT_UI_PREFERENCES_USER_ID = "local-owner";
 
 export interface StoredUiPreference {
   key: string;
@@ -14,14 +16,16 @@ export type ReplaceUiPreferenceResult =
 
 export function listStoredUiPreferences(
   db: DbConnection,
+  userId = DEFAULT_UI_PREFERENCES_USER_ID,
 ): StoredUiPreference[] {
   return db
     .select({
-      key: uiPreferences.key,
-      revision: uiPreferences.revision,
-      valueJson: uiPreferences.valueJson,
+      key: userUiPreferences.key,
+      revision: userUiPreferences.revision,
+      valueJson: userUiPreferences.valueJson,
     })
-    .from(uiPreferences)
+    .from(userUiPreferences)
+    .where(eq(userUiPreferences.userId, userId))
     .all();
 }
 
@@ -44,18 +48,19 @@ export function getStoredUiPreferenceDefault(
 
 function upsertStoredUiPreference(
   db: DbQueryConnection,
-  args: { key: string; revision: number; valueJson: string },
+  args: { userId: string; key: string; revision: number; valueJson: string },
 ): void {
   const updatedAt = Date.now();
-  db.insert(uiPreferences)
+  db.insert(userUiPreferences)
     .values({
+      userId: args.userId,
       key: args.key,
       revision: args.revision,
       updatedAt,
       valueJson: args.valueJson,
     })
     .onConflictDoUpdate({
-      target: uiPreferences.key,
+      target: [userUiPreferences.userId, userUiPreferences.key],
       set: { revision: args.revision, updatedAt, valueJson: args.valueJson },
     })
     .run();
@@ -63,13 +68,25 @@ function upsertStoredUiPreference(
 
 export function replaceStoredUiPreference(
   db: DbConnection,
-  args: { expectedRevision: number; key: string; valueJson: string },
+  args: {
+    userId?: string;
+    expectedRevision: number;
+    key: string;
+    valueJson: string;
+  },
 ): ReplaceUiPreferenceResult {
+  const userId = args.userId ?? DEFAULT_UI_PREFERENCES_USER_ID;
+
   return db.transaction((tx) => {
     const current = tx
-      .select({ revision: uiPreferences.revision })
-      .from(uiPreferences)
-      .where(eq(uiPreferences.key, args.key))
+      .select({ revision: userUiPreferences.revision })
+      .from(userUiPreferences)
+      .where(
+        and(
+          eq(userUiPreferences.userId, userId),
+          eq(userUiPreferences.key, args.key),
+        ),
+      )
       .get();
 
     const currentRevision = current?.revision ?? 0;
@@ -80,6 +97,7 @@ export function replaceStoredUiPreference(
 
     const revision = currentRevision + 1;
     upsertStoredUiPreference(tx, {
+      userId,
       key: args.key,
       revision,
       valueJson: args.valueJson,
@@ -91,17 +109,25 @@ export function replaceStoredUiPreference(
 
 export function overwriteStoredUiPreference(
   db: DbConnection,
-  args: { key: string; valueJson: string },
+  args: { userId?: string; key: string; valueJson: string },
 ): { revision: number } {
+  const userId = args.userId ?? DEFAULT_UI_PREFERENCES_USER_ID;
+
   return db.transaction((tx) => {
     const current = tx
-      .select({ revision: uiPreferences.revision })
-      .from(uiPreferences)
-      .where(eq(uiPreferences.key, args.key))
+      .select({ revision: userUiPreferences.revision })
+      .from(userUiPreferences)
+      .where(
+        and(
+          eq(userUiPreferences.userId, userId),
+          eq(userUiPreferences.key, args.key),
+        ),
+      )
       .get();
 
     const revision = (current?.revision ?? 0) + 1;
     upsertStoredUiPreference(tx, {
+      userId,
       key: args.key,
       revision,
       valueJson: args.valueJson,

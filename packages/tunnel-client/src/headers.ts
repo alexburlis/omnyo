@@ -1,11 +1,18 @@
 import type { HeaderPair } from "@omnyo/tunnel-contract";
+import { TUNNEL_PROOF_HEADER } from "./proof.js";
 
-const SKIP_REQUEST_HEADERS = new Set(["host", "content-length", "connection"]);
+const SKIP_REQUEST_HEADERS = new Set([
+  "host",
+  "content-length",
+  "connection",
+  TUNNEL_PROOF_HEADER,
+]);
 
 interface LoopbackHeaderRewrite {
   publicOrigin: string;
   loopbackOrigin: string;
   host?: string;
+  tunnelProof?: string;
 }
 
 export function headersForLoopbackRequest(
@@ -26,6 +33,10 @@ export function headersForLoopbackRequest(
 
   if (rewrite.host !== undefined) {
     forwarded.Host = rewrite.host;
+  }
+
+  if (rewrite.tunnelProof !== undefined) {
+    forwarded[TUNNEL_PROOF_HEADER] = rewrite.tunnelProof;
   }
 
   return forwarded;

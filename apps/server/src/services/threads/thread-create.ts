@@ -9,7 +9,9 @@ import {
   getProjectSourceByHost,
   getThread,
   getAppSettings,
+  LOCAL_OWNER_USER_ID,
   setThreadExecutionOverride,
+  upsertUserPreferences,
   type DbTransaction,
 } from "@omnyo/db";
 import {
@@ -27,8 +29,10 @@ import type {
   LoggedPendingInteractionWorkSessionDeps,
 } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForUser } from "../../ws/audience.js";
 import { OWNER_ACTOR } from "../inbox/actor.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
+import { assertHostAllowsExecutionForUser } from "./thread-host-admission.js";
 import {
   assertInteractiveOnlyProviderAllowed,
   interactiveOnlyProviderError,
@@ -720,6 +724,7 @@ async function createIdleThread(
   deps.hub.notifyThread(
     thread.id,
     ["status-changed"],
+    audienceForUser(started.ownerUserId),
     buildThreadStatusChangeMetadata(deps, started),
   );
   scheduleThreadProvisioningAdvance(deps, thread.id);
@@ -797,7 +802,7 @@ async function createPendingThreadAndAttemptFirstDispatch(
       trigger: "user",
     });
   } catch (error) {
-    endInboxAdmission(deps.hub, thread.id);
+    endInboxAdmission(deps.hub, thread.id, audienceForUser(thread.ownerUserId));
     emitPluginThreadDeleted({
       ...thread,
       deletedAt: Date.now(),
@@ -819,7 +824,7 @@ async function createPendingThreadAndAttemptFirstDispatch(
     throw error;
   }
 
-  endInboxAdmission(deps.hub, thread.id);
+  endInboxAdmission(deps.hub, thread.id, audienceForUser(thread.ownerUserId));
   completeThreadHandoff(deps, thread);
 
   rememberProjectExecutionDefaultsForCreate(deps, {
@@ -878,9 +883,12 @@ export async function createThreadFromRequest(
     acceptQueuedFirstPrompt?: AcceptQueuedFirstPrompt;
   } = {},
 ) {
+  const ownerUserId = rawRequestInput.ownerUserId ?? LOCAL_OWNER_USER_ID;
+
   const project = requirePublicProjectForThreadCreate(
     deps,
     rawRequestInput.projectId,
+    ownerUserId,
   );
 
   if (rawRequestInput.origin === "plugin") {
@@ -933,6 +941,13 @@ export async function createThreadFromRequest(
       })
     : null;
 
+  if (
+    parentThread !== null &&
+    getThread(deps.db, parentThread.id)?.ownerUserId !== ownerUserId
+  ) {
+    throw new ApiError(404, "thread_not_found", "Parent thread not found");
+  }
+
   if (originKind === null && sourceThreadId !== undefined) {
     throw new ApiError(
       400,
@@ -955,6 +970,13 @@ export async function createThreadFromRequest(
         sourceThreadId,
       })
     : null;
+
+  if (
+    sourceThread !== null &&
+    getThread(deps.db, sourceThread.id)?.ownerUserId !== ownerUserId
+  ) {
+    throw new ApiError(404, "thread_not_found", "Source thread not found");
+  }
 
   const forkSourceThread = originKind === "fork" ? sourceThread : null;
 
@@ -1039,6 +1061,7 @@ export async function createThreadFromRequest(
   } = requestInput;
 
   const requestedEnvironment = await resolveCreateThreadEnvironment(deps, {
+    ownerUserId,
     parentThread:
       forkSourceEnvironmentId !== undefined
         ? null
@@ -1046,6 +1069,19 @@ export async function createThreadFromRequest(
     projectId: requestInput.projectId,
     requestedEnvironment: requestInput.environment,
   });
+
+  if (
+    ownerUserId !== LOCAL_OWNER_USER_ID &&
+    requestedEnvironment.type === "provider" &&
+    requestedEnvironment.machine?.type === "new" &&
+    requestedEnvironment.machine.machineProviderId !== "manual"
+  ) {
+    throw new ApiError(
+      403,
+      "owner_required",
+      "Only the workspace owner can create cloud machines",
+    );
+  }
 
   if (
     requestedEnvironment.type === "provider" &&
@@ -1061,6 +1097,7 @@ export async function createThreadFromRequest(
 
   const request: ThreadCreateServiceRequest = {
     ...requestRest,
+    ownerUserId,
     ...(hierarchyParentThreadId
       ? { parentThreadId: hierarchyParentThreadId }
       : {}),
@@ -1099,6 +1136,7 @@ export async function createThreadFromRequest(
       ? null
       : resolveStableThreadRequestEnvironment(deps, {
           environment: requestedEnvironment,
+          ownerUserId,
           projectId: request.projectId,
         });
 
@@ -1118,6 +1156,10 @@ export async function createThreadFromRequest(
   });
 
   if (childHostId !== null) {
+    assertHostAllowsExecutionForUser(deps, {
+      hostId: childHostId,
+      ownerUserId,
+    });
     await ensureHostSessionReadyForWork(deps, { hostId: childHostId });
   }
 
@@ -1215,16 +1257,30 @@ export async function createThreadFromRequest(
 
   const { environmentId, environmentIntent } =
     await resolveThreadEnvironmentPlacement(deps, {
+      ownerUserId,
       projectId: request.projectId,
       requestedEnvironment: request.environment,
     });
+
+  const placedHostId = hostIdForEnvironmentIntent(deps, environmentIntent);
+
+  if (placedHostId !== null) {
+    assertHostAllowsExecutionForUser(deps, {
+      hostId: placedHostId,
+      ownerUserId,
+    });
+    upsertUserPreferences(deps.db, ownerUserId, {
+      lastUsedMachineId: placedHostId,
+    });
+  }
 
   request.input = await resolvePromptAttachmentReferences({
     db: deps.db,
     dataDir: deps.config.dataDir,
     input: request.input,
     projectId: request.projectId,
-    hostId: hostIdForEnvironmentIntent(deps, environmentIntent),
+    hostId: placedHostId,
+    ownerUserId,
   });
 
   const fork = resolveForkPoint(deps, {

@@ -16,6 +16,10 @@ import {
   type Thread,
 } from "@omnyo/domain";
 import { type ThreadProvisionContext } from "./thread-startup-store.js";
+import {
+  audienceForEnvironment,
+  audienceForThread,
+} from "../../ws/audience.js";
 import { type ThreadProvisioningDeps } from "./thread-provisioning-environment.js";
 import { buildSuggestedBranchName } from "./thread-create-helpers.js";
 import { toThreadResponseFromThread } from "./thread-runtime-display.js";
@@ -217,8 +221,9 @@ export async function parseProviderInputs(
 export function requireEnvironmentPlacementHost(
   deps: PlacementDeps,
   hostId: string,
+  ownerUserId?: string,
 ) {
-  const host = requireNonDestroyedHostWithStatus(deps, hostId);
+  const host = requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId);
 
   if (host.lifecycle.phase === "removing") {
     throw new ApiError(
@@ -236,13 +241,18 @@ export async function completeProviderSelection(
   record: PluginEnvironmentProviderRecord,
   projectId: string,
   selection: ProviderSelection,
+  ownerUserId?: string,
 ): Promise<ProviderSelection> {
   const environmentProviderId = record.provider.id;
   const requires = record.provider.requires;
   let machine: EnvironmentMachineSelection;
 
   if (selection.machine.type === "existing") {
-    requireEnvironmentPlacementHost(deps, selection.machine.hostId);
+    requireEnvironmentPlacementHost(
+      deps,
+      selection.machine.hostId,
+      ownerUserId,
+    );
 
     if (requires.projectCheckout) {
       requireSourceForHost(deps, projectId, selection.machine.hostId);
@@ -290,6 +300,7 @@ async function resolveCompleteProviderSelection(
   projectId: string,
   environmentProviderId: string,
   selection: ProviderSelection,
+  ownerUserId?: string,
 ): Promise<ResolvedProviderSelection> {
   const record = getEnvironmentProvider(environmentProviderId);
 
@@ -302,6 +313,7 @@ async function resolveCompleteProviderSelection(
     record,
     projectId,
     selection,
+    ownerUserId,
   );
 
   return { ...completed, selectionResolved: true };
@@ -475,6 +487,7 @@ export async function validateProviderSelection(
 }
 
 export interface ResolveThreadEnvironmentPlacementArgs {
+  ownerUserId?: string;
   projectId: string;
   requestedEnvironment: EnvironmentArgs | ProviderEnvironmentArgs;
 }
@@ -482,6 +495,7 @@ export interface ResolveThreadEnvironmentPlacementArgs {
 function reuseEnvironmentPlacement(
   deps: PlacementDeps,
   environment: EnvironmentRow,
+  ownerUserId?: string,
 ): ThreadEnvironmentPlacement {
   if (
     environment.teardownStatus !== null ||
@@ -495,7 +509,7 @@ function reuseEnvironmentPlacement(
   }
 
   if (environment.status === "provisioning") {
-    requireNonDestroyedHostWithStatus(deps, environment.hostId);
+    requireNonDestroyedHostWithStatus(deps, environment.hostId, ownerUserId);
   }
 
   return {
@@ -556,7 +570,8 @@ export async function resolveThreadEnvironmentPlacement(
       if (
         (target.provider.requires.projectCheckout ||
           target.provider.requires.gitRemote) &&
-        requirePublicProject(deps.db, args.projectId).gitRemoteUrl === null
+        requirePublicProject(deps.db, args.projectId, args.ownerUserId)
+          .gitRemoteUrl === null
       )
         refuseProviderSelection(
           requested.environmentProviderId,
@@ -564,20 +579,31 @@ export async function resolveThreadEnvironmentPlacement(
         );
     }
 
-    return providerPlacement(deps, args.projectId, environmentProviderId, {
-      machine,
-      inputs: requested.inputs,
-    });
+    return providerPlacement(
+      deps,
+      args.projectId,
+      environmentProviderId,
+      {
+        machine,
+        inputs: requested.inputs,
+      },
+      args.ownerUserId,
+    );
   }
 
   const resolvedEnvironment = resolveStableThreadRequestEnvironment(deps, {
     environment: args.requestedEnvironment,
+    ownerUserId: args.ownerUserId,
     projectId: args.projectId,
   });
 
   switch (resolvedEnvironment.type) {
     case "reuse":
-      return reuseEnvironmentPlacement(deps, resolvedEnvironment.environment);
+      return reuseEnvironmentPlacement(
+        deps,
+        resolvedEnvironment.environment,
+        args.ownerUserId,
+      );
     case "host": {
       const workspace = resolvedEnvironment.workspace;
 
@@ -593,6 +619,7 @@ export async function resolveThreadEnvironmentPlacement(
             },
             inputs: worktreeProviderInputs(workspace.baseBranch),
           },
+          args.ownerUserId,
         );
       }
 
@@ -633,6 +660,7 @@ export async function resolveThreadEnvironmentPlacement(
             workspace.branch,
           ),
         },
+        args.ownerUserId,
       );
     }
 
@@ -648,6 +676,7 @@ export async function resolveThreadEnvironmentPlacement(
           },
           inputs: null,
         },
+        args.ownerUserId,
       );
     }
   }
@@ -662,16 +691,29 @@ export async function resolveProviderOperationContext(
   >,
   record: NonNullable<ReturnType<typeof getEnvironmentProvider>>,
 ): Promise<ProviderOperationContext | null> {
-  const project = requirePublicProject(deps.db, thread.projectId);
+  const threadOwnerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
+  const project = requirePublicProject(
+    deps.db,
+    thread.projectId,
+    threadOwnerUserId,
+  );
+
   let selection;
 
   try {
     selection = intent.selectionResolved
       ? { machine: intent.machine, inputs: intent.inputs }
-      : await completeProviderSelection(deps, record, thread.projectId, {
-          machine: intent.machine,
-          inputs: intent.inputs,
-        });
+      : await completeProviderSelection(
+          deps,
+          record,
+          thread.projectId,
+          {
+            machine: intent.machine,
+            inputs: intent.inputs,
+          },
+          threadOwnerUserId,
+        );
   } catch (error) {
     throw providerFailure(
       intent.environmentProviderId,
@@ -685,6 +727,9 @@ export async function resolveProviderOperationContext(
       ? askMachineLaunch(deps, {
           key: thread.id,
           lifetime: "thread",
+          ...(threadOwnerUserId === undefined
+            ? {}
+            : { ownerUserId: threadOwnerUserId }),
           record: requireRegisteredMachineProvider(
             intent.environmentProviderId,
             record.pluginId,
@@ -924,10 +969,17 @@ function reportMachineProgress(
     status: "active",
     entries,
   });
-  deps.hub.notifyThread(threadId, ["events-appended"], {
-    timelineSequence: getLatestThreadSequence(deps.db, { threadId: threadId }),
-    eventTypes: ["system/thread-provisioning"],
-  });
+  deps.hub.notifyThread(
+    threadId,
+    ["events-appended"],
+    audienceForThread(deps.db, threadId),
+    {
+      timelineSequence: getLatestThreadSequence(deps.db, {
+        threadId: threadId,
+      }),
+      eventTypes: ["system/thread-provisioning"],
+    },
+  );
 }
 
 function updatePreparingEnvironmentProgress(
@@ -947,7 +999,11 @@ function updatePreparingEnvironmentProgress(
       statusMessage: change.statusMessage,
     })
   )
-    deps.hub.notifyEnvironment(row.id, ["metadata-changed"]);
+    deps.hub.notifyEnvironment(
+      row.id,
+      ["metadata-changed"],
+      audienceForEnvironment(deps.db, row.id),
+    );
 }
 
 function failPreparingEnvironment(
@@ -966,7 +1022,11 @@ function failPreparingEnvironment(
       statusMessage,
     })
   )
-    deps.hub.notifyEnvironment(row.id, ["metadata-changed"]);
+    deps.hub.notifyEnvironment(
+      row.id,
+      ["metadata-changed"],
+      audienceForEnvironment(deps.db, row.id),
+    );
 }
 
 function threadProvisionContextEnvironment(
@@ -1031,6 +1091,8 @@ async function reserveEnvironmentBeforeMachine(
     thread: Thread;
   },
 ): Promise<ProviderEnvironmentCreationDecision> {
+  const threadOwnerUserId = getThread(deps.db, args.thread.id)?.ownerUserId;
+
   const selection = args.intent.selectionResolved
     ? { machine: args.intent.machine, inputs: args.intent.inputs }
     : await completeProviderSelection(
@@ -1038,6 +1100,7 @@ async function reserveEnvironmentBeforeMachine(
         args.record,
         args.thread.projectId,
         args.intent,
+        threadOwnerUserId,
       );
 
   if (selection.machine.type !== "new")
@@ -1052,6 +1115,9 @@ async function reserveEnvironmentBeforeMachine(
   const machineDecision = askMachineLaunch(deps, {
     key: args.thread.id,
     lifetime: "thread",
+    ...(threadOwnerUserId === undefined
+      ? {}
+      : { ownerUserId: threadOwnerUserId }),
     record: machineRecord,
     inputs: selection.machine.inputs,
   });
@@ -1359,7 +1425,11 @@ export function prepareProviderEnvironment(
         `${context.environment === null ? "Preparing" : "Restoring"} ${record.provider.displayName}…`,
       environmentProviderSelection: selected,
     });
-    deps.hub.notifyEnvironment(row.id, ["environment-created"]);
+    deps.hub.notifyEnvironment(
+      row.id,
+      ["environment-created"],
+      audienceForThread(deps.db, context.thread.id),
+    );
     const startup = getThreadProvisionContext(deps.db, context.thread.id);
 
     if (startup !== null) {
@@ -1377,12 +1447,17 @@ export function prepareProviderEnvironment(
           },
         ],
       });
-      deps.hub.notifyThread(context.thread.id, ["events-appended"], {
-        timelineSequence: getLatestThreadSequence(deps.db, {
-          threadId: context.thread.id,
-        }),
-        eventTypes: ["system/thread-provisioning"],
-      });
+      deps.hub.notifyThread(
+        context.thread.id,
+        ["events-appended"],
+        audienceForThread(deps.db, context.thread.id),
+        {
+          timelineSequence: getLatestThreadSequence(deps.db, {
+            threadId: context.thread.id,
+          }),
+          eventTypes: ["system/thread-provisioning"],
+        },
+      );
     }
 
     if (options.advance !== false)
@@ -1424,12 +1499,14 @@ async function providerPlacement(
   projectId: string,
   environmentProviderId: string,
   requested: ProviderSelection,
+  ownerUserId?: string,
 ): Promise<ThreadEnvironmentPlacement> {
   const selection = await resolveCompleteProviderSelection(
     deps,
     projectId,
     environmentProviderId,
     requested,
+    ownerUserId,
   );
 
   const record = getEnvironmentProvider(environmentProviderId);

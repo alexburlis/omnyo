@@ -98,7 +98,9 @@ describe("hosts", () => {
       name: "Persistent Host",
     });
 
-    expect(notifyHost).toHaveBeenCalledWith(host.id, ["host-connected"]);
+    expect(notifyHost).toHaveBeenCalledWith(host.id, ["host-connected"], {
+      kind: "owner",
+    });
   });
 
   it("does not notify when upsertHost changes metadata without a connection-state change", () => {
@@ -224,7 +226,9 @@ describe("hosts", () => {
       destroyedAt: 456,
     });
 
-    expect(notifyHost).toHaveBeenCalledWith(host.id, ["host-disconnected"]);
+    expect(notifyHost).toHaveBeenCalledWith(host.id, ["host-disconnected"], {
+      kind: "owner",
+    });
     expect(getHost(db, host.id)).toMatchObject({
       destroyedAt: 456,
     });

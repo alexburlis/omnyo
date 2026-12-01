@@ -81,6 +81,7 @@ describe("native Claude profile owner pilot", () => {
             headers: {
               "content-type": "application/json",
               "x-omnyo-gate-auth": "machine",
+              "x-omnyo-tunnel-proof": harness.tunnelProofToken,
             },
             body: JSON.stringify({ action: "pilotSet", enabled: true }),
           },

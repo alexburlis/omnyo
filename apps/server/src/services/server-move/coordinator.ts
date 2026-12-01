@@ -29,6 +29,7 @@ import type {
   ServerMoveStepStatus,
 } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
+import { OWNER_AUDIENCE } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
 import { callHostOnlineRpc } from "../hosts/online-rpc.js";
 import { settledWithin } from "../plugins/plugin-time-box.js";
@@ -354,7 +355,7 @@ export function createServerMoveCoordinator(
   let pluginsSuspended = false;
 
   function notify(): void {
-    deps.hub.notifySystem(["server-move-changed"]);
+    deps.hub.notifySystem(["server-move-changed"], OWNER_AUDIENCE);
   }
 
   function runFileFor(move: MoveRun): ServerMoveRunFile {

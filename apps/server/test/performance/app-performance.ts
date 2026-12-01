@@ -8,6 +8,7 @@ import {
   release,
 } from "node:os";
 import { getLatestThreadSequence, pinThread } from "@omnyo/db";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { EMPTY_PROVIDER_RESOLVED_NATIVE_ROOTS, turnScope } from "@omnyo/domain";
 import {
   hostDaemonOnlineRpcResponseMessageSchema,
@@ -72,7 +73,7 @@ export function installPerformanceHost(
       type,
       data: type === "turn/completed" ? { status: "completed" } : {},
     });
-    harness.hub.notifyThread(threadId, ["events-appended"]);
+    harness.hub.notifyThread(threadId, ["events-appended"], OWNER_AUDIENCE);
   };
 
   const handle = ({ command }: HostDaemonOnlineRpcRequestMessage) => {
@@ -1545,7 +1546,11 @@ export async function runAppPerformance(
           type: "item/agentMessage/delta",
           data: { itemId: "heavy-answer", delta: `\n\n${tail}\n` },
         });
-        harness.hub.notifyThread(heavy.thread.id, ["events-appended"]);
+        harness.hub.notifyThread(
+          heavy.thread.id,
+          ["events-appended"],
+          OWNER_AUDIENCE,
+        );
         await page
           .getByText(tail, { exact: true })
           .waitFor({ state: "attached" });

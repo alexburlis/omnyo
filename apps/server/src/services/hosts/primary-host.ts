@@ -13,6 +13,7 @@ type PrimaryHostDeps = Pick<AppDeps, "config" | "db" | "hub">;
 
 interface AssertUsableHostIdArgs {
   hostId: string;
+  ownerUserId?: string;
 }
 
 function primaryHostUnavailableError(): ApiError {
@@ -57,7 +58,7 @@ export function assertUsableHostId(
   deps: PrimaryHostDeps,
   args: AssertUsableHostIdArgs,
 ): void {
-  requireNonDestroyedHostWithStatus(deps, args.hostId);
+  requireNonDestroyedHostWithStatus(deps, args.hostId, args.ownerUserId);
 }
 
 export function requireConnectedPrimaryHostId(deps: PrimaryHostDeps): string {

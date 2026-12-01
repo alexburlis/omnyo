@@ -1,4 +1,5 @@
 import { usageRequestEligible } from "@omnyo/domain/usage-telemetry";
+import { ALL_USERS_AUDIENCE, OWNER_AUDIENCE } from "./ws/audience.js";
 import { registerPreviewTransport } from "./services/previews/preview-transport.js";
 import {
   previewStatus,
@@ -43,12 +44,20 @@ import {
   INSTALL_MACHINE_WINDOWS_SCRIPT_PATH,
 } from "./install-machine-asset.js";
 import { createNodeWebSocket } from "@hono/node-ws";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { extname, join, resolve, sep } from "node:path";
 import { Hono } from "hono";
+import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
+import {
+  ensureLocalOwnerTeamMember,
+  getEnvironment,
+  getHost,
+  getThread,
+} from "@omnyo/db";
 import { terminalWebSocketQuerySchema } from "@omnyo/server-contract";
+import { registerTeamRoutes } from "./routes/team.js";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import type { ServerAppDeps } from "./types.js";
@@ -110,8 +119,24 @@ import { isLoopbackAddress } from "@omnyo/config/loopback";
 import {
   captureTrustedRemoteAddress,
   getGateAuthKind,
+  getGateMachineId,
+  getGateUserId,
+  getGateUserRole,
+  getRawGateUserRoleHeader,
+  getRequestPrincipal,
   getTrustedRemoteAddress,
+  getTunnelProofHeader,
+  getVerifiedCallerThreadId,
   guardAnonymousGateRequests,
+  hasAnyGateHeader,
+  isAutomationCallerHeaderStripped,
+  isMemberPermittedPath,
+  isThreadCallerHeaderStripped,
+  LOCAL_OWNER_USER_ID,
+  markStrippedCallerHeaders,
+  setRequestPrincipal,
+  verifyTunnelProof,
+  type RequestPrincipal,
 } from "./request-context.js";
 import { runWithInboxActorVerification } from "./services/inbox/actor.js";
 import { runEventLoopWork } from "./services/system/event-loop-work.js";
@@ -203,6 +228,7 @@ interface ServerApp {
   pluginCatalogService: PluginCatalogService;
   serverMove: ServerMoveCoordinator;
   maintenance: ServerMaintenance;
+  tunnelProofToken: string;
   webUpdate: WebUpdateService;
 }
 
@@ -247,6 +273,7 @@ interface CreateAppOptions {
   performanceDiagnosticsEnabled?: () => boolean;
   staticDir?: string;
   retainedStaticDirs?: string[];
+  tunnelProofToken?: string;
 }
 
 interface StaticResponseHeadersArgs {
@@ -651,6 +678,9 @@ export function createApp(
 ): ServerApp {
   const app = new Hono();
 
+  const tunnelProofToken =
+    options?.tunnelProofToken ?? randomBytes(32).toString("hex");
+
   registerThreadWorkRevisions(deps.db, deps.hub);
 
   deps.hub.setThreadListEntryResolver((threadId) =>
@@ -705,6 +735,7 @@ export function createApp(
     }
   });
   app.use("*", async (context, next) => {
+    captureTrustedRemoteAddress(context);
     const signal = context.req.raw.signal;
 
     if (context.req.path !== "/health") {
@@ -714,6 +745,107 @@ export function createApp(
     await next();
 
     if (signal.aborted) await context.res.body?.cancel(signal.reason);
+  });
+  app.use("*", async (context, next) => {
+    if (hasAnyGateHeader(context)) {
+      if (!verifyTunnelProof(getTunnelProofHeader(context), tunnelProofToken)) {
+        throw new ApiError(403, "forbidden", "Missing or invalid tunnel proof");
+      }
+
+      const rawRole = getRawGateUserRoleHeader(context)?.trim();
+
+      if (
+        rawRole !== undefined &&
+        rawRole.length > 0 &&
+        rawRole !== "owner" &&
+        rawRole !== "member"
+      ) {
+        throw new ApiError(403, "forbidden", "Invalid gate user role");
+      }
+
+      const gateAuth = getGateAuthKind(context);
+      const gateRole = getGateUserRole(context);
+      const gateUserId = getGateUserId(context);
+
+      let principal: RequestPrincipal;
+
+      if (gateRole === "member") {
+        if (gateUserId === null) {
+          throw new ApiError(
+            403,
+            "forbidden",
+            "Missing gate user identity for member",
+          );
+        }
+
+        principal = {
+          userId: gateUserId,
+          role: "member",
+          relayUserId: gateUserId,
+        };
+      } else {
+        principal = {
+          userId: LOCAL_OWNER_USER_ID,
+          role: "owner",
+          ...(gateUserId === null ? {} : { relayUserId: gateUserId }),
+        };
+
+        if (gateUserId !== null) {
+          ensureLocalOwnerTeamMember(deps.db, { relayUserId: gateUserId });
+        }
+      }
+
+      setRequestPrincipal(context, principal);
+
+      if (gateAuth === "machine") {
+        markStrippedCallerHeaders(context, {
+          stripThread: false,
+          stripAutomation: true,
+        });
+        const threadId = context.req.header(INBOX_CALLER_THREAD_HEADER)?.trim();
+
+        if (threadId) {
+          const thread = getThread(deps.db, threadId);
+
+          const environment = thread?.environmentId
+            ? getEnvironment(deps.db, thread.environmentId)
+            : undefined;
+
+          const host = environment?.hostId
+            ? getHost(deps.db, environment.hostId)
+            : undefined;
+
+          const gateMachineId = getGateMachineId(context);
+
+          if (
+            thread == null ||
+            thread.ownerUserId !== principal.userId ||
+            gateMachineId === null ||
+            host == null ||
+            host.ownerUserId !== principal.userId ||
+            host.connectMachineId !== gateMachineId
+          ) {
+            throw new ApiError(
+              403,
+              "invalid_thread_caller",
+              "Thread caller identity does not match authenticated machine and user",
+            );
+          }
+        }
+      } else {
+        markStrippedCallerHeaders(context, {
+          stripThread: true,
+          stripAutomation: true,
+        });
+      }
+    } else {
+      setRequestPrincipal(context, {
+        userId: LOCAL_OWNER_USER_ID,
+        role: "owner",
+      });
+    }
+
+    return next();
   });
   app.use("*", guardAnonymousGateRequests);
   app.use("*", async (context, next) => {
@@ -726,8 +858,6 @@ export function createApp(
     return next();
   });
   app.use("*", async (context, next) => {
-    captureTrustedRemoteAddress(context);
-
     return runWithUsageRequest(
       {
         proof: context.req.header("x-omnyo-analytics-consent"),
@@ -740,9 +870,10 @@ export function createApp(
         interactive:
           usageRequestEligible(context.req.path, context.req.method) &&
           context.req.header("x-omnyo-user-activity") === "1" &&
-          !context.req.header("x-omnyo-caller-thread-id") &&
-          !context.req.header("x-omnyo-automation-id") &&
-          !context.req.header("x-omnyo-automation-run-id") &&
+          !getVerifiedCallerThreadId(context) &&
+          (isAutomationCallerHeaderStripped(context) ||
+            (!context.req.header("x-omnyo-automation-id") &&
+              !context.req.header("x-omnyo-automation-run-id"))) &&
           !context.req.header("x-omnyo-caller-plugin") &&
           getGateAuthKind(context) !== "machine",
       },
@@ -1129,6 +1260,20 @@ export function createApp(
     }
 
     const normalizedPath = normalizeInternalAuthPath(context.req.path);
+    const principal = getRequestPrincipal(context);
+
+    if (
+      principal.role === "member" &&
+      (normalizedPath === "/internal/hosts/enroll-key" ||
+        normalizedPath === INTERNAL_SERVER_MOVE_PENDING_PATH ||
+        normalizedPath.startsWith("/internal/server-move"))
+    ) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Internal route is restricted to the workspace owner",
+      );
+    }
 
     if (normalizedPath === "/internal/hosts/enroll-key") {
       return next();
@@ -1146,16 +1291,29 @@ export function createApp(
       return next();
     }
 
+    let daemon;
+
     try {
-      const daemon = await verifyAuthenticatedDaemon(
+      daemon = await verifyAuthenticatedDaemon(
         deps,
         context.req.header("authorization"),
       );
-
-      setAuthenticatedDaemon(context, daemon);
     } catch {
       return unauthorizedResponse();
     }
+
+    if (
+      getGateAuthKind(context) !== null &&
+      getHost(deps.db, daemon.hostId)?.ownerUserId !== principal.userId
+    ) {
+      throw new ApiError(
+        403,
+        "host_ownership_mismatch",
+        "Daemon host belongs to a different user",
+      );
+    }
+
+    setAuthenticatedDaemon(context, daemon);
 
     return next();
   });
@@ -1229,11 +1387,11 @@ export function createApp(
   setServerAccessBridge(pluginService.serverAccessProviders);
   setPluginEventSourceBridge(pluginService.eventSources);
   setServerAccessRecheckHandler(() => {
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
   });
   setEnvironmentProviderRecheckHandler((pluginId) => {
     invalidateEnvironmentProviderMachineAvailability();
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
     void recheckEnvironmentProviderCreations(deps, pluginId);
   });
 
@@ -1325,6 +1483,23 @@ export function createApp(
 
   const publicApi = new Hono();
   publicApi.use("*", async (context, next) => {
+    const principal = getRequestPrincipal(context);
+
+    if (
+      principal.role === "member" &&
+      !isMemberPermittedPath(
+        context.req.method,
+        context.req.path,
+        pluginService,
+      )
+    ) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        "This endpoint is restricted to the workspace owner",
+      );
+    }
+
     const runWithActorContext = () => {
       const remoteAddress = getTrustedRemoteAddress(context);
 
@@ -1332,12 +1507,15 @@ export function createApp(
         getGateAuthKind(context) === null &&
         context.req.header("origin") === undefined &&
         context.req.header("sec-fetch-site") === undefined &&
-        (remoteAddress === undefined || isLoopbackAddress(remoteAddress));
+        remoteAddress !== undefined &&
+        isLoopbackAddress(remoteAddress);
 
       return runWithInboxActorVerification(
         {
           resolvePluginCaller: (token) => pluginService.resolveRpcCaller(token),
           allowUnverifiedLocalPluginHeader,
+          stripThreadHeaders: isThreadCallerHeaderStripped(context),
+          stripAutomationHeaders: isAutomationCallerHeaderStripped(context),
         },
         () => next(),
       );
@@ -1362,7 +1540,8 @@ export function createApp(
     dataDir: deps.config.dataDir,
     plugins: pluginService,
     consolidatedInto: (id) => pluginService.consolidatedInto(id),
-    notifyCatalogChanged: () => deps.hub.notifySystem(["plugins-changed"]),
+    notifyCatalogChanged: () =>
+      deps.hub.notifySystem(["plugins-changed"], ALL_USERS_AUDIENCE),
     warn: (message) => deps.logger.warn(message),
   });
 
@@ -1380,6 +1559,7 @@ export function createApp(
   registerQueueRoutes(publicApi, deps);
   registerInboxRoutes(publicApi, deps);
   registerSystemRoutes(publicApi, deps, pluginService);
+  registerTeamRoutes(publicApi, deps, pluginService);
   registerWebErrorReportingRoutes(publicApi, deps);
   registerBootRoutes(publicApi, {
     dataDir: deps.config.dataDir,
@@ -1390,18 +1570,20 @@ export function createApp(
     deps.config.dataDir,
     options?.staticDir,
     () => isServerRestartDraining(deps.db),
-    () => deps.hub.notifySystem(["web-generation-changed"]),
+    () => deps.hub.notifySystem(["web-generation-changed"], ALL_USERS_AUDIENCE),
   );
 
   registerWebUpdateRoutes(publicApi, webUpdate);
   registerUiPreferenceRoutes(publicApi, deps);
 
   const pluginInstallJobs = createPluginInstallJobs({
-    notifyChanged: () => deps.hub.notifySystem(["plugin-install-jobs-changed"]),
+    notifyChanged: () =>
+      deps.hub.notifySystem(["plugin-install-jobs-changed"], OWNER_AUDIENCE),
   });
 
   const pluginUpdateJobs = createPluginUpdateJobs({
-    notifyChanged: () => deps.hub.notifySystem(["plugin-update-jobs-changed"]),
+    notifyChanged: () =>
+      deps.hub.notifySystem(["plugin-update-jobs-changed"], OWNER_AUDIENCE),
   });
 
   registerPluginUpdateJobRoutes(publicApi, pluginUpdateJobs);
@@ -1427,8 +1609,9 @@ export function createApp(
     app,
     {
       logger: deps.logger,
-      resolveBinding: async (id) => {
-        const row = requirePreview(deps, id);
+      resolveOwnerUserId: (context) => getRequestPrincipal(context).userId,
+      resolveBinding: async (id, ownerUserId) => {
+        const row = requirePreview(deps, id, ownerUserId);
         const state = await previewStatus(deps, id);
 
         if (state.state !== "online" || state.runId === null) {
@@ -1560,9 +1743,11 @@ export function createApp(
     "/ws",
     upgradeWebSocket((context) => {
       assertBrowserWebSocketAllowed(context);
+      const principal = getRequestPrincipal(context);
 
       return {
-        onOpen: (_event, socket) => onClientSocketOpen(deps.hub, socket),
+        onOpen: (_event, socket) =>
+          onClientSocketOpen(deps.hub, socket, principal),
         onMessage: (event, socket) => {
           options?.onActivity?.();
 
@@ -1578,6 +1763,11 @@ export function createApp(
     upgradeWebSocket((context) => {
       assertBrowserWebSocketAllowed(context);
       const terminalId = z.string().parse(context.req.param("terminalId"));
+
+      deps.terminalSessions.getTerminal({
+        ownerUserId: getRequestPrincipal(context).userId,
+        terminalId,
+      });
 
       const query = terminalWebSocketQuerySchema.safeParse({
         outputAcks: context.req.query("outputAcks"),
@@ -1665,6 +1855,18 @@ export function createApp(
         sessionId: context.req.query("sessionId") ?? null,
       });
 
+      if (
+        getGateAuthKind(context) !== null &&
+        getHost(deps.db, websocketContext.hostId)?.ownerUserId !==
+          getRequestPrincipal(context).userId
+      ) {
+        throw new ApiError(
+          403,
+          "host_ownership_mismatch",
+          "Daemon host belongs to a different user",
+        );
+      }
+
       return {
         onOpen: (_event, socket) => {
           confirmDirectPrimary(
@@ -1719,6 +1921,7 @@ export function createApp(
     maintenance,
     pluginCatalogService,
     serverMove,
+    tunnelProofToken,
     webUpdate,
   };
 }

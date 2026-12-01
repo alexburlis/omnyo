@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { audienceForThread } from "../../ws/audience.js";
 import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
   advanceThreadHistoryRewriteRevision,
@@ -234,7 +235,11 @@ export function registerThreadWorkRevisions(
       notifying.add(ancestorId);
 
       try {
-        hub.notifyThread(ancestorId, ["work-changed"]);
+        hub.notifyThread(
+          ancestorId,
+          ["work-changed"],
+          audienceForThread(db, ancestorId),
+        );
       } finally {
         notifying.delete(ancestorId);
       }

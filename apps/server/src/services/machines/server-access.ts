@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { ApiError } from "../../errors.js";
+import { audienceForHost } from "../../ws/audience.js";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import { readPrimaryHostIdFromDataDir } from "../hosts/primary-host.js";
 import { callHostOnlineRpc } from "../hosts/online-rpc.js";
@@ -14,10 +15,12 @@ import {
 import {
   getAppSettings,
   getHost,
+  getTeamMember,
   hosts,
   serverAccessRetirements,
   getLatestSessionForHost,
   listRunningThreads,
+  LOCAL_OWNER_USER_ID,
   pendingInteractions,
   environments,
   terminalSessions,
@@ -314,10 +317,17 @@ async function resolveOwned(
     let result: unknown;
 
     try {
+      const ownerUserId =
+        host.ownerUserId === LOCAL_OWNER_USER_ID
+          ? undefined
+          : (getTeamMember(deps.db, host.ownerUserId)?.relayUserId ??
+            host.ownerUserId);
+
       result = await invokeServerAccessProvider(record, () =>
         record.provider.acquire({
           ...args,
           key: acquisitionKey(host, args.key),
+          ...(ownerUserId ? { ownerUserId } : {}),
         }),
       );
       const parsed = acquireResultSchema.safeParse(result);
@@ -335,7 +345,11 @@ async function resolveOwned(
         })
         .where(eq(hosts.id, args.hostId))
         .run();
-      deps.hub.notifyHost(args.hostId, ["host-connected"]);
+      deps.hub.notifyHost(
+        args.hostId,
+        ["host-connected"],
+        audienceForHost(deps.db, args.hostId),
+      );
       throw error;
     }
   }

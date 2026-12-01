@@ -18,6 +18,7 @@ export const pushPlatformSchema = z.enum(["ios", "android"]);
 export const pushSubscriptionSchema = z
   .object({
     id: z.string().min(1),
+    userId: z.string().min(1).default("local-owner"),
     expoPushToken: z.string().min(1).max(EXPO_PUSH_TOKEN_MAX_LENGTH),
     platform: pushPlatformSchema,
     deviceLabel: z.string().min(1).max(DEVICE_LABEL_MAX_LENGTH),
@@ -47,12 +48,36 @@ export const clientChannelSchema = z.enum(["web", "desktop"]);
 
 export const CLIENT_NOTIFICATION_CHANNEL = "omnyo-notification-v1";
 
+export const RELATIVE_ROUTE_PATH_PATTERN = /^\/(?!\/)[^\\\r\n]*$/u;
+
+export const queuedNotificationInputSchema = z
+  .object({
+    id: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[A-Za-z0-9._:-]+$/u),
+    title: z.string().trim().min(1).max(80),
+    body: z.string().trim().min(1).max(500),
+    recipientUserIds: z.array(z.string().min(1)).optional(),
+    routePath: z
+      .string()
+      .max(512)
+      .regex(
+        RELATIVE_ROUTE_PATH_PATTERN,
+        "routePath must be a relative app path",
+      )
+      .optional(),
+  })
+  .strict();
+
 export const clientNotificationSchema = z
   .object({
     id: z.string().min(1),
     title: z.string(),
     body: z.string(),
     threadId: z.string().nullable(),
+    routePath: z.string().regex(RELATIVE_ROUTE_PATH_PATTERN).optional(),
     kind: pushNotificationKindSchema.nullable().default(null),
     channels: z.array(clientChannelSchema),
   })
@@ -75,18 +100,6 @@ export type ThreadNotificationsUpdate = z.infer<
 >;
 
 const emptyInputSchema = z.object({}).strict();
-
-export const queuedNotificationInputSchema = z
-  .object({
-    id: z
-      .string()
-      .min(1)
-      .max(200)
-      .regex(/^[A-Za-z0-9._:-]+$/u),
-    title: z.string().trim().min(1).max(80),
-    body: z.string().trim().min(1).max(500),
-  })
-  .strict();
 
 export const queuedNotificationReceiptSchema = z
   .object({
@@ -155,6 +168,10 @@ export const pushNotificationsRpcContract = defineRpcContract({
   "pushSubscriptions.remove": {
     input: removePushSubscriptionInputSchema,
     output: z.object({ ok: z.literal(true) }).strict(),
+  },
+  "pushSubscriptions.clearUser": {
+    input: z.object({ userId: z.string().min(1) }).strict(),
+    output: z.object({ removedCount: z.number().int().nonnegative() }).strict(),
   },
   "threadNotifications.get": {
     input: z.object({ threadId: z.string().min(1) }).strict(),

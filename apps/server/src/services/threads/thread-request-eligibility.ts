@@ -35,6 +35,7 @@ type ReuseThreadRequestEnvironment = Extract<
 
 interface ResolveStableThreadRequestEnvironmentArgs {
   environment: ThreadRequestEnvironment;
+  ownerUserId?: string;
   projectId: string;
 }
 
@@ -89,13 +90,14 @@ function resolveHostThreadRequestEnvironment(
   deps: ThreadRequestEnvironmentDeps,
   environment: HostThreadRequestEnvironment,
   projectId: string,
+  ownerUserId?: string,
 ):
   | ResolvedHostThreadRequestEnvironment
   | ResolvedPersonalThreadRequestEnvironment {
   if (environment.workspace.type === "personal") {
     assertPersonalWorkspaceProjectCompatibility(projectId);
     const hostId = environment.hostId ?? requireConnectedPrimaryHostId(deps);
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
 
     return {
       hostId,
@@ -104,7 +106,7 @@ function resolveHostThreadRequestEnvironment(
   }
 
   const hostId = requireHostEnvironmentId(environment);
-  assertUsableHostId(deps, { hostId });
+  assertUsableHostId(deps, { hostId, ownerUserId });
 
   if (
     environment.workspace.type === "unmanaged" &&
@@ -135,10 +137,12 @@ export function resolveReuseThreadRequestEnvironment(
   deps: ThreadRequestEnvironmentDeps,
   environment: ReuseThreadRequestEnvironment,
   projectId: string,
+  ownerUserId?: string,
 ): ResolvedReuseThreadRequestEnvironment {
   let reusedEnvironment = requireEnvironment(
     deps.db,
     environment.environmentId,
+    ownerUserId,
   );
 
   if (reusedEnvironment.projectId !== projectId) {
@@ -149,13 +153,17 @@ export function resolveReuseThreadRequestEnvironment(
     );
   }
 
-  assertUsableHostId(deps, { hostId: reusedEnvironment.hostId });
+  assertUsableHostId(deps, { hostId: reusedEnvironment.hostId, ownerUserId });
   assertEnvironmentPathAvailable(deps, {
     hostId: reusedEnvironment.hostId,
     path: reusedEnvironment.path ?? reusedEnvironment.claimPath,
     threadId: null,
   });
-  reusedEnvironment = requireEnvironment(deps.db, environment.environmentId);
+  reusedEnvironment = requireEnvironment(
+    deps.db,
+    environment.environmentId,
+    ownerUserId,
+  );
 
   if (reusedEnvironment.ownerThreadId !== null) {
     throw new ApiError(
@@ -183,12 +191,14 @@ export function resolveStableThreadRequestEnvironment(
         deps,
         args.environment,
         args.projectId,
+        args.ownerUserId,
       );
     case "reuse":
       return resolveReuseThreadRequestEnvironment(
         deps,
         args.environment,
         args.projectId,
+        args.ownerUserId,
       );
     default: {
       const exhaustiveCheck: never = args.environment;

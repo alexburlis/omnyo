@@ -14,6 +14,7 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import { OWNER_AUDIENCE } from "../ws/audience.js";
 import {
   assertNotMachineGate,
   type GateAuthHeaderReader,
@@ -215,7 +216,7 @@ export function registerServerMoveRoutes(
       });
     }
 
-    deps.hub.notifySystem(["server-move-changed"]);
+    deps.hub.notifySystem(["server-move-changed"], OWNER_AUDIENCE);
 
     return context.json({ deleted: result.deleted });
   });

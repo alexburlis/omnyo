@@ -25,6 +25,7 @@ import type {
 } from "@omnyo/server-contract";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-provider-ids.js";
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
@@ -539,7 +540,11 @@ export async function moveWaitingThreadStart(
 
   if (conflict !== null) return conflict;
 
-  deps.hub.notifyThread(prepared.thread.id, ["environment-changed"]);
+  deps.hub.notifyThread(
+    prepared.thread.id,
+    ["environment-changed"],
+    audienceForThread(deps.db, prepared.thread.id),
+  );
   requestQueuedMessageDispatch(deps, {
     kind: "start-moved",
     queuedMessageId: prepared.startRow.id,

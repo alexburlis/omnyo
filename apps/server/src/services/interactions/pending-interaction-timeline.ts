@@ -21,6 +21,7 @@ import {
   type DbTransaction,
 } from "@omnyo/db";
 import type { AppDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   appendThreadEvent,
   appendThreadEventInTransaction,
@@ -203,10 +204,15 @@ export function appendPendingInteractionTimelineEventInTransaction(
     appendThreadEventInTransaction(deps.db, write);
   }
 
-  deps.hub.notifyThread(interaction.threadId, ["events-appended"], {
-    timelineSequence: getLatestThreadSequence(deps.db, {
-      threadId: interaction.threadId,
-    }),
-    eventTypes: writes.map((write) => write.type),
-  });
+  deps.hub.notifyThread(
+    interaction.threadId,
+    ["events-appended"],
+    audienceForThread(deps.db, interaction.threadId),
+    {
+      timelineSequence: getLatestThreadSequence(deps.db, {
+        threadId: interaction.threadId,
+      }),
+      eventTypes: writes.map((write) => write.type),
+    },
+  );
 }

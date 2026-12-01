@@ -21,7 +21,11 @@ import {
   rankPaletteActions,
   type RankedPaletteAction,
 } from "@/lib/command-palette/palette-ranking";
-import { usePluginSlots } from "@/lib/plugin-slots";
+import {
+  usePluginSlots,
+  type PluginPaletteProviderSlot,
+} from "@/lib/plugin-slots";
+import { PluginHookBoundary } from "@/components/plugin/PluginHookBoundary";
 import { buildSettingsPaletteActions } from "@/lib/command-palette/palette-settings-actions";
 import { buildPluginPagePaletteActions } from "@/lib/command-palette/palette-plugin-page-actions";
 import {
@@ -47,6 +51,81 @@ export interface CommandPaletteBodyProps {
   onChoose: (action: PaletteAction) => void;
 }
 
+function PluginPaletteProviderCollector({
+  provider,
+  query,
+  onItems,
+}: {
+  provider: PluginPaletteProviderSlot;
+  query: string;
+  onItems: (
+    key: string,
+    items: readonly PaletteAction[],
+    signature: string,
+  ) => void;
+}) {
+  const providerKey = `${provider.pluginId}:${provider.id}`;
+  const rawItems = provider.useItems(query);
+  const runnersRef = useRef(new Map<string, () => void | Promise<void>>());
+
+  const nextRunners = new Map<string, () => void | Promise<void>>();
+  const signatureParts: string[] = [];
+
+  for (const item of rawItems) {
+    nextRunners.set(item.id, item.run);
+    signatureParts.push(
+      JSON.stringify([
+        item.id,
+        item.title,
+        item.subtitle ?? null,
+        item.section ?? null,
+        item.badgeCount ?? null,
+        item.keywords ?? null,
+      ]),
+    );
+  }
+
+  runnersRef.current = nextRunners;
+  const signature = signatureParts.join("\n");
+
+  const actions = useMemo<readonly PaletteAction[]>(
+    () =>
+      rawItems.map((item) => ({
+        id: `plugin-provider:${provider.pluginId}:${provider.id}:${item.id}`,
+        bucket: "Actions",
+        group: item.section ?? provider.pluginId,
+        title: item.title,
+        ...(item.subtitle !== undefined ? { subtitle: item.subtitle } : {}),
+        ...(item.keywords !== undefined ? { keywords: item.keywords } : {}),
+        ...(item.badgeCount !== undefined
+          ? { badgeCount: item.badgeCount }
+          : {}),
+        shortcut: null,
+        run: () => {
+          const run = runnersRef.current.get(item.id);
+
+          if (run) Promise.resolve(run()).catch(() => {});
+        },
+      })),
+
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [provider.id, provider.pluginId, signature],
+  );
+
+  useEffect(() => {
+    onItems(providerKey, actions, signature);
+  }, [actions, onItems, providerKey, signature]);
+
+  useEffect(
+    () => () => {
+      onItems(providerKey, [], "");
+    },
+    [onItems, providerKey],
+  );
+
+  return null;
+}
+
 export function CommandPaletteBody({
   actions,
   installedPlugins,
@@ -60,8 +139,35 @@ export function CommandPaletteBody({
   const listId = useId();
   const optionIdPrefix = useId();
   const [highlightedIndex, setHighlightedIndex] = useState(0);
+
+  const [providerItemsByKey, setProviderItemsByKey] = useState<
+    Record<string, { signature: string; items: readonly PaletteAction[] }>
+  >({});
+
   const pluginSlots = usePluginSlots();
+  const paletteProviders = pluginSlots.paletteProviders ?? [];
   const settingsSections = useSettingsNavSections(pluginSlots.fileOpeners);
+
+  const handleProviderItems = useCallback(
+    (key: string, nextItems: readonly PaletteAction[], signature: string) => {
+      setProviderItemsByKey((current) => {
+        const existing = current[key];
+
+        if (nextItems.length === 0) {
+          if (existing === undefined) return current;
+          const rest = { ...current };
+          delete rest[key];
+
+          return rest;
+        }
+
+        if (existing?.signature === signature) return current;
+
+        return { ...current, [key]: { signature, items: nextItems } };
+      });
+    },
+    [],
+  );
 
   const pluginSettingsEntries = useMemo(
     () =>
@@ -110,14 +216,26 @@ export function CommandPaletteBody({
     [choices, select],
   );
 
+  const dynamicProviderActions = useMemo<PaletteAction[]>(
+    () => Object.values(providerItemsByKey).flatMap((entry) => entry.items),
+    [providerItemsByKey],
+  );
+
   const availableActions = useMemo<readonly PaletteAction[]>(
     () => [
       ...actions,
       ...settingsActions,
       ...pluginPageActions,
       ...serverActions,
+      ...dynamicProviderActions,
     ],
-    [actions, pluginPageActions, settingsActions, serverActions],
+    [
+      actions,
+      dynamicProviderActions,
+      pluginPageActions,
+      settingsActions,
+      serverActions,
+    ],
   );
 
   const commandQuery = query.startsWith(">") ? query.slice(1) : query;
@@ -223,79 +341,95 @@ export function CommandPaletteBody({
   );
 
   return (
-    <PaletteShell
-      activeDescendantId={
-        activeIndex === -1 ? undefined : `${optionIdPrefix}-${activeIndex}`
-      }
-      inputDescription={COMMAND_PALETTE_INPUT.description}
-      inputLabel={COMMAND_PALETTE_INPUT.label}
-      listId={listId}
-      listLabel="Commands"
-      listRef={listRef}
-      onInputChange={(value) => {
-        onQueryChange(value);
-        setHighlightedIndex(0);
-
-        if (listRef.current !== null) listRef.current.scrollTop = 0;
-      }}
-      onInputKeyDown={handleKeyDown}
-      placeholder={COMMAND_PALETTE_INPUT.placeholder}
-      value={query}
-    >
-      {!isGroupedRoot && visibleEntries.length === 0 ? (
-        <PaletteNoMatches query={commandQuery.trim()} />
-      ) : isGroupedRoot ? (
-        rootGroups.map((group) => {
-          const labelId = `${optionIdPrefix}-${group.bucket.toLowerCase()}-label`;
-
-          return (
-            <div
-              key={group.bucket}
-              role="group"
-              aria-labelledby={labelId}
-              data-palette-bucket={group.bucket}
-            >
-              <div id={labelId} className={PALETTE_SECTION_LABEL_CLASS}>
-                {group.bucket}
-              </div>
-              {group.entries.map((entry, index) => {
-                const visibleIndex = group.startIndex + index;
-
-                return (
-                  <PaletteRow
-                    key={entry.action.id}
-                    entry={entry}
-                    id={`${optionIdPrefix}-${visibleIndex}`}
-                    isActive={visibleIndex === activeIndex}
-                    isDrillIn={entry.action.id === THREAD_SEARCH_ACTION_ID}
-                    showShortcut={!isCompactViewport}
-                    onActivate={() => {
-                      setHighlightedIndex(visibleIndex);
-                    }}
-                    onSelect={() => onChoose(entry.action)}
-                  />
-                );
-              })}
-            </div>
-          );
-        })
-      ) : (
-        visibleEntries.map((entry, index) => (
-          <PaletteRow
-            key={entry.action.id}
-            entry={entry}
-            id={`${optionIdPrefix}-${index}`}
-            isActive={index === activeIndex}
-            isDrillIn={entry.action.id === THREAD_SEARCH_ACTION_ID}
-            showShortcut={!isCompactViewport}
-            onActivate={() => {
-              setHighlightedIndex(index);
-            }}
-            onSelect={() => onChoose(entry.action)}
+    <>
+      {paletteProviders.map((provider) => (
+        <PluginHookBoundary
+          key={`${provider.pluginId}:${provider.id}`}
+          pluginId={provider.pluginId}
+          scope={`paletteProvider:${provider.id}`}
+          resetKey={String(provider.generation)}
+        >
+          <PluginPaletteProviderCollector
+            provider={provider}
+            query={commandQuery}
+            onItems={handleProviderItems}
           />
-        ))
-      )}
-    </PaletteShell>
+        </PluginHookBoundary>
+      ))}
+      <PaletteShell
+        activeDescendantId={
+          activeIndex === -1 ? undefined : `${optionIdPrefix}-${activeIndex}`
+        }
+        inputDescription={COMMAND_PALETTE_INPUT.description}
+        inputLabel={COMMAND_PALETTE_INPUT.label}
+        listId={listId}
+        listLabel="Commands"
+        listRef={listRef}
+        onInputChange={(value) => {
+          onQueryChange(value);
+          setHighlightedIndex(0);
+
+          if (listRef.current !== null) listRef.current.scrollTop = 0;
+        }}
+        onInputKeyDown={handleKeyDown}
+        placeholder={COMMAND_PALETTE_INPUT.placeholder}
+        value={query}
+      >
+        {!isGroupedRoot && visibleEntries.length === 0 ? (
+          <PaletteNoMatches query={commandQuery.trim()} />
+        ) : isGroupedRoot ? (
+          rootGroups.map((group) => {
+            const labelId = `${optionIdPrefix}-${group.bucket.toLowerCase()}-label`;
+
+            return (
+              <div
+                key={group.bucket}
+                role="group"
+                aria-labelledby={labelId}
+                data-palette-bucket={group.bucket}
+              >
+                <div id={labelId} className={PALETTE_SECTION_LABEL_CLASS}>
+                  {group.bucket}
+                </div>
+                {group.entries.map((entry, index) => {
+                  const visibleIndex = group.startIndex + index;
+
+                  return (
+                    <PaletteRow
+                      key={entry.action.id}
+                      entry={entry}
+                      id={`${optionIdPrefix}-${visibleIndex}`}
+                      isActive={visibleIndex === activeIndex}
+                      isDrillIn={entry.action.id === THREAD_SEARCH_ACTION_ID}
+                      showShortcut={!isCompactViewport}
+                      onActivate={() => {
+                        setHighlightedIndex(visibleIndex);
+                      }}
+                      onSelect={() => onChoose(entry.action)}
+                    />
+                  );
+                })}
+              </div>
+            );
+          })
+        ) : (
+          visibleEntries.map((entry, index) => (
+            <PaletteRow
+              key={entry.action.id}
+              entry={entry}
+              id={`${optionIdPrefix}-${index}`}
+              isActive={index === activeIndex}
+              isDrillIn={entry.action.id === THREAD_SEARCH_ACTION_ID}
+              showShortcut={!isCompactViewport}
+              onActivate={() => {
+                setHighlightedIndex(index);
+              }}
+              onSelect={() => onChoose(entry.action)}
+            />
+          ))
+        )}
+      </PaletteShell>
+    </>
   );
 }
 
@@ -317,13 +451,22 @@ function PaletteRow({
   onSelect: () => void;
 }) {
   const metadataGroup =
-    entry.action.group === "Browser" || entry.action.id.startsWith("plugin:")
+    entry.action.group === "Browser" ||
+    entry.action.id.startsWith("plugin:") ||
+    entry.action.id.startsWith("plugin-provider:")
       ? entry.action.group
       : null;
 
   const title = isDrillIn ? `${entry.action.title}…` : entry.action.title;
+  const subtitle = entry.action.subtitle;
+  const badgeCount = entry.action.badgeCount;
   const shortcut = showShortcut ? entry.action.shortcut : null;
-  const hasTrailing = metadataGroup !== null || shortcut !== null || isDrillIn;
+
+  const hasTrailing =
+    metadataGroup !== null ||
+    badgeCount !== undefined ||
+    shortcut !== null ||
+    isDrillIn;
 
   return (
     <div
@@ -338,11 +481,23 @@ function PaletteRow({
       onPointerMove={onActivate}
       onClick={onSelect}
     >
-      <span className="min-w-0 truncate">
-        <HighlightedTitle title={title} positions={entry.positions} />
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span className="min-w-0 truncate">
+          <HighlightedTitle title={title} positions={entry.positions} />
+        </span>
+        {subtitle ? (
+          <span className="truncate text-xs text-muted-foreground">
+            {subtitle}
+          </span>
+        ) : null}
       </span>
       {hasTrailing ? (
         <span className="ml-auto flex shrink-0 items-center gap-2">
+          {badgeCount !== undefined && badgeCount > 0 ? (
+            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
+              {badgeCount > 99 ? "99+" : badgeCount}
+            </span>
+          ) : null}
           {metadataGroup === null ? null : (
             <span className="text-xs text-muted-foreground">
               {metadataGroup}

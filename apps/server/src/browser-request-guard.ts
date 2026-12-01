@@ -17,6 +17,7 @@ export interface BrowserRequestProblem {
 
 interface BrowserRequestGuardOptions {
   requireJsonForMutation?: boolean;
+  requireUploadHeader?: boolean;
 }
 
 interface BrowserRequestContext {
@@ -229,6 +230,19 @@ export function browserRequestProblem(
     return {
       status: 415,
       error: "content-type must be application/json",
+    };
+  }
+
+  if (
+    options.requireUploadHeader === true &&
+    method !== "GET" &&
+    method !== "HEAD" &&
+    method !== "OPTIONS" &&
+    context.req.header("x-omnyo-upload") !== "1"
+  ) {
+    return {
+      status: 403,
+      error: "missing required x-omnyo-upload: 1 header",
     };
   }
 

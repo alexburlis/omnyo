@@ -1,6 +1,7 @@
 import { getHost, getThread, updateHost } from "@omnyo/db";
 import { threadScope, type Host, type HostAvailability } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
+import { audienceForUser } from "../../ws/audience.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { listRunningThreadsWithIntendedHosts } from "../threads/dispatch-attempt.js";
 import { requestQueuedMessageDispatch } from "../threads/queued-message-dispatch.js";
@@ -95,7 +96,11 @@ export function setHostAvailability(
     throw new ApiError(404, "host_not_found", "Host not found");
   }
 
-  deps.hub.notifyHost(args.hostId, ["host-connected"]);
+  deps.hub.notifyHost(
+    args.hostId,
+    ["host-connected"],
+    audienceForUser(updated.ownerUserId),
+  );
 
   if (args.availability === "available") {
     requestQueuedMessageDispatch(deps, {

@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { defaultAppSettings, type AppSettings } from "@omnyo/domain";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OnboardingGate } from "./OnboardingGate";
 
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
+  memberMutate: vi.fn(),
+  teamMeData: undefined as
+    | {
+        role: "owner" | "member";
+        onboardingCompletedAt: number | null;
+      }
+    | undefined,
   useSystemConfig: vi.fn(),
 }));
 
@@ -15,6 +23,13 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 
 vi.mock("@/hooks/mutations/settings-mutations", () => ({
   useUpdateGeneralSettings: () => ({ mutate: mocks.mutate }),
+}));
+
+vi.mock("@/lib/team", () => ({
+  TEAM_CHAT_PLUGIN_ID: "team-chat",
+  TEAM_CHAT_ROUTE_PATH: "/plugins/team-chat/chat",
+  useTeamMe: () => ({ data: mocks.teamMeData, isFetching: false }),
+  useUpdateTeamMe: () => ({ mutate: mocks.memberMutate }),
 }));
 
 vi.mock("./OnboardingFlow", () => ({
@@ -52,6 +67,7 @@ function renderGate() {
 
 beforeEach(() => {
   window.localStorage.clear();
+  mocks.teamMeData = undefined;
 });
 
 afterEach(() => {
@@ -161,5 +177,35 @@ describe("OnboardingGate", () => {
     renderGate();
 
     expect(screen.getByText("App shell")).toBeTruthy();
+  });
+
+  it("skips owner setup wizard for invited members, marks member onboarding complete, and lands in Team Chat", () => {
+    mocks.teamMeData = {
+      role: "member",
+      onboardingCompletedAt: null,
+    };
+    configWith({ onboardingCompletedAt: null });
+
+    function LocationSpy() {
+      return <div data-testid="path">{useLocation().pathname}</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <OnboardingGate>
+          <div>App shell</div>
+          <LocationSpy />
+        </OnboardingGate>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText("App shell")).toBeTruthy();
+    expect(screen.queryByText(/Setup guide/u)).toBeNull();
+    expect(mocks.memberMutate).toHaveBeenCalledWith({
+      onboardingCompleted: true,
+    });
+    expect(screen.getByTestId("path").textContent).toBe(
+      "/plugins/team-chat/chat",
+    );
   });
 });

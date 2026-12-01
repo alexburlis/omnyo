@@ -7,7 +7,15 @@ import type {
   Thread,
   AppSettings,
 } from "@omnyo/domain";
-import { getAppSettings, getEnvironment } from "@omnyo/db";
+import {
+  getAppSettings,
+  getEnvironment,
+  getHost,
+  getThread,
+  getUserPreferences,
+  listPublicHosts,
+  LOCAL_OWNER_USER_ID,
+} from "@omnyo/db";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-provider-ids.js";
 import {
   DEFAULT_SERVICE_TIER,
@@ -23,8 +31,15 @@ import type { WorkSessionDeps } from "../../types.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
 import { ApiError } from "../../errors.js";
 import { callHostRetryableOnlineRpc } from "../hosts/online-rpc.js";
-import { requireConnectedHostSession } from "../lib/entity-lookup.js";
-import { requireConnectedPrimaryHostId } from "../hosts/primary-host.js";
+import {
+  isHostConnected,
+  requireConnectedHostSession,
+} from "../lib/entity-lookup.js";
+import {
+  isServerMachineHost,
+  requireConnectedPrimaryHostId,
+  resolvePrimaryHostId,
+} from "../hosts/primary-host.js";
 import { resolveProjectWorkspaceTarget } from "../projects/project-workspace.js";
 import { resolveDefaultWorktreeBaseBranch } from "../projects/worktree-base-branch.js";
 import {
@@ -106,6 +121,7 @@ interface ResolveThreadExecutionPermissionModeArgs {
 }
 
 interface ResolveCreateThreadEnvironmentArgs {
+  ownerUserId?: string;
   parentThread: ParentThread | null;
   projectId: string;
   requestedEnvironment: CreateThreadEnvironment;
@@ -314,15 +330,168 @@ function requireDefaultEnvironmentProvider(id: string): string {
   return id;
 }
 
+function isHostEligibleForUserExecution(
+  deps: WorkSessionDeps,
+  hostId: string,
+  ownerUserId: string,
+): boolean {
+  const host = getHost(deps.db, hostId);
+
+  if (
+    !host ||
+    host.destroyedAt !== null ||
+    host.phase === "destroyed" ||
+    host.phase === "removing" ||
+    host.phase === "creating" ||
+    host.ownerUserId !== ownerUserId ||
+    host.executionEnabled !== 1
+  ) {
+    return false;
+  }
+
+  if (
+    ownerUserId !== LOCAL_OWNER_USER_ID &&
+    isServerMachineHost(deps, host.id)
+  ) {
+    return false;
+  }
+
+  return isHostConnected(deps, host.id);
+}
+
+function resolveDefaultExecutionHostIdForUser(
+  deps: WorkSessionDeps,
+  ownerUserId: string,
+): string {
+  const userPrefs = getUserPreferences(deps.db, ownerUserId);
+
+  if (ownerUserId !== LOCAL_OWNER_USER_ID) {
+    if (
+      userPrefs?.defaultThreadMachineId != null &&
+      isHostEligibleForUserExecution(
+        deps,
+        userPrefs.defaultThreadMachineId,
+        ownerUserId,
+      )
+    ) {
+      return userPrefs.defaultThreadMachineId;
+    }
+
+    if (
+      userPrefs?.lastUsedMachineId != null &&
+      isHostEligibleForUserExecution(
+        deps,
+        userPrefs.lastUsedMachineId,
+        ownerUserId,
+      )
+    ) {
+      return userPrefs.lastUsedMachineId;
+    }
+
+    const ownedConnected = listPublicHosts(deps.db, { ownerUserId }).find(
+      (host) => isHostEligibleForUserExecution(deps, host.id, ownerUserId),
+    );
+
+    if (ownedConnected !== undefined) {
+      return ownedConnected.id;
+    }
+
+    throw new ApiError(
+      409,
+      "no_eligible_host",
+      "Connect a computer in Settings -> Machines to run agents.",
+    );
+  }
+
+  const configuredDefaultId =
+    userPrefs?.defaultThreadMachineId ??
+    getAppSettings(deps.db).defaultThreadMachineId ??
+    null;
+
+  if (configuredDefaultId !== null) {
+    const configuredHost = getHost(deps.db, configuredDefaultId);
+
+    if (configuredHost !== null && configuredHost.ownerUserId !== ownerUserId) {
+      throw new ApiError(
+        403,
+        "host_execution_forbidden",
+        "Threads can only run on hosts you own",
+      );
+    }
+
+    if (configuredHost !== null && configuredHost.executionEnabled !== 1) {
+      throw new ApiError(
+        403,
+        "host_execution_forbidden",
+        "This host is not enabled for agent execution",
+      );
+    }
+
+    requireConnectedHostSession(deps, configuredDefaultId, ownerUserId);
+
+    return configuredDefaultId;
+  }
+
+  if (
+    userPrefs?.lastUsedMachineId != null &&
+    isHostEligibleForUserExecution(
+      deps,
+      userPrefs.lastUsedMachineId,
+      ownerUserId,
+    )
+  ) {
+    return userPrefs.lastUsedMachineId;
+  }
+
+  const primaryHostId = resolvePrimaryHostId(deps);
+
+  if (primaryHostId !== null) {
+    const primaryHost = getHost(deps.db, primaryHostId);
+
+    if (
+      primaryHost !== null &&
+      primaryHost.ownerUserId === ownerUserId &&
+      primaryHost.executionEnabled === 1
+    ) {
+      requireConnectedHostSession(deps, primaryHostId, ownerUserId);
+
+      return primaryHostId;
+    }
+
+    const fallbackOwned = listPublicHosts(deps.db, { ownerUserId }).find(
+      (host) => isHostEligibleForUserExecution(deps, host.id, ownerUserId),
+    );
+
+    if (fallbackOwned !== undefined) {
+      return fallbackOwned.id;
+    }
+
+    throw new ApiError(
+      409,
+      "no_eligible_host",
+      "Connect a computer in Settings -> Machines to run agents.",
+    );
+  }
+
+  const anyOwned = listPublicHosts(deps.db, { ownerUserId }).find((host) =>
+    isHostEligibleForUserExecution(deps, host.id, ownerUserId),
+  );
+
+  if (anyOwned !== undefined) {
+    return anyOwned.id;
+  }
+
+  return requireConnectedPrimaryHostId(deps);
+}
+
 export async function resolveProjectDefaultThreadEnvironment(
   deps: WorkSessionDeps,
-  args: { projectId: string },
+  args: { ownerUserId?: string; projectId: string },
 ): Promise<ResolvedCreateThreadEnvironment> {
-  const hostId =
-    getAppSettings(deps.db).defaultThreadMachineId ??
-    requireConnectedPrimaryHostId(deps);
+  const ownerUserId = args.ownerUserId ?? LOCAL_OWNER_USER_ID;
+  const hostId = resolveDefaultExecutionHostIdForUser(deps, ownerUserId);
 
-  requireConnectedHostSession(deps, hostId);
+  requireConnectedHostSession(deps, hostId, ownerUserId);
 
   if (args.projectId === PERSONAL_PROJECT_ID) {
     return {
@@ -380,7 +549,16 @@ export async function resolveCreateThreadEnvironment(
   deps: WorkSessionDeps,
   args: ResolveCreateThreadEnvironmentArgs,
 ): Promise<ResolvedCreateThreadEnvironment> {
+  const ownerUserId = args.ownerUserId ?? LOCAL_OWNER_USER_ID;
   const parentThread = args.parentThread;
+
+  if (
+    parentThread !== null &&
+    getThread(deps.db, parentThread.id)?.ownerUserId !== ownerUserId
+  ) {
+    throw new ApiError(404, "thread_not_found", "Parent thread not found");
+  }
+
   const hasLiveParent = isLiveParentThread({ parentThread });
 
   if (
@@ -445,6 +623,7 @@ export async function resolveCreateThreadEnvironment(
   const environment =
     args.requestedEnvironment.type === "project-default"
       ? await resolveProjectDefaultThreadEnvironment(deps, {
+          ownerUserId,
           projectId: args.projectId,
         })
       : args.requestedEnvironment;

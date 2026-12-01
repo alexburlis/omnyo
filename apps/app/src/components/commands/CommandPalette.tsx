@@ -33,6 +33,7 @@ import { getActiveThreadPanelOpener } from "@/components/plugin/plugin-thread-pa
 import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries";
 import type { PluginSettingsCandidate } from "@/components/settings/plugin-settings-entries";
 import { appQueryClient } from "@/lib/app-query-client";
+import { useIsChatOnlyMember } from "@/lib/team";
 import { LazyCommandPaletteBody } from "./LazyCommandPaletteBody";
 import { ThreadSearchPalettePlaceholder } from "./ThreadSearchPalettePlaceholder";
 
@@ -63,6 +64,7 @@ export interface CommandPaletteProps {
 
 export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
   const isCompact = useIsCompactViewport();
+  const isChatOnlyMember = useIsChatOnlyMember();
   const runner = useAppCommandRunner();
   const shortcuts = useAppCommandShortcuts(PALETTE_COMMAND_IDS);
 
@@ -144,7 +146,9 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
         isCommandAvailable: runner.isCommandAvailable,
         dispatch: runner.dispatch,
         shortcuts,
-      }),
+      }).filter(
+        (action) => !isChatOnlyMember || !action.id.startsWith("app:thread."),
+      ),
       ...[
         ...buildPluginPaletteActions({
           slots: appPluginCommands,
@@ -167,6 +171,7 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
     [
       appPluginCommands,
       composerPluginCommands,
+      isChatOnlyMember,
       projectId,
       pluginShortcuts,
       runner.dispatch,
@@ -201,6 +206,7 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
   useAppCommandHandler(
     "thread.search",
     (invocation) => {
+      if (isChatOnlyMember) return false;
       const target = invocationTarget(invocation);
       prepareOpen(target);
       setSearchingThreads(true);

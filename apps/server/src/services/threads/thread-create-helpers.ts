@@ -7,11 +7,16 @@ import {
   getThread,
   isSqliteForeignKeyConstraint,
   listNonDeletedChildThreads,
+  LOCAL_OWNER_USER_ID,
   updateThread,
 } from "@omnyo/db";
 import type { CreateThreadInput, DbNotifier } from "@omnyo/db";
 import type { HostDaemonCommand } from "@omnyo/host-daemon-contract";
-import type { Thread, LocalPathProjectSource } from "@omnyo/domain";
+import {
+  PERSONAL_PROJECT_ID,
+  type Thread,
+  type LocalPathProjectSource,
+} from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
 import { afterCommit } from "../lib/after-commit.js";
@@ -52,10 +57,17 @@ export function buildSuggestedBranchName(
 export function requirePublicProjectForThreadCreate(
   deps: Pick<AppDeps, "db">,
   projectId: string,
+  ownerUserId?: string,
 ) {
   const project = getProject(deps.db, projectId);
 
-  if (!project || project.deletedAt !== null) {
+  if (
+    !project ||
+    project.deletedAt !== null ||
+    (ownerUserId !== undefined &&
+      project.id !== PERSONAL_PROJECT_ID &&
+      project.ownerUserId !== ownerUserId)
+  ) {
     throw new ApiError(404, "project_not_found", "Project not found");
   }
 
@@ -111,9 +123,13 @@ export function createThreadRecord(
     nativeImport?: CreateThreadInput["nativeImport"];
   },
 ) {
+  const ownerUserId = args.request.ownerUserId ?? LOCAL_OWNER_USER_ID;
   const sectionId = args.request.sectionId ?? null;
 
-  if (sectionId !== null && !getThreadSectionById(deps.db, sectionId)) {
+  if (
+    sectionId !== null &&
+    !getThreadSectionById(deps.db, sectionId, ownerUserId)
+  ) {
     throw new ApiError(404, "section_not_found", "Section not found");
   }
 
@@ -122,16 +138,23 @@ export function createThreadRecord(
       ? getThread(deps.db, args.request.sourceThreadId)
       : null;
 
+  const ownedSource =
+    source !== null && source.ownerUserId === ownerUserId ? source : null;
+
   try {
     const thread = createThread(deps.db, deps.hub, {
+      ownerUserId,
       projectId: args.request.projectId,
       environmentId: args.environmentId,
       providerId: args.request.providerId,
       claudeProfileBinding: args.request.claudeProfileBinding ?? null,
       title:
-        args.request.title ?? source?.title ?? source?.titleFallback ?? null,
-      titleFallback: source?.titleFallback ?? args.request.titleFallback,
-      sectionId: sectionId ?? source?.sectionId ?? null,
+        args.request.title ??
+        ownedSource?.title ??
+        ownedSource?.titleFallback ??
+        null,
+      titleFallback: ownedSource?.titleFallback ?? args.request.titleFallback,
+      sectionId: sectionId ?? ownedSource?.sectionId ?? null,
       pinned: args.request.pinned ?? false,
       parentThreadId: args.request.parentThreadId ?? null,
       sourceThreadId: args.request.sourceThreadId ?? null,
@@ -166,7 +189,7 @@ export function createThreadRecord(
       sectionId !== null &&
       error instanceof Error &&
       isSqliteForeignKeyConstraint(error) &&
-      !getThreadSectionById(deps.db, sectionId)
+      !getThreadSectionById(deps.db, sectionId, ownerUserId)
     ) {
       throw new ApiError(404, "section_not_found", "Section not found");
     }

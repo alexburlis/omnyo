@@ -619,6 +619,16 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
     [appNavigation],
   );
 
+  const experimental_navigateToPath = useCallback<
+    NonNullable<experimental_AppNavigate["experimental_navigateToPath"]>
+  >(
+    (path) => {
+      if (!/^\/(?!\/)[^\\\r\n]*$/u.test(path)) return;
+      void navigate(path);
+    },
+    [navigate],
+  );
+
   const experimental_openFilePreview = useCallback<
     experimental_AppNavigate["experimental_openFilePreview"]
   >(
@@ -669,6 +679,7 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       toPluginPanel,
       toCompose,
       openThreadPanel,
+      experimental_navigateToPath,
       experimental_openFileExternally,
       experimental_openFilePreview,
       experimental_openTerminal,
@@ -682,6 +693,7 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       toPluginPanel,
       toCompose,
       openThreadPanel,
+      experimental_navigateToPath,
       experimental_openFileExternally,
       experimental_openFilePreview,
       experimental_openTerminal,

@@ -18,6 +18,7 @@ import type {
 } from "../../types.js";
 import type { CommandResultSideEffectsDeps } from "../../internal/command-result-side-effects.js";
 import { ApiError } from "../../errors.js";
+import { audienceForUser } from "../../ws/audience.js";
 import {
   advanceEnvironmentProvisioning,
   cancelProviderEnvironmentCreation,
@@ -99,12 +100,17 @@ export function ensureWorkspaceReadyEventInTransaction(
   });
 
   if (appendedSequence !== null)
-    deps.hub.notifyThread(thread.id, ["events-appended"], {
-      timelineSequence: getLatestThreadSequence(deps.db, {
-        threadId: thread.id,
-      }),
-      eventTypes: ["system/thread-provisioning"],
-    });
+    deps.hub.notifyThread(
+      thread.id,
+      ["events-appended"],
+      audienceForUser(thread.ownerUserId),
+      {
+        timelineSequence: getLatestThreadSequence(deps.db, {
+          threadId: thread.id,
+        }),
+        eventTypes: ["system/thread-provisioning"],
+      },
+    );
 
   return true;
 }

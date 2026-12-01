@@ -11,10 +11,7 @@ import type { SystemUsageLimitsQuery } from "@omnyo/server-contract";
 import type { AppDeps } from "../../types.js";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { callHostRetryableOnlineRpc } from "../hosts/online-rpc.js";
-import {
-  assertUsableHostId,
-  requirePrimaryHostId,
-} from "../hosts/primary-host.js";
+import { resolveSystemLookupHostId } from "./host-lookup.js";
 import { listSystemProviderInfos } from "./execution-options.js";
 import { resolveBridgeLaunchForProviderId } from "./provider-bridge-launch.js";
 import { mapProviderMaintenanceRequests } from "./provider-maintenance-concurrency.js";
@@ -53,12 +50,17 @@ function providerUsageCache(deps: AppDeps) {
 export async function getProviderUsageLimits(
   deps: AppDeps,
   query: SystemUsageLimitsQuery,
+  ownerUserId?: string,
 ): Promise<ProviderUsageResponse> {
-  const hostId = query.hostId ?? requirePrimaryHostId(deps);
-  assertUsableHostId(deps, { hostId });
+  const hostId = resolveSystemLookupHostId(
+    deps,
+    { hostId: query.hostId },
+    ownerUserId,
+  );
 
   const providers = await listSystemProviderInfos(deps, {
     hostId,
+    ownerUserId,
     capability: "usage",
     onlyProviderId: query.providerId,
   });

@@ -23,6 +23,7 @@ import type {
   ThreadQueuedMessage,
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   emitPluginMessageDispatched,
   emitPluginMessageQueued,
@@ -135,7 +136,11 @@ function recordQueuedMessageWaitInternal(
 
   const entry = toThreadQueuedMessage(row);
   emitPluginMessageQueued(entry);
-  deps.hub.notifyThread(args.thread.id, ["queue-changed"]);
+  deps.hub.notifyThread(
+    args.thread.id,
+    ["queue-changed"],
+    audienceForThread(deps.db, args.thread.id),
+  );
 
   return entry;
 }

@@ -143,7 +143,7 @@ describe("ConnectTunnelClient", () => {
         label: "sawyer-air",
         baseDomain: "omnyo.localhost:42745",
       }),
-    ).toBe("ws://sawyer-air.omnyo.localhost:42745/__tunnel?v=1");
+    ).toBe("ws://sawyer-air.omnyo.localhost:42745/__tunnel?v=2");
     expect(
       buildMachineSharePublicOrigin(
         { label: "sawyer-air", baseDomain: "omnyo.localhost:42745" },
@@ -196,7 +196,7 @@ describe("ConnectTunnelClient", () => {
       { label: "sawyer-air", baseDomain: "example.test" },
     ]);
     expect(requestedUrls).toEqual([
-      "wss://sawyer-air.example.test/__tunnel?v=1",
+      "wss://sawyer-air.example.test/__tunnel?v=2",
     ]);
     expect(credentials).toEqual(["Bearer bbcm_machine-secret"]);
     await waitFor(() => client.status().state === "connected", "connected");

@@ -1,6 +1,6 @@
 import { prepareCachedQuery } from "../connection.js";
 import { hostPathEquals } from "./host-path-sql.js";
-import { and, asc, desc, eq, isNull, placeholder, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or, placeholder, sql } from "drizzle-orm";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import type {
   DbConnection,
@@ -10,6 +10,8 @@ import type {
 import type { DbNotifier } from "../notifier.js";
 import { projects, projectSources } from "../schema.js";
 import { createProjectId, createProjectSourceId } from "../ids.js";
+import { audienceForUser } from "./audience.js";
+import { LOCAL_OWNER_USER_ID } from "./team.js";
 import { toProjectSource } from "./project-sources.js";
 import { createOrderKeyAfter, createOrderKeyBetween } from "./order-keys.js";
 
@@ -23,6 +25,7 @@ export type CreateProjectSourceInput = CreateProjectLocalPathSourceInput;
 
 export interface CreateProjectInput {
   name: string;
+  ownerUserId?: string;
   source: CreateProjectSourceInput;
 }
 
@@ -32,6 +35,7 @@ export interface ReorderProjectArgs {
   db: DbConnection;
   nextProjectId: string | null;
   notifier: DbNotifier;
+  ownerUserId?: string;
   previousProjectId: string | null;
   projectId: string;
 }
@@ -70,24 +74,46 @@ export type ReorderProjectResult =
   | ReorderProjectStaleNeighbor
   | ReorderProjectInvalidNeighborOrder;
 
-function publicProjectFilter() {
-  return and(eq(projects.kind, "standard"), isNull(projects.deletedAt));
+function publicProjectFilter(ownerUserId?: string) {
+  return and(
+    eq(projects.kind, "standard"),
+    isNull(projects.deletedAt),
+    ownerUserId === undefined
+      ? undefined
+      : eq(projects.ownerUserId, ownerUserId),
+  );
 }
 
-export function listPublicProjects(db: DbQueryConnection): ProjectRow[] {
+export function listPublicProjects(
+  db: DbQueryConnection,
+  options?: { ownerUserId?: string },
+): ProjectRow[] {
   return db
     .select()
     .from(projects)
-    .where(publicProjectFilter())
+    .where(publicProjectFilter(options?.ownerUserId))
     .orderBy(asc(projects.sortKey), asc(projects.id))
     .all();
 }
 
-export function listActiveProjects(db: DbQueryConnection): ProjectRow[] {
+export function listActiveProjects(
+  db: DbQueryConnection,
+  options?: { ownerUserId?: string },
+): ProjectRow[] {
   return db
     .select()
     .from(projects)
-    .where(isNull(projects.deletedAt))
+    .where(
+      and(
+        isNull(projects.deletedAt),
+        options?.ownerUserId === undefined
+          ? undefined
+          : or(
+              eq(projects.id, PERSONAL_PROJECT_ID),
+              eq(projects.ownerUserId, options.ownerUserId),
+            ),
+      ),
+    )
     .orderBy(asc(projects.sortKey), asc(projects.id))
     .all();
 }
@@ -120,6 +146,7 @@ function getActiveProjectForReorder(
 function getPublicProjectWithLocalPathSource(
   db: DbQueryConnection,
   source: CreateProjectLocalPathSourceInput,
+  ownerUserId?: string,
 ) {
   return (
     db
@@ -128,7 +155,7 @@ function getPublicProjectWithLocalPathSource(
       .innerJoin(projectSources, eq(projectSources.projectId, projects.id))
       .where(
         and(
-          publicProjectFilter(),
+          publicProjectFilter(ownerUserId),
           eq(projectSources.type, source.type),
           eq(projectSources.hostId, source.hostId),
           hostPathEquals(projectSources.path, source.path),
@@ -143,8 +170,12 @@ function getPublicProjectWithLocalPathSource(
 export function getPublicProjectByLocalPathSource(
   db: DbQueryConnection,
   source: CreateProjectLocalPathSourceInput,
+  ownerUserId?: string,
 ): ProjectRow | null {
-  return getPublicProjectWithLocalPathSource(db, source)?.project ?? null;
+  return (
+    getPublicProjectWithLocalPathSource(db, source, ownerUserId)?.project ??
+    null
+  );
 }
 
 function insertProject(tx: DbTransaction, input: CreateProjectInput) {
@@ -152,6 +183,7 @@ function insertProject(tx: DbTransaction, input: CreateProjectInput) {
   const projectId = createProjectId();
   const sourceId = createProjectSourceId();
   const lastProject = getLastActiveProject(tx);
+  const ownerUserId = input.ownerUserId ?? LOCAL_OWNER_USER_ID;
 
   const sortKey = lastProject
     ? createOrderKeyAfter({ previousKey: lastProject.sortKey })
@@ -163,6 +195,7 @@ function insertProject(tx: DbTransaction, input: CreateProjectInput) {
       id: projectId,
       name: input.name,
       sortKey,
+      ownerUserId,
       createdAt: now,
       updatedAt: now,
     })
@@ -187,9 +220,10 @@ function insertProject(tx: DbTransaction, input: CreateProjectInput) {
   return { project, source };
 }
 
-function notifyProjectCreated(notifier: DbNotifier, projectId: string): void {
-  notifier.notifyProject(projectId, ["project-created"]);
-  notifier.notifyProject(projectId, ["project-sources-changed"]);
+function notifyProjectCreated(notifier: DbNotifier, project: ProjectRow): void {
+  const audience = audienceForUser(project.ownerUserId);
+  notifier.notifyProject(project.id, ["project-created"], audience);
+  notifier.notifyProject(project.id, ["project-sources-changed"], audience);
 }
 
 function resolveProjectNeighbor(
@@ -213,7 +247,7 @@ export function createProject(
   input: CreateProjectInput,
 ) {
   const { project, source } = db.transaction((tx) => insertProject(tx, input));
-  notifyProjectCreated(notifier, project.id);
+  notifyProjectCreated(notifier, project);
 
   return { project, source: toProjectSource(source) };
 }
@@ -225,7 +259,11 @@ export function findOrCreateProjectByLocalPathSource(
 ) {
   const { created, project, source } = db.transaction(
     (tx) => {
-      const existing = getPublicProjectWithLocalPathSource(tx, input.source);
+      const existing = getPublicProjectWithLocalPathSource(
+        tx,
+        input.source,
+        input.ownerUserId,
+      );
 
       if (existing) {
         return { created: false, ...existing };
@@ -237,7 +275,7 @@ export function findOrCreateProjectByLocalPathSource(
   );
 
   if (created) {
-    notifyProjectCreated(notifier, project.id);
+    notifyProjectCreated(notifier, project);
   }
 
   return { project, source: toProjectSource(source) };
@@ -314,7 +352,11 @@ export function setProjectGitRemoteUrlIfMissing(
     .get();
 
   if (updated) {
-    notifier.notifyProject(id, ["project-updated"]);
+    notifier.notifyProject(
+      id,
+      ["project-updated"],
+      audienceForUser(updated.ownerUserId),
+    );
   }
 
   return updated ?? null;
@@ -339,7 +381,11 @@ export function setProjectGitRemoteUrl(
     .get();
 
   if (updated) {
-    notifier.notifyProject(id, ["project-updated"]);
+    notifier.notifyProject(
+      id,
+      ["project-updated"],
+      audienceForUser(updated.ownerUserId),
+    );
   }
 
   return updated ?? null;
@@ -401,7 +447,11 @@ export function updateProject(
     .get();
 
   if (updated) {
-    notifier.notifyProject(id, ["project-updated"]);
+    notifier.notifyProject(
+      id,
+      ["project-updated"],
+      audienceForUser(updated.ownerUserId),
+    );
   }
 
   return updated ?? null;
@@ -426,7 +476,11 @@ export function markProjectDeleted(
       .get() ?? null;
 
   if (updated) {
-    notifier.notifyProject(args.projectId, ["project-updated"]);
+    notifier.notifyProject(
+      args.projectId,
+      ["project-updated"],
+      audienceForUser(updated.ownerUserId),
+    );
   }
 
   return updated;
@@ -436,9 +490,12 @@ export function reorderProject({
   db,
   nextProjectId,
   notifier,
+  ownerUserId,
   previousProjectId,
   projectId,
 }: ReorderProjectArgs): ReorderProjectResult {
+  let reorderedOwnerUserId: string | undefined;
+
   const result = db.transaction(
     (tx): ReorderProjectResult => {
       const movedProject = getActiveProjectForReorder(tx, projectId);
@@ -446,6 +503,8 @@ export function reorderProject({
       if (!movedProject) {
         return { kind: "not_found" };
       }
+
+      reorderedOwnerUserId = movedProject.ownerUserId;
 
       const previousProject = resolveProjectNeighbor(tx, {
         movedProjectId: projectId,
@@ -469,7 +528,10 @@ export function reorderProject({
         return { kind: "invalid_neighbor_order" };
       }
 
-      const currentProjects = listActiveProjects(tx);
+      const currentProjects = listActiveProjects(
+        tx,
+        ownerUserId === undefined ? undefined : { ownerUserId },
+      );
 
       const currentIndex = currentProjects.findIndex(
         (project) => project.id === projectId,
@@ -509,14 +571,21 @@ export function reorderProject({
 
       return {
         kind: "reordered",
-        projects: listActiveProjects(tx),
+        projects: listActiveProjects(
+          tx,
+          ownerUserId === undefined ? undefined : { ownerUserId },
+        ),
       };
     },
     { behavior: "immediate" },
   );
 
   if (result.kind === "reordered") {
-    notifier.notifyProject(projectId, ["project-order-changed"]);
+    notifier.notifyProject(
+      projectId,
+      ["project-order-changed"],
+      audienceForUser(reorderedOwnerUserId),
+    );
   }
 
   return result;
@@ -531,7 +600,11 @@ export function deleteProject(
 
   if (!existing) return false;
   db.delete(projects).where(eq(projects.id, id)).run();
-  notifier.notifyProject(id, ["project-deleted"]);
+  notifier.notifyProject(
+    id,
+    ["project-deleted"],
+    audienceForUser(existing.ownerUserId),
+  );
 
   return true;
 }

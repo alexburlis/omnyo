@@ -28,6 +28,7 @@ import {
   safeAppPath,
 } from "../auth/auth-service.js";
 import { AUTH_BASE_PATH } from "../auth/better-auth.js";
+import { deriveRelayKeys } from "../auth/keys.js";
 import {
   accountApiResponse,
   approveServerLink,
@@ -44,6 +45,7 @@ import {
   claimHandle,
   connectApiResponse,
   createConnectCode,
+  createMachineCodeForMember,
   createMachineCodeForServer,
   findServerByCredential,
   createServer,
@@ -58,7 +60,23 @@ import {
   removeServer,
   revokeMachine,
   revokeMachineForServerCredential,
+  serverUrlForLabel,
 } from "./api.js";
+import {
+  acceptServerInviteAtomic,
+  createPendingInviteCookie,
+  createServerInvite,
+  expiredPendingInviteCookie,
+  getServerTeamSnapshot,
+  isActiveServerMember,
+  lookupPendingInviteByCode,
+  normalizeMemberHandle,
+  revokeServerInvite,
+  revokeServerMember,
+  updateMemberProfile,
+} from "../team/server-team.js";
+import { resolveLabel } from "../gate/resolve.js";
+import type { RelayDb } from "../db.js";
 import {
   type AccountRevocations,
   type AccountTunnels,
@@ -68,6 +86,10 @@ import {
   SECURITY_TXT_PATH,
   dashboardPage,
   errorPage,
+  joinConfirmProfilePage,
+  joinInviteLandingPage,
+  joinMismatchAccountPage,
+  joinUnavailablePage,
   linkPage,
   messageFor,
   securityTxt,
@@ -109,7 +131,8 @@ function securityTxtResponse(body: string): Response {
 const SIGN_IN_FAILED = "sign-in-failed";
 
 export interface AccountAppDeps {
-  config: Pick<RelayConfig, "appUrl" | "baseDomain" | "securityContact">;
+  config: Pick<RelayConfig, "appUrl" | "baseDomain" | "securityContact"> &
+    Partial<Pick<RelayConfig, "betterAuthSecret" | "github">>;
   database: Pick<RelayDatabase, "db">;
   tunnels: AccountTunnels;
   revocations: AccountRevocations;
@@ -334,6 +357,8 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     `${DASHBOARD_PATH}/*`,
     "/link",
     "/link/*",
+    "/join",
+    "/join/*",
     "/sign-in",
     "/sign-out",
     `${AUTH_BASE_PATH}/*`,
@@ -374,6 +399,21 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       .get();
 
     return claim !== undefined;
+  }
+
+  async function canAccessReturnToLabel(
+    userId: string,
+    label: string,
+  ): Promise<boolean> {
+    if (await ownsLabel(userId, label)) return true;
+
+    const resolved = resolveLabel(deps.db as RelayDb, label);
+
+    return (
+      resolved !== null &&
+      resolved.kind === "server" &&
+      isActiveServerMember(deps.db as RelayDb, resolved.owner.serverId, userId)
+    );
   }
 
   async function overLimit(
@@ -476,7 +516,277 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     return htmlResponse(signInPage(next, null));
   });
 
-  app.post("/sign-out", (c) => auth.signOut(c.req.raw.headers, DASHBOARD_PATH));
+  app.post("/sign-out", async (c) => {
+    const fields = await readForm(c.req.raw);
+    const requestedNext = fields?.get("next") ?? DASHBOARD_PATH;
+    const next = safeAppPath(requestedNext, appOrigin) ?? DASHBOARD_PATH;
+
+    return auth.signOut(c.req.raw.headers, next);
+  });
+
+  app.get("/join/:code", async (c) => {
+    const code = c.req.param("code");
+    const lookup = lookupPendingInviteByCode(deps.db as RelayDb, code, now());
+
+    if (lookup.kind !== "valid") {
+      const status =
+        lookup.kind === "expired" ||
+        lookup.kind === "used" ||
+        lookup.kind === "revoked"
+          ? 410
+          : 404;
+
+      return htmlResponse(joinUnavailablePage({ reason: lookup.kind }), status);
+    }
+
+    const session = await apexSession(c);
+
+    if (session === null) {
+      const ua = (c.req.header("user-agent") ?? "").toLowerCase();
+      const isMobile = /iphone|ipad|android|mobile/u.test(ua);
+
+      return htmlResponse(
+        joinInviteLandingPage({
+          code,
+          serverName: lookup.invite.serverName,
+          ownerName: lookup.invite.ownerName,
+          ownerGithubLogin: lookup.invite.ownerGithubLogin,
+          expectedGithubLogin: lookup.invite.expectedGithubLogin,
+          note: lookup.invite.note,
+          isMobile,
+        }),
+      );
+    }
+
+    if (session.user.id === lookup.invite.ownerUserId) {
+      return htmlResponse(
+        joinUnavailablePage({
+          reason: "already-owner",
+          serverUrl: serverUrlForLabel(
+            lookup.invite.subdomain,
+            deps.serverUrlTemplate,
+          ),
+        }),
+        200,
+        session.setCookies,
+      );
+    }
+
+    if (
+      isActiveServerMember(
+        deps.db as RelayDb,
+        lookup.invite.serverId,
+        session.user.id,
+      )
+    ) {
+      return htmlResponse(
+        joinUnavailablePage({
+          reason: "already-member",
+          serverUrl: serverUrlForLabel(
+            lookup.invite.subdomain,
+            deps.serverUrlTemplate,
+          ),
+        }),
+        200,
+        session.setCookies,
+      );
+    }
+
+    if (
+      lookup.invite.expectedGithubLogin !== null &&
+      lookup.invite.expectedGithubLogin.toLowerCase() !==
+        (session.user.githubLogin ?? "").toLowerCase()
+    ) {
+      return htmlResponse(
+        joinMismatchAccountPage({
+          code,
+          serverName: lookup.invite.serverName,
+          expectedGithubLogin: lookup.invite.expectedGithubLogin,
+          currentGithubLogin: session.user.githubLogin,
+        }),
+        403,
+        session.setCookies,
+      );
+    }
+
+    const suggestedHandle = normalizeMemberHandle(
+      session.user.githubLogin,
+      session.user.id,
+    );
+
+    const suggestedDisplayName =
+      session.user.name.trim() || session.user.githubLogin || suggestedHandle;
+
+    return htmlResponse(
+      joinConfirmProfilePage({
+        code,
+        serverName: lookup.invite.serverName,
+        subdomain: lookup.invite.subdomain,
+        githubLogin: session.user.githubLogin,
+        suggestedDisplayName,
+        suggestedHandle,
+        errorMessage: null,
+      }),
+      200,
+      session.setCookies,
+    );
+  });
+
+  app.post("/join/:code/start", async (c) => {
+    const ip = clientIp(c);
+
+    if (ip === null) return missingClientIp(c);
+
+    if (!(await rateLimits.signInStart.limit({ key: ip })).success) {
+      return htmlResponse(errorPage(429), 429);
+    }
+
+    const code = c.req.param("code");
+    const lookup = lookupPendingInviteByCode(deps.db as RelayDb, code, now());
+
+    if (lookup.kind !== "valid") {
+      const status =
+        lookup.kind === "expired" ||
+        lookup.kind === "used" ||
+        lookup.kind === "revoked"
+          ? 410
+          : 404;
+
+      return htmlResponse(joinUnavailablePage({ reason: lookup.kind }), status);
+    }
+
+    if (input.config.betterAuthSecret === undefined) {
+      throw new Error("betterAuthSecret is required for invite sign-in");
+    }
+
+    const next = `/join/${encodeURIComponent(code)}`;
+
+    const signInResponse = await auth.startGitHubSignIn(
+      c.req.raw.headers,
+      next,
+      next,
+    );
+
+    const headers = new Headers(signInResponse.headers);
+
+    const pendingInviteSecret = deriveRelayKeys(
+      input.config.betterAuthSecret,
+    ).betterAuthSecret;
+
+    headers.append(
+      "set-cookie",
+      createPendingInviteCookie(
+        pendingInviteSecret,
+        code,
+        input.config.appUrl,
+        now(),
+      ),
+    );
+
+    return new Response(signInResponse.body, {
+      status: signInResponse.status,
+      statusText: signInResponse.statusText,
+      headers,
+    });
+  });
+
+  app.post("/join/:code", async (c) => {
+    const code = c.req.param("code");
+    const session = await apexSession(c);
+
+    if (session === null) {
+      return seeOther(`/join/${encodeURIComponent(code)}`);
+    }
+
+    const fields = await readForm(c.req.raw);
+
+    if (fields === null) return htmlResponse(errorPage(400), 400);
+
+    const submittedDisplayName = fields.get("displayName") ?? session.user.name;
+
+    const submittedHandle =
+      fields.get("handle") ?? session.user.githubLogin ?? "";
+
+    const accepted = acceptServerInviteAtomic(deps.db as RelayDb, {
+      code,
+      userId: session.user.id,
+      githubLogin: session.user.githubLogin,
+      displayName: submittedDisplayName,
+      handle: submittedHandle,
+      now: now(),
+    });
+
+    const clearInviteCookie = expiredPendingInviteCookie(input.config.appUrl);
+
+    if (!accepted.ok) {
+      if (
+        (accepted.error === "already-owner" ||
+          accepted.error === "already-member") &&
+        accepted.subdomain !== undefined
+      ) {
+        return seeOther(
+          serverUrlForLabel(accepted.subdomain, deps.serverUrlTemplate),
+          [...session.setCookies, clearInviteCookie],
+        );
+      }
+
+      if (accepted.error === "wrong-github-account") {
+        return htmlResponse(
+          joinMismatchAccountPage({
+            code,
+            serverName: accepted.serverName ?? "this team",
+            expectedGithubLogin: accepted.expectedGithubLogin ?? "",
+            currentGithubLogin: session.user.githubLogin,
+          }),
+          403,
+          session.setCookies,
+        );
+      }
+
+      if (
+        (accepted.error === "invalid-handle" ||
+          accepted.error === "handle-taken") &&
+        accepted.subdomain !== undefined
+      ) {
+        return htmlResponse(
+          joinConfirmProfilePage({
+            code,
+            serverName: accepted.serverName ?? accepted.subdomain,
+            subdomain: accepted.subdomain,
+            githubLogin: session.user.githubLogin,
+            suggestedDisplayName: submittedDisplayName,
+            suggestedHandle: submittedHandle,
+            errorMessage:
+              accepted.error === "handle-taken"
+                ? "That @handle is already taken in this team. Choose another."
+                : "Use lowercase letters, numbers, hyphens, or underscores for your @handle.",
+          }),
+          400,
+          session.setCookies,
+        );
+      }
+
+      const reason =
+        accepted.error === "expired"
+          ? "expired"
+          : accepted.error === "already-used"
+            ? "used"
+            : accepted.error === "revoked"
+              ? "revoked"
+              : "invalid";
+
+      return htmlResponse(
+        joinUnavailablePage({ reason }),
+        reason === "invalid" ? 404 : 410,
+        [...session.setCookies, clearInviteCookie],
+      );
+    }
+
+    return seeOther(
+      serverUrlForLabel(accepted.subdomain, deps.serverUrlTemplate),
+      [...session.setCookies, clearInviteCookie],
+    );
+  });
 
   app.get(DASHBOARD_PATH, async (c) => {
     const session = await apexSession(c);
@@ -504,7 +814,7 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
     if (
       returnTo !== null &&
-      (await ownsLabel(session.user.id, returnTo.label))
+      (await canAccessReturnToLabel(session.user.id, returnTo.label))
     ) {
       return seeOther(returnTo.url, session.setCookies);
     }
@@ -858,6 +1168,20 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       return jsonError("rate-limited", 429);
     }
 
+    const parsedBody = z
+      .object({ userId: z.string().min(1).optional() })
+      .safeParse(await c.req.raw.json().catch(() => ({})));
+
+    const requestedUserId = parsedBody.success
+      ? parsedBody.data.userId
+      : undefined;
+
+    if (requestedUserId !== undefined && requestedUserId !== owner.userId) {
+      return connectApiResponse(
+        await createMachineCodeForMember(deps, owner, requestedUserId),
+      );
+    }
+
     return connectApiResponse(await createMachineCodeForServer(deps, owner));
   });
 
@@ -898,6 +1222,257 @@ export function createAccountApp(input: AccountAppDeps): Hono {
         machineId,
       ),
     );
+  });
+
+  const createInviteSchema = z.object({
+    expectedGithubLogin: z.string().max(80).nullish(),
+    note: z.string().max(200).nullish(),
+    ttlMs: z
+      .number()
+      .int()
+      .positive()
+      .max(30 * 24 * 60 * 60 * 1000)
+      .optional(),
+  });
+
+  const revokeInviteSchema = z.object({ inviteId: z.string().min(1) });
+  const revokeMemberSchema = z.object({ userId: z.string().min(1) });
+
+  const updateProfileSchema = z.object({
+    userId: z.string().min(1),
+    displayName: z.string().max(80).nullish(),
+    handle: z.string().max(64).nullish(),
+  });
+
+  const memberMobileCodeSchema = z.object({
+    userId: z.string().min(1).optional(),
+  });
+
+  async function requireServerCredential(c: Context) {
+    const refused = await admitCredentialedApi(c);
+
+    if (refused !== null) return { response: refused } as const;
+
+    const srv = await findServerByCredential(
+      deps.db,
+      serverCredentialFromHeaders(c.req.raw.headers),
+    );
+
+    if (!srv) {
+      return {
+        response: connectApiResponse({ error: "unauthorized", status: 401 }),
+      } as const;
+    }
+
+    return { srv } as const;
+  }
+
+  app.get("/api/connect/team/members", async (c) => {
+    const authSrv = await requireServerCredential(c);
+
+    if ("response" in authSrv) return authSrv.response;
+    const snapshot = getServerTeamSnapshot(deps.db as RelayDb, authSrv.srv.id);
+
+    if (snapshot === null) {
+      return Response.json(
+        { error: "not-found" },
+        { status: 404, headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    return Response.json(snapshot, {
+      status: 200,
+      headers: { "cache-control": "no-store" },
+    });
+  });
+
+  app.post("/api/connect/team/invites", async (c) => {
+    const authSrv = await requireServerCredential(c);
+
+    if ("response" in authSrv) return authSrv.response;
+
+    const parsed = createInviteSchema.safeParse(
+      await c.req.raw.json().catch(() => ({})),
+    );
+
+    if (!parsed.success) return jsonError("invalid-request", 400);
+
+    const invite = createServerInvite(deps.db as RelayDb, {
+      serverId: authSrv.srv.id,
+      createdByUserId: authSrv.srv.userId,
+      expectedGithubLogin: parsed.data.expectedGithubLogin,
+      note: parsed.data.note,
+      appUrl: deps.appUrl,
+      now: now(),
+      ...(parsed.data.ttlMs === undefined ? {} : { ttlMs: parsed.data.ttlMs }),
+    });
+
+    return Response.json(
+      { ok: true, invite },
+      { status: 200, headers: { "cache-control": "no-store" } },
+    );
+  });
+
+  app.post("/api/connect/team/invites/revoke", async (c) => {
+    const authSrv = await requireServerCredential(c);
+
+    if ("response" in authSrv) return authSrv.response;
+
+    const parsed = revokeInviteSchema.safeParse(
+      await c.req.raw.json().catch(() => null),
+    );
+
+    if (!parsed.success) return jsonError("invalid-request", 400);
+
+    const revoked = revokeServerInvite(
+      deps.db as RelayDb,
+      authSrv.srv.id,
+      parsed.data.inviteId,
+      now(),
+    );
+
+    if (!revoked) {
+      return Response.json(
+        { error: "not-found" },
+        { status: 404, headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    return Response.json(
+      { ok: true },
+      { status: 200, headers: { "cache-control": "no-store" } },
+    );
+  });
+
+  app.post("/api/connect/team/members/revoke", async (c) => {
+    const authSrv = await requireServerCredential(c);
+
+    if ("response" in authSrv) return authSrv.response;
+
+    const parsed = revokeMemberSchema.safeParse(
+      await c.req.raw.json().catch(() => null),
+    );
+
+    if (!parsed.success) return jsonError("invalid-request", 400);
+
+    if (parsed.data.userId === authSrv.srv.userId) {
+      return Response.json(
+        { error: "cannot-revoke-owner" },
+        { status: 403, headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    const revoked = revokeServerMember(
+      deps.db as RelayDb,
+      authSrv.srv.id,
+      parsed.data.userId,
+      now(),
+    );
+
+    if (!revoked.revoked) {
+      return Response.json(
+        { error: "not-found" },
+        { status: 404, headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    await deps.recordRevocation({
+      kind: "server-member",
+      serverId: authSrv.srv.id,
+      userId: parsed.data.userId,
+    });
+
+    for (const machineId of revoked.revokedMachineIds) {
+      await deps.recordRevocation({
+        kind: "machine",
+        id: machineId,
+        userId: parsed.data.userId,
+      });
+    }
+
+    return Response.json(
+      { ok: true, revokedMachineIds: revoked.revokedMachineIds },
+      { status: 200, headers: { "cache-control": "no-store" } },
+    );
+  });
+
+  app.post("/api/connect/team/profile", async (c) => {
+    const authSrv = await requireServerCredential(c);
+
+    if ("response" in authSrv) return authSrv.response;
+
+    const parsed = updateProfileSchema.safeParse(
+      await c.req.raw.json().catch(() => null),
+    );
+
+    if (!parsed.success) return jsonError("invalid-request", 400);
+
+    if (parsed.data.userId === authSrv.srv.userId) {
+      return Response.json(
+        { error: "owner-profile-immutable-here" },
+        { status: 403, headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    const updated = updateMemberProfile(
+      deps.db as RelayDb,
+      authSrv.srv.id,
+      parsed.data.userId,
+      {
+        displayName: parsed.data.displayName,
+        handle: parsed.data.handle,
+      },
+    );
+
+    if (!updated.ok) {
+      const status =
+        updated.error === "handle-taken"
+          ? 409
+          : updated.error === "invalid-handle"
+            ? 400
+            : 403;
+
+      const message =
+        updated.error === "handle-taken"
+          ? "That @handle is already taken in this team."
+          : updated.error === "invalid-handle"
+            ? "Use lowercase letters, numbers, hyphens, or underscores for your handle."
+            : "This user is not an active team member.";
+
+      return Response.json(
+        { error: updated.error, message },
+        { status, headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    return Response.json(
+      { ok: true, displayName: updated.displayName, handle: updated.handle },
+      { status: 200, headers: { "cache-control": "no-store" } },
+    );
+  });
+
+  app.post("/api/connect/team/mobile-code", async (c) => {
+    const authSrv = await requireServerCredential(c);
+
+    if ("response" in authSrv) return authSrv.response;
+
+    const parsed = memberMobileCodeSchema.safeParse(
+      await c.req.raw.json().catch(() => ({})),
+    );
+
+    if (!parsed.success) return jsonError("invalid-request", 400);
+    const targetUserId = parsed.data.userId ?? authSrv.srv.userId;
+
+    const result = await createMachineCodeForMember(
+      deps,
+      authSrv.srv,
+      targetUserId,
+    );
+
+    return Response.json(result, {
+      status: "status" in result ? result.status : 200,
+      headers: { "cache-control": "no-store" },
+    });
   });
 
   app.notFound((c) =>

@@ -40,6 +40,7 @@ import {
   getFaviconGlyphHref,
 } from "@/lib/favicon-color-preference";
 import { getRootComposeRoutePath } from "@/lib/route-paths";
+import { useTeamMe } from "@/lib/team";
 import { CodeRendererSettings } from "./CodeRendererSettings";
 import { SidebarThreadListSetting } from "./SidebarThreadListSetting";
 import { SidebarFooterSettings } from "./SidebarFooterSettings";
@@ -66,6 +67,7 @@ interface AppearanceSettingsSectionProps {
   appearance: AppTheme;
   appearanceDisabled: boolean;
   customThemes: readonly string[];
+  isOwner?: boolean;
   pluginThemes: readonly PluginThemeMeta[];
   faviconColor: FaviconColorPreference;
   onAppearanceThemeChange: (themeId: string) => void;
@@ -243,6 +245,7 @@ export function AppearanceSettingsSection({
   appearance,
   appearanceDisabled,
   customThemes,
+  isOwner = true,
   pluginThemes,
   faviconColor,
   onAppearanceThemeChange,
@@ -309,100 +312,104 @@ export function AppearanceSettingsSection({
             </DropdownMenu>
           </SettingsWithControl>
 
-          <SettingsWithControl
-            label="Palette"
-            description={PALETTE_SETTING_DESCRIPTION}
-          >
-            <DropdownMenu
-              onOpenChange={(open) => {
-                if (open) {
-                  paletteSelectedRef.current = false;
-                  onAppearanceThemePrefetch([
-                    ...builtInThemes.map((entry) => entry.id),
-                    ...customThemes,
-                    ...pluginThemes.map((theme) => theme.id),
-                  ]);
-
-                  return;
-                }
-
-                previewPalette(null);
-              }}
-            >
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className={SETTINGS_COMPACT_DROPDOWN_TRIGGER_CLASS}
-                  aria-label="Palette"
-                  disabled={appearanceDisabled}
-                >
-                  <span className="min-w-0 truncate">
-                    {appPaletteLabel(appearance, pluginThemes)}
-                  </span>
-                  <Icon
-                    name="ChevronDown"
-                    className="size-3.5 text-muted-foreground"
-                  />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className={SETTINGS_DROPDOWN_CONTENT_CLASS}
+          {isOwner ? (
+            <>
+              <SettingsWithControl
+                label="Palette"
+                description={PALETTE_SETTING_DESCRIPTION}
               >
-                {builtInThemes.map((entry) => (
-                  <PaletteMenuItem
-                    key={entry.id}
-                    themeId={entry.id}
-                    active={appearance.themeId === entry.id}
-                    onPreview={previewPalette}
-                    onSelect={selectPalette}
-                  >
-                    {entry.name}
-                  </PaletteMenuItem>
-                ))}
-                {customThemes.map((name) => (
-                  <PaletteMenuItem
-                    key={`custom:${name}`}
-                    themeId={name}
-                    active={appearance.themeId === name}
-                    onPreview={previewPalette}
-                    onSelect={selectPalette}
-                  >
-                    {name}
-                  </PaletteMenuItem>
-                ))}
-                {pluginThemes.map((theme) => (
-                  <PaletteMenuItem
-                    key={theme.id}
-                    themeId={theme.id}
-                    active={appearance.themeId === theme.id}
-                    onPreview={previewPalette}
-                    onSelect={selectPalette}
-                  >
-                    {theme.name}
-                    <span className="text-muted-foreground">
-                      ({theme.pluginId})
-                    </span>
-                  </PaletteMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onCreatePalette}>
-                  <Icon
-                    name="Plus"
-                    className={COARSE_POINTER_ICON_SIZE_CLASS}
-                  />
-                  Create
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </SettingsWithControl>
+                <DropdownMenu
+                  onOpenChange={(open) => {
+                    if (open) {
+                      paletteSelectedRef.current = false;
+                      onAppearanceThemePrefetch([
+                        ...builtInThemes.map((entry) => entry.id),
+                        ...customThemes,
+                        ...pluginThemes.map((theme) => theme.id),
+                      ]);
 
-          <FaviconColorSettingsControl
-            disabled={appearanceDisabled}
-            faviconColor={faviconColor}
-            onFaviconColorChange={onFaviconColorChange}
-          />
+                      return;
+                    }
+
+                    previewPalette(null);
+                  }}
+                >
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={SETTINGS_COMPACT_DROPDOWN_TRIGGER_CLASS}
+                      aria-label="Palette"
+                      disabled={appearanceDisabled}
+                    >
+                      <span className="min-w-0 truncate">
+                        {appPaletteLabel(appearance, pluginThemes)}
+                      </span>
+                      <Icon
+                        name="ChevronDown"
+                        className="size-3.5 text-muted-foreground"
+                      />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className={SETTINGS_DROPDOWN_CONTENT_CLASS}
+                  >
+                    {builtInThemes.map((entry) => (
+                      <PaletteMenuItem
+                        key={entry.id}
+                        themeId={entry.id}
+                        active={appearance.themeId === entry.id}
+                        onPreview={previewPalette}
+                        onSelect={selectPalette}
+                      >
+                        {entry.name}
+                      </PaletteMenuItem>
+                    ))}
+                    {customThemes.map((name) => (
+                      <PaletteMenuItem
+                        key={`custom:${name}`}
+                        themeId={name}
+                        active={appearance.themeId === name}
+                        onPreview={previewPalette}
+                        onSelect={selectPalette}
+                      >
+                        {name}
+                      </PaletteMenuItem>
+                    ))}
+                    {pluginThemes.map((theme) => (
+                      <PaletteMenuItem
+                        key={theme.id}
+                        themeId={theme.id}
+                        active={appearance.themeId === theme.id}
+                        onPreview={previewPalette}
+                        onSelect={selectPalette}
+                      >
+                        {theme.name}
+                        <span className="text-muted-foreground">
+                          ({theme.pluginId})
+                        </span>
+                      </PaletteMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={onCreatePalette}>
+                      <Icon
+                        name="Plus"
+                        className={COARSE_POINTER_ICON_SIZE_CLASS}
+                      />
+                      Create
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </SettingsWithControl>
+
+              <FaviconColorSettingsControl
+                disabled={appearanceDisabled}
+                faviconColor={faviconColor}
+                onFaviconColorChange={onFaviconColorChange}
+              />
+            </>
+          ) : null}
           <SplitDimmingSetting />
         </div>
       </SettingsSection>
@@ -419,6 +426,7 @@ export function AppearanceSettingsSection({
 
 export function AppearanceSettingsPage() {
   const navigate = useNavigate();
+  const isOwner = useTeamMe().data?.role !== "member";
   const themePreference = useThemePreference();
   const systemConfigQuery = useSystemConfig();
   const appearance = systemConfigQuery.data?.appearance ?? defaultAppTheme;
@@ -433,6 +441,7 @@ export function AppearanceSettingsPage() {
         updateAppearanceMutation.isPending
       }
       customThemes={systemConfigQuery.data?.customThemes ?? []}
+      isOwner={isOwner}
       pluginThemes={systemConfigQuery.data?.pluginThemes ?? []}
       faviconColor={appearance.faviconColor}
       themePreference={themePreference}

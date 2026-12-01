@@ -30,7 +30,11 @@ import {
   type VisitorStreamHandle,
 } from "../contracts.js";
 import type { RelayDatabase } from "../db.js";
-import { relayTextResponse, tunnelOfflineResponse } from "./offline.js";
+import {
+  relayTextResponse,
+  teamServerUpdateRequiredResponse,
+  tunnelOfflineResponse,
+} from "./offline.js";
 import { withoutHopHeaders } from "../gate/protocol-headers.js";
 import {
   RESP_HEAD_TIMEOUT_MS,
@@ -877,6 +881,16 @@ export function createTunnelRegistry(
       return {
         kind: "refused",
         response: relayTextResponse(PORT_SHARE_TOO_OLD, 502),
+      };
+    }
+
+    if (
+      request.minProtocolVersion !== undefined &&
+      entry.protocolVersion < request.minProtocolVersion
+    ) {
+      return {
+        kind: "refused",
+        response: teamServerUpdateRequiredResponse(request.headers),
       };
     }
 

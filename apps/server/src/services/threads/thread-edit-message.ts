@@ -32,6 +32,7 @@ import type {
 } from "@omnyo/host-daemon-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   appendThreadEventInTransaction,
   appendThreadEventsInTransaction,
@@ -780,6 +781,7 @@ export async function editThreadMessage(
         "history-rewritten",
         ...(cancelledRetryCount > 0 ? ["queue-changed" as const] : []),
       ],
+      audienceForThread(deps.db, editableThread.id),
       {
         projectId: editableThread.projectId,
       },

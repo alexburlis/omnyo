@@ -430,7 +430,11 @@ describe("server move routes", () => {
   it("refuses machine credentials on every server move route", () =>
     withTestHarness(async (harness) => {
       seedTopology(harness);
-      const machine = { "x-omnyo-gate-auth": "machine" };
+
+      const machine = {
+        "x-omnyo-gate-auth": "machine",
+        "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+      };
 
       const responses = await Promise.all([
         postJson(

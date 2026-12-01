@@ -18,6 +18,7 @@ import {
   promptHistoryRoutes,
 } from "./routes/projects.js";
 import { systemRoutes } from "./routes/system.js";
+import { teamRoutes } from "./routes/team.js";
 import {
   attentionRoutes,
   threadGroupsRoutes,
@@ -43,6 +44,7 @@ export const publicApiRoutes = {
   inbox: inboxRoutes,
   queue: queueRoutes,
   system: systemRoutes,
+  team: teamRoutes,
 };
 
 export type PublicApiSchema = ApiSchemaFromRouteDescriptors<

@@ -6,6 +6,7 @@ import {
 } from "../connection.js";
 import type { DbNotifier } from "../notifier.js";
 import { hostDaemonSessions } from "../schema.js";
+import { audienceForHost } from "./audience.js";
 import { createHostDaemonSessionId } from "../ids.js";
 import { markHostSeen } from "./hosts.js";
 
@@ -114,7 +115,11 @@ export function closeSession(
     .returning()
     .get();
 
-  notifier.notifyHost(existing.hostId, ["host-disconnected"]);
+  notifier.notifyHost(
+    existing.hostId,
+    ["host-disconnected"],
+    audienceForHost(db, existing.hostId),
+  );
 
   return updated ?? null;
 }

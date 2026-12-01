@@ -16,7 +16,8 @@ export function createServerAccessCloud(
   hosted: HostedConnectApi,
 ): ServerAccessCloud {
   return {
-    createMachineCode: (signal) => hosted.createMachineCode(signal),
+    createMachineCode: (signal, ownerUserId) =>
+      hosted.createMachineCode(signal, ownerUserId),
     lookupMachineCode: (code, signal) => hosted.lookupMachineCode(code, signal),
     revokeMachine: (machineId, signal) =>
       hosted.revokeMachine(machineId, signal),
@@ -179,7 +180,7 @@ export async function registerServerAccess(
         ...(status.url ? { serverUrl: status.url } : {}),
       };
     },
-    acquire({ key, hostId, signal }) {
+    acquire({ key, hostId, ownerUserId, signal }) {
       return serialized(async () => {
         signal.throwIfAborted();
         const existing = await load(hostId);
@@ -217,7 +218,7 @@ export async function registerServerAccess(
         }
 
         if (!intent) {
-          const code = await cloud.createMachineCode(signal);
+          const code = await cloud.createMachineCode(signal, ownerUserId);
           intent = {
             key,
             hostId,

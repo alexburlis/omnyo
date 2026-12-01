@@ -8,14 +8,20 @@ import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import type { Context, Hono } from "hono";
 import type { createNodeWebSocket } from "@hono/node-ws";
 import type { WSContext, WSMessageReceive, WSEvents } from "hono/ws";
-import type {
-  ExperimentalPluginWebSocket,
-  ExperimentalPluginWebSocketHandlers,
-  PluginCliExecutionResult,
+import {
+  OMNYO_HTTP_CALLER_USER_CONTEXT_KEY,
+  type ExperimentalPluginWebSocket,
+  type ExperimentalPluginWebSocketHandlers,
+  type PluginCliExecutionResult,
 } from "@omnyo/plugin-sdk";
 import type { ServerRuntimeConfig } from "../types.js";
 import { ApiError } from "../errors.js";
-import { assertNotMachineGate, getGateAuthKind } from "../request-context.js";
+import {
+  assertNotMachineGate,
+  getGateAuthKind,
+  getRequestPrincipal,
+  requireOwnerRole,
+} from "../request-context.js";
 import {
   browserRequestProblem,
   type BrowserRequestProblem,
@@ -287,6 +293,31 @@ function localAuthProblem(
   });
 }
 
+function localBinaryAuthProblem(
+  context: Context,
+  deps: PluginRoutesDeps,
+): WireAuthProblem | null {
+  return browserRequestProblem(context, deps, {
+    requireJsonForMutation: false,
+    requireUploadHeader: true,
+  });
+}
+
+function assertMultiUserPluginForMember(
+  context: Context,
+  owner: LoadedPlugin,
+): void {
+  const principal = getRequestPrincipal(context);
+
+  if (principal.role === "member" && !owner.manifest.multiUser) {
+    throw new ApiError(
+      403,
+      "forbidden",
+      `Plugin "${owner.pluginId}" is restricted to the workspace owner`,
+    );
+  }
+}
+
 function isStringArray(value: unknown): value is string[] {
   return (
     Array.isArray(value) && value.every((entry) => typeof entry === "string")
@@ -506,14 +537,31 @@ export function registerPluginRoutes(
       throw new ApiError(failure.status, code, failure.error);
     }
 
+    assertMultiUserPluginForMember(context, lookup.owner);
+
     const auth = lookup.value.auth;
 
-    const problem =
-      auth === "local"
-        ? localAuthProblem(context, deps)
-        : auth === "token"
-          ? await tokenAuthProblem(context, plugins, id)
-          : null;
+    let problem: WireAuthProblem | null;
+
+    switch (auth) {
+      case "local":
+        problem = localAuthProblem(context, deps);
+        break;
+      case "token":
+        problem = await tokenAuthProblem(context, plugins, id);
+        break;
+      case "none":
+        problem = null;
+        break;
+      default: {
+        const _exhaustive: never = auth;
+        throw new ApiError(
+          403,
+          "plugin_websocket_unauthorized",
+          `Unsupported websocket auth mode: ${String(_exhaustive)}`,
+        );
+      }
+    }
 
     if (problem) {
       throw new ApiError(
@@ -568,14 +616,40 @@ export function registerPluginRoutes(
     return context.json(plugins.discoverRpc(query.data));
   });
 
-  app.get("/plugins", (context) => context.json({ plugins: plugins.list() }));
+  app.get("/plugins", (context) => {
+    const principal = getRequestPrincipal(context);
+    const list = plugins.list();
 
-  app.get("/plugins/contributions", (context) =>
-    context.json({
-      cliCommands: plugins.listCliContributions(),
-      mentionProviders: plugins.listMentionProviderContributions(),
-    }),
-  );
+    if (principal.role === "member") {
+      return context.json({
+        plugins: list.filter((entry) => plugins.isMultiUser(entry.id)),
+      });
+    }
+
+    return context.json({ plugins: list });
+  });
+
+  app.get("/plugins/contributions", (context) => {
+    const principal = getRequestPrincipal(context);
+    const cliCommands = plugins.listCliContributions();
+    const mentionProviders = plugins.listMentionProviderContributions();
+
+    if (principal.role === "member") {
+      return context.json({
+        cliCommands: cliCommands.filter((entry) =>
+          plugins.isMultiUser(entry.pluginId),
+        ),
+        mentionProviders: mentionProviders.filter((entry) =>
+          plugins.isMultiUser(entry.pluginId),
+        ),
+      });
+    }
+
+    return context.json({
+      cliCommands,
+      mentionProviders,
+    });
+  });
 
   app.get("/plugins/mentions/search", async (context) => {
     const problem = localAuthProblem(context, deps);
@@ -622,6 +696,19 @@ export function registerPluginRoutes(
       return context.json(
         { ok: false, error: authProblem.error },
         authProblem.status,
+      );
+    }
+
+    const id = context.req.param("id");
+    const principal = getRequestPrincipal(context);
+
+    if (principal.role === "member" && !plugins.isMultiUser(id)) {
+      return context.json(
+        {
+          ok: false,
+          error: `Plugin "${id}" is restricted to the workspace owner`,
+        },
+        403,
       );
     }
 
@@ -693,6 +780,19 @@ export function registerPluginRoutes(
       );
     }
 
+    if (
+      getRequestPrincipal(context).role === "member" &&
+      !plugins.isMultiUser(asset.pluginId)
+    ) {
+      return context.json(
+        {
+          ok: false,
+          error: `Plugin "${asset.pluginId}" assets are restricted to the workspace owner`,
+        },
+        403,
+      );
+    }
+
     let bytes: Buffer;
 
     try {
@@ -711,13 +811,28 @@ export function registerPluginRoutes(
   });
 
   app.get("/plugins/:id/assets/icons/:file", (context) => {
+    const pluginId = context.req.param("id");
+
+    if (
+      getRequestPrincipal(context).role === "member" &&
+      !plugins.isMultiUser(pluginId)
+    ) {
+      return context.json(
+        {
+          ok: false,
+          error: `Plugin "${pluginId}" assets are restricted to the workspace owner`,
+        },
+        403,
+      );
+    }
+
     const file = context.req.param("file");
     const name = file.endsWith(".svg") ? file.slice(0, -".svg".length) : null;
 
     const asset =
       name === null || name.length === 0
         ? undefined
-        : plugins.getIconAsset(context.req.param("id"), name);
+        : plugins.getIconAsset(pluginId, name);
 
     if (!asset) {
       return context.json({ ok: false, error: "plugin has no such icon" }, 404);
@@ -731,10 +846,25 @@ export function registerPluginRoutes(
   });
 
   app.get("/plugins/:id/assets/:file", async (context) => {
+    const pluginId = context.req.param("id");
+
+    if (
+      getRequestPrincipal(context).role === "member" &&
+      !plugins.isMultiUser(pluginId)
+    ) {
+      return context.json(
+        {
+          ok: false,
+          error: `Plugin "${pluginId}" assets are restricted to the workspace owner`,
+        },
+        403,
+      );
+    }
+
     const file = context.req.param("file");
 
     if (file === "icon" || file === "logo" || file === "logo-dark") {
-      const asset = plugins.getBrandingAsset(context.req.param("id"), file);
+      const asset = plugins.getBrandingAsset(pluginId, file);
 
       if (!asset) {
         return context.json(
@@ -1125,6 +1255,16 @@ export function registerPluginRoutes(
 
   app.post("/plugins/:id/token", async (context) => {
     assertNotMachineGate(context, "manage plugin tokens");
+    const authProblem = localAuthProblem(context, deps);
+
+    if (authProblem) {
+      return context.json(
+        { ok: false, error: authProblem.error },
+        authProblem.status,
+      );
+    }
+
+    requireOwnerRole(context, "manage plugin tokens");
     const rawBody = await context.req.text();
     let json: unknown = {};
 
@@ -1179,14 +1319,37 @@ export function registerPluginRoutes(
       return context.json({ ok: false, error: failure.error }, failure.status);
     }
 
+    assertMultiUserPluginForMember(context, lookup.owner);
+
     const auth = lookup.value.auth;
 
-    const problem =
-      auth === "local"
-        ? localAuthProblem(context, deps)
-        : auth === "token"
-          ? await tokenAuthProblem(context, plugins, id)
-          : null;
+    let problem: WireAuthProblem | null;
+
+    switch (auth) {
+      case "local":
+        problem = localAuthProblem(context, deps);
+        break;
+      case "local-binary":
+        problem = localBinaryAuthProblem(context, deps);
+        break;
+      case "token":
+        problem = await tokenAuthProblem(context, plugins, id);
+        break;
+      case "none":
+        problem = null;
+        break;
+      default: {
+        const _exhaustive: never = auth;
+
+        return context.json(
+          {
+            ok: false,
+            error: `Unsupported HTTP auth mode: ${String(_exhaustive)}`,
+          },
+          403,
+        );
+      }
+    }
 
     if (problem) {
       return context.json({ ok: false, error: problem.error }, problem.status);
@@ -1203,6 +1366,11 @@ export function registerPluginRoutes(
         503,
       );
     }
+
+    context.set(
+      OMNYO_HTTP_CALLER_USER_CONTEXT_KEY as never,
+      getRequestPrincipal(context) as never,
+    );
 
     return plugins.invokeHttpRoute(fresh.owner, fresh.value, context);
   });
@@ -1284,6 +1452,8 @@ export function registerPluginRoutes(
       );
     }
 
+    assertMultiUserPluginForMember(context, lookup.owner);
+
     const outcome = await plugins.invokeRpcHandler(
       lookup.owner,
       method,
@@ -1291,6 +1461,7 @@ export function registerPluginRoutes(
       input,
       callerResolution.caller,
       context.req.raw.signal,
+      getRequestPrincipal(context),
     );
 
     if (!outcome.ok) {

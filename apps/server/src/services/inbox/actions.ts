@@ -18,6 +18,7 @@ import {
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
 import type { AppDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   archiveThreadAndChildren,
   unarchiveThreadWithLifecycleEffects,
@@ -110,10 +111,18 @@ function requireOwner(actor: InboxActor): void {
     );
 }
 
-function requireRoot(db: DbQueryConnection, threadId: string) {
+function requireRoot(
+  db: DbQueryConnection,
+  threadId: string,
+  ownerUserId?: string,
+) {
   const root = getInboxThread(db, threadId);
 
-  if (root === null || root.deletedAt !== null)
+  if (
+    root === null ||
+    root.deletedAt !== null ||
+    (ownerUserId !== undefined && root.ownerUserId !== ownerUserId)
+  )
     throw new ApiError(404, "thread_not_found", "Thread not found");
 
   if (!isInboxDomainRoot(root))
@@ -194,8 +203,12 @@ function recordMove(
   });
 }
 
-function notifyRoots(deps: Pick<AppDeps, "hub">, ids: readonly string[]): void {
-  for (const id of new Set(ids)) deps.hub.notifyThread(id, ["work-changed"]);
+function notifyRoots(
+  deps: Pick<AppDeps, "db" | "hub">,
+  ids: readonly string[],
+): void {
+  for (const id of new Set(ids))
+    deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
 }
 
 function familyBlocked(
@@ -577,11 +590,16 @@ function restoreArchiveWriteSet(
 
 export function undoInboxMove(
   deps: AppDeps,
-  args: { moveId: string; actor: InboxActor; now: number },
+  args: {
+    moveId: string;
+    actor: InboxActor;
+    now: number;
+    ownerUserId?: string;
+  },
 ): InboxActResult {
   requireOwner(args.actor);
 
-  const latest = getLatestMove(deps.db);
+  const latest = getLatestMove(deps.db, args.ownerUserId);
 
   if (latest === null || latest.id !== args.moveId || latest.undoneAt !== null)
     refused("Undo applies only to your most recent move.");
@@ -729,11 +747,12 @@ export async function actOnInbox(
   request: InboxActRequest,
   actor: InboxActor,
   now: number = Date.now(),
+  ownerUserId?: string,
 ): Promise<InboxActResult> {
   requireOwner(actor);
 
-  const root = requireRoot(deps.db, request.threadId);
-  const entry = collectInboxEntry(deps, root.id, now);
+  const root = requireRoot(deps.db, request.threadId, ownerUserId);
+  const entry = collectInboxEntry(deps, root.id, now, ownerUserId);
 
   switch (request.action) {
     case "archive": {
@@ -750,7 +769,7 @@ export async function actOnInbox(
     }
 
     case "archive-runs": {
-      const group = collectInboxSnapshot(deps, now).inbox.find(
+      const group = collectInboxSnapshot(deps, now, ownerUserId).inbox.find(
         (item) => item.card?.kind === "runs" && item.threadId === root.id,
       );
 

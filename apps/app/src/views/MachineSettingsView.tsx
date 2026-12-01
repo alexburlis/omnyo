@@ -56,6 +56,7 @@ import {
 import { useHosts } from "@/hooks/queries/host-queries";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
 import { useServerMoveStatus } from "@/hooks/queries/server-move-queries";
+import { useTeamMe } from "@/lib/team";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import {
   useHostProviderCliStatus,
@@ -301,7 +302,9 @@ export function MachineSettingsView() {
   const retryHostCleanup = useRetryHostCleanup();
   const updatePermissionCeiling = useUpdateHostPermissionCeiling();
   const setHostAvailability = useSetHostAvailability();
-  const serverMoveStatus = useServerMoveStatus();
+  const teamMeQuery = useTeamMe();
+  const isOwner = teamMeQuery.data?.role !== "member" && !teamMeQuery.isLoading;
+  const serverMoveStatus = useServerMoveStatus({ enabled: isOwner });
   const [renameOpen, setRenameOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [moveServerOpen, setMoveServerOpen] = useState(false);

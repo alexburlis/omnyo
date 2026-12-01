@@ -65,6 +65,7 @@ import {
   validateSettingsUpdate,
   type NormalizedPluginProviderDeclaration,
 } from "../internal/host-policy.js";
+import { OMNYO_HTTP_CALLER_USER_CONTEXT_KEY } from "../plugin-helpers.js";
 import type {
   PluginApi,
   PluginAgentConfiguration,
@@ -86,8 +87,9 @@ import type {
   PluginHooks,
   PluginEvents,
   PluginHttp,
-  PluginHttpAuthMode,
+  PluginHttpRouteAuthMode,
   PluginHttpHandler,
+  PluginWebSocketAuthMode,
   PluginHosts,
   PluginSharedPortTunnelIdentity,
   PluginInteractionRequest,
@@ -111,6 +113,7 @@ import type {
   ExperimentalPluginWebSocket,
   ExperimentalPluginWebSocketHandler,
   ExperimentalPluginWebSocketHandlers,
+  ExperimentalPluginTeamMember,
   PluginProviders,
   PluginRealtime,
   PluginRpc,
@@ -127,6 +130,7 @@ import type {
   PluginUi,
   PluginRpcError,
   ExperimentalPluginRpcCaller,
+  ExperimentalPluginRpcCallerUser,
   ExperimentalPluginRpcHandlerContext,
   StandardSchemaV1,
   JsonValue,
@@ -193,13 +197,13 @@ export interface FakeErrorReport {
 export interface FakeHttpRouteRecord {
   method: string;
   path: string;
-  auth: PluginHttpAuthMode;
+  auth: PluginHttpRouteAuthMode;
   handler: PluginHttpHandler;
 }
 
 export interface ExperimentalFakeWebSocketRouteRecord {
   path: string;
-  auth: PluginHttpAuthMode;
+  auth: PluginWebSocketAuthMode;
   handler: ExperimentalPluginWebSocketHandler;
 }
 
@@ -273,6 +277,8 @@ export interface FakeRealtimeSignal {
   channel: string;
   /** JSON-round-tripped, like the WS broadcast; `undefined` → `null`. */
   payload: unknown;
+  /** Recipient user filter when supplied to `api.realtime.publish`. */
+  userIds?: readonly string[];
 }
 
 export interface ExperimentalFakeHostRpcCall {
@@ -427,6 +433,7 @@ export interface FakePluginBehaviorDrivers {
     input?: unknown,
     options?: {
       experimental_caller?: ExperimentalPluginRpcCaller;
+      experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
       signal?: AbortSignal;
     },
   ): Promise<unknown>;
@@ -435,6 +442,7 @@ export interface FakePluginBehaviorDrivers {
     input?: unknown,
     options?: {
       experimental_caller?: ExperimentalPluginRpcCaller;
+      experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
       signal?: AbortSignal;
       schema?: { parse(value: unknown): T };
     },
@@ -462,6 +470,9 @@ export interface FakePluginBehaviorDrivers {
     method: string,
     path: string,
     init?: RequestInit,
+    options?: {
+      experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
+    },
   ): Promise<Response>;
   /** Open and drive an exact-match `api.http.experimental_websocket` route. */
   experimental_openWebSocket(
@@ -524,6 +535,13 @@ export interface FakePluginBehaviorDrivers {
     providerId: string,
     context: ExperimentalPluginProviderModelNoticeContext,
   ): Promise<ExperimentalPluginProviderModelNotice | null>;
+  experimental_setTeamMembers(
+    members: readonly ExperimentalPluginTeamMember[],
+  ): void;
+  experimental_setThreadOwner(
+    threadId: string,
+    ownerUserId: string | null,
+  ): void;
 }
 
 /** Reload/shutdown controls, kept separate from behavior and inspection. */
@@ -710,6 +728,8 @@ interface FakePluginPersistentState {
   secretValues: Map<string, string>;
   storageRoot: string;
   storedSettings: Map<string, PluginSettingValue>;
+  teamMembers: ExperimentalPluginTeamMember[];
+  threadOwners: Map<string, string | null>;
 }
 
 const fakeHostDisposers = new WeakMap<
@@ -739,6 +759,8 @@ function createFakePluginHostInternal(
       storedSettings: new Map<string, PluginSettingValue>(
         Object.entries(options.settings ?? {}),
       ),
+      teamMembers: [],
+      threadOwners: new Map<string, string | null>(),
     } satisfies FakePluginPersistentState);
 
   const pluginId = options.pluginId ?? "test-plugin";
@@ -1032,11 +1054,14 @@ function createFakePluginHostInternal(
   const realtimeSignals: FakeRealtimeSignal[] = [];
 
   const realtime: PluginRealtime = {
-    publish(channel, payload) {
+    publish(channel, payload, options) {
       assertLive();
       realtimeSignals.push({
         channel,
         payload: normalizeRealtimePayload(channel, payload),
+        ...(options?.userIds !== undefined
+          ? { userIds: [...options.userIds] }
+          : {}),
       });
     },
   };
@@ -1758,6 +1783,20 @@ function createFakePluginHostInternal(
     status,
     server,
     hosts,
+    experimental_team: {
+      listMembers() {
+        assertLive();
+
+        return persistentState.teamMembers.map((member) => ({ ...member }));
+      },
+      getThreadOwnerUserId(threadId) {
+        assertLive();
+
+        return persistentState.threadOwners.has(threadId)
+          ? (persistentState.threadOwners.get(threadId) ?? null)
+          : "local-owner";
+      },
+    },
     experimental_aiServices,
     get sdk() {
       assertLive();
@@ -2101,6 +2140,7 @@ function createFakePluginHostInternal(
           experimental_caller: options.experimental_caller ?? {
             kind: "client",
           },
+          experimental_callerUser: options.experimental_callerUser ?? null,
           experimental_signal:
             options.signal === undefined
               ? hostLifetime.signal
@@ -2178,7 +2218,7 @@ function createFakePluginHostInternal(
       return { result, json: JSON.parse(result.stdout) as never };
     },
 
-    async fetchHttp(method, path, init) {
+    async fetchHttp(method, path, init, options) {
       const normalizedMethod = String(method).toUpperCase();
       const pathname = new URL(path, "http://plugin.test").pathname;
 
@@ -2200,6 +2240,13 @@ function createFakePluginHostInternal(
       const app = new Hono();
       app.on(route.method, route.path, async (context) => {
         try {
+          if (options?.experimental_callerUser !== undefined) {
+            context.set(
+              OMNYO_HTTP_CALLER_USER_CONTEXT_KEY as never,
+              options.experimental_callerUser as never,
+            );
+          }
+
           return adoptHttpRouteResponse(await route.handler(context));
         } catch (error) {
           const message = errorMessage(error);
@@ -2520,6 +2567,14 @@ function createFakePluginHostInternal(
 
         return { tools: [], skills: [], instructions: null };
       }
+    },
+
+    experimental_setTeamMembers(members) {
+      persistentState.teamMembers = members.map((member) => ({ ...member }));
+    },
+
+    experimental_setThreadOwner(threadId, ownerUserId) {
+      persistentState.threadOwners.set(threadId, ownerUserId);
     },
 
     async reload(factory) {

@@ -11,6 +11,7 @@ import { canonicalizeHostPath } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
 import type { WorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForHost } from "../../ws/audience.js";
 
 export const CHECKOUT_BUSY_MESSAGE =
   "Cannot checkout branch while another thread is using this workspace";
@@ -69,7 +70,11 @@ export function findBlockingEnvironmentPathClaim(
           .run();
 
         if (updated.changes === 0) return claim;
-        deps.hub.notifyEnvironment(claim.id, ["metadata-changed"]);
+        deps.hub.notifyEnvironment(
+          claim.id,
+          ["metadata-changed"],
+          audienceForHost(deps.db, claim.hostId),
+        );
 
         if (!reusable) return { ...claim, teardownStatus: "running" };
         claim = findEnvironmentPathClaim(

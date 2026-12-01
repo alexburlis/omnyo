@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const TUNNEL_PROTOCOL_QUERY_PARAM = "v";
 

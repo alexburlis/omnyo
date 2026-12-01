@@ -22,6 +22,7 @@ import {
 import type { AttentionCommand } from "@omnyo/server-contract";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { interactiveOnlyProviderError } from "../threads/interactive-only-provider.js";
 import { buildExecutionOptions } from "../threads/thread-commands.js";
 import { sendQueuedMessageNow } from "../threads/queued-messages.js";
@@ -87,18 +88,26 @@ export function notifyThreadAttentionChanged(
   deps: Pick<AppDeps, "db" | "hub">,
   threadId: string,
 ): void {
-  deps.hub.notifyThread(threadId, ["interactions-changed"], {
-    attentionItems: {
-      questions: listThreadQuestions(deps.db, threadId),
-      callbacks: listThreadCallbacks(deps.db, threadId),
+  deps.hub.notifyThread(
+    threadId,
+    ["interactions-changed"],
+    audienceForThread(deps.db, threadId),
+    {
+      attentionItems: {
+        questions: listThreadQuestions(deps.db, threadId),
+        callbacks: listThreadCallbacks(deps.db, threadId),
+      },
     },
-  });
+  );
 }
 
-export function threadAttentionSnapshot(deps: Pick<AppDeps, "db" | "hub">) {
+export function threadAttentionSnapshot(
+  deps: Pick<AppDeps, "db" | "hub">,
+  ownerUserId?: string,
+) {
   return {
-    questions: listThreadQuestions(deps.db),
-    callbacks: listThreadCallbacks(deps.db),
+    questions: listThreadQuestions(deps.db, undefined, false, ownerUserId),
+    callbacks: listThreadCallbacks(deps.db, undefined, ownerUserId),
   };
 }
 
@@ -647,7 +656,12 @@ async function resolveQuestions(
     { behavior: "immediate" },
   );
 
-  if (execution !== null) deps.hub.notifyThread(thread.id, ["queue-changed"]);
+  if (execution !== null)
+    deps.hub.notifyThread(
+      thread.id,
+      ["queue-changed"],
+      audienceForThread(deps.db, thread.id),
+    );
 
   return { questions, delivery: firstDelivery(questions), retried: false };
 }

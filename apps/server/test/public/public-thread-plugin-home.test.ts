@@ -25,11 +25,15 @@ async function create(
   body: Record<string, unknown>,
   headers: Record<string, string> = {},
 ) {
-  return harness.app.request("/api/v1/threads", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(body),
-  });
+  return harness.app.request(
+    "/api/v1/threads",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    },
+    { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+  );
 }
 
 async function listIds(harness: TestAppHarness, query = "") {
@@ -211,14 +215,18 @@ describe("idle plugin home chats", () => {
         title: "Test home",
       });
 
-      const flag = await harness.app.request(`/api/v1/threads/${home.id}`, {
-        method: "PATCH",
-        headers: {
-          "content-type": "application/json",
-          [INBOX_CALLER_PLUGIN_HEADER]: PLUGIN,
+      const flag = await harness.app.request(
+        `/api/v1/threads/${home.id}`,
+        {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            [INBOX_CALLER_PLUGIN_HEADER]: PLUGIN,
+          },
+          body: JSON.stringify({ experimental_pluginHome: true }),
         },
-        body: JSON.stringify({ experimental_pluginHome: true }),
-      });
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+      );
 
       expect(flag.status, await flag.clone().text()).toBe(200);
 
@@ -259,11 +267,15 @@ describe("idle plugin home chats", () => {
       });
 
       const patch = (value: boolean, headers: Record<string, string>) =>
-        harness.app.request(`/api/v1/threads/${home.id}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json", ...headers },
-          body: JSON.stringify({ experimental_pluginHome: value }),
-        });
+        harness.app.request(
+          `/api/v1/threads/${home.id}`,
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json", ...headers },
+            body: JSON.stringify({ experimental_pluginHome: value }),
+          },
+          { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+        );
 
       expect((await patch(true, {})).status).toBe(403);
       expect(

@@ -28,17 +28,27 @@ export function serverUrlTemplateFor(
 }
 
 export function accountDepsFrom(input: {
-  config: Pick<RelayConfig, "appUrl" | "baseDomain">;
+  config: Pick<RelayConfig, "appUrl" | "baseDomain"> &
+    Partial<Pick<RelayConfig, "github">>;
   database: Pick<RelayDatabase, "db">;
   tunnels: AccountTunnels;
   revocations: AccountRevocations;
 }): Deps {
-  const { tunnels } = input;
+  const { tunnels, config } = input;
+
+  const allowedGitHubUserIds =
+    config.github === undefined
+      ? undefined
+      : config.github.openSignUp === true ||
+          config.github.allowedUserIds === undefined
+        ? null
+        : new Set(config.github.allowedUserIds);
 
   return {
     db: input.database.db,
-    appUrl: input.config.appUrl,
-    serverUrlTemplate: serverUrlTemplateFor(input.config),
+    appUrl: config.appUrl,
+    serverUrlTemplate: serverUrlTemplateFor(config),
+    allowedGitHubUserIds,
     closeTunnel: async (routingKey) => {
       tunnels.close(routingKey, OWNER_REVOKED_CLOSE_REASON);
     },

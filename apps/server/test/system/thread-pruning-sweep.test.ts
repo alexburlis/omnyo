@@ -18,6 +18,7 @@ import {
 import { performance } from "node:perf_hooks";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import {
   COMPLETED_EVENT_OUTPUT_RETENTION_MS,
   getThreadHistoryState,
@@ -549,7 +550,7 @@ describe("persistent compaction ownership", () => {
     async (change) => {
       await withPersistentHistory(
         async ({ harness, thread, cache, purges }) => {
-          harness.hub.notifyThread(thread.id, [change]);
+          harness.hub.notifyThread(thread.id, [change], OWNER_AUDIENCE);
           await vi.waitFor(() => expect(cache.storageUsage().records).toBe(0));
           expect(purges).toEqual([[thread.id]]);
         },

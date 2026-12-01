@@ -15,6 +15,8 @@ const pluginNavPanelChromeSchema = z
     title: z.string(),
     icon: z.string(),
     sidebarEntry: z.boolean().optional(),
+    railPlacement: z.enum(["primary", "destinations"]).optional(),
+    hasSidebar: z.boolean().optional(),
   })
   .passthrough();
 
@@ -44,6 +46,10 @@ function pluginNavPanelChromeOf(
     title: panel.title,
     icon: panel.icon,
     sidebarEntry: sidebarEntryPanels.has(chromeKey(panel)),
+    ...(panel.experimental_railPlacement !== undefined
+      ? { railPlacement: panel.experimental_railPlacement }
+      : {}),
+    ...(panel.experimental_sidebar !== undefined ? { hasSidebar: true } : {}),
   };
 }
 

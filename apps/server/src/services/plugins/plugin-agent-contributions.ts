@@ -142,6 +142,7 @@ export async function selectAccountPoolerClaudeProfile(
     { hostId, profileIds },
     { kind: "client" },
     AbortSignal.timeout(35_000),
+    null,
   );
 }
 

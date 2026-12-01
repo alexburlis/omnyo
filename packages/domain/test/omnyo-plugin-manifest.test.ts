@@ -22,7 +22,21 @@ describe("Omnyo manifest boundary", () => {
       omnyo: manifest,
       engines: { omnyo: ">=1", omnyoPluginSdk: "^1", node: ">=22" },
     });
+    expect(parsed.omnyo.multiUser).toBeUndefined();
     expect(parsed).not.toHaveProperty("bb");
+  });
+
+  it("accepts optional multiUser declaration on canonical omnyo metadata", () => {
+    const parsed = pluginPackageJsonSchema.parse({
+      name: "omnyo-plugin-team-chat",
+      version: "1.0.0",
+      omnyo: {
+        ...manifest,
+        multiUser: true,
+      },
+    });
+
+    expect(parsed.omnyo.multiUser).toBe(true);
   });
 
   it("imports version-one metadata once into canonical fields and preserves package identity", () => {

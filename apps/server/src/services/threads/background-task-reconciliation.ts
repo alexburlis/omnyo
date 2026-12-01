@@ -15,6 +15,7 @@ import {
 } from "@omnyo/domain";
 import type { ThreadEventBackgroundTaskItem } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { appendThreadEventsInTransaction } from "./thread-events.js";
 
 interface SettleDanglingBackgroundTasksArgs {
@@ -99,13 +100,18 @@ function settleBackgroundTaskRows(
   );
 
   for (const threadId of settledThreadIds) {
-    deps.hub.notifyThread(threadId, ["events-appended"], {
-      backgroundActivityChanged: true,
-      timelineSequence: getLatestThreadSequence(deps.db, {
-        threadId: threadId,
-      }),
-      eventTypes: ["item/backgroundTask/completed"],
-    });
+    deps.hub.notifyThread(
+      threadId,
+      ["events-appended"],
+      audienceForThread(deps.db, threadId),
+      {
+        backgroundActivityChanged: true,
+        timelineSequence: getLatestThreadSequence(deps.db, {
+          threadId: threadId,
+        }),
+        eventTypes: ["item/backgroundTask/completed"],
+      },
+    );
   }
 }
 
@@ -117,13 +123,18 @@ export function settleDanglingBackgroundTasksForStoppedThreadInTransaction(
   const settledThreadIds = appendDanglingBackgroundTaskCompletions(deps, rows);
 
   for (const threadId of settledThreadIds) {
-    deps.hub.notifyThread(threadId, ["events-appended"], {
-      backgroundActivityChanged: true,
-      timelineSequence: getLatestThreadSequence(deps.db, {
-        threadId: threadId,
-      }),
-      eventTypes: ["item/backgroundTask/completed"],
-    });
+    deps.hub.notifyThread(
+      threadId,
+      ["events-appended"],
+      audienceForThread(deps.db, threadId),
+      {
+        backgroundActivityChanged: true,
+        timelineSequence: getLatestThreadSequence(deps.db, {
+          threadId: threadId,
+        }),
+        eventTypes: ["item/backgroundTask/completed"],
+      },
+    );
   }
 }
 

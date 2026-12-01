@@ -15,6 +15,7 @@ import {
   type PreviewThreadActivity,
 } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   appendThreadEventInTransaction,
   getActiveTurnId,
@@ -194,9 +195,14 @@ export function recordPreviewStartedActivity(
 
   if (appended === null) return;
 
-  deps.hub.notifyThread(appended.threadId, ["events-appended"], {
-    eventTypes: ["system/operation"],
-    timelineSequence: appended.sequence,
-    eventSequenceRange: { from: appended.sequence, to: appended.sequence },
-  });
+  deps.hub.notifyThread(
+    appended.threadId,
+    ["events-appended"],
+    audienceForThread(deps.db, appended.threadId),
+    {
+      eventTypes: ["system/operation"],
+      timelineSequence: appended.sequence,
+      eventSequenceRange: { from: appended.sequence, to: appended.sequence },
+    },
+  );
 }

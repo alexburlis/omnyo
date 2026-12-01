@@ -23,6 +23,7 @@ import type {
 } from "@omnyo/server-contract";
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
+import { OWNER_AUDIENCE } from "../../ws/audience.js";
 import type { WorkSessionDeps } from "../../types.js";
 import { callHostOnlineRpc } from "../hosts/online-rpc.js";
 import { resolvePrimaryHostId } from "../hosts/primary-host.js";
@@ -158,7 +159,7 @@ export async function manageClaudeProfiles(
     if (request.enabled && (hostId === null || !supportedHost(deps, hostId)))
       unavailable();
     setNativeClaudeProfilesOwnerPilot(deps.db, request.enabled);
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     return { action: "pilotSet", enabled: request.enabled };
   }
@@ -277,7 +278,7 @@ export async function manageClaudeProfiles(
       hostId,
       profileId: result.profileId,
     });
-    deps.hub.notifySystem(["config-changed"]);
+    deps.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
   }
 
   if (

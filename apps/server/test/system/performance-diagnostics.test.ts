@@ -5,6 +5,7 @@ import { setTimeout } from "node:timers/promises";
 import { createConnection, migrate, setExperiments } from "@omnyo/db";
 import { describe, expect, it } from "vitest";
 import { NotificationHub } from "../../src/ws/hub.js";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { startGatedPerformanceDiagnostics } from "../../src/services/system/performance-diagnostics.js";
 
 async function until(check: () => boolean): Promise<void> {
@@ -43,7 +44,7 @@ describe("performance diagnostics gates", () => {
         expect(monitor.isEnabled()).toBe(false);
         expect(await readdir(dataDir)).toEqual([]);
         setExperiments(db, { performanceDiagnostics: true });
-        hub.notifySystem(["config-changed"]);
+        hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
         expect(monitor.isEnabled()).toBe(allowed);
 
         if (allowed) {
@@ -57,7 +58,7 @@ describe("performance diagnostics gates", () => {
         }
 
         setExperiments(db, { performanceDiagnostics: false });
-        hub.notifySystem(["config-changed"]);
+        hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
         expect(monitor.isEnabled()).toBe(false);
 
         if (allowed) {
@@ -70,10 +71,10 @@ describe("performance diagnostics gates", () => {
         }
 
         setExperiments(db, { performanceDiagnostics: true });
-        hub.notifySystem(["config-changed"]);
+        hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
         await monitor.stop();
         expect(monitor.isEnabled()).toBe(false);
-        hub.notifySystem(["config-changed"]);
+        hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
         expect(monitor.isEnabled()).toBe(false);
 
         const restarted = await startGatedPerformanceDiagnostics({

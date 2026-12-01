@@ -9,6 +9,7 @@ import {
 import type { Hono } from "hono";
 import { hc } from "hono/client";
 import { describe, expect, it, vi } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import {
   getAppSettings,
   setAppSettings,
@@ -105,7 +106,7 @@ describe("internal session protocol version", () => {
         ...getAppSettings(server.db),
         crashReportsEnabled: true,
       });
-      server.hub.notifySystem(["config-changed"]);
+      server.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
       await vi.waitFor(() =>
         expect(policies.at(-1)?.crashReportsEnabled).toBe(true),
       );

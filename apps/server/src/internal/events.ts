@@ -46,6 +46,7 @@ import {
 import { roundDurationMs } from "@omnyo/process-utils";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import { audienceForThread } from "../ws/audience.js";
 import type {
   AppDeps,
   LoggedPendingInteractionWorkSessionDeps,
@@ -524,22 +525,27 @@ function notifyInsertedEventThreads(
     threadId,
     { eventTypes, timelineSequence, firstSequence, count },
   ] of appendedEventsByThreadId) {
-    deps.hub.notifyThread(threadId, ["events-appended"], {
-      ...(backgroundActivityThreadIds.has(threadId)
-        ? { backgroundActivityChanged: true }
-        : {}),
-      eventTypes: Array.from(eventTypes),
-      timelineSequence,
-      ...(!unknownCoverageThreadIds.has(threadId) &&
-      timelineSequence - firstSequence + 1 === count
-        ? {
-            eventSequenceRange: {
-              from: firstSequence,
-              to: timelineSequence,
-            },
-          }
-        : {}),
-    });
+    deps.hub.notifyThread(
+      threadId,
+      ["events-appended"],
+      audienceForThread(deps.db, threadId),
+      {
+        ...(backgroundActivityThreadIds.has(threadId)
+          ? { backgroundActivityChanged: true }
+          : {}),
+        eventTypes: Array.from(eventTypes),
+        timelineSequence,
+        ...(!unknownCoverageThreadIds.has(threadId) &&
+        timelineSequence - firstSequence + 1 === count
+          ? {
+              eventSequenceRange: {
+                from: firstSequence,
+                to: timelineSequence,
+              },
+            }
+          : {}),
+      },
+    );
   }
 }
 

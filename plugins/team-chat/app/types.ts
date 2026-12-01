@@ -1,0 +1,138 @@
+import {
+  GENERAL_CHANNEL_ID,
+  type ChannelSummary,
+  type TeamProfile,
+} from "../contract";
+
+export type TeamChatRoute =
+  | { kind: "threads" }
+  | { kind: "channel"; channelId: string; rootMessageId: string | null };
+
+export function parseTeamChatSubPath(subPath: string): TeamChatRoute {
+  const cleaned = subPath.replace(/^\/+|\/+$/gu, "");
+
+  if (cleaned === "threads") {
+    return { kind: "threads" };
+  }
+
+  const parts = cleaned.split("/").filter(Boolean);
+
+  if (parts[0] === "c" && parts[1]) {
+    if (parts[2] === "t" && parts[3]) {
+      return {
+        kind: "channel",
+        channelId: decodeURIComponent(parts[1]),
+        rootMessageId: decodeURIComponent(parts[3]),
+      };
+    }
+
+    return {
+      kind: "channel",
+      channelId: decodeURIComponent(parts[1]),
+      rootMessageId: null,
+    };
+  }
+
+  return {
+    kind: "channel",
+    channelId: GENERAL_CHANNEL_ID,
+    rootMessageId: null,
+  };
+}
+
+export function buildChannelSubPath(
+  channelId: string,
+  rootMessageId?: string | null,
+): string {
+  const base = `c/${encodeURIComponent(channelId)}`;
+
+  return rootMessageId
+    ? `${base}/t/${encodeURIComponent(rootMessageId)}`
+    : base;
+}
+
+export function channelDisplayName(
+  channel: ChannelSummary,
+  profilesById: ReadonlyMap<string, TeamProfile>,
+): string {
+  if (channel.kind === "dm") {
+    const peer = channel.dmPeerUserId
+      ? profilesById.get(channel.dmPeerUserId)
+      : undefined;
+
+    return peer?.displayName ?? channel.dmPeerUserId ?? "Direct message";
+  }
+
+  return channel.name ?? channel.slug ?? channel.id;
+}
+
+export function formatClockTime(ms: number): string {
+  try {
+    return new Date(ms).toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+export function formatDayDivider(ms: number): string {
+  const target = new Date(ms);
+  const now = new Date();
+
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+
+  const startOfTarget = new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    target.getDate(),
+  ).getTime();
+
+  const diffDays = Math.round((startOfToday - startOfTarget) / 86_400_000);
+
+  if (diffDays === 0) return "Today";
+
+  if (diffDays === 1) return "Yesterday";
+
+  return target.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function isSameDay(leftMs: number, rightMs: number): boolean {
+  const a = new Date(leftMs);
+  const b = new Date(rightMs);
+
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function formatRelativeReply(ms: number): string {
+  const diffSec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+
+  if (diffSec < 60) return "just now";
+
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+
+  if (diffSec < 86_400) return `${Math.floor(diffSec / 3600)}h ago`;
+
+  return formatDayDivider(ms);
+}

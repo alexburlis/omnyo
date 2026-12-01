@@ -141,6 +141,14 @@ const HOST_ROWS: readonly SidebarNavigationRow[] = [
   }),
 ];
 
+export function getPrimaryPluginNavPanels(
+  panelEntries: readonly PluginNavPanelChromeEntry[],
+): PluginNavPanelChromeEntry[] {
+  return panelEntries.filter(
+    ({ chrome }) => chrome.railPlacement === "primary",
+  );
+}
+
 export function createSidebarNavigationRows(
   panelEntries: readonly PluginNavPanelChromeEntry[],
 ): SidebarNavigationRow[] {
@@ -153,6 +161,7 @@ export function createSidebarNavigationRows(
     ...panelEntries
       .filter(
         ({ chrome }) =>
+          chrome.railPlacement !== "primary" &&
           chrome.sidebarEntry !== true &&
           !(hasWorkflows && isStateMachinesPanel(chrome)) &&
           !(

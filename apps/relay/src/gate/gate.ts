@@ -82,16 +82,18 @@ import {
   GATE_CONTROLLED_HEADERS,
   GATE_MACHINE_ID_HEADER,
   GATE_REAUTH_HEADER,
+  GATE_USER_ID_HEADER,
+  GATE_USER_ROLE_HEADER,
   HOP_HEADERS,
   MACHINE_CREDENTIAL_HEADER,
   TUNNEL_OFFLINE_HEADER,
   isVisitorForwardingHeader,
 } from "./protocol-headers.js";
+import { isActiveServerMember } from "../team/server-team.js";
 import {
   type ResolvedLabel,
   createMachineSeenWriter,
   credentialMatches,
-  labelOwnerUserId,
   liveMachineByHash,
   liveServerByHash,
   machineMayUseLabel,
@@ -256,6 +258,8 @@ interface Authenticated {
   grant: VisitorGrant;
   authKind: "session" | "machine";
   machineId: string | null;
+  userId: string;
+  role: "owner" | "member";
   viaCookie: boolean;
   setCookies: string[];
 }
@@ -311,7 +315,12 @@ function headersFromIncoming(incoming: IncomingMessage): Headers {
 
 function forwardHeaders(
   source: Headers,
-  auth: { kind: "session" | "machine"; machineId: string | null } | null,
+  auth: {
+    kind: "session" | "machine";
+    machineId: string | null;
+    userId: string;
+    role: "owner" | "member";
+  } | null,
 ): HeaderPair[] {
   const pairs: HeaderPair[] = [];
   const controlled = new Set(GATE_CONTROLLED_HEADERS);
@@ -346,6 +355,9 @@ function forwardHeaders(
 
   if (auth.machineId !== null)
     pairs.push([GATE_MACHINE_ID_HEADER, auth.machineId]);
+
+  pairs.push([GATE_USER_ID_HEADER, auth.userId]);
+  pairs.push([GATE_USER_ROLE_HEADER, auth.role]);
 
   return pairs;
 }
@@ -491,9 +503,22 @@ function isHostManagementMutation(method: string, pathname: string): boolean {
 
   if (method === "POST" && trimmed === "/api/v1/hosts/join-codes") return true;
 
+  if (method === "POST" && trimmed === "/api/v1/hosts") return true;
+
   if (
     method === "PATCH" &&
-    /^\/api\/v1\/hosts\/[^/]+\/permission-ceiling$/u.test(trimmed)
+    /^\/api\/v1\/hosts\/[^/]+\/(?:permission-ceiling|availability)$/u.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    method === "POST" &&
+    /^\/api\/v1\/hosts\/[^/]+\/(?:reconnect|suspend|resume|reconcile|retry-cleanup|retry-update)$/u.test(
+      trimmed,
+    )
   ) {
     return true;
   }
@@ -557,17 +582,27 @@ function grantFor(binding: Authenticated["binding"]): VisitorGrant {
     };
   }
 
-  return binding.grant.kind === "machine"
-    ? {
-        kind: "machine",
-        userId: binding.userId,
-        machineId: binding.grant.machineId,
-      }
-    : {
-        kind: "server",
-        userId: binding.userId,
-        serverId: binding.grant.serverId,
-      };
+  if (binding.grant.kind === "machine") {
+    return {
+      kind: "machine",
+      userId: binding.userId,
+      machineId: binding.grant.machineId,
+    };
+  }
+
+  if (binding.grant.kind === "session") {
+    return {
+      kind: "session",
+      userId: binding.userId,
+      sessionId: binding.grant.sessionId,
+    };
+  }
+
+  return {
+    kind: "server",
+    userId: binding.userId,
+    serverId: binding.grant.serverId,
+  };
 }
 
 function writeRawResponse(
@@ -957,21 +992,49 @@ export function createGate(options: GateOptions): Gate {
     };
   }
 
+  function membershipRoleForUser(
+    resolved: ResolvedLabel,
+    userId: string,
+    target: string | null,
+  ): "owner" | "member" | null {
+    if (userId === resolved.userId) return "owner";
+
+    if (
+      target === null &&
+      resolved.kind === "server" &&
+      isActiveServerMember(db, resolved.owner.serverId, userId)
+    ) {
+      return "member";
+    }
+
+    return null;
+  }
+
   function machineGrantAdmitted(
     resolved: ResolvedLabel,
     credentialHash: string,
   ): boolean {
     const verified = liveMachineByHash(db, credentialHash);
 
-    return verified !== null && machineMayUseLabel(resolved, verified);
+    return verified !== null && machineMayUseLabel(resolved, verified, db);
   }
 
   function desktopGrantAdmitted(
     resolved: ResolvedLabel,
-    grant: { kind: "machine" | "server"; credentialHash: string },
+    grant:
+      | { kind: "machine" | "server"; credentialHash: string }
+      | { kind: "session"; sessionId: string },
+    now: number,
   ): boolean {
     if (grant.kind === "machine") {
       return machineGrantAdmitted(resolved, grant.credentialHash);
+    }
+
+    if (grant.kind === "session") {
+      return (
+        resolved.kind === "server" &&
+        auth.findLiveSession(grant.sessionId, now) !== null
+      );
     }
 
     const verified = liveServerByHash(db, grant.credentialHash);
@@ -984,10 +1047,21 @@ export function createGate(options: GateOptions): Gate {
 
     if (
       resolved === null ||
-      resolved.userId !== binding.userId ||
+      resolved.userId !== binding.ownerUserId ||
       pairedCredentialHash(resolved) === null
     )
       return false;
+
+    if (binding.kind !== "anonymous") {
+      if (binding.role === "owner") {
+        if (binding.userId !== resolved.userId) return false;
+      } else if (
+        resolved.kind !== "server" ||
+        !isActiveServerMember(db, resolved.owner.serverId, binding.userId)
+      ) {
+        return false;
+      }
+    }
 
     switch (binding.kind) {
       case "gate":
@@ -999,7 +1073,7 @@ export function createGate(options: GateOptions): Gate {
       case "desktop":
         if (binding.exp <= now) return false;
 
-        return desktopGrantAdmitted(resolved, binding.grant);
+        return desktopGrantAdmitted(resolved, binding.grant, now);
       case "machine-credential":
         return machineGrantAdmitted(resolved, binding.credentialHash);
       case "anonymous":
@@ -1011,6 +1085,7 @@ export function createGate(options: GateOptions): Gate {
     headers: Headers,
     host: string,
     resolved: ResolvedLabel,
+    target: string | null,
     now: number,
   ): Authentication {
     const cookieHeader = headers.get("cookie");
@@ -1038,8 +1113,9 @@ export function createGate(options: GateOptions): Gate {
         session.userId === payload.userId
       ) {
         gateCookieUserId = payload.userId;
+        const role = membershipRoleForUser(resolved, payload.userId, target);
 
-        if (payload.userId === resolved.userId) {
+        if (role !== null) {
           const setCookies: string[] = [];
           let current = session;
 
@@ -1071,7 +1147,9 @@ export function createGate(options: GateOptions): Gate {
           const binding = {
             kind: "gate",
             label: resolved.label,
+            ownerUserId: resolved.userId,
             userId: payload.userId,
+            role,
             sessionId: session.id,
             exp,
           } as const;
@@ -1083,6 +1161,8 @@ export function createGate(options: GateOptions): Gate {
               grant: grantFor(binding),
               authKind: "session",
               machineId: null,
+              userId: payload.userId,
+              role,
               viaCookie: true,
               setCookies,
             },
@@ -1101,10 +1181,15 @@ export function createGate(options: GateOptions): Gate {
         now,
       );
 
+      const role =
+        verified === null
+          ? null
+          : membershipRoleForUser(resolved, verified.userId, target);
+
       if (
         verified !== null &&
-        verified.userId === resolved.userId &&
-        desktopGrantAdmitted(resolved, verified.grant)
+        role !== null &&
+        desktopGrantAdmitted(resolved, verified.grant, now)
       ) {
         if (verified.grant.kind === "machine")
           markMachineSeen(verified.grant.machineId, now);
@@ -1126,10 +1211,16 @@ export function createGate(options: GateOptions): Gate {
           const renewed = issueDesktopSessionCookie(
             {
               userId: verified.userId,
-              grant: {
-                kind: verified.grant.kind,
-                credentialHash: verified.grant.credentialHash,
-              },
+              grant:
+                verified.grant.kind === "session"
+                  ? {
+                      kind: "session",
+                      sessionId: verified.grant.sessionId,
+                    }
+                  : {
+                      kind: verified.grant.kind,
+                      credentialHash: verified.grant.credentialHash,
+                    },
             },
             {
               key: desktopKey,
@@ -1146,7 +1237,9 @@ export function createGate(options: GateOptions): Gate {
         const binding = {
           kind: "desktop",
           label: resolved.label,
+          ownerUserId: resolved.userId,
           userId: verified.userId,
+          role,
           grant: verified.grant,
           exp,
         } as const;
@@ -1161,6 +1254,8 @@ export function createGate(options: GateOptions): Gate {
               verified.grant.kind === "machine"
                 ? verified.grant.machineId
                 : null,
+            userId: verified.userId,
+            role,
             viaCookie: true,
             setCookies,
           },
@@ -1193,7 +1288,16 @@ export function createGate(options: GateOptions): Gate {
         return { kind: "denied", response: text("Not found\n", 404) };
       const verified = verifyMachineCredential(db, presented.trim());
 
-      if (verified === null || !machineMayUseLabel(resolved, verified)) {
+      const role =
+        verified === null
+          ? null
+          : membershipRoleForUser(resolved, verified.userId, target);
+
+      if (
+        verified === null ||
+        role === null ||
+        !machineMayUseLabel(resolved, verified, db)
+      ) {
         return refuseCredential(
           bearerGuard(route.clientIp, "machine-api"),
           text("Machine not authorized\n", 403),
@@ -1212,7 +1316,9 @@ export function createGate(options: GateOptions): Gate {
       const binding = {
         kind: "machine-credential",
         label: resolved.label,
+        ownerUserId: resolved.userId,
         userId: verified.userId,
+        role,
         machineId: verified.machineId,
         credentialHash: verified.credentialHash,
       } as const;
@@ -1224,6 +1330,8 @@ export function createGate(options: GateOptions): Gate {
           grant: grantFor(binding),
           authKind: "machine",
           machineId: verified.machineId,
+          userId: verified.userId,
+          role,
           viaCookie: false,
           setCookies: [],
         },
@@ -1237,7 +1345,7 @@ export function createGate(options: GateOptions): Gate {
       };
     }
 
-    return authenticateCookies(headers, host, resolved, now);
+    return authenticateCookies(headers, host, resolved, target, now);
   }
 
   function track(
@@ -1486,8 +1594,13 @@ export function createGate(options: GateOptions): Gate {
 
     if (resolved === null) return text("No server has this address\n", 404);
 
-    if (resolved.userId !== session.user.id)
-      return notYourServerPage(tenant.label);
+    const dashboardUrl = `${new URL(config.appUrl).origin}/dashboard`;
+
+    if (
+      membershipRoleForUser(resolved, session.user.id, tenant.target) === null
+    ) {
+      return notYourServerPage(tenant.label, dashboardUrl);
+    }
 
     const code = mintGateCode(
       db,
@@ -1558,8 +1671,21 @@ export function createGate(options: GateOptions): Gate {
     if (session === null || session.userId !== grant.userId)
       return signInLinkExpiredPage();
 
-    if (labelOwnerUserId(db, label) !== grant.userId)
-      return notYourServerPage(label);
+    const resolved = resolveLabel(db, label);
+    const callbackTenant = hostClass(grant.host);
+
+    const callbackTarget =
+      callbackTenant.kind === "tenant" ? callbackTenant.target : "invalid";
+
+    if (
+      resolved === null ||
+      membershipRoleForUser(resolved, grant.userId, callbackTarget) === null
+    ) {
+      return notYourServerPage(
+        label,
+        `${new URL(config.appUrl).origin}/dashboard`,
+      );
+    }
 
     const issued = issueGateCookie(
       gateKey,
@@ -1643,7 +1769,12 @@ export function createGate(options: GateOptions): Gate {
       request.headers,
       authResult === null
         ? null
-        : { kind: authResult.authKind, machineId: authResult.machineId },
+        : {
+            kind: authResult.authKind,
+            machineId: authResult.machineId,
+            userId: authResult.userId,
+            role: authResult.role,
+          },
     );
 
     const { splitAssetAttempt } = opts;
@@ -1664,6 +1795,7 @@ export function createGate(options: GateOptions): Gate {
           ownerUserId: resolved.userId,
           expectedOwner: resolved.owner,
           target,
+          ...(authResult?.role === "member" ? { minProtocolVersion: 2 } : {}),
           grant: authResult?.grant ?? { kind: "anonymous" },
           signal: abort.signal,
           method: request.method,
@@ -1736,7 +1868,16 @@ export function createGate(options: GateOptions): Gate {
   ): Promise<Response> {
     const verified = verifyMachineCredential(db, presented.trim());
 
-    if (verified === null || !machineMayUseLabel(resolved, verified)) {
+    const role =
+      verified === null
+        ? null
+        : membershipRoleForUser(resolved, verified.userId, null);
+
+    if (
+      verified === null ||
+      role === null ||
+      !machineMayUseLabel(resolved, verified, db)
+    ) {
       const refused = await refuseCredential(
         bearerGuard(meta.clientIp, "installer"),
         text("Machine not authorized\n", 403),
@@ -1770,7 +1911,9 @@ export function createGate(options: GateOptions): Gate {
     const binding = {
       kind: "machine-credential",
       label: resolved.label,
+      ownerUserId: resolved.userId,
       userId: verified.userId,
+      role,
       machineId: verified.machineId,
       credentialHash: verified.credentialHash,
     } as const;
@@ -1785,6 +1928,8 @@ export function createGate(options: GateOptions): Gate {
         grant: grantFor(binding),
         authKind: "machine",
         machineId: verified.machineId,
+        userId: verified.userId,
+        role,
         viaCookie: false,
         setCookies: [],
       },
@@ -1857,6 +2002,7 @@ export function createGate(options: GateOptions): Gate {
         baseDomain: config.baseDomain,
         desktopCookieName: desktopCookie,
         bearerGuard: bearerGuard(meta.clientIp, "account"),
+        auth,
       });
 
       logRoute("account", request.method, response.status, startedAt);
@@ -1927,7 +2073,12 @@ export function createGate(options: GateOptions): Gate {
         route: "proxy",
         startedAt,
         installerPath: null,
-        binding: { kind: "anonymous", label, userId: resolved.userId },
+        binding: {
+          kind: "anonymous",
+          label,
+          ownerUserId: resolved.userId,
+          userId: resolved.userId,
+        },
         ownerDocument: false,
         meter: { kind: "budget", budget, ceiling: true },
         requestBodyOverride: streamFromBytes(upload.bytes),
@@ -1981,7 +2132,12 @@ export function createGate(options: GateOptions): Gate {
         route: "installer",
         startedAt,
         installerPath: pathname,
-        binding: { kind: "anonymous", label, userId: resolved.userId },
+        binding: {
+          kind: "anonymous",
+          label,
+          ownerUserId: resolved.userId,
+          userId: resolved.userId,
+        },
         ownerDocument: false,
         meter: { kind: "budget", budget, ceiling: true },
       });
@@ -2002,7 +2158,7 @@ export function createGate(options: GateOptions): Gate {
 
       if (
         request.headers.has("cookie") &&
-        authenticateCookies(request.headers, host, resolved, deps.now())
+        authenticateCookies(request.headers, host, resolved, target, deps.now())
           .kind === "ok"
       ) {
         const capped = overCapResponse(resolved.userId, false);
@@ -2013,7 +2169,12 @@ export function createGate(options: GateOptions): Gate {
           route: "preview",
           startedAt,
           installerPath: null,
-          binding: { kind: "anonymous", label, userId: resolved.userId },
+          binding: {
+            kind: "anonymous",
+            label,
+            ownerUserId: resolved.userId,
+            userId: resolved.userId,
+          },
           ownerDocument: false,
           meter: { kind: "owner" },
         });
@@ -2032,7 +2193,12 @@ export function createGate(options: GateOptions): Gate {
         route: "preview",
         startedAt,
         installerPath: null,
-        binding: { kind: "anonymous", label, userId: resolved.userId },
+        binding: {
+          kind: "anonymous",
+          label,
+          ownerUserId: resolved.userId,
+          userId: resolved.userId,
+        },
         ownerDocument: false,
         meter: {
           kind: "budget",
@@ -2077,7 +2243,7 @@ export function createGate(options: GateOptions): Gate {
 
     if (authentication.kind === "wrong-user") {
       return wantsHtml(method, request.headers)
-        ? notYourServerPage(label)
+        ? notYourServerPage(label, `${new URL(config.appUrl).origin}/dashboard`)
         : text("Not your server\n", 403);
     }
 
@@ -2325,6 +2491,8 @@ export function createGate(options: GateOptions): Gate {
     const forwarded = forwardHeaders(headers, {
       kind: authResult.authKind,
       machineId: authResult.machineId,
+      userId: authResult.userId,
+      role: authResult.role,
     });
 
     if (!tunnelMayAnswer(resolved))
@@ -2350,6 +2518,7 @@ export function createGate(options: GateOptions): Gate {
       ownerUserId: resolved.userId,
       expectedOwner: resolved.owner,
       target: tenant.target,
+      ...(authResult.role === "member" ? { minProtocolVersion: 2 } : {}),
       grant: authResult.grant,
       signal: abort.signal,
       path: `${url.pathname}${url.search}`,
@@ -2496,7 +2665,7 @@ export function createGate(options: GateOptions): Gate {
         stream.close(ACCESS_REVOKED_REASON);
       } else if (
         stream.binding.kind !== "anonymous" &&
-        egress.isOverCap(stream.binding.userId)
+        egress.isOverCap(stream.binding.ownerUserId)
       ) {
         stream.close(EGRESS_CAP_REASON);
       }

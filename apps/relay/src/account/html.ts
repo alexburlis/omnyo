@@ -2,6 +2,7 @@ import type {
   AccountState,
   IssuedCode,
   MachineSummary,
+  MemberServerSummary,
   ServerSummary,
 } from "./api.js";
 import { type LinkRequestSummary, type LinkRequestView } from "./account.js";
@@ -30,6 +31,7 @@ export const MESSAGES: Readonly<Record<string, string>> = {
   "label-limit":
     "This account can't take new addresses. Pick one you used before.",
   "no-handle": "Pick your address first.",
+  "not-allowed": "Your GitHub account can't create servers on this relay.",
   "server-limit": "You've reached the server limit.",
   "no-server": "That server doesn't exist.",
   "not-found": "That item doesn't exist.",
@@ -49,6 +51,12 @@ export const MESSAGES: Readonly<Record<string, string>> = {
   "server-removed": "Server removed.",
   "machine-revoked": "Device revoked.",
   "link-denied": "Request denied.",
+  "invalid-invite": "This invite link isn't valid.",
+  "expired-invite": "This invite link has expired.",
+  "invite-used": "This invite link has already been used.",
+  "revoked-invite": "This invite link was revoked.",
+  "wrong-github-account":
+    "Sign in with the invited GitHub account to continue.",
 };
 
 export function messageFor(key: string | null | undefined): string | null {
@@ -181,17 +189,19 @@ ${notice(message)}
   );
 }
 
-function signOutForm(): string {
-  return `<form class="inline" method="post" action="/sign-out"><button type="submit">Sign out</button></form>`;
+function signOutForm(nextPath?: string): string {
+  const nextInput = nextPath === undefined ? "" : hidden("next", nextPath);
+
+  return `<form class="inline" method="post" action="/sign-out">${nextInput}<button type="submit">Sign out</button></form>`;
 }
 
-function accountHeader(githubLogin: string | null): string {
+function accountHeader(githubLogin: string | null, nextPath?: string): string {
   const who =
     githubLogin === null
       ? "Signed in"
       : `Signed in as @${escapeHtml(githubLogin)}`;
 
-  return `<header><span class="muted">${who}</span>${signOutForm()}</header>`;
+  return `<header><span class="muted">${who}</span>${signOutForm(nextPath)}</header>`;
 }
 
 function addressPreview(template: string, label: string): string {
@@ -258,6 +268,15 @@ export interface DashboardExtras {
   issued: IssuedCode | null;
 }
 
+function memberServerRow(srv: MemberServerSummary): string {
+  const title =
+    srv.name === srv.subdomain
+      ? `<strong>${escapeHtml(srv.subdomain)}</strong>`
+      : `<strong>${escapeHtml(srv.name)}</strong> <span class="muted">(${escapeHtml(srv.subdomain)})</span>`;
+
+  return `<li><span>${title}<br><a href="${escapeHtml(srv.serverUrl)}">${escapeHtml(srv.serverUrl)}</a> <span class="muted">${srv.online ? "Online" : "Offline"}</span></span><a href="${escapeHtml(srv.serverUrl)}"><button type="button" class="primary">Open</button></a></li>`;
+}
+
 export function dashboardPage(
   state: AccountState,
   extras: DashboardExtras,
@@ -271,16 +290,32 @@ export function dashboardPage(
 
   if (extras.issued !== null) parts.push(issuedCodePanel(extras.issued));
 
-  if (state.handle === null) {
+  const memberServers = state.memberServers ?? [];
+
+  if (memberServers.length > 0) {
     parts.push(
-      "<h2>Pick your address</h2>",
-      claimHandleForm(
-        "/dashboard/claim-handle",
-        state.suggestedHandle ?? "",
-        state.serverUrlTemplate,
-        "",
-      ),
+      "<h2>Team servers</h2>",
+      `<ul class="rows">${memberServers.map(memberServerRow).join("")}</ul>`,
     );
+  }
+
+  if (state.handle === null) {
+    if (memberServers.length === 0) {
+      parts.push(
+        "<h2>Pick your address</h2>",
+        claimHandleForm(
+          "/dashboard/claim-handle",
+          state.suggestedHandle ?? "",
+          state.serverUrlTemplate,
+          "",
+        ),
+      );
+    } else if (state.machines.length > 0) {
+      parts.push(
+        "<h2>Devices</h2>",
+        `<ul class="rows">${state.machines.map(machineRow).join("")}</ul>`,
+      );
+    }
 
     return page("Omnyo", parts.join("\n"));
   }
@@ -405,4 +440,142 @@ export function errorPage(status: number): string {
             : "Something went wrong. Try again.";
 
   return page("Omnyo", `<h1>Omnyo</h1><p>${escapeHtml(text)}</p>`);
+}
+
+export function joinInviteLandingPage(input: {
+  code: string;
+  serverName: string;
+  ownerName: string;
+  ownerGithubLogin: string | null;
+  expectedGithubLogin: string | null;
+  note: string | null;
+  isMobile: boolean;
+}): string {
+  const encodedCode = encodeURIComponent(input.code);
+
+  const ownerLabel =
+    input.ownerGithubLogin !== null
+      ? `@${escapeHtml(input.ownerGithubLogin)}`
+      : escapeHtml(input.ownerName);
+
+  const expectedLine =
+    input.expectedGithubLogin === null
+      ? ""
+      : `<p class="fine">Invite prepared for <strong>@${escapeHtml(input.expectedGithubLogin)}</strong>.</p>`;
+
+  const noteLine =
+    input.note === null
+      ? ""
+      : `<p class="fine">"${escapeHtml(input.note)}"</p>`;
+
+  const mobileHint = input.isMobile
+    ? `<p class="fine">Joining from a phone? After signing in you can open Team Chat in the browser or pair the Omnyo mobile app.</p>`
+    : "";
+
+  return page(
+    `Join ${input.serverName} on Omnyo`,
+    `<div class="auth-card">${OMNYO_MARK}
+<h1>Join ${escapeHtml(input.serverName)}</h1>
+<p class="lede">Invited by ${ownerLabel}.</p>
+${noteLine}
+${expectedLine}
+<form method="post" action="/join/${encodedCode}/start"><button class="github" type="submit">${GITHUB_MARK}<span>Continue with GitHub</span></button></form>
+<p class="fine">New to GitHub? <a href="https://github.com/signup" target="_blank" rel="noopener noreferrer">Create a free GitHub account</a> (zero passwords stored by Omnyo).</p>
+${mobileHint}</div>`,
+    "auth",
+  );
+}
+
+export function joinConfirmProfilePage(input: {
+  code: string;
+  serverName: string;
+  subdomain: string;
+  githubLogin: string | null;
+  suggestedDisplayName: string;
+  suggestedHandle: string;
+  errorMessage: string | null;
+}): string {
+  const encodedCode = encodeURIComponent(input.code);
+
+  return page(
+    `Join ${input.serverName} on Omnyo`,
+    `${accountHeader(input.githubLogin)}
+<h1>Join ${escapeHtml(input.serverName)}</h1>
+${notice(input.errorMessage)}
+<p class="muted">Confirm how teammates will see you in Team Chat (${escapeHtml(input.subdomain)}).</p>
+<form method="post" action="/join/${encodedCode}">
+  <p><label>Display name<br><input type="text" name="displayName" required maxlength="80" value="${escapeHtml(input.suggestedDisplayName)}"></label></p>
+  <p><label>@handle<br><input type="text" name="handle" required maxlength="32" value="${escapeHtml(input.suggestedHandle)}"></label></p>
+  <p><button class="primary" type="submit">Join team</button></p>
+</form>`,
+  );
+}
+
+export function joinMismatchAccountPage(input: {
+  code?: string;
+  serverName: string;
+  expectedGithubLogin: string;
+  currentGithubLogin: string | null;
+}): string {
+  const who =
+    input.currentGithubLogin === null
+      ? "another account"
+      : `@${escapeHtml(input.currentGithubLogin)}`;
+
+  const nextPath =
+    input.code === undefined
+      ? undefined
+      : `/join/${encodeURIComponent(input.code)}`;
+
+  return page(
+    `Invite for @${input.expectedGithubLogin}`,
+    `${accountHeader(input.currentGithubLogin, nextPath)}
+<h1>Wrong GitHub account</h1>
+<p>This invite to <strong>${escapeHtml(input.serverName)}</strong> was created for <strong>@${escapeHtml(input.expectedGithubLogin)}</strong>, but you're signed in as ${who}.</p>
+<p class="muted">Sign out above and reopen this invite link with the invited GitHub account.</p>`,
+  );
+}
+
+export function joinUnavailablePage(input: {
+  reason:
+    | "invalid"
+    | "expired"
+    | "used"
+    | "revoked"
+    | "already-owner"
+    | "already-member";
+  serverUrl?: string;
+}): string {
+  if (input.reason === "already-owner" && input.serverUrl !== undefined) {
+    return page(
+      "You already own this server",
+      `<h1>You already own this team server</h1>
+<p>Open your server directly at <a href="${escapeHtml(input.serverUrl)}">${escapeHtml(input.serverUrl)}</a>.</p>
+<p class="muted"><a href="/dashboard">Back to dashboard</a></p>`,
+    );
+  }
+
+  if (input.reason === "already-member" && input.serverUrl !== undefined) {
+    return page(
+      "You're already in this team",
+      `<h1>You're already in this team</h1>
+<p>Open your team directly at <a href="${escapeHtml(input.serverUrl)}">${escapeHtml(input.serverUrl)}</a>.</p>
+<p class="muted"><a href="/dashboard">Back to dashboard</a></p>`,
+    );
+  }
+
+  const key =
+    input.reason === "expired"
+      ? "expired-invite"
+      : input.reason === "used"
+        ? "invite-used"
+        : input.reason === "revoked"
+          ? "revoked-invite"
+          : "invalid-invite";
+
+  return page(
+    "Invite unavailable",
+    `<h1>Invite unavailable</h1><p>${escapeHtml(MESSAGES[key] ?? "This invite link isn't valid.")}</p>
+<p class="muted"><a href="/dashboard">Go to Omnyo dashboard</a></p>`,
+  );
 }

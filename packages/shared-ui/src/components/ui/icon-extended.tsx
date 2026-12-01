@@ -364,6 +364,7 @@ export const EXTENDED_ICON_MAP: ExtendedIconMap = {
   TextWrap: TextWrapIcon,
   TimeSchedule: TimeScheduleIcon,
   UserRound: UserIcon,
+  Users: UserMultiple02Icon,
   ZoomIn: ZoomInAreaIcon,
   ZoomOut: ZoomOutAreaIcon,
 };

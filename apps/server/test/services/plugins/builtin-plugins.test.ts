@@ -977,6 +977,7 @@ describe("builtin plugin reconciliation", () => {
       "omnyo-account": true,
       connect: true,
       "chat-importer": true,
+      "team-chat": false,
     });
   });
 

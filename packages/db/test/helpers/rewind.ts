@@ -211,7 +211,54 @@ export function dropNativeThreadImportsTable(db: DbConnection): void {
   dropTables(db, ["native_thread_imports"]);
 }
 
+export function rewindMultiUserTeams(db: DbConnection): void {
+  db.$client.pragma("foreign_keys = OFF");
+
+  try {
+    dropIndexes(db, [
+      "team_members_relay_user_idx",
+      "team_members_role_idx",
+      "thread_sections_owner_name_idx",
+      "hosts_owner_idx",
+      "thread_groups_owner_idx",
+    ]);
+    dropTables(db, [
+      "team_members",
+      "user_preferences",
+      "user_ui_preferences",
+      "workspace_settings",
+    ]);
+
+    const hasThreadSections =
+      db.$client
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_sections'",
+        )
+        .get() !== undefined;
+
+    dropColumnsIfPresent(db, "thread_sections", ["owner_user_id"]);
+    dropColumnsIfPresent(db, "hosts", ["owner_user_id", "execution_enabled"]);
+    dropColumnsIfPresent(db, "project_attachments", ["owner_user_id"]);
+    dropColumnsIfPresent(db, "projects", ["owner_user_id"]);
+    dropColumnsIfPresent(db, "prompt_history_entries", ["owner_user_id"]);
+    dropColumnsIfPresent(db, "thread_groups", ["owner_user_id"]);
+    dropColumnsIfPresent(db, "threads", ["owner_user_id"]);
+
+    if (
+      hasThreadSections &&
+      listTableColumnNames(db, "thread_sections").includes("name")
+    ) {
+      db.$client.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS `thread_sections_name_idx` ON `thread_sections` (`name`)",
+      );
+    }
+  } finally {
+    db.$client.pragma("foreign_keys = ON");
+  }
+}
+
 export function dropPostShelfMigrationArtifacts(db: DbConnection): void {
+  rewindMultiUserTeams(db);
   dropIndexes(db, ["threads_group_idx"]);
   dropColumnsIfPresent(db, "threads", [
     "group_id",

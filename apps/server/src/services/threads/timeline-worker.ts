@@ -248,6 +248,7 @@ if (data.mode === "write") {
           result: findThreadSearchMatches(db, {
             query: request.query,
             limitPerGroup: request.limitPerGroup,
+            ownerUserId: request.ownerUserId,
           }),
         });
       } catch {

@@ -1192,6 +1192,56 @@ describe("loadPluginApp", () => {
     );
   });
 
+  it("captures primary railPlacement, useBadge, sidebar, and palette providers", async () => {
+    function ChatSidebar({ subPath }: { subPath: string }) {
+      return <span>{subPath}</span>;
+    }
+
+    const useBadge = () => ({ count: 3, dot: true });
+    const useItems = () => [];
+
+    const captured = await buildApp((builder) => {
+      builder.slots.navPanel({
+        id: "chat",
+        title: "Team Chat",
+        icon: "MessageSquare",
+        path: "chat",
+        component: Panel,
+        experimental_railPlacement: "primary",
+        experimental_useBadge: useBadge,
+        experimental_sidebar: ChatSidebar,
+      });
+      builder.commands.experimental_registerPaletteProvider({
+        id: "chat-channels",
+        useItems,
+      });
+    });
+
+    expect(captured.navPanels[0]).toMatchObject({
+      experimental_railPlacement: "primary",
+      experimental_useBadge: useBadge,
+      experimental_sidebar: ChatSidebar,
+    });
+    expect(captured.paletteProviders).toEqual([
+      { id: "chat-channels", useItems },
+    ]);
+
+    await expect(
+      buildApp((builder) => {
+        builder.slots.navPanel({
+          id: "bad-rail",
+          title: "Bad",
+          icon: "MessageSquare",
+          path: "bad",
+          component: Panel,
+          experimental_railPlacement: "footer" as never,
+        });
+      }),
+    ).rejects.toThrow(
+      '"experimental_railPlacement" must be "primary" or "destinations"',
+    );
+  });
+
   it("validates and captures nav panel fixed tabs", async () => {
     function Navigation({ subPath }: PluginNavPanelProps) {
       return <span>{subPath}</span>;

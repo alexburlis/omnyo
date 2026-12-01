@@ -6,6 +6,7 @@ import {
 import { ProjectCommandCatalogs } from "./services/threads/project-command-catalogs.js";
 import { randomUUID } from "node:crypto";
 import { ApiError } from "./errors.js";
+import { OWNER_AUDIENCE } from "./ws/audience.js";
 import { readPrimaryHostIdFromDataDir } from "./services/hosts/primary-host-id.js";
 import { closeThreadTimelinePageBuilders } from "./services/threads/timeline-page-builder.js";
 import { requestQueuedMessageDispatch } from "./services/threads/queued-message-dispatch.js";
@@ -20,6 +21,7 @@ import {
   setMaintenanceFrozen,
   setServerMoveFrozen,
 } from "./services/server-move/freeze-state.js";
+import { registerTunnelProof } from "@omnyo/tunnel-client";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -407,7 +409,7 @@ async function runServerWithDataDirLock(
   const providerNativeRoots = createProviderNativeRootsCache();
 
   const aiServices = createAiServiceRegistry({
-    onStatusChange: () => hub.notifySystem(["config-changed"]),
+    onStatusChange: () => hub.notifySystem(["config-changed"], OWNER_AUDIENCE),
   });
 
   const pendingInteractions = new PendingInteractionLifecycle({
@@ -541,7 +543,8 @@ async function runServerWithDataDirLock(
         ]);
       },
     },
-    notifyChanged: () => hub.notifySystem(["app-update-changed"]),
+    notifyChanged: () =>
+      hub.notifySystem(["app-update-changed"], OWNER_AUDIENCE),
     stopRunningThreads: (stopArgs) =>
       stopRunningWorkForAppUpdate(workSessionDeps, stopArgs),
     setDraining: (draining) => {
@@ -599,6 +602,7 @@ async function runServerWithDataDirLock(
     pluginService,
     maintenance,
     serverMove,
+    tunnelProofToken,
     webUpdate,
   } = createApp(
     { ...appDeps, commandCatalogs },
@@ -752,8 +756,15 @@ async function runServerWithDataDirLock(
     },
     "Server listening",
   );
+  const loopbackBaseUrl = `http://127.0.0.1:${serverConfig.OMNYO_SERVER_PORT}`;
+
+  const unregisterTunnelProof = registerTunnelProof(
+    loopbackBaseUrl,
+    tunnelProofToken,
+  );
+
   pluginService.bindSdk({
-    baseUrl: `http://127.0.0.1:${serverConfig.OMNYO_SERVER_PORT}`,
+    baseUrl: loopbackBaseUrl,
   });
 
   if (pendingServerMove === null && !bootMaintenanceHeld) {
@@ -804,6 +815,7 @@ async function runServerWithDataDirLock(
     }
 
     shutdownPromise = (async () => {
+      unregisterTunnelProof();
       telemetry.stop();
       await commandCatalogs.dispose();
       await commandMetadata.dispose();

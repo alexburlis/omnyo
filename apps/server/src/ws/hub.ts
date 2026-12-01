@@ -1,5 +1,10 @@
 import { emitPluginThreadEvents } from "../services/plugins/plugin-thread-events.js";
 import { afterCommit } from "../services/lib/after-commit.js";
+import {
+  LOCAL_OWNER_USER_ID,
+  type RequestPrincipal,
+} from "../request-context.js";
+import { OWNER_AUDIENCE } from "./audience.js";
 import { Buffer } from "node:buffer";
 import {
   realtimeSubscriptionTargetKey as subscriptionKey,
@@ -14,7 +19,7 @@ import {
   type ThreadEventType,
   type ThreadListEntry,
 } from "@omnyo/domain";
-import type { DbNotifier } from "@omnyo/db";
+import type { DbNotifier, NotificationAudience } from "@omnyo/db";
 import type {
   HostPlatform,
   HostDaemonOnlineRpcRequestMessage,
@@ -92,6 +97,7 @@ export type ServerChangedMessage =
 type ChangedMessageListener = (message: ServerChangedMessage) => void;
 
 interface PendingThreadListEventsAppended {
+  audience: NotificationAudience;
   timelineSequence: number | undefined;
   eventTypes: Set<ThreadEventType>;
   merged: boolean;
@@ -294,6 +300,10 @@ export class NotificationHub implements DbNotifier {
   }
   private readonly clientKeysBySocket = new Map<HubSocket, Set<string>>();
   private readonly clientSocketsByKey = new Map<string, Set<HubSocket>>();
+  private readonly clientPrincipalsBySocket = new Map<
+    HubSocket,
+    RequestPrincipal
+  >();
   private readonly daemonSessions = new Map<
     string,
     {
@@ -400,10 +410,95 @@ export class NotificationHub implements DbNotifier {
     PendingThreadListEventsAppended
   >();
 
-  registerClient(socket: HubSocket): void {
+  registerClient(socket: HubSocket, principal?: RequestPrincipal): void {
     if (!this.clientKeysBySocket.has(socket)) {
       this.clientKeysBySocket.set(socket, new Set());
     }
+
+    if (principal !== undefined) {
+      this.clientPrincipalsBySocket.set(socket, principal);
+    } else if (!this.clientPrincipalsBySocket.has(socket)) {
+      this.clientPrincipalsBySocket.set(socket, {
+        userId: LOCAL_OWNER_USER_ID,
+        role: "owner",
+      });
+    }
+  }
+
+  getClientPrincipal(socket: HubSocket): RequestPrincipal {
+    return (
+      this.clientPrincipalsBySocket.get(socket) ?? {
+        userId: LOCAL_OWNER_USER_ID,
+        role: "owner",
+      }
+    );
+  }
+
+  getOnlineUserIds(): string[] {
+    const userIds = new Set<string>();
+
+    for (const principal of this.clientPrincipalsBySocket.values()) {
+      userIds.add(principal.userId);
+    }
+
+    return [...userIds];
+  }
+
+  disconnectUser(
+    userId: string,
+    code = 4003,
+    reason = "membership_revoked",
+  ): number {
+    let closed = 0;
+
+    for (const [socket, principal] of [...this.clientPrincipalsBySocket]) {
+      if (principal.userId !== userId) {
+        continue;
+      }
+
+      this.unregisterClient(socket);
+
+      try {
+        socket.close(code, reason);
+      } catch {}
+
+      closed += 1;
+    }
+
+    return closed;
+  }
+
+  disconnectHostIds(
+    hostIds: readonly string[],
+    code = 4003,
+    reason = "membership_revoked",
+  ): number {
+    let closed = 0;
+
+    for (const hostId of hostIds) {
+      const sessionId = this.daemonSessionIdsByHost.get(hostId);
+
+      if (sessionId === undefined) {
+        continue;
+      }
+
+      const entry = this.daemonSessions.get(sessionId);
+
+      if (entry === undefined) {
+        continue;
+      }
+
+      this.cancelPendingDaemonDisconnect(sessionId);
+
+      try {
+        entry.socket.close(code, reason);
+      } catch {}
+
+      this.unregisterDaemon(sessionId);
+      closed += 1;
+    }
+
+    return closed;
   }
 
   getClientCount(): number {
@@ -412,6 +507,7 @@ export class NotificationHub implements DbNotifier {
 
   unregisterClient(socket: HubSocket): void {
     this.unregisterTerminalClientSocket(socket);
+    this.clientPrincipalsBySocket.delete(socket);
     const keys = this.clientKeysBySocket.get(socket);
 
     if (!keys) {
@@ -795,7 +891,12 @@ export class NotificationHub implements DbNotifier {
     this.daemonSessionLocalApiPortsBySessionId.set(sessionId, localApiPort);
   }
 
-  registerDaemon(sessionId: string, hostId: string, socket: HubSocket): void {
+  registerDaemon(
+    sessionId: string,
+    hostId: string,
+    socket: HubSocket,
+    audience: NotificationAudience = OWNER_AUDIENCE,
+  ): void {
     this.cancelPendingDaemonDisconnect(sessionId);
     const existingSessionId = this.daemonSessionIdsByHost.get(hostId);
 
@@ -821,7 +922,7 @@ export class NotificationHub implements DbNotifier {
     });
     this.daemonSessionIdsByHost.set(hostId, sessionId);
     this.resolveDaemonRegistrationWaiters(hostId);
-    this.notifyHost(hostId, ["host-connected"]);
+    this.notifyHost(hostId, ["host-connected"], audience);
   }
 
   unregisterDaemon(sessionId: string): void {
@@ -1213,18 +1314,20 @@ export class NotificationHub implements DbNotifier {
   notifyThread(
     threadId: string,
     changes: ThreadChangeKind[],
+    audience: NotificationAudience,
     metadata?: ThreadChangeMetadata,
   ): void {
     const deliveredChanges = [...changes];
 
     afterCommit(() =>
-      this.deliverThreadChange(threadId, deliveredChanges, metadata),
+      this.deliverThreadChange(threadId, deliveredChanges, audience, metadata),
     );
   }
 
   private deliverThreadChange(
     threadId: string,
     changes: ThreadChangeKind[],
+    audience: NotificationAudience,
     metadata?: ThreadChangeMetadata,
   ): void {
     for (const listener of this.threadChangeListeners)
@@ -1251,11 +1354,11 @@ export class NotificationHub implements DbNotifier {
     };
 
     if (isThreadDetailOnlyChange(message)) {
-      this.notifyThreadDetailSubscribers(threadId, message);
+      this.notifyThreadDetailSubscribers(threadId, message, audience);
     } else if (isThreadListRelevantChange(message)) {
-      this.notifyClients(message);
+      this.notifyClients(message, audience);
     } else {
-      this.notifyThreadEventsAppendedCoalesced(threadId, message);
+      this.notifyThreadEventsAppendedCoalesced(threadId, message, audience);
     }
 
     const threadEventWaiters = this.threadEventWaiters.get(threadId);
@@ -1273,8 +1376,9 @@ export class NotificationHub implements DbNotifier {
   notifyThreadOpen(
     thread: { projectId: string; threadId: string },
     request: { split: ThreadOpenSplit; file: ThreadOpenFile | null },
+    audience: NotificationAudience,
   ): number {
-    return this.broadcastToAllClients(
+    return this.sendPayloadToAudience(
       JSON.stringify(
         threadOpenSignalSchema.parse({
           type: "thread-open",
@@ -1284,14 +1388,16 @@ export class NotificationHub implements DbNotifier {
           file: request.file,
         }),
       ),
+      audience,
     );
   }
 
   notifyThreadPaneAction(
     thread: { projectId: string; threadId: string },
     action: ThreadPaneAction,
+    audience: NotificationAudience,
   ): number {
-    return this.broadcastToAllClients(
+    return this.sendPayloadToAudience(
       JSON.stringify(
         threadPaneActionSignalSchema.parse({
           type: "thread-pane-action",
@@ -1300,6 +1406,7 @@ export class NotificationHub implements DbNotifier {
           action,
         }),
       ),
+      audience,
     );
   }
 
@@ -1307,68 +1414,116 @@ export class NotificationHub implements DbNotifier {
     pluginId: string,
     channel: string,
     payload: unknown,
+    audience: NotificationAudience,
   ): number {
-    return this.broadcastToAllClients(
-      JSON.stringify(
-        pluginSignalSchema.parse({
-          type: "plugin-signal",
-          pluginId,
-          channel,
-          payload,
-        }),
-      ),
+    const serialized = JSON.stringify(
+      pluginSignalSchema.parse({
+        type: "plugin-signal",
+        pluginId,
+        channel,
+        payload,
+      }),
     );
+
+    return this.sendPayloadToAudience(serialized, audience);
   }
 
-  private broadcastToAllClients(payload: string): number {
+  private socketMatchesAudience(
+    socket: HubSocket,
+    audience: NotificationAudience,
+  ): boolean {
+    const principal = this.getClientPrincipal(socket);
+
+    switch (audience.kind) {
+      case "owner":
+        return principal.role === "owner";
+      case "user":
+        return principal.userId === audience.userId;
+      case "users":
+        return audience.userIds.includes(principal.userId);
+      case "all":
+        return true;
+    }
+  }
+
+  private sendPayloadToAudience(
+    payload: string,
+    audience: NotificationAudience,
+  ): number {
+    if (audience.kind === "users" && audience.userIds.length === 0) {
+      return 0;
+    }
+
     let delivered = 0;
 
     for (const socket of this.clientKeysBySocket.keys()) {
+      if (!this.socketMatchesAudience(socket, audience)) {
+        continue;
+      }
+
       if (this.sendClientPayload(socket, payload)) delivered += 1;
     }
 
     return delivered;
   }
 
-  notifyProject(projectId: string, changes: ProjectChangeKind[]): void {
+  notifyProject(
+    projectId: string,
+    changes: ProjectChangeKind[],
+    audience: NotificationAudience,
+  ): void {
     const deliveredChanges = [...changes];
 
     afterCommit(() =>
-      this.notifyClients({
-        type: "changed",
-        entity: "project",
-        id: projectId,
-        changes: deliveredChanges,
-      }),
+      this.notifyClients(
+        {
+          type: "changed",
+          entity: "project",
+          id: projectId,
+          changes: deliveredChanges,
+        },
+        audience,
+      ),
     );
   }
 
   notifyEnvironment(
     environmentId: string,
     changes: EnvironmentChangeKind[],
+    audience: NotificationAudience,
   ): void {
     const deliveredChanges = [...changes];
 
     afterCommit(() =>
-      this.notifyClients({
-        type: "changed",
-        entity: "environment",
-        id: environmentId,
-        changes: deliveredChanges,
-      }),
+      this.notifyClients(
+        {
+          type: "changed",
+          entity: "environment",
+          id: environmentId,
+          changes: deliveredChanges,
+        },
+        audience,
+      ),
     );
   }
 
-  notifyHost(hostId: string, changes: HostChangeKind[]): void {
+  notifyHost(
+    hostId: string,
+    changes: HostChangeKind[],
+    audience: NotificationAudience,
+  ): void {
     const deliveredChanges = [...changes];
 
     afterCommit(() =>
-      this.notifyClients({
-        type: "changed",
-        entity: "host",
-        id: hostId,
-        changes: deliveredChanges,
-      }),
+      this.notifyClients(
+        {
+          type: "changed",
+          entity: "host",
+          id: hostId,
+          changes: deliveredChanges,
+        },
+        audience,
+      ),
     );
   }
 
@@ -1386,15 +1541,21 @@ export class NotificationHub implements DbNotifier {
     return true;
   }
 
-  notifySystem(changes: SystemChangeKind[]): void {
+  notifySystem(
+    changes: SystemChangeKind[],
+    audience: NotificationAudience,
+  ): void {
     const deliveredChanges = [...changes];
 
     afterCommit(() =>
-      this.notifyClients({
-        type: "changed",
-        entity: "system",
-        changes: deliveredChanges,
-      }),
+      this.notifyClients(
+        {
+          type: "changed",
+          entity: "system",
+          changes: deliveredChanges,
+        },
+        audience,
+      ),
     );
   }
 
@@ -1475,6 +1636,7 @@ export class NotificationHub implements DbNotifier {
   private notifyThreadDetailSubscribers(
     threadId: string,
     message: ThreadChangedMessage,
+    audience: NotificationAudience,
   ): string | null {
     const payload = serializeServerMessage(message);
 
@@ -1487,7 +1649,15 @@ export class NotificationHub implements DbNotifier {
     );
 
     if (detailSockets) {
-      this.notifyClientsByKeySet(detailSockets, payload);
+      const matchingSockets: HubSocket[] = [];
+
+      for (const socket of detailSockets) {
+        if (this.socketMatchesAudience(socket, audience)) {
+          matchingSockets.push(socket);
+        }
+      }
+
+      this.notifyClientsByKeySet(matchingSockets, payload);
     }
 
     this.notifyChangedMessageListeners(message);
@@ -1498,8 +1668,13 @@ export class NotificationHub implements DbNotifier {
   private notifyThreadEventsAppendedCoalesced(
     threadId: string,
     message: ThreadChangedMessage,
+    audience: NotificationAudience,
   ): void {
-    const payload = this.notifyThreadDetailSubscribers(threadId, message);
+    const payload = this.notifyThreadDetailSubscribers(
+      threadId,
+      message,
+      audience,
+    );
 
     if (payload === null) {
       return;
@@ -1525,7 +1700,7 @@ export class NotificationHub implements DbNotifier {
       return;
     }
 
-    this.notifyThreadListOnlySockets(threadId, payload);
+    this.notifyThreadListOnlySockets(threadId, payload, audience);
 
     const timeout = setTimeout(() => {
       this.flushPendingThreadListEventsAppended(threadId);
@@ -1533,6 +1708,7 @@ export class NotificationHub implements DbNotifier {
 
     timeout.unref?.();
     this.pendingThreadListEventsAppendedByThread.set(threadId, {
+      audience,
       eventTypes: new Set(eventTypes),
       timelineSequence: message.metadata?.timelineSequence,
       merged: false,
@@ -1578,10 +1754,14 @@ export class NotificationHub implements DbNotifier {
       return;
     }
 
-    this.notifyThreadListOnlySockets(threadId, payload);
+    this.notifyThreadListOnlySockets(threadId, payload, pending.audience);
   }
 
-  private notifyThreadListOnlySockets(threadId: string, payload: string): void {
+  private notifyThreadListOnlySockets(
+    threadId: string,
+    payload: string,
+    audience: NotificationAudience,
+  ): void {
     const listSockets = this.clientSocketsByKey.get(
       subscriptionKey({ kind: "thread-list" }),
     );
@@ -1597,11 +1777,24 @@ export class NotificationHub implements DbNotifier {
         continue;
       }
 
+      if (!this.socketMatchesAudience(socket, audience)) {
+        continue;
+      }
+
       this.sendClientPayload(socket, payload);
     }
   }
 
-  private notifyClients(message: ServerChangedMessage): void {
+  private notifyClients(
+    message: ServerChangedMessage,
+    audience: NotificationAudience,
+  ): void {
+    if (audience.kind === "users" && audience.userIds.length === 0) {
+      this.notifyChangedMessageListeners(message);
+
+      return;
+    }
+
     const sockets = new Set<HubSocket>();
 
     for (const key of subscriptionKeysForMessage(message)) {
@@ -1612,6 +1805,10 @@ export class NotificationHub implements DbNotifier {
       }
 
       for (const socket of specificSockets) {
+        if (!this.socketMatchesAudience(socket, audience)) {
+          continue;
+        }
+
         sockets.add(socket);
       }
     }

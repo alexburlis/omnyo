@@ -1,4 +1,5 @@
 import type { AppDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { purgeHistoryCacheThread } from "./history-cache-writer.js";
 
 export async function purgeCompactedThreadHistories(
@@ -9,7 +10,11 @@ export async function purgeCompactedThreadHistories(
   const failures: unknown[] = [];
 
   for (const threadId of threadIds)
-    deps.hub.notifyThread(threadId, ["history-compacted"]);
+    deps.hub.notifyThread(
+      threadId,
+      ["history-compacted"],
+      audienceForThread(deps.db, threadId),
+    );
 
   for (const threadId of threadIds) {
     try {

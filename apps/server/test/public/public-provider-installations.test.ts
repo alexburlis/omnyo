@@ -11,6 +11,7 @@ import {
   validatePluginMachineProviderDeclaration,
 } from "@omnyo/plugin-sdk/internal/host-policy";
 import { describe, expect, it, vi } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { COMMAND_TIMEOUT_MS } from "../../src/constants.js";
 import { buildPluginProviderRegistration } from "../../src/services/providers/plugin-provider-registration.js";
 import {
@@ -205,7 +206,7 @@ describe("public provider installation routes", () => {
       expect(installed.status).toBe(200);
       await read();
       expect(count()).toBe(8);
-      harness.hub.notifyHost(host.id, ["host-connected"]);
+      harness.hub.notifyHost(host.id, ["host-connected"], OWNER_AUDIENCE);
       await read();
       expect(count()).toBe(12);
       const realNow = Date.now();

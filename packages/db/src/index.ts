@@ -47,7 +47,7 @@ export { deriveStoredEventItemFields } from "./stored-event-item-fields.js";
 
 export { noopNotifier } from "./notifier.js";
 
-export type { DbNotifier } from "./notifier.js";
+export type { DbNotifier, NotificationAudience } from "./notifier.js";
 
 export * from "./data/index.js";
 

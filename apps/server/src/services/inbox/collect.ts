@@ -66,6 +66,7 @@ function groupBy<T>(
 function listInboxRoots(
   db: DbConnection,
   rootIds: readonly string[] | undefined,
+  ownerUserId?: string,
 ): InboxThreadRow[] {
   if (rootIds?.length === 0) return [];
 
@@ -75,6 +76,9 @@ function listInboxRoots(
     .where(
       and(
         rootIds === undefined ? undefined : inArray(threads.id, [...rootIds]),
+        ownerUserId === undefined
+          ? undefined
+          : eq(threads.ownerUserId, ownerUserId),
         isNull(threads.deletedAt),
         eq(threads.visibility, "visible"),
         eq(threads.pluginHome, false),
@@ -168,11 +172,15 @@ function waitFacts(
 
 export function collectInboxEntries(
   deps: CollectDeps,
-  options: { now: number; rootIds?: readonly string[] } = { now: Date.now() },
+  options: {
+    now: number;
+    rootIds?: readonly string[];
+    ownerUserId?: string;
+  } = { now: Date.now() },
 ): InboxEntry[] {
   const db = deps.db;
 
-  const roots = listInboxRoots(db, options.rootIds).filter(
+  const roots = listInboxRoots(db, options.rootIds, options.ownerUserId).filter(
     (root) => !isAdmittingToInbox(root.id),
   );
 
@@ -648,9 +656,10 @@ export function collectInboxEntries(
 export function collectInboxSnapshot(
   deps: CollectDeps,
   now: number = Date.now(),
+  ownerUserId?: string,
 ): InboxSnapshot {
-  const entries = collectInboxEntries(deps, { now });
-  const latest = getLatestMove(deps.db);
+  const entries = collectInboxEntries(deps, { now, ownerUserId });
+  const latest = getLatestMove(deps.db, ownerUserId);
 
   const revision = createHash("sha256")
     .update(
@@ -687,6 +696,10 @@ export function collectInboxEntry(
   deps: CollectDeps,
   rootId: string,
   now: number = Date.now(),
+  ownerUserId?: string,
 ): InboxEntry | null {
-  return collectInboxEntries(deps, { now, rootIds: [rootId] })[0] ?? null;
+  return (
+    collectInboxEntries(deps, { now, rootIds: [rootId], ownerUserId })[0] ??
+    null
+  );
 }

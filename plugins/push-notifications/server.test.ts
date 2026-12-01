@@ -1824,6 +1824,7 @@ describe("web and desktop delivery", () => {
     expect(host.clientSignals()).toEqual([
       {
         channel: CLIENT_NOTIFICATION_CHANNEL,
+        userIds: ["local-owner"],
         payload: expect.objectContaining({
           title: thread.title,
           body: "Done",
@@ -2735,7 +2736,8 @@ describe("durable automation notifications", () => {
             `automatic-notification-receipt:${message.id}`,
           ),
         ).toEqual({
-          acceptedTargets: operation === "refresh" ? [] : ["web:browser-owner"],
+          acceptedTargets:
+            operation === "refresh" ? [] : ["local-owner:web:browser-owner"],
           queuedAt: expect.any(Number),
         });
         expect(
@@ -3368,5 +3370,248 @@ describe("phone only when away", () => {
     ]);
 
     expect(result.exitCode).not.toBe(0);
+  });
+});
+
+describe("multi-user notification targeting and access control", () => {
+  it("denies notifications.send and notifications.test from member client callers", async () => {
+    const host = await setup();
+
+    await expect(
+      host.harness.behavior.callRpc(
+        "notifications.send",
+        {
+          id: "member-send-attempt",
+          title: "Notice",
+          body: "Blocked",
+        },
+        {
+          experimental_caller: { kind: "client" },
+          experimental_callerUser: { userId: "usr_member_1", role: "member" },
+        },
+      ),
+    ).rejects.toThrow(/Only the workspace owner or plugins/u);
+
+    await expect(
+      host.harness.behavior.callRpc(
+        "notifications.test",
+        { channel: "web" },
+        {
+          experimental_caller: { kind: "client" },
+          experimental_callerUser: { userId: "usr_member_1", role: "member" },
+        },
+      ),
+    ).rejects.toThrow(/Only the workspace owner or plugins/u);
+  });
+
+  it("scopes notifications.send, realtime signals, pending/ack, and push subscriptions per user", async () => {
+    const host = await setup();
+
+    await host.harness.behavior.callRpc(
+      "pushSubscriptions.add",
+      {
+        expoPushToken: "ExponentPushToken[member-device]",
+        platform: "ios",
+        deviceLabel: "Member iPhone",
+      },
+      {
+        experimental_caller: { kind: "client" },
+        experimental_callerUser: { userId: "usr_alice", role: "member" },
+      },
+    );
+
+    const ownerSubs = (await host.harness.behavior.callRpc(
+      "pushSubscriptions.list",
+      {},
+      {
+        experimental_caller: { kind: "client" },
+        experimental_callerUser: { userId: "local-owner", role: "owner" },
+      },
+    )) as { subscriptions: unknown[] };
+
+    expect(ownerSubs.subscriptions).toEqual([]);
+
+    const receipt = await host.harness.behavior.callRpc(
+      "notifications.send",
+      {
+        id: "chat-mention-1",
+        title: "@alice mentioned you",
+        body: "Check #general",
+        recipientUserIds: ["usr_alice"],
+        routePath: "/plugins/team-chat/chat/c/ch_1?msg=m_1",
+      },
+      {
+        experimental_caller: { kind: "plugin", pluginId: "team-chat" },
+      },
+    );
+
+    expect(receipt).toMatchObject({ status: "queued", id: "chat-mention-1" });
+
+    expect(host.clientSignals().at(-1)).toMatchObject({
+      userIds: ["usr_alice"],
+      payload: {
+        id: "chat-mention-1",
+        routePath: "/plugins/team-chat/chat/c/ch_1?msg=m_1",
+      },
+    });
+
+    const ownerPending = (await host.harness.behavior.callRpc(
+      "notifications.pending",
+      {},
+      {
+        experimental_caller: { kind: "client" },
+        experimental_callerUser: { userId: "local-owner", role: "owner" },
+      },
+    )) as { messages: unknown[] };
+
+    expect(ownerPending.messages).toEqual([]);
+
+    const alicePending = (await host.harness.behavior.callRpc(
+      "notifications.pending",
+      {},
+      {
+        experimental_caller: { kind: "client" },
+        experimental_callerUser: { userId: "usr_alice", role: "member" },
+      },
+    )) as { messages: Array<{ id: string; routePath?: string }> };
+
+    expect(alicePending.messages).toMatchObject([
+      {
+        id: "chat-mention-1",
+        routePath: "/plugins/team-chat/chat/c/ch_1?msg=m_1",
+      },
+    ]);
+
+    await expect(
+      host.harness.behavior.callRpc(
+        "notifications.send",
+        {
+          id: "bad-route",
+          title: "Bad",
+          body: "Bad route",
+          routePath: "//evil.example/phish",
+        },
+        { experimental_caller: { kind: "plugin", pluginId: "team-chat" } },
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("isolates thread pushes, @channel acks, thread notification prefs, and user cleanup", async () => {
+    const host = await setup();
+
+    const ownerSub = (await host.addSubscription(
+      "ExponentPushToken[owner-only]",
+    )) as { id: string };
+
+    const memberSub = (await host.harness.behavior.callRpc(
+      "pushSubscriptions.add",
+      {
+        expoPushToken: "ExponentPushToken[member-only]",
+        platform: "ios",
+        deviceLabel: "Alice Phone",
+      },
+      {
+        experimental_caller: { kind: "client" },
+        experimental_callerUser: { userId: "usr_alice", role: "member" },
+      },
+    )) as { id: string };
+
+    const aliceThread = host.setThread({
+      id: "thr-alice",
+      title: "Alice private agent",
+    });
+
+    host.harness.behavior.experimental_setThreadOwner(
+      aliceThread.id,
+      "usr_alice",
+    );
+
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread: aliceThread,
+      lastAssistantText: "Finished",
+    });
+    await waitForCoalesce();
+
+    expect(host.expo.requests).toHaveLength(1);
+    expect(host.expo.requests[0]!.map((m) => m.to)).toEqual([
+      "ExponentPushToken[member-only]",
+    ]);
+
+    await expect(
+      host.harness.behavior.callRpc(
+        "threadNotifications.set",
+        { threadId: aliceThread.id, level: "muted" },
+        {
+          experimental_caller: { kind: "client" },
+          experimental_callerUser: { userId: "local-owner", role: "owner" },
+        },
+      ),
+    ).rejects.toThrow("Thread not found");
+
+    const groupNotice = await host.harness.behavior.callRpc(
+      "notifications.send",
+      {
+        id: "group-channel-msg",
+        title: "Channel alert",
+        body: "Hello team",
+        recipientUserIds: ["local-owner", "usr_alice"],
+      },
+      { experimental_caller: { kind: "plugin", pluginId: "team-chat" } },
+    );
+
+    expect(groupNotice).toMatchObject({ status: "queued" });
+
+    await host.harness.behavior.callRpc(
+      "notifications.ack",
+      {
+        id: "group-channel-msg",
+        channel: "web",
+        clientId: "alice-tab",
+      },
+      {
+        experimental_caller: { kind: "client" },
+        experimental_callerUser: { userId: "usr_alice", role: "member" },
+      },
+    );
+
+    const ownerStillPending = (await host.harness.behavior.callRpc(
+      "notifications.pending",
+      { channel: "web" },
+      {
+        experimental_caller: { kind: "client" },
+        experimental_callerUser: { userId: "local-owner", role: "owner" },
+      },
+    )) as { messages: Array<{ id: string }> };
+
+    expect(ownerStillPending.messages.map((m) => m.id)).toContain(
+      "group-channel-msg",
+    );
+
+    const cleared = (await host.harness.behavior.callRpc(
+      "pushSubscriptions.clearUser",
+      { userId: "usr_alice" },
+      {
+        experimental_caller: {
+          kind: "plugin",
+          pluginId: "__omnyo_core_team__",
+        },
+      },
+    )) as { removedCount: number };
+
+    expect(cleared.removedCount).toBe(1);
+    expect(memberSub.id).not.toBe(ownerSub.id);
+
+    const remainingOwnerSubs = (await host.harness.behavior.callRpc(
+      "pushSubscriptions.list",
+      {},
+      {
+        experimental_caller: { kind: "client" },
+        experimental_callerUser: { userId: "local-owner", role: "owner" },
+      },
+    )) as { subscriptions: Array<{ id: string }> };
+
+    expect(remainingOwnerSubs.subscriptions.map((s) => s.id)).toEqual([
+      ownerSub.id,
+    ]);
   });
 });

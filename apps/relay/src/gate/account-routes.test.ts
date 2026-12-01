@@ -161,7 +161,12 @@ describe("/api/connect/machine-label", () => {
         body,
       });
 
-      expect(response.status, `${method} ${path}`).toBe(401);
+      expect(response.status, `${method} ${path}`).toBe(
+        path === "/api/connect/servers" ||
+          path === "/api/connect/desktop-session"
+          ? 403
+          : 401,
+      );
     }
 
     expect(

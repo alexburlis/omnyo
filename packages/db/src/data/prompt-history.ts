@@ -9,6 +9,7 @@ import {
 import type { DbQueryConnection } from "../connection.js";
 import { promptHistoryEntries, threads } from "../schema.js";
 import { createPromptHistoryEntryId } from "../ids.js";
+import { LOCAL_OWNER_USER_ID } from "./team.js";
 
 export interface StoredPromptHistoryEntryRow {
   createdAt: number;
@@ -33,6 +34,7 @@ const storedPromptHistoryEntryColumns = {
 export interface CreatePromptHistoryEntryInput {
   createdAt?: number;
   input: PromptInput[];
+  ownerUserId?: string;
   projectId: string;
   requestSequence: number;
   scope: PromptHistoryScope;
@@ -41,6 +43,7 @@ export interface CreatePromptHistoryEntryInput {
 
 export interface ListStoredPromptHistoryArgs {
   limit: number;
+  ownerUserId?: string;
 }
 
 export interface ListStoredProjectPromptHistoryArgs extends ListStoredPromptHistoryArgs {
@@ -60,6 +63,7 @@ export interface PromptHistoryPosition {
 export interface ListPromptHistoryPageArgs {
   before: PromptHistoryPosition | null;
   limit: number;
+  ownerUserId?: string;
 }
 
 export const PROMPT_HISTORY_ENTRY_MAX_BYTES = 256 * 1024;
@@ -90,6 +94,7 @@ export function createPromptHistoryEntry(
         .insert(promptHistoryEntries)
         .values({
           id: createPromptHistoryEntryId(),
+          ownerUserId: input.ownerUserId ?? LOCAL_OWNER_USER_ID,
           projectId: input.projectId,
           threadId: input.threadId,
           scope: input.scope,
@@ -117,6 +122,9 @@ export function listStoredProjectPromptHistoryRows(
         eq(promptHistoryEntries.projectId, args.projectId),
         eq(promptHistoryEntries.scope, "project"),
         isNull(threads.deletedAt),
+        args.ownerUserId !== undefined
+          ? eq(promptHistoryEntries.ownerUserId, args.ownerUserId)
+          : undefined,
         promptHistoryEntryWithinSizeLimit,
       ),
     )
@@ -164,6 +172,9 @@ export function listPromptHistoryPage(
     .where(
       and(
         promptHistoryEntryWithinSizeLimit,
+        args.ownerUserId !== undefined
+          ? eq(promptHistoryEntries.ownerUserId, args.ownerUserId)
+          : undefined,
         before === null
           ? undefined
           : sql`(${promptHistoryEntries.createdAt}, ${promptHistoryEntries.requestSequence}, ${promptHistoryEntries.id}) < (${before.createdAt}, ${before.requestSequence}, ${before.id})`,

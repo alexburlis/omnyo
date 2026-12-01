@@ -9,6 +9,7 @@ import type {
 } from "@omnyo/host-daemon-contract";
 import { getSessionById } from "@omnyo/db";
 import { ApiError } from "../../errors.js";
+import { ALL_USERS_AUDIENCE } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { callHostRetryableOnlineRpc } from "../hosts/online-rpc.js";
@@ -727,6 +728,6 @@ export class ProjectCommandCatalogs {
   }
 
   private changed(): void {
-    this.deps.hub.notifySystem(["command-catalog-changed"]);
+    this.deps.hub.notifySystem(["command-catalog-changed"], ALL_USERS_AUDIENCE);
   }
 }

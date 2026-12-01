@@ -1,9 +1,20 @@
 // @vitest-environment jsdom
 
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { Link, MemoryRouter } from "react-router-dom";
+import {
+  resetPluginSlotStoreForTest,
+  setPluginSlotRegistrations,
+} from "@/lib/plugin-slots";
+import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { usePluginPageSidebar } from "./usePluginPageSidebar";
 
 const routes = [
@@ -15,6 +26,8 @@ const routes = [
   "/plugins/canvas/p",
   "/plugins/canvas/p/project/h",
   "/plugins/canvas/p/project/s/section",
+  "/plugins/team-chat/chat/c/general",
+  "/plugins/team-chat/chat/c/random",
 ];
 
 function SidebarState({ initiallyOpen }: { initiallyOpen: boolean }) {
@@ -35,7 +48,10 @@ function SidebarState({ initiallyOpen }: { initiallyOpen: boolean }) {
   );
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetPluginSlotStoreForTest();
+});
 
 describe("plugin page sidebar", () => {
   it.each([true, false])(
@@ -93,7 +109,7 @@ describe("plugin page sidebar", () => {
       const visit = (route: string) =>
         fireEvent.click(screen.getByRole("link", { name: route }));
 
-      for (const route of routes.slice(5)) {
+      for (const route of routes.slice(5, 8)) {
         visit(route);
         expect(state()).toBe(initiallyOpen ? "visible" : "hidden");
       }
@@ -105,4 +121,39 @@ describe("plugin page sidebar", () => {
       expect(state()).toBe(initiallyOpen ? "hidden" : "visible");
     },
   );
+
+  it("keeps sidebar preference open across subPath transitions when panel declares experimental_sidebar", () => {
+    act(() => {
+      setPluginSlotRegistrations(
+        "team-chat",
+        makePluginRegistrationSet({
+          navPanels: [
+            {
+              id: "chat",
+              title: "Team Chat",
+              icon: "MessageSquare",
+              path: "chat",
+              component: () => null,
+              experimental_railPlacement: "primary",
+              experimental_sidebar: () => null,
+            },
+          ],
+        }),
+      );
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/plugins/team-chat/chat/c/general"]}>
+        <SidebarState initiallyOpen />
+      </MemoryRouter>,
+    );
+
+    const state = () => screen.getByLabelText("Chat list").textContent;
+    expect(state()).toBe("visible");
+
+    fireEvent.click(
+      screen.getByRole("link", { name: "/plugins/team-chat/chat/c/random" }),
+    );
+    expect(state()).toBe("visible");
+  });
 });

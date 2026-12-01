@@ -32,7 +32,11 @@ export interface PreviewTransportBinding {
 
 interface PreviewTransportOptions {
   logger?: Pick<import("../../types.js").ServerLogger, "warn" | "info">;
-  resolveBinding(id: string): Promise<PreviewTransportBinding>;
+  resolveOwnerUserId?(context: Context): string | undefined;
+  resolveBinding(
+    id: string,
+    ownerUserId?: string,
+  ): Promise<PreviewTransportBinding>;
   validateBinding(expected: PreviewTransportBinding): Promise<void>;
   call(
     binding: PreviewTransportBinding,
@@ -51,6 +55,7 @@ interface PreviewTransportOptions {
 
 interface AccessGrant {
   binding: PreviewTransportBinding;
+  ownerUserId?: string;
   accessId: string;
   expiresAt: number;
 }
@@ -190,7 +195,10 @@ export function registerPreviewTransport(
       );
     }
 
-    const current = await options.resolveBinding(grant.binding.id);
+    const current = await options.resolveBinding(
+      grant.binding.id,
+      grant.ownerUserId,
+    );
 
     if (!sameBinding(grant.binding, current)) {
       grants.delete(token);
@@ -245,10 +253,21 @@ export function registerPreviewTransport(
         "Too many active previews",
         false,
       );
-    const binding = await options.resolveBinding(context.req.param("id"));
+    const ownerUserId = options.resolveOwnerUserId?.(context);
+
+    const binding = await options.resolveBinding(
+      context.req.param("id"),
+      ownerUserId,
+    );
+
     const token = randomBytes(32).toString("base64url");
     const expiresAt = Date.now() + (options.accessTtlMs ?? 30 * 60_000);
-    grants.set(token, { binding, accessId: randomUUID(), expiresAt });
+    grants.set(token, {
+      binding,
+      ...(ownerUserId === undefined ? {} : { ownerUserId }),
+      accessId: randomUUID(),
+      expiresAt,
+    });
     context.header("cache-control", "no-store");
     context.header("referrer-policy", "no-referrer");
 

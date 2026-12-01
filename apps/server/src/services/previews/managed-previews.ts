@@ -82,12 +82,21 @@ export function publicPreview(
   };
 }
 
-export function requirePreview(deps: AppDeps, id: string): ManagedPreviewRow {
+export function requirePreview(
+  deps: AppDeps,
+  id: string,
+  ownerUserId?: string,
+): ManagedPreviewRow {
   const row = getManagedPreview(deps.db, id);
 
   if (!row) throw new ApiError(404, "preview_not_found", "Preview not found");
-  const thread = requirePublicThread(deps.db, row.threadId);
-  const environment = requireReadyEnvironment(deps.db, row.environmentId);
+  const thread = requirePublicThread(deps.db, row.threadId, ownerUserId);
+
+  const environment = requireReadyEnvironment(
+    deps.db,
+    row.environmentId,
+    ownerUserId,
+  );
 
   if (
     thread.projectId !== row.projectId ||
@@ -122,8 +131,9 @@ export function previewLaunch(row: ManagedPreviewRow): ManagedPreviewLaunch {
 export function registerPreview(
   deps: AppDeps,
   payload: PreviewRegisterRequest,
+  ownerUserId?: string,
 ): PreviewBinding {
-  const thread = requirePublicThread(deps.db, payload.threadId);
+  const thread = requirePublicThread(deps.db, payload.threadId, ownerUserId);
 
   if (thread.environmentId === null)
     throw new ApiError(
@@ -131,7 +141,13 @@ export function registerPreview(
       "preview_environment_missing",
       "The source chat needs a workspace",
     );
-  const environment = requireReadyEnvironment(deps.db, thread.environmentId);
+
+  const environment = requireReadyEnvironment(
+    deps.db,
+    thread.environmentId,
+    ownerUserId,
+  );
+
   const target = requireWorkspaceCommandTarget(environment);
   const { url, endpoint } = parseEndpoint(payload.url);
 
@@ -192,11 +208,18 @@ export function registerPreview(
 export function listPreviews(
   deps: AppDeps,
   threadId: string,
+  ownerUserId?: string,
 ): PreviewListResponse {
-  const thread = requirePublicThread(deps.db, threadId);
+  const thread = requirePublicThread(deps.db, threadId, ownerUserId);
 
   if (thread.environmentId === null) return { previews: [], sourceHost: null };
-  const environment = requireReadyEnvironment(deps.db, thread.environmentId);
+
+  const environment = requireReadyEnvironment(
+    deps.db,
+    thread.environmentId,
+    ownerUserId,
+  );
+
   const host = getHost(deps.db, environment.hostId);
 
   return {
@@ -212,8 +235,9 @@ const pendingStatus = new Map<string, Promise<PreviewStatus>>();
 export async function previewStatus(
   deps: AppDeps,
   id: string,
+  ownerUserId?: string,
 ): Promise<PreviewStatus> {
-  const row = requirePreview(deps, id);
+  const row = requirePreview(deps, id, ownerUserId);
 
   try {
     requireConnectedHostSession(deps, row.hostId);
@@ -254,7 +278,9 @@ export async function restartPreview(
   id: string,
   requestId: string,
   actingThreadId: string | null,
+  ownerUserId?: string,
 ): Promise<PreviewStatus> {
+  requirePreview(deps, id, ownerUserId);
   const key = `${deps.config.dataDir}:${id}:${requestId}`;
   const now = Date.now();
 
@@ -270,7 +296,7 @@ export async function restartPreview(
       "preview_restart_busy",
       "Too many preview requests are still pending",
     );
-  const promise = restartPreviewOnce(deps, id, actingThreadId);
+  const promise = restartPreviewOnce(deps, id, actingThreadId, ownerUserId);
   restartRequests.set(key, { promise, expiresAt: now + 60000 });
 
   return promise;
@@ -287,8 +313,9 @@ async function restartPreviewOnce(
   deps: AppDeps,
   id: string,
   actingThreadId: string | null,
+  ownerUserId?: string,
 ): Promise<PreviewStatus> {
-  const row = requirePreview(deps, id);
+  const row = requirePreview(deps, id, ownerUserId);
 
   const target = requireWorkspaceCommandTarget(
     requireReadyEnvironment(deps.db, row.environmentId),
@@ -340,8 +367,9 @@ function requireNoPreviewRestart(deps: AppDeps, id: string): void {
 export async function removePreview(
   deps: AppDeps,
   id: string,
+  ownerUserId?: string,
 ): Promise<{ ok: true }> {
-  const row = requirePreview(deps, id);
+  const row = requirePreview(deps, id, ownerUserId);
 
   requireNoPreviewRestart(deps, row.id);
   requireConnectedHostSession(deps, row.hostId);

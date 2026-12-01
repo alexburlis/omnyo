@@ -343,14 +343,18 @@ describe("event sources registered by plugins", () => {
       const chat = await waitingChat(world, ["tracker:T-3"]);
 
       const report = (pluginId: string) =>
-        harness.app.request("/api/v1/inbox/events", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            [INBOX_CALLER_PLUGIN_HEADER]: pluginId,
+        harness.app.request(
+          "/api/v1/inbox/events",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              [INBOX_CALLER_PLUGIN_HEADER]: pluginId,
+            },
+            body: JSON.stringify({ key: "tracker:T-3", result: "T-3 closed." }),
           },
-          body: JSON.stringify({ key: "tracker:T-3", result: "T-3 closed." }),
-        });
+          { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+        );
 
       expect((await report("someone-else")).status).toBe(403);
 

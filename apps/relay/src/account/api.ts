@@ -39,6 +39,7 @@ import {
 
 export type AccountRevocation =
   | { kind: "machine"; id: string; userId: string }
+  | { kind: "server-member"; serverId: string; userId: string }
   | {
       kind: "server";
       id: string;
@@ -50,9 +51,23 @@ export interface Deps {
   db: ConnectDb;
   appUrl: string;
   serverUrlTemplate: string;
+  allowedGitHubUserIds?: ReadonlySet<string> | null | undefined;
   closeTunnel: (routingKey: string) => Promise<void>;
   recordRevocation: (revocation: AccountRevocation) => void | Promise<void>;
   tunnelConnected: TunnelConnectedLookup | null;
+}
+
+async function isAllowedToCreateServer(
+  deps: Pick<Deps, "db" | "allowedGitHubUserIds">,
+  userId: string,
+): Promise<boolean> {
+  if (deps.allowedGitHubUserIds == null) return true;
+
+  const row = await deps.db.get<{ githubId: string } | undefined>(
+    sql`SELECT account_id AS githubId FROM account WHERE user_id = ${userId} AND provider_id = 'github' ORDER BY created_at LIMIT 1`,
+  );
+
+  return row !== undefined && deps.allowedGitHubUserIds.has(row.githubId);
 }
 
 export function resolveServerUrlTemplate(
@@ -105,7 +120,10 @@ export async function findProfile(
 export async function findServerByCredential(
   db: ConnectDb,
   credential: string,
-): Promise<{ id: string; userId: string; createdAt: number } | undefined> {
+): Promise<
+  | { id: string; userId: string; subdomain: string; createdAt: number }
+  | undefined
+> {
   const resolved = await resolveServerCredential(db, credential);
 
   if (!resolved || (await isAccountSuspended(db, resolved.userId))) {
@@ -115,6 +133,7 @@ export async function findServerByCredential(
   return {
     id: resolved.server.id,
     userId: resolved.userId,
+    subdomain: resolved.server.subdomain,
     createdAt: resolved.server.createdAt.getTime(),
   };
 }
@@ -318,10 +337,19 @@ export interface ServerSummary {
   serverUrl: string;
 }
 
+export interface MemberServerSummary {
+  id: string;
+  subdomain: string;
+  name: string;
+  online: boolean;
+  serverUrl: string;
+}
+
 export interface AccountState {
   handle: string | null;
   suggestedHandle: string | null;
   servers: ServerSummary[];
+  memberServers?: MemberServerSummary[];
   appUrl: string;
   serverUrlTemplate: string;
   githubLogin: string | null;
@@ -497,6 +525,54 @@ export async function getAccountState(
     })
     .sort((left, right) => left.createdAt - right.createdAt);
 
+  const memberRows = await db.all<{
+    id: string;
+    subdomain: string;
+    name: string;
+    lastSeenAt: number | null;
+    credentialHash: string | null;
+    revokedAt: number | null;
+  }>(
+    sql`SELECT s.id, s.subdomain, s.name, s.last_seen_at AS lastSeenAt, s.credential_hash AS credentialHash, s.revoked_at AS revokedAt
+        FROM server_member sm
+        INNER JOIN server s ON s.id = sm.server_id
+        WHERE sm.user_id = ${userId} AND sm.revoked_at IS NULL AND s.revoked_at IS NULL
+        ORDER BY sm.joined_at, s.id`,
+  );
+
+  const memberServers: MemberServerSummary[] = await Promise.all(
+    memberRows.map(async (row) => {
+      const connected = row.credentialHash != null && row.revokedAt == null;
+
+      const tunnelConnected =
+        deps.tunnelConnected === null
+          ? null
+          : await deps.tunnelConnected(row.subdomain);
+
+      const online =
+        connected &&
+        isLive({
+          lastSeenMs: row.lastSeenAt,
+          now,
+          offlineAfterMs: SERVER_OFFLINE_AFTER_MS,
+          tunnelConnected,
+        });
+
+      const trimmedName = row.name.trim();
+
+      return {
+        id: row.id,
+        subdomain: row.subdomain,
+        name:
+          trimmedName !== "" && trimmedName !== "default"
+            ? trimmedName
+            : row.subdomain,
+        online,
+        serverUrl: serverUrlForLabel(row.subdomain, serverUrlTemplate),
+      };
+    }),
+  );
+
   if (!prof) {
     return {
       handle: null,
@@ -507,6 +583,7 @@ export async function getAccountState(
       ),
       machines,
       servers: [],
+      memberServers,
       ...base,
     };
   }
@@ -524,6 +601,7 @@ export async function getAccountState(
     suggestedHandle: null,
     machines,
     servers,
+    memberServers,
     ...base,
   };
 }
@@ -784,6 +862,7 @@ export async function suggestAvailableHandle(
 }
 
 type ClaimError =
+  | "not-allowed"
   | "already-claimed"
   | "taken"
   | "label-limit"
@@ -798,6 +877,11 @@ export async function claimHandle(
   rawHandle: string,
 ): Promise<{ ok: true; handle: string } | { error: ClaimError }> {
   const { db } = deps;
+
+  if (!(await isAllowedToCreateServer(deps, userId))) {
+    return { error: "not-allowed" };
+  }
+
   const existing = await findProfile(db, userId);
 
   if (existing) return { error: "already-claimed" };
@@ -855,6 +939,11 @@ export async function createServer(
   options: { reclaimRetired: boolean } = { reclaimRetired: true },
 ): Promise<{ ok: true; server: ServerSummary } | { error: CreateServerError }> {
   const { db, serverUrlTemplate } = deps;
+
+  if (!(await isAllowedToCreateServer(deps, userId))) {
+    return { error: "not-allowed" };
+  }
+
   const prof = await findProfile(db, userId);
 
   if (!prof) return { error: "no-handle" };
@@ -1038,6 +1127,59 @@ async function createMachineCode(
   };
 }
 
+export async function createMachineCodeForMember(
+  deps: Deps,
+  srv: { id: string; userId: string; subdomain: string },
+  targetUserId: string,
+): Promise<
+  | { code: string; expiresInMs: number; serverUrl: string }
+  | { error: string; status: number }
+> {
+  const { db, serverUrlTemplate } = deps;
+
+  if (await isAccountSuspended(db, targetUserId)) {
+    return { error: "suspended", status: 403 };
+  }
+
+  const memberRow =
+    targetUserId === srv.userId
+      ? { present: 1 }
+      : await db.get<{ present: number } | undefined>(
+          sql`SELECT 1 AS present FROM server_member WHERE server_id = ${srv.id} AND user_id = ${targetUserId} AND revoked_at IS NULL LIMIT 1`,
+        );
+
+  if (memberRow === undefined) {
+    return { error: "not-a-member", status: 403 };
+  }
+
+  if (!(await hasMachineCapacity(db, targetUserId))) {
+    return { error: "machine-limit", status: 409 };
+  }
+
+  if (!(await hasMachineCodeCapacity(db, targetUserId))) {
+    return { error: "too-many-codes", status: 429 };
+  }
+
+  if (
+    !(await hasPairingAllowance(db, targetUserId)) ||
+    !(await serverHasPairingAllowance(db, srv.id))
+  ) {
+    return { error: "pairing-limit", status: 429 };
+  }
+
+  const code = await insertConnectCode(db, {
+    userId: targetUserId,
+    serverId: srv.id,
+    purpose: "machine-pair",
+  });
+
+  return {
+    code,
+    expiresInMs: CONNECT_CODE_TTL_MS,
+    serverUrl: serverUrlForLabel(srv.subdomain, serverUrlTemplate),
+  };
+}
+
 export async function createMachineCodeForServerCredential(
   deps: Deps,
   credential: string,
@@ -1102,8 +1244,11 @@ export async function listMachinesForServerCredential(
     createdAt: number;
   }>(sql`SELECT m.id, m.name, m.last_seen_at AS lastSeenAt, m.created_at AS createdAt
     FROM machine m LEFT JOIN relay_machine_server b ON b.machine_id = m.id
-    WHERE m.user_id = ${owner.userId} AND m.revoked_at IS NULL
-      AND (b.server_id = ${owner.id} OR (b.server_id IS NULL AND m.created_at >= ${owner.createdAt}))
+    WHERE m.revoked_at IS NULL
+      AND (
+        b.server_id = ${owner.id}
+        OR (m.user_id = ${owner.userId} AND b.server_id IS NULL AND m.created_at >= ${owner.createdAt})
+      )
     ORDER BY m.created_at, m.id`);
 
   return { devices };
@@ -1124,16 +1269,20 @@ export async function revokeMachineForServerCredential(
 
   if (
     device === undefined ||
-    !deviceBelongsToServer(toDeviceIdentity(device), {
-      serverId: srv.id,
-      userId: srv.userId,
-      createdAt: srv.createdAt,
-    })
+    !deviceBelongsToServer(
+      toDeviceIdentity(device),
+      {
+        serverId: srv.id,
+        userId: srv.userId,
+        createdAt: srv.createdAt,
+      },
+      deps.db,
+    )
   ) {
     return { error: "not-found", status: 404 };
   }
 
-  const result = await revokeMachine(deps, srv.userId, machineId);
+  const result = await revokeMachine(deps, device.user_id, machineId);
 
   return "error" in result
     ? {
@@ -1227,11 +1376,12 @@ export async function removeServer(
     return { error: "connected" };
   }
 
-  const bound = await db.all<{ machine_id: string }>(
-    sql`SELECT b.machine_id AS machine_id FROM relay_machine_server b JOIN machine m ON m.id = b.machine_id WHERE b.server_id = ${srv.id} AND m.revoked_at IS NULL`,
+  const bound = await db.all<{ machine_id: string; user_id: string }>(
+    sql`SELECT b.machine_id AS machine_id, m.user_id AS user_id FROM relay_machine_server b JOIN machine m ON m.id = b.machine_id WHERE b.server_id = ${srv.id} AND m.revoked_at IS NULL`,
   );
 
-  for (const row of bound) await revokeMachine(deps, userId, row.machine_id);
+  for (const row of bound)
+    await revokeMachine(deps, row.user_id, row.machine_id);
 
   await db.delete(server).where(eq(server.id, srv.id)).run();
 
@@ -1338,7 +1488,6 @@ export async function lookupMachineCodeForServerCredential(
       and(
         eq(connectCode.code, code.trim().toUpperCase()),
         eq(connectCode.serverId, srv.id),
-        eq(connectCode.userId, srv.userId),
         eq(connectCode.purpose, "machine-pair"),
       ),
     )
@@ -1350,12 +1499,7 @@ export async function lookupMachineCodeForServerCredential(
   const device = await deps.db
     .select({ id: machine.id })
     .from(machine)
-    .where(
-      and(
-        eq(machine.id, await machineIdForCode(row.userId, row.code)),
-        eq(machine.userId, srv.userId),
-      ),
-    )
+    .where(eq(machine.id, await machineIdForCode(row.userId, row.code)))
     .get();
 
   return { consumed: row.consumedAt !== null, machineId: device?.id ?? null };

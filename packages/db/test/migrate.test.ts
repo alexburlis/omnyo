@@ -34,6 +34,7 @@ import {
   dropTables,
   hasTableColumn,
   listTableColumnNames,
+  rewindMultiUserTeams,
   rewindThreadPruningWork,
   runMigrationSqlFile,
   withDb,
@@ -1585,6 +1586,7 @@ describe("migrate", () => {
     withDb(createConnection(":memory:"), (db) => {
       migrate(db);
       restoreWideExperimentsTable(db);
+      rewindMultiUserTeams(db);
       db.$client.exec(`
         INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj_section_migration', 'Section migration', 1000, 1000);
         INSERT INTO thread_sections (id, name, created_at, updated_at) VALUES ('sec_preserved', 'Release QA', 1000, 1000);
@@ -2555,6 +2557,7 @@ describe("migrate", () => {
   it("seeds the Keep Awake configuration from the legacy preference", () => {
     withDb(createConnection(":memory:"), (db) => {
       migrate(db);
+      rewindMultiUserTeams(db);
       db.$client.exec(`
         CREATE TABLE app_settings (id text PRIMARY KEY NOT NULL, caffeinate integer DEFAULT false NOT NULL, updated_at integer NOT NULL);
         INSERT INTO app_settings (id, caffeinate, updated_at) VALUES ('current', 1, 123);

@@ -8,6 +8,7 @@ import {
   noopNotifier,
   upsertHost,
 } from "../src/index.js";
+import { rewindMultiUserTeams } from "./helpers/rewind.js";
 
 const RETIRE_MIGRATION_WHEN = 1795638421768;
 
@@ -183,6 +184,7 @@ describe("0178_retire_dead_tables_and_callbacks", () => {
         2_000,
       );
 
+      rewindMultiUserTeams(db);
       db.$client
         .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
         .run(RETIRE_MIGRATION_WHEN);

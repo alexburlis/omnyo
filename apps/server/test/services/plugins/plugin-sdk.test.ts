@@ -41,6 +41,7 @@ import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
 import { openSecretVault } from "../../../src/services/secret-storage/index.js";
+import { LOCAL_OWNER_USER_ID } from "../../../src/request-context.js";
 
 const logger = testLogger as unknown as Logger;
 
@@ -1612,6 +1613,137 @@ describe("plugin api.sdk against a running server", () => {
         providerCheckpointId: null,
       });
       await expect(stopPromise).resolves.toEqual({ ok: true });
+    } finally {
+      await server.pluginService.stop();
+      await rm(workDir, { recursive: true, force: true });
+      await server.close();
+    }
+  });
+
+  it("enforces local-binary upload headers, plugin token local auth, and targeted realtime audiences", async () => {
+    const server = await startTestServer();
+    const workDir = await mkdtemp(join(tmpdir(), "omnyo-plugin-auth-aud-"));
+
+    try {
+      server.pluginService.bindSdk({ baseUrl: server.baseUrl });
+
+      const rootDir = await writePlugin(workDir, {
+        name: "omnyo-plugin-binary-auth",
+        serverSource: `export default function plugin() {}`,
+      });
+
+      expect((await server.pluginService.installPath(rootDir)).status).toBe(
+        "running",
+      );
+
+      const api = requireApi(server.pluginService, "binary-auth");
+      api.http.route("POST", "/upload", (context) => context.text("uploaded"), {
+        auth: "local-binary",
+      });
+
+      const missingUploadHeader = await fetch(
+        `${server.baseUrl}/api/v1/plugins/binary-auth/http/upload`,
+        {
+          method: "POST",
+          body: new Uint8Array([1, 2, 3]),
+        },
+      );
+
+      expect(missingUploadHeader.status).toBe(403);
+
+      const withUploadHeader = await fetch(
+        `${server.baseUrl}/api/v1/plugins/binary-auth/http/upload`,
+        {
+          method: "POST",
+          headers: { "x-omnyo-upload": "1" },
+          body: new Uint8Array([1, 2, 3]),
+        },
+      );
+
+      expect(withUploadHeader.status).toBe(200);
+      expect(await withUploadHeader.text()).toBe("uploaded");
+
+      const tokenOk = await fetch(
+        `${server.baseUrl}/api/v1/plugins/binary-auth/token`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        },
+      );
+
+      expect(tokenOk.status).toBe(200);
+      expect(await tokenOk.json()).toMatchObject({
+        ok: true,
+        token: expect.any(String),
+      });
+
+      const tokenCrossOrigin = await fetch(
+        `${server.baseUrl}/api/v1/plugins/binary-auth/token`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://evil.example",
+          },
+          body: "{}",
+        },
+      );
+
+      expect(tokenCrossOrigin.status).toBe(403);
+
+      const ownerMessages: string[] = [];
+      const memberMessages: string[] = [];
+
+      const ownerSocket = {
+        readyState: 1,
+        send: (data: string) => ownerMessages.push(data),
+      } as unknown as Parameters<typeof server.deps.hub.registerClient>[0];
+
+      const memberSocket = {
+        readyState: 1,
+        send: (data: string) => memberMessages.push(data),
+      } as unknown as Parameters<typeof server.deps.hub.registerClient>[0];
+
+      server.deps.hub.registerClient(ownerSocket, {
+        userId: LOCAL_OWNER_USER_ID,
+        role: "owner",
+      });
+      server.deps.hub.registerClient(memberSocket, {
+        userId: "member-1",
+        role: "member",
+      });
+
+      server.deps.hub.notifyPluginSignal(
+        "binary-auth",
+        "ping",
+        { n: 1 },
+        { kind: "users", userIds: [] },
+      );
+      expect(ownerMessages).toHaveLength(0);
+      expect(memberMessages).toHaveLength(0);
+
+      server.deps.hub.notifyPluginSignal(
+        "binary-auth",
+        "ping",
+        { n: 2 },
+        { kind: "owner" },
+      );
+      expect(ownerMessages).toHaveLength(1);
+      expect(memberMessages).toHaveLength(0);
+
+      server.deps.hub.notifyPluginSignal(
+        "binary-auth",
+        "ping",
+        { n: 3 },
+        { kind: "users", userIds: ["member-1"] },
+      );
+      expect(ownerMessages).toHaveLength(1);
+      expect(memberMessages).toHaveLength(1);
+
+      expect(server.deps.hub.getOnlineUserIds()).toEqual(
+        expect.arrayContaining([LOCAL_OWNER_USER_ID, "member-1"]),
+      );
     } finally {
       await server.pluginService.stop();
       await rm(workDir, { recursive: true, force: true });

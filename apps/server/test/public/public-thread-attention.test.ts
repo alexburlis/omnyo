@@ -45,6 +45,7 @@ async function command(
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(value),
     },
+    { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
   );
 
   return { status: response.status, body: await response.json() };

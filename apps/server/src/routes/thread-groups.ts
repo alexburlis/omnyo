@@ -13,6 +13,7 @@ import {
 import type { Hono } from "hono";
 import type { AppDeps } from "../types.js";
 import { ApiError } from "../errors.js";
+import { getRequestPrincipal } from "../request-context.js";
 
 function requireGroupName(name: string): string {
   const normalized = normalizeThreadGroupName(name);
@@ -28,6 +29,22 @@ function throwGroupNotFound(): never {
   throw new ApiError(404, "group_not_found", "Group not found");
 }
 
+export function toPublicThreadGroup(group: {
+  id: string;
+  projectId: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+}) {
+  return {
+    id: group.id,
+    projectId: group.projectId,
+    name: group.name,
+    createdAt: group.createdAt,
+    updatedAt: group.updatedAt,
+  };
+}
+
 export function registerThreadGroupRoutes(app: Hono, deps: AppDeps): void {
   const { del, get, patch, post } = typedRoutes<PublicApiSchema>(app, {
     onValidationError: (msg) => new ApiError(400, "invalid_request", msg),
@@ -37,16 +54,17 @@ export function registerThreadGroupRoutes(app: Hono, deps: AppDeps): void {
 
   get(routes.list, (context, query) =>
     context.json(
-      listThreadGroups(
-        deps.db,
-        query.projectId ? { projectId: query.projectId } : {},
-      ),
+      listThreadGroups(deps.db, {
+        ...(query.projectId ? { projectId: query.projectId } : {}),
+        ownerUserId: getRequestPrincipal(context).userId,
+      }).map(toPublicThreadGroup),
     ),
   );
 
   post(routes.create, (context, payload) => {
     const result = createThreadGroup(deps.db, deps.hub, {
       name: requireGroupName(payload.name),
+      ownerUserId: getRequestPrincipal(context).userId,
       threadIds: payload.threadIds,
     });
 
@@ -67,7 +85,7 @@ export function registerThreadGroupRoutes(app: Hono, deps: AppDeps): void {
     }
 
     return context.json(
-      { group: result.group, threadIds: result.threadIds },
+      { group: toPublicThreadGroup(result.group), threadIds: result.threadIds },
       201,
     );
   });
@@ -76,6 +94,7 @@ export function registerThreadGroupRoutes(app: Hono, deps: AppDeps): void {
     const result = renameThreadGroup(deps.db, deps.hub, {
       id: payload.id,
       name: requireGroupName(payload.name),
+      ownerUserId: getRequestPrincipal(context).userId,
     });
 
     if (!result) throwGroupNotFound();
@@ -84,7 +103,10 @@ export function registerThreadGroupRoutes(app: Hono, deps: AppDeps): void {
   });
 
   del(routes.delete, (context, payload) => {
-    const result = deleteThreadGroup(deps.db, deps.hub, { id: payload.id });
+    const result = deleteThreadGroup(deps.db, deps.hub, {
+      id: payload.id,
+      ownerUserId: getRequestPrincipal(context).userId,
+    });
 
     if (!result) throwGroupNotFound();
 

@@ -1,5 +1,6 @@
 import { updateHost } from "@omnyo/db";
 import { describe, expect, it } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import type { GitHostPullRequest, WorkspaceWorkingTree } from "@omnyo/domain";
 import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
 import {
@@ -147,7 +148,11 @@ describe("workspace read caches on the environment routes", () => {
       );
       expect((await withMergeBase).status).toBe(200);
 
-      harness.hub.notifyEnvironment(environment.id, ["work-status-changed"]);
+      harness.hub.notifyEnvironment(
+        environment.id,
+        ["work-status-changed"],
+        OWNER_AUDIENCE,
+      );
       const fourth = harness.app.request(url);
 
       const refreshedCommand = await waitForQueuedCommandAfter(
@@ -209,7 +214,11 @@ describe("workspace read caches on the environment routes", () => {
         listQueuedCommands(harness, "workspace.pull_request"),
       ).toHaveLength(0);
 
-      harness.hub.notifyEnvironment(environment.id, ["git-refs-changed"]);
+      harness.hub.notifyEnvironment(
+        environment.id,
+        ["git-refs-changed"],
+        OWNER_AUDIENCE,
+      );
       const fourth = harness.app.request(url);
 
       const refreshedCommand = await waitForQueuedCommandAfter(

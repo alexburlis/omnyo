@@ -24,7 +24,8 @@
       "icon": "BellDot"
     },
     "server": "./server.ts",
-    "app": "./app.tsx"
+    "app": "./app.tsx",
+    "multiUser": true
   },
   "keywords": [
     "omnyo-plugin"

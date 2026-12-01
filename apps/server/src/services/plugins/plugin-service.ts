@@ -36,6 +36,7 @@ import {
   type ExperimentalPluginProviderModelNoticeContext,
   type PluginRpcError,
   type ExperimentalPluginRpcCaller,
+  type ExperimentalPluginRpcCallerUser,
 } from "@omnyo/plugin-sdk";
 import {
   enforcePluginCliOutputLimit,
@@ -391,6 +392,7 @@ export interface PluginService {
   ): PluginWireLookup<PluginWebSocketRouteRecord>;
   discoverRpc(query: PluginRpcDiscoveryQuery): PublishedPluginRpcMethod[];
   getRpcHandler(id: string, method: string): PluginWireLookup<PluginRpcHandler>;
+  isMultiUser(id: string): boolean;
   readThreadBootstrap(
     thread: Thread,
     signal?: AbortSignal,
@@ -425,6 +427,7 @@ export interface PluginService {
     input: unknown,
     caller: ExperimentalPluginRpcCaller,
     signal: AbortSignal | null,
+    callerUser?: ExperimentalPluginRpcCallerUser | null,
   ): Promise<
     { ok: true; result: JsonValue } | { ok: false; error: PluginRpcError }
   >;
@@ -990,7 +993,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       changes.push("provider-registrations-changed");
     }
 
-    deps.hub.notifySystem(changes);
+    deps.hub.notifySystem(changes, { kind: "all" });
   }
 
   function compactPath(path: string): string {
@@ -2465,6 +2468,10 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       return wireLookup(id, (plugin) => plugin.handle.rpcHandlers.get(method));
     },
 
+    isMultiUser(id) {
+      return loaded.get(id)?.manifest.multiUser === true;
+    },
+
     readThreadBootstrap(thread, signal) {
       return readPluginThreadBootstrap(
         deps,
@@ -2542,7 +2549,15 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       );
     },
 
-    async invokeRpcHandler(owner, method, handler, input, caller, signal) {
+    async invokeRpcHandler(
+      owner,
+      method,
+      handler,
+      input,
+      caller,
+      signal,
+      callerUser = null,
+    ) {
       const outcome = await invokeWrapped(
         owner,
         `rpc ${method}`,
@@ -2556,6 +2571,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
           const result = await handler.handler(parsedInput, {
             experimental_caller: caller,
+            experimental_callerUser: callerUser,
             experimental_signal: invocationSignal,
           });
 

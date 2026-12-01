@@ -71,6 +71,7 @@ async function createFixture() {
     hold,
     input,
     maintenance,
+    tunnelProofToken: harness.tunnelProofToken,
     async cleanup() {
       setServerMoveFrozen(db, false);
       await plugins.stop();
@@ -274,7 +275,10 @@ describe("server maintenance release", () => {
       await (await fixture.app.request("/api/v1/server/maintenance")).json(),
     );
 
-    const machineHeaders = { "x-omnyo-gate-auth": "machine" };
+    const machineHeaders = {
+      "x-omnyo-gate-auth": "machine",
+      "x-omnyo-tunnel-proof": fixture.tunnelProofToken,
+    };
 
     const denied = await fixture.app.request("/api/v1/server/maintenance", {
       headers: machineHeaders,

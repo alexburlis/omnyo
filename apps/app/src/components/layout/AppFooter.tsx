@@ -49,6 +49,7 @@ import {
   useSidebarWidth,
 } from "@/components/ui/sidebar.js";
 import { useServerConnectionStatus } from "@/hooks/useServerConnectionState";
+import { useTeamMe } from "@/lib/team";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import type { WebSocketConnectionStatus } from "@/lib/ws";
 
@@ -270,6 +271,12 @@ function DesktopAppFooter({
   settingsToggleRoutePath,
 }: AppFooterProps) {
   const isFramed = useIsSidebarFramed();
+  const teamMeQuery = useTeamMe();
+
+  const showOwnerBadges =
+    teamMeQuery.data?.role !== "member" &&
+    !(teamMeQuery.data === undefined && teamMeQuery.isLoading);
+
   const { open: isSidebarOpen } = useSidebar();
   const sidebarWidth = useSidebarWidth();
   const footer = useSidebarFooterState();
@@ -395,10 +402,14 @@ function DesktopAppFooter({
                   onDisclosureCommand={handleUserDisclosureCommand}
                   builtInActions={builtInActions}
                 />
-                <SidebarPluginAttentionGlyph
-                  className={APP_FOOTER_ACTION_CLASS}
-                />
-                <SidebarUpdatesBadge compact />
+                {showOwnerBadges ? (
+                  <>
+                    <SidebarPluginAttentionGlyph
+                      className={APP_FOOTER_ACTION_CLASS}
+                    />
+                    <SidebarUpdatesBadge compact />
+                  </>
+                ) : null}
                 <StatusBarNotificationBell />
               </SidebarMenu>
             </PopoverAnchor>

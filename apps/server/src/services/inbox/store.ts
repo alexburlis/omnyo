@@ -820,14 +820,30 @@ export function insertMove(
     .get();
 }
 
-export function getLatestMove(db: DbQueryConnection): MoveRow | null {
+export function getLatestMove(
+  db: DbQueryConnection,
+  ownerUserId?: string,
+): MoveRow | null {
+  if (ownerUserId === undefined) {
+    return (
+      db
+        .select()
+        .from(threadMoves)
+        .orderBy(desc(threadMoves.createdAt), desc(sql`rowid`))
+        .limit(1)
+        .get() ?? null
+    );
+  }
+
   return (
     db
-      .select()
+      .select({ move: threadMoves })
       .from(threadMoves)
-      .orderBy(desc(threadMoves.createdAt), desc(sql`rowid`))
+      .innerJoin(threads, eq(threads.id, threadMoves.rootThreadId))
+      .where(eq(threads.ownerUserId, ownerUserId))
+      .orderBy(desc(threadMoves.createdAt), desc(sql`thread_moves.rowid`))
       .limit(1)
-      .get() ?? null
+      .get()?.move ?? null
   );
 }
 

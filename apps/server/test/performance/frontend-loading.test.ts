@@ -7,6 +7,7 @@ import { getAppSettings, setAppSettings } from "@omnyo/db";
 import { pluginListResponseSchema } from "@omnyo/server-contract";
 import { redactCredentialText, turnScope } from "@omnyo/domain";
 import { createApp } from "../../src/server.js";
+import { ALL_USERS_AUDIENCE, OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { listBundledPluginRegistrations } from "../../src/services/plugins/builtin-registry.js";
 import { registerHostRpcResponder } from "../helpers/host-rpc.js";
 import { availableModelFixture } from "../helpers/available-models.js";
@@ -280,7 +281,10 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
               },
               validateRegistry: pluginListResponseSchema.parse,
               notifyChanged: () =>
-                harness.deps.hub.notifySystem(["plugins-changed"]),
+                harness.deps.hub.notifySystem(
+                  ["plugins-changed"],
+                  ALL_USERS_AUDIENCE,
+                ),
             }),
           );
           completed = true;
@@ -1030,7 +1034,11 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
               type: "item/agentMessage/delta",
               data: { itemId: "heavy-answer", delta: ` tail-${step}.\n` },
             });
-            harness.deps.hub.notifyThread(heavy.thread.id, ["events-appended"]);
+            harness.deps.hub.notifyThread(
+              heavy.thread.id,
+              ["events-appended"],
+              OWNER_AUDIENCE,
+            );
             await page.waitForFunction(
               (expected: string) => {
                 const paragraphs = document.querySelectorAll(

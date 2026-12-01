@@ -678,6 +678,7 @@ describe("threads", () => {
       expect(spy.notifyThread).toHaveBeenCalledWith(
         thread.id,
         ["pin-state-changed"],
+        { kind: "owner" },
         { projectId: project.id },
       );
 
@@ -1148,6 +1149,7 @@ describe("threads", () => {
     expect(spy.notifyThread).toHaveBeenCalledWith(
       thread.id,
       ["title-changed"],
+      { kind: "owner" },
       { projectId: project.id },
     );
   });
@@ -1333,6 +1335,7 @@ describe("threads", () => {
     expect(spy.notifyThread).toHaveBeenCalledWith(
       childThread.id,
       ["parent-changed"],
+      { kind: "owner" },
       { projectId: project.id },
     );
   });
@@ -1365,6 +1368,7 @@ describe("threads", () => {
     expect(spy.notifyThread).toHaveBeenCalledWith(
       thread.id,
       ["environment-changed"],
+      { kind: "owner" },
       { projectId: project.id },
     );
   });

@@ -17,6 +17,7 @@ import {
 } from "@omnyo/server-contract";
 import type { WorkSessionDeps } from "../types.js";
 import { ApiError } from "../errors.js";
+import { audienceForThread } from "../ws/audience.js";
 import {
   requirePublicThread,
   requireNonDestroyedHostWithStatus,
@@ -187,7 +188,11 @@ export function persistDesktopBrowserTab(
     expectedRevision: stored?.revision ?? 0,
     tabsJson: JSON.stringify(parsed),
   });
-  deps.hub.notifyThread(scope.threadId, ["tabs-changed"]);
+  deps.hub.notifyThread(
+    scope.threadId,
+    ["tabs-changed"],
+    audienceForThread(deps.db, scope.threadId),
+  );
 }
 
 export function removeDesktopBrowserTab(
@@ -209,7 +214,11 @@ export function removeDesktopBrowserTab(
     expectedRevision: stored.revision,
     tabsJson: JSON.stringify(filtered),
   });
-  deps.hub.notifyThread(scope.threadId, ["tabs-changed"]);
+  deps.hub.notifyThread(
+    scope.threadId,
+    ["tabs-changed"],
+    audienceForThread(deps.db, scope.threadId),
+  );
 }
 
 export async function listDesktopBrowserInstances(
@@ -676,7 +685,11 @@ export async function syncDesktopBrowserTabs(
       expectedRevision: stored?.revision ?? 0,
       tabsJson,
     });
-    deps.hub.notifyThread(scope.threadId, ["tabs-changed"]);
+    deps.hub.notifyThread(
+      scope.threadId,
+      ["tabs-changed"],
+      audienceForThread(deps.db, scope.threadId),
+    );
   }
 
   if (!claimedByOtherWindow) return;
@@ -736,7 +749,11 @@ export async function syncDesktopBrowserTabs(
         expectedRevision: stored.revision,
         tabsJson: JSON.stringify(threadTabsSchema.parse(next)),
       });
-      deps.hub.notifyThread(scope.threadId, ["tabs-changed"]);
+      deps.hub.notifyThread(
+        scope.threadId,
+        ["tabs-changed"],
+        audienceForThread(deps.db, scope.threadId),
+      );
     }
 
     await Promise.all(

@@ -187,6 +187,7 @@ const OMNYO_PLUGIN_API_KEYS = [
   "experimental_environments",
   "experimental_machines",
   "experimental_serverAccess",
+  "experimental_team",
   "experimental_eventSources",
   "experimental_secrets",
   "experimental_reportError",
@@ -226,6 +227,7 @@ void _assertAllSettingTypesListed;
 
 const HTTP_AUTH_MODES = [
   "local",
+  "local-binary",
   "token",
   "none",
 ] as const satisfies readonly PluginHttpAuthMode[];
@@ -508,6 +510,9 @@ const NAV_PANEL_REGISTRATION_FIELDS = [
   "icon",
   "path",
   "component",
+  "experimental_railPlacement",
+  "experimental_useBadge",
+  "experimental_sidebar",
   "fixedTabs",
   "experimental_sidebarAccessory",
   "headerContent",

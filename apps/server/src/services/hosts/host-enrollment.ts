@@ -6,6 +6,7 @@ type HostEnrollmentDeps = Pick<AppDeps, "db" | "machineAuth">;
 interface IssueHostEnrollKeyArgs {
   enrollSource: "loopback" | "public-multi-machine";
   hostId?: string;
+  ownerUserId?: string;
 }
 
 export async function issueHostEnrollKey(
@@ -17,6 +18,9 @@ export async function issueHostEnrollKey(
   const enrollKey = await deps.machineAuth.issueHostEnrollKey({
     enrollSource: args.enrollSource,
     hostId,
+    ...(args.ownerUserId === undefined
+      ? {}
+      : { ownerUserId: args.ownerUserId }),
   });
 
   return { enrollKey, hostId };

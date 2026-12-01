@@ -1,8 +1,10 @@
 import { emitPluginTerminalInput } from "../plugins/plugin-thread-events.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { resolveHostEnvironment } from "../hosts/host-environment.js";
 import { randomUUID } from "node:crypto";
 import {
   createTerminalSession,
+  getHost,
   getSessionById,
   getTerminalSession,
   countTerminalSessions,
@@ -39,6 +41,7 @@ import type {
 import { ApiError } from "../../errors.js";
 import type { AppDeps, ServerLogger } from "../../types.js";
 import { assertUsableHostId } from "../hosts/primary-host.js";
+import { assertHostAllowsExecutionForUser } from "../threads/thread-host-admission.js";
 import {
   requireConnectedHostSession,
   requireEnvironment,
@@ -208,16 +211,19 @@ interface HandleBrowserTerminalMessageArgs {
 }
 
 interface SendTerminalInputArgs {
+  ownerUserId?: string;
   payload: TerminalInputRequest;
   terminalId: string;
 }
 
 interface ResizeTerminalArgs {
+  ownerUserId?: string;
   payload: TerminalResizeRequest;
   terminalId: string;
 }
 
 interface ReadTerminalOutputArgs {
+  ownerUserId?: string;
   query: TerminalOutputQuery;
   terminalId: string;
 }
@@ -288,14 +294,17 @@ interface TerminalSessionLifecycleOptions {
 }
 
 interface ListTerminalsArgs {
+  ownerUserId?: string;
   query: TerminalListQuery;
 }
 
 interface CreateTerminalArgs {
+  ownerUserId?: string;
   payload: CreateTerminalRequest;
 }
 
 interface GetTerminalArgs {
+  ownerUserId?: string;
   terminalId: string;
 }
 
@@ -307,6 +316,7 @@ interface TerminalCreatePayload {
 }
 
 interface CreateTerminalForTargetArgs {
+  ownerUserId?: string;
   payload: TerminalCreatePayload;
   target: TerminalLaunchTarget;
   threadId: string | null;
@@ -314,16 +324,19 @@ interface CreateTerminalForTargetArgs {
 }
 
 interface RenameTerminalArgs {
+  ownerUserId?: string;
   payload: UpdateTerminalRequest;
   terminalId: string;
 }
 
 interface CloseTerminalArgs {
+  ownerUserId?: string;
   payload: CloseTerminalRequest;
   terminalId: string;
 }
 
 interface RestartTerminalArgs {
+  ownerUserId?: string;
   terminalId: string;
 }
 
@@ -678,10 +691,10 @@ export class TerminalSessionLifecycle {
   }
 
   listTerminals(args: ListTerminalsArgs): TerminalSession[] {
-    const { query } = args;
+    const { query, ownerUserId } = args;
 
     if (query.threadId !== undefined) {
-      requirePublicThread(this.options.db, query.threadId);
+      requirePublicThread(this.options.db, query.threadId, ownerUserId);
 
       return listTerminalSessions(this.options.db, {
         scope: { kind: "thread", threadId: query.threadId },
@@ -690,7 +703,7 @@ export class TerminalSessionLifecycle {
     }
 
     if (query.environmentId !== undefined) {
-      requireEnvironment(this.options.db, query.environmentId);
+      requireEnvironment(this.options.db, query.environmentId, ownerUserId);
 
       return listTerminalSessions(this.options.db, {
         scope: {
@@ -713,7 +726,7 @@ export class TerminalSessionLifecycle {
         db: this.options.db,
         hub: this.options.hub,
       },
-      { hostId },
+      { hostId, ownerUserId },
     );
 
     return listTerminalSessions(this.options.db, {
@@ -730,10 +743,17 @@ export class TerminalSessionLifecycle {
       .map(toTerminalSession);
   }
 
-  getTerminal(args: GetTerminalArgs): TerminalSession {
-    const session = getTerminalById(this.options.db, args.terminalId);
+  private requireOwnedTerminalSession(
+    terminalId: string,
+    ownerUserId?: string,
+  ): TerminalSessionRow {
+    const session = getTerminalById(this.options.db, terminalId);
 
-    if (!session) {
+    if (
+      !session ||
+      (ownerUserId !== undefined &&
+        getHost(this.options.db, session.hostId)?.ownerUserId !== ownerUserId)
+    ) {
       throw new ApiError(
         404,
         "terminal_not_found",
@@ -741,19 +761,33 @@ export class TerminalSessionLifecycle {
       );
     }
 
-    return toTerminalSession(session);
+    return session;
+  }
+
+  getTerminal(args: GetTerminalArgs): TerminalSession {
+    return toTerminalSession(
+      this.requireOwnedTerminalSession(args.terminalId, args.ownerUserId),
+    );
   }
 
   async createTerminal(args: CreateTerminalArgs): Promise<TerminalSession> {
     const { target } = args.payload;
-    const existingSessionCount = this.countExistingSessionsForTarget(target);
+
+    const existingSessionCount = this.countExistingSessionsForTarget(
+      target,
+      args.ownerUserId,
+    );
 
     const launchTarget =
       target.kind === "thread"
-        ? this.resolveThreadTerminalCreateTarget(target.threadId)
+        ? this.resolveThreadTerminalCreateTarget(
+            target.threadId,
+            args.ownerUserId,
+          )
         : target;
 
     return this.createTerminalForTarget({
+      ownerUserId: args.ownerUserId,
       payload: args.payload,
       target: launchTarget,
       threadId: target.kind === "thread" ? target.threadId : null,
@@ -761,10 +795,17 @@ export class TerminalSessionLifecycle {
     });
   }
 
-  private countExistingSessionsForTarget(target: TerminalCreateTarget): number {
+  private countExistingSessionsForTarget(
+    target: TerminalCreateTarget,
+    ownerUserId?: string,
+  ): number {
     switch (target.kind) {
       case "thread": {
-        const thread = requirePublicThread(this.options.db, target.threadId);
+        const thread = requirePublicThread(
+          this.options.db,
+          target.threadId,
+          ownerUserId,
+        );
 
         return countTerminalSessions(this.options.db, {
           scope: { kind: "thread", threadId: thread.id },
@@ -773,6 +814,8 @@ export class TerminalSessionLifecycle {
       }
 
       case "environment":
+        requireEnvironment(this.options.db, target.environmentId, ownerUserId);
+
         return countTerminalSessions(this.options.db, {
           scope: {
             environmentId: target.environmentId,
@@ -781,6 +824,15 @@ export class TerminalSessionLifecycle {
           visible: false,
         });
       case "host_path":
+        assertUsableHostId(
+          {
+            config: this.options.config,
+            db: this.options.db,
+            hub: this.options.hub,
+          },
+          { hostId: target.hostId, ownerUserId },
+        );
+
         return countTerminalSessions(this.options.db, {
           scope: { kind: "host-path", hostId: target.hostId, cwd: target.cwd },
           visible: true,
@@ -790,8 +842,9 @@ export class TerminalSessionLifecycle {
 
   private resolveThreadTerminalCreateTarget(
     threadId: string,
+    ownerUserId?: string,
   ): TerminalLaunchTarget {
-    const thread = requirePublicThread(this.options.db, threadId);
+    const thread = requirePublicThread(this.options.db, threadId, ownerUserId);
 
     if (!thread.environmentId) {
       throwThreadEnvironmentUnavailable(
@@ -805,11 +858,22 @@ export class TerminalSessionLifecycle {
   private async createTerminalForTarget(
     args: CreateTerminalForTargetArgs,
   ): Promise<TerminalSession> {
-    const launchTarget = this.resolveTerminalLaunchTarget(args.target);
+    const launchTarget = this.resolveTerminalLaunchTarget(
+      args.target,
+      args.ownerUserId,
+    );
+
+    if (args.ownerUserId !== undefined) {
+      assertHostAllowsExecutionForUser(this.options, {
+        hostId: launchTarget.hostId,
+        ownerUserId: args.ownerUserId,
+      });
+    }
 
     const daemonSession = requireConnectedHostSession(
       this.options,
       launchTarget.hostId,
+      args.ownerUserId,
     );
 
     const start = args.payload.start ?? DEFAULT_TERMINAL_START;
@@ -996,12 +1060,14 @@ export class TerminalSessionLifecycle {
 
   private resolveTerminalLaunchTarget(
     target: TerminalLaunchTarget,
+    ownerUserId?: string,
   ): ResolvedTerminalLaunchTarget {
     switch (target.kind) {
       case "environment": {
         const environment = requireReadyEnvironment(
           this.options.db,
           target.environmentId,
+          ownerUserId,
         );
 
         const workspaceTarget = requireWorkspaceCommandTarget(environment);
@@ -1025,7 +1091,7 @@ export class TerminalSessionLifecycle {
             db: this.options.db,
             hub: this.options.hub,
           },
-          { hostId: target.hostId },
+          { hostId: target.hostId, ownerUserId },
         );
 
         return {
@@ -1041,6 +1107,8 @@ export class TerminalSessionLifecycle {
   }
 
   renameTerminal(args: RenameTerminalArgs): TerminalSession {
+    this.requireOwnedTerminalSession(args.terminalId, args.ownerUserId);
+
     const renamed = updateTerminalById(this.options.db, args.terminalId, {
       kind: "title",
       title: args.payload.title,
@@ -1065,10 +1133,11 @@ export class TerminalSessionLifecycle {
   }
 
   async restartTerminal(args: RestartTerminalArgs): Promise<TerminalSession> {
+    this.requireOwnedTerminalSession(args.terminalId, args.ownerUserId);
     const pending = this.pendingRestarts.claim({ rpcKey: args.terminalId });
 
     if (pending.created) {
-      void this.restartTerminalOnce(args.terminalId).then(
+      void this.restartTerminalOnce(args.terminalId, args.ownerUserId).then(
         (session) => this.pendingRestarts.settle(args.terminalId, session),
         (error) =>
           this.pendingRestarts.fail(
@@ -1083,18 +1152,12 @@ export class TerminalSessionLifecycle {
 
   private async restartTerminalOnce(
     terminalId: string,
+    ownerUserId?: string,
   ): Promise<TerminalSession> {
-    const current = getTerminalById(this.options.db, terminalId);
-
-    if (!current) {
-      throw new ApiError(
-        404,
-        "terminal_not_found",
-        "Terminal session not found",
-      );
-    }
+    const current = this.requireOwnedTerminalSession(terminalId, ownerUserId);
 
     const replacement = await this.createTerminal({
+      ownerUserId,
       payload: {
         cols: current.cols,
         rows: current.rows,
@@ -1141,15 +1204,10 @@ export class TerminalSessionLifecycle {
   }
 
   async closeTerminal(args: CloseTerminalArgs): Promise<TerminalSession> {
-    const current = getTerminalById(this.options.db, args.terminalId);
-
-    if (!current) {
-      throw new ApiError(
-        404,
-        "terminal_not_found",
-        "Terminal session not found",
-      );
-    }
+    const current = this.requireOwnedTerminalSession(
+      args.terminalId,
+      args.ownerUserId,
+    );
 
     return this.closeTerminalSession({
       current,
@@ -1245,15 +1303,10 @@ export class TerminalSessionLifecycle {
   }
 
   sendTerminalInput(args: SendTerminalInputArgs): TerminalSession {
-    const current = getTerminalById(this.options.db, args.terminalId);
-
-    if (!current) {
-      throw new ApiError(
-        404,
-        "terminal_not_found",
-        "Terminal session not found",
-      );
-    }
+    const current = this.requireOwnedTerminalSession(
+      args.terminalId,
+      args.ownerUserId,
+    );
 
     if (!isRunningBrowserTerminalSession(current)) {
       throw new ApiError(
@@ -1300,15 +1353,10 @@ export class TerminalSessionLifecycle {
   }
 
   resizeTerminal(args: ResizeTerminalArgs): TerminalSession {
-    const current = getTerminalById(this.options.db, args.terminalId);
-
-    if (!current) {
-      throw new ApiError(
-        404,
-        "terminal_not_found",
-        "Terminal session not found",
-      );
-    }
+    const current = this.requireOwnedTerminalSession(
+      args.terminalId,
+      args.ownerUserId,
+    );
 
     if (!isRunningBrowserTerminalSession(current)) {
       throw new ApiError(
@@ -1360,15 +1408,10 @@ export class TerminalSessionLifecycle {
   async readTerminalOutput(
     args: ReadTerminalOutputArgs,
   ): Promise<TerminalOutputResponse> {
-    const current = getTerminalById(this.options.db, args.terminalId);
-
-    if (!current) {
-      throw new ApiError(
-        404,
-        "terminal_not_found",
-        "Terminal session not found",
-      );
-    }
+    const current = this.requireOwnedTerminalSession(
+      args.terminalId,
+      args.ownerUserId,
+    );
 
     if (isRunningBrowserTerminalSession(current)) {
       return this.readRunningTerminalOutput({
@@ -2538,7 +2581,11 @@ export class TerminalSessionLifecycle {
     session: Pick<TerminalSessionRow, "threadId">,
   ): void {
     if (session.threadId !== null) {
-      this.options.hub.notifyThread(session.threadId, ["terminals-changed"]);
+      this.options.hub.notifyThread(
+        session.threadId,
+        ["terminals-changed"],
+        audienceForThread(this.options.db, session.threadId),
+      );
     }
   }
 }

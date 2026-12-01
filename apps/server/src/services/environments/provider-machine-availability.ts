@@ -2,6 +2,7 @@ import { getProjectSourceByHost } from "@omnyo/db";
 import { isLocalPathProjectSource } from "@omnyo/domain";
 import type { SystemEnvironmentProvider } from "@omnyo/server-contract";
 import type { WorkSessionDeps } from "../../types.js";
+import { audienceForHost } from "../../ws/audience.js";
 import {
   getNonDestroyedHostWithStatus,
   listPublicHostsWithStatus,
@@ -36,12 +37,12 @@ export function invalidateEnvironmentProviderMachineAvailability(): void {
 export function environmentProviderMachineAvailability(
   deps: WorkSessionDeps,
   record: PluginEnvironmentProviderRecord,
-  query: { projectId: string; hostId?: string },
+  query: { projectId: string; hostId?: string; ownerUserId?: string },
 ): Record<string, Availability | null> {
   const hosts =
     query.hostId === undefined
-      ? listPublicHostsWithStatus(deps)
-      : [getNonDestroyedHostWithStatus(deps, query.hostId)];
+      ? listPublicHostsWithStatus(deps, { ownerUserId: query.ownerUserId })
+      : [getNonDestroyedHostWithStatus(deps, query.hostId, query.ownerUserId)];
 
   const result: Record<string, Availability | null> = {};
 
@@ -52,6 +53,7 @@ export function environmentProviderMachineAvailability(
       !environmentProviderMatchesContext(deps, record, {
         projectId: query.projectId,
         hostId: host.id,
+        ownerUserId: query.ownerUserId,
       })
     ) {
       continue;
@@ -108,7 +110,10 @@ function peekMachineAvailability(
       next.checkedAt = Date.now();
 
       if (changed) {
-        deps.hub.notifySystem(["environment-availability-changed"]);
+        deps.hub.notifySystem(
+          ["environment-availability-changed"],
+          audienceForHost(deps.db, args.hostId),
+        );
       }
     })
     .catch((error: unknown) => {

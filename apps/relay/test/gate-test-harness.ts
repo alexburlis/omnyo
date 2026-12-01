@@ -109,12 +109,15 @@ export async function echoOrigin(
   });
 }
 
+import { teamServerUpdateRequiredResponse } from "../src/tunnel/offline.js";
+import { PROTOCOL_VERSION } from "@omnyo/tunnel-contract";
+
 export class FakeTunnels implements TunnelRegistry {
   readonly attachments: TunnelAttachment[] = [];
   readonly httpRequests: TunnelHttpRequest[] = [];
   readonly wsRequests: TunnelWsRequest[] = [];
   readonly closed: Array<{ routingKey: string; reason: string }> = [];
-  readonly connected = new Set<string>();
+  readonly connected = new Map<string, number>();
   readonly boundVisitors = new Map<string, Set<WebSocket>>();
   readonly canceledWs: string[] = [];
   origin: OriginHandler = echoOrigin;
@@ -122,11 +125,11 @@ export class FakeTunnels implements TunnelRegistry {
 
   attach(attachment: TunnelAttachment): void {
     this.attachments.push(attachment);
-    this.connected.add(attachment.routingKey);
+    this.connected.set(attachment.routingKey, attachment.protocolVersion);
   }
 
-  connect(routingKey: string): void {
-    this.connected.add(routingKey);
+  connect(routingKey: string, protocolVersion = PROTOCOL_VERSION): void {
+    this.connected.set(routingKey, protocolVersion);
   }
 
   has(routingKey: string): boolean {
@@ -134,11 +137,20 @@ export class FakeTunnels implements TunnelRegistry {
   }
 
   async openHttpStream(request: TunnelHttpRequest): Promise<Response> {
-    if (!this.connected.has(request.routingKey)) {
+    const version = this.connected.get(request.routingKey);
+
+    if (version === undefined) {
       return new Response("offline\n", {
         status: 503,
         headers: { [TUNNEL_OFFLINE_HEADER]: "1" },
       });
+    }
+
+    if (
+      request.minProtocolVersion !== undefined &&
+      version < request.minProtocolVersion
+    ) {
+      return teamServerUpdateRequiredResponse(request.headers);
     }
 
     this.httpRequests.push(request);
@@ -147,13 +159,25 @@ export class FakeTunnels implements TunnelRegistry {
   }
 
   async openWsStream(request: TunnelWsRequest): Promise<TunnelWsOpenResult> {
-    if (!this.connected.has(request.routingKey)) {
+    const version = this.connected.get(request.routingKey);
+
+    if (version === undefined) {
       return {
         kind: "refused",
         response: new Response("offline\n", {
           status: 503,
           headers: { [TUNNEL_OFFLINE_HEADER]: "1" },
         }),
+      };
+    }
+
+    if (
+      request.minProtocolVersion !== undefined &&
+      version < request.minProtocolVersion
+    ) {
+      return {
+        kind: "refused",
+        response: teamServerUpdateRequiredResponse(request.headers),
       };
     }
 
@@ -197,7 +221,7 @@ export class FakeTunnels implements TunnelRegistry {
   }
 
   closeAll(): void {
-    for (const key of [...this.connected]) this.close(key, "closing");
+    for (const key of [...this.connected.keys()]) this.close(key, "closing");
   }
 
   stats() {

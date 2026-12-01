@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { createOmnyoSdk } from "@omnyo/sdk/core";
@@ -765,7 +766,11 @@ describe("GET /threads/:id/timeline?afterSequence (row-patch delta)", () => {
           "UPDATE events SET data = ? WHERE thread_id = ? AND sequence = 1",
         )
         .run(JSON.stringify({ text: "after compaction" }), thread.id);
-      harness.deps.hub.notifyThread(thread.id, ["history-compacted"]);
+      harness.deps.hub.notifyThread(
+        thread.id,
+        ["history-compacted"],
+        OWNER_AUDIENCE,
+      );
 
       const firstViewer = await getTimeline(harness, thread.id, before.maxSeq);
       const secondViewer = await getTimeline(harness, thread.id, before.maxSeq);

@@ -68,9 +68,9 @@ describe("environments", () => {
     updateHost(db, notifier, host.id, { destroyedAt: 1 });
 
     expect(vi.mocked(notifier.notifyEnvironment).mock.calls).toEqual([
-      [environment.id, ["status-changed"]],
-      [environment.id, ["status-changed"]],
-      [environment.id, ["status-changed"]],
+      [environment.id, ["status-changed"], { kind: "owner" }],
+      [environment.id, ["status-changed"], { kind: "owner" }],
+      [environment.id, ["status-changed"], { kind: "owner" }],
     ]);
   });
 
@@ -126,10 +126,11 @@ describe("environments", () => {
         teardownStatus: "removed",
         updatedAt: 25_000,
       });
-      expect(notifier.notifyEnvironment).toHaveBeenCalledWith(environment.id, [
-        "metadata-changed",
-        "status-changed",
-      ]);
+      expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
+        environment.id,
+        ["metadata-changed", "status-changed"],
+        { kind: "owner" },
+      );
     }
   });
 
@@ -224,9 +225,11 @@ describe("environments", () => {
     });
 
     expect(updated?.mergeBaseBranch).toBe("release");
-    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(environment.id, [
-      "metadata-changed",
-    ]);
+    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
+      environment.id,
+      ["metadata-changed"],
+      { kind: "owner" },
+    );
   });
 
   it("emits metadata-changed when environment name changes", () => {
@@ -246,9 +249,11 @@ describe("environments", () => {
     });
 
     expect(updated?.name).toBe("Review workspace");
-    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(environment.id, [
-      "metadata-changed",
-    ]);
+    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
+      environment.id,
+      ["metadata-changed"],
+      { kind: "owner" },
+    );
   });
 
   it("does not emit metadata-changed when merge base branch is unchanged", () => {
@@ -326,9 +331,11 @@ describe("environments", () => {
       branchName: "omnyo/test",
       defaultBranch: "main",
     });
-    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(environment.id, [
-      "metadata-changed",
-    ]);
+    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
+      environment.id,
+      ["metadata-changed"],
+      { kind: "owner" },
+    );
   });
 
   it("records the current branch observed for an environment", () => {
@@ -361,9 +368,11 @@ describe("environments", () => {
       baseBranch: null,
       mergeBaseBranch: null,
     });
-    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(environment.id, [
-      "metadata-changed",
-    ]);
+    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
+      environment.id,
+      ["metadata-changed"],
+      { kind: "owner" },
+    );
   });
 
   it("clears the current branch when a detached checkout is observed", () => {
@@ -393,9 +402,11 @@ describe("environments", () => {
       branchName: null,
       defaultBranch: "main",
     });
-    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(environment.id, [
-      "metadata-changed",
-    ]);
+    expect(notifier.notifyEnvironment).toHaveBeenCalledWith(
+      environment.id,
+      ["metadata-changed"],
+      { kind: "owner" },
+    );
   });
 
   it("lists loaded environments that no longer belong to the host as live records", () => {

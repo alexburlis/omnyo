@@ -1,4 +1,14 @@
 export {
+  ALL_USERS_AUDIENCE,
+  OWNER_AUDIENCE,
+  audienceForEnvironment,
+  audienceForHost,
+  audienceForProject,
+  audienceForThread,
+  audienceForUser,
+} from "./audience.js";
+
+export {
   createProject,
   ensurePersonalProject,
   findOrCreateProjectByLocalPathSource,
@@ -181,6 +191,7 @@ export {
 export { getStoredThreadTabs, replaceStoredThreadTabs } from "./thread-tabs.js";
 
 export {
+  DEFAULT_UI_PREFERENCES_USER_ID,
   getStoredUiPreferenceDefault,
   listStoredUiPreferenceDefaults,
   listStoredUiPreferences,
@@ -188,6 +199,24 @@ export {
   replaceStoredUiPreference,
   type StoredUiPreference,
 } from "./ui-preferences.js";
+
+export {
+  LOCAL_OWNER_USER_ID,
+  deleteTeamMember,
+  ensureLocalOwnerTeamMember,
+  getTeamMember,
+  getUserPreferences,
+  getWorkspaceSettings,
+  hasNonOwnerTeamMembers,
+  listTeamMembers,
+  syncRelayTeamRoster,
+  updateTeamMemberSelf,
+  upsertTeamMember,
+  upsertUserPreferences,
+  upsertWorkspaceName,
+  userHasExecutionHost,
+  type TeamMemberRow,
+} from "./team.js";
 
 export { getExperiments, setExperiments } from "./experiments.js";
 

@@ -15,6 +15,7 @@ import type {
   HostDaemonSessionCloseReason,
 } from "@omnyo/host-daemon-contract";
 import { HOST_RECONNECT_GRACE_MS, LEASE_TIMEOUT_MS } from "../constants.js";
+import { audienceForHost, OWNER_AUDIENCE } from "../ws/audience.js";
 import type {
   AppDeps,
   LoggedPendingInteractionWorkSessionDeps,
@@ -256,7 +257,11 @@ function handleDaemonSessionLost(
         return;
       }
 
-      deps.hub.notifyHost(session.hostId, ["host-disconnected"]);
+      deps.hub.notifyHost(
+        session.hostId,
+        ["host-disconnected"],
+        audienceForHost(deps.db, session.hostId),
+      );
       notifyHostThreadRuntimeStatusChanged(deps, session.hostId);
     },
   );
@@ -308,8 +313,10 @@ export function settleRemovedHostWork(
   });
   settleDanglingBackgroundTasks(deps, { hostId: args.hostId });
 
+  const hostAudience = audienceForHost(deps.db, args.hostId);
+
   for (const threadId of listHostThreadIds(deps.db, { hostId: args.hostId })) {
-    deps.hub.notifyThread(threadId, ["environment-changed"]);
+    deps.hub.notifyThread(threadId, ["environment-changed"], hostAudience);
   }
 }
 
@@ -376,11 +383,13 @@ function notifyHostThreadRuntimeStatusChanged(
     threads: activeThreads,
   });
 
+  const hostAudience = audienceForHost(deps.db, hostId);
+
   for (const [threadId, metadata] of metadataByThreadId) {
-    deps.hub.notifyThread(threadId, ["status-changed"], metadata);
+    deps.hub.notifyThread(threadId, ["status-changed"], hostAudience, metadata);
   }
 
-  deps.hub.notifySystem(["app-update-changed"]);
+  deps.hub.notifySystem(["app-update-changed"], OWNER_AUDIENCE);
 }
 
 function interruptPendingInteractionsForHostThreads(

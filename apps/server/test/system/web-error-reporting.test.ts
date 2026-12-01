@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setAppSettings, getAppSettings } from "@omnyo/db";
 import { describe, expect, it } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { withTestHarness } from "../helpers/test-app.js";
 
 const privateOrigin = "https://private-fixture.example";
@@ -121,7 +122,7 @@ describe("same-origin browser diagnostics relay", () => {
           ...getAppSettings(harness.db),
           crashReportsEnabled: false,
         });
-        harness.hub.notifySystem(["config-changed"]);
+        harness.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
         const declined = await harness.app.request(
           "/api/v1/system/web-errors",

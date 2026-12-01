@@ -84,6 +84,7 @@ function NotificationDelivery() {
 
         return true;
       },
+      (routePath) => navigate.experimental_navigateToPath?.(routePath),
     );
 
     let disposed = false;

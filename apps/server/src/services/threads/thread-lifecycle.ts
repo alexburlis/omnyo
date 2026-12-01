@@ -1,5 +1,6 @@
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
 import { advanceEnvironmentProvisioning } from "../environments/environment-engine.js";
+import { audienceForThread, audienceForUser } from "../../ws/audience.js";
 import { z } from "zod";
 import { revokeThreadDesktopBrowserControl } from "../desktop-browsers.js";
 import {
@@ -660,10 +661,17 @@ function appendProvisioningInterruptedEventInTransaction(
     status: "cancelled",
     entries: [buildProvisioningStoppedEntry()],
   });
-  deps.hub.notifyThread(thread.id, ["events-appended"], {
-    timelineSequence: getLatestThreadSequence(deps.db, { threadId: thread.id }),
-    eventTypes: ["system/thread-provisioning"],
-  });
+  deps.hub.notifyThread(
+    thread.id,
+    ["events-appended"],
+    audienceForThread(deps.db, thread.id),
+    {
+      timelineSequence: getLatestThreadSequence(deps.db, {
+        threadId: thread.id,
+      }),
+      eventTypes: ["system/thread-provisioning"],
+    },
+  );
 }
 
 function appendThreadInterruptedEventIfMissingInTransaction(
@@ -678,12 +686,17 @@ function appendThreadInterruptedEventIfMissingInTransaction(
     threadId: args.threadId,
     reason: args.reason,
   });
-  deps.hub.notifyThread(args.threadId, ["events-appended"], {
-    timelineSequence: getLatestThreadSequence(deps.db, {
-      threadId: args.threadId,
-    }),
-    eventTypes: ["system/thread/interrupted"],
-  });
+  deps.hub.notifyThread(
+    args.threadId,
+    ["events-appended"],
+    audienceForThread(deps.db, args.threadId),
+    {
+      timelineSequence: getLatestThreadSequence(deps.db, {
+        threadId: args.threadId,
+      }),
+      eventTypes: ["system/thread/interrupted"],
+    },
+  );
 
   return true;
 }
@@ -702,14 +715,16 @@ function markThreadStoppingWithEventInTransaction(
     return false;
   }
 
-  deps.hub.notifyThread(args.threadId, ["status-changed"]);
+  const threadAudience = audienceForUser(outcome.thread.ownerUserId);
+
+  deps.hub.notifyThread(args.threadId, ["status-changed"], threadAudience);
 
   if (!interruptionAlreadyAppended) {
     appendThreadInterruptedEventInTransaction(deps.db, {
       threadId: args.threadId,
       reason: args.reason,
     });
-    deps.hub.notifyThread(args.threadId, ["events-appended"], {
+    deps.hub.notifyThread(args.threadId, ["events-appended"], threadAudience, {
       timelineSequence: getLatestThreadSequence(deps.db, {
         threadId: args.threadId,
       }),
@@ -1029,7 +1044,11 @@ function settleThreadCommandFailure(
         { requestId: args.command.requestId },
         Date.now(),
       );
-    args.deps.hub.notifyThread(thread.id, ["status-changed"]);
+    args.deps.hub.notifyThread(
+      thread.id,
+      ["status-changed"],
+      audienceForThread(args.deps.db, thread.id),
+    );
   }
 
   if (isParentNotifiableChildThread(thread)) {
@@ -1102,7 +1121,11 @@ export function settleThreadStartCommandResult(
     });
 
     if (outcome.applied) {
-      args.deps.hub.notifyThread(currentThread.id, ["status-changed"]);
+      args.deps.hub.notifyThread(
+        currentThread.id,
+        ["status-changed"],
+        audienceForUser(currentThread.ownerUserId),
+      );
 
       if (shouldAutoSendQueuedMessagesAfterThreadStart(args.command)) {
         postCommitActions.push({
@@ -1408,10 +1431,15 @@ function settleStoppedThreadUpdateWork(
   }
 
   if (eventTypes.size > 0)
-    deps.hub.notifyThread(threadId, ["events-appended"], {
-      timelineSequence: getLatestThreadSequence(deps.db, { threadId }),
-      eventTypes: [...eventTypes],
-    });
+    deps.hub.notifyThread(
+      threadId,
+      ["events-appended"],
+      audienceForThread(deps.db, threadId),
+      {
+        timelineSequence: getLatestThreadSequence(deps.db, { threadId }),
+        eventTypes: [...eventTypes],
+      },
+    );
 }
 
 export function settleThreadStorageDeleteCommandResult(
@@ -1689,10 +1717,15 @@ function dispatchThreadStartFromRequest(
   );
 
   if (result.completedProvisionSequence !== null) {
-    deps.hub.notifyThread(args.threadId, ["events-appended"], {
-      timelineSequence: result.completedProvisionSequence,
-      eventTypes: ["system/thread-provisioning"],
-    });
+    deps.hub.notifyThread(
+      args.threadId,
+      ["events-appended"],
+      audienceForThread(deps.db, args.threadId),
+      {
+        timelineSequence: result.completedProvisionSequence,
+        eventTypes: ["system/thread-provisioning"],
+      },
+    );
   }
 
   return result;
@@ -2285,17 +2318,26 @@ async function stopThreadExplicitly(
         );
 
   if (appended?.interrupted)
-    deps.hub.notifyThread(thread.id, ["events-appended"], {
-      timelineSequence: getLatestThreadSequence(deps.db, {
-        threadId: thread.id,
-      }),
-      eventTypes: ["system/thread/interrupted"],
-    });
+    deps.hub.notifyThread(
+      thread.id,
+      ["events-appended"],
+      audienceForThread(deps.db, thread.id),
+      {
+        timelineSequence: getLatestThreadSequence(deps.db, {
+          threadId: thread.id,
+        }),
+        eventTypes: ["system/thread/interrupted"],
+      },
+    );
 
   const continuationId = appended?.continuationId ?? null;
 
   if (continuationId !== null)
-    deps.hub.notifyThread(thread.id, ["queue-changed"]);
+    deps.hub.notifyThread(
+      thread.id,
+      ["queue-changed"],
+      audienceForThread(deps.db, thread.id),
+    );
 
   await revokeThreadDesktopBrowserControl(deps, thread.id);
 
@@ -2549,12 +2591,17 @@ function interruptActiveTurnForThreadInTransaction(
     eventTypes.push("system/thread/interrupted");
   }
 
-  deps.hub.notifyThread(args.threadId, ["events-appended", "status-changed"], {
-    timelineSequence: getLatestThreadSequence(deps.db, {
-      threadId: args.threadId,
-    }),
-    eventTypes,
-  });
+  deps.hub.notifyThread(
+    args.threadId,
+    ["events-appended", "status-changed"],
+    audienceForThread(deps.db, args.threadId),
+    {
+      timelineSequence: getLatestThreadSequence(deps.db, {
+        threadId: args.threadId,
+      }),
+      eventTypes,
+    },
+  );
 
   return appendedThreadInterruptedEvent;
 }
@@ -2692,9 +2739,12 @@ function interruptActiveThreads(
     }
 
     const thread = getThread(deps.db, result.threadId);
+    const threadAudience = audienceForUser(thread?.ownerUserId);
+
     deps.hub.notifyThread(
       result.threadId,
       ["events-appended", "status-changed"],
+      threadAudience,
       {
         timelineSequence: getLatestThreadSequence(deps.db, {
           threadId: result.threadId,
@@ -2705,7 +2755,7 @@ function interruptActiveThreads(
     );
 
     if (result.continuationQueued) {
-      deps.hub.notifyThread(result.threadId, ["queue-changed"]);
+      deps.hub.notifyThread(result.threadId, ["queue-changed"], threadAudience);
       requestQueuedMessageDispatch(deps, {
         kind: "thread-ready",
         threadId: result.threadId,
@@ -3025,7 +3075,11 @@ export function finalizeStoppedThreadInTransaction(
       });
 
       if (outcome.applied) {
-        deps.hub.notifyThread(currentThread.id, ["status-changed"]);
+        deps.hub.notifyThread(
+          currentThread.id,
+          ["status-changed"],
+          audienceForUser(currentThread.ownerUserId),
+        );
       }
     }
   } else if (isPreStartThreadStatus(currentThread.status)) {
@@ -3035,7 +3089,11 @@ export function finalizeStoppedThreadInTransaction(
     });
 
     if (outcome.applied) {
-      deps.hub.notifyThread(currentThread.id, ["status-changed"]);
+      deps.hub.notifyThread(
+        currentThread.id,
+        ["status-changed"],
+        audienceForUser(currentThread.ownerUserId),
+      );
     }
   }
 

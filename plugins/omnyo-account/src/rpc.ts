@@ -60,13 +60,25 @@ function assertClientCaller(caller: { kind: string }, method: string): void {
   }
 }
 
+function assertOwnerClientCaller(
+  caller: { kind: string },
+  callerUser: { userId: string; role: "owner" | "member" } | null | undefined,
+  method: string,
+): void {
+  assertClientCaller(caller, method);
+
+  if (callerUser?.role === "member") {
+    throw new Error(`omnyo-account/${method} requires owner privileges`);
+  }
+}
+
 export function registerAccountRpc(args: {
   api: Pick<PluginApi, "rpc">;
   account: AccountService;
   logins: LinkLogins;
   baseUrls: BaseUrlPolicy;
 }): void {
-  const { api: api, account, logins, baseUrls } = args;
+  const { api, account, logins, baseUrls } = args;
   api.rpc.register(
     accountRpcContract,
     {
@@ -109,14 +121,22 @@ export function registerAccountRpc(args: {
       return account.confirmRefusedCredential(input.credential);
     },
     "login.start": (input, context) => {
-      assertClientCaller(context.experimental_caller, "login.start");
+      assertOwnerClientCaller(
+        context.experimental_caller,
+        context.experimental_callerUser,
+        "login.start",
+      );
 
       return rethrowCoded(() =>
         logins.start(resolveBaseUrl(input.baseUrl, baseUrls)),
       );
     },
     "login.poll": (input, context) => {
-      assertClientCaller(context.experimental_caller, "login.poll");
+      assertOwnerClientCaller(
+        context.experimental_caller,
+        context.experimental_callerUser,
+        "login.poll",
+      );
 
       return {
         login: logins.view(input.loginId),
@@ -124,11 +144,19 @@ export function registerAccountRpc(args: {
       };
     },
     "login.cancel": (input, context) => {
-      assertClientCaller(context.experimental_caller, "login.cancel");
+      assertOwnerClientCaller(
+        context.experimental_caller,
+        context.experimental_callerUser,
+        "login.cancel",
+      );
 
       return { login: logins.cancel(input.loginId) };
     },
     redeemCode: (input, context) => {
+      if (context.experimental_callerUser?.role === "member") {
+        throw new Error("omnyo-account/redeemCode requires owner privileges");
+      }
+
       if (
         context.experimental_caller.kind !== "client" &&
         !isConnectPlugin(context.experimental_caller)
@@ -141,7 +169,11 @@ export function registerAccountRpc(args: {
       );
     },
     signOut: (_input, context) => {
-      assertClientCaller(context.experimental_caller, "signOut");
+      assertOwnerClientCaller(
+        context.experimental_caller,
+        context.experimental_callerUser,
+        "signOut",
+      );
 
       return logins.signOut();
     },

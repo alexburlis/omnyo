@@ -1,6 +1,7 @@
 import { getAppSettings } from "@omnyo/db";
 import { providerCliInstallEventSchema } from "@omnyo/host-daemon-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { audienceForHost } from "../../ws/audience.js";
 import { getProviderInstallations } from "./provider-installations.js";
 import { resolveBridgeLaunchForProviderId } from "./provider-bridge-launch.js";
 import {
@@ -105,7 +106,10 @@ export function beginProviderCliStartup(
       release();
 
       if (hosts.get(hostId) === pending) hosts.delete(hostId);
-      deps.hub.notifySystem(["config-changed"]);
+      deps.hub.notifySystem(
+        ["config-changed"],
+        audienceForHost(deps.db, hostId),
+      );
       requestQueuedMessageDispatch(deps, { hostId, kind: "host-connected" });
       requestQueuedMessageDispatch(deps, {
         kind: "idle-recovery",

@@ -14,6 +14,7 @@ import type {
   LoggedPendingInteractionWorkSessionDeps,
 } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForHost } from "../../ws/audience.js";
 import {
   SERVER_MOVE_FROZEN_RETRY_MS,
   isServerMoveFrozen,
@@ -103,7 +104,11 @@ export async function maintainMachine(
       "Preserving this machine. Active turns will be interrupted and open terminals closed before the filesystem is saved.",
     suspendRetryAt: null,
   });
-  deps.hub.notifyHost(hostId, ["host-disconnected"]);
+  deps.hub.notifyHost(
+    hostId,
+    ["host-disconnected"],
+    audienceForHost(deps.db, hostId),
+  );
 
   try {
     const drainDeadline = { db: deps.db, timeoutMs: 5 * 60_000 };
@@ -218,7 +223,11 @@ export async function maintainMachine(
     updateHost(deps.db, deps.hub, hostId, {
       statusMessage: "Saving the filesystem before terminating compute.",
     });
-    deps.hub.notifyHost(hostId, ["host-disconnected"]);
+    deps.hub.notifyHost(
+      hostId,
+      ["host-disconnected"],
+      audienceForHost(deps.db, hostId),
+    );
     await save();
     updateHost(deps.db, deps.hub, hostId, {
       statusMessage: null,
@@ -246,7 +255,11 @@ export async function maintainMachine(
       statusMessage: cancelled ? null : `Machine suspension failed: ${message}`,
       suspendRetryAt: cancelled ? null : Date.now() + RETRY_MS,
     });
-    deps.hub.notifyHost(hostId, ["host-disconnected"]);
+    deps.hub.notifyHost(
+      hostId,
+      ["host-disconnected"],
+      audienceForHost(deps.db, hostId),
+    );
     throw error;
   } finally {
     pauses.delete(hostId);

@@ -12,10 +12,12 @@ const SUBSCRIPTION_KEY_PREFIX = "subscription:";
 export interface PushSubscriptionStore {
   add(
     input: AddPushSubscriptionInput,
+    userId?: string,
   ): Promise<{ id: string; created: boolean }>;
-  list(): Promise<PushSubscription[]>;
-  listSummaries(): Promise<PushSubscriptionSummary[]>;
-  remove(id: string): Promise<boolean>;
+  list(userIds?: readonly string[]): Promise<PushSubscription[]>;
+  listSummaries(userId?: string): Promise<PushSubscriptionSummary[]>;
+  remove(id: string, userId?: string): Promise<boolean>;
+  removeAllForUser(userId: string): Promise<number>;
 }
 
 export function createPushSubscriptionStore(
@@ -62,12 +64,14 @@ export function createPushSubscriptionStore(
   }
 
   return {
-    add(input) {
+    add(input, userId = "local-owner") {
       return mutate(async () => {
         const subscriptions = await readAll();
 
         const existing = subscriptions.find(
-          (subscription) => subscription.expoPushToken === input.expoPushToken,
+          (subscription) =>
+            subscription.userId === userId &&
+            subscription.expoPushToken === input.expoPushToken,
         );
 
         const timestamp = now();
@@ -75,6 +79,7 @@ export function createPushSubscriptionStore(
         if (existing) {
           const updated: PushSubscription = {
             ...existing,
+            userId,
             deviceLabel: input.deviceLabel,
             platform: input.platform,
             lastSeenAt: Math.max(timestamp, existing.lastSeenAt),
@@ -92,6 +97,7 @@ export function createPushSubscriptionStore(
 
         const created: PushSubscription = {
           id,
+          userId,
           expoPushToken: input.expoPushToken,
           platform: input.platform,
           deviceLabel: input.deviceLabel,
@@ -104,30 +110,54 @@ export function createPushSubscriptionStore(
         return { id, created: true };
       });
     },
-    async list() {
+    async list(userIds) {
       await mutationQueue;
 
-      return readAll();
+      const all = await readAll();
+
+      if (userIds === undefined) return all;
+      const allowed = new Set(userIds);
+
+      return all.filter((subscription) => allowed.has(subscription.userId));
     },
-    async listSummaries() {
+    async listSummaries(userId = "local-owner") {
       await mutationQueue;
-      const subscriptions = await readAll();
+
+      const subscriptions = (await readAll()).filter(
+        (subscription) => subscription.userId === userId,
+      );
 
       return subscriptions.map(({ expoPushToken, ...subscription }) => ({
         ...subscription,
         tokenSuffix: expoPushToken.slice(-6),
       }));
     },
-    remove(id) {
+    remove(id, userId = "local-owner") {
       return mutate(async () => {
         const existing = (await readAll()).some(
-          (subscription) => subscription.id === id,
+          (subscription) =>
+            subscription.id === id && subscription.userId === userId,
         );
 
         if (!existing) return false;
         await api.storage.kv.delete(`${SUBSCRIPTION_KEY_PREFIX}${id}`);
 
         return true;
+      });
+    },
+    removeAllForUser(userId) {
+      return mutate(async () => {
+        const matching = (await readAll()).filter(
+          (subscription) => subscription.userId === userId,
+        );
+
+        for (const subscription of matching) {
+          await api.storage.kv.delete(
+            `${SUBSCRIPTION_KEY_PREFIX}${subscription.id}`,
+          );
+        }
+
+        return matching.length;
       });
     },
   };

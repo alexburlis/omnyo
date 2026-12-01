@@ -712,6 +712,9 @@ export const REALTIME_SYSTEM_CHANGE_REGISTRY = {
     dirty: [dirtyAppUpdateStatusQueries],
   },
   "web-generation-changed": { dirty: [] },
+  "team-changed": {
+    dirty: [dirtyTeamQueries],
+  },
 } satisfies SystemChangeRegistry;
 
 type ThreadChangeFlushPriority = "debounced" | "immediate";
@@ -1483,7 +1486,7 @@ function dirtyAllThreadStorageQueries(): QueryKey[] {
 }
 
 function dirtyHostAvailabilityQueries(): QueryKey[] {
-  return [hostsQueryKey(), allHostQueryKeyPrefix()];
+  return [hostsQueryKey(), allHostQueryKeyPrefix(), ["team", "me"]];
 }
 
 function invalidateWithoutCanceling(
@@ -1516,6 +1519,14 @@ function dirtyUiPreferencesQueries({
   queryClient,
 }: RealtimeDirtyContext): void {
   invalidateWithoutCanceling(queryClient, [uiPreferencesQueryKey()]);
+}
+
+function dirtyTeamQueries({ queryClient }: RealtimeDirtyContext): void {
+  invalidateWithoutCanceling(queryClient, [["team"]]);
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("omnyo:team-changed"));
+  }
 }
 
 function dirtyServerMoveStatusQueries(): QueryKey[] {

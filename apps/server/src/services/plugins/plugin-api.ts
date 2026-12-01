@@ -30,7 +30,9 @@ import {
   deletePluginKvValue,
   getPluginKvValue,
   getHost,
+  getThread,
   listPluginKvKeys,
+  listTeamMembers,
   setPluginKvValue,
   type DbConnection,
 } from "@omnyo/db";
@@ -55,8 +57,9 @@ import type {
   PluginHookName,
   PluginEvents,
   PluginHttp,
-  PluginHttpAuthMode,
   PluginHttpHandler,
+  PluginHttpRouteAuthMode,
+  PluginWebSocketAuthMode,
   PluginHosts,
   PluginKvStorage,
   PluginLogger,
@@ -75,6 +78,7 @@ import type {
   ExperimentalPluginWebSocketHandler,
   PluginProviders,
   PluginRealtime,
+  PluginRealtimePublishOptions,
   PluginRpc,
   PluginSecrets,
   PluginServerApi,
@@ -187,13 +191,13 @@ type PluginThreadEventHandlers = {
 export interface PluginHttpRouteRecord {
   method: string;
   path: string;
-  auth: PluginHttpAuthMode;
+  auth: PluginHttpRouteAuthMode;
   handler: PluginHttpHandler;
 }
 
 export interface PluginWebSocketRouteRecord {
   path: string;
-  auth: PluginHttpAuthMode;
+  auth: PluginWebSocketAuthMode;
   handler: ExperimentalPluginWebSocketHandler;
   active: boolean;
   sockets: Set<ExperimentalPluginWebSocket>;
@@ -610,7 +614,11 @@ export function createPluginApi(options: {
   getLoopbackBaseUrl: () => string | undefined;
 
   rpcCaller: PluginRpcCallerCredential;
-  publishSignal: (channel: string, payload: unknown) => void;
+  publishSignal: (
+    channel: string,
+    payload: unknown,
+    options?: PluginRealtimePublishOptions,
+  ) => void;
   settingsChanged: () => void;
   reportNeedsConfiguration: (message: string) => void;
   isAgentToolNameTaken: (name: string) => string | undefined;
@@ -1051,9 +1059,13 @@ export function createPluginApi(options: {
   };
 
   const realtime: PluginRealtime = {
-    publish(channel, payload) {
+    publish(channel, payload, options) {
       assertLive();
-      publishSignal(channel, normalizeRealtimePayload(channel, payload));
+      publishSignal(
+        channel,
+        normalizeRealtimePayload(channel, payload),
+        options,
+      );
     },
   };
 
@@ -1689,6 +1701,25 @@ export function createPluginApi(options: {
     status,
     server,
     hosts,
+    experimental_team: {
+      listMembers() {
+        assertLive();
+
+        return listTeamMembers(options.db).map((row) => ({
+          userId: row.userId,
+          role: row.role,
+          displayName: row.displayName,
+          handle: row.handle,
+          avatarUrl: row.avatarUrl,
+          githubLogin: row.githubLogin,
+        }));
+      },
+      getThreadOwnerUserId(threadId) {
+        assertLive();
+
+        return getThread(options.db, threadId)?.ownerUserId ?? null;
+      },
+    },
     experimental_aiServices,
     get sdk(): PluginSdk {
       assertLive();

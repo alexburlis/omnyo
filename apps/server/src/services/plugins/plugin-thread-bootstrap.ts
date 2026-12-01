@@ -33,6 +33,7 @@ export async function readPluginThreadBootstrap(
                   : { threadId: thread.id },
                 { kind: "client" },
                 signal ?? null,
+                null,
               ).then((outcome) => {
                 if (!handler.dispatchReadiness)
                   return { pluginId, method, outcome };

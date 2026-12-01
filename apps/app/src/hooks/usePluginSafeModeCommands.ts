@@ -10,11 +10,15 @@ import {
   usePluginSafeMode,
 } from "@/hooks/queries/plugin-settings-queries";
 
-export function usePluginSafeModeCommands(): void {
+export function usePluginSafeModeCommands(options?: {
+  enabled?: boolean;
+}): void {
+  const enabledCommand = options?.enabled ?? true;
   const queryClient = useQueryClient();
-  const safeMode = usePluginSafeMode().data;
+  const safeMode = usePluginSafeMode({ enabled: enabledCommand }).data;
 
   function run(enabled: boolean): boolean {
+    if (!enabledCommand) return false;
     void setPluginSafeMode(fetch, enabled)
       .then(
         (result) => {

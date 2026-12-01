@@ -3,6 +3,7 @@ import { readPrimaryHostIdFromDataDir } from "../hosts/primary-host.js";
 import { requestQueuedMachineReadiness } from "../threads/queued-message-dispatch.js";
 import { and, desc, eq } from "drizzle-orm";
 import {
+  LOCAL_OWNER_USER_ID,
   createHostId,
   hostDaemonSessions,
   hosts,
@@ -10,6 +11,11 @@ import {
 } from "@omnyo/db";
 import { handleHostRemoved } from "../../internal/session-owner-side-effects.js";
 import type { WorkSessionDeps } from "../../types.js";
+import {
+  audienceForEnvironment,
+  audienceForHost,
+  audienceForUser,
+} from "../../ws/audience.js";
 import { maintainMachine } from "./lifecycle.js";
 import { serverAccess } from "./server-access.js";
 import { randomUUID } from "node:crypto";
@@ -201,7 +207,11 @@ function createReporter(
       updateHost(deps.db, deps.hub, owner.id, {
         statusMessage: text.slice(0, 500),
       });
-      deps.hub.notifyHost(owner.id, ["host-connected"]);
+      deps.hub.notifyHost(
+        owner.id,
+        ["host-connected"],
+        audienceForUser(current.ownerUserId),
+      );
     },
     log: (text) => {
       const current = getHost(deps.db, owner.id);
@@ -212,7 +222,11 @@ function createReporter(
           current.pendingLog + (text.endsWith("\n") ? text : `${text}\n`)
         ).slice(-16_384),
       });
-      deps.hub.notifyHost(owner.id, ["host-connected"]);
+      deps.hub.notifyHost(
+        owner.id,
+        ["host-connected"],
+        audienceForUser(current.ownerUserId),
+      );
     },
   };
 }
@@ -239,7 +253,11 @@ function lifecycleReporter(
       updateHost(deps.db, deps.hub, hostId, {
         statusMessage: text.slice(0, 500),
       });
-      deps.hub.notifyHost(hostId, ["host-connected"]);
+      deps.hub.notifyHost(
+        hostId,
+        ["host-connected"],
+        audienceForUser(current.ownerUserId),
+      );
     },
     log: (text) => {
       deps.logger.info({ hostId }, text.slice(-16_384));
@@ -360,7 +378,11 @@ async function runCreate(
       statusMessage: null,
       teardownStatus: null,
     });
-    deps.hub.notifyHost(host.id, ["host-connected"]);
+    deps.hub.notifyHost(
+      host.id,
+      ["host-connected"],
+      audienceForUser(host.ownerUserId),
+    );
   } catch (error) {
     const current = getHost(deps.db, host.id);
 
@@ -536,16 +558,19 @@ export function askMachineLaunch(
   args: {
     key: string;
     lifetime: "thread" | "standalone";
+    ownerUserId?: string;
     record: PluginMachineProviderRecord;
     inputs: JsonValue | null;
   },
 ): MachineLaunchDecision {
   const now = Date.now();
+  const ownerUserId = args.ownerUserId ?? LOCAL_OWNER_USER_ID;
   let row = getNonDestroyedHostByLaunchKey(deps.db, args.key);
 
   if (
     row !== null &&
-    (row.machineProviderId !== args.record.provider.id ||
+    (row.ownerUserId !== ownerUserId ||
+      row.machineProviderId !== args.record.provider.id ||
       (row.phase === "creating" &&
         JSON.stringify(row.inputs) !== JSON.stringify(args.inputs)))
   ) {
@@ -614,11 +639,12 @@ export function askMachineLaunch(
         resource: null,
         statusMessage: `Creating ${args.record.provider.displayName}…`,
         pendingLog: "",
+        ownerUserId,
         createdAt: now,
         updatedAt: now,
       })
       .run();
-    deps.hub.notifyHost(id, ["host-connected"]);
+    deps.hub.notifyHost(id, ["host-connected"], audienceForHost(deps.db, id));
     row = getHost(deps.db, id)!;
     startCreate(deps, args.record, row);
   } else if (row.phase === "creating") {
@@ -655,6 +681,7 @@ export async function submitMachine(
     key?: string;
     machineProviderId: string;
     inputs: JsonValue | null;
+    ownerUserId?: string;
   },
 ): Promise<Host> {
   const key = args.key ?? `machine-${randomUUID()}`;
@@ -663,6 +690,7 @@ export async function submitMachine(
   const decision = askMachineLaunch(deps, {
     key,
     lifetime: "standalone",
+    ownerUserId: args.ownerUserId,
     record: prepared.record,
     inputs: prepared.inputs,
   });
@@ -874,7 +902,11 @@ async function suspendMachine(
           statusMessage: null,
           teardownStatus: null,
         });
-        deps.hub.notifyHost(hostId, ["host-disconnected"]);
+        deps.hub.notifyHost(
+          hostId,
+          ["host-disconnected"],
+          audienceForHost(deps.db, hostId),
+        );
       };
 
       if (coordinateMaintenance) {
@@ -1121,7 +1153,11 @@ async function resumeMachineWithIntent(
         phase: resumePhase,
         statusMessage: "Resuming…",
       });
-      deps.hub.notifyHost(hostId, ["host-disconnected"]);
+      deps.hub.notifyHost(
+        hostId,
+        ["host-disconnected"],
+        audienceForHost(deps.db, hostId),
+      );
 
       const invocation = await invokeMachineProvider(
         record,
@@ -1173,7 +1209,11 @@ async function resumeMachineWithIntent(
         statusMessage: null,
         teardownStatus: null,
       });
-      deps.hub.notifyHost(hostId, ["host-connected"]);
+      deps.hub.notifyHost(
+        hostId,
+        ["host-connected"],
+        audienceForUser(current.ownerUserId),
+      );
     },
   });
 
@@ -1202,7 +1242,11 @@ async function resumeMachineWithIntent(
       statusMessage: `Machine resume failed: ${errorMessage(error)}`,
       suspendRetryAt: Date.now() + 10_000,
     });
-    deps.hub.notifyHost(hostId, ["host-disconnected"]);
+    deps.hub.notifyHost(
+      hostId,
+      ["host-disconnected"],
+      audienceForHost(deps.db, hostId),
+    );
     throw error;
   }
 }
@@ -1230,7 +1274,11 @@ export function requestMachineRemoval(deps: Deps, hostId: string): boolean {
     teardownStatus: null,
     statusMessage: null,
   });
-  deps.hub.notifyHost(hostId, ["host-disconnected"]);
+  deps.hub.notifyHost(
+    hostId,
+    ["host-disconnected"],
+    audienceForHost(deps.db, hostId),
+  );
 
   return true;
 }
@@ -1297,7 +1345,11 @@ export async function retryMachineCleanup(
     )
     .returning({ id: environmentRows.id })
     .all()) {
-    deps.hub.notifyEnvironment(environment.id, ["metadata-changed"]);
+    deps.hub.notifyEnvironment(
+      environment.id,
+      ["metadata-changed"],
+      audienceForEnvironment(deps.db, environment.id),
+    );
   }
 
   updateHost(deps.db, deps.hub, hostId, {
@@ -1305,7 +1357,11 @@ export async function retryMachineCleanup(
     teardownStatus: "running",
     statusMessage: null,
   });
-  deps.hub.notifyHost(hostId, ["host-disconnected"]);
+  deps.hub.notifyHost(
+    hostId,
+    ["host-disconnected"],
+    audienceForHost(deps.db, hostId),
+  );
   await sweepProviderMachine(deps, hostId);
 }
 
@@ -1426,7 +1482,11 @@ async function removeMachine(deps: Deps, hostId: string): Promise<void> {
         });
 
         deps.lifecycleDedupers.providerModelCatalogs.forgetHost(deps, hostId);
-        deps.hub.notifyHost(hostId, ["host-disconnected"]);
+        deps.hub.notifyHost(
+          hostId,
+          ["host-disconnected"],
+          audienceForHost(deps.db, hostId),
+        );
 
         if (destroyed !== null) emitPluginHostDeleted(destroyed);
       } catch (error) {
@@ -1441,7 +1501,11 @@ async function removeMachine(deps: Deps, hostId: string): Promise<void> {
           statusMessage: errorMessage(error),
           removeRetryAt: Date.now() + 60_000,
         });
-        deps.hub.notifyHost(hostId, ["host-disconnected"]);
+        deps.hub.notifyHost(
+          hostId,
+          ["host-disconnected"],
+          audienceForHost(deps.db, hostId),
+        );
       }
     },
   });
@@ -1641,7 +1705,11 @@ export async function sweepProviderMachine(
           statusMessage: failed.teardownMessage ?? "Environment cleanup failed",
           removeRetryAt: failed.retireAt ?? Date.now() + 60_000,
         });
-        deps.hub.notifyHost(hostId, ["host-disconnected"]);
+        deps.hub.notifyHost(
+          hostId,
+          ["host-disconnected"],
+          audienceForHost(deps.db, hostId),
+        );
       }
 
       return;

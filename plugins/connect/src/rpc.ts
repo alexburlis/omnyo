@@ -123,6 +123,21 @@ export const connectRpcContract = defineRpcContract({
     input: revokeMachineInputSchema,
     output: z.object({ ok: z.literal(true) }).strict(),
   },
+  teamRelay: {
+    input: z
+      .object({
+        method: z.enum(["GET", "POST"]),
+        path: z.string().regex(/^\/api\/connect\/team\//u),
+        body: z.unknown().optional(),
+      })
+      .strict(),
+    output: z
+      .object({
+        status: z.number().int(),
+        body: z.unknown(),
+      })
+      .strict(),
+  },
 });
 
 type ConnectRpcHandlers = ExperimentalPluginRpcHandlersWithContext<
@@ -244,8 +259,27 @@ export function createRpcHandlers(args: {
 
         return { ok: true };
       },
+      async teamRelay(args) {
+        return rethrowErrorCode(
+          () => hosted.teamRelay(args),
+          (error) => error instanceof ConnectListError,
+        );
+      },
     },
-    (method, context) =>
-      assertClientCaller(context.experimental_caller, method),
+    (method, context) => {
+      if (
+        method === "teamRelay" &&
+        context.experimental_caller.kind === "plugin" &&
+        context.experimental_caller.pluginId === "__omnyo_core_team__"
+      ) {
+        return;
+      }
+
+      assertClientCaller(context.experimental_caller, method);
+
+      if (context.experimental_callerUser?.role === "member") {
+        throw new Error(`connect/${method} requires owner privileges`);
+      }
+    },
   );
 }

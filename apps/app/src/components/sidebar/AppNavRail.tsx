@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -44,7 +45,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import { useIsSidebarFramed, useSidebar } from "@/components/ui/sidebar.js";
+import {
+  useCloseMobileSidebar,
+  useIsSidebarFramed,
+  useSidebar,
+} from "@/components/ui/sidebar.js";
 import { useRouteState } from "@/hooks/useRouteState";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import {
@@ -59,9 +64,18 @@ import {
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
 import {
+  getPluginDetailRoutePath,
+  getPluginPanelRoutePath,
   getPluginPanelRoutePluginId,
   getRootComposeRoutePath,
+  getSettingsRoutePath,
 } from "@/lib/route-paths";
+import {
+  usePluginNavPanelChrome,
+  type PluginNavPanelChromeEntry,
+} from "@/lib/plugin-nav-panel-chrome";
+import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
+import { PluginHookBoundary } from "@/components/plugin/PluginHookBoundary";
 import { useProjectSidebarItems } from "@/lib/plugin-project-sidebar-items";
 import { NAV_RAIL_WIDTH_CLASS } from "./navRailWidth";
 import { InboxRailTile, ProjectRailTiles } from "./ProjectRail";
@@ -82,6 +96,11 @@ import {
 } from "./SidebarNavigationModel";
 import { SidebarTouchSensor } from "./sidebarTouchSensor";
 import {
+  usePaneContentSplitActions,
+  usePaneContentSplitDrag,
+} from "./usePaneContentSplitDrag";
+import {
+  getPrimaryPluginNavPanels,
   NEW_THREAD_NAVIGATION_ITEM_ID,
   CANVAS_NAVIGATION_ITEM_ID,
   isCustomizableSidebarNavigationItem,
@@ -96,6 +115,13 @@ import {
 } from "./useRailOverflow";
 import { PROJECT_LIST_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
+import {
+  TEAM_CHAT_PLUGIN_ID,
+  TEAM_CHAT_ROUTE_PATH,
+  useIsChatOnlyMember,
+  useTeamMe,
+} from "@/lib/team";
+import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 
 export interface NavRailCustomizeState {
   isOpen: boolean;
@@ -149,6 +175,216 @@ const RailButton = forwardRef<HTMLButtonElement, RailButtonProps>(
 );
 
 RailButton.displayName = "RailButton";
+
+function PrimaryPluginBadgeValue({
+  panel,
+  label,
+}: {
+  panel: PluginNavPanelSlot;
+  label: string;
+}) {
+  const badge = panel.experimental_useBadge?.();
+
+  if (!badge) return null;
+
+  if (typeof badge.count === "number" && badge.count > 0) {
+    return (
+      <span
+        data-testid={`primary-nav-badge-count-${panel.pluginId}-${panel.id}`}
+        aria-label={`${label}: ${badge.count} unread`}
+        className="pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground"
+      >
+        {badge.count > 99 ? "99+" : badge.count}
+      </span>
+    );
+  }
+
+  if (badge.dot) {
+    return (
+      <span
+        aria-hidden="true"
+        data-testid={`primary-nav-badge-dot-${panel.pluginId}-${panel.id}`}
+        className="pointer-events-none absolute top-0.75 right-0.75 size-1.5 rounded-full bg-success"
+      />
+    );
+  }
+
+  return null;
+}
+
+function PrimaryPluginTriggerDotValue({
+  panel,
+}: {
+  panel: PluginNavPanelSlot;
+}) {
+  const badge = panel.experimental_useBadge?.();
+
+  if (
+    !badge ||
+    (!badge.dot && !(typeof badge.count === "number" && badge.count > 0))
+  ) {
+    return null;
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="primary-nav-mobile-unread-dot"
+      className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-success"
+    />
+  );
+}
+
+export function PrimaryPluginNavUnreadDot() {
+  const navPanelChrome = usePluginNavPanelChrome();
+
+  const primaryPanels = useMemo(
+    () => getPrimaryPluginNavPanels(navPanelChrome),
+    [navPanelChrome],
+  );
+
+  return (
+    <>
+      {primaryPanels.map(({ chrome, panel }) =>
+        panel?.experimental_useBadge ? (
+          <PluginHookBoundary
+            key={`${chrome.pluginId}/${chrome.id}`}
+            pluginId={chrome.pluginId}
+            scope={`primaryNavDot:${chrome.id}`}
+            resetKey={String(panel.generation)}
+          >
+            <PrimaryPluginTriggerDotValue panel={panel} />
+          </PluginHookBoundary>
+        ) : null,
+      )}
+    </>
+  );
+}
+
+function PrimaryPluginNavTile({ entry }: { entry: PluginNavPanelChromeEntry }) {
+  const { chrome, panel } = entry;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const closeOnMobile = useCloseMobileSidebar();
+
+  const {
+    open: isSidebarOpen,
+    setOpen: setSidebarOpen,
+    isCompactViewport,
+  } = useSidebar();
+
+  const isOwner = useTeamMe().data?.role !== "member";
+  const splitActions = usePaneContentSplitActions();
+
+  const panelPath = getPluginPanelRoutePath({
+    pluginId: chrome.pluginId,
+    path: chrome.path,
+  });
+
+  const isActive =
+    location.pathname === panelPath ||
+    location.pathname.startsWith(`${panelPath}/`);
+
+  const splitTarget = useMemo(
+    () => ({
+      kind: "plugin-panel" as const,
+      pluginId: chrome.pluginId,
+      panelPath: chrome.path,
+      subPath: "",
+    }),
+    [chrome.path, chrome.pluginId],
+  );
+
+  const { onPointerDown } = usePaneContentSplitDrag({
+    content: splitTarget,
+    enabled: panel !== null,
+    label: chrome.title,
+    onNavigate: closeOnMobile,
+  });
+
+  const openPanel = (openInSplit: boolean) => {
+    if (panel === null) return;
+
+    if (openInSplit) {
+      splitActions.openInSplit({
+        content: splitTarget,
+        enabled: true,
+        label: chrome.title,
+        onNavigate: closeOnMobile,
+      });
+
+      return;
+    }
+
+    if (!isCompactViewport && !isSidebarOpen) {
+      setSidebarOpen(true);
+    }
+
+    closeOnMobile();
+    void navigate(panelPath);
+  };
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <span
+          className="relative flex"
+          data-nav-rail-primary-item={`${chrome.pluginId}/${chrome.id}`}
+        >
+          <RailButton
+            label={chrome.title}
+            active={isActive}
+            disabled={panel === null}
+            aria-busy={panel === null || undefined}
+            className={cn("relative", panel === null && "opacity-60")}
+            {...(onPointerDown ? { onPointerDown } : {})}
+            onClick={(event) => openPanel(event.metaKey || event.ctrlKey)}
+          >
+            <SidebarNavigationIcon
+              icon={{
+                kind: "plugin",
+                pluginId: chrome.pluginId,
+                icon: chrome.icon,
+              }}
+              className={RAIL_ICON_CLASS}
+            />
+            {panel?.experimental_useBadge ? (
+              <PluginHookBoundary
+                pluginId={chrome.pluginId}
+                scope={`navPanelBadge:${chrome.id}`}
+                resetKey={String(panel.generation)}
+              >
+                <PrimaryPluginBadgeValue panel={panel} label={chrome.title} />
+              </PluginHookBoundary>
+            ) : null}
+          </RailButton>
+        </span>
+      </ContextMenuTrigger>
+      <ContextMenuContent aria-label={`${chrome.title} panel options`}>
+        <ContextMenuItem
+          disabled={panel === null}
+          onSelect={() => openPanel(true)}
+        >
+          <Icon name="Columns2" aria-hidden="true" />
+          Open in split
+        </ContextMenuItem>
+        {isOwner ? (
+          <ContextMenuItem
+            onSelect={() => {
+              closeOnMobile();
+              void navigate(
+                getPluginDetailRoutePath({ pluginId: chrome.pluginId }),
+              );
+            }}
+          >
+            <Icon name="Info" aria-hidden="true" />
+            View details
+          </ContextMenuItem>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
 
 interface RailItemProps {
   item: SidebarNavigationItem;
@@ -446,6 +682,7 @@ export function AppNavRail({
   const destinationListRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
+  const isChatOnlyMember = useIsChatOnlyMember();
   const { isThreadView } = useRouteState();
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
@@ -458,6 +695,13 @@ export function AppNavRail({
   const sidebarScope = useSidebarScope();
   const setSidebarScope = useSetSidebarScope();
   const locationProject = useLocationProject();
+  const navPanelChrome = usePluginNavPanelChrome();
+
+  const primaryPanels = useMemo(
+    () => getPrimaryPluginNavPanels(navPanelChrome),
+    [navPanelChrome],
+  );
+
   const projectFades = useRailScrollFades(projectScrollRef, projectListRef);
 
   const destinationFades = useRailScrollFades(
@@ -472,8 +716,24 @@ export function AppNavRail({
 
   const currentRoutePath = `${location.pathname}${location.search}${location.hash}`;
 
+  const pluginListQuery = usePluginList({ enabled: true });
+
+  const teamChatDisabled =
+    pluginListQuery.data !== undefined &&
+    !pluginListQuery.data.plugins.some(
+      (plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID && plugin.enabled,
+    );
+
+  const defaultMemberHomePath = teamChatDisabled
+    ? getSettingsRoutePath("machines")
+    : TEAM_CHAT_ROUTE_PATH;
+
   const home = useRef({
-    path: isHomeActive ? currentRoutePath : getRootComposeRoutePath(),
+    path: isHomeActive
+      ? currentRoutePath
+      : isChatOnlyMember
+        ? defaultMemberHomePath
+        : getRootComposeRoutePath(),
     isThread: isHomeActive && isThreadView,
   });
 
@@ -570,14 +830,22 @@ export function AppNavRail({
               isFramed ? "-mt-0.75" : "pt-1",
             )}
           >
-            <InboxRailTile
-              counts={catalog.inbox}
-              attentionRoots={catalog.attentionRoots}
-              triage={catalog.triage}
-              scope={sidebarScope}
-              onSelectScope={selectScope}
-            />
-            {canvas ? (
+            {isChatOnlyMember ? null : (
+              <InboxRailTile
+                counts={catalog.inbox}
+                attentionRoots={catalog.attentionRoots}
+                triage={catalog.triage}
+                scope={sidebarScope}
+                onSelectScope={selectScope}
+              />
+            )}
+            {primaryPanels.map((entry) => (
+              <PrimaryPluginNavTile
+                key={`${entry.chrome.pluginId}/${entry.chrome.id}`}
+                entry={entry}
+              />
+            ))}
+            {canvas && !isChatOnlyMember ? (
               <CanvasRailItem
                 item={canvas}
                 onCustomize={requestCustomize}
@@ -585,106 +853,114 @@ export function AppNavRail({
               />
             ) : null}
           </div>
-          {projectFades.overflows ? (
+          {!isChatOnlyMember && projectFades.overflows ? (
             <div aria-hidden="true" className={RAIL_SEPARATOR_CLASS} />
           ) : null}
-          <div
-            ref={projectScrollRef}
-            data-testid="nav-rail-projects"
-            data-overflowing={projectFades.overflows || undefined}
-            data-fade-top={projectFades.fadeTop || undefined}
-            data-fade-bottom={projectFades.fadeBottom || undefined}
-            className={cn(RAIL_SCROLL_CLASS, "max-h-max flex-1")}
-            style={railFadeMaskStyle(projectFades)}
-          >
-            <ProjectRailTiles
-              ref={projectListRef}
-              entries={catalog.entries}
-              scope={sidebarScope}
-              currentProjectId={locationProject?.projectId ?? null}
-              onSelectScope={selectScope}
-            />
-          </div>
-          {projectFades.overflows ? (
+          {isChatOnlyMember ? (
+            <div className="flex-1" />
+          ) : (
+            <div
+              ref={projectScrollRef}
+              data-testid="nav-rail-projects"
+              data-overflowing={projectFades.overflows || undefined}
+              data-fade-top={projectFades.fadeTop || undefined}
+              data-fade-bottom={projectFades.fadeBottom || undefined}
+              className={cn(RAIL_SCROLL_CLASS, "max-h-max flex-1")}
+              style={railFadeMaskStyle(projectFades)}
+            >
+              <ProjectRailTiles
+                ref={projectListRef}
+                entries={catalog.entries}
+                scope={sidebarScope}
+                currentProjectId={locationProject?.projectId ?? null}
+                onSelectScope={selectScope}
+              />
+            </div>
+          )}
+          {!isChatOnlyMember && projectFades.overflows ? (
             <div
               aria-hidden="true"
               data-testid="nav-rail-separator"
               className={RAIL_SEPARATOR_CLASS}
             />
           ) : null}
-          <PopoverAnchor asChild>
-            <div
-              ref={destinationsRef}
-              data-testid="nav-rail-destinations"
-              data-arranging={isArranging || undefined}
-              className="mt-auto flex max-h-max min-h-[calc(var(--omnyo-sidebar-control-size)+1.5*var(--spacing))] w-full flex-1 flex-col items-center pt-1.5"
-            >
-              <RailMoreMenu
-                buttonRef={moreButtonRef}
-                hidden={hidden}
-                onCustomize={
-                  isCompactViewport
-                    ? () => customize.onOpenChange(true)
-                    : requestCustomize
-                }
-                onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
-              />
-              <div
-                ref={destinationScrollRef}
-                data-testid="nav-rail-destination-scroll"
-                data-overflowing={destinationFades.overflows || undefined}
-                data-fade-top={destinationFades.fadeTop || undefined}
-                data-fade-bottom={destinationFades.fadeBottom || undefined}
-                className={RAIL_SCROLL_CLASS}
-                style={railFadeMaskStyle(destinationFades)}
-              >
+          {isChatOnlyMember ? null : (
+            <>
+              <PopoverAnchor asChild>
                 <div
-                  ref={destinationListRef}
-                  className="flex flex-col items-center gap-2 not-empty:pt-2"
+                  ref={destinationsRef}
+                  data-testid="nav-rail-destinations"
+                  data-arranging={isArranging || undefined}
+                  className="mt-auto flex max-h-max min-h-[calc(var(--omnyo-sidebar-control-size)+1.5*var(--spacing))] w-full flex-1 flex-col items-center pt-1.5"
                 >
-                  {isArranging ? (
-                    <ArrangeableRailItems items={visible} />
-                  ) : (
-                    [...visible]
-                      .reverse()
-                      .map((item) => (
-                        <RailItem
-                          key={item.id}
-                          item={item}
-                          onCustomize={requestCustomize}
-                          onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
-                        />
-                      ))
-                  )}
+                  <RailMoreMenu
+                    buttonRef={moreButtonRef}
+                    hidden={hidden}
+                    onCustomize={
+                      isCompactViewport
+                        ? () => customize.onOpenChange(true)
+                        : requestCustomize
+                    }
+                    onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
+                  />
+                  <div
+                    ref={destinationScrollRef}
+                    data-testid="nav-rail-destination-scroll"
+                    data-overflowing={destinationFades.overflows || undefined}
+                    data-fade-top={destinationFades.fadeTop || undefined}
+                    data-fade-bottom={destinationFades.fadeBottom || undefined}
+                    className={RAIL_SCROLL_CLASS}
+                    style={railFadeMaskStyle(destinationFades)}
+                  >
+                    <div
+                      ref={destinationListRef}
+                      className="flex flex-col items-center gap-2 not-empty:pt-2"
+                    >
+                      {isArranging ? (
+                        <ArrangeableRailItems items={visible} />
+                      ) : (
+                        [...visible]
+                          .reverse()
+                          .map((item) => (
+                            <RailItem
+                              key={item.id}
+                              item={item}
+                              onCustomize={requestCustomize}
+                              onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
+                            />
+                          ))
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
-          </PopoverAnchor>
-          <PopoverContent
-            side="right"
-            align="end"
-            sideOffset={RAIL_MENU_SIDE_OFFSET}
-            aria-label="Customize rail"
-            mobileTitle="Customize rail"
-            data-testid="nav-rail-customize"
-            className="flex max-h-(--radix-popover-content-available-height) flex-col p-1.5 md:w-60"
-            onInteractOutside={(event) => {
-              if (
-                event.target instanceof Node &&
-                destinationsRef.current?.contains(event.target)
-              )
-                event.preventDefault();
-            }}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              moreButtonRef.current?.focus();
-            }}
-          >
-            <SidebarNavigationCustomize
-              reorderInList={isCompactViewport}
-              onClose={() => customize.onOpenChange(false)}
-            />
-          </PopoverContent>
+              </PopoverAnchor>
+              <PopoverContent
+                side="right"
+                align="end"
+                sideOffset={RAIL_MENU_SIDE_OFFSET}
+                aria-label="Customize rail"
+                mobileTitle="Customize rail"
+                data-testid="nav-rail-customize"
+                className="flex max-h-(--radix-popover-content-available-height) flex-col p-1.5 md:w-60"
+                onInteractOutside={(event) => {
+                  if (
+                    event.target instanceof Node &&
+                    destinationsRef.current?.contains(event.target)
+                  )
+                    event.preventDefault();
+                }}
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  moreButtonRef.current?.focus();
+                }}
+              >
+                <SidebarNavigationCustomize
+                  reorderInList={isCompactViewport}
+                  onClose={() => customize.onOpenChange(false)}
+                />
+              </PopoverContent>
+            </>
+          )}
         </Popover>
       </nav>
     </div>

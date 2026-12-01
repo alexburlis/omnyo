@@ -690,7 +690,10 @@ describe("direct worker handoff", () => {
         ]);
 
         const denied = await harness.app.request(`/api/v1/hosts/${host.id}`, {
-          headers: { "x-omnyo-gate-auth": "machine" },
+          headers: {
+            "x-omnyo-gate-auth": "machine",
+            "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+          },
         });
 
         expect(denied.status).toBe(200);

@@ -7,6 +7,7 @@ import {
   type Thread,
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
+import { audienceForUser } from "../../ws/audience.js";
 import type { BufferedTransaction } from "../lib/notification-buffer.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { withThreadContextClearGuard } from "./thread-context-mutation-guard.js";
@@ -87,6 +88,7 @@ export async function clearThreadContext(
     deps.hub.notifyThread(
       releasedThread.id,
       ["history-rewritten", "status-changed"],
+      audienceForUser(releasedThread.ownerUserId),
       buildThreadStatusChangeMetadata(deps, releasedThread),
     );
   });

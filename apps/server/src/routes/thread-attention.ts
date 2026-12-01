@@ -15,6 +15,7 @@ import {
 import type { Hono } from "hono";
 import type { AppDeps } from "../types.js";
 import { ApiError } from "../errors.js";
+import { getRequestPrincipal, requireOwnerRole } from "../request-context.js";
 import { requirePublicThread } from "../services/lib/entity-lookup.js";
 import {
   executeAttentionCommand,
@@ -32,10 +33,16 @@ export function registerThreadAttentionRoutes(app: Hono, deps: AppDeps): void {
   });
 
   get(publicApiRoutes.attention.snapshot, (context) =>
-    context.json(threadAttentionSnapshot(deps)),
+    context.json(
+      threadAttentionSnapshot(deps, getRequestPrincipal(context).userId),
+    ),
   );
   get(publicApiRoutes.attention.thread, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.json({
       questions: listThreadQuestions(deps.db, thread.id, true),
@@ -43,7 +50,11 @@ export function registerThreadAttentionRoutes(app: Hono, deps: AppDeps): void {
     });
   });
   post(publicApiRoutes.attention.command, async (context, command) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.json(
       await executeAttentionCommand(
@@ -54,9 +65,13 @@ export function registerThreadAttentionRoutes(app: Hono, deps: AppDeps): void {
       ),
     );
   });
-  post(publicApiRoutes.attention.adopt, (context, payload) =>
-    context.json({ imported: adoptLegacyAttention(deps, payload.pluginId) }),
-  );
+  post(publicApiRoutes.attention.adopt, (context, payload) => {
+    requireOwnerRole(context, "adopt legacy attention");
+
+    return context.json({
+      imported: adoptLegacyAttention(deps, payload.pluginId),
+    });
+  });
   forwardCallbackSourceChanges(deps);
 }
 

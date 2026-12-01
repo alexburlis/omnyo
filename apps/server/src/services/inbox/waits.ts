@@ -26,6 +26,7 @@ import {
   type InboxWaitView,
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { buildExecutionOptions } from "../threads/thread-commands.js";
 import { getLastThreadOutput } from "../threads/thread-data.js";
@@ -940,7 +941,11 @@ export async function dispatchWake(
   );
 
   if (dispatched) {
-    deps.hub.notifyThread(thread.id, ["queue-changed", "work-changed"]);
+    deps.hub.notifyThread(
+      thread.id,
+      ["queue-changed", "work-changed"],
+      audienceForThread(deps.db, thread.id),
+    );
     requestQueuedMessageDispatch(deps, {
       kind: "thread-ready",
       threadId: thread.id,
@@ -1664,7 +1669,11 @@ async function escalateToWaiters(
   );
 
   for (const waiterId of reached) {
-    deps.hub.notifyThread(waiterId, ["queue-changed"]);
+    deps.hub.notifyThread(
+      waiterId,
+      ["queue-changed"],
+      audienceForThread(deps.db, waiterId),
+    );
     requestQueuedMessageDispatch(deps, {
       kind: "thread-ready",
       threadId: waiterId,
@@ -1739,7 +1748,11 @@ async function dispatchStallWake(
   );
 
   if (!queued) return false;
-  deps.hub.notifyThread(sourceId, ["queue-changed"]);
+  deps.hub.notifyThread(
+    sourceId,
+    ["queue-changed"],
+    audienceForThread(deps.db, sourceId),
+  );
   requestQueuedMessageDispatch(deps, {
     kind: "thread-ready",
     threadId: sourceId,

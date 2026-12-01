@@ -187,7 +187,10 @@ export interface NotificationPreferences {
 export function createNotificationPreferences(args: {
   api: PluginApi;
   getDefaults(): Promise<NotificationDefaults>;
-  publish(threads: Record<string, ThreadNotificationInputs>): void;
+  publish(
+    threads: Record<string, ThreadNotificationInputs>,
+    recipientUserId?: string,
+  ): void;
 }): NotificationPreferences {
   const { api, getDefaults, publish } = args;
   let publicationQueue: Promise<void> = Promise.resolve();
@@ -284,9 +287,13 @@ export function createNotificationPreferences(args: {
         ...(threads[0]?.descendantIds ?? []),
       ]);
 
+      const recipientUserId =
+        api.experimental_team?.getThreadOwnerUserId(threadId) ?? undefined;
+
       for (const batch of chunk([...resolved])) {
         publish(
           Object.fromEntries(batch.map(([id, { inputs }]) => [id, inputs])),
+          recipientUserId,
         );
       }
 

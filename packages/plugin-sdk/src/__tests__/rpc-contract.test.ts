@@ -127,4 +127,43 @@ describe("RPC cancellation in the fake host", () => {
       }
     },
   );
+
+  it("forwards experimental_callerUser, validates local-binary http-only, and records realtime userIds", async () => {
+    const { api, harness } = createFakePluginHost();
+
+    api.rpc.register(
+      {
+        who: {
+          input: z.null(),
+          output: z.object({ userId: z.string().nullable() }),
+        },
+      },
+      {
+        who: (_input, context) => ({
+          userId: context.experimental_callerUser?.userId ?? null,
+        }),
+      },
+    );
+    api.http.route("POST", "/upload", () => new Response("ok"), {
+      auth: "local-binary",
+    });
+    api.realtime.publish("chat", { hello: true }, { userIds: ["u_1"] });
+
+    expect(() =>
+      api.http.experimental_websocket("/ws", () => ({}), {
+        auth: "local-binary" as never,
+      }),
+    ).toThrow(/use "local", "token", or "none"/u);
+
+    expect(harness.inspection.realtimeSignals).toEqual([
+      { channel: "chat", payload: { hello: true }, userIds: ["u_1"] },
+    ]);
+
+    const res = await harness.behavior.callRpc("who", null, {
+      experimental_callerUser: { userId: "u_1", role: "member" },
+    });
+
+    expect(res).toEqual({ userId: "u_1" });
+    await harness.lifecycle.dispose();
+  });
 });

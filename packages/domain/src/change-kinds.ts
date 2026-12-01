@@ -79,6 +79,7 @@ export const SYSTEM_CHANGE_KINDS = [
   "server-move-changed",
   "app-update-changed",
   "web-generation-changed",
+  "team-changed",
 ] as const;
 
 export type SystemChangeKind = (typeof SYSTEM_CHANGE_KINDS)[number];

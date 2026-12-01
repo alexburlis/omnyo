@@ -29,8 +29,9 @@ import type {
   DbQueryConnection,
 } from "../connection.js";
 import type { DbNotifier } from "../notifier.js";
-import { environments, threads } from "../schema.js";
+import { environments, hosts, threads } from "../schema.js";
 import { createEnvironmentId } from "../ids.js";
+import { audienceForHost } from "./audience.js";
 import { hostPathContains, hostPathEquals } from "./host-path-sql.js";
 
 type EnvironmentReadConnection = DbConnection | DbTransaction;
@@ -95,7 +96,11 @@ export function createEnvironment(
     .returning()
     .get();
 
-  notifier.notifyEnvironment(id, ["environment-created"]);
+  notifier.notifyEnvironment(
+    id,
+    ["environment-created"],
+    audienceForHost(db, input.hostId),
+  );
 
   return row;
 }
@@ -184,6 +189,7 @@ export interface ListEnvironmentsFilters {
   instanceKey?: string;
   limit?: number;
   offset?: number;
+  ownerUserId?: string;
   path?: string;
   projectId?: string;
   statuses?: readonly EnvironmentStatus[];
@@ -206,6 +212,9 @@ export function listEnvironments(
     filters.instanceKey === undefined
       ? undefined
       : eq(environments.environmentProviderInstanceKey, filters.instanceKey),
+    filters.ownerUserId === undefined
+      ? undefined
+      : eq(hosts.ownerUserId, filters.ownerUserId),
     filters.path === undefined
       ? undefined
       : hostPathEquals(environments.path, filters.path),
@@ -213,6 +222,24 @@ export function listEnvironments(
       ? undefined
       : inArray(environments.status, [...filters.statuses]),
   ].filter((condition) => condition !== undefined);
+
+  if (filters.ownerUserId !== undefined) {
+    const query = db
+      .select({ row: environments })
+      .from(environments)
+      .innerJoin(hosts, eq(hosts.id, environments.hostId))
+      .where(conditions.length === 0 ? undefined : and(...conditions))
+      .orderBy(asc(environments.createdAt), asc(environments.id))
+      .$dynamic();
+
+    const limited =
+      filters.limit === undefined ? query : query.limit(filters.limit);
+
+    const paged =
+      filters.offset === undefined ? limited : limited.offset(filters.offset);
+
+    return paged.all().map((entry) => entry.row);
+  }
 
   const query = db
     .select()
@@ -250,11 +277,14 @@ export function markHostEnvironmentsDestroyed(
     .returning()
     .all();
 
+  const hostAudience = audienceForHost(db, hostId);
+
   for (const environment of updated) {
-    notifier.notifyEnvironment(environment.id, [
-      "metadata-changed",
-      "status-changed",
-    ]);
+    notifier.notifyEnvironment(
+      environment.id,
+      ["metadata-changed", "status-changed"],
+      hostAudience,
+    );
   }
 
   return updated;
@@ -309,11 +339,14 @@ export function markHostEnvironmentsLeftOnMachine(
     return row === undefined ? [] : [row];
   });
 
+  const hostAudience = audienceForHost(db, args.hostId);
+
   for (const environment of updated) {
-    notifier.notifyEnvironment(environment.id, [
-      "metadata-changed",
-      "status-changed",
-    ]);
+    notifier.notifyEnvironment(
+      environment.id,
+      ["metadata-changed", "status-changed"],
+      hostAudience,
+    );
   }
 
   return updated;
@@ -454,7 +487,11 @@ function updateEnvironmentMetadataRecord(
   }
 
   if (environmentMetadataChanged({ existing, metadata, updated })) {
-    notifier.notifyEnvironment(id, ["metadata-changed"]);
+    notifier.notifyEnvironment(
+      id,
+      ["metadata-changed"],
+      audienceForHost(db, updated.hostId),
+    );
   }
 
   return updated;
@@ -601,7 +638,11 @@ export function applyEnvironmentLifecycleEvent(
   );
 
   if (outcome.applied) {
-    notifier.notifyEnvironment(args.environmentId, outcome.changes);
+    notifier.notifyEnvironment(
+      args.environmentId,
+      outcome.changes,
+      audienceForHost(db, outcome.environment.hostId),
+    );
   }
 
   return outcome;

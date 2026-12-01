@@ -5,6 +5,7 @@ import {
   getLatestThreadSequence,
   getThread,
   insertConstructedThreadEventsInTransaction,
+  LOCAL_OWNER_USER_ID,
   markThreadDeleted,
   NativeThreadImportConflictError,
   type NativeSessionClaim,
@@ -16,8 +17,10 @@ import type {
 } from "@omnyo/server-contract";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForUser } from "../../ws/audience.js";
 import { assertEnvironmentPathAvailable } from "../environments/path-admission.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
+import { assertHostAllowsExecutionForUser } from "./thread-host-admission.js";
 import { emitPluginThreadDeleted } from "../plugins/plugin-thread-events.js";
 import { applyLoggedThreadLifecycleEventInTransaction } from "./lifecycle-outcome.js";
 import {
@@ -160,16 +163,22 @@ async function seedImportedThread(
   deps.hub.notifyThread(
     args.thread.id,
     ["status-changed"],
+    audienceForUser(started.ownerUserId),
     buildThreadStatusChangeMetadata(deps, started),
   );
 
   if (rows.length > 0) {
-    deps.hub.notifyThread(args.thread.id, ["events-appended"], {
-      timelineSequence: getLatestThreadSequence(deps.db, {
-        threadId: args.thread.id,
-      }),
-      eventTypes: [...new Set(rows.map((row) => row.type))],
-    });
+    deps.hub.notifyThread(
+      args.thread.id,
+      ["events-appended"],
+      audienceForUser(started.ownerUserId),
+      {
+        timelineSequence: getLatestThreadSequence(deps.db, {
+          threadId: args.thread.id,
+        }),
+        eventTypes: [...new Set(rows.map((row) => row.type))],
+      },
+    );
   }
 
   return started;
@@ -178,6 +187,7 @@ async function seedImportedThread(
 export async function importNativeThread(
   deps: AppDeps,
   request: ImportNativeThreadRequest,
+  ownerUserId: string = LOCAL_OWNER_USER_ID,
 ): Promise<ImportNativeThreadResponse> {
   const existing = findNativeSessionClaim(deps.db, sourceKey(request));
 
@@ -185,7 +195,11 @@ export async function importNativeThread(
     return alreadyClaimed(existing);
   }
 
-  const project = requirePublicProjectForThreadCreate(deps, request.projectId);
+  const project = requirePublicProjectForThreadCreate(
+    deps,
+    request.projectId,
+    ownerUserId,
+  );
 
   if (project.kind === "personal") {
     throw new ApiError(
@@ -213,7 +227,11 @@ export async function importNativeThread(
     );
   }
 
-  requireEnvironmentPlacementHost(deps, request.hostId);
+  assertHostAllowsExecutionForUser(deps, {
+    hostId: request.hostId,
+    ownerUserId,
+  });
+  requireEnvironmentPlacementHost(deps, request.hostId, ownerUserId);
   await ensureHostSessionReadyForWork(deps, { hostId: request.hostId });
 
   const cwd = canonicalizeHostPath(request.cwd);
@@ -234,6 +252,7 @@ export async function importNativeThread(
 
   const { environmentId, environmentIntent } =
     await resolveThreadEnvironmentPlacement(deps, {
+      ownerUserId,
       projectId: request.projectId,
       requestedEnvironment: {
         type: "host",
@@ -262,6 +281,7 @@ export async function importNativeThread(
   );
 
   const serviceRequest: ThreadCreateServiceRequest = {
+    ownerUserId,
     environment: {
       type: "host",
       hostId: request.hostId,

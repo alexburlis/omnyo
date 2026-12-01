@@ -1,4 +1,4 @@
-import { upsertHost } from "@omnyo/db";
+import { getHost, upsertHost } from "@omnyo/db";
 import { isLoopbackAddress } from "@omnyo/config/loopback";
 import {
   hostDaemonEnrollKeyRequestSchema,
@@ -12,7 +12,10 @@ import { ApiError } from "../errors.js";
 import {
   getGateAuthKind,
   getGateMachineId,
+  getRequestPrincipal,
   getTrustedRemoteAddress,
+  LOCAL_OWNER_USER_ID,
+  requireOwnerRole,
   type GateAuthHeaderReader,
 } from "../request-context.js";
 import { issueHostEnrollKey } from "../services/hosts/host-enrollment.js";
@@ -76,9 +79,11 @@ export function registerInternalHostRoutes(app: Hono, deps: AppDeps): void {
       }
 
       assertLoopbackRequest(getTrustedRemoteAddress(context));
+      requireOwnerRole(context, "mint host enrollment keys");
 
       const issued = await issueHostEnrollKey(deps, {
         enrollSource: "loopback",
+        ownerUserId: LOCAL_OWNER_USER_ID,
         ...(payload.hostId ? { hostId: payload.hostId } : {}),
       });
 
@@ -109,10 +114,38 @@ export function registerInternalHostRoutes(app: Hono, deps: AppDeps): void {
         throw new ApiError(401, "unauthorized", "Unauthorized");
       }
 
+      const expectedOwnerUserId =
+        enrollment.metadata.ownerUserId ?? LOCAL_OWNER_USER_ID;
+
+      if (
+        getGateAuthKind(context) !== null &&
+        getRequestPrincipal(context).userId !== expectedOwnerUserId
+      ) {
+        throw new ApiError(
+          403,
+          "host_ownership_mismatch",
+          "Host enrollment owner does not match the authenticated user",
+        );
+      }
+
+      const existingHost = getHost(deps.db, enrollment.metadata.hostId);
+
+      if (
+        existingHost !== null &&
+        existingHost.ownerUserId !== expectedOwnerUserId
+      ) {
+        throw new ApiError(
+          403,
+          "host_ownership_mismatch",
+          "Host belongs to a different user",
+        );
+      }
+
       upsertHost(deps.db, deps.hub, {
         ...(connectMachineId !== undefined ? { connectMachineId } : {}),
         id: enrollment.metadata.hostId,
         name: payload.hostName,
+        ownerUserId: expectedOwnerUserId,
       });
 
       return context.json(

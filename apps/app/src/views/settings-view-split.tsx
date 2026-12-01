@@ -8,7 +8,8 @@ import {
   type CoreSettingsSectionId,
 } from "@/components/settings/settings-route";
 import { defineSplit } from "@/lib/define-split";
-import { SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
+import { getSettingsRoutePath, SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
+import { isMemberAllowedSettingsSection, useTeamMe } from "@/lib/team";
 import { LazyPluginDetailPaneView } from "./ToolsViewSplits";
 
 function SettingsLoading() {
@@ -112,6 +113,17 @@ function SettingsPage({ children }: { children: ReactNode }) {
 
 export function SettingsRoute() {
   const route = resolveSettingsRoute(useLocation());
+  const teamMe = useTeamMe().data;
+
+  if (teamMe?.role === "member") {
+    const allowed =
+      route?.kind === "machine" ||
+      (route?.kind === "core" && isMemberAllowedSettingsSection(route.section));
+
+    if (!allowed) {
+      return <Navigate to={getSettingsRoutePath("team")} replace />;
+    }
+  }
 
   switch (route?.kind) {
     case "core":

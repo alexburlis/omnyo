@@ -45,6 +45,7 @@ const currentMachineCredentialMetadataSchema = z
     enrollSource: z
       .enum(["loopback", "public-multi-machine", "reconnect"])
       .optional(),
+    ownerUserId: z.string().min(1).optional(),
   })
   .strict();
 
@@ -58,6 +59,7 @@ const legacyMachineCredentialMetadataSchema = z
   .transform(({ hostId, enrollSource }) => ({
     hostId,
     ...(enrollSource === undefined ? {} : { enrollSource }),
+    ownerUserId: undefined as string | undefined,
   }));
 
 const machineCredentialMetadataSchema = z.union([
@@ -72,6 +74,7 @@ type MachineCredentialMetadata = z.infer<
 interface IssueHostEnrollKeyArgs {
   hostId: string;
   enrollSource: "loopback" | "public-multi-machine" | "reconnect";
+  ownerUserId?: string;
 }
 
 interface RevokeHostAuthKeysArgs {
@@ -422,6 +425,9 @@ export async function createMachineAuthService(
 
         const hostMetadata: MachineCredentialMetadata = {
           hostId: verified.metadata.hostId,
+          ...(verified.metadata.ownerUserId === undefined
+            ? {}
+            : { ownerUserId: verified.metadata.ownerUserId }),
         };
 
         const hostKey = await createDaemonHostKey(hostMetadata);
@@ -449,6 +455,7 @@ export async function createMachineAuthService(
     async issueHostEnrollKey({
       enrollSource,
       hostId,
+      ownerUserId,
     }: IssueHostEnrollKeyArgs): Promise<IssueHostEnrollKeyResult> {
       return runSerialized(hostOperations, hostId, async () => {
         await ensureReady();
@@ -456,6 +463,7 @@ export async function createMachineAuthService(
         const metadata = {
           enrollSource,
           hostId,
+          ...(ownerUserId === undefined ? {} : { ownerUserId }),
         };
 
         await disableActiveKeysForHost(DAEMON_ENROLL_CONFIG_ID, hostId);

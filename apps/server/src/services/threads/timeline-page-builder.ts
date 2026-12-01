@@ -98,6 +98,7 @@ interface PageBuilder {
 interface FindThreadSearchMatchesArgs {
   query: string;
   limitPerGroup: number;
+  ownerUserId?: string;
   signal?: AbortSignal;
 }
 
@@ -627,7 +628,14 @@ function createPageBuilder(db: DbConnection): PageBuilder {
         return Promise.reject(
           new DOMException("Loading canceled", "AbortError"),
         );
-      const key = JSON.stringify(["search", args.query, args.limitPerGroup]);
+
+      const key = JSON.stringify([
+        "search",
+        args.query,
+        args.limitPerGroup,
+        args.ownerUserId ?? null,
+      ]);
+
       let job = jobs.get(key);
 
       if (job === undefined) {
@@ -642,6 +650,7 @@ function createPageBuilder(db: DbConnection): PageBuilder {
             id: randomUUID(),
             query: args.query,
             limitPerGroup: args.limitPerGroup,
+            ownerUserId: args.ownerUserId,
           },
           subscribers: new Set(),
           queuedAt: performance.now(),
@@ -952,6 +961,7 @@ export async function findThreadSearchMatchesInWorker(
     return findThreadSearchMatches(db, {
       query: args.query,
       limitPerGroup: args.limitPerGroup,
+      ownerUserId: args.ownerUserId,
     });
 
   await ensureHistoryCache(db);

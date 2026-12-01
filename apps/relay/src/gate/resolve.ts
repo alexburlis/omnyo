@@ -10,6 +10,7 @@ import {
 } from "../connect-db/index.js";
 import type { TunnelOwner } from "../contracts.js";
 import type { RelayDb } from "../db.js";
+import { isActiveServerMember } from "../team/server-team.js";
 import { isUserBlocked } from "../user-blocks.js";
 
 export interface ResolvedServerLabel {
@@ -29,7 +30,7 @@ export interface ResolvedMachineLabel {
   label: string;
   routingKey: string;
   userId: string;
-  accountHandle: string;
+  accountHandle: string | null;
   owner: Extract<TunnelOwner, { kind: "machine" }>;
   credentialHash: string;
   revokedAt: Date | null;
@@ -85,7 +86,7 @@ function resolveLabelOwner(db: RelayDb, label: string): ResolvedLabel | null {
       generation: labelClaim.generation,
     })
     .from(machine)
-    .innerJoin(profile, eq(profile.userId, machine.userId))
+    .leftJoin(profile, eq(profile.userId, machine.userId))
     .innerJoin(
       labelClaim,
       and(
@@ -145,8 +146,15 @@ export interface ServerIdentity {
 export function deviceBelongsToServer(
   device: DeviceIdentity,
   owner: ServerIdentity,
+  db?: Pick<RelayDb, "get">,
 ): boolean {
-  if (device.userId !== owner.userId) return false;
+  if (device.userId !== owner.userId) {
+    return (
+      db !== undefined &&
+      device.boundServerId === owner.serverId &&
+      isActiveServerMember(db, owner.serverId, device.userId)
+    );
+  }
 
   if (device.boundServerId !== null) {
     return device.boundServerId === owner.serverId;
@@ -161,16 +169,21 @@ export function machineMayUseLabel(
     VerifiedMachine,
     "machineId" | "userId" | "createdAt" | "boundServerId"
   >,
+  db?: Pick<RelayDb, "get">,
 ): boolean {
-  if (verified.userId !== resolved.userId) return false;
-
   if (resolved.kind === "server") {
-    return deviceBelongsToServer(verified, {
-      serverId: resolved.owner.serverId,
-      userId: resolved.userId,
-      createdAt: resolved.createdAt,
-    });
+    return deviceBelongsToServer(
+      verified,
+      {
+        serverId: resolved.owner.serverId,
+        userId: resolved.userId,
+        createdAt: resolved.createdAt,
+      },
+      db,
+    );
   }
+
+  if (verified.userId !== resolved.userId) return false;
 
   return (
     verified.boundServerId === null ||
@@ -199,6 +212,7 @@ export function machineBelongsToServer(
         boundServerId: row.server_id,
       },
       owner,
+      db,
     )
   );
 }

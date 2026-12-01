@@ -37,9 +37,12 @@ import {
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
+import { audienceForHost } from "../ws/audience.js";
 import {
   assertNotMachineGate,
+  getRequestPrincipal,
   isMachineCredentialRequest,
+  requireOwnerRole,
   type GateAuthHeaderReader,
 } from "../request-context.js";
 import {
@@ -91,10 +94,17 @@ function providerCliInstallEventsToNdjson(events: readonly unknown[]): string {
   return events.map((event) => `${JSON.stringify(event)}\n`).join("");
 }
 
-function requireMutableHost(deps: AppDeps, hostId: string) {
+function requireMutableHost(
+  deps: AppDeps,
+  hostId: string,
+  ownerUserId?: string,
+) {
   const host = getNonDestroyedHost(deps.db, hostId);
 
-  if (!host) {
+  if (
+    !host ||
+    (ownerUserId !== undefined && host.ownerUserId !== ownerUserId)
+  ) {
     throw new ApiError(404, "host_not_found", "Host not found");
   }
 
@@ -139,6 +149,7 @@ async function revokeConnectMachineCredential(
       { machineId },
       { kind: "client" },
       null,
+      null,
     );
 
     if (!result.ok) throw new Error(result.error.message);
@@ -162,6 +173,7 @@ export function registerHostRoutes(
 
   const routes = publicApiRoutes.hosts;
   post(routes.convertToDirect, async (context) => {
+    requireOwnerRole(context, "convert a host to direct access");
     assertNotMachineGate(context, "manage hosts", {
       forbidAuthorization: true,
     });
@@ -171,15 +183,29 @@ export function registerHostRoutes(
 
   post(routes.create, async (context, payload) => {
     assertHostManagementAllowed(context);
+    const principal = getRequestPrincipal(context);
 
-    return context.json(await submitMachine(deps, payload), 201);
+    if (principal.role !== "owner" && payload.machineProviderId !== "manual") {
+      throw new ApiError(
+        403,
+        "owner_required",
+        "Only the workspace owner can create cloud machines",
+      );
+    }
+
+    return context.json(
+      await submitMachine(deps, { ...payload, ownerUserId: principal.userId }),
+      201,
+    );
   });
 
   post(routes.createJoinCode, async (context) => {
     assertHostManagementAllowed(context);
+    const principal = getRequestPrincipal(context);
 
     const issued = await issueHostEnrollKey(deps, {
       enrollSource: "public-multi-machine",
+      ownerUserId: principal.userId,
     });
 
     return context.json(
@@ -192,23 +218,28 @@ export function registerHostRoutes(
     );
   });
 
-  get(routes.list, (context, query) =>
-    context.json(
+  get(routes.list, (context, query) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
+    return context.json(
       listPublicHostsWithStatus(deps, {
         includeCreating: query.includeCreating === "true",
+        ownerUserId,
         type: query.type,
       }),
-    ),
-  );
+    );
+  });
 
   get(routes.get, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    const host = requireNonDestroyedHostWithStatus(deps, hostId);
+    const host = requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId);
     const session = getLatestSessionForHost(deps.db, { hostId });
 
     return context.json({
       ...host,
-      connectMachineId: requireMutableHost(deps, hostId).connectMachineId,
+      connectMachineId: requireMutableHost(deps, hostId, ownerUserId)
+        .connectMachineId,
       directAccess: isMachineCredentialRequest(context, {
         forbidAuthorization: true,
       })
@@ -228,7 +259,8 @@ export function registerHostRoutes(
 
   get(routes.enrollmentCommand, async (context) => {
     assertHostManagementAllowed(context);
-    requireMutableHost(deps, context.req.param("id"));
+    const ownerUserId = getRequestPrincipal(context).userId;
+    requireMutableHost(deps, context.req.param("id"), ownerUserId);
 
     return context.json(
       await manualHostCommand(
@@ -240,8 +272,9 @@ export function registerHostRoutes(
 
   post(routes.reconnect, async (context) => {
     assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    const host = requireMutableHost(deps, hostId);
+    const host = requireMutableHost(deps, hostId, ownerUserId);
 
     if (resolvePrimaryHostId(deps) === hostId || host.phase !== "active")
       throw new ApiError(
@@ -262,8 +295,9 @@ export function registerHostRoutes(
 
   patch(routes.update, (context, payload) => {
     assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    requireMutableHost(deps, hostId);
+    requireMutableHost(deps, hostId, ownerUserId);
 
     const updated = updateHost(deps.db, deps.hub, hostId, {
       name: payload.name,
@@ -273,15 +307,22 @@ export function registerHostRoutes(
       throw new ApiError(404, "host_not_found", "Host not found");
     }
 
-    deps.hub.notifyHost(hostId, ["host-connected"]);
+    deps.hub.notifyHost(
+      hostId,
+      ["host-connected"],
+      audienceForHost(deps.db, hostId),
+    );
 
-    return context.json(requireNonDestroyedHostWithStatus(deps, updated.id));
+    return context.json(
+      requireNonDestroyedHostWithStatus(deps, updated.id, ownerUserId),
+    );
   });
 
   patch(routes.updatePermissionCeiling, (context, payload) => {
     assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    requireMutableHost(deps, hostId);
+    requireMutableHost(deps, hostId, ownerUserId);
 
     const updated = updateHost(deps.db, deps.hub, hostId, {
       maxPermissionMode: payload.maxPermissionMode,
@@ -291,24 +332,34 @@ export function registerHostRoutes(
       throw new ApiError(404, "host_not_found", "Host not found");
     }
 
-    deps.hub.notifyHost(hostId, ["host-connected"]);
+    deps.hub.notifyHost(
+      hostId,
+      ["host-connected"],
+      audienceForHost(deps.db, hostId),
+    );
 
-    return context.json(requireNonDestroyedHostWithStatus(deps, updated.id));
+    return context.json(
+      requireNonDestroyedHostWithStatus(deps, updated.id, ownerUserId),
+    );
   });
 
   patch(routes.updateAvailability, (context, payload) => {
     assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    requireMutableHost(deps, hostId);
+    requireMutableHost(deps, hostId, ownerUserId);
     setHostAvailability(deps, { availability: payload.availability, hostId });
 
-    return context.json(requireNonDestroyedHostWithStatus(deps, hostId));
+    return context.json(
+      requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId),
+    );
   });
 
   post(routes.retryUpdate, (context) => {
     assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    const host = requireMutableHost(deps, hostId);
+    const host = requireMutableHost(deps, hostId, ownerUserId);
 
     if (host.lastRejectedProtocolVersion === null) {
       throw new ApiError(
@@ -333,41 +384,60 @@ export function registerHostRoutes(
 
   post(routes.reconcile, (context) => {
     assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    requireMutableHost(deps, hostId, ownerUserId);
     startMachineReconciliation(deps, hostId);
 
-    return context.json(requireNonDestroyedHostWithStatus(deps, hostId), 202);
+    return context.json(
+      requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId),
+      202,
+    );
   });
 
   post(routes.suspend, (context) => {
     assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    requireMutableHost(deps, hostId, ownerUserId);
     assertNotServerMachine(deps, hostId);
     startMachineSuspension(deps, hostId);
 
-    return context.json(requireNonDestroyedHostWithStatus(deps, hostId), 202);
+    return context.json(
+      requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId),
+      202,
+    );
   });
 
   post(routes.resume, (context) => {
     assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
+    requireMutableHost(deps, hostId, ownerUserId);
     assertNotServerMachine(deps, hostId);
     startMachineResume(deps, hostId);
 
-    return context.json(requireNonDestroyedHostWithStatus(deps, hostId), 202);
+    return context.json(
+      requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId),
+      202,
+    );
   });
 
   post(routes.retryCleanup, async (context) => {
     assertHostManagementAllowed(context);
-    await retryMachineCleanup(deps, context.req.param("id"));
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    requireMutableHost(deps, hostId, ownerUserId);
+    await retryMachineCleanup(deps, hostId);
 
     return context.json({ ok: true as const });
   });
 
   del(routes.delete, async (context) => {
     assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    const host = requireMutableHost(deps, hostId);
+    const host = requireMutableHost(deps, hostId, ownerUserId);
 
     if (resolvePrimaryHostId(deps) === hostId) {
       throw new ApiError(
@@ -417,8 +487,9 @@ export function registerHostRoutes(
   });
 
   get(routes.housekeeping, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId,
@@ -430,8 +501,9 @@ export function registerHostRoutes(
   });
 
   get(routes.discoveredRepos, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId,
@@ -448,19 +520,24 @@ export function registerHostRoutes(
       repos: result.repos.map((repo) => ({
         ...repo,
         projectId:
-          getPublicProjectByLocalPathSource(deps.db, {
-            type: "local_path",
-            hostId,
-            path: repo.path,
-          })?.id ?? null,
+          getPublicProjectByLocalPathSource(
+            deps.db,
+            {
+              type: "local_path",
+              hostId,
+              path: repo.path,
+            },
+            ownerUserId,
+          )?.id ?? null,
       })),
       truncated: result.truncated,
     });
   });
 
   get(routes.directory, async (context, query) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId,
@@ -475,9 +552,15 @@ export function registerHostRoutes(
   });
 
   get(routes.cloneDefaultPath, async (context, query) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
-    const project = requirePublicStandardProject(deps.db, query.projectId);
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const project = requirePublicStandardProject(
+      deps.db,
+      query.projectId,
+      ownerUserId,
+    );
 
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId,
@@ -492,8 +575,9 @@ export function registerHostRoutes(
   });
 
   post(routes.pathsExist, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId,
@@ -508,8 +592,9 @@ export function registerHostRoutes(
   });
 
   get(routes.rtkStatus, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
 
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId,
@@ -521,8 +606,9 @@ export function registerHostRoutes(
   });
 
   post(routes.pickFolder, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
 
     if (payload.clientHostId !== hostId) {
       throw new ApiError(
@@ -544,8 +630,9 @@ export function registerHostRoutes(
   });
 
   get(routes.providerCliStatus, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
     const failed = hasProviderCliStartupFailure(deps.db, hostId);
 
     const result = await getProviderInstallations(deps, {
@@ -570,8 +657,9 @@ export function registerHostRoutes(
   });
 
   get(routes.detectProviderClis, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
 
     const configuration = resolveOnboardingAcpDetection(
       (["omnyo--provider-acp-next"] as const).flatMap((id) => {
@@ -602,8 +690,9 @@ export function registerHostRoutes(
   });
 
   post(routes.providerCliInstall, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
     await deps.providerRegistry.whenProviderRegistered(payload.provider);
     const registration = deps.providerRegistry.get(payload.provider);
 

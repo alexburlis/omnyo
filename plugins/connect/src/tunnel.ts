@@ -52,6 +52,7 @@ interface ConnectTunnelOptions {
   defaultBaseUrl: string;
   enabled: boolean;
   getLoopbackBaseUrl: () => string;
+  tunnelProofToken?: string | (() => string | undefined);
   log: PluginLogger;
   onStatusChange?: (status: ConnectStatus) => void;
 }
@@ -582,6 +583,9 @@ export class ConnectTunnel {
         tunnel,
         log: this.options.log,
         resolveOrigin: (target) => this.resolveStreamOrigin(target),
+        ...(this.options.tunnelProofToken === undefined
+          ? {}
+          : { tunnelProofToken: this.options.tunnelProofToken }),
         onRemoteClientsChange: (count) => {
           this.remoteClients = count;
           this.publish();

@@ -178,5 +178,9 @@
   "wait-sources": {
     "category": "tasks-and-workflows",
     "screenshots": []
+  },
+  "team-chat": {
+    "category": "cloud-and-remote",
+    "screenshots": []
   }
 }

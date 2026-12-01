@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { listAccountServers } from "../account/servers.js";
+import type { AuthService, AuthenticatedSession } from "../contracts.js";
 import type { RelayDb } from "../db.js";
 import { jsonResponse, readBoundedJson } from "../net/http-helpers.js";
 import { RelayLabelLimitError } from "../reserved-labels.js";
+import { isActiveServerMember } from "../team/server-team.js";
 import { isUserBlocked } from "../user-blocks.js";
 import {
   type DesktopSessionAccount,
@@ -15,6 +17,8 @@ import {
 import { MACHINE_CREDENTIAL_HEADER } from "./protocol-headers.js";
 import {
   labelOwnerUserId,
+  machineMayUseLabel,
+  resolveLabel,
   verifyMachineCredential,
   verifyServerCredential,
 } from "./resolve.js";
@@ -81,6 +85,7 @@ export interface TenantAccountRouteDeps extends RevocationDeps {
   baseDomain: string;
   desktopCookieName: string;
   bearerGuard: BearerFailureGuard;
+  auth?: Pick<AuthService, "getSession">;
 }
 
 export interface BearerFailureGuard {
@@ -116,11 +121,91 @@ export async function handleTenantAccountRoute(
   const ownsTenant = (userId: string): boolean =>
     labelOwnerUserId(deps.db, deps.label) === userId;
 
+  const verifiedMachineForTenant = (userId: string): boolean => {
+    if (ownsTenant(userId)) return true;
+
+    const resolved = resolveLabel(deps.db, deps.label);
+
+    if (resolved?.kind !== "server") return false;
+    const verifiedMachine = verifyMachineCredential(deps.db, credential);
+
+    return (
+      verifiedMachine !== null &&
+      machineMayUseLabel(resolved, verifiedMachine, deps.db)
+    );
+  };
+
+  const memberOfTenant = (userId: string): boolean => {
+    const resolved = resolveLabel(deps.db, deps.label);
+
+    return (
+      resolved !== null &&
+      resolved.kind === "server" &&
+      isActiveServerMember(deps.db, resolved.owner.serverId, userId)
+    );
+  };
+
+  const sessionForRequest = async (): Promise<AuthenticatedSession | null> => {
+    if (credential !== "" || deps.auth === undefined) return null;
+    const originHeader = request.headers.get("origin");
+
+    if (originHeader !== null) {
+      const requestOrigin = new URL(request.url).origin;
+
+      if (originHeader !== requestOrigin) return null;
+    }
+
+    const session = await deps.auth.getSession(request.headers);
+
+    if (session === null || isUserBlocked(deps.db, session.user.id)) {
+      return null;
+    }
+
+    return session;
+  };
+
   if (pathname === "/api/connect/servers") {
     if (request.method !== "GET") return methodNotAllowed("GET");
     const account = resolveBearerAccount(deps.db, credential);
 
-    if (account === null || !ownsTenant(account.userId)) return refuse();
+    if (account === null) {
+      const session = await sessionForRequest();
+
+      if (session === null) return refuse();
+
+      if (!ownsTenant(session.user.id) && !memberOfTenant(session.user.id)) {
+        return refuseCredential(
+          deps.bearerGuard,
+          jsonResponse({ error: "forbidden" }, 403),
+        );
+      }
+
+      return jsonResponse(
+        {
+          servers: await listAccountServers(
+            deps.db,
+            session.user.id,
+            deps.now(),
+            async (key) => deps.tunnels.has(key),
+            null,
+          ),
+        },
+        200,
+      );
+    }
+
+    if (
+      !ownsTenant(account.userId) &&
+      !(
+        account.grant.kind === "machine" &&
+        verifiedMachineForTenant(account.userId)
+      )
+    ) {
+      return refuseCredential(
+        deps.bearerGuard,
+        jsonResponse({ error: "forbidden" }, 403),
+      );
+    }
 
     return jsonResponse(
       {
@@ -159,7 +244,49 @@ export async function handleTenantAccountRoute(
     if (request.method !== "POST") return methodNotAllowed("POST");
     const account = resolveBearerAccount(deps.db, credential);
 
-    if (account === null || !ownsTenant(account.userId)) return refuse();
+    if (account === null) {
+      const session = await sessionForRequest();
+
+      if (session === null) return refuse();
+
+      if (!ownsTenant(session.user.id) && !memberOfTenant(session.user.id)) {
+        return refuseCredential(
+          deps.bearerGuard,
+          jsonResponse({ error: "forbidden" }, 403),
+        );
+      }
+
+      return jsonResponse(
+        {
+          cookie: issueDesktopSessionCookie(
+            {
+              userId: session.user.id,
+              grant: { kind: "session", sessionId: session.session.id },
+            },
+            {
+              key: deps.desktopKey,
+              baseDomain: deps.baseDomain,
+              name: deps.desktopCookieName,
+            },
+            deps.now(),
+          ),
+        },
+        200,
+      );
+    }
+
+    if (
+      !ownsTenant(account.userId) &&
+      !(
+        account.grant.kind === "machine" &&
+        verifiedMachineForTenant(account.userId)
+      )
+    ) {
+      return refuseCredential(
+        deps.bearerGuard,
+        jsonResponse({ error: "forbidden" }, 403),
+      );
+    }
 
     return jsonResponse(
       {
@@ -183,7 +310,7 @@ export async function handleTenantAccountRoute(
   if (
     verified === null ||
     isUserBlocked(deps.db, verified.userId) ||
-    !ownsTenant(verified.userId)
+    !(ownsTenant(verified.userId) || verifiedMachineForTenant(verified.userId))
   ) {
     return refuse();
   }

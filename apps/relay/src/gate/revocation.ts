@@ -81,6 +81,13 @@ const journalEntrySchema = z.discriminatedUnion("kind", [
     ...entryFields,
   }),
   z.object({
+    kind: z.literal("server-member"),
+    v: z.literal(1),
+    serverId: z.string().min(1),
+    userId: z.string().min(1),
+    at: z.number().int(),
+  }),
+  z.object({
     kind: z.literal("user-block"),
     reason: z.string().nullable(),
     ...accountFields,
@@ -146,6 +153,7 @@ function permanentEntryIndexes(
 ): Set<number> {
   const retired = new Map<string, { index: number; at: number }>();
   const accounts = new Map<string, number>();
+  const memberRevocations = new Map<string, { index: number; at: number }>();
 
   entries.forEach((entry, index) => {
     if (entry.kind === "label-retire") {
@@ -158,12 +166,20 @@ function permanentEntryIndexes(
       const key = accountKey(entry);
 
       if (key !== null) accounts.set(key, index);
+    } else if (entry.kind === "server-member") {
+      const key = `${entry.serverId}:${entry.userId}`;
+      const current = memberRevocations.get(key);
+
+      if (current === undefined || entry.at > current.at) {
+        memberRevocations.set(key, { index, at: entry.at });
+      }
     }
   });
 
   return new Set([
     ...Array.from(retired.values(), ({ index }) => index),
     ...accounts.values(),
+    ...Array.from(memberRevocations.values(), ({ index }) => index),
   ]);
 }
 
@@ -547,6 +563,17 @@ export function replayRevocationJournal(
           applied += tx.run(
             sql`INSERT INTO relay_retired_label (label, kind, github_id, user_id, retired_at) VALUES (${entry.label}, ${entry.labelKind}, ${entry.githubId}, ${entry.userId}, ${entry.at}) ON CONFLICT (label) DO UPDATE SET github_id = COALESCE(relay_retired_label.github_id, excluded.github_id), user_id = excluded.user_id, retired_at = excluded.retired_at WHERE excluded.retired_at > relay_retired_label.retired_at`,
           ).changes;
+
+          break;
+        }
+
+        case "server-member": {
+          const changes = tx.run(
+            sql`UPDATE server_member SET revoked_at = ${entry.at} WHERE server_id = ${entry.serverId} AND user_id = ${entry.userId} AND joined_at < ${entry.at} AND (revoked_at IS NULL OR revoked_at < ${entry.at})`,
+          ).changes;
+
+          applied += changes;
+          revivedAccess ||= changes > 0;
 
           break;
         }

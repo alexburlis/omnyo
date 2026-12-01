@@ -6,9 +6,11 @@ import {
   typedRoutes,
   type PublicApiSchema,
 } from "@omnyo/server-contract";
+import { LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
 import { browserRequestProblem } from "../browser-request-guard.js";
+import { getRequestPrincipal } from "../request-context.js";
 import type { AppDeps } from "../types.js";
 import type { HostDaemonRpcCommand } from "@omnyo/host-daemon-contract";
 import {
@@ -51,6 +53,7 @@ const WINDOWS_DRIVE_SEGMENT_PATTERN = /^[A-Za-z]:$/u;
 
 interface FilePreviewLease {
   hostId: string;
+  ownerUserId: string;
   rootPath: string;
   expiresAtMs: number;
 }
@@ -189,9 +192,16 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   const projectRoutes = publicApiRoutes.projects;
   const previewLeases = new Map<string, FilePreviewLease>();
 
-  const resolveHostId = (hostId: string | undefined): string => {
+  const resolveHostId = (
+    hostId: string | undefined,
+    ownerUserId: string,
+  ): string => {
+    if (hostId === undefined && ownerUserId !== LOCAL_OWNER_USER_ID) {
+      throw new ApiError(400, "invalid_request", "hostId is required");
+    }
+
     const resolved = hostId ?? requirePrimaryHostId(deps);
-    assertUsableHostId(deps, { hostId: resolved });
+    assertUsableHostId(deps, { hostId: resolved, ownerUserId });
 
     return resolved;
   };
@@ -252,9 +262,10 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
 
   const withHostFileRoute = async <T>(
     hostIdInput: string | undefined,
+    ownerUserId: string,
     run: (hostId: string) => Promise<T>,
   ): Promise<T> => {
-    const hostId = resolveHostId(hostIdInput);
+    const hostId = resolveHostId(hostIdInput, ownerUserId);
 
     try {
       return await run(hostId);
@@ -264,141 +275,170 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   };
 
   post(fileRoutes.read, (context, payload) =>
-    withHostFileRoute(payload.hostId, async (hostId) => {
-      const result = await callHostRetryableOnlineRpc(deps, {
-        hostId,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-        command: {
-          type: "host.read_file",
-          path: payload.path,
-          ...(payload.rootPath !== undefined
-            ? { rootPath: payload.rootPath }
-            : {}),
-        },
-      });
+    withHostFileRoute(
+      payload.hostId,
+      getRequestPrincipal(context).userId,
+      async (hostId) => {
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "host.read_file",
+            path: payload.path,
+            ...(payload.rootPath !== undefined
+              ? { rootPath: payload.rootPath }
+              : {}),
+          },
+        });
 
-      return context.json(requireDaemonFileContentResult(result));
-    }),
+        return context.json(requireDaemonFileContentResult(result));
+      },
+    ),
   );
 
   post(fileRoutes.write, (context, payload) =>
-    withHostFileRoute(payload.hostId, async (hostId) => {
-      const result = await runHostFileMutationCommand(hostId, {
-        type: "host.write_file",
-        path: payload.path,
-        content: payload.content,
-        contentEncoding: payload.contentEncoding ?? "utf8",
-        createParents: payload.createParents ?? false,
-        ...(payload.rootPath !== undefined
-          ? { rootPath: payload.rootPath }
-          : {}),
-        ...(payload.expectedSha256 !== undefined
-          ? { expectedSha256: payload.expectedSha256 }
-          : {}),
-        ...(payload.mode !== undefined ? { mode: payload.mode } : {}),
-      });
+    withHostFileRoute(
+      payload.hostId,
+      getRequestPrincipal(context).userId,
+      async (hostId) => {
+        const result = await runHostFileMutationCommand(hostId, {
+          type: "host.write_file",
+          path: payload.path,
+          content: payload.content,
+          contentEncoding: payload.contentEncoding ?? "utf8",
+          createParents: payload.createParents ?? false,
+          ...(payload.rootPath !== undefined
+            ? { rootPath: payload.rootPath }
+            : {}),
+          ...(payload.expectedSha256 !== undefined
+            ? { expectedSha256: payload.expectedSha256 }
+            : {}),
+          ...(payload.mode !== undefined ? { mode: payload.mode } : {}),
+        });
 
-      return context.json(result);
-    }),
+        return context.json(result);
+      },
+    ),
   );
 
   post(fileRoutes.list, (context, payload) =>
-    withHostFileRoute(payload.hostId, async (hostId) => {
-      const result = await callHostRetryableOnlineRpc(deps, {
-        hostId,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-        command: {
-          type: "host.list_files",
-          discovery: payload.discovery,
-          followRootSymlink: false,
-          path: payload.path,
-          limit: payload.limit ?? HOST_FILE_LIST_LIMIT_DEFAULT,
-          includeHidden:
-            payload.includeHidden ?? WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
-          respectGitIgnore: false,
-          excludeNames: [
-            ...(payload.excludeNames ?? DEFAULT_PATH_LIST_EXCLUDE_NAMES),
-          ],
-          ...(payload.query !== undefined ? { query: payload.query } : {}),
-        },
-      });
+    withHostFileRoute(
+      payload.hostId,
+      getRequestPrincipal(context).userId,
+      async (hostId) => {
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "host.list_files",
+            discovery: payload.discovery,
+            followRootSymlink: false,
+            path: payload.path,
+            limit: payload.limit ?? HOST_FILE_LIST_LIMIT_DEFAULT,
+            includeHidden:
+              payload.includeHidden ?? WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
+            respectGitIgnore: false,
+            excludeNames: [
+              ...(payload.excludeNames ?? DEFAULT_PATH_LIST_EXCLUDE_NAMES),
+            ],
+            ...(payload.query !== undefined ? { query: payload.query } : {}),
+          },
+        });
 
-      return context.json(result);
-    }),
+        return context.json(result);
+      },
+    ),
   );
 
   post(fileRoutes.listPaths, (context, payload) =>
-    withHostFileRoute(payload.hostId, async (hostId) => {
-      const result = await callHostRetryableOnlineRpc(deps, {
-        hostId,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-        command: {
-          type: "host.list_paths",
-          path: payload.path,
-          limit: payload.limit ?? HOST_FILE_LIST_LIMIT_DEFAULT,
-          includeFiles: payload.includeFiles,
-          includeDirectories: payload.includeDirectories,
-          includeHidden:
-            payload.includeHidden ?? WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
-          respectGitIgnore: false,
-          excludeNames: [
-            ...(payload.excludeNames ?? DEFAULT_PATH_LIST_EXCLUDE_NAMES),
-          ],
-          ...(payload.query !== undefined ? { query: payload.query } : {}),
-        },
-      });
+    withHostFileRoute(
+      payload.hostId,
+      getRequestPrincipal(context).userId,
+      async (hostId) => {
+        const result = await callHostRetryableOnlineRpc(deps, {
+          hostId,
+          timeoutMs: COMMAND_TIMEOUT_MS,
+          command: {
+            type: "host.list_paths",
+            path: payload.path,
+            limit: payload.limit ?? HOST_FILE_LIST_LIMIT_DEFAULT,
+            includeFiles: payload.includeFiles,
+            includeDirectories: payload.includeDirectories,
+            includeHidden:
+              payload.includeHidden ?? WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
+            respectGitIgnore: false,
+            excludeNames: [
+              ...(payload.excludeNames ?? DEFAULT_PATH_LIST_EXCLUDE_NAMES),
+            ],
+            ...(payload.query !== undefined ? { query: payload.query } : {}),
+          },
+        });
 
-      return context.json(result);
-    }),
+        return context.json(result);
+      },
+    ),
   );
 
   post(fileRoutes.mkdir, (context, payload) =>
-    withHostFileRoute(payload.hostId, async (hostId) => {
-      const result = await runHostFileMutationCommand(hostId, {
-        type: "host.mkdir",
-        path: payload.path,
-        recursive: payload.recursive ?? false,
-        ...(payload.rootPath !== undefined
-          ? { rootPath: payload.rootPath }
-          : {}),
-      });
+    withHostFileRoute(
+      payload.hostId,
+      getRequestPrincipal(context).userId,
+      async (hostId) => {
+        const result = await runHostFileMutationCommand(hostId, {
+          type: "host.mkdir",
+          path: payload.path,
+          recursive: payload.recursive ?? false,
+          ...(payload.rootPath !== undefined
+            ? { rootPath: payload.rootPath }
+            : {}),
+        });
 
-      return context.json(result);
-    }),
+        return context.json(result);
+      },
+    ),
   );
 
   post(fileRoutes.move, (context, payload) =>
-    withHostFileRoute(payload.hostId, async (hostId) => {
-      const result = await runHostFileMutationCommand(hostId, {
-        type: "host.move_path",
-        sourcePath: payload.sourcePath,
-        destinationPath: payload.destinationPath,
-        ...(payload.rootPath !== undefined
-          ? { rootPath: payload.rootPath }
-          : {}),
-      });
+    withHostFileRoute(
+      payload.hostId,
+      getRequestPrincipal(context).userId,
+      async (hostId) => {
+        const result = await runHostFileMutationCommand(hostId, {
+          type: "host.move_path",
+          sourcePath: payload.sourcePath,
+          destinationPath: payload.destinationPath,
+          ...(payload.rootPath !== undefined
+            ? { rootPath: payload.rootPath }
+            : {}),
+        });
 
-      return context.json(result);
-    }),
+        return context.json(result);
+      },
+    ),
   );
 
   post(fileRoutes.remove, (context, payload) =>
-    withHostFileRoute(payload.hostId, async (hostId) => {
-      const result = await runHostFileMutationCommand(hostId, {
-        type: "host.remove_path",
-        path: payload.path,
-        recursive: payload.recursive ?? false,
-        ...(payload.rootPath !== undefined
-          ? { rootPath: payload.rootPath }
-          : {}),
-      });
+    withHostFileRoute(
+      payload.hostId,
+      getRequestPrincipal(context).userId,
+      async (hostId) => {
+        const result = await runHostFileMutationCommand(hostId, {
+          type: "host.remove_path",
+          path: payload.path,
+          recursive: payload.recursive ?? false,
+          ...(payload.rootPath !== undefined
+            ? { rootPath: payload.rootPath }
+            : {}),
+        });
 
-      return context.json(result);
-    }),
+        return context.json(result);
+      },
+    ),
   );
 
   post(fileRoutes.createPreview, (context, payload) => {
-    const hostId = resolveHostId(payload.hostId);
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = resolveHostId(payload.hostId, ownerUserId);
     const rootPath = requireAbsoluteHostRoot(payload.rootPath);
     const now = Date.now();
 
@@ -408,7 +448,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
 
     const id = randomUUID();
     const expiresAtMs = now + (payload.ttlMs ?? FILE_PREVIEW_TTL_MS);
-    previewLeases.set(id, { hostId, rootPath, expiresAtMs });
+    previewLeases.set(id, { hostId, ownerUserId, rootPath, expiresAtMs });
 
     return context.json({
       baseUrl: `/api/v1/file-previews/${encodeURIComponent(id)}`,
@@ -419,9 +459,14 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   get(previewRoutes.content, async (context) => {
     const id = context.req.param("id");
     const lease = previewLeases.get(id);
+    const ownerUserId = getRequestPrincipal(context).userId;
 
     if (!lease || lease.expiresAtMs <= Date.now()) {
       previewLeases.delete(id);
+      throw new ApiError(404, "not_found", "File preview expired", false);
+    }
+
+    if (lease.ownerUserId !== ownerUserId) {
       throw new ApiError(404, "not_found", "File preview expired", false);
     }
 
@@ -438,6 +483,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     const target = await requireThreadStorageTarget(
       deps,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     return serveRootedFile(
@@ -453,6 +499,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     const hostId = requireThreadEnvironmentHostId(
       deps,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     const file = parseAbsoluteHostFile(context.req.param("filePath"));
@@ -467,8 +514,9 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   });
 
   get(publicApiRoutes.hosts.file, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
-    assertUsableHostId(deps, { hostId });
+    assertUsableHostId(deps, { hostId, ownerUserId });
     const file = parseAbsoluteHostFile(context.req.param("filePath"));
 
     return serveRootedFile(
@@ -484,6 +532,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     const environment = requireReadyEnvironment(
       deps.db,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     return serveRootedFile(
@@ -499,6 +548,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     const environment = requireReadyEnvironment(
       deps.db,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     return serveRootedFile(
@@ -519,11 +569,13 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     projectId: string,
     hostId: string | undefined,
     filePath: string,
+    ownerUserId: string,
   ): Promise<Response> => {
-    requirePublicProject(deps.db, projectId);
+    requirePublicProject(deps.db, projectId, ownerUserId);
 
     const target = resolveProjectWorkspaceTarget(deps, {
       projectId,
+      ownerUserId,
       ...(hostId !== undefined ? { hostId } : {}),
     });
 
@@ -542,6 +594,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       context.req.param("id"),
       undefined,
       context.req.param("filePath"),
+      getRequestPrincipal(context).userId,
     ),
   );
 
@@ -551,6 +604,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       context.req.param("id"),
       context.req.param("hostId"),
       context.req.param("filePath"),
+      getRequestPrincipal(context).userId,
     ),
   );
 }

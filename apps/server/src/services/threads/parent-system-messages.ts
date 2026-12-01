@@ -11,6 +11,7 @@ import type {
   SystemMessageSubject,
 } from "@omnyo/domain";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { buildExecutionOptions } from "./thread-commands.js";
 import { attemptQueuedMessageNow } from "./queued-message-dispatch.js";
 import { emitPluginMessageQueued } from "../plugins/plugin-thread-events.js";
@@ -212,7 +213,11 @@ export async function queueParentSystemMessage(
 
   if (created) {
     emitPluginMessageQueued(toThreadQueuedMessage(row));
-    deps.hub.notifyThread(args.parentThreadId, ["queue-changed"]);
+    deps.hub.notifyThread(
+      args.parentThreadId,
+      ["queue-changed"],
+      audienceForThread(deps.db, args.parentThreadId),
+    );
   }
 
   await attemptQueuedMessageNow(deps, row);

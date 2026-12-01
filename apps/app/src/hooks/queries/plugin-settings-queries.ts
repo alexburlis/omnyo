@@ -1,3 +1,4 @@
+import { useContext } from "react";
 import type {
   InstalledPlugin,
   PluginCachePruneResponse,
@@ -6,7 +7,12 @@ import type {
   PluginSettingsResponse,
 } from "@omnyo/server-contract";
 import { pluginSettingsUpdateRequestSchema } from "@omnyo/server-contract";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import {
+  QueryClientContext,
+  queryOptions,
+  useQuery,
+} from "@tanstack/react-query";
+import { appQueryClient } from "@/lib/app-query-client";
 import { createPluginsClient } from "./plugin-client";
 import {
   pluginListQueryKey,
@@ -241,12 +247,13 @@ export async function prunePluginCache(
   return createPluginsClient(fetchImpl).experimental_pruneCache();
 }
 
-export function usePluginSafeMode() {
+export function usePluginSafeMode(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: pluginSafeModeQueryKey(),
     queryFn: async ({ signal }) =>
       (await createPluginsClient(fetch).experimental_getSafeMode({ signal }))
         .enabled,
+    enabled: options?.enabled ?? true,
     staleTime: 30_000,
   });
 }
@@ -261,12 +268,19 @@ export function pluginListQueryOptions(args: { enabled: boolean }) {
 }
 
 export function usePluginList(args: { enabled: boolean }) {
-  return useQuery({
-    ...pluginListQueryOptions(args),
-    select: (plugins): PluginListResult => ({
-      plugins: plugins.map(toPluginListItem),
-    }),
-  });
+  const contextClient = useContext(QueryClientContext);
+
+  return useQuery(
+    {
+      ...pluginListQueryOptions({
+        enabled: contextClient !== undefined && args.enabled,
+      }),
+      select: (plugins): PluginListResult => ({
+        plugins: plugins.map(toPluginListItem),
+      }),
+    },
+    contextClient ?? appQueryClient,
+  );
 }
 
 export function usePluginSettingsView(

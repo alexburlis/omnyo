@@ -28,6 +28,7 @@ import {
 } from "@omnyo/server-archive";
 import { z } from "zod";
 import type { AppDeps, ServerLogger } from "../../types.js";
+import { audienceForHost } from "../../ws/audience.js";
 import { readPrimaryHostIdFromDataDir } from "../hosts/primary-host.js";
 import { createPluginSecretStore } from "../plugins/plugin-secrets.js";
 import {
@@ -602,7 +603,11 @@ export function createManualServerImportCompletion(
       pending = false;
 
       if (outcome === "completed") {
-        args.deps.hub.notifyHost(hostId, ["host-connected"]);
+        args.deps.hub.notifyHost(
+          hostId,
+          ["host-connected"],
+          audienceForHost(args.deps.db, hostId),
+        );
       }
     } catch (error) {
       args.deps.logger.warn(

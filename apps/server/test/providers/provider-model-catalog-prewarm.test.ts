@@ -6,6 +6,7 @@ import {
 } from "@omnyo/host-daemon-contract";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { describe, expect, it, vi } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { handleDaemonSocketClosed } from "../../src/internal/session-owner-side-effects.js";
 import { installProviderModelCatalogPrewarm } from "../../src/services/providers/provider-model-catalog-prewarm.js";
 import { createProviderRegistryService } from "../../src/services/providers/provider-registry.js";
@@ -314,7 +315,10 @@ describe("provider model catalog prewarm", () => {
         clock.now += HOUR;
         probe.dispose();
         reregisterProbe("three");
-        harness.hub.notifySystem(["provider-registrations-changed"]);
+        harness.hub.notifySystem(
+          ["provider-registrations-changed"],
+          OWNER_AUDIENCE,
+        );
         await waitForPasses(logLines, 2);
         expect(prewarmed()).toEqual([
           "catalog-probe",
@@ -429,7 +433,11 @@ describe("provider model catalog prewarm", () => {
         });
 
         handleDaemonSocketClosed(harness.deps, { sessionId: first.sessionId });
-        harness.hub.notifyHost(first.hostId, ["host-disconnected"]);
+        harness.hub.notifyHost(
+          first.hostId,
+          ["host-disconnected"],
+          OWNER_AUDIENCE,
+        );
         expect(harness.hub.getDaemonSessionIdForHost(first.hostId)).toBe(
           second.sessionId,
         );
@@ -502,7 +510,11 @@ describe("provider model catalog prewarm", () => {
           phase: "active",
           machineOperationId: null,
         });
-        harness.hub.notifyHost(creating.hostId, ["host-connected"]);
+        harness.hub.notifyHost(
+          creating.hostId,
+          ["host-connected"],
+          OWNER_AUDIENCE,
+        );
         await waitForPasses(logLines, 2);
         expect(creating.listedProviderIds()).toEqual(
           ALWAYS_VISIBLE_PROVIDER_IDS,
@@ -555,8 +567,16 @@ describe("provider model catalog prewarm", () => {
         await vi.waitFor(() => {
           expect(hold.outstanding).toHaveLength(2);
         });
-        harness.hub.notifyHost(responder.hostId, ["host-connected"]);
-        harness.hub.notifyHost(responder.hostId, ["host-connected"]);
+        harness.hub.notifyHost(
+          responder.hostId,
+          ["host-connected"],
+          OWNER_AUDIENCE,
+        );
+        harness.hub.notifyHost(
+          responder.hostId,
+          ["host-connected"],
+          OWNER_AUDIENCE,
+        );
         await releaseHeldOneByOne(hold, ALWAYS_VISIBLE_PROVIDER_IDS.length);
         await waitForPasses(logLines, 2);
         await settleTimers();
@@ -591,8 +611,15 @@ describe("provider model catalog prewarm", () => {
         held.release();
       }
 
-      harness.hub.notifyHost(responder.hostId, ["host-connected"]);
-      harness.hub.notifySystem(["provider-registrations-changed"]);
+      harness.hub.notifyHost(
+        responder.hostId,
+        ["host-connected"],
+        OWNER_AUDIENCE,
+      );
+      harness.hub.notifySystem(
+        ["provider-registrations-changed"],
+        OWNER_AUDIENCE,
+      );
       await settleTimers(50);
 
       expect(responder.commands).toHaveLength(commandCount);
@@ -611,14 +638,25 @@ describe("provider model catalog prewarm", () => {
       try {
         await withPrewarm(harness, async () => {
           const responder = registerResponder(harness, host);
-          harness.hub.notifyHost(host.hostId, ["host-connected"]);
-          harness.hub.notifySystem(["provider-registrations-changed"]);
+          harness.hub.notifyHost(
+            host.hostId,
+            ["host-connected"],
+            OWNER_AUDIENCE,
+          );
+          harness.hub.notifySystem(
+            ["provider-registrations-changed"],
+            OWNER_AUDIENCE,
+          );
           await settleTimers(50);
           expect(responder.commands).toEqual([]);
           expect(logLines(PASS_FINISHED)).toEqual([]);
 
           setServerMoveFrozen(harness.db, false);
-          harness.hub.notifyHost(host.hostId, ["host-connected"]);
+          harness.hub.notifyHost(
+            host.hostId,
+            ["host-connected"],
+            OWNER_AUDIENCE,
+          );
           await waitForPasses(logLines, 1);
           expect(responder.listedProviderIds()).toEqual(
             [...ALWAYS_VISIBLE_PROVIDER_IDS].sort(),

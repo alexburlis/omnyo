@@ -4,6 +4,7 @@ import type { ProjectSource } from "@omnyo/domain";
 import type { DbConnection } from "../connection.js";
 import type { DbNotifier } from "../notifier.js";
 import { projectSources } from "../schema.js";
+import { audienceForProject } from "./audience.js";
 import { createProjectSourceId } from "../ids.js";
 
 type ProjectSourceRow = typeof projectSources.$inferSelect;
@@ -78,7 +79,11 @@ export function createProjectSource(
       .get();
   });
 
-  notifier.notifyProject(input.projectId, ["project-sources-changed"]);
+  notifier.notifyProject(
+    input.projectId,
+    ["project-sources-changed"],
+    audienceForProject(db, input.projectId),
+  );
 
   return toProjectSource(row);
 }
@@ -204,7 +209,11 @@ export function updateProjectSource(
     return null;
   }
 
-  notifier.notifyProject(updated.projectId, ["project-sources-changed"]);
+  notifier.notifyProject(
+    updated.projectId,
+    ["project-sources-changed"],
+    audienceForProject(db, updated.projectId),
+  );
 
   return toProjectSource(updated.row);
 }
@@ -276,7 +285,11 @@ export function deleteProjectSource(
     return false;
   }
 
-  notifier.notifyProject(deleted, ["project-sources-changed"]);
+  notifier.notifyProject(
+    deleted,
+    ["project-sources-changed"],
+    audienceForProject(db, deleted),
+  );
 
   return true;
 }

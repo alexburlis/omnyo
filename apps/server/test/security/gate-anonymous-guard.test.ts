@@ -19,6 +19,8 @@ async function withGateApp(
   run: (args: {
     app: ReturnType<typeof createApp>["app"];
     harness: TestAppHarness;
+    anonymousHeaders: Record<string, string>;
+    proofHeaders: (headers: Record<string, string>) => Record<string, string>;
   }) => Promise<void>,
 ): Promise<void> {
   const harness = await createTestAppHarness();
@@ -27,7 +29,7 @@ async function withGateApp(
   const artifactPath = join(staticDir, "omnyo-app.tgz");
   writeFileSync(artifactPath, "tarball");
 
-  const { app } = createApp(harness.deps, {
+  const { app, tunnelProofToken } = createApp(harness.deps, {
     appArtifactService: {
       getArtifact: async () => ({
         digest: ARTIFACT_DIGEST,
@@ -39,8 +41,18 @@ async function withGateApp(
     staticDir,
   });
 
+  const proofHeaders = (headers: Record<string, string>) => ({
+    ...headers,
+    "x-omnyo-tunnel-proof": tunnelProofToken,
+  });
+
   try {
-    await run({ app, harness });
+    await run({
+      app,
+      harness,
+      anonymousHeaders: proofHeaders(ANONYMOUS),
+      proofHeaders,
+    });
   } finally {
     rmSync(staticDir, { force: true, recursive: true });
     await harness.cleanup();
@@ -49,9 +61,9 @@ async function withGateApp(
 
 describe("anonymous gate forwards", () => {
   it("reach the installer and preview-content handlers", async () => {
-    await withGateApp(async ({ app }) => {
+    await withGateApp(async ({ app, anonymousHeaders }) => {
       const installScript = await app.request("/install.sh", {
-        headers: ANONYMOUS,
+        headers: anonymousHeaders,
       });
 
       expect(installScript.status).toBe(200);
@@ -60,7 +72,7 @@ describe("anonymous gate forwards", () => {
       );
 
       const windowsScript = await app.request("/install.ps1", {
-        headers: ANONYMOUS,
+        headers: anonymousHeaders,
       });
 
       expect(windowsScript.status).toBe(200);
@@ -69,7 +81,7 @@ describe("anonymous gate forwards", () => {
       );
 
       const version = await app.request("/install/version", {
-        headers: ANONYMOUS,
+        headers: anonymousHeaders,
       });
 
       expect(version.status).toBe(200);
@@ -80,13 +92,13 @@ describe("anonymous gate forwards", () => {
 
       const versionHead = await app.request("/install/version", {
         method: "HEAD",
-        headers: ANONYMOUS,
+        headers: anonymousHeaders,
       });
 
       expect(versionHead.status).toBe(200);
 
       const tarball = await app.request("/install/omnyo-app.tgz", {
-        headers: ANONYMOUS,
+        headers: anonymousHeaders,
       });
 
       expect(tarball.status).toBe(200);
@@ -99,7 +111,7 @@ describe("anonymous gate forwards", () => {
         "/preview-content/preview_1/capability/a%0Ab.html",
         "/preview-content/preview_1/capability/a%E2%80%A8b.html",
       ]) {
-        const preview = await app.request(path, { headers: ANONYMOUS });
+        const preview = await app.request(path, { headers: anonymousHeaders });
         expect(preview.status, path).toBe(403);
         await expect(readJson(preview), path).resolves.toMatchObject({
           code: "preview_access_expired",
@@ -108,7 +120,7 @@ describe("anonymous gate forwards", () => {
 
       const previewHead = await app.request(
         "/preview-content/preview_1/capability/index.html",
-        { method: "HEAD", headers: ANONYMOUS },
+        { method: "HEAD", headers: anonymousHeaders },
       );
 
       expect(previewHead.status).toBe(403);
@@ -116,69 +128,83 @@ describe("anonymous gate forwards", () => {
   });
 
   it("are refused before API, internal, plugin and app routes run", async () => {
-    await withGateApp(async ({ app, harness }) => {
-      const host = seedHost(harness.deps, {
-        id: "host_anonymous_guard",
-        name: "Original name",
-      });
-
-      const refused: Array<[string, RequestInit]> = [
-        [`/api/v1/hosts/${host.id}`, { headers: ANONYMOUS }],
-        [
-          `/api/v1/hosts/${host.id}`,
-          {
-            method: "PATCH",
-            headers: { ...ANONYMOUS, "content-type": "application/json" },
-            body: JSON.stringify({ name: "Renamed by anonymous" }),
-          },
-        ],
-        [`/api/v1/hosts/${host.id}`, { method: "DELETE", headers: ANONYMOUS }],
-        ["/api/v1/plugins", { headers: ANONYMOUS }],
-        ["/api/v1/plugins/example/http/hook", { headers: ANONYMOUS }],
-        ["/internal/ws", { headers: ANONYMOUS }],
-        ["/internal/hosts/enroll", { method: "POST", headers: ANONYMOUS }],
-        ["/health", { headers: ANONYMOUS }],
-        ["/", { headers: ANONYMOUS }],
-        ["/preview/preview_1", { headers: ANONYMOUS }],
-        ["/private-updates/stable/darwin/latest.json", { headers: ANONYMOUS }],
-        ["/install/unknown.tgz", { headers: ANONYMOUS }],
-        ["/install.sh", { method: "POST", headers: ANONYMOUS }],
-        ["/m/ABCD-1234", { method: "POST", headers: ANONYMOUS }],
-        ["/m/ABCD-1234/extra", { headers: ANONYMOUS }],
-        ["/m/", { headers: ANONYMOUS }],
-        [
-          "/preview-content/preview_1/capability/index.html",
-          { method: "POST", headers: ANONYMOUS, body: "x" },
-        ],
-        [
-          "/preview-content/preview_1/capability/index.html",
-          { method: "OPTIONS", headers: ANONYMOUS },
-        ],
-        ["/preview-content/preview_1", { headers: ANONYMOUS }],
-        [
-          `/api/v1/hosts/${host.id}`,
-          { headers: { "x-omnyo-gate-auth": "owner" } },
-        ],
-      ];
-
-      for (const [path, init] of refused) {
-        const response = await app.request(path, init);
-        const label = `${init.method ?? "GET"} ${path}`;
-        expect(response.status, label).toBe(404);
-        await expect(readJson(response), label).resolves.toEqual({
-          code: "not_found",
-          message: "Not found",
+    await withGateApp(
+      async ({ app, harness, anonymousHeaders, proofHeaders }) => {
+        const host = seedHost(harness.deps, {
+          id: "host_anonymous_guard",
+          name: "Original name",
         });
-      }
 
-      expect(getHost(harness.db, host.id)).toMatchObject({
-        name: "Original name",
-      });
-    });
+        const refused: Array<[string, RequestInit]> = [
+          [`/api/v1/hosts/${host.id}`, { headers: anonymousHeaders }],
+          [
+            `/api/v1/hosts/${host.id}`,
+            {
+              method: "PATCH",
+              headers: {
+                ...anonymousHeaders,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ name: "Renamed by anonymous" }),
+            },
+          ],
+          [
+            `/api/v1/hosts/${host.id}`,
+            { method: "DELETE", headers: anonymousHeaders },
+          ],
+          ["/api/v1/plugins", { headers: anonymousHeaders }],
+          ["/api/v1/plugins/example/http/hook", { headers: anonymousHeaders }],
+          ["/internal/ws", { headers: anonymousHeaders }],
+          [
+            "/internal/hosts/enroll",
+            { method: "POST", headers: anonymousHeaders },
+          ],
+          ["/health", { headers: anonymousHeaders }],
+          ["/", { headers: anonymousHeaders }],
+          ["/preview/preview_1", { headers: anonymousHeaders }],
+          [
+            "/private-updates/stable/darwin/latest.json",
+            { headers: anonymousHeaders },
+          ],
+          ["/install/unknown.tgz", { headers: anonymousHeaders }],
+          ["/install.sh", { method: "POST", headers: anonymousHeaders }],
+          ["/m/ABCD-1234", { method: "POST", headers: anonymousHeaders }],
+          ["/m/ABCD-1234/extra", { headers: anonymousHeaders }],
+          ["/m/", { headers: anonymousHeaders }],
+          [
+            "/preview-content/preview_1/capability/index.html",
+            { method: "POST", headers: anonymousHeaders, body: "x" },
+          ],
+          [
+            "/preview-content/preview_1/capability/index.html",
+            { method: "OPTIONS", headers: anonymousHeaders },
+          ],
+          ["/preview-content/preview_1", { headers: anonymousHeaders }],
+          [
+            `/api/v1/hosts/${host.id}`,
+            { headers: proofHeaders({ "x-omnyo-gate-auth": "owner" }) },
+          ],
+        ];
+
+        for (const [path, init] of refused) {
+          const response = await app.request(path, init);
+          const label = `${init.method ?? "GET"} ${path}`;
+          expect(response.status, label).toBe(404);
+          await expect(readJson(response), label).resolves.toEqual({
+            code: "not_found",
+            message: "Not found",
+          });
+        }
+
+        expect(getHost(harness.db, host.id)).toMatchObject({
+          name: "Original name",
+        });
+      },
+    );
   });
 
   it("leave requests without the gate header and owner gate kinds unchanged", async () => {
-    await withGateApp(async ({ app, harness }) => {
+    await withGateApp(async ({ app, harness, proofHeaders }) => {
       const host = seedHost(harness.deps, {
         id: "host_anonymous_guard_owner",
         name: "Original name",
@@ -186,7 +212,7 @@ describe("anonymous gate forwards", () => {
 
       const ownerHeaders: Array<Record<string, string>> = [
         {},
-        { "x-omnyo-gate-auth": "session" },
+        proofHeaders({ "x-omnyo-gate-auth": "session" }),
       ];
 
       for (const headers of ownerHeaders) {

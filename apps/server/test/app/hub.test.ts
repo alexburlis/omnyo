@@ -14,6 +14,11 @@ import {
   NotificationHub,
   OUTSTANDING_HOST_RPC_GRACE_MS,
 } from "../../src/ws/hub.js";
+import {
+  ALL_USERS_AUDIENCE,
+  audienceForUser,
+  OWNER_AUDIENCE,
+} from "../../src/ws/audience.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { TRANSPORT_TEST_BRIDGE_LAUNCH } from "../helpers/provider-registry.js";
 
@@ -31,7 +36,7 @@ describe("NotificationHub", () => {
     const socket = createMockHubSocket();
 
     hub.subscribe(socket, { kind: "thread-detail", threadId: "thread-1" });
-    hub.notifyThread("thread-1", ["archived-changed"], {
+    hub.notifyThread("thread-1", ["archived-changed"], OWNER_AUDIENCE, {
       projectId: "project-1",
     });
 
@@ -61,9 +66,9 @@ describe("NotificationHub", () => {
       ["environment-changed"],
       ["read-state-changed"],
     ] as const)
-      hub.notifyThread("thread-1", [...changes]);
+      hub.notifyThread("thread-1", [...changes], OWNER_AUDIENCE);
 
-    hub.notifyThread("thread-1", ["events-appended"], {
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
       backgroundActivityChanged: true,
     });
 
@@ -73,7 +78,7 @@ describe("NotificationHub", () => {
 
     resolver.mockClear();
     socket.messages.length = 0;
-    hub.notifyThread("thread-1", ["status-changed"], {
+    hub.notifyThread("thread-1", ["status-changed"], OWNER_AUDIENCE, {
       statusChange: {
         status: "idle",
         runtime: listEntry.runtime,
@@ -83,9 +88,9 @@ describe("NotificationHub", () => {
         updatedAt: 1,
       },
     });
-    hub.notifyThread("thread-1", ["status-changed"]);
-    hub.notifyThread("thread-1", ["events-appended"]);
-    hub.notifyThread("thread-1", ["archived-changed"]);
+    hub.notifyThread("thread-1", ["status-changed"], OWNER_AUDIENCE);
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
+    hub.notifyThread("thread-1", ["archived-changed"], OWNER_AUDIENCE);
 
     expect(resolver).toHaveBeenCalledTimes(2);
     expect(
@@ -101,7 +106,11 @@ describe("NotificationHub", () => {
       kind: "environment-detail",
       environmentId: "environment-1",
     });
-    hub.notifyEnvironment("environment-1", ["metadata-changed"]);
+    hub.notifyEnvironment(
+      "environment-1",
+      ["metadata-changed"],
+      OWNER_AUDIENCE,
+    );
 
     expect(socket.messages).toHaveLength(1);
     expect(JSON.parse(socket.messages[0])).toMatchObject({
@@ -119,8 +128,8 @@ describe("NotificationHub", () => {
     hub.subscribe(socket, { kind: "thread-detail", threadId: "thread-1" });
     hub.subscribe(socket, { kind: "project-detail", projectId: "project-1" });
     hub.unregisterClient(socket);
-    hub.notifyThread("thread-1", ["events-appended"]);
-    hub.notifyProject("project-1", ["threads-changed"]);
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
+    hub.notifyProject("project-1", ["threads-changed"], OWNER_AUDIENCE);
 
     expect(socket.messages).toHaveLength(0);
   });
@@ -285,7 +294,7 @@ describe("NotificationHub", () => {
     hub.subscribe(socket1, { kind: "thread-detail", threadId: "thread-1" });
     hub.subscribe(socket2, { kind: "thread-detail", threadId: "thread-1" });
     hub.subscribe(socket3, { kind: "thread-detail", threadId: "thread-2" });
-    hub.notifyThread("thread-1", ["status-changed"]);
+    hub.notifyThread("thread-1", ["status-changed"], OWNER_AUDIENCE);
 
     expect(socket1.messages).toHaveLength(1);
     expect(socket2.messages).toHaveLength(1);
@@ -744,7 +753,9 @@ describe("NotificationHub", () => {
       const changes: ThreadChangeKind[] = ["events-appended"];
       appendRawChangeKind(changes, "not-a-real-change-kind");
 
-      expect(() => hub.notifyThread("thread-1", changes)).not.toThrow();
+      expect(() =>
+        hub.notifyThread("thread-1", changes, OWNER_AUDIENCE),
+      ).not.toThrow();
 
       expect(socket.messages).toHaveLength(0);
       expect(consoleError).toHaveBeenCalledWith(
@@ -761,7 +772,7 @@ describe("NotificationHub", () => {
     const socket = createMockHubSocket();
 
     hub.subscribe(socket, { kind: "system" });
-    hub.notifySystem(["config-changed"]);
+    hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
 
     expect(socket.messages).toHaveLength(1);
     expect(JSON.parse(socket.messages[0])).toEqual({
@@ -780,7 +791,7 @@ describe("NotificationHub", () => {
     hub.subscribe(entityWideSocket, { kind: "host-list" });
     hub.subscribe(idScopedSocket, { kind: "host-detail", hostId: "host-1" });
     hub.subscribe(otherHostSocket, { kind: "host-detail", hostId: "host-2" });
-    hub.notifyHost("host-1", ["host-connected"]);
+    hub.notifyHost("host-1", ["host-connected"], OWNER_AUDIENCE);
 
     const expected = {
       type: "changed",
@@ -841,11 +852,15 @@ describe("NotificationHub", () => {
     hub.subscribe(hostSocket, { kind: "host-detail", hostId: "host-1" });
     hub.subscribe(systemSocket, { kind: "system" });
 
-    hub.notifyThread("thread-1", [...THREAD_CHANGE_KINDS]);
-    hub.notifyProject("project-1", [...PROJECT_CHANGE_KINDS]);
-    hub.notifyEnvironment("environment-1", [...ENVIRONMENT_CHANGE_KINDS]);
-    hub.notifyHost("host-1", [...HOST_CHANGE_KINDS]);
-    hub.notifySystem([...SYSTEM_CHANGE_KINDS]);
+    hub.notifyThread("thread-1", [...THREAD_CHANGE_KINDS], OWNER_AUDIENCE);
+    hub.notifyProject("project-1", [...PROJECT_CHANGE_KINDS], OWNER_AUDIENCE);
+    hub.notifyEnvironment(
+      "environment-1",
+      [...ENVIRONMENT_CHANGE_KINDS],
+      OWNER_AUDIENCE,
+    );
+    hub.notifyHost("host-1", [...HOST_CHANGE_KINDS], OWNER_AUDIENCE);
+    hub.notifySystem([...SYSTEM_CHANGE_KINDS], OWNER_AUDIENCE);
 
     expect(threadSocket.messages).toHaveLength(1);
     expect(JSON.parse(threadSocket.messages[0]).changes).toEqual([
@@ -907,7 +922,7 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
       "item/agentMessage/delta",
       "item/started",
     ] as const) {
-      hub.notifyThread("thread-1", ["events-appended"], {
+      hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
         eventTypes: [eventType],
         timelineSequence: ++timelineSequence,
       });
@@ -942,7 +957,7 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
 
     vi.advanceTimersByTime(5_000);
     expect(listSocket.messages).toHaveLength(2);
-    hub.notifyThread("thread-1", ["events-appended"], {
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
       eventTypes: ["item/agentMessage/delta"],
     });
     expect(listSocket.messages).toHaveLength(3);
@@ -956,29 +971,34 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     const listSocket = createMockHubSocket();
     hub.subscribe(listSocket, { kind: "thread-list" });
 
-    hub.notifyThread("thread-1", ["events-appended"], {
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
       eventTypes: ["item/agentMessage/delta"],
     });
     expect(listSocket.messages).toHaveLength(1);
 
-    hub.notifyThread("thread-1", ["events-appended"], {
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
       backgroundActivityChanged: true,
       eventTypes: ["item/agentMessage/delta"],
     });
-    hub.notifyThread("thread-1", ["events-appended"], {
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
       eventTypes: ["turn/completed"],
     });
-    hub.notifyThread("thread-1", ["events-appended"], {
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
       eventTypes: ["client/turn/requested"],
     });
-    hub.notifyThread("thread-1", ["events-appended"], {
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE, {
       hasPendingInteraction: true,
     });
-    hub.notifyThread("thread-1", ["events-appended", "read-state-changed"], {
-      eventTypes: ["item/agentMessage/delta"],
-      projectId: "project-1",
-    });
-    hub.notifyThread("thread-1", ["status-changed"]);
+    hub.notifyThread(
+      "thread-1",
+      ["events-appended", "read-state-changed"],
+      OWNER_AUDIENCE,
+      {
+        eventTypes: ["item/agentMessage/delta"],
+        projectId: "project-1",
+      },
+    );
+    hub.notifyThread("thread-1", ["status-changed"], OWNER_AUDIENCE);
     expect(listSocket.messages).toHaveLength(7);
     expect(messagesOf(listSocket).map((message) => message.changes)).toEqual([
       ["events-appended"],
@@ -997,15 +1017,15 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     const listSocket = createMockHubSocket();
     hub.subscribe(listSocket, { kind: "thread-list" });
 
-    hub.notifyThread("thread-1", ["events-appended"]);
-    hub.notifyThread("thread-2", ["events-appended"]);
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
+    hub.notifyThread("thread-2", ["events-appended"], OWNER_AUDIENCE);
     expect(messagesOf(listSocket).map((message) => message.id)).toEqual([
       "thread-1",
       "thread-2",
     ]);
 
     const waiter = hub.registerThreadEventWaiter("thread-1", 10_000).promise;
-    hub.notifyThread("thread-1", ["events-appended"]);
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
     await expect(waiter).resolves.toBe(true);
     vi.advanceTimersByTime(1_000);
     expect(listSocket.messages).toHaveLength(3);
@@ -1037,7 +1057,7 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
       threadId: "thread-2",
     });
 
-    hub.notifyThread("thread-1", ["history-compacted"]);
+    hub.notifyThread("thread-1", ["history-compacted"], OWNER_AUDIENCE);
     vi.advanceTimersByTime(1_000);
 
     expect(messagesOf(detailSocket)).toEqual([
@@ -1052,7 +1072,7 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     expect(otherDetailSocket.messages).toEqual([]);
     expect(seen).toEqual([["history-compacted"]]);
 
-    hub.notifyThread("thread-1", ["history-rewritten"]);
+    hub.notifyThread("thread-1", ["history-rewritten"], OWNER_AUDIENCE);
     expect(listSocket.messages).toHaveLength(1);
   });
 
@@ -1063,8 +1083,60 @@ describe("NotificationHub events-appended thread-list coalescing", () => {
     hub.onChangedMessage((message) => {
       seen.push([...message.changes]);
     });
-    hub.notifyThread("thread-1", ["events-appended"]);
-    hub.notifyThread("thread-1", ["events-appended"]);
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
     expect(seen).toEqual([["events-appended"], ["events-appended"]]);
+  });
+
+  it("delivers list and detail notifications only to matching user audiences", () => {
+    const hub = new NotificationHub();
+    const ownerSocket = createMockHubSocket();
+    const aliceSocket = createMockHubSocket();
+    const bobSocket = createMockHubSocket();
+
+    hub.registerClient(ownerSocket, { userId: "local-owner", role: "owner" });
+    hub.registerClient(aliceSocket, { userId: "usr_alice", role: "member" });
+    hub.registerClient(bobSocket, { userId: "usr_bob", role: "member" });
+
+    for (const socket of [ownerSocket, aliceSocket, bobSocket]) {
+      hub.subscribe(socket, { kind: "host-list" });
+      hub.subscribe(socket, { kind: "thread-list" });
+    }
+
+    hub.notifyHost(
+      "hst_alice",
+      ["host-connected"],
+      audienceForUser("usr_alice"),
+    );
+    hub.notifyThread(
+      "thr_bob",
+      ["archived-changed"],
+      audienceForUser("usr_bob"),
+    );
+    hub.notifySystem(["plugins-changed"], ALL_USERS_AUDIENCE);
+    hub.subscribe(ownerSocket, { kind: "system" });
+    hub.subscribe(aliceSocket, { kind: "system" });
+    hub.notifySystem(["plugins-changed"], ALL_USERS_AUDIENCE);
+
+    expect(messagesOf(ownerSocket)).toEqual([
+      { type: "changed", entity: "system", changes: ["plugins-changed"] },
+    ]);
+    expect(messagesOf(aliceSocket)).toEqual([
+      {
+        type: "changed",
+        entity: "host",
+        id: "hst_alice",
+        changes: ["host-connected"],
+      },
+      { type: "changed", entity: "system", changes: ["plugins-changed"] },
+    ]);
+    expect(messagesOf(bobSocket)).toEqual([
+      {
+        type: "changed",
+        entity: "thread",
+        id: "thr_bob",
+        changes: ["archived-changed"],
+      },
+    ]);
   });
 });

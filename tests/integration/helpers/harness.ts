@@ -300,7 +300,8 @@ async function startIntegrationServer(
     launcher: null,
     logger: testLogger,
     mode: null,
-    notifyChanged: () => hub.notifySystem(["app-update-changed"]),
+    notifyChanged: () =>
+      hub.notifySystem(["app-update-changed"], { kind: "all" }),
     stopRunningThreads: (stopArgs) =>
       stopRunningWorkForAppUpdate(serverDeps, stopArgs),
     setDraining: () => undefined,

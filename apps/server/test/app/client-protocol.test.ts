@@ -1,9 +1,13 @@
+import { createProject } from "@omnyo/db";
 import { describe, expect, it, vi } from "vitest";
+import { initDb } from "../../src/db.js";
 import {
   onClientSocketMessage,
   onClientSocketOpen,
 } from "../../src/ws/client-protocol.js";
 import { NotificationHub } from "../../src/ws/hub.js";
+import { audienceForUser, OWNER_AUDIENCE } from "../../src/ws/audience.js";
+import { seedThread, seedHost } from "../helpers/seed.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
 
 function createProtocolDeps(hub: NotificationHub) {
@@ -30,7 +34,7 @@ describe("client websocket protocol", () => {
         received.send(data);
 
         if (received.messages.length === 1) {
-          hub.notifySystem(["config-changed"]);
+          hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
         }
       },
     };
@@ -43,7 +47,7 @@ describe("client websocket protocol", () => {
     onClientSocketOpen(hub, otherSocket);
     onClientSocketMessage(deps, otherSocket, subscribe);
     onClientSocketOpen(hub, socket);
-    hub.notifySystem(["command-catalog-changed"]);
+    hub.notifySystem(["command-catalog-changed"], OWNER_AUDIENCE);
     expect(received.messages).toEqual([]);
     const otherMessageCount = otherSocket.messages.length;
 
@@ -80,7 +84,7 @@ describe("client websocket protocol", () => {
         target: { kind: "thread-detail", threadId: "thread-1" },
       }),
     );
-    hub.notifyThread("thread-1", ["events-appended"]);
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
 
     expect(socket.closed).toHaveLength(0);
     expect(socket.messages).toHaveLength(1);
@@ -106,7 +110,7 @@ describe("client websocket protocol", () => {
         target: { kind: "thread-detail", threadId: 123 },
       }),
     );
-    hub.notifyThread("thread-1", ["events-appended"]);
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
 
     expect(socket.closed).toEqual([{ code: 1008, reason: "invalid-message" }]);
     expect(socket.messages).toHaveLength(0);
@@ -134,7 +138,7 @@ describe("client websocket protocol", () => {
         target: { kind: "thread-detail", threadId: "thread-1" },
       }),
     );
-    hub.notifyThread("thread-1", ["events-appended"]);
+    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
 
     expect(socket.closed).toHaveLength(0);
     expect(socket.messages).toHaveLength(0);
@@ -280,5 +284,112 @@ describe("client websocket protocol", () => {
 
     expect(socket.closed).toEqual([{ code: 1008, reason: "invalid-message" }]);
     expect(deps.watchInterests.subscribe).not.toHaveBeenCalled();
+  });
+
+  it("allows members to subscribe to list/system and their own detail targets, and ignores foreign details", () => {
+    const db = initDb(":memory:");
+    const hub = new NotificationHub();
+    const deps = { ...createProtocolDeps(hub), db };
+
+    const aliceHost = seedHost({ db, hub }, { id: "hst_alice" });
+    const bobHost = seedHost({ db, hub }, { id: "hst_bob" });
+    db.run(
+      `UPDATE hosts SET owner_user_id = 'usr_alice' WHERE id = '${aliceHost.id}'`,
+    );
+    db.run(
+      `UPDATE hosts SET owner_user_id = 'usr_bob' WHERE id = '${bobHost.id}'`,
+    );
+
+    const { project: aliceProject } = createProject(db, hub, {
+      name: "Alice Project",
+      ownerUserId: "usr_alice",
+      source: { type: "local_path", hostId: aliceHost.id, path: "/tmp/alice" },
+    });
+
+    const { project: bobProject } = createProject(db, hub, {
+      name: "Bob Project",
+      ownerUserId: "usr_bob",
+      source: { type: "local_path", hostId: bobHost.id, path: "/tmp/bob" },
+    });
+
+    const aliceThread = seedThread(
+      { db, hub },
+      { projectId: aliceProject.id, title: "Alice thread" },
+    );
+
+    const bobThread = seedThread(
+      { db, hub },
+      { projectId: bobProject.id, title: "Bob thread" },
+    );
+
+    db.run(
+      `UPDATE threads SET owner_user_id = 'usr_alice' WHERE id = '${aliceThread.id}'`,
+    );
+    db.run(
+      `UPDATE threads SET owner_user_id = 'usr_bob' WHERE id = '${bobThread.id}'`,
+    );
+
+    const aliceSocket = createMockHubSocket();
+    onClientSocketOpen(hub, aliceSocket, {
+      userId: "usr_alice",
+      role: "member",
+    });
+
+    onClientSocketMessage(
+      deps,
+      aliceSocket,
+      JSON.stringify({ type: "subscribe", target: { kind: "host-list" } }),
+    );
+    onClientSocketMessage(
+      deps,
+      aliceSocket,
+      JSON.stringify({
+        type: "subscribe",
+        target: { kind: "thread-detail", threadId: aliceThread.id },
+      }),
+    );
+    onClientSocketMessage(
+      deps,
+      aliceSocket,
+      JSON.stringify({
+        type: "subscribe",
+        target: { kind: "thread-detail", threadId: bobThread.id },
+      }),
+    );
+    onClientSocketMessage(
+      deps,
+      aliceSocket,
+      JSON.stringify({
+        type: "subscribe",
+        target: { kind: "host-detail", hostId: bobHost.id },
+      }),
+    );
+
+    expect(deps.watchInterests.subscribe).toHaveBeenCalledTimes(2);
+    expect(deps.watchInterests.subscribe).toHaveBeenCalledWith(aliceSocket, {
+      kind: "thread-detail",
+      threadId: aliceThread.id,
+    });
+
+    hub.notifyThread(
+      aliceThread.id,
+      ["events-appended"],
+      audienceForUser("usr_alice"),
+    );
+    hub.notifyThread(
+      bobThread.id,
+      ["events-appended"],
+      audienceForUser("usr_bob"),
+    );
+    hub.notifyHost(bobHost.id, ["host-connected"], audienceForUser("usr_bob"));
+
+    expect(aliceSocket.messages.map((m) => JSON.parse(m))).toEqual([
+      {
+        type: "changed",
+        entity: "thread",
+        id: aliceThread.id,
+        changes: ["events-appended"],
+      },
+    ]);
   });
 });

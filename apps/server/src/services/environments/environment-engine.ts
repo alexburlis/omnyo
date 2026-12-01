@@ -1,4 +1,8 @@
 import { emitPluginEnvironmentRemoved } from "../plugins/plugin-thread-events.js";
+import {
+  audienceForEnvironment,
+  audienceForThread,
+} from "../../ws/audience.js";
 import { withHostCleanup } from "../hosts/cleanup-context.js";
 import { findHostDataDir } from "../lib/entity-lookup.js";
 import { getLatestThreadSequence, updateThread } from "@omnyo/db";
@@ -184,7 +188,11 @@ function writeEnvironment(
     .set({ ...change, updatedAt: Date.now() })
     .where(eq(environments.id, environmentId))
     .run();
-  deps.hub.notifyEnvironment(environmentId, ["metadata-changed"]);
+  deps.hub.notifyEnvironment(
+    environmentId,
+    ["metadata-changed"],
+    audienceForEnvironment(deps.db, environmentId),
+  );
 }
 
 function mutateProvisioning(
@@ -208,7 +216,12 @@ function mutateProvisioning(
   if (JSON.stringify(row) === before) return false;
   const updated = updatePreparingEnvironment(deps.db, row);
 
-  if (updated) deps.hub.notifyEnvironment(row.id, ["metadata-changed"]);
+  if (updated)
+    deps.hub.notifyEnvironment(
+      row.id,
+      ["metadata-changed"],
+      audienceForEnvironment(deps.db, row.id),
+    );
 
   return updated;
 }
@@ -272,12 +285,17 @@ function provisioningReporter(
           .set({ pendingLog: "" })
           .where(eq(environments.id, row.id))
           .run();
-        deps.hub.notifyThread(owner, ["events-appended"], {
-          timelineSequence: getLatestThreadSequence(deps.db, {
-            threadId: owner,
-          }),
-          eventTypes: ["system/thread-provisioning"],
-        });
+        deps.hub.notifyThread(
+          owner,
+          ["events-appended"],
+          audienceForThread(deps.db, owner),
+          {
+            timelineSequence: getLatestThreadSequence(deps.db, {
+              threadId: owner,
+            }),
+            eventTypes: ["system/thread-provisioning"],
+          },
+        );
       });
     requestEnvironmentProvisioningRecheck(owner);
   };
@@ -666,12 +684,17 @@ async function runCreate(
             },
           ],
         });
-        deps.hub.notifyThread(context.thread.id, ["events-appended"], {
-          timelineSequence: getLatestThreadSequence(deps.db, {
-            threadId: context.thread.id,
-          }),
-          eventTypes: ["system/thread-provisioning"],
-        });
+        deps.hub.notifyThread(
+          context.thread.id,
+          ["events-appended"],
+          audienceForThread(deps.db, context.thread.id),
+          {
+            timelineSequence: getLatestThreadSequence(deps.db, {
+              threadId: context.thread.id,
+            }),
+            eventTypes: ["system/thread-provisioning"],
+          },
+        );
       }
 
       requestEnvironmentProvisioningRecheck(context.thread.id);
@@ -786,7 +809,11 @@ export function requestEnvironmentRemoval(
       })
       .where(eq(environments.id, environmentId))
       .run();
-    deps.hub.notifyEnvironment(environmentId, ["metadata-changed"]);
+    deps.hub.notifyEnvironment(
+      environmentId,
+      ["metadata-changed"],
+      audienceForEnvironment(deps.db, environmentId),
+    );
   }
 
   return true;
@@ -1208,7 +1235,11 @@ export function refreshProviderRetirement(
     .set({ retireAt })
     .where(eq(environments.id, environmentId))
     .run();
-  deps.hub.notifyEnvironment(environmentId, ["metadata-changed"]);
+  deps.hub.notifyEnvironment(
+    environmentId,
+    ["metadata-changed"],
+    audienceForEnvironment(deps.db, environmentId),
+  );
 }
 
 type EnvironmentProvisionCommand =
@@ -1383,12 +1414,17 @@ function appendThreadProvisioningEventToEnvironmentThreadsInTransaction(
       status: args.status,
       threadId: thread.id,
     });
-    deps.hub.notifyThread(thread.id, ["events-appended"], {
-      timelineSequence: getLatestThreadSequence(deps.db, {
-        threadId: thread.id,
-      }),
-      eventTypes: ["system/thread-provisioning"],
-    });
+    deps.hub.notifyThread(
+      thread.id,
+      ["events-appended"],
+      audienceForThread(deps.db, thread.id),
+      {
+        timelineSequence: getLatestThreadSequence(deps.db, {
+          threadId: thread.id,
+        }),
+        eventTypes: ["system/thread-provisioning"],
+      },
+    );
   }
 }
 
@@ -1456,7 +1492,11 @@ function recordEnvironmentProvisioningFailureInTransaction(
     });
 
     if (outcome.applied)
-      deps.hub.notifyEnvironment(environment.id, outcome.changes);
+      deps.hub.notifyEnvironment(
+        environment.id,
+        outcome.changes,
+        audienceForEnvironment(deps.db, environment.id),
+      );
 
     return [];
   }
@@ -1470,7 +1510,11 @@ function recordEnvironmentProvisioningFailureInTransaction(
   );
 
   if (failureOutcome.applied) {
-    deps.hub.notifyEnvironment(environment.id, failureOutcome.changes);
+    deps.hub.notifyEnvironment(
+      environment.id,
+      failureOutcome.changes,
+      audienceForEnvironment(deps.db, environment.id),
+    );
   }
 
   appendThreadProvisioningEventToEnvironmentThreadsInTransaction(deps, {
@@ -1500,7 +1544,11 @@ function recordEnvironmentProvisioningFailureInTransaction(
     });
 
     if (outcome.applied) {
-      deps.hub.notifyThread(thread.id, ["status-changed"]);
+      deps.hub.notifyThread(
+        thread.id,
+        ["status-changed"],
+        audienceForThread(deps.db, thread.id),
+      );
       failedThreadIds.push(thread.id);
     }
   }
@@ -1540,6 +1588,7 @@ function settleEnvironmentProvisionOutcome(
       args.deps.hub.notifyEnvironment(
         args.command.environmentId,
         outcome.changes,
+        audienceForEnvironment(args.deps.db, args.command.environmentId),
       );
     }
 
@@ -1579,12 +1628,15 @@ function settleEnvironmentProvisionOutcome(
       args.deps.hub.notifyEnvironment(
         args.command.environmentId,
         provisionedOutcome.changes,
+        audienceForEnvironment(args.deps.db, args.command.environmentId),
       );
     }
 
-    args.deps.hub.notifyEnvironment(args.command.environmentId, [
-      "work-status-changed",
-    ]);
+    args.deps.hub.notifyEnvironment(
+      args.command.environmentId,
+      ["work-status-changed"],
+      audienceForEnvironment(args.deps.db, args.command.environmentId),
+    );
 
     if (!initiator) {
       return emptyCommandResultSideEffects();
@@ -1629,12 +1681,17 @@ function settleEnvironmentProvisionOutcome(
           status: thread.status === "starting" ? "active" : "completed",
           entries,
         });
-        args.deps.hub.notifyThread(thread.id, ["events-appended"], {
-          timelineSequence: getLatestThreadSequence(args.deps.db, {
-            threadId: thread.id,
-          }),
-          eventTypes: ["system/thread-provisioning"],
-        });
+        args.deps.hub.notifyThread(
+          thread.id,
+          ["events-appended"],
+          audienceForThread(args.deps.db, thread.id),
+          {
+            timelineSequence: getLatestThreadSequence(args.deps.db, {
+              threadId: thread.id,
+            }),
+            eventTypes: ["system/thread-provisioning"],
+          },
+        );
         continue;
       }
 
@@ -1758,6 +1815,7 @@ export function settleEnvironmentProvisionCancelCommandResult(
     args.deps.hub.notifyEnvironment(
       args.command.environmentId,
       cancelledOutcome.changes,
+      audienceForEnvironment(args.deps.db, args.command.environmentId),
     );
   }
 

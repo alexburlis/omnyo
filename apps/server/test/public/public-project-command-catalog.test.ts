@@ -1,4 +1,5 @@
 import { expect, it, vi, type MockInstance } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { setImmediate } from "node:timers/promises";
 import {
   commandCatalogResponseSchema,
@@ -388,7 +389,7 @@ it("synchronizes retained catalog scopes on replacement and reconnect without le
         expect(retained()).toContainEqual([]);
         await complete();
         sent.mockClear();
-        harness.hub.notifyHost(hostId, ["host-connected"]);
+        harness.hub.notifyHost(hostId, ["host-connected"], OWNER_AUDIENCE);
         expect(retained()).toContainEqual([
           { cwd: "/tmp/replacement-command-catalog", providerId: "pi" },
         ]);
@@ -402,7 +403,7 @@ it("synchronizes retained catalog scopes on replacement and reconnect without le
           .where(eq(hostDaemonSessions.id, sessionId))
           .run();
         sent.mockClear();
-        harness.hub.notifyHost(hostId, ["host-connected"]);
+        harness.hub.notifyHost(hostId, ["host-connected"], OWNER_AUDIENCE);
         expect(retained()).toEqual([]);
 
         harness.deps.db
@@ -508,7 +509,10 @@ it("maintains registered provider catalogs from contribution events", async () =
     async ({ harness, metadata, changed, snapshot, complete }) => {
       await complete();
       metadata.commands = [command("new-contribution")];
-      harness.hub.notifySystem(["provider-registrations-changed"]);
+      harness.hub.notifySystem(
+        ["provider-registrations-changed"],
+        OWNER_AUDIENCE,
+      );
       await expect.poll(() => changed.mock.calls.length).toBeGreaterThan(1);
       expect((await snapshot()).commands.map(({ name }) => name)).toContain(
         "new-contribution",
@@ -639,7 +643,10 @@ it("rejects metadata captured before an actual provider binding change", async (
             pluginId: "catalog-binding-change",
           },
         });
-        harness.hub.notifySystem(["provider-registrations-changed"]);
+        harness.hub.notifySystem(
+          ["provider-registrations-changed"],
+          OWNER_AUDIENCE,
+        );
         release();
         await expect
           .poll(

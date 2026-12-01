@@ -16,6 +16,7 @@ import {
 import { renderTemplate } from "@omnyo/templates";
 import { z } from "zod";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { requestQueuedMessageDispatchAt } from "./queued-message-dispatch.js";
 import { buildExecutionOptions } from "./thread-commands.js";
 import { postCoalescedSystemNotice } from "./coalesced-system-notices.js";
@@ -710,9 +711,13 @@ async function deliverChildCompletionToWaits(
   for (const waitId of delivered.readyWaitIds)
     await dispatchWake(deps, { waitId, phase: "resume", now });
 
+  const targetThreadId =
+    inboxRootOf(deps.db, args.parentThreadId)?.id ?? args.parentThreadId;
+
   deps.hub.notifyThread(
-    inboxRootOf(deps.db, args.parentThreadId)?.id ?? args.parentThreadId,
+    targetThreadId,
     ["work-changed"],
+    audienceForThread(deps.db, targetThreadId),
   );
 
   return true;

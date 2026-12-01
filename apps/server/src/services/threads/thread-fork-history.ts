@@ -12,6 +12,7 @@ import {
 import type { Thread, ThreadEvent, ThreadEventType } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { parseStoredEvent } from "./thread-data.js";
 import { parseStoredTurnRequestEvent } from "./thread-events.js";
 import { resolveTurnProviderCheckpointId } from "./thread-edit-message.js";
@@ -359,10 +360,15 @@ export function copyForkSourceHistory(
       }),
     { behavior: "immediate" },
   );
-  deps.hub.notifyThread(args.fork.id, ["events-appended"], {
-    timelineSequence: getLatestThreadSequence(deps.db, {
-      threadId: args.fork.id,
-    }),
-    eventTypes: [...new Set(rows.map((row) => row.type))],
-  });
+  deps.hub.notifyThread(
+    args.fork.id,
+    ["events-appended"],
+    audienceForThread(deps.db, args.fork.id),
+    {
+      timelineSequence: getLatestThreadSequence(deps.db, {
+        threadId: args.fork.id,
+      }),
+      eventTypes: [...new Set(rows.map((row) => row.type))],
+    },
+  );
 }

@@ -45,6 +45,7 @@ import type { ServerMaintenance } from "../../services/maintenance/server-mainte
 import type { AppDeps } from "../../types.js";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { ApiError } from "../../errors.js";
+import { getRequestPrincipal } from "../../request-context.js";
 import { requirePublicThread } from "../../services/lib/entity-lookup.js";
 import { callHostRetryableOnlineRpc } from "../../services/hosts/online-rpc.js";
 import { requireThreadStorageTarget } from "../../services/threads/thread-storage.js";
@@ -301,7 +302,11 @@ export function registerThreadDataRoutes(
   };
 
   get(routes.pluginMetadata.get, (context, query) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     const { metadata, corrupt } = getThreadPluginMetadata(
       deps.db,
@@ -319,7 +324,11 @@ export function registerThreadDataRoutes(
   });
 
   patch(routes.pluginMetadata.update, (context, payload) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     const result = patchThreadPluginMetadata(deps.db, {
       threadId: thread.id,
@@ -346,7 +355,11 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.context, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     const now = Date.now();
 
@@ -375,7 +388,11 @@ export function registerThreadDataRoutes(
   });
 
   put(routes.updateAutoCompaction, (context, payload) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     deps.db.transaction(
       (tx) => {
@@ -391,7 +408,13 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.timeline, async (context, query) => {
-    let thread = requirePublicThread(deps.db, context.req.param("id"));
+    const ownerUserId = getRequestPrincipal(context).userId;
+
+    let thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      ownerUserId,
+    );
 
     const runtimeId =
       query.runtimeIdentity === "server-v1"
@@ -465,7 +488,7 @@ export function registerThreadDataRoutes(
       | undefined;
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      thread = requirePublicThread(deps.db, thread.id);
+      thread = requirePublicThread(deps.db, thread.id, ownerUserId);
       const options = resolveOptions(thread);
       const snapshot = getThreadTimelineSnapshot(deps.db, thread, options);
       const paramsKey = paramsFor(thread, options, snapshot);
@@ -492,7 +515,7 @@ export function registerThreadDataRoutes(
       const current = () => {
         if (context.req.raw.signal.aborted)
           throw new DOMException("Loading canceled", "AbortError");
-        const fresh = requirePublicThread(deps.db, thread.id);
+        const fresh = requirePublicThread(deps.db, thread.id, ownerUserId);
 
         return (
           built.historyEpoch === getThreadHistoryEpoch(deps.db, thread.id) &&
@@ -612,7 +635,12 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.conversation, async (context, query) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     const options = resolveConversationRowsOptions(thread);
     const afterSeq = parseOptionalInteger(query.afterSeq, "afterSeq") ?? 0;
     const throughSeq = parseOptionalInteger(query.throughSeq, "throughSeq");
@@ -648,9 +676,10 @@ export function registerThreadDataRoutes(
 
   get(routes.conversationOutline, async (context, query) => {
     const id = context.req.param("id");
+    const ownerUserId = getRequestPrincipal(context).userId;
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const thread = requirePublicThread(deps.db, id);
+      const thread = requirePublicThread(deps.db, id, ownerUserId);
 
       const options = {
         ...resolveConversationRowsOptions(thread),
@@ -667,7 +696,7 @@ export function registerThreadDataRoutes(
 
       if (context.req.raw.signal.aborted)
         throw new DOMException("Loading canceled", "AbortError");
-      const fresh = requirePublicThread(deps.db, id);
+      const fresh = requirePublicThread(deps.db, id, ownerUserId);
       const freshOptions = resolveConversationRowsOptions(fresh);
 
       if (
@@ -704,7 +733,12 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.message, async (context, query) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     const seq = context.req.param("seq");
 
     if (!/^\d+$/.test(seq)) {
@@ -732,7 +766,12 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.timelineTurnSummaryDetails, async (context, query) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     const settings = getAppSettings(deps.db);
 
     const built = await loadTimelineTurnSummaryDetails(deps.db, {
@@ -770,18 +809,21 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.output, (context) => {
-    requirePublicThread(deps.db, context.req.param("id"));
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const threadId = context.req.param("id");
+    requirePublicThread(deps.db, threadId, ownerUserId);
 
     return context.json(
-      redactThreadHistory(deps.db, context.req.param("id"), {
-        output: getLastThreadOutput(deps.db, context.req.param("id")),
+      redactThreadHistory(deps.db, threadId, {
+        output: getLastThreadOutput(deps.db, threadId),
       }),
     );
   });
 
   get(routes.queuedMessages, (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const threadId = context.req.param("id");
-    requirePublicThread(deps.db, threadId);
+    requirePublicThread(deps.db, threadId, ownerUserId);
 
     return context.json(
       redactThreadHistory(
@@ -795,8 +837,9 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.promptHistory, (context, query) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const threadId = context.req.param("id");
-    requirePublicThread(deps.db, threadId);
+    requirePublicThread(deps.db, threadId, ownerUserId);
 
     const limit = parseBoundedPositiveOptionalInteger({
       defaultValue: PROMPT_HISTORY_ENTRY_LIMIT,
@@ -812,6 +855,7 @@ export function registerThreadDataRoutes(
         listThreadPromptHistory(deps, {
           threadId,
           limit,
+          ownerUserId,
         }),
       ),
     );
@@ -819,7 +863,7 @@ export function registerThreadDataRoutes(
 
   get(routes.events, async (context, query) => {
     const threadId = context.req.param("id");
-    requirePublicThread(deps.db, threadId);
+    requirePublicThread(deps.db, threadId, getRequestPrincipal(context).userId);
 
     const options = {
       afterSeq: parseOptionalInteger(query.afterSeq, "afterSeq"),
@@ -852,7 +896,7 @@ export function registerThreadDataRoutes(
 
   get(routes.eventWait, async (context, query) => {
     const threadId = context.req.param("id");
-    requirePublicThread(deps.db, threadId);
+    requirePublicThread(deps.db, threadId, getRequestPrincipal(context).userId);
 
     const afterSeq = parseOptionalInteger(query.afterSeq, "afterSeq");
 
@@ -902,7 +946,7 @@ export function registerThreadDataRoutes(
 
   get(routes.defaultExecutionOptions, async (context) => {
     const threadId = context.req.param("id");
-    requirePublicThread(deps.db, threadId);
+    requirePublicThread(deps.db, threadId, getRequestPrincipal(context).userId);
 
     return context.json(
       (
@@ -919,6 +963,7 @@ export function registerThreadDataRoutes(
     const target = await requireThreadStorageTarget(
       deps,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     const limit = parseFileListLimit(query.limit);
@@ -961,6 +1006,7 @@ export function registerThreadDataRoutes(
     const target = await requireThreadStorageTarget(
       deps,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     return context.json({
@@ -973,6 +1019,7 @@ export function registerThreadDataRoutes(
     const target = await requireThreadStorageTarget(
       deps,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     const limit = parseFileListLimit(query.limit);

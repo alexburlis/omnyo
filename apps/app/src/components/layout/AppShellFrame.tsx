@@ -4,11 +4,13 @@ import { SidebarInset } from "@/components/ui/sidebar.js";
 import { AppFooter } from "./AppFooter";
 import {
   AppLayoutSidebar,
+  type ActivePluginPageSidebar,
   type AppLayoutSidebarMode,
 } from "./AppLayoutSidebar";
 
 export interface AppShellFrameProps {
   mode: AppLayoutSidebarMode;
+  pluginSidebar?: ActivePluginPageSidebar | null;
   onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
   isResizing: boolean;
   settingsToggleRoutePath: string;
@@ -17,6 +19,7 @@ export interface AppShellFrameProps {
 
 export function AppShellFrame({
   mode,
+  pluginSidebar = null,
   onResizeMouseDown,
   isResizing,
   settingsToggleRoutePath,
@@ -32,6 +35,7 @@ export function AppShellFrame({
       />
       <AppLayoutSidebar
         mode={mode}
+        pluginSidebar={pluginSidebar}
         onResizeMouseDown={onResizeMouseDown}
         isResizing={isResizing}
         settingsToggleRoutePath={settingsToggleRoutePath}

@@ -48,7 +48,8 @@ import type {
   PluginEventSourceDeclaration,
   PluginHookHandler,
   PluginHookName,
-  PluginHttpAuthMode,
+  PluginHttpRouteAuthMode,
+  PluginWebSocketAuthMode,
   PluginInteractionRequest,
   PluginMentionProviderRegistration,
   PluginMentionTrigger,
@@ -3417,8 +3418,7 @@ function validateRouteRegistrationCommon(
   targetLabel: string,
   path: string,
   handler: unknown,
-  opts: { auth?: PluginHttpAuthMode } | undefined,
-): PluginHttpAuthMode {
+): void {
   if (typeof path !== "string" || !path.startsWith("/")) {
     throw new Error(
       `${kind} route path must be a string starting with "/", got ${JSON.stringify(path)}`,
@@ -3430,25 +3430,15 @@ function validateRouteRegistrationCommon(
       `${kind} route handler for ${targetLabel} must be a function`,
     );
   }
-
-  const auth = opts?.auth ?? "local";
-
-  if (auth !== "local" && auth !== "token" && auth !== "none") {
-    throw new Error(
-      `invalid auth mode "${String(auth)}" for ${kind === "http" ? targetLabel : `websocket ${targetLabel}`} — use "local", "token", or "none"`,
-    );
-  }
-
-  return auth;
 }
 
 export function normalizeHttpRouteRegistration(
   method: string,
   path: string,
   handler: unknown,
-  opts: { auth?: PluginHttpAuthMode } | undefined,
+  opts: { auth?: PluginHttpRouteAuthMode } | undefined,
   existingRoutes: readonly { method: string; path: string }[],
-): { method: string; path: string; auth: PluginHttpAuthMode } {
+): { method: string; path: string; auth: PluginHttpRouteAuthMode } {
   const normalizedMethod = String(method).toUpperCase();
 
   if (!PLUGIN_HTTP_METHODS.has(normalizedMethod)) {
@@ -3459,13 +3449,20 @@ export function normalizeHttpRouteRegistration(
 
   const label = `${normalizedMethod} ${path}`;
 
-  const auth = validateRouteRegistrationCommon(
-    "http",
-    label,
-    path,
-    handler,
-    opts,
-  );
+  validateRouteRegistrationCommon("http", label, path, handler);
+
+  const auth = opts?.auth ?? "local";
+
+  if (
+    auth !== "local" &&
+    auth !== "local-binary" &&
+    auth !== "token" &&
+    auth !== "none"
+  ) {
+    throw new Error(
+      `invalid auth mode "${String(auth)}" for ${label} — use "local", "local-binary", "token", or "none"`,
+    );
+  }
 
   if (
     existingRoutes.some(
@@ -3481,16 +3478,18 @@ export function normalizeHttpRouteRegistration(
 export function normalizeWebSocketRouteRegistration(
   path: string,
   handler: unknown,
-  opts: { auth?: PluginHttpAuthMode } | undefined,
+  opts: { auth?: PluginWebSocketAuthMode } | undefined,
   existingRoutes: readonly { path: string }[],
-): { path: string; auth: PluginHttpAuthMode } {
-  const auth = validateRouteRegistrationCommon(
-    "websocket",
-    path,
-    path,
-    handler,
-    opts,
-  );
+): { path: string; auth: PluginWebSocketAuthMode } {
+  validateRouteRegistrationCommon("websocket", path, path, handler);
+
+  const auth = opts?.auth ?? "local";
+
+  if (auth !== "local" && auth !== "token" && auth !== "none") {
+    throw new Error(
+      `invalid auth mode "${String(auth)}" for websocket ${path} — use "local", "token", or "none"`,
+    );
+  }
 
   if (existingRoutes.some((route) => route.path === path)) {
     throw new Error(`websocket route ${path} is already registered`);

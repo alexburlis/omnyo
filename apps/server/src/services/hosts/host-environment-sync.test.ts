@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { NotificationHub } from "../../ws/hub.js";
+import { OWNER_AUDIENCE } from "../../ws/audience.js";
 import { replaceMachineEnvironment } from "../machines/environment-settings.js";
 import { HostEnvironmentSync } from "./host-environment-sync.js";
 import { openSecretVault } from "../secret-storage/index.js";
@@ -72,13 +73,13 @@ it("synchronizes configured variables to every connected host", async () => {
     await replaceMachineEnvironment(db, vault, {
       variables: [{ name: "MACHINE_VALUE", value: "second", note: null }],
     });
-    hub.notifySystem(["config-changed"]);
+    hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     expect(JSON.parse(sent[1]!)).toMatchObject({
       environment: { entries: [expect.objectContaining({ value: "second" })] },
     });
     await replaceMachineEnvironment(db, vault, { variables: [] });
-    hub.notifySystem(["config-changed"]);
+    hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
     await vi.waitFor(() => expect(sent).toHaveLength(3));
     expect(JSON.parse(sent[2]!)).toMatchObject({
       environment: { entries: [] },

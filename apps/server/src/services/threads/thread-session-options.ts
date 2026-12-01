@@ -19,6 +19,7 @@ import {
   type ThreadSessionOption,
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
+import { audienceForThread } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
 import { decodeStoredEventRowCached } from "./stored-event-decode-cache.js";
 import { appendThreadEvent } from "./thread-events.js";
@@ -254,5 +255,9 @@ export function writeThreadServiceTier(
     },
   });
 
-  deps.hub.notifyThread(thread.id, ["execution-changed"]);
+  deps.hub.notifyThread(
+    thread.id,
+    ["execution-changed"],
+    audienceForThread(deps.db, thread.id),
+  );
 }

@@ -198,7 +198,7 @@ describe("visitor handshake", () => {
     const authorized = await authorizeAs(bob, start.location);
 
     expect(authorized.status).toBe(403);
-    expect(authorized.body).toContain("isn't your server");
+    expect(authorized.body).toContain("You don't have access");
 
     const key = derivePurposeKey(h.config.betterAuthSecret, GATE_KEY_LABEL);
 

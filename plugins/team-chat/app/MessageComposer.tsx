@@ -1,0 +1,593 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  experimental_Icon as Icon,
+  experimental_VoiceInputTextarea as VoiceInputTextarea,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
+import { Button } from "@/components/ui/button";
+import {
+  teamChatRpcContract,
+  type AttachmentSummary,
+  type ChannelSummary,
+  type TeamProfile,
+} from "../contract";
+import { formatBytes } from "./types";
+import { uploadAttachmentChunked, type UploadProgress } from "./upload";
+
+interface MessageComposerProps {
+  channelId: string;
+  rootMessageId?: string | null;
+  placeholder: string;
+  profiles: readonly TeamProfile[];
+  channels: readonly ChannelSummary[];
+  showAlsoSendToChannel?: boolean;
+  onSend: (args: {
+    body: string;
+    attachmentIds: string[];
+    broadcastToChannel?: boolean;
+  }) => Promise<void>;
+}
+
+function draftStorageKey(
+  channelId: string,
+  rootMessageId?: string | null,
+): string {
+  return rootMessageId
+    ? `team-chat:draft:${channelId}:t:${rootMessageId}`
+    : `team-chat:draft:${channelId}`;
+}
+
+function readDraft(key: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeDraft(key: string, value: string): void {
+  try {
+    if (value.length === 0) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {}
+}
+
+export function MessageComposer({
+  channelId,
+  rootMessageId = null,
+  placeholder,
+  profiles,
+  channels,
+  showAlsoSendToChannel = false,
+  onSend,
+}: MessageComposerProps) {
+  const rpc = useRpc<typeof teamChatRpcContract>();
+  const storageKey = draftStorageKey(channelId, rootMessageId);
+  const [body, setBody] = useState(() => readDraft(storageKey));
+  const [uploads, setUploads] = useState<UploadProgress[]>([]);
+  const [sending, setSending] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [broadcastToChannel, setBroadcastToChannel] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [draggingOver, setDraggingOver] = useState(false);
+  const [selectedMentionIndex, setSelectedMentionIndex] = useState(0);
+  const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const retryFilesRef = useRef<Map<string, File>>(new Map());
+  const dragCounterRef = useRef(0);
+  const stagedToCleanRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setBody(readDraft(storageKey));
+    setSendError(null);
+    setSelectedMentionIndex(0);
+    setAutocompleteDismissed(false);
+    setUploads([]);
+    retryFilesRef.current.clear();
+
+    const stagedToClean = stagedToCleanRef.current;
+    const toDelete = [...stagedToClean];
+    stagedToClean.clear();
+
+    for (const attachmentId of toDelete) {
+      void rpc
+        .call("attachments.delete", { attachmentId })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      const orphaned = [...stagedToClean];
+      stagedToClean.clear();
+
+      for (const attachmentId of orphaned) {
+        void rpc
+          .call("attachments.delete", { attachmentId })
+          .catch(() => undefined);
+      }
+    };
+  }, [rpc, storageKey]);
+
+  const updateBody = useCallback(
+    (next: string) => {
+      setBody(next);
+      writeDraft(storageKey, next);
+      setSendError(null);
+      setAutocompleteDismissed(false);
+      setSelectedMentionIndex(0);
+    },
+    [storageKey],
+  );
+
+  const autocomplete = useMemo(() => {
+    const mentionMatch = /(?:^|\s)@([a-zA-Z0-9._-]*)$/u.exec(body);
+
+    if (mentionMatch) {
+      const q = mentionMatch[1]!.toLowerCase();
+
+      const items = [
+        ...(q === "" || "channel".startsWith(q)
+          ? [
+              {
+                kind: "mention" as const,
+                token: "@channel",
+                label: "@channel",
+                hint: "Notify everyone in channel",
+              },
+            ]
+          : []),
+        ...profiles
+          .filter(
+            (p) =>
+              !p.revokedAt &&
+              (p.handle.toLowerCase().includes(q) ||
+                p.displayName.toLowerCase().includes(q)),
+          )
+          .slice(0, 6)
+          .map((p) => ({
+            kind: "mention" as const,
+            token: `@${p.handle}`,
+            label: `${p.displayName}`,
+            hint: `@${p.handle}`,
+          })),
+      ];
+
+      return items.length > 0 ? { prefix: "@", items } : null;
+    }
+
+    const channelMatch = /(?:^|\s)#([a-zA-Z0-9._-]*)$/u.exec(body);
+
+    if (channelMatch) {
+      const q = channelMatch[1]!.toLowerCase();
+
+      const items = channels
+        .filter(
+          (c) => c.kind !== "dm" && (c.name ?? "").toLowerCase().includes(q),
+        )
+        .slice(0, 6)
+        .map((c) => ({
+          kind: "channel" as const,
+          token: `#${c.slug ?? c.name ?? c.id}`,
+          label: `#${c.name ?? c.id}`,
+          hint: c.topic ?? "",
+        }));
+
+      return items.length > 0 ? { prefix: "#", items } : null;
+    }
+
+    return null;
+  }, [body, channels, profiles]);
+
+  const applyAutocomplete = (token: string, prefix: string) => {
+    const pattern =
+      prefix === "@" ? /(@[a-zA-Z0-9._-]*)$/u : /(#[a-zA-Z0-9._-]*)$/u;
+
+    updateBody(body.replace(pattern, `${token} `));
+  };
+
+  const startFileUpload = useCallback(
+    async (file: File, existingLocalId?: string) => {
+      const localId =
+        existingLocalId ??
+        `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+      retryFilesRef.current.set(localId, file);
+
+      setUploads((prev) => {
+        const entry: UploadProgress = {
+          localId,
+          fileName: file.name || "pasted-image.png",
+          sizeBytes: file.size,
+          uploadedBytes: 0,
+          status: "uploading",
+          errorMessage: null,
+          attachment: null,
+        };
+
+        const exists = prev.some((u) => u.localId === localId);
+
+        return exists
+          ? prev.map((u) => (u.localId === localId ? entry : u))
+          : [...prev, entry];
+      });
+
+      try {
+        const attachment = await uploadAttachmentChunked({
+          channelId,
+          file,
+          onProgress: (uploadedBytes) => {
+            setUploads((prev) =>
+              prev.map((u) =>
+                u.localId === localId ? { ...u, uploadedBytes } : u,
+              ),
+            );
+          },
+        });
+
+        stagedToCleanRef.current.add(attachment.id);
+        setUploads((prev) =>
+          prev.map((u) =>
+            u.localId === localId
+              ? {
+                  ...u,
+                  uploadedBytes: file.size,
+                  status: "staged",
+                  attachment,
+                }
+              : u,
+          ),
+        );
+      } catch (err) {
+        setUploads((prev) =>
+          prev.map((u) =>
+            u.localId === localId
+              ? {
+                  ...u,
+                  status: "error",
+                  errorMessage:
+                    err instanceof Error ? err.message : "Upload failed",
+                }
+              : u,
+          ),
+        );
+      }
+    },
+    [channelId],
+  );
+
+  const enqueueFiles = (fileList: FileList | readonly File[]) => {
+    for (const file of Array.from(fileList)) {
+      void startFileUpload(file);
+    }
+  };
+
+  const removeUpload = async (
+    localId: string,
+    attachment: AttachmentSummary | null,
+  ) => {
+    retryFilesRef.current.delete(localId);
+    setUploads((prev) => prev.filter((u) => u.localId !== localId));
+
+    if (attachment) {
+      stagedToCleanRef.current.delete(attachment.id);
+      await rpc
+        .call("attachments.delete", { attachmentId: attachment.id })
+        .catch(() => undefined);
+    }
+  };
+
+  const stagedAttachments = uploads
+    .filter((u) => u.status === "staged" && u.attachment !== null)
+    .map((u) => u.attachment!);
+
+  const hasUploading = uploads.some((u) => u.status === "uploading");
+
+  const canSend =
+    !sending &&
+    !hasUploading &&
+    !voiceActive &&
+    (body.trim().length > 0 || stagedAttachments.length > 0);
+
+  const handleSubmit = async () => {
+    if (!canSend) return;
+    setSending(true);
+    setSendError(null);
+    const trimmed = body;
+    const attachmentIds = stagedAttachments.map((a) => a.id);
+
+    try {
+      await onSend({
+        body: trimmed,
+        attachmentIds,
+        broadcastToChannel: showAlsoSendToChannel
+          ? broadcastToChannel
+          : undefined,
+      });
+
+      for (const id of attachmentIds) {
+        stagedToCleanRef.current.delete(id);
+      }
+
+      writeDraft(storageKey, "");
+      setBody("");
+      setUploads([]);
+      setBroadcastToChannel(false);
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : "Failed to send");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const visibleAutocomplete = autocompleteDismissed ? null : autocomplete;
+
+  const activeMentionIndex =
+    visibleAutocomplete && visibleAutocomplete.items.length > 0
+      ? selectedMentionIndex % visibleAutocomplete.items.length
+      : 0;
+
+  return (
+    <div
+      data-testid="team-chat-composer"
+      onDragEnter={(e) => {
+        e.preventDefault();
+        dragCounterRef.current += 1;
+        setDraggingOver(true);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        if (
+          e.relatedTarget instanceof Node &&
+          e.currentTarget.contains(e.relatedTarget)
+        ) {
+          return;
+        }
+
+        dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+
+        if (dragCounterRef.current === 0) {
+          setDraggingOver(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        dragCounterRef.current = 0;
+        setDraggingOver(false);
+
+        if (e.dataTransfer.files.length > 0) {
+          enqueueFiles(e.dataTransfer.files);
+        }
+      }}
+      className={`relative rounded-xl border bg-card p-2.5 shadow-xs transition-colors ${
+        draggingOver ? "border-foreground/50 bg-state-hover" : "border-border"
+      }`}
+    >
+      {visibleAutocomplete ? (
+        <div
+          role="listbox"
+          aria-label="Suggestions"
+          className="absolute bottom-full left-0 z-20 mb-1.5 max-h-48 w-72 overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-md"
+        >
+          {visibleAutocomplete.items.map((item, idx) => (
+            <button
+              key={item.token}
+              type="button"
+              role="option"
+              aria-selected={idx === activeMentionIndex}
+              onClick={() =>
+                applyAutocomplete(item.token, visibleAutocomplete.prefix)
+              }
+              className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs ${
+                idx === activeMentionIndex
+                  ? "bg-state-active text-foreground"
+                  : "hover:bg-state-hover"
+              }`}
+            >
+              <span className="font-medium text-foreground">{item.label}</span>
+              <span className="truncate text-muted-foreground">
+                {item.hint}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {sendError ? (
+        <div
+          role="alert"
+          className="mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+        >
+          <span>{sendError}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void handleSubmit();
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
+      {uploads.length > 0 ? (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {uploads.map((up) => (
+            <div
+              key={up.localId}
+              className="flex items-center gap-2 rounded-md border border-border bg-surface-recessed px-2 py-1 text-xs"
+            >
+              {up.attachment?.isImage ? (
+                <img
+                  src={up.attachment.downloadUrl}
+                  alt={up.fileName}
+                  className="size-8 rounded object-cover"
+                />
+              ) : (
+                <Icon
+                  name="FileText"
+                  className="size-4 text-muted-foreground"
+                />
+              )}
+              <div className="min-w-0 max-w-44">
+                <p className="truncate font-medium">{up.fileName}</p>
+                {up.status === "uploading" ? (
+                  <p className="text-[10px] text-muted-foreground">
+                    Uploading{" "}
+                    {Math.round(
+                      (up.uploadedBytes / Math.max(1, up.sizeBytes)) * 100,
+                    )}
+                    %
+                  </p>
+                ) : up.status === "error" ? (
+                  <p className="text-[10px] text-destructive">
+                    {up.errorMessage ?? "Failed"}
+                  </p>
+                ) : (
+                  <p className="text-[10px] text-muted-foreground">
+                    {formatBytes(up.sizeBytes)}
+                  </p>
+                )}
+              </div>
+              {up.status === "error" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const file = retryFilesRef.current.get(up.localId);
+
+                    if (file) void startFileUpload(file, up.localId);
+                  }}
+                  className="rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-state-hover"
+                >
+                  Retry
+                </button>
+              ) : null}
+              <button
+                type="button"
+                aria-label={`Remove ${up.fileName}`}
+                onClick={() => {
+                  void removeUpload(up.localId, up.attachment);
+                }}
+                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <Icon name="X" className="size-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <VoiceInputTextarea
+        value={body}
+        onValueChange={updateBody}
+        onVoiceInputActiveChange={setVoiceActive}
+        placeholder={placeholder}
+        rows={2}
+        className="w-full resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+        onPaste={(e) => {
+          const items = e.clipboardData?.files;
+
+          if (items && items.length > 0) {
+            e.preventDefault();
+            enqueueFiles(items);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (visibleAutocomplete && visibleAutocomplete.items.length > 0) {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setSelectedMentionIndex(
+                (prev) => (prev + 1) % visibleAutocomplete.items.length,
+              );
+
+              return;
+            }
+
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setSelectedMentionIndex(
+                (prev) =>
+                  (prev - 1 + visibleAutocomplete.items.length) %
+                  visibleAutocomplete.items.length,
+              );
+
+              return;
+            }
+
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setAutocompleteDismissed(true);
+
+              return;
+            }
+
+            if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+              e.preventDefault();
+              const chosen = visibleAutocomplete.items[activeMentionIndex];
+
+              if (chosen) {
+                applyAutocomplete(chosen.token, visibleAutocomplete.prefix);
+              }
+
+              return;
+            }
+          }
+
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void handleSubmit();
+          }
+        }}
+      />
+
+      <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border-hairline pt-1.5">
+        <div className="flex items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files) enqueueFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-label="Attach files"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Icon name="Paperclip" className="size-4" />
+          </Button>
+          {showAlsoSendToChannel ? (
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={broadcastToChannel}
+                onChange={(e) => setBroadcastToChannel(e.target.checked)}
+              />
+              Also send to channel
+            </label>
+          ) : null}
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          disabled={!canSend}
+          onClick={() => {
+            void handleSubmit();
+          }}
+        >
+          {sending ? "Sending…" : "Send"}
+        </Button>
+      </div>
+    </div>
+  );
+}

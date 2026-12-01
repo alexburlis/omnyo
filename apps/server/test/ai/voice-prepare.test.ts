@@ -1,6 +1,7 @@
 import { setAiServiceSelection } from "@omnyo/db";
 import type { PluginAiPrepareOptions } from "@omnyo/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { installVoiceInputPrewarm } from "../../src/services/ai/voice-prepare.js";
 import { registerFakeAiService } from "../helpers/ai-services.js";
 import { readJson } from "../helpers/json.js";
@@ -173,7 +174,7 @@ describe("voice input prepare", () => {
       try {
         expect(calls).toHaveLength(0);
 
-        hub.notifyHost(primary.id, ["host-connected"]);
+        hub.notifyHost(primary.id, ["host-connected"], OWNER_AUDIENCE);
         await Promise.resolve();
         expect(calls).toHaveLength(0);
 
@@ -184,7 +185,7 @@ describe("voice input prepare", () => {
         hub.registerDaemon("mac-session-1", primary.id, createMockHubSocket());
         await vi.waitFor(() => expect(calls).toHaveLength(1));
 
-        hub.notifyHost(primary.id, ["host-connected"]);
+        hub.notifyHost(primary.id, ["host-connected"], OWNER_AUDIENCE);
         await Promise.resolve();
         expect(calls).toHaveLength(1);
 
@@ -220,7 +221,11 @@ describe("voice input prepare", () => {
 
       try {
         await vi.waitFor(() => expect(calls).toHaveLength(1));
-        harness.deps.hub.notifyHost(primary.id, ["host-connected"]);
+        harness.deps.hub.notifyHost(
+          primary.id,
+          ["host-connected"],
+          OWNER_AUDIENCE,
+        );
         await Promise.resolve();
         expect(calls).toHaveLength(1);
       } finally {

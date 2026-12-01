@@ -194,6 +194,7 @@ export const pluginOmnyoManifestSchema = z
     server: requiredManifestString,
     app: requiredManifestString.optional(),
     host: requiredManifestString.optional(),
+    multiUser: z.boolean().optional(),
     skills: z.array(requiredManifestString).optional(),
     themes: z
       .array(

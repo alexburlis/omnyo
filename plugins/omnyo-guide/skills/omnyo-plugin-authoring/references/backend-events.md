@@ -354,6 +354,9 @@ Auth modes:
 - `"local"` (default) — accepts no `Origin` header or a trusted Omnyo app origin.
   A non-GET mutation must use `application/json`. Use this mode for the Omnyo
   frontend.
+- `"local-binary"` — same local Origin/Host check as `"local"`, but permits
+  binary mutation bodies without `application/json` when paired with
+  `x-omnyo-upload: 1`. Not supported on WebSocket routes.
 - `"token"` — requires the per-plugin token (`omnyo plugin token <id>`;
   `--rotate` generates a new one, invalidating the old) via the
   `x-omnyo-plugin-token` header or `?token=`. Right for external scripts

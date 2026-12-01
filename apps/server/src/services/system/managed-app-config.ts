@@ -14,6 +14,7 @@ import {
 } from "@omnyo/config/public-url";
 import type { ServerLogger, ServerRuntimeConfig } from "../../types.js";
 import type { NotificationHub } from "../../ws/hub.js";
+import { OWNER_AUDIENCE } from "../../ws/audience.js";
 
 interface ApplyOmnyoAppManagedConfigArgs {
   baseConfig: ServerRuntimeConfig;
@@ -189,7 +190,7 @@ export async function createOmnyoAppManagedConfigReloader(
     replaceRuntimeConfig(args.config, nextConfig);
 
     if (reloadArgs.notify) {
-      args.hub.notifySystem(["config-changed"]);
+      args.hub.notifySystem(["config-changed"], OWNER_AUDIENCE);
     }
   }
 

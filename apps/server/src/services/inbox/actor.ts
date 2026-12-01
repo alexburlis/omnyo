@@ -22,6 +22,8 @@ export interface InboxActorVerificationContext {
     token: string | undefined,
   ) => PluginRpcCallerResolution;
   allowUnverifiedLocalPluginHeader?: boolean;
+  stripThreadHeaders?: boolean;
+  stripAutomationHeaders?: boolean;
 }
 
 export const OWNER_ACTOR: InboxActor = { kind: "owner" };
@@ -46,7 +48,12 @@ export function inboxActorFromHeaders(
   header: (name: string) => string | undefined,
   options?: InboxActorVerificationContext,
 ): InboxActor {
-  const automationId = clean(header(INBOX_CALLER_AUTOMATION_HEADER));
+  const verification = options ?? verificationStorage.getStore();
+
+  const automationId =
+    verification?.stripAutomationHeaders === true
+      ? null
+      : clean(header(INBOX_CALLER_AUTOMATION_HEADER));
 
   if (automationId !== null)
     return {
@@ -55,11 +62,13 @@ export function inboxActorFromHeaders(
       runId: clean(header(INBOX_CALLER_AUTOMATION_RUN_HEADER)),
     };
 
-  const threadId = clean(header(INBOX_CALLER_THREAD_HEADER));
+  const threadId =
+    verification?.stripThreadHeaders === true
+      ? null
+      : clean(header(INBOX_CALLER_THREAD_HEADER));
 
   if (threadId !== null) return { kind: "thread", threadId };
 
-  const verification = options ?? verificationStorage.getStore();
   const callerToken = clean(header(PLUGIN_RPC_CALLER_HEADER));
   const pluginId = clean(header(INBOX_CALLER_PLUGIN_HEADER));
 

@@ -63,6 +63,7 @@ import type {
 import { alias, unionAll } from "drizzle-orm/sqlite-core";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import type { DbNotifier } from "../notifier.js";
+import { audienceForThread } from "./audience.js";
 import {
   environments,
   events,
@@ -783,13 +784,18 @@ export function insertEvents(
 
   for (const [threadId, eventTypes] of eventTypesByThreadId) {
     const range = eventSequencesByThreadId.get(threadId);
-    notifier.notifyThread(threadId, ["events-appended"], {
-      eventTypes: Array.from(eventTypes),
-      timelineSequence: getLatestThreadSequence(db, { threadId }),
-      ...(range !== undefined && range.to - range.from + 1 === range.count
-        ? { eventSequenceRange: { from: range.from, to: range.to } }
-        : {}),
-    });
+    notifier.notifyThread(
+      threadId,
+      ["events-appended"],
+      audienceForThread(db, threadId),
+      {
+        eventTypes: Array.from(eventTypes),
+        timelineSequence: getLatestThreadSequence(db, { threadId }),
+        ...(range !== undefined && range.to - range.from + 1 === range.count
+          ? { eventSequenceRange: { from: range.from, to: range.to } }
+          : {}),
+      },
+    );
   }
 
   return result;
@@ -1578,11 +1584,16 @@ export function appendStoredThreadEvent(
     { behavior: "immediate" },
   );
 
-  notifier.notifyThread(args.threadId, ["events-appended"], {
-    eventTypes: [args.type],
-    timelineSequence: sequence,
-    eventSequenceRange: { from: sequence, to: sequence },
-  });
+  notifier.notifyThread(
+    args.threadId,
+    ["events-appended"],
+    audienceForThread(db, args.threadId),
+    {
+      eventTypes: [args.type],
+      timelineSequence: sequence,
+      eventSequenceRange: { from: sequence, to: sequence },
+    },
+  );
 
   return sequence;
 }

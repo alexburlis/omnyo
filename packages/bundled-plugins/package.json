@@ -43,6 +43,7 @@
     "omnyo-plugin-side-chat": "workspace:*",
     "omnyo-plugin-simple-notes": "workspace:*",
     "omnyo-plugin-tasks": "workspace:*",
+    "omnyo-plugin-team-chat": "workspace:*",
     "omnyo-plugin-theme-preview": "workspace:*",
     "omnyo-plugin-thread-list": "workspace:*",
     "omnyo-plugin-workflows": "workspace:*",

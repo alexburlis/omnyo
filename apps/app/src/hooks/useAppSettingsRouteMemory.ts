@@ -2,10 +2,17 @@ import { useEffect, useRef } from "react";
 import { matchPath, useLocation } from "react-router-dom";
 import {
   getRootComposeRoutePath,
+  getSettingsRoutePath,
   isToolsRoutePath,
   SETTINGS_ROUTE_PATH,
   LEGACY_PROJECT_SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
+import {
+  TEAM_CHAT_PLUGIN_ID,
+  TEAM_CHAT_ROUTE_PATH,
+  useTeamMe,
+} from "@/lib/team";
+import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 
 interface AppSettingsRouteMemory {
   appRoutePath: string;
@@ -30,49 +37,85 @@ function isSettingsRoutePath(pathname: string): boolean {
 
 export function useAppSettingsRouteMemory(): AppSettingsRouteMemory {
   const location = useLocation();
+  const teamMe = useTeamMe().data;
+  const pluginListQuery = usePluginList({ enabled: true });
+  const isMember = teamMe?.role === "member";
+  const isChatOnlyMember = isMember && !teamMe.hasExecutionHost;
+
+  const teamChatDisabled =
+    pluginListQuery.data !== undefined &&
+    !pluginListQuery.data.plugins.some(
+      (plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID && plugin.enabled,
+    );
+
   const currentRoutePath = getLocationRoutePath(location);
   const isSettingsRoute = isSettingsRoutePath(location.pathname);
   const isCurrentToolsRoute = isToolsRoutePath(location.pathname);
 
+  const defaultAppPath = isChatOnlyMember
+    ? teamChatDisabled
+      ? getSettingsRoutePath("machines")
+      : TEAM_CHAT_ROUTE_PATH
+    : getRootComposeRoutePath();
+
+  const defaultSettingsPath = isMember
+    ? getSettingsRoutePath("team")
+    : SETTINGS_ROUTE_PATH;
+
+  const hasSeenAppRouteRef = useRef(!isSettingsRoute);
+
+  const hasSeenCoreAppRouteRef = useRef(
+    !isSettingsRoute && !isCurrentToolsRoute,
+  );
+
+  const hasSeenSettingsRouteRef = useRef(isSettingsRoute);
+
   const lastAppRoutePathRef = useRef(
-    isSettingsRoute ? getRootComposeRoutePath() : currentRoutePath,
+    isSettingsRoute ? defaultAppPath : currentRoutePath,
   );
 
   const lastCoreAppRoutePathRef = useRef(
-    isSettingsRoute || isCurrentToolsRoute
-      ? getRootComposeRoutePath()
-      : currentRoutePath,
+    isSettingsRoute || isCurrentToolsRoute ? defaultAppPath : currentRoutePath,
   );
 
   const lastSettingsRoutePathRef = useRef(
-    isSettingsRoute ? currentRoutePath : SETTINGS_ROUTE_PATH,
+    isSettingsRoute ? currentRoutePath : defaultSettingsPath,
   );
 
   useEffect(() => {
     if (isSettingsRoute) {
+      hasSeenSettingsRouteRef.current = true;
       lastSettingsRoutePathRef.current = currentRoutePath;
 
       return;
     }
 
+    hasSeenAppRouteRef.current = true;
     lastAppRoutePathRef.current = currentRoutePath;
 
     if (isCurrentToolsRoute) {
       return;
     }
 
+    hasSeenCoreAppRouteRef.current = true;
     lastCoreAppRoutePathRef.current = currentRoutePath;
   }, [currentRoutePath, isCurrentToolsRoute, isSettingsRoute]);
 
   return {
     appRoutePath: isSettingsRoute
-      ? lastAppRoutePathRef.current
+      ? hasSeenAppRouteRef.current
+        ? lastAppRoutePathRef.current
+        : defaultAppPath
       : currentRoutePath,
     settingsRoutePath: isSettingsRoute
       ? currentRoutePath
-      : lastSettingsRoutePathRef.current,
+      : hasSeenSettingsRouteRef.current
+        ? lastSettingsRoutePathRef.current
+        : defaultSettingsPath,
     toolsBackRoutePath: isCurrentToolsRoute
-      ? lastCoreAppRoutePathRef.current
+      ? hasSeenCoreAppRouteRef.current
+        ? lastCoreAppRoutePathRef.current
+        : defaultAppPath
       : currentRoutePath,
   };
 }

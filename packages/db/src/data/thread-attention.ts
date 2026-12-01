@@ -56,6 +56,7 @@ export function listThreadQuestions(
   db: DbConnection,
   threadId?: string,
   includeClosed = false,
+  ownerUserId?: string,
 ): ThreadQuestion[] {
   return db
     .select({ question: threadQuestions })
@@ -66,6 +67,9 @@ export function listThreadQuestions(
         threadId === undefined
           ? undefined
           : eq(threadQuestions.threadId, threadId),
+        ownerUserId === undefined
+          ? undefined
+          : eq(threads.ownerUserId, ownerUserId),
         includeClosed ? undefined : eq(threadQuestions.state, "open"),
         isNull(threads.deletedAt),
         isNull(threads.archivedAt),
@@ -154,11 +158,17 @@ function callbackRowsForThreads(
 export function listThreadCallbacks(
   db: DbConnection,
   threadId?: string,
+  ownerUserId?: string,
 ): ThreadCallback[] {
   return classifyCallbackRows(
     db,
     threadId === undefined
-      ? selectCallbackRows(db, undefined)
+      ? selectCallbackRows(
+          db,
+          ownerUserId === undefined
+            ? undefined
+            : eq(threads.ownerUserId, ownerUserId),
+        )
       : callbackRowsForThreads(db, [threadId]),
   );
 }

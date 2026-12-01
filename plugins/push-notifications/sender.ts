@@ -169,10 +169,11 @@ export const lastSendOutcomeSchema = z.discriminatedUnion("status", [
 export type LastSendOutcome = z.infer<typeof lastSendOutcomeSchema>;
 
 interface PushNotificationData {
-  kind: PushNotificationKind;
-  projectId: string;
+  kind: PushNotificationKind | "custom";
+  projectId?: string;
   serverUrl?: string;
-  threadId: string;
+  threadId?: string;
+  routePath?: string;
 }
 
 export interface ExpoPushMessage {
@@ -245,6 +246,7 @@ interface Delivery {
 interface PendingReceipt {
   ticketId: string;
   subscriptionId: string;
+  userId: string;
 }
 
 interface ReceiptReadFailure {
@@ -282,6 +284,12 @@ export interface PushSender {
   onThreadFailed(payload: PluginThreadEventPayloads["thread.failed"]): void;
   onThreadIdle(payload: PluginThreadEventPayloads["thread.idle"]): void;
   onPresenceReported(): void;
+  sendExplicitPush(args: {
+    title: string;
+    body: string;
+    routePath?: string | null;
+    recipientUserIds: readonly string[];
+  }): Promise<void>;
   settle(): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -290,7 +298,10 @@ export interface PushSender {
 export interface CreatePushSenderArgs {
   api: PluginApi;
   subscriptions: PushSubscriptionStore;
-  queueClientNotification(message: ClientNotification): Promise<void>;
+  queueClientNotification(
+    message: ClientNotification,
+    recipientUserId?: string,
+  ): Promise<void>;
   getExpoPushUrl(): Promise<string>;
   getNotificationLevel(thread: {
     id: string;
@@ -303,6 +314,7 @@ export interface CreatePushSenderArgs {
     desktopEnabled: boolean;
   }>;
   presence: Pick<Presence, "activeUntil">;
+  presenceForUser?: (userId: string) => Pick<Presence, "activeUntil">;
   restoredHoldMs?: number;
   fetch?: PushSenderFetch;
   coalesceMs?: number;
@@ -830,6 +842,16 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     heldTimerAt = null;
   }
 
+  function resolveThreadOwner(threadId: string): string {
+    return (
+      api.experimental_team?.getThreadOwnerUserId(threadId) ?? "local-owner"
+    );
+  }
+
+  function activeUntilForUser(userId: string): number {
+    return (args.presenceForUser?.(userId) ?? args.presence).activeUntil() ?? 0;
+  }
+
   function scheduleHeldCheck(): void {
     if (held.size === 0) {
       clearHeldTimer();
@@ -837,18 +859,45 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       return;
     }
 
-    const until = Math.max(args.presence.activeUntil() ?? 0, restoredUntil);
+    const currentTime = now();
+    const ready: [string, ThreadPush][] = [];
+    let earliestPendingUntil: number | null = null;
 
-    if (until <= now()) {
+    for (const [threadId, entry] of held) {
+      const until = Math.max(
+        activeUntilForUser(resolveThreadOwner(threadId)),
+        restoredUntil,
+      );
+
+      if (until <= currentTime) {
+        ready.push([threadId, entry]);
+      } else if (
+        earliestPendingUntil === null ||
+        until < earliestPendingUntil
+      ) {
+        earliestPendingUntil = until;
+      }
+    }
+
+    if (ready.length > 0) {
+      for (const [threadId, entry] of ready) {
+        held.delete(threadId);
+        track(
+          releaseThread(threadId, entry),
+          `Held push notification release failed for thread ${threadId}`,
+        );
+      }
+    }
+
+    if (earliestPendingUntil === null) {
       clearHeldTimer();
-      releaseHeld();
 
       return;
     }
 
-    if (until === heldTimerAt) return;
+    if (earliestPendingUntil === heldTimerAt) return;
     clearHeldTimer();
-    heldTimerAt = until;
+    heldTimerAt = earliestPendingUntil;
     heldTimer = setTimeout(
       () => {
         heldTimer = null;
@@ -856,7 +905,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
         if (running) scheduleHeldCheck();
       },
-      Math.max(0, until - now()),
+      Math.max(0, earliestPendingUntil - now()),
     );
     heldTimer.unref?.();
   }
@@ -926,17 +975,6 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     scheduleHeldCheck();
   }
 
-  function releaseHeld(): void {
-    const entries = [...held];
-    held.clear();
-
-    for (const [threadId, entry] of entries)
-      track(
-        releaseThread(threadId, entry),
-        `Held push notification release failed for thread ${threadId}`,
-      );
-  }
-
   async function flushThread(
     threadId: string,
     entry: PendingThreadPush,
@@ -958,6 +996,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     }
 
     const { body, kind, thread, title } = prepared;
+    const ownerUserId = resolveThreadOwner(thread.id);
     const config = await args.getDeliverySettings();
     const channels: ClientNotification["channels"] = [];
 
@@ -966,14 +1005,17 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     if (config.desktopEnabled) channels.push("desktop");
 
     if (channels.length > 0) {
-      await args.queueClientNotification({
-        id: randomUUID(),
-        title,
-        body,
-        threadId: thread.id,
-        kind,
-        channels,
-      });
+      await args.queueClientNotification(
+        {
+          id: randomUUID(),
+          title,
+          body,
+          threadId: thread.id,
+          kind,
+          channels,
+        },
+        ownerUserId,
+      );
     }
 
     if (!config.mobileEnabled) return;
@@ -981,7 +1023,8 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     if (
       config.mobileOnlyWhenAway &&
       config.desktopEnabled &&
-      args.presence.activeUntil() !== null
+      (args.presenceForUser?.(ownerUserId) ?? args.presence).activeUntil() !==
+        null
     ) {
       await hold(threadId, entry);
 
@@ -1006,7 +1049,8 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     thread,
     title,
   }: PreparedPush): Promise<void> {
-    const rows = await subscriptions.list();
+    const ownerUserId = resolveThreadOwner(thread.id);
+    const rows = await subscriptions.list([ownerUserId]);
 
     if (rows.length === 0) return;
     const serverUrl = api.server.experimental_appUrl;
@@ -1119,12 +1163,13 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
   async function handleExpoItemError(
     stage: "receipt" | "ticket",
     subscriptionId: string,
+    userId: string,
     rawError: string | undefined,
   ): Promise<string | null> {
     const code = errorCode(rawError);
 
     if (code === "DeviceNotRegistered") {
-      await subscriptions.remove(subscriptionId);
+      await subscriptions.remove(subscriptionId, userId);
       api.log.info(
         `Removed push subscription row ${subscriptionId}: device is not registered`,
       );
@@ -1256,7 +1301,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       const missing: PendingReceipt[] = [];
 
       for (const pendingReceipt of batch) {
-        const { ticketId, subscriptionId } = pendingReceipt;
+        const { ticketId, subscriptionId, userId } = pendingReceipt;
         const receipt = result.receipts[ticketId];
 
         if (receipt === undefined) {
@@ -1269,6 +1314,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         const code = await handleExpoItemError(
           "receipt",
           subscriptionId,
+          userId,
           receipt.details?.error,
         );
 
@@ -1378,6 +1424,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
           receipts.push({
             ticketId: ticket.id,
             subscriptionId: delivery.subscription.id,
+            userId: delivery.subscription.userId,
           });
         }
 
@@ -1388,6 +1435,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         (await handleExpoItemError(
           "ticket",
           delivery.subscription.id,
+          delivery.subscription.userId,
           ticket.details?.error,
         )) !== null
       ) {
@@ -1434,6 +1482,38 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     },
     onPresenceReported() {
       if (running) scheduleHeldCheck();
+    },
+    async sendExplicitPush({ title, body, routePath, recipientUserIds }) {
+      if (!running || recipientUserIds.length === 0) return;
+      const config = await args.getDeliverySettings();
+
+      if (!config.mobileEnabled) return;
+      const rows = await subscriptions.list(recipientUserIds);
+
+      if (rows.length === 0) return;
+      const serverUrl = api.server.experimental_appUrl;
+
+      const deliveries: Delivery[] = rows.map((subscription) => ({
+        subscription,
+        message: {
+          to: subscription.expoPushToken,
+          title: truncate(title, PUSH_TITLE_MAX_LENGTH),
+          body: truncate(body, PUSH_BODY_MAX_LENGTH),
+          data: {
+            kind: "custom",
+            ...(serverUrl === null ? {} : { serverUrl }),
+            ...(routePath ? { routePath } : {}),
+          },
+          sound: "default",
+          channelId: "threads",
+          priority: "high",
+        },
+      }));
+
+      for (const batch of chunks(deliveries, EXPO_PUSH_BATCH_SIZE)) {
+        const result = await sendBatch(batch);
+        scheduleReceiptCheck(result.receipts);
+      }
     },
     settle,
     async start() {

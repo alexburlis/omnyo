@@ -1,7 +1,27 @@
-import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  lazy,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  UNSAFE_LocationContext as RouterLocationContext,
+  UNSAFE_NavigationContext as RouterNavigationContext,
+} from "react-router-dom";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
+import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
+import { getSettingsRoutePath } from "@/lib/route-paths";
+import {
+  TEAM_CHAT_PLUGIN_ID,
+  TEAM_CHAT_ROUTE_PATH,
+  useTeamMe,
+  useUpdateTeamMe,
+} from "@/lib/team";
 
 const OnboardingFlow = lazy(() =>
   import("./OnboardingFlow").then((module) => ({
@@ -42,9 +62,59 @@ function rememberOnboardingSeen(): void {
 
 export function OnboardingGate({ children }: { children: ReactNode }) {
   const configQuery = useSystemConfig();
+  const teamMeQuery = useTeamMe();
+  const pluginListQuery = usePluginList({ enabled: true });
   const updateSettings = useUpdateGeneralSettings();
+  const updateTeamMe = useUpdateTeamMe();
+  const routerLocation = useContext(RouterLocationContext);
+  const routerNavigation = useContext(RouterNavigationContext);
   const [firstRunClosed, setFirstRunClosed] = useState(false);
   const [seenBefore] = useState(readOnboardingSeen);
+  const memberCompletedSentRef = useRef(false);
+  const memberRedirectedRef = useRef(false);
+
+  const teamMe = teamMeQuery.data;
+  const isMember = teamMe?.role === "member";
+  const memberNeedsFirstRun = isMember && teamMe.onboardingCompletedAt === null;
+
+  const teamChatDisabled =
+    pluginListQuery.data !== undefined &&
+    !pluginListQuery.data.plugins.some(
+      (plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID && plugin.enabled,
+    );
+
+  useEffect(() => {
+    if (!isMember || !memberNeedsFirstRun) return;
+    rememberOnboardingSeen();
+
+    if (!memberCompletedSentRef.current) {
+      memberCompletedSentRef.current = true;
+      updateTeamMe.mutate({ onboardingCompleted: true });
+    }
+
+    if (!memberRedirectedRef.current && routerNavigation?.navigator) {
+      const currentPath = routerLocation?.location.pathname ?? "/";
+
+      if (
+        !currentPath.startsWith("/plugins/team-chat") &&
+        !currentPath.startsWith("/settings")
+      ) {
+        memberRedirectedRef.current = true;
+        routerNavigation.navigator.replace(
+          teamChatDisabled
+            ? getSettingsRoutePath("machines")
+            : TEAM_CHAT_ROUTE_PATH,
+        );
+      }
+    }
+  }, [
+    isMember,
+    memberNeedsFirstRun,
+    routerLocation?.location.pathname,
+    routerNavigation,
+    teamChatDisabled,
+    updateTeamMe,
+  ]);
 
   const settings = configQuery.data?.generalSettings;
   const completedAt = settings?.onboardingCompletedAt;
@@ -54,6 +124,14 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
 
   if (firstRunClosed && typeof completedAt === "string") {
     setFirstRunClosed(false);
+  }
+
+  if (isMember) {
+    return children;
+  }
+
+  if (teamMe === undefined && teamMeQuery.isFetching) {
+    return <OnboardingLoading />;
   }
 
   if (settings === undefined) {

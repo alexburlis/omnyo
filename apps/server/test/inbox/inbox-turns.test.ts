@@ -14,6 +14,7 @@ import {
 } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
 import { withTestHarness } from "../helpers/test-app.js";
@@ -73,10 +74,11 @@ describe("inbox turns on the real server", () => {
         .set({ title: "Verified closeout", archivedAt: Date.now() })
         .where(eq(threads.id, target.id))
         .run();
-      harness.deps.hub.notifyThread(target.id, [
-        "title-changed",
-        "archived-changed",
-      ]);
+      harness.deps.hub.notifyThread(
+        target.id,
+        ["title-changed", "archived-changed"],
+        OWNER_AUDIENCE,
+      );
       expect(entryOf(await snapshot(world), source.id)?.reason.text).toBe(
         "Continued in Verified closeout",
       );
@@ -86,10 +88,11 @@ describe("inbox turns on the real server", () => {
         .set({ lastMessageAt: target.createdAt + 1 })
         .where(eq(threads.id, source.id))
         .run();
-      harness.deps.hub.notifyThread(source.id, [
-        "events-appended",
-        "status-changed",
-      ]);
+      harness.deps.hub.notifyThread(
+        source.id,
+        ["events-appended", "status-changed"],
+        OWNER_AUDIENCE,
+      );
       expect(entryOf(await snapshot(world), source.id)?.reason.kind).toBe(
         "failure",
       );

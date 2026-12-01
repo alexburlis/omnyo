@@ -1,9 +1,12 @@
+import { and, eq, gt } from "drizzle-orm";
 import {
   CONNECT_SESSION_EXPIRES_IN_SECONDS,
   CONNECT_SESSION_UPDATE_AGE_SECONDS,
+  session,
 } from "../connect-db/index.js";
 import { z } from "zod";
 import type { RelayDb } from "../db.js";
+import { isUserBlocked } from "../user-blocks.js";
 import { liveMachineByHash, liveServerByHash } from "./resolve.js";
 import { type PurposeKey, signToken, verifyToken } from "./signed-token.js";
 
@@ -20,6 +23,10 @@ const grantSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("server"),
     credentialHash: z.string().regex(/^[0-9a-f]{64}$/u),
+  }),
+  z.object({
+    kind: z.literal("session"),
+    sessionId: z.string().min(1),
   }),
 ]);
 
@@ -105,7 +112,8 @@ export function expiredDesktopSessionSetCookie(
 
 export type VerifiedDesktopGrant =
   | { kind: "machine"; machineId: string; credentialHash: string }
-  | { kind: "server"; serverId: string; credentialHash: string };
+  | { kind: "server"; serverId: string; credentialHash: string }
+  | { kind: "session"; sessionId: string };
 
 export interface VerifiedDesktopSession {
   userId: string;
@@ -117,6 +125,7 @@ export interface VerifiedDesktopSession {
 export function resolveDesktopGrant(
   db: RelayDb,
   grant: DesktopSessionGrant,
+  now = Date.now(),
 ): { userId: string; grant: VerifiedDesktopGrant } | null {
   if (grant.kind === "machine") {
     const row = liveMachineByHash(db, grant.credentialHash);
@@ -130,6 +139,26 @@ export function resolveDesktopGrant(
             machineId: row.machineId,
             credentialHash: grant.credentialHash,
           },
+        };
+  }
+
+  if (grant.kind === "session") {
+    const row = db
+      .select({ id: session.id, userId: session.userId })
+      .from(session)
+      .where(
+        and(
+          eq(session.id, grant.sessionId),
+          gt(session.expiresAt, new Date(now)),
+        ),
+      )
+      .get();
+
+    return row === undefined || isUserBlocked(db, row.userId)
+      ? null
+      : {
+          userId: row.userId,
+          grant: { kind: "session", sessionId: row.id },
         };
   }
 
@@ -156,7 +185,7 @@ export function verifyDesktopSessionCookie(
   const payload = verifyToken(key, value, payloadSchema);
 
   if (payload === null || payload.exp <= now) return null;
-  const resolved = resolveDesktopGrant(db, payload.grant);
+  const resolved = resolveDesktopGrant(db, payload.grant, now);
 
   if (resolved === null || resolved.userId !== payload.userId) return null;
 

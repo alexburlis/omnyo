@@ -4,6 +4,7 @@ import { purgeHistoryCacheThread } from "../../services/threads/history-cache-wr
 import { findThreadSearchMatchesInWorker } from "../../services/threads/timeline-page-builder.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
 import { cancelAbandonedProviderCreations } from "../../services/threads/thread-environment-providers.js";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   THREAD_SEARCH_LIMIT_PER_GROUP_DEFAULT,
   THREAD_SEARCH_LIMIT_PER_GROUP_MAX,
@@ -22,16 +23,21 @@ import {
   listPluginThreadMetadata,
   listThreadAncestors,
   listThreadDescendants,
+  threads,
   updateThread,
+  type DbConnection,
   type ThreadSearchResultGroup as DbThreadSearchResultGroup,
   type UpdateThreadInput,
 } from "@omnyo/db";
 import {
   INBOX_CALLER_PLUGIN_HEADER,
-  INBOX_CALLER_THREAD_HEADER,
   type Thread,
   type ThreadListEntry,
 } from "@omnyo/domain";
+import {
+  getRequestPrincipal,
+  getVerifiedCallerThreadId,
+} from "../../request-context.js";
 import {
   THREAD_COUNT_ROOT_PARENT,
   publicApiRoutes,
@@ -62,6 +68,7 @@ import {
 } from "../../services/lib/validation.js";
 import {
   requireEnvironment,
+  requireNonDestroyedHostWithStatus,
   requirePublicProject,
   requirePublicThread,
 } from "../../services/lib/entity-lookup.js";
@@ -155,11 +162,33 @@ function parseSearchLimitPerGroup(value: string | undefined): number {
   return limit;
 }
 
+function filterOwnedThreadIds(
+  db: DbConnection,
+  threadIds: readonly string[],
+  ownerUserId: string,
+): string[] {
+  const uniqueIds = [...new Set(threadIds)];
+
+  if (uniqueIds.length === 0) {
+    return [];
+  }
+
+  return db
+    .select({ id: threads.id })
+    .from(threads)
+    .where(
+      and(inArray(threads.id, uniqueIds), eq(threads.ownerUserId, ownerUserId)),
+    )
+    .all()
+    .map((row) => row.id);
+}
+
 function requireThreadSection(
   deps: Pick<AppDeps, "db">,
   sectionId: string,
+  ownerUserId?: string,
 ): void {
-  if (!getThreadSectionById(deps.db, sectionId)) {
+  if (!getThreadSectionById(deps.db, sectionId, ownerUserId)) {
     throw new ApiError(404, "section_not_found", "Section not found");
   }
 }
@@ -168,8 +197,9 @@ function requireThreadGroup(
   deps: Pick<AppDeps, "db">,
   groupId: string,
   projectId?: string,
+  ownerUserId?: string,
 ): void {
-  const group = getThreadGroupById(deps.db, groupId);
+  const group = getThreadGroupById(deps.db, groupId, ownerUserId);
 
   if (!group) {
     throw new ApiError(404, "group_not_found", "Group not found");
@@ -232,8 +262,10 @@ export function registerThreadBaseRoutes(
   const routes = publicApiRoutes.threads;
 
   get(routes.count, (context, query) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
     if (query.projectId) {
-      requirePublicProject(deps.db, query.projectId);
+      requirePublicProject(deps.db, query.projectId, ownerUserId);
     }
 
     const result = countThreads(deps.db, {
@@ -243,6 +275,7 @@ export function registerThreadBaseRoutes(
         ? { providerId: query.providerId }
         : {}),
       ...(query.projectId !== undefined ? { projectId: query.projectId } : {}),
+      ownerUserId,
       ...(query.parentThreadId === undefined
         ? {}
         : {
@@ -268,14 +301,30 @@ export function registerThreadBaseRoutes(
   });
 
   post(routes.ancestors, (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
+    const ownedThreadIds = filterOwnedThreadIds(
+      deps.db,
+      payload.threadIds,
+      ownerUserId,
+    );
+
     return context.json({
-      threads: listThreadAncestors(deps.db, payload.threadIds),
+      threads: listThreadAncestors(deps.db, ownedThreadIds),
     } satisfies ThreadAncestorsListResponse);
   });
 
   post(routes.descendants, (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
+    const ownedThreadIds = filterOwnedThreadIds(
+      deps.db,
+      payload.threadIds,
+      ownerUserId,
+    );
+
     return context.json({
-      threads: listThreadDescendants(deps.db, payload.threadIds, {
+      threads: listThreadDescendants(deps.db, ownedThreadIds, {
         includeArchived: payload.includeArchived ?? false,
         includeHidden: payload.includeHidden ?? false,
       }),
@@ -283,10 +332,18 @@ export function registerThreadBaseRoutes(
   });
 
   post(routes.pluginMetadata.list, (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
+    const ownedThreadIds = filterOwnedThreadIds(
+      deps.db,
+      payload.threadIds,
+      ownerUserId,
+    );
+
     const { threads, corruptThreadIds } = listPluginThreadMetadata(
       deps.db,
       payload.pluginId,
-      payload.threadIds,
+      ownedThreadIds,
     );
 
     for (const threadId of corruptThreadIds) {
@@ -299,25 +356,29 @@ export function registerThreadBaseRoutes(
   });
 
   get(routes.running, (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
     return observeRunningRead(
       context.req,
       () =>
         filterRunningThreadsByHost(
           deps,
-          listRunningThreadsWithIntendedHosts(deps),
+          listRunningThreadsWithIntendedHosts(deps, ownerUserId),
         ) satisfies ThreadRunningResponse,
       (rows) => context.json(rows),
     );
   });
 
   get(routes.list, (context, query) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
     const { limit, offset } = parsePaginationQuery({
       limit: query.limit,
       offset: query.offset,
     });
 
     if (query.projectId) {
-      requirePublicProject(deps.db, query.projectId);
+      requirePublicProject(deps.db, query.projectId, ownerUserId);
     }
 
     if (query.sectionId && query.unsectioned === "true") {
@@ -329,15 +390,16 @@ export function registerThreadBaseRoutes(
     }
 
     if (query.sectionId) {
-      requireThreadSection(deps, query.sectionId);
+      requireThreadSection(deps, query.sectionId, ownerUserId);
     }
 
     if (query.groupId) {
-      requireThreadGroup(deps, query.groupId);
+      requireThreadGroup(deps, query.groupId, undefined, ownerUserId);
     }
 
     const threads = listThreadsWithPendingInteractionState(deps.db, {
       ...(query.projectId ? { projectId: query.projectId } : {}),
+      ownerUserId,
       ...(query.environmentId ? { environmentId: query.environmentId } : {}),
       ...(query.hostId ? { hostId: query.hostId } : {}),
       ...(query.parentThreadId ? { parentThreadId: query.parentThreadId } : {}),
@@ -369,6 +431,7 @@ export function registerThreadBaseRoutes(
   });
 
   get(routes.search, async (context, query) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const searchQuery = query.query.trim();
 
     if (countNonWhitespaceChars(searchQuery) < 2) {
@@ -382,6 +445,7 @@ export function registerThreadBaseRoutes(
     const matches = await findThreadSearchMatchesInWorker(deps.db, {
       query: searchQuery,
       limitPerGroup: parseSearchLimitPerGroup(query.limitPerGroup),
+      ownerUserId,
       signal: context.req.raw.signal,
     });
 
@@ -394,13 +458,13 @@ export function registerThreadBaseRoutes(
   });
 
   post(routes.resolveMentions, (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const uniqueThreadIds = [...new Set(payload.threadIds)];
 
     const rowsById = new Map(
-      listThreadMentionRowsByIds(deps.db, uniqueThreadIds).map((thread) => [
-        thread.id,
-        thread,
-      ]),
+      listThreadMentionRowsByIds(deps.db, uniqueThreadIds, ownerUserId).map(
+        (thread) => [thread.id, thread],
+      ),
     );
 
     const resolved = uniqueThreadIds.flatMap((threadId) => {
@@ -427,18 +491,19 @@ export function registerThreadBaseRoutes(
   );
 
   post(routes.submit, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
     if (
       payload.action.kind === "new-thread" &&
       payload.action.thread.sectionId
     ) {
-      requireThreadSection(deps, payload.action.thread.sectionId);
+      requireThreadSection(deps, payload.action.thread.sectionId, ownerUserId);
     }
 
     const receipt = await acceptSubmission(deps, {
       actor: requestInboxActor(context),
-      launchedByThreadId: launchingThreadId(
-        context.req.header(INBOX_CALLER_THREAD_HEADER),
-      ),
+      ownerUserId,
+      launchedByThreadId: launchingThreadId(getVerifiedCallerThreadId(context)),
       request: payload,
     });
 
@@ -446,14 +511,16 @@ export function registerThreadBaseRoutes(
   });
 
   post(routes.create, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
     if (payload.sectionId) {
-      requireThreadSection(deps, payload.sectionId);
+      requireThreadSection(deps, payload.sectionId, ownerUserId);
     }
 
     const actor = requestInboxActor(context);
 
     const launchedByThreadId = launchingThreadId(
-      context.req.header(INBOX_CALLER_THREAD_HEADER),
+      getVerifiedCallerThreadId(context),
     );
 
     const callerPluginId =
@@ -462,6 +529,7 @@ export function registerThreadBaseRoutes(
     const thread = await createThreadFromRequest(deps, {
       ...payload,
       actor,
+      ownerUserId,
       origin: payload.origin,
       callerPluginId,
       ...(launchedByThreadId === null ? {} : { launchedByThreadId }),
@@ -471,6 +539,7 @@ export function registerThreadBaseRoutes(
   });
 
   post(routes.fork, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
     const actor = requestInboxActor(context);
 
     const callerPluginId =
@@ -479,9 +548,10 @@ export function registerThreadBaseRoutes(
     const thread = await createThreadForkFromRequest(
       deps,
       payload,
-      launchingThreadId(context.req.header(INBOX_CALLER_THREAD_HEADER)),
+      launchingThreadId(getVerifiedCallerThreadId(context)),
       actor,
       callerPluginId,
+      ownerUserId,
     );
 
     return context.json(toThreadResponseFromThread(deps, { thread }), 201);
@@ -501,16 +571,26 @@ export function registerThreadBaseRoutes(
     }),
   );
   post(routes.importNative, async (context, payload) => {
-    const result = await importNativeThread(deps, payload);
+    const result = await importNativeThread(
+      deps,
+      payload,
+      getRequestPrincipal(context).userId,
+    );
 
     return result.kind === "imported"
       ? context.json(result, 201)
       : context.json(result, 200);
   });
 
-  get(routes.nativeSessions, (context, query) =>
-    context.json({ claimed: listNativeSessionClaims(deps.db, query) }),
-  );
+  get(routes.nativeSessions, (context, query) => {
+    requireNonDestroyedHostWithStatus(
+      deps,
+      query.hostId,
+      getRequestPrincipal(context).userId,
+    );
+
+    return context.json({ claimed: listNativeSessionClaims(deps.db, query) });
+  });
 
   registerThreadGetRoute(app, deps, plugins);
 
@@ -529,13 +609,23 @@ export function registerThreadBaseRoutes(
   }
 
   get(routes.childSummary, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.json(getThreadChildSummary(thread));
   });
 
   patch(routes.update, async (context, payload) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const ownerUserId = getRequestPrincipal(context).userId;
+
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      ownerUserId,
+    );
 
     if (payload.experimental_titleIfUntitled) {
       if (context.req.raw.signal.aborted) {
@@ -561,7 +651,7 @@ export function registerThreadBaseRoutes(
         title: payload.title,
       });
 
-      const current = requirePublicThread(deps.db, thread.id);
+      const current = requirePublicThread(deps.db, thread.id, ownerUserId);
 
       return context.json({
         ...toThreadResponseFromThread(deps, { thread: current }),
@@ -570,6 +660,7 @@ export function registerThreadBaseRoutes(
     }
 
     if (payload.parentThreadId) {
+      requirePublicThread(deps.db, payload.parentThreadId, ownerUserId);
       assertValidParentThread(deps, {
         childThreadId: thread.id,
         parentThreadId: payload.parentThreadId,
@@ -641,7 +732,7 @@ export function registerThreadBaseRoutes(
 
     if (sectionId !== undefined) {
       if (sectionId !== null) {
-        requireThreadSection(deps, sectionId);
+        requireThreadSection(deps, sectionId, ownerUserId);
       }
 
       metadataUpdate.sectionId = sectionId;
@@ -655,7 +746,12 @@ export function registerThreadBaseRoutes(
 
     if (payload.groupId !== undefined) {
       if (payload.groupId !== null) {
-        requireThreadGroup(deps, payload.groupId, thread.projectId);
+        requireThreadGroup(
+          deps,
+          payload.groupId,
+          thread.projectId,
+          ownerUserId,
+        );
       }
 
       metadataUpdate.groupId = payload.groupId;
@@ -696,7 +792,7 @@ export function registerThreadBaseRoutes(
     const patched =
       Object.keys(metadataUpdate).length > 0
         ? updateThread(deps.db, deps.hub, thread.id, metadataUpdate)
-        : requirePublicThread(deps.db, thread.id);
+        : requirePublicThread(deps.db, thread.id, ownerUserId);
 
     if (!patched) {
       throw new ApiError(404, "thread_not_found", "Thread not found");
@@ -707,7 +803,7 @@ export function registerThreadBaseRoutes(
       patched.parentThreadId !== thread.parentThreadId;
 
     const updated = reparented
-      ? requirePublicThread(deps.db, patched.id)
+      ? requirePublicThread(deps.db, patched.id, ownerUserId)
       : patched;
 
     if (
@@ -715,7 +811,11 @@ export function registerThreadBaseRoutes(
       payload.title !== thread.title &&
       updated.environmentId
     ) {
-      const environment = requireEnvironment(deps.db, updated.environmentId);
+      const environment = requireEnvironment(
+        deps.db,
+        updated.environmentId,
+        ownerUserId,
+      );
 
       if (environment.status === "ready" && environment.path) {
         dispatchThreadRenameCommand(deps, {
@@ -744,7 +844,12 @@ export function registerThreadBaseRoutes(
   });
 
   del(routes.delete, async (context, payload) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     requireChildThreadsConfirmation({
       action: "delete",
       confirmed: payload.childThreadsConfirmed,

@@ -132,6 +132,7 @@ export const EXTENDED_ICON_NAMES = [
   "TextWrap",
   "TimeSchedule",
   "UserRound",
+  "Users",
   "ZoomIn",
   "ZoomOut",
 ] as const;

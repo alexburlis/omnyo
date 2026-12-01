@@ -3,6 +3,7 @@ import {
   messageSourceFromNotice,
 } from "./message-source.js";
 import { isServerUpdateDraining } from "../system/server-update-drain.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   claimNextQueuedThreadMessageGroup,
   claimQueuedThreadMessageGroup,
@@ -306,6 +307,7 @@ export async function prepareQueuedMessageAcceptance(
     input: payload.input,
     projectId: thread.projectId,
     hostId: threadTargetHostId(deps, thread),
+    ownerUserId: getThread(deps.db, thread.id)?.ownerUserId,
   });
 
   const execution = await buildExecutionOptions(deps, payload, {
@@ -364,7 +366,11 @@ export async function prepareQueuedMessageAcceptance(
         throw new Error("A queued message was announced before its insert");
       }
 
-      deps.hub.notifyThread(thread.id, ["queue-changed"]);
+      deps.hub.notifyThread(
+        thread.id,
+        ["queue-changed"],
+        audienceForThread(deps.db, thread.id),
+      );
 
       if (senderThreadId === null && payload.input.length > 0) {
         captureUserMessageSentTelemetry(deps, {
@@ -846,11 +852,16 @@ export function releaseFailurePauseForQueuedRecovery(
     { behavior: "immediate" },
   );
 
-  if (released)
+  if (released) {
+    const targetThreadId =
+      inboxRootOf(deps.db, args.threadId)?.id ?? args.threadId;
+
     deps.hub.notifyThread(
-      inboxRootOf(deps.db, args.threadId)?.id ?? args.threadId,
+      targetThreadId,
       ["work-changed"],
+      audienceForThread(deps.db, targetThreadId),
     );
+  }
 
   return released;
 }

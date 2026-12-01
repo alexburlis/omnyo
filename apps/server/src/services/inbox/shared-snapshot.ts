@@ -1,3 +1,4 @@
+import { LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import type { InboxSnapshot } from "@omnyo/domain";
 import {
   isThreadListRelevantChange,
@@ -8,28 +9,36 @@ export const SHARED_INBOX_SNAPSHOT_MAX_AGE_MS = 2_000;
 
 export function createSharedInboxSnapshot(args: {
   hub: Pick<NotificationHub, "onThreadChanged">;
-  collect: (now: number) => InboxSnapshot;
+  collect: (now: number, ownerUserId: string) => InboxSnapshot;
   now?: () => number;
-}): () => InboxSnapshot {
+}): (ownerUserId?: string) => InboxSnapshot {
   const clock = args.now ?? Date.now;
-  let shared: { snapshot: InboxSnapshot; at: number } | null = null;
+
+  const sharedByUser = new Map<
+    string,
+    { snapshot: InboxSnapshot; at: number }
+  >();
 
   args.hub.onThreadChanged((_threadId, changes, metadata) => {
-    if (isThreadListRelevantChange({ changes, metadata })) shared = null;
+    if (isThreadListRelevantChange({ changes, metadata })) {
+      sharedByUser.clear();
+    }
   });
 
-  return () => {
+  return (ownerUserId = LOCAL_OWNER_USER_ID) => {
     const now = clock();
+    const shared = sharedByUser.get(ownerUserId);
 
     if (
-      shared !== null &&
+      shared !== undefined &&
       now >= shared.at &&
       now - shared.at < SHARED_INBOX_SNAPSHOT_MAX_AGE_MS
-    )
+    ) {
       return shared.snapshot;
+    }
 
-    const snapshot = args.collect(now);
-    shared = { snapshot, at: now };
+    const snapshot = args.collect(now, ownerUserId);
+    sharedByUser.set(ownerUserId, { snapshot, at: now });
 
     return snapshot;
   };

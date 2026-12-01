@@ -1,4 +1,4 @@
-import { getEnvironment, getThread } from "@omnyo/db";
+import { getEnvironment, getThread, LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import type { EnvironmentRow } from "@omnyo/db";
 import type { PromptInput, Thread } from "@omnyo/domain";
 import type { ForkThreadRequest } from "@omnyo/server-contract";
@@ -15,7 +15,7 @@ type ThreadForkDeps = LoggedPendingInteractionWorkSessionDeps;
 function requireForkSourceThread(
   deps: Pick<ThreadForkDeps, "db">,
   sourceThreadId: string,
-): Thread {
+): NonNullable<ReturnType<typeof getThread>> {
   const sourceThread = getThread(deps.db, sourceThreadId);
 
   if (!sourceThread || sourceThread.deletedAt !== null) {
@@ -72,8 +72,13 @@ export async function createThreadForkFromRequest(
   launchedByThreadId: string | null = null,
   actor: InboxActor = OWNER_ACTOR,
   callerPluginId: string | null = null,
+  ownerUserId: string = LOCAL_OWNER_USER_ID,
 ) {
   const sourceThread = requireForkSourceThread(deps, request.sourceThreadId);
+
+  if (sourceThread.ownerUserId !== ownerUserId) {
+    throw new ApiError(404, "thread_not_found", "Source thread not found");
+  }
 
   assertInteractiveOnlyProviderAllowed(deps, {
     providerId: sourceThread.providerId,
@@ -96,6 +101,7 @@ export async function createThreadForkFromRequest(
     deps,
     {
       actor,
+      ownerUserId,
       callerPluginId,
       environment: request.environment ?? {
         type: "reuse",

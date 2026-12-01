@@ -29,6 +29,7 @@ type ExpectedPluginApiKey =
   | "experimental_serverAccess"
   | "experimental_eventSources"
   | "experimental_secrets"
+  | "experimental_team"
   | "hosts"
   | "http"
   | "log"
@@ -102,6 +103,7 @@ const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "PluginHttp",
   "PluginHttpAuthMode",
   "PluginHttpHandler",
+  "PluginHttpRouteAuthMode",
   "PluginInteractionCancelReason",
   "PluginInteractionDescription",
   "PluginInteractionRequest",
@@ -140,6 +142,7 @@ const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "PluginProviderStrings",
   "PluginProviders",
   "PluginRealtime",
+  "PluginRealtimePublishOptions",
   "PluginRpc",
   "PluginSecrets",
   "PluginServerApi",
@@ -157,9 +160,12 @@ const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "PluginThreadEventPayloads",
   "PluginTurnFailedEvent",
   "PluginUi",
+  "PluginWebSocketAuthMode",
   "PluginServerAccess",
   "ServerAccessGrant",
   "ServerAccessProviderDeclaration",
+  "ExperimentalPluginTeamApi",
+  "ExperimentalPluginTeamMember",
 ] as const;
 
 const EXPECTED_BACKEND_ROOT_VALUE_EXPORTS = [
@@ -168,6 +174,7 @@ const EXPECTED_BACKEND_ROOT_VALUE_EXPORTS = [
 
 const EXPECTED_RPC_ROOT_TYPE_EXPORTS = [
   "ExperimentalPluginRpcCaller",
+  "ExperimentalPluginRpcCallerUser",
   "ExperimentalPluginRpcHandlerContext",
   "ExperimentalPluginRpcHandlersWithContext",
   "PluginRpcCallArgs",

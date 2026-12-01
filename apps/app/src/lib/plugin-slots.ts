@@ -20,6 +20,7 @@ import type {
   PluginNavPanelRegistration,
   PluginNewThreadPanelActionRegistration,
   ExperimentalIconRegistration,
+  ExperimentalPluginPaletteProviderRegistration,
   PluginSettingsSectionRegistration,
   PluginSidebarFooterActionRegistration,
   PluginSourceCodeRendererRegistration,
@@ -69,6 +70,7 @@ export interface PluginRegistrationSet {
   codeFenceRenderers?: readonly ExperimentalCodeFenceRendererRegistration[];
   messageActions?: readonly PluginMessageActionRegistration[];
   commandPaletteActions?: readonly CollectedPluginCommandRegistration[];
+  paletteProviders?: readonly ExperimentalPluginPaletteProviderRegistration[];
   providerIcons?: readonly CollectedPluginProviderIconRegistration[];
   icons?: readonly ExperimentalIconRegistration[];
   timelineRenderers?: readonly PluginTimelineRendererRegistration[];
@@ -158,6 +160,9 @@ export interface PluginMessageActionSlot
 export type PluginCommandPaletteActionSlot =
   CollectedPluginCommandRegistration & PluginSlotBase;
 
+export interface PluginPaletteProviderSlot
+  extends ExperimentalPluginPaletteProviderRegistration, PluginSlotBase {}
+
 interface PluginIconSlot extends ExperimentalIconRegistration, PluginSlotBase {}
 
 interface PluginProviderIconSlot
@@ -202,6 +207,7 @@ export interface PluginSlotSnapshot {
   codeFenceRenderers: readonly PluginCodeFenceRendererSlot[];
   messageActions: readonly PluginMessageActionSlot[];
   commandPaletteActions: readonly PluginCommandPaletteActionSlot[];
+  paletteProviders: readonly PluginPaletteProviderSlot[];
   providerIcons: readonly PluginProviderIconSlot[];
   icons: readonly PluginIconSlot[];
   timelineRenderers: readonly PluginTimelineRendererSlot[];
@@ -236,6 +242,7 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   codeFenceRenderers: [],
   messageActions: [],
   commandPaletteActions: [],
+  paletteProviders: [],
   providerIcons: [],
   icons: [],
   timelineRenderers: [],
@@ -284,6 +291,7 @@ const SLOT_KINDS: readonly SlotKind[] = [
   "codeFenceRenderers",
   "messageActions",
   "commandPaletteActions",
+  "paletteProviders",
   "providerIcons",
   "icons",
   "timelineRenderers",
@@ -357,6 +365,7 @@ function flattenRegistrations(
     codeFenceRenderers: stamp(set.codeFenceRenderers),
     messageActions: stamp(set.messageActions),
     commandPaletteActions: stamp(set.commandPaletteActions),
+    paletteProviders: stamp(set.paletteProviders),
     providerIcons: stamp(set.providerIcons),
     icons: stamp(set.icons),
     timelineRenderers: stamp(set.timelineRenderers),

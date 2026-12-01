@@ -21,6 +21,7 @@ import {
 } from "@omnyo/db";
 import { afterCommit } from "../lib/after-commit.js";
 import { NotificationBuffer } from "../lib/notification-buffer.js";
+import { audienceForThread } from "../../ws/audience.js";
 import {
   isApprovalPendingInteractionPayload,
   isPluginPendingInteractionPayload,
@@ -341,6 +342,7 @@ function notifyInteractionChanged({
   deps.hub.notifyThread(
     threadId,
     ["interactions-changed"],
+    audienceForThread(deps.db, threadId),
     buildInteractionChangeMetadata({
       db: deps.db,
       threadId,

@@ -3,6 +3,7 @@ import type {
   ProviderUsageResponse,
 } from "@omnyo/host-daemon-contract";
 import { describe, expect, it } from "vitest";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { registerHostRpcResponder } from "../helpers/host-rpc.js";
 import { readJson } from "../helpers/json.js";
 import { minimalProviderRegistration } from "../helpers/provider-registry.js";
@@ -103,7 +104,7 @@ describe("GET /api/v1/system/usage-limits", () => {
         expect(count()).toBe(6);
         await read();
         expect(count()).toBe(6);
-        harness.hub.notifyHost(host.id, ["host-connected"]);
+        harness.hub.notifyHost(host.id, ["host-connected"], OWNER_AUDIENCE);
         await read();
         expect(count()).toBe(9);
       } finally {

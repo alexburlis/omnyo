@@ -75,6 +75,7 @@ interface TunnelStreamTarget {
   ownerUserId: string;
   expectedOwner: TunnelOwner | null;
   target: string | null;
+  minProtocolVersion?: number | undefined;
   grant: VisitorGrant;
   signal: AbortSignal;
 }

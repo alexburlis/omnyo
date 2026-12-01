@@ -57,7 +57,11 @@ export interface ResolvedApexSession extends AuthenticatedSession {
 
 export interface RelayAuthService extends AuthService {
   resolveSession(headers: Headers): Promise<ResolvedApexSession | null>;
-  startGitHubSignIn(headers: Headers, callbackPath: string): Promise<Response>;
+  startGitHubSignIn(
+    headers: Headers,
+    callbackPath: string,
+    errorCallbackPath?: string,
+  ): Promise<Response>;
   signOut(headers: Headers, redirectPath: string): Promise<Response>;
 }
 
@@ -208,11 +212,21 @@ export function createAuthService(
   async function startGitHubSignIn(
     headers: Headers,
     callbackPath: string,
+    errorCallbackPath = "/dashboard",
   ): Promise<Response> {
     const callback = safeAppPath(callbackPath, appOrigin);
 
     if (callback === null) {
       throw new AuthFlowError("sign-in callback must be an app path", 400);
+    }
+
+    const errorCallback = safeAppPath(errorCallbackPath, appOrigin);
+
+    if (errorCallback === null) {
+      throw new AuthFlowError(
+        "sign-in error callback must be an app path",
+        400,
+      );
     }
 
     const requestHeaders = internalHeaders(headers, appOrigin);
@@ -226,7 +240,7 @@ export function createAuthService(
         body: JSON.stringify({
           provider: GITHUB_PROVIDER_ID,
           callbackURL: callback,
-          errorCallbackURL: "/dashboard",
+          errorCallbackURL: errorCallback,
         }),
       }),
     );

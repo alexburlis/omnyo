@@ -18,6 +18,7 @@ import {
 } from "@omnyo/domain";
 import type { DynamicTool, Thread, ToolCallResponse } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { runTrackedEnvironmentAttach } from "../environments/environment-engine.js";
 import { appendThreadEventInTransaction } from "./thread-events.js";
 import { buildEnvironmentProvisionCommand } from "./thread-create-helpers.js";
@@ -214,12 +215,17 @@ function attachReadyEnvironment(
   );
 
   if (result.kind === "attached" && result.changed) {
-    deps.hub.notifyThread(args.thread.id, ["events-appended"], {
-      timelineSequence: getLatestThreadSequence(deps.db, {
-        threadId: args.thread.id,
-      }),
-      eventTypes: ["system/operation"],
-    });
+    deps.hub.notifyThread(
+      args.thread.id,
+      ["events-appended"],
+      audienceForThread(deps.db, args.thread.id),
+      {
+        timelineSequence: getLatestThreadSequence(deps.db, {
+          threadId: args.thread.id,
+        }),
+        eventTypes: ["system/operation"],
+      },
+    );
   }
 
   return result;

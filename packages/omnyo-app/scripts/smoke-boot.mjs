@@ -14,13 +14,12 @@ const launcherEntry = join(packageRoot, "dist", "omnyo-app.js");
 
 const cliEntry = join(packageRoot, "dist", "omnyo.js");
 
-const EXPECTED_DISABLED_BUILTIN_PLUGINS = ["resources"];
+const EXPECTED_DISABLED_BUILTIN_PLUGINS = ["resources", "team-chat"];
 
 const EXPECTED_RUNNING_BUILTIN_PLUGINS = [
   "automations",
   "environment-git-worktree",
   "environment-project-checkout",
-  "glance",
   "omnyo--provider-acp-next",
   "provider-claude-code",
   "provider-codex",
@@ -123,6 +122,18 @@ async function waitForBuiltinPlugins(cliEnv) {
     if (unexpectedlyEnabled.length > 0) {
       throw new Error(
         `Retired plugins must remain disabled: ${unexpectedlyEnabled.join(", ")}`,
+      );
+    }
+
+    const teamChat = byId.get("team-chat");
+
+    if (
+      teamChat === undefined ||
+      teamChat.enabled !== false ||
+      teamChat.status !== "disabled"
+    ) {
+      throw new Error(
+        `team-chat must be installed and disabled by default, got ${JSON.stringify(teamChat ?? null)}`,
       );
     }
 

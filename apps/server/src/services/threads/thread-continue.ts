@@ -20,6 +20,7 @@ import type {
 } from "@omnyo/server-contract";
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
+import { audienceForUser } from "../../ws/audience.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import {
   attemptDispatch,
@@ -499,6 +500,7 @@ export async function continueThread(
       deps.hub.notifyThread(
         threadId,
         ["status-changed"],
+        audienceForUser(reloaded.ownerUserId),
         buildThreadStatusChangeMetadata(deps, reloaded),
       );
       scheduleThreadProvisioningAdvance(deps, threadId);
@@ -592,10 +594,13 @@ export async function continueThread(
   }
 }
 
-export function listThreadContinuations(deps: Pick<ContinueDeps, "db">) {
+export function listThreadContinuations(
+  deps: Pick<ContinueDeps, "db">,
+  ownerUserId?: string,
+) {
   return {
-    threads: listErroredThreadsForContinuation(deps.db).map((thread) =>
-      getThreadContinueState(deps, thread),
+    threads: listErroredThreadsForContinuation(deps.db, ownerUserId).map(
+      (thread) => getThreadContinueState(deps, thread),
     ),
   };
 }
@@ -603,10 +608,14 @@ export function listThreadContinuations(deps: Pick<ContinueDeps, "db">) {
 export async function continueAllThreads(
   deps: ContinueDeps,
   actor: InboxActor = OWNER_ACTOR,
+  ownerUserId?: string,
 ): Promise<ThreadContinueAllResponse> {
   const results: ThreadContinueResponse[] = [];
 
-  for (const thread of listErroredThreadsForContinuation(deps.db)) {
+  for (const thread of listErroredThreadsForContinuation(
+    deps.db,
+    ownerUserId,
+  )) {
     if (!getThreadContinueState(deps, thread).available) continue;
 
     try {

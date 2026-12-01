@@ -3,6 +3,7 @@ import { useLocation } from "react-router-dom";
 import { useHostDaemon, useLocalHostDaemonAccess } from "@/hooks/useHostDaemon";
 import { usePluginSlots, type PluginFileOpenerSlot } from "@/lib/plugin-slots";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
+import { isMemberAllowedSettingsSection, useTeamMe } from "@/lib/team";
 import { resolveSettingsRoute } from "./settings-route";
 import {
   SETTINGS_NAV_SECTIONS,
@@ -26,25 +27,33 @@ export function useSettingsNavSections(
 ): readonly SettingsNavSection[] {
   const { hasDaemon } = useHostDaemon();
   const { accessState } = useLocalHostDaemonAccess();
+  const teamMe = useTeamMe().data;
 
-  return useMemo(
-    () =>
-      SETTINGS_NAV_SECTIONS.filter(
-        (section) =>
-          section.id !== "files" ||
-          hasDaemon ||
-          accessState !== "unavailable" ||
-          fileOpeners.length > 0,
-      ),
-    [accessState, fileOpeners.length, hasDaemon],
-  );
+  return useMemo(() => {
+    if (teamMe?.role === "member") {
+      return SETTINGS_NAV_SECTIONS.filter((section) =>
+        isMemberAllowedSettingsSection(section.id),
+      );
+    }
+
+    return SETTINGS_NAV_SECTIONS.filter((section) => {
+      if (section.id === "files") {
+        return (
+          hasDaemon || accessState !== "unavailable" || fileOpeners.length > 0
+        );
+      }
+
+      return true;
+    });
+  }, [accessState, fileOpeners.length, hasDaemon, teamMe?.role]);
 }
 
 export function useSettingsNavState(): SettingsNavState {
   const location = useLocation();
   const { fileOpeners, settingsSections } = usePluginSlots();
   const sections = useSettingsNavSections(fileOpeners);
-  const pluginListQuery = usePluginList({ enabled: true });
+  const teamMe = useTeamMe().data;
+  const pluginListQuery = usePluginList({ enabled: teamMe?.role !== "member" });
 
   const route = resolveSettingsRoute(location);
   const activePluginId = route?.kind === "plugin" ? route.pluginId : null;
@@ -75,11 +84,13 @@ export function useSettingsNavState(): SettingsNavState {
 
   const pluginEntries = useMemo(
     () =>
-      buildPluginSettingsEntries({
-        installedPlugins: installedPlugins ?? [],
-        settingsSections,
-      }),
-    [installedPlugins, settingsSections],
+      teamMe?.role === "member"
+        ? []
+        : buildPluginSettingsEntries({
+            installedPlugins: installedPlugins ?? [],
+            settingsSections,
+          }),
+    [installedPlugins, settingsSections, teamMe?.role],
   );
 
   return {

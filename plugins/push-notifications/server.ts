@@ -213,21 +213,36 @@ export function createPushNotificationsPlugin(
           childLevel: ownNotificationLevelSchema.parse(childLevel),
         };
       },
-      publish: (threads) =>
-        api.realtime.publish(THREAD_NOTIFICATIONS_CHANNEL, {
-          threads,
-        } satisfies ThreadNotificationsUpdate),
+      publish: (threads, recipientUserId) =>
+        api.realtime.publish(
+          THREAD_NOTIFICATIONS_CHANNEL,
+          { threads } satisfies ThreadNotificationsUpdate,
+          recipientUserId ? { userIds: [recipientUserId] } : undefined,
+        ),
     });
 
-    const presence = createPresence({
-      now: options.now ?? Date.now,
-      ...(options.presenceIdleMs === undefined
-        ? {}
-        : { idleMs: options.presenceIdleMs }),
-      ...(options.presenceStaleMs === undefined
-        ? {}
-        : { staleMs: options.presenceStaleMs }),
-    });
+    const presences = new Map<string, ReturnType<typeof createPresence>>();
+
+    function presenceFor(userId: string) {
+      let existing = presences.get(userId);
+
+      if (!existing) {
+        existing = createPresence({
+          now: options.now ?? Date.now,
+          ...(options.presenceIdleMs === undefined
+            ? {}
+            : { idleMs: options.presenceIdleMs }),
+          ...(options.presenceStaleMs === undefined
+            ? {}
+            : { staleMs: options.presenceStaleMs }),
+        });
+        presences.set(userId, existing);
+      }
+
+      return existing;
+    }
+
+    const presence = presenceFor("local-owner");
 
     const subscriptions = createPushSubscriptionStore(api, {
       ...(options.now === undefined ? {} : { now: options.now }),
@@ -237,11 +252,16 @@ export function createPushNotificationsPlugin(
     const sender = createPushSender({
       api,
       subscriptions,
-      queueClientNotification: async (message) => {
-        await queueNotice(message, true);
+      queueClientNotification: async (message, recipientUserId) => {
+        await queueNotice(
+          message,
+          true,
+          recipientUserId === undefined ? undefined : [recipientUserId],
+        );
       },
       getDeliverySettings: () => settings.get(),
       presence,
+      presenceForUser: presenceFor,
       ...(options.presenceStaleMs === undefined
         ? {}
         : { restoredHoldMs: options.presenceStaleMs }),
@@ -296,7 +316,10 @@ export function createPushNotificationsPlugin(
       };
     }
 
-    async function sendTest(channel: "web" | "desktop") {
+    async function sendTest(
+      channel: "web" | "desktop",
+      userId = "local-owner",
+    ) {
       const config = await settings.get();
 
       if (!(channel === "web" ? config.webEnabled : config.desktopEnabled)) {
@@ -313,6 +336,7 @@ export function createPushNotificationsPlugin(
           channels: [channel],
         },
         true,
+        [userId],
       );
 
       return { ok: true as const };
@@ -326,6 +350,7 @@ export function createPushNotificationsPlugin(
         message: clientNotificationSchema,
         acceptedTargets: z.array(z.string()),
         queuedAt: z.number().int().nonnegative().optional(),
+        recipientUserIds: z.array(z.string().min(1)).optional(),
       })
       .strict();
 
@@ -367,6 +392,7 @@ export function createPushNotificationsPlugin(
             message.title,
             message.body,
             message.threadId,
+            message.routePath ?? null,
             message.channels,
           ]),
         )
@@ -388,20 +414,34 @@ export function createPushNotificationsPlugin(
       return result;
     }
 
-    function noticeAccepted(record: NoticeRecord, channel?: "web" | "desktop") {
+    function noticeAccepted(
+      record: NoticeRecord,
+      channel?: "web" | "desktop",
+      userId = "local-owner",
+    ) {
       return channel === undefined
-        ? record.acceptedTargets.length > 0
-        : record.acceptedTargets.some((target) =>
-            target.startsWith(`${channel}:`),
+        ? record.acceptedTargets.some(
+            (target) =>
+              target.startsWith(`${userId}:`) || userId === "local-owner",
+          )
+        : record.acceptedTargets.some(
+            (target) =>
+              target.startsWith(`${userId}:${channel}:`) ||
+              (userId === "local-owner" && target.startsWith(`${channel}:`)),
           );
     }
 
     function noticeSettled(record: NoticeRecord) {
-      return (
-        noticeExpired(record) ||
+      if (noticeExpired(record)) {
+        return true;
+      }
+
+      const recipients = record.recipientUserIds ?? ["local-owner"];
+
+      return recipients.every((recipientUserId) =>
         record.message.channels.every((channel) =>
-          noticeAccepted(record, channel),
-        )
+          noticeAccepted(record, channel, recipientUserId),
+        ),
       );
     }
 
@@ -416,7 +456,16 @@ export function createPushNotificationsPlugin(
       else index.set(key, record);
     }
 
-    function queueNotice(message: ClientNotification, automatic = false) {
+    function queueNotice(
+      message: ClientNotification,
+      automatic = false,
+      recipientUserIds?: readonly string[],
+    ) {
+      const targetUserIds =
+        recipientUserIds === undefined
+          ? undefined
+          : [...new Set(recipientUserIds)];
+
       return mutateNotice(async () => {
         const key = `${automatic ? automaticNoticePrefix : noticePrefix}${message.id}`;
         const otherKey = `${automatic ? noticePrefix : automaticNoticePrefix}${message.id}`;
@@ -457,23 +506,36 @@ export function createPushNotificationsPlugin(
           (existing.message.title !== message.title ||
             existing.message.body !== message.body ||
             existing.message.threadId !== message.threadId ||
+            (existing.message.routePath ?? null) !==
+              (message.routePath ?? null) ||
             existing.message.channels.join(",") !== message.channels.join(","))
         ) {
           throw new Error("Notification id already has different content");
         }
 
-        const record = existing ?? {
-          message,
-          acceptedTargets: [],
-          queuedAt: Date.now(),
-        };
+        const record =
+          existing ??
+          ({
+            message,
+            acceptedTargets: [],
+            queuedAt: Date.now(),
+            ...(targetUserIds !== undefined
+              ? { recipientUserIds: targetUserIds }
+              : {}),
+          } satisfies NoticeRecord);
 
         if (existing === null) await api.storage.kv.set(key, record);
         updatePendingNotice(key, record);
         const expired = noticeExpired(record);
 
         if (record.acceptedTargets.length === 0 && !expired) {
-          api.realtime.publish(CLIENT_NOTIFICATION_CHANNEL, record.message);
+          api.realtime.publish(
+            CLIENT_NOTIFICATION_CHANNEL,
+            record.message,
+            record.recipientUserIds !== undefined
+              ? { userIds: record.recipientUserIds }
+              : undefined,
+          );
         }
 
         return {
@@ -491,13 +553,42 @@ export function createPushNotificationsPlugin(
       });
     }
 
-    function sendNotice(input: z.infer<typeof queuedNotificationInputSchema>) {
-      return queueNotice({
-        ...input,
-        threadId: null,
-        kind: null,
-        channels: ["web", "desktop"],
-      });
+    async function sendNotice(
+      input: z.infer<typeof queuedNotificationInputSchema>,
+    ) {
+      const targetUsers =
+        input.recipientUserIds === undefined
+          ? undefined
+          : [...new Set(input.recipientUserIds)];
+
+      const receipt = await queueNotice(
+        {
+          id: input.id,
+          title: input.title,
+          body: input.body,
+          threadId: null,
+          ...(input.routePath !== undefined
+            ? { routePath: input.routePath }
+            : {}),
+          kind: null,
+          channels: ["web", "desktop"],
+        },
+        false,
+        targetUsers,
+      );
+
+      if (!receipt.duplicate && targetUsers !== undefined) {
+        void sender
+          .sendExplicitPush({
+            title: input.title,
+            body: input.body,
+            routePath: input.routePath ?? null,
+            recipientUserIds: targetUsers,
+          })
+          .catch(() => {});
+      }
+
+      return receipt;
     }
 
     async function retireNotice(key: string, record: NoticeRecord) {
@@ -550,7 +641,36 @@ export function createPushNotificationsPlugin(
       return index;
     }
 
-    function pendingNotices(input: { channel?: "web" | "desktop" }) {
+    function callerUserId(ctx: {
+      experimental_callerUser?: {
+        userId: string;
+        role: "owner" | "member";
+      } | null;
+    }): string {
+      return ctx.experimental_callerUser?.userId ?? "local-owner";
+    }
+
+    function requireOwnerOrPluginCaller(ctx: {
+      experimental_caller: { kind: "plugin" | "client" };
+      experimental_callerUser?: {
+        userId: string;
+        role: "owner" | "member";
+      } | null;
+    }): void {
+      if (
+        ctx.experimental_caller.kind === "client" &&
+        ctx.experimental_callerUser?.role === "member"
+      ) {
+        throw new Error(
+          "Only the workspace owner or plugins may send notifications",
+        );
+      }
+    }
+
+    function pendingNotices(
+      input: { channel?: "web" | "desktop" },
+      userId = "local-owner",
+    ) {
       return mutateNotice(async () => {
         const messages: ClientNotification[] = [];
 
@@ -576,8 +696,12 @@ export function createPushNotificationsPlugin(
         for (const [key, record] of entries) {
           if (await retireNotice(key, record)) continue;
 
+          const recipients = record.recipientUserIds ?? ["local-owner"];
+
+          if (!recipients.includes(userId)) continue;
+
           if (
-            !noticeAccepted(record, input.channel) &&
+            !noticeAccepted(record, input.channel, userId) &&
             (input.channel === undefined ||
               record.message.channels.includes(input.channel))
           )
@@ -588,11 +712,14 @@ export function createPushNotificationsPlugin(
       });
     }
 
-    function acknowledgeNotice(input: {
-      id: string;
-      clientId: string;
-      channel: "web" | "desktop";
-    }) {
+    function acknowledgeNotice(
+      input: {
+        id: string;
+        clientId: string;
+        channel: "web" | "desktop";
+      },
+      userId = "local-owner",
+    ) {
       return mutateNotice(async () => {
         let key = `${noticePrefix}${input.id}`;
         let stored = await api.storage.kv.get<unknown>(key);
@@ -602,7 +729,7 @@ export function createPushNotificationsPlugin(
           stored = await api.storage.kv.get<unknown>(key);
         }
 
-        const target = `${input.channel}:${input.clientId}`;
+        const target = `${userId}:${input.channel}:${input.clientId}`;
 
         if (stored === undefined) {
           const explicitKey = `${explicitReceiptPrefix}${input.id}`;
@@ -638,6 +765,10 @@ export function createPushNotificationsPlugin(
         }
 
         const record = noticeSchema.parse(stored);
+
+        if (!(record.recipientUserIds ?? ["local-owner"]).includes(userId)) {
+          throw new Error("Queued notification not found");
+        }
 
         if (!record.acceptedTargets.includes(target)) {
           record.acceptedTargets.push(target);
@@ -717,33 +848,84 @@ export function createPushNotificationsPlugin(
     }
 
     api.rpc.register(pushNotificationsRpcContract, {
-      "notifications.send": sendNotice,
-      "notifications.pending": pendingNotices,
-      "notifications.ack": acknowledgeNotice,
-      "notifications.test": ({ channel }) => sendTest(channel),
-      "presence.report": (input) => {
-        presence.report(input);
+      "notifications.send": (input, ctx) => {
+        requireOwnerOrPluginCaller(ctx);
+
+        return sendNotice(input);
+      },
+      "notifications.pending": (input, ctx) =>
+        pendingNotices(input, callerUserId(ctx)),
+      "notifications.ack": (input, ctx) =>
+        acknowledgeNotice(input, callerUserId(ctx)),
+      "notifications.test": ({ channel }, ctx) => {
+        requireOwnerOrPluginCaller(ctx);
+
+        return sendTest(channel, callerUserId(ctx));
+      },
+      "presence.report": (input, ctx) => {
+        presenceFor(callerUserId(ctx)).report(input);
         sender.onPresenceReported();
 
         return { ok: true as const };
       },
-      "pushSubscriptions.list": async () => ({
-        subscriptions: await subscriptions.listSummaries(),
+      "pushSubscriptions.list": async (_input, ctx) => ({
+        subscriptions: await subscriptions.listSummaries(callerUserId(ctx)),
       }),
-      "pushSubscriptions.add": (input) => subscriptions.add(input),
-      "pushSubscriptions.remove": async ({ id }) => {
-        if (!(await subscriptions.remove(id))) {
+      "pushSubscriptions.add": (input, ctx) =>
+        subscriptions.add(input, callerUserId(ctx)),
+      "pushSubscriptions.remove": async ({ id }, ctx) => {
+        if (!(await subscriptions.remove(id, callerUserId(ctx)))) {
           throw new Error(`Push subscription not found: ${id}`);
         }
 
         return { ok: true as const };
       },
-      "threadNotifications.get": ({ threadId }) => preferences.get(threadId),
-      "threadNotifications.list": async ({ threadIds }) => ({
-        threads: await preferences.list(threadIds),
-      }),
-      "threadNotifications.set": ({ threadId, level }) =>
-        preferences.set(threadId, level),
+      "pushSubscriptions.clearUser": async ({ userId }, ctx) => {
+        if (
+          ctx.experimental_caller.kind !== "plugin" ||
+          ctx.experimental_caller.pluginId !== "__omnyo_core_team__"
+        ) {
+          throw new Error("Forbidden");
+        }
+
+        return {
+          removedCount: await subscriptions.removeAllForUser(userId),
+        };
+      },
+      "threadNotifications.get": ({ threadId }, ctx) => {
+        const caller = callerUserId(ctx);
+        const owner = api.experimental_team?.getThreadOwnerUserId(threadId);
+
+        if (owner !== undefined && owner !== null && owner !== caller) {
+          throw new Error("Thread not found");
+        }
+
+        return preferences.get(threadId);
+      },
+      "threadNotifications.list": async ({ threadIds }, ctx) => {
+        const caller = callerUserId(ctx);
+
+        const allowedIds = threadIds.filter((threadId) => {
+          const owner = api.experimental_team?.getThreadOwnerUserId(threadId);
+
+          return owner === undefined || owner === null || owner === caller;
+        });
+
+        return {
+          threads:
+            allowedIds.length === 0 ? {} : await preferences.list(allowedIds),
+        };
+      },
+      "threadNotifications.set": ({ threadId, level }, ctx) => {
+        const caller = callerUserId(ctx);
+        const owner = api.experimental_team?.getThreadOwnerUserId(threadId);
+
+        if (owner !== undefined && owner !== null && owner !== caller) {
+          throw new Error("Thread not found");
+        }
+
+        return preferences.set(threadId, level);
+      },
     });
 
     api.cli.register(

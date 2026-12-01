@@ -6,7 +6,11 @@ import type {
   ThreadChangeKind,
   ThreadChangeMetadata,
 } from "@omnyo/domain";
-import type { DbNotifier, DbTransaction } from "@omnyo/db";
+import type {
+  DbNotifier,
+  DbTransaction,
+  NotificationAudience,
+} from "@omnyo/db";
 
 export interface BufferedTransaction {
   tx: DbTransaction;
@@ -23,39 +27,53 @@ export class NotificationBuffer implements DbNotifier {
   notifyThread(
     threadId: string,
     changes: ThreadChangeKind[],
+    audience: NotificationAudience,
     metadata?: ThreadChangeMetadata,
   ): void {
     this.notifications.push({
       flush: (notifier) =>
-        notifier.notifyThread(threadId, [...changes], metadata),
+        notifier.notifyThread(threadId, [...changes], audience, metadata),
     });
   }
 
-  notifyProject(projectId: string, changes: ProjectChangeKind[]): void {
+  notifyProject(
+    projectId: string,
+    changes: ProjectChangeKind[],
+    audience: NotificationAudience,
+  ): void {
     this.notifications.push({
-      flush: (notifier) => notifier.notifyProject(projectId, [...changes]),
+      flush: (notifier) =>
+        notifier.notifyProject(projectId, [...changes], audience),
     });
   }
 
   notifyEnvironment(
     environmentId: string,
     changes: EnvironmentChangeKind[],
+    audience: NotificationAudience,
   ): void {
     this.notifications.push({
       flush: (notifier) =>
-        notifier.notifyEnvironment(environmentId, [...changes]),
+        notifier.notifyEnvironment(environmentId, [...changes], audience),
     });
   }
 
-  notifyHost(hostId: string, changes: HostChangeKind[]): void {
+  notifyHost(
+    hostId: string,
+    changes: HostChangeKind[],
+    audience: NotificationAudience,
+  ): void {
     this.notifications.push({
-      flush: (notifier) => notifier.notifyHost(hostId, [...changes]),
+      flush: (notifier) => notifier.notifyHost(hostId, [...changes], audience),
     });
   }
 
-  notifySystem(changes: SystemChangeKind[]): void {
+  notifySystem(
+    changes: SystemChangeKind[],
+    audience: NotificationAudience,
+  ): void {
     this.notifications.push({
-      flush: (notifier) => notifier.notifySystem([...changes]),
+      flush: (notifier) => notifier.notifySystem([...changes], audience),
     });
   }
 

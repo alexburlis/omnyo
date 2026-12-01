@@ -17,6 +17,7 @@ import {
 } from "@omnyo/host-daemon-contract";
 import { describe, expect, it } from "vitest";
 import { NotificationHub } from "../../src/ws/hub.js";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { WatchInterestCoordinator } from "../../src/ws/watch-interests.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
 
@@ -247,7 +248,7 @@ describe("WatchInterestCoordinator", () => {
       .set({ status: "ready" })
       .where(eq(environments.id, environment.id))
       .run();
-    hub.notifyEnvironment(environment.id, ["status-changed"]);
+    hub.notifyEnvironment(environment.id, ["status-changed"], OWNER_AUDIENCE);
 
     expect(lastDaemonMessage(daemonSocket)).toMatchObject({
       type: "watch-set.replace",
@@ -275,7 +276,11 @@ describe("WatchInterestCoordinator", () => {
     });
     const snapshotCount = daemonSocket.messages.length;
 
-    hub.notifyEnvironment(environment.id, ["work-status-changed"]);
+    hub.notifyEnvironment(
+      environment.id,
+      ["work-status-changed"],
+      OWNER_AUDIENCE,
+    );
 
     expect(daemonSocket.messages).toHaveLength(snapshotCount);
   });
@@ -292,7 +297,7 @@ describe("WatchInterestCoordinator", () => {
     });
     const snapshotCount = daemonSocket.messages.length;
 
-    hub.notifyEnvironment(environment.id, ["metadata-changed"]);
+    hub.notifyEnvironment(environment.id, ["metadata-changed"], OWNER_AUDIENCE);
 
     expect(daemonSocket.messages).toHaveLength(snapshotCount);
   });
@@ -404,7 +409,7 @@ describe("WatchInterestCoordinator", () => {
       .where(eq(environments.id, environment.id))
       .run();
     queries.length = 0;
-    hub.notifyEnvironment(environment.id, ["metadata-changed"]);
+    hub.notifyEnvironment(environment.id, ["metadata-changed"], OWNER_AUDIENCE);
     const reads = queries.filter((sql) => sql.startsWith("select ")).length;
     expect(reads).toBeGreaterThan(0);
     expect(reads).toBeLessThanOrEqual(4);
@@ -430,7 +435,7 @@ describe("WatchInterestCoordinator", () => {
       otherHost.id,
     ).generation;
 
-    hub.notifyEnvironment(environment.id, ["metadata-changed"]);
+    hub.notifyEnvironment(environment.id, ["metadata-changed"], OWNER_AUDIENCE);
     expect(
       watchInterests.reconcileWatchSetForHost(otherHost.id).generation,
     ).toBe(generation);
@@ -438,7 +443,7 @@ describe("WatchInterestCoordinator", () => {
       .set({ archivedAt: Date.now() })
       .where(eq(threads.id, watched[0]!.id))
       .run();
-    hub.notifyThread(watched[0]!.id, ["archived-changed"]);
+    hub.notifyThread(watched[0]!.id, ["archived-changed"], OWNER_AUDIENCE);
     expect(
       watchInterests.reconcileWatchSetForHost(otherHost.id)
         .threadStorageTargets,
@@ -447,7 +452,7 @@ describe("WatchInterestCoordinator", () => {
       .set({ deletedAt: Date.now() })
       .where(eq(threads.id, watched[2]!.id))
       .run();
-    hub.notifyThread(watched[2]!.id, ["thread-deleted"]);
+    hub.notifyThread(watched[2]!.id, ["thread-deleted"], OWNER_AUDIENCE);
     expect(
       watchInterests.reconcileWatchSetForHost(otherHost.id)
         .threadStorageTargets,
@@ -456,7 +461,11 @@ describe("WatchInterestCoordinator", () => {
       .set({ status: "destroyed" })
       .where(eq(environments.id, otherEnvironment.id))
       .run();
-    hub.notifyEnvironment(otherEnvironment.id, ["status-changed"]);
+    hub.notifyEnvironment(
+      otherEnvironment.id,
+      ["status-changed"],
+      OWNER_AUDIENCE,
+    );
     expect(watchInterests.reconcileWatchSetForHost(otherHost.id)).toMatchObject(
       {
         workspaceTargets: [{ environmentId: environment.id }],

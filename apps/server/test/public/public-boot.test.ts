@@ -105,12 +105,17 @@ describe("/api/v1/boot", () => {
 
   it("refuses machine sessions exactly what their individual routes refuse", () =>
     withTestHarness(async (harness) => {
-      const boot = await readBoot(harness, "/api/v1/boot", MACHINE_HEADERS);
+      const machineHeaders = {
+        ...MACHINE_HEADERS,
+        "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+      };
+
+      const boot = await readBoot(harness, "/api/v1/boot", machineHeaders);
 
       const serverMove = await readIndividually(
         harness,
         "serverMove",
-        MACHINE_HEADERS,
+        machineHeaders,
       );
 
       expect(serverMove.status).toBe(403);
@@ -121,7 +126,7 @@ describe("/api/v1/boot", () => {
 
       for (const name of STABLE_PARTS)
         expect(boot.parts[name]).toEqual(
-          await readIndividually(harness, name, MACHINE_HEADERS),
+          await readIndividually(harness, name, machineHeaders),
         );
     }));
 

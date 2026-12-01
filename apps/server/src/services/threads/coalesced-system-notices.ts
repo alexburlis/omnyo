@@ -11,6 +11,7 @@ import type {
   ResolvedThreadExecutionOptions,
 } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
 import { emitPluginMessageQueued } from "../plugins/plugin-thread-events.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
 
@@ -103,7 +104,11 @@ export function postCoalescedSystemNotice<State>(
   const { created, row } = result;
 
   if (created) emitPluginMessageQueued(toThreadQueuedMessage(row));
-  deps.hub.notifyThread(args.threadId, ["queue-changed"]);
+  deps.hub.notifyThread(
+    args.threadId,
+    ["queue-changed"],
+    audienceForThread(deps.db, args.threadId),
+  );
 
   return { ...row, sendAt };
 }

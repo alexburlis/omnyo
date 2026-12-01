@@ -76,6 +76,7 @@ describe("applyEnvironmentLifecycleEvent", () => {
     expect(spy.notifyEnvironment).toHaveBeenCalledExactlyOnceWith(
       environment.id,
       ["status-changed"],
+      { kind: "owner" },
     );
   });
 
@@ -213,6 +214,7 @@ describe("applyEnvironmentLifecycleEvent", () => {
     expect(spy.notifyEnvironment).toHaveBeenCalledExactlyOnceWith(
       environment.id,
       ["status-changed"],
+      { kind: "owner" },
     );
   });
 });

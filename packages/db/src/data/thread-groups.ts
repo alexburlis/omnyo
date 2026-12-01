@@ -1,27 +1,33 @@
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { DbConnection, DbQueryConnection } from "../connection.js";
 import { createThreadGroupId } from "../ids.js";
 import type { DbNotifier } from "../notifier.js";
 import { threadGroups, threads } from "../schema.js";
+import { audienceForUser } from "./audience.js";
+import { LOCAL_OWNER_USER_ID } from "./team.js";
 
 export type ThreadGroupRow = typeof threadGroups.$inferSelect;
 
 export interface ListThreadGroupsOptions {
   projectId?: string;
+  ownerUserId?: string;
 }
 
 export interface CreateThreadGroupInput {
   name: string;
+  ownerUserId?: string;
   threadIds: readonly string[];
 }
 
 export interface RenameThreadGroupInput {
   id: string;
   name: string;
+  ownerUserId?: string;
 }
 
 export interface DeleteThreadGroupInput {
   id: string;
+  ownerUserId?: string;
 }
 
 export interface ThreadGroupMutationResult {
@@ -47,9 +53,21 @@ export function normalizeThreadGroupName(
 export function getThreadGroupById(
   db: DbQueryConnection,
   id: string,
+  ownerUserId?: string,
 ): ThreadGroupRow | null {
   return (
-    db.select().from(threadGroups).where(eq(threadGroups.id, id)).get() ?? null
+    db
+      .select()
+      .from(threadGroups)
+      .where(
+        ownerUserId === undefined
+          ? eq(threadGroups.id, id)
+          : and(
+              eq(threadGroups.id, id),
+              eq(threadGroups.ownerUserId, ownerUserId),
+            ),
+      )
+      .get() ?? null
   );
 }
 
@@ -57,13 +75,18 @@ export function listThreadGroups(
   db: DbQueryConnection,
   options: ListThreadGroupsOptions = {},
 ): ThreadGroupRow[] {
+  const filters = [
+    options.projectId
+      ? eq(threadGroups.projectId, options.projectId)
+      : undefined,
+    options.ownerUserId
+      ? eq(threadGroups.ownerUserId, options.ownerUserId)
+      : undefined,
+  ].filter((value) => value !== undefined);
+
   const query = db.select().from(threadGroups);
 
-  return (
-    options.projectId
-      ? query.where(eq(threadGroups.projectId, options.projectId))
-      : query
-  )
+  return (filters.length > 0 ? query.where(and(...filters)) : query)
     .orderBy(asc(threadGroups.createdAt), asc(threadGroups.id))
     .all();
 }
@@ -72,12 +95,15 @@ function notifyGroupMembers(
   notifier: DbNotifier,
   projectId: string,
   threadIds: readonly string[],
+  ownerUserId: string,
 ): void {
+  const audience = audienceForUser(ownerUserId);
+
   for (const threadId of threadIds) {
-    notifier.notifyThread(threadId, ["title-changed"], { projectId });
+    notifier.notifyThread(threadId, ["title-changed"], audience, { projectId });
   }
 
-  notifier.notifyProject(projectId, ["threads-changed"]);
+  notifier.notifyProject(projectId, ["threads-changed"], audience);
 }
 
 export function createThreadGroup(
@@ -86,6 +112,7 @@ export function createThreadGroup(
   input: CreateThreadGroupInput,
 ): CreateThreadGroupResult {
   const name = normalizeThreadGroupName(input.name);
+  const ownerUserId = input.ownerUserId ?? LOCAL_OWNER_USER_ID;
 
   if (!name) {
     throw new Error("Thread group name cannot be empty");
@@ -104,6 +131,7 @@ export function createThreadGroup(
           id: threads.id,
           projectId: threads.projectId,
           deletedAt: threads.deletedAt,
+          ownerUserId: threads.ownerUserId,
         })
         .from(threads)
         .where(inArray(threads.id, threadIds))
@@ -114,7 +142,11 @@ export function createThreadGroup(
       const missing = threadIds.find((threadId) => {
         const member = byId.get(threadId);
 
-        return member === undefined || member.deletedAt !== null;
+        return (
+          member === undefined ||
+          member.deletedAt !== null ||
+          member.ownerUserId !== ownerUserId
+        );
       });
 
       if (missing !== undefined) {
@@ -134,6 +166,7 @@ export function createThreadGroup(
         .insert(threadGroups)
         .values({
           id: createThreadGroupId(),
+          ownerUserId,
           projectId,
           name,
           createdAt: now,
@@ -147,7 +180,7 @@ export function createThreadGroup(
         .where(inArray(threads.id, threadIds))
         .run();
 
-      notifyGroupMembers(notifier, projectId, threadIds);
+      notifyGroupMembers(notifier, projectId, threadIds, ownerUserId);
 
       return { status: "created", group, threadIds };
     },
@@ -168,7 +201,7 @@ export function renameThreadGroup(
 
   return db.transaction(
     (tx) => {
-      const group = getThreadGroupById(tx, input.id);
+      const group = getThreadGroupById(tx, input.id, input.ownerUserId);
 
       if (!group) {
         return null;
@@ -179,7 +212,11 @@ export function renameThreadGroup(
           .set({ name, updatedAt: Date.now() })
           .where(eq(threadGroups.id, group.id))
           .run();
-        notifier.notifyProject(group.projectId, ["threads-changed"]);
+        notifier.notifyProject(
+          group.projectId,
+          ["threads-changed"],
+          audienceForUser(group.ownerUserId),
+        );
       }
 
       return {
@@ -200,7 +237,7 @@ export function deleteThreadGroup(
 ): ThreadGroupMutationResult | null {
   return db.transaction(
     (tx) => {
-      const group = getThreadGroupById(tx, input.id);
+      const group = getThreadGroupById(tx, input.id, input.ownerUserId);
 
       if (!group) {
         return null;
@@ -221,7 +258,12 @@ export function deleteThreadGroup(
       }
 
       tx.delete(threadGroups).where(eq(threadGroups.id, group.id)).run();
-      notifyGroupMembers(notifier, group.projectId, memberIds);
+      notifyGroupMembers(
+        notifier,
+        group.projectId,
+        memberIds,
+        group.ownerUserId,
+      );
 
       return {
         id: group.id,

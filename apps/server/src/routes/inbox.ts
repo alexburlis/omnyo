@@ -6,6 +6,8 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import { getRequestPrincipal, requireOwnerRole } from "../request-context.js";
+import { audienceForThread } from "../ws/audience.js";
 import type { AppDeps } from "../types.js";
 import { requirePublicThread } from "../services/lib/entity-lookup.js";
 import { interactiveOnlyProviderError } from "../services/threads/interactive-only-provider.js";
@@ -95,7 +97,7 @@ function notifyRoot(deps: AppDeps, threadId: string): void {
   const rootId = inboxRootOf(deps.db, threadId)?.id ?? threadId;
 
   for (const id of new Set([threadId, rootId]))
-    deps.hub.notifyThread(id, ["work-changed"]);
+    deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
 }
 
 export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
@@ -108,16 +110,29 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
 
   const sharedSnapshot = createSharedInboxSnapshot({
     hub: deps.hub,
-    collect: (now) => collectInboxSnapshot(deps, now),
+    collect: (now, ownerUserId) => collectInboxSnapshot(deps, now, ownerUserId),
   });
 
-  get(routes.snapshot, (context) => context.json(sharedSnapshot()));
-
-  post(routes.act, async (context, input) =>
-    context.json(await actOnInbox(deps, input, requestInboxActor(context))),
+  get(routes.snapshot, (context) =>
+    context.json(sharedSnapshot(getRequestPrincipal(context).userId)),
   );
 
+  post(routes.act, async (context, input) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+
+    return context.json(
+      await actOnInbox(
+        deps,
+        input,
+        requestInboxActor(context),
+        Date.now(),
+        ownerUserId,
+      ),
+    );
+  });
+
   get(routes.pendingEvents, (context, input) => {
+    requireOwnerRole(context, "list pending events");
     requirePluginActor(requestInboxActor(context), "list pending events");
 
     return context.json({
@@ -126,6 +141,7 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.reportEvent, async (context, input) => {
+    requireOwnerRole(context, "report an event");
     requireEventReporter(
       requirePluginActor(requestInboxActor(context), "report an event"),
       input.key,
@@ -140,18 +156,22 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
     });
   });
 
-  get(routes.eventSources, (context) =>
-    context.json({ sources: listEventSourceViews(deps.db) }),
-  );
+  get(routes.eventSources, (context) => {
+    requireOwnerRole(context, "view event sources");
 
-  post(routes.checkEvent, async (context, input) =>
-    context.json(
+    return context.json({ sources: listEventSourceViews(deps.db) });
+  });
+
+  post(routes.checkEvent, async (context, input) => {
+    requireOwnerRole(context, "check inbox events");
+
+    return context.json(
       await checkEventKey(deps, {
         key: input.key,
         owner: requestInboxActor(context).kind === "owner",
       }),
-    ),
-  );
+    );
+  });
 
   post(routes.undo, (context, input) =>
     context.json(
@@ -159,12 +179,18 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
         moveId: input.moveId,
         actor: requestInboxActor(context),
         now: Date.now(),
+        ownerUserId: getRequestPrincipal(context).userId,
       }),
     ),
   );
 
   get(routes.failures, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     requireFailureActor(deps.db, thread.id, requestInboxActor(context));
 
     return context.json({
@@ -173,7 +199,11 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.acknowledgeFailure, (context, input) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     const { response, settledThread } = acknowledgeFailure(deps, {
       ...input,
@@ -187,6 +217,7 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
       deps.hub.notifyThread(
         settledThread.id,
         ["status-changed"],
+        audienceForThread(deps.db, settledThread.id),
         buildThreadStatusChangeMetadata(deps, settledThread),
       );
 
@@ -196,7 +227,12 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   get(routes.waits, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     const waits = listOpenWaits(deps.db, [thread.id]);
 
     const conditions = listConditions(
@@ -219,7 +255,12 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   get(routes.wait, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     const wait = getWait(deps.db, context.req.param("waitId"));
 
     if (wait === null || wait.threadId !== thread.id)
@@ -232,7 +273,11 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.startProducer, (context, input) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     const pluginId = requirePluginActor(
       requestInboxActor(context),
@@ -260,7 +305,12 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.declineRetry, (context, input) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     requirePluginActor(requestInboxActor(context), "decline a retry");
 
     const state = deps.db.transaction(
@@ -282,7 +332,11 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.settleProducer, (context, input) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     const pluginId = requirePluginActor(
       requestInboxActor(context),
@@ -311,7 +365,11 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.registerWait, async (context, input) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     if (deps.providerRegistry.isInteractiveOnly(thread.providerId)) {
       throw interactiveOnlyProviderError(
@@ -358,7 +416,11 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.rearmWait, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     const wait = rearmWait(
       deps.db,
@@ -375,7 +437,12 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.metWait, async (context, input) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     const now = Date.now();
 
     const { wait, readyNow } = metWaitCondition(
@@ -405,7 +472,11 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
     [routes.cancelWait, "cancel"],
   ] as const)
     post(route, (context) => {
-      const thread = requirePublicThread(deps.db, context.req.param("id"));
+      const thread = requirePublicThread(
+        deps.db,
+        context.req.param("id"),
+        getRequestPrincipal(context).userId,
+      );
 
       const { wait, proposed } = agentEndWait(
         deps.db,

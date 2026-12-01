@@ -30,6 +30,7 @@ import {
   WORKSPACE_DIFF_MAX_FILE_LIST_BYTES,
 } from "../constants.js";
 import { ApiError } from "../errors.js";
+import { getRequestPrincipal } from "../request-context.js";
 import { requestEnvironmentRemoval } from "../services/environments/environment-engine.js";
 import {
   toEnvironmentResponse,
@@ -278,8 +279,16 @@ const NON_GIT_DIFF_NOT_APPLICABLE = {
   message: "Workspace diff is not available for non-git environments",
 } as const;
 
-function resolveGitDiffWorkspaceTarget(deps: AppDeps, environmentId: string) {
-  const environment = requireReadyEnvironment(deps.db, environmentId);
+function resolveGitDiffWorkspaceTarget(
+  deps: AppDeps,
+  environmentId: string,
+  ownerUserId?: string,
+) {
+  const environment = requireReadyEnvironment(
+    deps.db,
+    environmentId,
+    ownerUserId,
+  );
 
   if (!environment.isGitRepo) {
     return null;
@@ -295,7 +304,11 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
 
   const routes = publicApiRoutes.environments;
   post(routes.cleanup, (context, query) => {
-    const environment = requireEnvironment(deps.db, context.req.param("id"));
+    const environment = requireEnvironment(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     if (
       countLiveThreadsInEnvironment(deps.db, {
@@ -332,6 +345,7 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       toEnvironmentResponses(
         deps.db,
         listEnvironments(deps.db, {
+          ownerUserId: getRequestPrincipal(context).userId,
           ...(query?.projectId ? { projectId: query.projectId } : {}),
           ...(query?.hostId ? { hostId: query.hostId } : {}),
           ...(query?.environmentProviderId
@@ -350,7 +364,11 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
   });
 
   del(routes.delete, (context) => {
-    const environment = requireEnvironment(deps.db, context.req.param("id"));
+    const environment = requireEnvironment(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     if (
       countLiveThreadsInEnvironment(deps.db, {
@@ -385,13 +403,21 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
     context.json(
       toEnvironmentResponse(
         deps.db,
-        requireEnvironment(deps.db, context.req.param("id")),
+        requireEnvironment(
+          deps.db,
+          context.req.param("id"),
+          getRequestPrincipal(context).userId,
+        ),
       ),
     ),
   );
 
   patch(routes.update, (context, payload) => {
-    const environment = requireEnvironment(deps.db, context.req.param("id"));
+    const environment = requireEnvironment(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     const updated = updateEnvironmentMetadata(
       deps.db,
@@ -408,7 +434,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.archiveThreads, (context) => {
-    const environment = requireEnvironment(deps.db, context.req.param("id"));
+    const environment = requireEnvironment(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     const archivedThreadIds = archiveEnvironmentThreads(deps, { environment });
 
     return context.json({
@@ -421,6 +452,7 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
     const environment = requireReadyEnvironment(
       deps.db,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     if (!environment.isGitRepo) {
@@ -464,6 +496,7 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
     const environment = requireReadyEnvironment(
       deps.db,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     if (!environment.isGitRepo) {
@@ -503,7 +536,11 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
   });
 
   get(routes.diff, async (context, query) => {
-    const target = resolveGitDiffWorkspaceTarget(deps, context.req.param("id"));
+    const target = resolveGitDiffWorkspaceTarget(
+      deps,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     if (target === null) {
       return context.json(NON_GIT_DIFF_NOT_APPLICABLE);
@@ -537,7 +574,11 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
   });
 
   get(routes.diffFiles, async (context, query) => {
-    const target = resolveGitDiffWorkspaceTarget(deps, context.req.param("id"));
+    const target = resolveGitDiffWorkspaceTarget(
+      deps,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     if (target === null) {
       return context.json(NON_GIT_DIFF_NOT_APPLICABLE);
@@ -596,7 +637,11 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.diffPatch, async (context, payload) => {
-    const target = resolveGitDiffWorkspaceTarget(deps, context.req.param("id"));
+    const target = resolveGitDiffWorkspaceTarget(
+      deps,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     if (target === null) {
       return context.json(NON_GIT_DIFF_NOT_APPLICABLE);
@@ -632,6 +677,7 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
     const environment = requireReadyEnvironment(
       deps.db,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     const repoRelativePath = query.path.replace(/^\/+/u, "");
@@ -676,6 +722,7 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
     const environment = requireReadyEnvironment(
       deps.db,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     const branchQuery = normalizeBranchQuery(query.query);
@@ -707,6 +754,7 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
     const environment = requireReadyEnvironment(
       deps.db,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     const limit = parseFileListLimit(query.limit);
@@ -750,6 +798,7 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
     const environment = requireReadyEnvironment(
       deps.db,
       context.req.param("id"),
+      getRequestPrincipal(context).userId,
     );
 
     try {

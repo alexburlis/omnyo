@@ -46,14 +46,18 @@ export function environmentProviderAcceptsEmptyInputs(
 export function environmentProviderMatchesContext(
   deps: WorkSessionDeps,
   record: PluginEnvironmentProviderRecord,
-  query: { projectId: string; hostId?: string },
+  query: { projectId: string; hostId?: string; ownerUserId?: string },
 ): boolean {
-  const project = requirePublicProject(deps.db, query.projectId);
+  const project = requirePublicProject(
+    deps.db,
+    query.projectId,
+    query.ownerUserId,
+  );
 
   const hosts =
     query.hostId === undefined
-      ? listPublicHostsWithStatus(deps)
-      : [getNonDestroyedHostWithStatus(deps, query.hostId)];
+      ? listPublicHostsWithStatus(deps, { ownerUserId: query.ownerUserId })
+      : [getNonDestroyedHostWithStatus(deps, query.hostId, query.ownerUserId)];
 
   return hosts.some((host) => {
     if (host === null) return false;

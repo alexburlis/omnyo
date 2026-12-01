@@ -117,6 +117,7 @@ describe("archive callback waits", () => {
         expect(notifyThread).toHaveBeenCalledWith(
           threadId,
           expect.arrayContaining(["archived-changed", "interactions-changed"]),
+          { kind: "owner" },
           expect.objectContaining({ projectId: project.id }),
         );
       }

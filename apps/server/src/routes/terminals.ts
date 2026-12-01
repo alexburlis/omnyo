@@ -5,6 +5,7 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import { getRequestPrincipal } from "../request-context.js";
 import { callHostOnlineRpc } from "../services/hosts/online-rpc.js";
 import type { AppDeps } from "../types.js";
 
@@ -18,19 +19,26 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   const routes = publicApiRoutes.terminals;
 
   get(routes.list, (context, query) => {
-    const sessions = deps.terminalSessions.listTerminals({ query });
+    const sessions = deps.terminalSessions.listTerminals({
+      ownerUserId: getRequestPrincipal(context).userId,
+      query,
+    });
 
     return context.json({ sessions });
   });
 
   post(routes.create, async (context, payload) => {
-    const session = await deps.terminalSessions.createTerminal({ payload });
+    const session = await deps.terminalSessions.createTerminal({
+      ownerUserId: getRequestPrincipal(context).userId,
+      payload,
+    });
 
     return context.json(session, 201);
   });
 
   get(routes.get, (context) => {
     const session = deps.terminalSessions.getTerminal({
+      ownerUserId: getRequestPrincipal(context).userId,
       terminalId: context.req.param("terminalId"),
     });
 
@@ -39,6 +47,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
 
   patch(routes.update, (context, payload) => {
     const session = deps.terminalSessions.renameTerminal({
+      ownerUserId: getRequestPrincipal(context).userId,
       payload,
       terminalId: context.req.param("terminalId"),
     });
@@ -48,6 +57,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
 
   post(routes.restart, async (context) => {
     const session = await deps.terminalSessions.restartTerminal({
+      ownerUserId: getRequestPrincipal(context).userId,
       terminalId: context.req.param("terminalId"),
     });
 
@@ -56,6 +66,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
 
   post(routes.close, async (context, payload) => {
     const session = await deps.terminalSessions.closeTerminal({
+      ownerUserId: getRequestPrincipal(context).userId,
       payload,
       terminalId: context.req.param("terminalId"),
     });
@@ -65,6 +76,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
 
   post(routes.input, (context, payload) => {
     const session = deps.terminalSessions.sendTerminalInput({
+      ownerUserId: getRequestPrincipal(context).userId,
       payload,
       terminalId: context.req.param("terminalId"),
     });
@@ -74,6 +86,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
 
   post(routes.resize, (context, payload) => {
     const session = deps.terminalSessions.resizeTerminal({
+      ownerUserId: getRequestPrincipal(context).userId,
       payload,
       terminalId: context.req.param("terminalId"),
     });
@@ -83,6 +96,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
 
   get(routes.foreground, async (context) => {
     const session = deps.terminalSessions.getTerminal({
+      ownerUserId: getRequestPrincipal(context).userId,
       terminalId: context.req.param("terminalId"),
     });
 
@@ -99,6 +113,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
 
   get(routes.output, async (context, query) => {
     const output = await deps.terminalSessions.readTerminalOutput({
+      ownerUserId: getRequestPrincipal(context).userId,
       query,
       terminalId: context.req.param("terminalId"),
     });

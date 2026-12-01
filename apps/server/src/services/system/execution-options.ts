@@ -98,6 +98,7 @@ type ListSystemProviderInfosRequest = Omit<
   capability?: ProviderCapabilityFilter;
   onlyProviderId?: string;
   onHealth?: ProviderDiscoveryHealthObserver;
+  ownerUserId?: string;
 };
 
 export interface ProviderDiscoveryHealth {
@@ -312,8 +313,8 @@ function resolveSystemProviderInfosPlan(
   query: ListSystemProviderInfosRequest = {},
 ): ResolveSystemProviderInfosPlanResult {
   try {
-    const hostId = resolveSystemLookupHostId(deps, query);
-    requireConnectedHostSession(deps, hostId);
+    const hostId = resolveSystemLookupHostId(deps, query, query.ownerUserId);
+    requireConnectedHostSession(deps, hostId, query.ownerUserId);
 
     return {
       hostId,
@@ -490,7 +491,7 @@ export function appendCustomModels(
 
 export function resolveSystemExecutionOptions(
   deps: LoggedWorkSessionDeps,
-  query: SystemExecutionOptionsRequest,
+  query: SystemExecutionOptionsRequest & { ownerUserId?: string },
 ): Promise<SystemExecutionOptionsResponse> {
   return resolveExecutionOptions(deps, query, {
     kind: "picker",
@@ -500,7 +501,7 @@ export function resolveSystemExecutionOptions(
 
 export function resolveSystemExecutionOptionsForValidation(
   deps: LoggedWorkSessionDeps,
-  query: SystemExecutionOptionsRequest,
+  query: SystemExecutionOptionsRequest & { ownerUserId?: string },
   requiredModel: string | null,
 ): Promise<SystemExecutionOptionsResponse> {
   return resolveExecutionOptions(deps, query, {
@@ -511,7 +512,7 @@ export function resolveSystemExecutionOptionsForValidation(
 
 async function resolveExecutionOptions(
   deps: LoggedWorkSessionDeps,
-  query: SystemExecutionOptionsRequest,
+  query: SystemExecutionOptionsRequest & { ownerUserId?: string },
   access: ProviderModelCatalogAccess,
 ): Promise<SystemExecutionOptionsResponse> {
   if (query.providerId === undefined) {
@@ -523,7 +524,8 @@ async function resolveExecutionOptions(
   const cwd =
     query.environmentId === undefined
       ? undefined
-      : (requireEnvironment(deps.db, query.environmentId).path ?? undefined);
+      : (requireEnvironment(deps.db, query.environmentId, query.ownerUserId)
+          .path ?? undefined);
 
   const { hostId, hostLookupError, providersPromise } =
     resolveSystemProviderInfosPlan(deps, query);

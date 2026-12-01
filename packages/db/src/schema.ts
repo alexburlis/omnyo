@@ -149,10 +149,13 @@ export const hosts = sqliteTable(
     destroyedAt: integer("destroyed_at"),
     lastSeenAt: integer("last_seen_at"),
     lastRejectedProtocolVersion: integer("last_rejected_protocol_version"),
+    ownerUserId: text("owner_user_id").notNull().default("local-owner"),
+    executionEnabled: integer("execution_enabled").notNull().default(1),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
   (table) => [
+    index("hosts_owner_idx").on(table.ownerUserId),
     index("hosts_last_seen_idx").on(table.lastSeenAt),
     index("hosts_pending_provider_idx")
       .on(table.machineProviderId)
@@ -190,6 +193,7 @@ export const projects = sqliteTable(
     gitRemoteUrl: text("git_remote_url"),
     customIcon: text("custom_icon"),
     sortKey: text("sort_key").notNull().default("V"),
+    ownerUserId: text("owner_user_id").notNull().default("local-owner"),
     deletedAt: integer("deleted_at"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -649,6 +653,7 @@ export const threads = sqliteTable(
     lastMessageAt: integer("last_message_at"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
+    ownerUserId: text("owner_user_id").notNull().default("local-owner"),
   },
   (table) => [
     index("threads_project_id_idx").on(table.projectId, table.id),
@@ -753,17 +758,24 @@ export const threadSections = sqliteTable(
   "thread_sections",
   {
     id: text("id").primaryKey(),
+    ownerUserId: text("owner_user_id").notNull().default("local-owner"),
     name: text("name").notNull(),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
-  (table) => [uniqueIndex("thread_sections_name_idx").on(table.name)],
+  (table) => [
+    uniqueIndex("thread_sections_owner_name_idx").on(
+      table.ownerUserId,
+      table.name,
+    ),
+  ],
 );
 
 export const threadGroups = sqliteTable(
   "thread_groups",
   {
     id: text("id").primaryKey(),
+    ownerUserId: text("owner_user_id").notNull().default("local-owner"),
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
@@ -771,7 +783,10 @@ export const threadGroups = sqliteTable(
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
-  (table) => [index("thread_groups_project_idx").on(table.projectId)],
+  (table) => [
+    index("thread_groups_owner_idx").on(table.ownerUserId),
+    index("thread_groups_project_idx").on(table.projectId),
+  ],
 );
 
 export const threadSearchSegments = sqliteTable(
@@ -999,6 +1014,7 @@ export const promptHistoryEntries = sqliteTable(
   "prompt_history_entries",
   {
     id: text("id").primaryKey(),
+    ownerUserId: text("owner_user_id").notNull().default("local-owner"),
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
@@ -1632,6 +1648,7 @@ export const projectAttachments = sqliteTable(
   "project_attachments",
   {
     id: text("id").primaryKey(),
+    ownerUserId: text("owner_user_id").notNull().default("local-owner"),
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
@@ -1746,3 +1763,51 @@ export const managedPreviews = sqliteTable(
     index("managed_previews_thread_idx").on(table.threadId),
   ],
 );
+
+export const teamMembers = sqliteTable(
+  "team_members",
+  {
+    userId: text("user_id").primaryKey(),
+    relayUserId: text("relay_user_id"),
+    role: text("role", { enum: ["owner", "member"] })
+      .notNull()
+      .default("member"),
+    githubLogin: text("github_login"),
+    displayName: text("display_name").notNull(),
+    handle: text("handle").notNull(),
+    avatarUrl: text("avatar_url"),
+    onboardingCompletedAt: integer("onboarding_completed_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("team_members_relay_user_idx").on(table.relayUserId),
+    index("team_members_role_idx").on(table.role),
+  ],
+);
+
+export const workspaceSettings = sqliteTable("workspace_settings", {
+  id: text("id").primaryKey().default("default"),
+  name: text("name").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const userUiPreferences = sqliteTable(
+  "user_ui_preferences",
+  {
+    userId: text("user_id").notNull(),
+    key: text("key").notNull(),
+    valueJson: text("value_json").notNull(),
+    revision: integer("revision").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.key] })],
+);
+
+export const userPreferences = sqliteTable("user_preferences", {
+  userId: text("user_id").primaryKey(),
+  defaultThreadMachineId: text("default_thread_machine_id"),
+  lastUsedMachineId: text("last_used_machine_id"),
+  updatedAt: integer("updated_at").notNull(),
+});

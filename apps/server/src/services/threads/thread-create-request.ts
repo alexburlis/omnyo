@@ -16,6 +16,7 @@ import type { InboxActor } from "../inbox/actor.js";
 
 export interface ThreadCreateServiceRequestInput {
   actor?: InboxActor;
+  ownerUserId?: string;
   environment: CreateThreadEnvironmentArgs;
   executionInputSources?: CreateThreadRequest["executionInputSources"];
 

@@ -2364,8 +2364,15 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       getAppUrl: deps.getAppUrl ?? (() => null),
       getLoopbackBaseUrl: () => boundLoopbackBaseUrl,
       rpcCaller: rpcCallers.issue(row.id),
-      publishSignal: (channel, payload) => {
-        deps.hub.notifyPluginSignal(row.id, channel, payload);
+      publishSignal: (channel, payload, options) => {
+        deps.hub.notifyPluginSignal(
+          row.id,
+          channel,
+          payload,
+          options?.userIds !== undefined
+            ? { kind: "users", userIds: options.userIds }
+            : { kind: "owner" },
+        );
       },
       settingsChanged: () => {
         deps.onSettingsChanged?.(row.id);

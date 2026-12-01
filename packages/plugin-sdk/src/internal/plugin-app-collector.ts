@@ -23,6 +23,7 @@ import type {
   PluginHomepageSectionRegistration,
   PluginCommandRegistration,
   ExperimentalComposerCommandRegistration,
+  ExperimentalPluginPaletteProviderRegistration,
   PluginMessageActionRegistration,
   PluginMessageDirectiveRegistration,
   PluginNavPanelRegistration,
@@ -270,6 +271,9 @@ const NAV_PANEL_REGISTRATION_KEYS: ReadonlySet<string> = new Set(
     icon: true,
     path: true,
     component: true,
+    experimental_railPlacement: true,
+    experimental_useBadge: true,
+    experimental_sidebar: true,
     fixedTabs: true,
     experimental_sidebarAccessory: true,
     headerContent: true,
@@ -388,6 +392,7 @@ export interface CollectedPluginAppRegistrations {
   codeFenceRenderers: ExperimentalCodeFenceRendererRegistration[];
   messageActions: PluginMessageActionRegistration[];
   commandPaletteActions: CollectedPluginCommandRegistration[];
+  paletteProviders: ExperimentalPluginPaletteProviderRegistration[];
   providerIcons: CollectedPluginProviderIconRegistration[];
   icons: ExperimentalIconRegistration[];
   timelineRenderers: PluginTimelineRendererRegistration[];
@@ -526,6 +531,7 @@ export function collectPluginAppRegistrations(
     codeFenceRenderers: [],
     messageActions: [],
     commandPaletteActions: [],
+    paletteProviders: [],
     providerIcons: [],
     icons: [],
     timelineRenderers: [],
@@ -565,6 +571,7 @@ export function collectPluginAppRegistrations(
     codeFenceLanguage: new Set<string>(),
     messageAction: new Set<string>(),
     command: new Set<string>(),
+    paletteProvider: new Set<string>(),
     providerIcon: new Set<string>(),
     timelineRenderer: new Set<string>(),
     environmentProviderInputs: new Set<string>(),
@@ -616,6 +623,23 @@ export function collectPluginAppRegistrations(
     });
   }
 
+  function registerPaletteProvider(
+    registration: ExperimentalPluginPaletteProviderRegistration,
+  ): void {
+    const kind = "commands.experimental_registerPaletteProvider";
+    const id = requireSlotId(kind, registration?.id);
+    requireUniqueId(kind, seenIds.paletteProvider, id);
+
+    if (typeof registration.useItems !== "function") {
+      throw new Error(`${kind}: "useItems" must be a function`);
+    }
+
+    collected.paletteProviders.push({
+      id,
+      useItems: registration.useItems,
+    });
+  }
+
   function registerComposerCommand(
     registration: ExperimentalComposerCommandRegistration,
   ): void {
@@ -627,7 +651,10 @@ export function collectPluginAppRegistrations(
   }
 
   definition.setup({
-    commands: { register: registerCommand },
+    commands: {
+      register: registerCommand,
+      experimental_registerPaletteProvider: registerPaletteProvider,
+    },
     slots: {
       homepageSection(registration) {
         const kind = "slots.homepageSection";
@@ -739,6 +766,34 @@ export function collectPluginAppRegistrations(
         }
 
         if (
+          registration.experimental_railPlacement !== undefined &&
+          registration.experimental_railPlacement !== "primary" &&
+          registration.experimental_railPlacement !== "destinations"
+        ) {
+          throw new Error(
+            `${kind}: "experimental_railPlacement" must be "primary" or "destinations" when set`,
+          );
+        }
+
+        if (
+          registration.experimental_useBadge !== undefined &&
+          typeof registration.experimental_useBadge !== "function"
+        ) {
+          throw new Error(
+            `${kind}: "experimental_useBadge" must be a function when set`,
+          );
+        }
+
+        if (
+          registration.experimental_sidebar !== undefined &&
+          typeof registration.experimental_sidebar !== "function"
+        ) {
+          throw new Error(
+            `${kind}: "experimental_sidebar" must be a React component function when set`,
+          );
+        }
+
+        if (
           registration.experimental_sidebarAccessory !== undefined &&
           typeof registration.experimental_sidebarAccessory !== "function"
         ) {
@@ -828,6 +883,18 @@ export function collectPluginAppRegistrations(
           icon: requireNonEmptyString(kind, "icon", registration.icon),
           path,
           component: requireComponent(kind, registration.component),
+          ...(registration.experimental_railPlacement !== undefined
+            ? {
+                experimental_railPlacement:
+                  registration.experimental_railPlacement,
+              }
+            : {}),
+          ...(registration.experimental_useBadge !== undefined
+            ? { experimental_useBadge: registration.experimental_useBadge }
+            : {}),
+          ...(registration.experimental_sidebar !== undefined
+            ? { experimental_sidebar: registration.experimental_sidebar }
+            : {}),
           ...(fixedTabs.length > 0 ? { fixedTabs } : {}),
           ...(registration.experimental_sidebarAccessory !== undefined
             ? {

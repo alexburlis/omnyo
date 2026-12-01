@@ -11,6 +11,7 @@ import {
 } from "@omnyo/db";
 import type { ServerLogger } from "../../types.js";
 import type { NotificationHub } from "../../ws/hub.js";
+import { audienceForThread, audienceForUser } from "../../ws/audience.js";
 import { NotificationBuffer } from "../lib/notification-buffer.js";
 import { afterCommit } from "../lib/after-commit.js";
 import {
@@ -224,7 +225,8 @@ function notifyInboxChanged(
 
   roots.delete(args.statusThreadId);
 
-  for (const id of roots) deps.hub.notifyThread(id, ["work-changed"]);
+  for (const id of roots)
+    deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
 }
 
 function announceTurnFailed(
@@ -293,6 +295,7 @@ export function applyLoggedThreadLifecycleEvent(
     deps.hub.notifyThread(
       args.threadId,
       ["status-changed"],
+      audienceForUser(outcome.thread.ownerUserId),
       buildThreadStatusChangeMetadata(deps, outcome.thread),
     );
   }

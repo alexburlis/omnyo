@@ -17,6 +17,7 @@ import type { SystemExecutionOptionsModelLoadErrorCode } from "@omnyo/server-con
 import { z } from "zod";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { ApiError } from "../../errors.js";
+import { audienceForHost } from "../../ws/audience.js";
 import type { WorkSessionDeps } from "../../types.js";
 import { resolvePluginProviderEnv } from "../plugins/plugin-agent-contributions.js";
 import { isServerMoveFrozen } from "../server-move/freeze-state.js";
@@ -444,7 +445,11 @@ export function createProviderModelCatalogStore(options: {
 
     const timer = setTimeout(() => {
       pendingPushByHost.delete(hostId);
-      deps.hub.notifyHost(hostId, ["provider-model-catalog-changed"]);
+      deps.hub.notifyHost(
+        hostId,
+        ["provider-model-catalog-changed"],
+        audienceForHost(deps.db, hostId),
+      );
     }, options.pushCoalesceMs);
 
     timer.unref?.();

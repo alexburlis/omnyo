@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import type {
   DbConnection,
@@ -8,6 +8,8 @@ import type {
 import { createThreadSectionId } from "../ids.js";
 import type { DbNotifier } from "../notifier.js";
 import { threadSections, threads } from "../schema.js";
+import { audienceForProject, audienceForUser } from "./audience.js";
+import { LOCAL_OWNER_USER_ID } from "./team.js";
 
 type ThreadSectionWriteConnection = DbConnection | DbTransaction;
 
@@ -15,15 +17,18 @@ export type ThreadSectionRow = typeof threadSections.$inferSelect;
 
 export interface CreateThreadSectionInput {
   name: string;
+  ownerUserId?: string;
 }
 
 export interface RenameThreadSectionInput {
   id: string;
   name: string;
+  ownerUserId?: string;
 }
 
 export interface DeleteThreadSectionInput {
   id: string;
+  ownerUserId?: string;
 }
 
 export interface ThreadSectionMutationResult {
@@ -49,34 +54,59 @@ export function normalizeThreadSectionName(
   return normalized.length > 0 ? normalized : null;
 }
 
-function notifyThreadSectionListChanged(notifier: DbNotifier): void {
-  notifier.notifyProject(PERSONAL_PROJECT_ID, ["threads-changed"]);
+function notifyThreadSectionListChanged(
+  notifier: DbNotifier,
+  ownerUserId: string,
+): void {
+  notifier.notifyProject(
+    PERSONAL_PROJECT_ID,
+    ["threads-changed"],
+    audienceForUser(ownerUserId),
+  );
 }
 
 function notifyThreadSectionMutationProjects(
+  db: DbQueryConnection,
   notifier: DbNotifier,
   projectIds: ReadonlySet<string>,
+  ownerUserId: string,
 ): void {
-  notifyThreadSectionListChanged(notifier);
+  notifyThreadSectionListChanged(notifier, ownerUserId);
 
   for (const projectId of projectIds) {
-    notifier.notifyProject(projectId, ["threads-changed"]);
+    notifier.notifyProject(
+      projectId,
+      ["threads-changed"],
+      audienceForProject(db, projectId, ownerUserId),
+    );
   }
 }
 
 export function getThreadSectionById(
   db: DbQueryConnection,
   id: string,
+  ownerUserId?: string,
 ): ThreadSectionRow | null {
   return (
-    db.select().from(threadSections).where(eq(threadSections.id, id)).get() ??
-    null
+    db
+      .select()
+      .from(threadSections)
+      .where(
+        ownerUserId === undefined
+          ? eq(threadSections.id, id)
+          : and(
+              eq(threadSections.id, id),
+              eq(threadSections.ownerUserId, ownerUserId),
+            ),
+      )
+      .get() ?? null
   );
 }
 
 function getThreadSectionByName(
   db: DbQueryConnection,
   name: string,
+  ownerUserId: string,
 ): ThreadSectionRow | null {
   const normalized = normalizeThreadSectionName(name);
 
@@ -88,15 +118,24 @@ function getThreadSectionByName(
     db
       .select()
       .from(threadSections)
-      .where(eq(threadSections.name, normalized))
+      .where(
+        and(
+          eq(threadSections.ownerUserId, ownerUserId),
+          eq(threadSections.name, normalized),
+        ),
+      )
       .get() ?? null
   );
 }
 
-export function listThreadSections(db: DbQueryConnection): ThreadSectionRow[] {
+export function listThreadSections(
+  db: DbQueryConnection,
+  ownerUserId: string = LOCAL_OWNER_USER_ID,
+): ThreadSectionRow[] {
   return db
     .select()
     .from(threadSections)
+    .where(eq(threadSections.ownerUserId, ownerUserId))
     .orderBy(asc(threadSections.name), asc(threadSections.id))
     .all();
 }
@@ -107,12 +146,13 @@ export function createThreadSection(
   input: CreateThreadSectionInput,
 ): CreateThreadSectionResult {
   const name = normalizeThreadSectionName(input.name);
+  const ownerUserId = input.ownerUserId ?? LOCAL_OWNER_USER_ID;
 
   if (!name) {
     throw new Error("Thread section name cannot be empty");
   }
 
-  const existing = getThreadSectionByName(db, name);
+  const existing = getThreadSectionByName(db, name, ownerUserId);
 
   if (existing) {
     return { status: "duplicate", section: existing };
@@ -124,6 +164,7 @@ export function createThreadSection(
     .insert(threadSections)
     .values({
       id: createThreadSectionId(),
+      ownerUserId,
       name,
       createdAt: now,
       updatedAt: now,
@@ -131,7 +172,7 @@ export function createThreadSection(
     .returning()
     .get();
 
-  notifyThreadSectionListChanged(notifier);
+  notifyThreadSectionListChanged(notifier, ownerUserId);
 
   return { status: "created", section };
 }
@@ -149,7 +190,7 @@ export function renameThreadSection(
 
   return db.transaction(
     (tx) => {
-      const existing = getThreadSectionById(tx, input.id);
+      const existing = getThreadSectionById(tx, input.id, input.ownerUserId);
 
       if (!existing) {
         return { status: "not_found" };
@@ -166,7 +207,7 @@ export function renameThreadSection(
         };
       }
 
-      const duplicate = getThreadSectionByName(tx, name);
+      const duplicate = getThreadSectionByName(tx, name, existing.ownerUserId);
 
       if (duplicate && duplicate.id !== input.id) {
         return { status: "duplicate", section: duplicate };
@@ -176,7 +217,7 @@ export function renameThreadSection(
         .set({ name, updatedAt: Date.now() })
         .where(eq(threadSections.id, input.id))
         .run();
-      notifyThreadSectionListChanged(notifier);
+      notifyThreadSectionListChanged(notifier, existing.ownerUserId);
 
       return {
         status: "renamed",
@@ -198,7 +239,7 @@ export function deleteThreadSection(
 ): ThreadSectionMutationResult | null {
   return db.transaction(
     (tx) => {
-      const section = getThreadSectionById(tx, input.id);
+      const section = getThreadSectionById(tx, input.id, input.ownerUserId);
 
       if (!section) {
         return null;
@@ -208,27 +249,45 @@ export function deleteThreadSection(
         .select({
           id: threads.id,
           projectId: threads.projectId,
+          ownerUserId: threads.ownerUserId,
         })
         .from(threads)
-        .where(eq(threads.sectionId, input.id))
+        .where(
+          and(
+            eq(threads.sectionId, input.id),
+            eq(threads.ownerUserId, section.ownerUserId),
+          ),
+        )
         .all();
 
       const now = Date.now();
       const affectedProjects = new Set<string>();
       tx.update(threads)
         .set({ sectionId: null, updatedAt: now })
-        .where(eq(threads.sectionId, input.id))
+        .where(
+          and(
+            eq(threads.sectionId, input.id),
+            eq(threads.ownerUserId, section.ownerUserId),
+          ),
+        )
         .run();
+
+      const audience = audienceForUser(section.ownerUserId);
 
       for (const thread of matchingThreads) {
         affectedProjects.add(thread.projectId);
-        notifier.notifyThread(thread.id, ["title-changed"], {
+        notifier.notifyThread(thread.id, ["title-changed"], audience, {
           projectId: thread.projectId,
         });
       }
 
       tx.delete(threadSections).where(eq(threadSections.id, input.id)).run();
-      notifyThreadSectionMutationProjects(notifier, affectedProjects);
+      notifyThreadSectionMutationProjects(
+        tx,
+        notifier,
+        affectedProjects,
+        section.ownerUserId,
+      );
 
       return {
         id: section.id,

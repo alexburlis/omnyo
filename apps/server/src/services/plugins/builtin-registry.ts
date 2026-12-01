@@ -225,6 +225,11 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = [
     pluginId: "omnyo--chat-importer",
     defaultEnabled: true,
   },
+  {
+    name: "team-chat",
+    pluginId: "team-chat",
+    defaultEnabled: false,
+  },
 ].map((plugin): BundledPluginDefinition => ({
   ...plugin,
   autoInstall: true,

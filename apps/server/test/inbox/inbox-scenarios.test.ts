@@ -419,6 +419,7 @@ describe("inbox scenarios on the real server", () => {
             reason: "Overloaded",
           }),
         },
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
       );
 
       expect(retry.status).toBe(200);
@@ -671,22 +672,26 @@ describe("inbox scenarios on the real server", () => {
       const resetAt = Date.now() + 9 * 60 * 60 * 1000;
 
       const decline = (chat: Thread) =>
-        world.harness.app.request(`/api/v1/threads/${chat.id}/retry/decline`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            [INBOX_CALLER_PLUGIN_HEADER]: "provider-retry",
-          },
-          body: JSON.stringify({
-            turnRequestId: null,
-            reason: "beyond-maximum-wait",
-            incident: {
-              key: "codex:rate-limit:host:host_mac",
-              label: "codex usage limit",
-              resetAt,
+        world.harness.app.request(
+          `/api/v1/threads/${chat.id}/retry/decline`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              [INBOX_CALLER_PLUGIN_HEADER]: "provider-retry",
             },
-          }),
-        });
+            body: JSON.stringify({
+              turnRequestId: null,
+              reason: "beyond-maximum-wait",
+              incident: {
+                key: "codex:rate-limit:host:host_mac",
+                label: "codex usage limit",
+                resetAt,
+              },
+            }),
+          },
+          { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+        );
 
       for (const chat of [first, second]) {
         await ownerSend(world, chat.id, "Keep going");
@@ -948,6 +953,7 @@ describe("inbox scenarios on the real server", () => {
           method: "POST",
           headers: { [INBOX_CALLER_PLUGIN_HEADER]: "omnyo--storage-retention" },
         },
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
       );
 
       expect(refused.status).toBe(409);
