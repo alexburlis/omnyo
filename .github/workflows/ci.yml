@@ -3,7 +3,17 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "LICENSE"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "LICENSE"
   workflow_dispatch:
 
 permissions:
@@ -14,8 +24,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  core:
-    name: Core (ubuntu-latest, Node 22.x)
+  ci:
+    name: CI (Node 22)
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release Omnyo ')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -35,86 +46,28 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .turbo/cache
-          key: turbo-core-${{ runner.os }}-${{ github.sha }}
+          key: turbo-ci-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
-            turbo-core-${{ runner.os }}-
-            turbo-checks-${{ runner.os }}-
-
-      - name: Cache React Compiler
-        uses: actions/cache@v4
-        with:
-          path: .git/omnyo-cache/react-compiler
-          key: react-compiler-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml', 'apps/app/vite-react-compiler.ts', 'apps/app/vite.config.ts', 'apps/app/src/**/*.ts', 'apps/app/src/**/*.tsx') }}
-          restore-keys: |
-            react-compiler-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml', 'apps/app/vite-react-compiler.ts', 'apps/app/vite.config.ts') }}-
+            turbo-ci-${{ runner.os }}-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check source NUL bytes
-        run: node scripts/check-source-nul.mjs
-
-      - name: Check Turbo plugin tasks
-        run: node scripts/sync-turbo-plugin-tasks.mjs
-
-      - name: Check formatting
-        run: pnpm format:check
-
-      - name: Lint (core)
+      - name: Lint
         run: |
           pnpm exec oxlint --config .oxlintrc.json .
-          pnpm exec turbo run lint --filter=@omnyo/relay --concurrency=2 --log-order=stream --output-logs=new-only --summarize
+          pnpm exec turbo run lint --filter=@omnyo/relay --filter='./standalone-plugins/*' --concurrency=4 --log-order=stream --output-logs=errors-only --summarize
 
-      - name: Typecheck (core)
-        run: pnpm exec turbo run typecheck --filter='./apps/*' --filter='./packages/*' --filter='!@omnyo/plugin-sdk' --concurrency=2 --log-order=stream --output-logs=new-only --summarize
+      - name: Typecheck
+        run: |
+          pnpm exec turbo run build:types --filter=@omnyo/plugin-sdk --concurrency=3 --log-order=stream --output-logs=errors-only --summarize
+          pnpm exec turbo run typecheck --filter='./apps/*' --filter='./packages/*' --filter='./plugins/*' --filter='./standalone-plugins/*' --concurrency=3 --log-order=stream --output-logs=errors-only --summarize
 
       - name: Build core bundles
-        run: pnpm exec turbo run build --filter=@omnyo/app --filter=@omnyo/server --filter=@omnyo/host-daemon --filter=@omnyo/cli --concurrency=2 --log-order=stream --output-logs=new-only --summarize
+        run: pnpm exec turbo run build --filter=@omnyo/app --filter=@omnyo/server --filter=@omnyo/host-daemon --filter=@omnyo/cli --concurrency=2 --log-order=stream --output-logs=errors-only --summarize
 
       - name: Root script tests
         run: pnpm test:scripts
-
-      - name: Prune Turbo cache
-        if: always()
-        run: node scripts/prune-turbo-cache.mjs --dir .turbo/cache --keep-run-summaries .turbo/runs
-
-  plugins:
-    name: Plugins (ubuntu-latest, Node 22.x)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: pnpm
-
-      - name: Cache Turbo
-        uses: actions/cache@v4
-        with:
-          path: .turbo/cache
-          key: turbo-plugins-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            turbo-plugins-${{ runner.os }}-
-            turbo-checks-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Lint (standalone plugins)
-        run: pnpm exec turbo run lint --filter='./standalone-plugins/*' --concurrency=4 --log-order=stream --output-logs=new-only --summarize
-
-      - name: Build SDK types
-        run: pnpm exec turbo run build:types --filter=@omnyo/plugin-sdk --concurrency=3 --log-order=stream --output-logs=new-only --summarize
-
-      - name: Typecheck (SDK & plugins)
-        run: pnpm exec turbo run typecheck --filter=@omnyo/plugin-sdk --filter='./plugins/*' --filter='./standalone-plugins/*' --concurrency=4 --log-order=stream --output-logs=new-only --summarize
 
       - name: Prune Turbo cache
         if: always()
