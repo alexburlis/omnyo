@@ -105,6 +105,15 @@ async function downloadBeforeImport(
     const result = await downloadSplit(id, priority, traceRequestFailure);
 
     if (typeof result === "string") return { assetName, preflight: result };
+
+    if (
+      (result.kind === "http" &&
+        (result.status === 404 || result.status === 410)) ||
+      (result.kind === "network" && result.online === false)
+    ) {
+      throw new SplitDownloadError(id, result, attempt + 1);
+    }
+
     const delay = DOWNLOAD_RETRY_DELAYS[attempt];
 
     if (delay === undefined)
@@ -184,6 +193,13 @@ export function defineSplit<P extends object>({
       () => undefined,
     );
 
+  const seed = (component: ComponentType<P>) => {
+    if (loaded !== null) return;
+    loaded = component;
+
+    for (const listener of listeners) listener();
+  };
+
   const onIntent = () => {
     void preload();
   };
@@ -235,6 +251,7 @@ export function defineSplit<P extends object>({
     displayName: `Split(${id})`,
     id,
     preload,
+    seed,
     isLoaded: () => loaded !== null,
     intentProps: {
       onPointerEnter: onIntent,

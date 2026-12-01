@@ -10,6 +10,7 @@ import {
 } from "@/components/commands/composer-shortcut-capture";
 import type { PromptBoxHandle } from "@/components/promptbox/PromptBoxInternal";
 import { appToast } from "@/components/ui/app-toast";
+import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import { nextTypedAhead } from "@/lib/typed-ahead";
 import type { LauncherCloseReason } from "./LauncherComposer";
 import { LazyLauncherComposer } from "./LazyLauncherComposer";
@@ -118,6 +119,21 @@ export function NewChatLauncherOverlay() {
   }, [setLauncher]);
 
   useCloseOnLocationChange(open, location, dismiss);
+
+  useEffect(() => {
+    if (isCompact || LazyLauncherComposer.isLoaded()) return;
+    let cancelled = false;
+
+    void whenCriticalLoadsSettled().then(() => {
+      if (!cancelled && !LazyLauncherComposer.isLoaded()) {
+        void LazyLauncherComposer.preload();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isCompact]);
 
   return (
     <Dialog

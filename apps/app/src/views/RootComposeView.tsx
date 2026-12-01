@@ -44,6 +44,11 @@ import { preloadThreadSecondaryPanel } from "@/components/secondary-panel/lazySe
 import { EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { PageShell } from "@/components/ui/page-shell.js";
+import { LauncherComposer } from "@/components/new-chat-launcher/LauncherComposer";
+import { LazyLauncherComposer } from "@/components/new-chat-launcher/LazyLauncherComposer";
+
+LazyLauncherComposer.seed(LauncherComposer);
+
 import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";

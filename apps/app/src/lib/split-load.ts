@@ -147,11 +147,22 @@ export function splitImportAssetName(id: string): string | undefined {
 }
 
 export function isSplitModuleFetchFailure(cause: unknown): boolean {
-  return (
-    cause instanceof Error &&
+  if (!(cause instanceof Error)) return false;
+
+  if (
     /^(Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed)/i.test(
       cause.message,
     )
+  ) {
+    return true;
+  }
+
+  const diagnostic = failureDiagnostics.get(cause);
+
+  return (
+    diagnostic?.stage === "download" &&
+    diagnostic.kind === "http" &&
+    (diagnostic.status === 404 || diagnostic.status === 410)
   );
 }
 

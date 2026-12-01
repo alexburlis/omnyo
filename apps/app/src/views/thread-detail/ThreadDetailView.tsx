@@ -113,6 +113,8 @@ import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { subscribeComposerFocusRequests } from "@/lib/composer-focus-requests";
 import { ThreadGitActionDialog } from "@/components/dialogs/ThreadGitActionDialog";
 import { PageShell } from "@/components/ui/page-shell.js";
+import { LauncherComposer } from "@/components/new-chat-launcher/LauncherComposer";
+import { LazyLauncherComposer } from "@/components/new-chat-launcher/LazyLauncherComposer";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
 import { RouteLoadingSkeleton } from "@/components/ui/route-loading-skeleton";
 import { ThreadTimelineLoadingSkeleton } from "@/components/thread/timeline/ThreadTimelineLoadingSkeleton";
@@ -312,6 +314,8 @@ import { usePaneContext } from "./PaneContext";
 import { ThreadArchiveCommandHandler } from "./ThreadArchiveCommandHandler";
 import { ThreadCopyLinkCommandHandler } from "./ThreadCopyLinkCommandHandler";
 import { ThreadShelveCommandHandler } from "./ThreadShelveCommandHandler";
+
+LazyLauncherComposer.seed(LauncherComposer);
 
 const EMPTY_PARENT_THREADS: readonly ThreadListEntry[] = [];
 

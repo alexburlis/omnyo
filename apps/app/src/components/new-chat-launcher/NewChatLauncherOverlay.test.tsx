@@ -37,13 +37,15 @@ const mocks = vi.hoisted(() => ({
   >(() => null),
   toastError: vi.fn(),
   insertTypedText: vi.fn(),
+  preloadLauncher: vi.fn(async () => {}),
+  launcherLoaded: true,
   editorReady: true,
   portalEditor: false,
   lastProps: null as LauncherComposerProps | null,
 }));
 
-vi.mock("./LazyLauncherComposer", () => ({
-  LazyLauncherComposer: (props: LauncherComposerProps) => {
+vi.mock("./LazyLauncherComposer", () => {
+  const LazyLauncherComposer = (props: LauncherComposerProps) => {
     mocks.lastProps = props;
     props.promptBoxRef.current = {
       focusEnd: vi.fn(),
@@ -73,8 +75,15 @@ vi.mock("./LazyLauncherComposer", () => ({
     ) : (
       <div>Loading the launcher</div>
     );
-  },
-}));
+  };
+
+  return {
+    LazyLauncherComposer: Object.assign(LazyLauncherComposer, {
+      isLoaded: () => mocks.launcherLoaded,
+      preload: mocks.preloadLauncher,
+    }),
+  };
+});
 
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandRunner: () => ({
@@ -154,6 +163,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   mocks.lastProps = null;
+  mocks.launcherLoaded = true;
   mocks.editorReady = true;
   mocks.portalEditor = false;
 });
@@ -365,5 +375,32 @@ describe("NewChatLauncherOverlay", () => {
     act(() => mocks.lastProps?.onClose("opened"));
 
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("preloads LazyLauncherComposer after critical loads settle when not yet loaded", async () => {
+    mocks.launcherLoaded = false;
+
+    const raf = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        callback(0);
+
+        return 0;
+      });
+
+    try {
+      renderOverlay();
+      await act(async () => {});
+      expect(mocks.preloadLauncher).toHaveBeenCalledOnce();
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
+  it("skips preloading LazyLauncherComposer when already loaded", async () => {
+    mocks.launcherLoaded = true;
+    renderOverlay();
+    await act(async () => {});
+    expect(mocks.preloadLauncher).not.toHaveBeenCalled();
   });
 });

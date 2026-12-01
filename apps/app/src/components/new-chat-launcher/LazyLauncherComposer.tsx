@@ -4,8 +4,9 @@ import type { LauncherComposerProps } from "./LauncherComposer";
 
 function LauncherComposerPlaceholder({
   retry,
-}: LauncherComposerProps & { retry?: () => void }) {
-  if (retry) return <SplitLoadFailure retry={retry} />;
+  error,
+}: LauncherComposerProps & { retry?: () => void; error?: Error }) {
+  if (retry) return <SplitLoadFailure retry={retry} error={error} />;
 
   return (
     <div

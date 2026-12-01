@@ -600,3 +600,94 @@ it("does not load an unused feature when the current route finishes", async () =
   await Optional.preload();
   expect(load).toHaveBeenCalledOnce();
 });
+
+it("renders synchronously without calling load or fallback after seed", () => {
+  const fallbackCommitted = vi.fn();
+
+  function Loading() {
+    useLayoutEffect(() => {
+      fallbackCommitted();
+    }, []);
+
+    return <p>Loading seeded feature</p>;
+  }
+
+  const load = vi.fn(async () => () => <p>Loaded lazily</p>);
+
+  const Split = defineSplit<{ label: string }>({
+    id: "seeded",
+    load,
+    loading: Loading,
+  });
+
+  Split.seed(({ label }) => <p>Seeded {label}</p>);
+
+  expect(Split.isLoaded()).toBe(true);
+  render(<Split label="composer" />);
+  expect(fallbackCommitted).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
+  expect(screen.getByText("Seeded composer")).toBeTruthy();
+});
+
+it("fails immediately on HTTP 404 without retrying and offers Reload Omnyo", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const manifest = installSplitManifest({
+    "missing-chunk": ["/assets/missing-chunk.js"],
+  });
+
+  const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", fetch);
+  const load = vi.fn(async () => () => <p>Never loaded</p>);
+
+  const Split = defineSplit({
+    id: "missing-chunk",
+    load,
+    loading: () => <p>Loading chunk</p>,
+  });
+
+  try {
+    render(<Split />);
+    await act(async () => {});
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(load).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Reload Omnyo" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  } finally {
+    manifest.remove();
+  }
+});
+
+it("fails immediately without retrying when offline network download fails", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+
+  const manifest = installSplitManifest({
+    "offline-chunk": ["/assets/offline-chunk.js"],
+  });
+
+  const fetch = vi.fn(async () => {
+    throw new TypeError("Failed to fetch");
+  });
+
+  vi.stubGlobal("fetch", fetch);
+  const load = vi.fn(async () => () => <p>Never loaded</p>);
+
+  const Split = defineSplit({
+    id: "offline-chunk",
+    load,
+    loading: () => <p>Loading chunk</p>,
+  });
+
+  try {
+    render(<Split />);
+    await act(async () => {});
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(load).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toBeTruthy();
+  } finally {
+    manifest.remove();
+  }
+});
